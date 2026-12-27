@@ -61,7 +61,7 @@ get_app_state {"app": "com.apple.TextEdit"}
 click {"app": "TextEdit", "element_index": 12}
 click_at {"app": "TextEdit", "x": 120, "y": 84}
 set_value {"app": "TextEdit", "element_index": 3, "value": "Mint Shop"}
-type_text {"app": "TextEdit", "element_index": 3, "text": " (updated)"}
+type_text {"app": "TextEdit", "element_index": 3, "value": " (updated)"}
 press_key {"app": "TextEdit", "key": "Return"}
 press_key {"app": "TextEdit", "key": "Cmd+S"}
 scroll {"app": "TextEdit", "direction": "down", "amount": 3}
@@ -80,10 +80,13 @@ choose_menu_item {"app": "TextEdit", "menu": ["File", "Save…"]}
   person's yes, nothing is typed: look again and ask again.
 - `scroll` scrolls the focused window (or a chosen `element_index`) in `direction` (`up`, `down`, `left`, `right`) by
   `amount` (1 to 10 steps).
-- `click_at` clicks a point (`x`, `y`, window-relative points) ONLY for a control the accessibility tree does not hold
-  (such as a canvas or custom drawn control). Always prefer `click` by `element_index` whenever the control is in the
-  tree. `click_at` always asks and shows the person a picture of the spot before clicking. If the window is still
-  moving or animating, neither `click` nor `click_at` clicks it: wait for it to settle first.
+- `click_at` clicks a point (`x`, `y`, global Quartz screen points inside the window's bounds) ONLY for a control the
+  accessibility tree does not hold (such as a canvas or custom drawn control). Always prefer `click` by `element_index`
+  whenever the control is in the tree. `click_at` always asks and requires Screen capture with readable frames so the
+  card can show a masked picture of the spot before clicking; both `click_at` and `scroll` refuse if another window
+  covers the target point. With Screen capture on, `click` and `click_at` wait up to 2 seconds for pixel settling and
+  refuse to click while the window keeps moving (with Screen capture off, control-place and window-bounds geometry
+  checks still reject shifted targets).
 - `press_key` sends one key with its modifiers to the control that has the keyboard in the app's focused window, which
   the person's card names: Return, Tab, Escape, the arrows, Home, End, Page Up, Page Down, Delete, letters, digits and
   punctuation. If the keyboard moves to another window or control before the yes is used, nothing is sent; look again

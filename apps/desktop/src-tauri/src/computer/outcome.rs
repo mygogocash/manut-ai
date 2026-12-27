@@ -8,7 +8,7 @@
 //! confirmed, always reminding the agent never to repeat the action by itself.
 
 use super::capture::{FrameGate, RgbaFrame};
-use super::room::{Focus, Node};
+use super::room::{sanitize_reply_text, Focus, Node};
 
 /// Opensky's scroll pixel comparison verdict (`app/controls/outcome.js::compare`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,8 +26,8 @@ pub enum ScrollVerdict {
 pub enum ActionKind {
     Click {
         target_role: String,
-        target_label: String,
         before_value: Option<String>,
+        after_value: Option<String>,
         point_pt: Option<[f64; 2]>,
     },
     ClickAt {
@@ -55,7 +55,9 @@ pub enum ActionKind {
 #[derive(Clone, Debug, Default)]
 pub struct Observation {
     pub title: Option<String>,
-    pub nodes: Vec<NodeSummary>,
+    /// `Some(nodes)` when the AX tree read succeeded; `None` when the tree could not be read (never confused with an
+    /// empty window).
+    pub nodes: Option<Vec<NodeSummary>>,
     pub focus_window: Option<u32>,
     pub focus_control: Option<String>,
     pub frame: Option<RgbaFrame>,
@@ -71,18 +73,42 @@ pub struct NodeSummary {
 }
 
 impl Observation {
-    pub fn from_masked(title: Option<String>, nodes: &[Node], focus: Option<&Focus>, frame: Option<RgbaFrame>) -> Observation {
-        let summaries = nodes
-            .iter()
-            .map(|n| NodeSummary {
-                role: n.role.clone(),
-                label: n.label.clone(),
-                value: if n.secure() { None } else { n.value.clone() },
-                enabled: n.enabled,
-            })
-            .collect();
+    pub fn from_masked(
+        title: Option<String>,
+        nodes: Option<&[Node]>,
+        observed_window_number: Option<u32>,
+        focus: Option<&Focus>,
+        frame: Option<RgbaFrame>,
+    ) -> Observation {
+        let title = title.map(|t| sanitize_reply_text(&t));
+        let summaries = nodes.map(|list| {
+            list.iter()
+                .map(|n| NodeSummary {
+                    role: n.role.clone(),
+                    label: sanitize_reply_text(&n.label),
+                    value: if n.secure() { None } else { n.value.as_deref().map(sanitize_reply_text) },
+                    enabled: n.enabled,
+                })
+                .collect()
+        });
         let focus_window = focus.and_then(|f| f.window.number);
-        let focus_control = focus.and_then(|f| f.control.as_ref().map(|(n, _)| format!("{} “{}”", n.role, n.label)));
+        // Only surface a focused control's label when it belongs to the observed window (never leak another window's
+        // control label), and always sanitize it through `hide_links` + numeric masking.
+        let same_window = match (observed_window_number, focus_window) {
+            (Some(obs), Some(fw)) => obs == fw,
+            (None, _) => false,
+            (Some(_), None) => false,
+        };
+        let focus_control = if same_window {
+            focus.and_then(|f| {
+                f.control.as_ref().map(|(n, _)| {
+                    let safe_label = sanitize_reply_text(&n.label);
+                    format!("{} “{safe_label}”", n.role)
+                })
+            })
+        } else {
+            None
+        };
         Observation { title, nodes: summaries, focus_window, focus_control, frame }
     }
 }
@@ -251,11 +277,15 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
     let mut notes: Vec<String> = Vec::new();
     let mut saw_tree_change = false;
 
-    // 1. Window title change.
+    // 1. Window title change (already sanitized through `hide_links` + numeric masking).
     if before.title != after.title {
         if let (Some(a), Some(b)) = (&before.title, &after.title) {
-            notes.push(format!("Window title changed from “{a}” to “{b}”."));
-            saw_tree_change = true;
+            let a = sanitize_reply_text(a);
+            let b = sanitize_reply_text(b);
+            if a != b {
+                notes.push(format!("Window title changed from “{a}” to “{b}”."));
+                saw_tree_change = true;
+            }
         }
     }
 
@@ -268,7 +298,8 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
         }
         _ if before.focus_control != after.focus_control => {
             if let Some(now_c) = &after.focus_control {
-                notes.push(format!("Focus moved to {now_c}."));
+                let safe_c = sanitize_reply_text(now_c);
+                notes.push(format!("Focus moved to {safe_c}."));
                 saw_tree_change = true;
             }
             true
@@ -276,41 +307,42 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
         _ => false,
     };
 
-    // 3. Tree element additions, removals, value changes, and enabled changes (always on masked nodes).
-    let added = after.nodes.len().saturating_sub(before.nodes.len());
-    let removed = before.nodes.len().saturating_sub(after.nodes.len());
-    if added > 0 {
-        notes.push(format!("+{added} control(s) appeared."));
-        saw_tree_change = true;
-    } else if removed > 0 {
-        notes.push(format!("-{removed} control(s) disappeared."));
-        saw_tree_change = true;
-    }
-    let mut changed_controls = Vec::new();
-    for (a, b) in before.nodes.iter().zip(after.nodes.iter()) {
-        if a.label != b.label || a.value != b.value || a.enabled != b.enabled {
-            let name = if b.label.is_empty() { b.role.as_str() } else { b.label.as_str() };
-            changed_controls.push(name.to_string());
-            if changed_controls.len() >= 3 {
-                break;
+    // 3. Tree element additions, removals, value changes, and enabled changes (only when both AX reads succeeded).
+    let tree_compared = match (&before.nodes, &after.nodes) {
+        (Some(bn), Some(an)) => {
+            let added = an.len().saturating_sub(bn.len());
+            let removed = bn.len().saturating_sub(an.len());
+            if added > 0 {
+                notes.push(format!("+{added} control(s) appeared."));
+                saw_tree_change = true;
+            } else if removed > 0 {
+                notes.push(format!("-{removed} control(s) disappeared."));
+                saw_tree_change = true;
             }
+            let mut changed_controls = Vec::new();
+            for (a, b) in bn.iter().zip(an.iter()) {
+                if a.label != b.label || a.value != b.value || a.enabled != b.enabled {
+                    let name = if b.label.is_empty() { b.role.clone() } else { sanitize_reply_text(&b.label) };
+                    changed_controls.push(name);
+                    if changed_controls.len() >= 3 {
+                        break;
+                    }
+                }
+            }
+            if !changed_controls.is_empty() {
+                notes.push(format!("Updated: {}.", changed_controls.join(", ")));
+                saw_tree_change = true;
+            }
+            true
         }
-    }
-    if !changed_controls.is_empty() {
-        notes.push(format!("Updated: {}.", changed_controls.join(", ")));
-        saw_tree_change = true;
-    }
+        _ => false,
+    };
 
     // 4. Action-specific Opensky checks.
     match kind {
-        ActionKind::Click { target_role, target_label, before_value, point_pt } => {
+        ActionKind::Click { target_role, before_value, after_value, point_pt } => {
             if let Some(expected) = expected_toggle_state(target_role, before_value.as_deref()) {
-                let after_val = after
-                    .nodes
-                    .iter()
-                    .find(|n| n.role == *target_role && n.label == *target_label)
-                    .and_then(|n| n.value.as_deref());
-                let confirmed = after_val.is_some_and(|v| {
+                let confirmed = after_value.as_deref().is_some_and(|v| {
                     let norm = v.trim().to_ascii_lowercase();
                     (expected == "1" && matches!(norm.as_str(), "1" | "true" | "on" | "selected" | "checked"))
                         || (expected == "0" && matches!(norm.as_str(), "0" | "false" | "off" | "unselected" | "unchecked"))
@@ -321,11 +353,17 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
                 notes.push(format!("State confirmed ({expected})."));
             }
             if !saw_tree_change {
+                if !tree_compared && before.frame.is_none() && after.frame.is_none() {
+                    return "Could not re-read the window tree after clicking, so the outcome could not be confirmed; do not repeat the click by itself and call `get_app_state` to check.".into();
+                }
                 return classify_click_pixels(before.frame.as_ref(), after.frame.as_ref(), *point_pt);
             }
         }
         ActionKind::ClickAt { point_pt } => {
             if !saw_tree_change {
+                if !tree_compared && before.frame.is_none() && after.frame.is_none() {
+                    return "Could not re-read the window tree after clicking, so the outcome could not be confirmed; do not repeat the click by itself and call `get_app_state` to check.".into();
+                }
                 return classify_click_pixels(before.frame.as_ref(), after.frame.as_ref(), Some(*point_pt));
             }
         }
@@ -349,6 +387,9 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
                     }
                 }
             } else if !saw_tree_change {
+                if !tree_compared {
+                    return "Could not re-read the window tree after scrolling, so the outcome could not be confirmed; do not repeat this scroll by itself and call `get_app_state` to check.".into();
+                }
                 return "No visible change in the tree after scrolling. Do not repeat this scroll by itself; call `get_app_state` to check.".into();
             }
         }
@@ -363,17 +404,25 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
             if readback.as_deref() == Some(expected.as_str()) {
                 return "Appended the text without replacing what was already in the field.".into();
             }
-            if readback.as_deref().is_some_and(|r| r.contains(appended.as_str()) && r.contains(before_value.as_str())) {
-                return "Appended the text while keeping the existing content.".into();
+            // Only accept an explicit CRLF <-> LF line-ending normalization of the exact expected result, never loose
+            // substring presence (which would falsely confirm unchanged `"abc"` when appending `"b"`).
+            if readback
+                .as_deref()
+                .is_some_and(|r| r.replace("\r\n", "\n") == expected.replace("\r\n", "\n"))
+            {
+                return "Appended the text without replacing what was already in the field.".into();
             }
             return "The field did not read back with both the existing text and the appended text, so the result is unclear; do not repeat by itself and check with `get_app_state`.".into();
         }
         ActionKind::Key | ActionKind::Menu => {
             if !saw_tree_change && !focus_moved {
                 if let (Some(bf), Some(af)) = (&before.frame, &after.frame) {
-                    if let Some(_) = pixel_diff_rect(bf, af) {
+                    if pixel_diff_rect(bf, af).is_some() {
                         return "The window pixels changed. Call `get_app_state` to inspect what changed.".into();
                     }
+                }
+                if !tree_compared {
+                    return "Could not re-read the window tree after the action, so the outcome could not be confirmed; do not repeat it by itself and call `get_app_state` to check.".into();
                 }
                 return "No visible change. Do not repeat this action by itself; call `get_app_state` or ask the person.".into();
             }
@@ -381,7 +430,11 @@ pub fn summarize_outcome(kind: &ActionKind, before: &Observation, after: &Observ
     }
 
     if notes.is_empty() {
-        "No visible change. Do not repeat this action by itself; call `get_app_state` or ask the person.".into()
+        if !tree_compared {
+            "Could not re-read the window tree after the action, so the outcome could not be confirmed; call `get_app_state` to check.".into()
+        } else {
+            "No visible change. Do not repeat this action by itself; call `get_app_state` or ask the person.".into()
+        }
     } else {
         notes.join(" ")
     }
@@ -465,20 +518,26 @@ mod tests {
     fn summarize_outcome_covers_toggle_confirmation_no_change_and_focus_move() {
         let cb_before = NodeSummary { role: "AXCheckBox".into(), label: "Auto-save".into(), value: Some("0".into()), enabled: true };
         let cb_after_on = NodeSummary { value: Some("1".into()), ..cb_before.clone() };
-        let kind = ActionKind::Click {
+        let kind_ok = ActionKind::Click {
             target_role: "AXCheckBox".into(),
-            target_label: "Auto-save".into(),
             before_value: Some("0".into()),
+            after_value: Some("1".into()),
             point_pt: Some([50.0, 50.0]),
         };
-        let b = Observation { title: Some("Prefs".into()), nodes: vec![cb_before.clone()], ..Default::default() };
+        let kind_unchanged = ActionKind::Click {
+            target_role: "AXCheckBox".into(),
+            before_value: Some("0".into()),
+            after_value: Some("0".into()),
+            point_pt: Some([50.0, 50.0]),
+        };
+        let b = Observation { title: Some("Prefs".into()), nodes: Some(vec![cb_before.clone()]), ..Default::default() };
         // Confirmed toggle -> reports update + confirmed.
-        let a_ok = Observation { title: Some("Prefs".into()), nodes: vec![cb_after_on], ..Default::default() };
-        let msg = summarize_outcome(&kind, &b, &a_ok);
+        let a_ok = Observation { title: Some("Prefs".into()), nodes: Some(vec![cb_after_on]), ..Default::default() };
+        let msg = summarize_outcome(&kind_ok, &b, &a_ok);
         assert!(msg.contains("Updated: Auto-save") && msg.contains("State confirmed"), "{msg}");
         // Unconfirmed toggle -> warns not to repeat.
         let a_same = b.clone();
-        let msg_no = summarize_outcome(&kind, &b, &a_same);
+        let msg_no = summarize_outcome(&kind_unchanged, &b, &a_same);
         assert!(msg_no.contains("did not confirm") && msg_no.contains("Do not repeat"), "{msg_no}");
 
         // Plain button click with no tree change and pixel change only far from the click -> "not near the click".
@@ -491,8 +550,83 @@ mod tests {
             }
         }
         let click_at = ActionKind::ClickAt { point_pt: [20.0, 20.0] };
-        let near_msg = summarize_outcome(&click_at, &Observation { frame: Some(bf), ..Default::default() }, &Observation { frame: Some(af), ..Default::default() });
+        let near_msg = summarize_outcome(
+            &click_at,
+            &Observation { nodes: Some(vec![]), frame: Some(bf), ..Default::default() },
+            &Observation { nodes: Some(vec![]), frame: Some(af), ..Default::default() },
+        );
         assert!(near_msg.contains("not near the click"), "{near_msg}");
+    }
+
+    #[test]
+    fn outcome_sanitizes_focus_labels_titles_and_approval_links_and_blocks_other_window_labels() {
+        use std::sync::Arc;
+        use super::super::room::{Place, Win};
+
+        let make_focus = |win_num: u32, label: &str| Focus {
+            window: Win { number: Some(win_num), title: "W".into(), addresses: vec![] },
+            control: Some((
+                Node {
+                    depth: 1,
+                    role: "AXTextField".into(),
+                    subrole: String::new(),
+                    label: label.into(),
+                    value: None,
+                    enabled: true,
+                    address: None,
+                    handle: Arc::new(1usize),
+                },
+                Place { window: Some(win_num), path: vec![0], frame: Some([10, 10, 80, 24]) },
+            )),
+        };
+
+        // 1. Focus moves to a control in the SAME window whose label holds a card number and approval token.
+        let f_before = make_focus(10, "Name");
+        let f_after = make_focus(10, "Card 4532-1234-5678-9010 https://app.manut.xyz/approve/SECRET999");
+        let b = Observation::from_masked(Some("Before".into()), Some(&[]), Some(10), Some(&f_before), None);
+        let a = Observation::from_masked(
+            Some("After https://app.manut.xyz/approve/TITLETOK88".into()),
+            Some(&[]),
+            Some(10),
+            Some(&f_after),
+            None,
+        );
+        let msg = summarize_outcome(&ActionKind::Key, &b, &a);
+        assert!(!msg.contains("4532"), "card digits leaked: {msg}");
+        assert!(!msg.contains("SECRET999"), "focus approval token leaked: {msg}");
+        assert!(!msg.contains("TITLETOK88"), "title approval token leaked: {msg}");
+
+        // 2. Focus moves to a DIFFERENT window: control label from that other window must NOT be emitted.
+        let f_other = make_focus(99, "Private Other Window Control");
+        let a_other = Observation::from_masked(Some("Before".into()), Some(&[]), Some(10), Some(&f_other), None);
+        let msg_other = summarize_outcome(&ActionKind::Key, &b, &a_other);
+        assert!(msg_other.contains("Focus moved to a different window."), "{msg_other}");
+        assert!(!msg_other.contains("Private Other Window Control"), "{msg_other}");
+    }
+
+    #[test]
+    fn type_text_does_not_confirm_unchanged_substring_readback() {
+        let kind = ActionKind::TypeText {
+            appended: "b".into(),
+            before_value: "abc".into(),
+            readback: Some("abc".into()),
+        };
+        let b = Observation { nodes: Some(vec![]), ..Default::default() };
+        let msg = summarize_outcome(&kind, &b, &b);
+        assert!(msg.contains("unclear"), "expected unclear for unchanged substring readback, got: {msg}");
+    }
+
+    #[test]
+    fn failed_after_tree_read_does_not_claim_controls_disappeared() {
+        let b = Observation {
+            title: Some("Doc".into()),
+            nodes: Some(vec![NodeSummary { role: "AXButton".into(), label: "Save".into(), value: None, enabled: true }]),
+            ..Default::default()
+        };
+        let a_failed = Observation { title: Some("Doc".into()), nodes: None, ..Default::default() };
+        let msg = summarize_outcome(&ActionKind::Key, &b, &a_failed);
+        assert!(!msg.contains("disappeared"), "failed AX read must not claim controls disappeared: {msg}");
+        assert!(msg.contains("Could not re-read"), "{msg}");
     }
 
     #[test]

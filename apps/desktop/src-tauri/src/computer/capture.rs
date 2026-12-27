@@ -453,18 +453,69 @@ pub fn capped_dimensions(width_pt: f64, height_pt: f64, max_edge: u32) -> (u32, 
     (((w * scale).round() as u32).max(1), ((h * scale).round() as u32).max(1))
 }
 
+/// One-shot callback handoff slot that drops late owning results immediately if the waiter already timed out.
+#[cfg(any(target_os = "macos", test))]
+struct WaitSlot<T> {
+    state: std::sync::Mutex<WaitState<T>>,
+    cv: std::sync::Condvar,
+}
+
+#[cfg(any(target_os = "macos", test))]
+struct WaitState<T> {
+    value: Option<Result<T, String>>,
+    abandoned: bool,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl<T> WaitSlot<T> {
+    fn new() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            state: std::sync::Mutex::new(WaitState { value: None, abandoned: false }),
+            cv: std::sync::Condvar::new(),
+        })
+    }
+
+    fn deliver(&self, res: Result<T, String>) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.abandoned {
+            // Waiter already timed out: drop `res` (and any retained OS guard inside it) immediately.
+            drop(res);
+            return;
+        }
+        st.value = Some(res);
+        self.cv.notify_all();
+    }
+
+    fn wait_until(&self, deadline: std::time::Instant, timeout_msg: &str) -> Result<T, String> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while st.value.is_none() {
+            let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                st.abandoned = true;
+                return Err(timeout_msg.into());
+            };
+            let (guard, timed_out) = self.cv.wait_timeout(st, rem).unwrap_or_else(|e| e.into_inner());
+            st = guard;
+            if timed_out.timed_out() && st.value.is_none() {
+                st.abandoned = true;
+                return Err(timeout_msg.into());
+            }
+        }
+        st.value.take().unwrap()
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub mod macos {
     use std::ffi::c_void;
-    use std::sync::{Arc, Condvar, Mutex};
-    use std::time::Duration;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use block2::RcBlock;
     use objc2::encode::{Encode, Encoding, RefEncode};
     use objc2::msg_send;
     use objc2::runtime::{AnyClass, AnyObject, Bool};
 
-    use super::{capped_dimensions, RgbaFrame};
+    use super::{capped_dimensions, RgbaFrame, WaitSlot};
 
     /// Maximum pixel edge for a captured window picture (matching Freefall's `CaptureOptions.maxEdge`).
     const MAX_EDGE: u32 = 1280;
@@ -559,36 +610,64 @@ pub mod macos {
         ) -> CGImageRef;
     }
 
-    /// `kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big` (RGBA8 byte order).
-    const RGBA8_BITMAP_INFO: u32 = 1 | (2 << 12);
+    /// `kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big` (big-endian RGBA8 byte order: `4 << 12`).
+    const RGBA8_BITMAP_INFO: u32 = 1 | (4 << 12);
+
+    /// Owning RAII wrapper for a retained Objective-C object crossing a ScreenCaptureKit completion handler.
+    struct RetainedObj(*mut AnyObject);
+    // SAFETY: Objective-C retain/release is thread-safe and ownership is transferred uniquely through `WaitSlot`.
+    unsafe impl Send for RetainedObj {}
+    impl Drop for RetainedObj {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                let _: () = unsafe { msg_send![self.0, release] };
+            }
+        }
+    }
+
+    /// Owning RAII wrapper for a retained `CGImageRef` crossing a ScreenCaptureKit completion handler.
+    struct RetainedCgImage(CGImageRef);
+    // SAFETY: `CGImageRef` is immutable and ref-counted thread-safely via `CGImageRetain`/`CGImageRelease`.
+    unsafe impl Send for RetainedCgImage {}
+    impl Drop for RetainedCgImage {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CGImageRelease(self.0) };
+            }
+        }
+    }
+
+    /// Captures one window (`window_id`) through ScreenCaptureKit within the default timeout.
+    pub fn capture_window_rgba(window_id: u32, crop_global: Option<[f64; 4]>) -> Result<RgbaFrame, String> {
+        capture_window_rgba_within(window_id, crop_global, CAPTURE_TIMEOUT)
+    }
 
     /// Captures one window (`window_id`) through ScreenCaptureKit (`SCShareableContent` +
     /// `SCContentFilter(desktopIndependentWindow:)` + `SCScreenshotManager`), optionally cropped to `crop_global`
-    /// (global Quartz points). Strictly refuses to call ScreenCaptureKit unless `CGPreflightScreenCaptureAccess()`
-    /// already returned true.
-    pub fn capture_window_rgba(window_id: u32, crop_global: Option<[f64; 4]>) -> Result<RgbaFrame, String> {
+    /// (global Quartz points), sharing one total `budget` deadline across both async callbacks. Strictly refuses to
+    /// call ScreenCaptureKit unless `CGPreflightScreenCaptureAccess()` already returned true.
+    pub fn capture_window_rgba_within(window_id: u32, crop_global: Option<[f64; 4]>, budget: Duration) -> Result<RgbaFrame, String> {
         if !crate::computer::mac::screen_granted() {
             return Err("macOS has not given Manut AI Screen capture.".into());
         }
+        let deadline = Instant::now() + budget.min(CAPTURE_TIMEOUT);
         let sc_content_cls = AnyClass::get(c"SCShareableContent").ok_or("ScreenCaptureKit is unavailable on this macOS.")?;
         let sc_filter_cls = AnyClass::get(c"SCContentFilter").ok_or("SCContentFilter is unavailable on this macOS.")?;
         let sc_cfg_cls = AnyClass::get(c"SCStreamConfiguration").ok_or("SCStreamConfiguration is unavailable on this macOS.")?;
         let sc_shot_cls = AnyClass::get(c"SCScreenshotManager").ok_or("SCScreenshotManager is unavailable on this macOS.")?;
 
         // Step 1: Fetch shareable windows and find the exact single SCWindow matching `window_id`.
-        let content_pair = Arc::new((Mutex::new(None::<Result<usize, String>>), Condvar::new()));
-        let content_cb_pair = Arc::clone(&content_pair);
+        let content_slot: Arc<WaitSlot<RetainedObj>> = WaitSlot::new();
+        let content_cb_slot = Arc::clone(&content_slot);
         let content_block: RcBlock<dyn Fn(*mut AnyObject, *mut AnyObject)> = RcBlock::new(move |content: *mut AnyObject, err: *mut AnyObject| {
             let res = if !err.is_null() || content.is_null() {
                 Err("ScreenCaptureKit could not list windows.".into())
             } else {
-                // Retain the shareable content object across the completion handler boundary.
+                // Retain the shareable content object inside an owning guard so late timeouts still release it.
                 let retained: *mut AnyObject = unsafe { msg_send![content, retain] };
-                Ok(retained as usize)
+                Ok(RetainedObj(retained))
             };
-            let mut slot = content_cb_pair.0.lock().unwrap_or_else(|e| e.into_inner());
-            *slot = Some(res);
-            content_cb_pair.1.notify_all();
+            content_cb_slot.deliver(res);
         });
         unsafe {
             let _: () = msg_send![
@@ -598,16 +677,8 @@ pub mod macos {
                 completionHandler: &*content_block
             ];
         }
-        let content_ptr = wait_pair(&content_pair, "ScreenCaptureKit timed out listing windows.")? as *mut AnyObject;
-        struct ObjGuard(*mut AnyObject);
-        impl Drop for ObjGuard {
-            fn drop(&mut self) {
-                if !self.0.is_null() {
-                    let _: () = unsafe { msg_send![self.0, release] };
-                }
-            }
-        }
-        let _content_guard = ObjGuard(content_ptr);
+        let content_guard = content_slot.wait_until(deadline, "ScreenCaptureKit timed out listing windows.")?;
+        let content_ptr = content_guard.0;
 
         // Locate the single target SCWindow by its CGWindowID.
         let (target_win, win_rect): (*mut AnyObject, ScRect) = unsafe {
@@ -643,7 +714,7 @@ pub mod macos {
         if filter_ptr.is_null() {
             return Err("ScreenCaptureKit could not make a window filter.".into());
         }
-        let _filter_guard = ObjGuard(filter_ptr);
+        let _filter_guard = RetainedObj(filter_ptr);
 
         let cfg_ptr: *mut AnyObject = unsafe {
             let alloc: *mut AnyObject = msg_send![sc_cfg_cls, alloc];
@@ -652,7 +723,7 @@ pub mod macos {
         if cfg_ptr.is_null() {
             return Err("ScreenCaptureKit could not make a stream configuration.".into());
         }
-        let _cfg_guard = ObjGuard(cfg_ptr);
+        let _cfg_guard = RetainedObj(cfg_ptr);
 
         let (region, target_w, target_h) = if let Some([cx, cy, cw, ch]) = crop_global {
             let rx0 = cx.max(win_rect.origin.x);
@@ -685,19 +756,17 @@ pub mod macos {
             let _: () = msg_send![cfg_ptr, setShouldBeOpaque: Bool::YES];
         }
 
-        // Step 3: Capture a single CGImage via SCScreenshotManager.
-        let img_pair = Arc::new((Mutex::new(None::<Result<usize, String>>), Condvar::new()));
-        let img_cb_pair = Arc::clone(&img_pair);
+        // Step 3: Capture a single CGImage via SCScreenshotManager within the remaining deadline.
+        let img_slot: Arc<WaitSlot<RetainedCgImage>> = WaitSlot::new();
+        let img_cb_slot = Arc::clone(&img_slot);
         let shot_block: RcBlock<dyn Fn(CGImageRef, *mut AnyObject)> = RcBlock::new(move |img: CGImageRef, err: *mut AnyObject| {
             let res = if !err.is_null() || img.is_null() {
                 Err("ScreenCaptureKit gave no picture of the window.".into())
             } else {
                 let retained = unsafe { CGImageRetain(img) };
-                Ok(retained as usize)
+                Ok(RetainedCgImage(retained))
             };
-            let mut slot = img_cb_pair.0.lock().unwrap_or_else(|e| e.into_inner());
-            *slot = Some(res);
-            img_cb_pair.1.notify_all();
+            img_cb_slot.deliver(res);
         });
         unsafe {
             let _: () = msg_send![
@@ -707,26 +776,8 @@ pub mod macos {
                 completionHandler: &*shot_block
             ];
         }
-        let cg_img = wait_pair(&img_pair, "ScreenCaptureKit timed out capturing the window.")? as CGImageRef;
-        let frame = cgimage_to_rgba(cg_img, region);
-        unsafe { CGImageRelease(cg_img) };
-        frame
-    }
-
-    fn wait_pair<T>(pair: &Arc<(Mutex<Option<Result<T, String>>>, Condvar)>, timeout_msg: &str) -> Result<T, String> {
-        let mut slot = pair.0.lock().unwrap_or_else(|e| e.into_inner());
-        let deadline = std::time::Instant::now() + CAPTURE_TIMEOUT;
-        while slot.is_none() {
-            let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
-                return Err(timeout_msg.into());
-            };
-            let (guard, timed_out) = pair.1.wait_timeout(slot, rem).unwrap_or_else(|e| e.into_inner());
-            slot = guard;
-            if timed_out.timed_out() && slot.is_none() {
-                return Err(timeout_msg.into());
-            }
-        }
-        slot.take().unwrap()
+        let cg_guard = img_slot.wait_until(deadline, "ScreenCaptureKit timed out capturing the window.")?;
+        cgimage_to_rgba(cg_guard.0, region)
     }
 
     fn cgimage_to_rgba(img: CGImageRef, region: [f64; 4]) -> Result<RgbaFrame, String> {
@@ -796,10 +847,61 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_imageio_encodes_rgba_frame_without_a_window() {
-        let frame = RgbaFrame::new_solid(16, 12, [0.0, 0.0, 16.0, 12.0], [20, 40, 60, 255]);
+        use core_foundation::base::TCFType;
+        use core_foundation::data::{CFData, CFDataRef};
+        use std::ffi::c_void;
+
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGDataProviderCreateWithData(info: *mut c_void, data: *const c_void, size: usize, release: *const c_void) -> *const c_void;
+            fn CGDataProviderRelease(provider: *const c_void);
+            fn CGImageCreateWithPNGDataProvider(source: *const c_void, decode: *const f64, should_interpolate: bool, intent: i32) -> *const c_void;
+            fn CGImageGetDataProvider(image: *const c_void) -> *const c_void;
+            fn CGDataProviderCopyData(provider: *const c_void) -> CFDataRef;
+            fn CGImageRelease(image: *const c_void);
+        }
+
+        // Two distinct asymmetric RGBA pixels including exact MASK_RGBA `[24, 24, 28, 255]`.
+        let mut frame = RgbaFrame::new_solid(2, 1, [0.0, 0.0, 2.0, 1.0], [24, 24, 28, 255]);
+        frame.pixels[4..8].copy_from_slice(&[10, 90, 200, 255]);
         let png = macos::rgba_to_png_macos(&frame).unwrap();
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
-        assert!(png.len() > 24);
+
+        // Decode the PNG directly through libpng/CoreGraphics (independent of RGBA8_BITMAP_INFO) to verify byte order.
+        unsafe {
+            let prov = CGDataProviderCreateWithData(std::ptr::null_mut(), png.as_ptr() as *const c_void, png.len(), std::ptr::null());
+            assert!(!prov.is_null());
+            let img = CGImageCreateWithPNGDataProvider(prov, std::ptr::null(), false, 0);
+            CGDataProviderRelease(prov);
+            assert!(!img.is_null());
+            let decoded_ref = CGDataProviderCopyData(CGImageGetDataProvider(img));
+            CGImageRelease(img);
+            assert!(!decoded_ref.is_null());
+            let decoded = CFData::wrap_under_create_rule(decoded_ref);
+            assert_eq!(decoded.bytes(), &[24, 24, 28, 255, 10, 90, 200, 255]);
+        }
+    }
+
+    #[test]
+    fn wait_slot_drops_late_result_after_timeout() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        struct Counted(Arc<AtomicUsize>);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let drops = Arc::new(AtomicUsize::new(0));
+        let slot: Arc<WaitSlot<Counted>> = WaitSlot::new();
+        let err = slot.wait_until(Instant::now() - Duration::from_millis(1), "timed out");
+        assert!(err.is_err());
+        // Late callback delivers an owning guard after timeout; it must be dropped immediately, never leaked.
+        slot.deliver(Ok(Counted(Arc::clone(&drops))));
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
     }
 
     #[test]

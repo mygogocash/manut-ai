@@ -289,8 +289,8 @@ mod tests {
             "App: TextEdit\nWindow: Untitled\nControl: button “Save”\nThe control's name is the one TextEdit gives it (a web page names its own controls), so check it is the one you mean."
         );
         assert_eq!(card["tool"]["computer"]["control"], "button “Save”");
-        // a small picture of the control as it is at the ask, for the page to draw
-        assert_eq!(card["tool"]["computer"]["picture"], crate::computer::hub::base64(b"\x89PNG control"));
+        // a small masked picture of the control as it is at the ask, for the page to draw
+        assert!(card["tool"]["computer"]["picture"].as_str().is_some_and(|s| s.starts_with("iVBORw0KGgo")));
         // never "for this session", which would let Claude Code act again unasked
         assert!(a.on_input(Input::Approve { request_id: "r2".into(), choice: "session".into() }).is_err());
         assert_eq!(room.run("click", &click).text, NO_YES);

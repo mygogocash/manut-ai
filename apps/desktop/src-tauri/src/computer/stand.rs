@@ -151,6 +151,10 @@ pub struct Stand {
     scroll_hook: Mutex<Option<Arc<dyn Fn(i32, f64, f64, i32, i32) -> Result<(), String> + Send + Sync>>>,
     /// When true, `place()` returns `frame: None` to test fail-closed picture masking when frames cannot be read.
     hide_frames: AtomicBool,
+    /// Optional occluding window `(pid, window_number, [x, y, w, h])` positioned on top of other windows at `(x, y)`.
+    occluder: Mutex<Option<(i32, u32, [i64; 4])>>,
+    /// When true, `tree()` returns `Err` to test failed post-action AX observation handling.
+    fail_tree: AtomicBool,
 }
 
 impl Stand {
@@ -213,6 +217,8 @@ impl Stand {
             frame_hook: Mutex::new(None),
             scroll_hook: Mutex::new(None),
             hide_frames: AtomicBool::new(false),
+            occluder: Mutex::new(None),
+            fail_tree: AtomicBool::new(false),
         }
     }
 
@@ -234,6 +240,16 @@ impl Stand {
     /// Makes `place()` report `frame: None` so tests verify fail-closed picture refusal when frames cannot be read.
     pub fn set_hide_frames(&self, hide: bool) {
         self.hide_frames.store(hide, Ordering::SeqCst);
+    }
+
+    /// Places an occluding window `(pid, window_number, rect)` above all other windows for `window_at_point` tests.
+    pub fn set_occluding_window(&self, occluder: Option<(i32, u32, [i64; 4])>) {
+        *self.occluder.lock_or_recover() = occluder;
+    }
+
+    /// Makes `tree()` fail with an AX error so tests verify observation failures are never mistaken for empty windows.
+    pub fn set_fail_tree(&self, fail: bool) {
+        self.fail_tree.store(fail, Ordering::SeqCst);
     }
 
     /// Appends a control node to window `w` of app `pid` (e.g. simulating dynamic UI appearing for `wait_until`).
@@ -387,6 +403,9 @@ impl Desk for Stand {
     }
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {
         self.note(format!("tree {pid} {window}"));
+        if self.fail_tree.load(Ordering::SeqCst) {
+            return Err("accessibility tree could not be read".into());
+        }
         let n = self.nodes.lock_or_recover().get(&(pid, window)).map_or(0, Vec::len);
         Ok((0..n).filter_map(|i| self.node(pid, window, i)).collect())
     }
@@ -424,9 +443,13 @@ impl Desk for Stand {
         self.nodes.lock_or_recover().get(&(pid, w))?.get(i)?;
         self.win(pid, w)
     }
-    fn snapshot(&self, place: &Place) -> Result<Vec<u8>, String> {
-        self.note(format!("snapshot {} {:?}", place.window.unwrap_or(0), place.frame.unwrap_or_default()));
-        Ok(b"\x89PNG control".to_vec())
+    fn window_at_point(&self, x: f64, y: f64) -> Option<(i32, u32)> {
+        if let Some((pid, win, r)) = *self.occluder.lock_or_recover() {
+            if r[2] > 0 && r[3] > 0 && x >= r[0] as f64 && x < (r[0] + r[2]) as f64 && y >= r[1] as f64 && y < (r[1] + r[3]) as f64 {
+                return Some((pid, win));
+            }
+        }
+        None
     }
     fn focus(&self, pid: i32) -> Option<Focus> {
         let w = self.focused.lock_or_recover().get(&pid).copied().unwrap_or(Some(0))?;

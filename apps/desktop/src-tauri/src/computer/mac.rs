@@ -91,6 +91,7 @@ extern "C" {
     fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
     fn CGEventPost(tap: u32, event: CGEventRef);
     fn CGEventPostToPid(pid: i32, event: CGEventRef);
+    static kCGWindowNumber: CFStringRef;
     static kCGWindowLayer: CFStringRef;
     static kCGWindowOwnerPID: CFStringRef;
     static kCGWindowOwnerName: CFStringRef;
@@ -752,6 +753,52 @@ impl Desk for Mac {
         sck::capture_window_rgba(id, None).map(Some)
     }
 
+    fn capture_rgba_within(&self, pid: i32, window: usize, budget: std::time::Duration) -> Result<Option<RgbaFrame>, String> {
+        let win = Mac::window(pid, window)?;
+        get_window().ok_or("this macOS does not say which window it is")?;
+        let id = window_number(&win).ok_or("this window has no picture (it may be minimized)")?;
+        sck::capture_window_rgba_within(id, None, budget).map(Some)
+    }
+
+    fn window_at_point(&self, x: f64, y: f64) -> Option<(i32, u32)> {
+        let list = unsafe { CGWindowListCopyWindowInfo(LIST_ALL, 0) };
+        if list.is_null() {
+            return None;
+        }
+        let list: CFArray = unsafe { CFArray::wrap_under_create_rule(list) };
+        for p in list.iter() {
+            if p.is_null() {
+                continue;
+            }
+            let d: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(*p as CFDictionaryRef) };
+            let num = |k: CFStringRef| d.find(unsafe { CFString::wrap_under_get_rule(k) }).and_then(|v| v.downcast::<CFNumber>());
+            let layer = num(unsafe { kCGWindowLayer }).and_then(|n| n.to_i64()).unwrap_or(0);
+            let alpha = num(unsafe { kCGWindowAlpha }).and_then(|n| n.to_f64()).unwrap_or(1.0);
+            if layer < 0 || alpha <= 0.01 {
+                continue;
+            }
+            let Some(pid) = num(unsafe { kCGWindowOwnerPID }).and_then(|n| n.to_i64()) else { continue };
+            let Some(wid) = num(unsafe { kCGWindowNumber }).and_then(|n| n.to_i64()) else { continue };
+            let hit = d
+                .find(unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) })
+                .and_then(|v| v.downcast::<CFDictionary>())
+                .map(|b| {
+                    let mut r = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 0.0, height: 0.0 } };
+                    let read = unsafe { CGRectMakeWithDictionaryRepresentation(b.as_concrete_TypeRef(), &mut r) };
+                    read && r.size.width > 0.0 && r.size.height > 0.0
+                        && x >= r.origin.x
+                        && x < r.origin.x + r.size.width
+                        && y >= r.origin.y
+                        && y < r.origin.y + r.size.height
+                })
+                .unwrap_or(false);
+            if hit {
+                return Some((pid as i32, wid as u32));
+            }
+        }
+        None
+    }
+
     fn encode_png(&self, frame: &RgbaFrame) -> Result<Vec<u8>, String> {
         let out = sck::rgba_to_png_macos(frame)?;
         if out.len() > PICTURE_BYTES {
@@ -791,13 +838,6 @@ impl Desk for Mac {
 
     fn window_of(&self, handle: &Handle) -> Option<Win> {
         ax(handle)?.window_facts()
-    }
-
-    fn snapshot(&self, place: &Place) -> Result<Vec<u8>, String> {
-        let id = place.window.ok_or("the window has no number")?;
-        let [x, y, w, h] = place.frame.ok_or("the control has no frame")?;
-        let frame = sck::capture_window_rgba(id, Some([x as f64, y as f64, w as f64, h as f64]))?;
-        sck::rgba_to_png_macos(&frame)
     }
 
     fn focus(&self, pid: i32) -> Option<Focus> {
@@ -857,7 +897,12 @@ impl Desk for Mac {
         if err == 0 { Ok(()) } else { Err(ax_error(err, "appending text")) }
     }
 
-    fn scroll(&self, _pid: i32, x: f64, y: f64, dx: i32, dy: i32) -> Result<(), String> {
+    fn scroll(&self, pid: i32, x: f64, y: f64, dx: i32, dy: i32) -> Result<(), String> {
+        // Refuse immediately if another app's window now covers (x, y) in front-to-back window order.
+        match self.window_at_point(x, y) {
+            Some((top_pid, _)) if top_pid == pid => {}
+            _ => return Err("Another window is covering that spot, so nothing was scrolled.".into()),
+        }
         let pos = CGPoint { x, y };
         // Position the pointer at the target point with a tagged move event so the scroll lands inside the target pane.
         let mv = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_MOUSE_MOVED, pos, 0) };
@@ -882,7 +927,12 @@ impl Desk for Mac {
         Ok(())
     }
 
-    fn click_at(&self, _pid: i32, x: f64, y: f64) -> Result<(), String> {
+    fn click_at(&self, pid: i32, x: f64, y: f64) -> Result<(), String> {
+        // Refuse immediately if another app's window now covers (x, y) in front-to-back window order.
+        match self.window_at_point(x, y) {
+            Some((top_pid, _)) if top_pid == pid => {}
+            _ => return Err("Another window is covering that spot, so nothing was clicked.".into()),
+        }
         let pos = CGPoint { x, y };
         let mv = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_MOUSE_MOVED, pos, 0) };
         if !mv.is_null() {

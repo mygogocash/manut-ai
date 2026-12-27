@@ -43,9 +43,10 @@ fn is_caret_rect(r: [i32; 4]) -> bool {
 }
 
 /// Waits for a window to settle using real wall-clock sleep, capped at [`MAX_SETTLE_MS`] (2 seconds).
+/// `sample` receives the remaining time budget so native captures stay inside the 2-second cap.
 pub fn wait_for_calm<S, A>(sample: S, should_abort: A) -> SettleOutcome
 where
-    S: FnMut() -> Option<RgbaFrame>,
+    S: FnMut(Duration) -> Option<RgbaFrame>,
     A: Fn() -> bool,
 {
     let start = Instant::now();
@@ -71,7 +72,7 @@ pub fn wait_for_calm_with_clock<S, A, N, L>(
     poll_ms: u64,
 ) -> SettleOutcome
 where
-    S: FnMut() -> Option<RgbaFrame>,
+    S: FnMut(Duration) -> Option<RgbaFrame>,
     A: Fn() -> bool,
     N: FnMut() -> u64,
     L: FnMut(u64),
@@ -79,18 +80,25 @@ where
     if should_abort() {
         return SettleOutcome::Aborted;
     }
-    let Some(first) = sample() else {
-        return SettleOutcome::Unavailable;
+    // Start the 2-second cap BEFORE the first capture so slow frame capture time counts against the deadline.
+    let start = now_ms();
+    let Some(first) = sample(Duration::from_millis(max_settle_ms)) else {
+        return if should_abort() { SettleOutcome::Aborted } else { SettleOutcome::Unavailable };
     };
+    if should_abort() {
+        return SettleOutcome::Aborted;
+    }
     if !first.valid() {
         return SettleOutcome::Unavailable;
+    }
+    if now_ms().saturating_sub(start) >= max_settle_ms {
+        return SettleOutcome::Calm { frames_checked: 1 };
     }
     let mut gate = FrameGate::default();
     let g0 = FrameGate::grid_rgba(&first.pixels, first.width as usize, first.height as usize);
     let _ = gate.feed(&g0, first.width as i32, first.height as i32);
 
-    let start = now_ms();
-    let mut last_change_at = start;
+    let mut last_change_at = now_ms();
     let mut last_changed_rect = [0i32; 4];
     let mut saw_real_change = false;
     let mut frames_checked = 1usize;
@@ -113,11 +121,27 @@ where
         if should_abort() {
             return SettleOutcome::Aborted;
         }
-        let Some(frame) = sample() else {
-            return SettleOutcome::Unavailable;
+        let rem_for_capture = max_settle_ms.saturating_sub(now_ms().saturating_sub(start));
+        if rem_for_capture == 0 {
+            return if saw_real_change {
+                SettleOutcome::StillMoving { frames_checked, changed_rect: last_changed_rect }
+            } else {
+                SettleOutcome::Calm { frames_checked }
+            };
+        }
+        let Some(frame) = sample(Duration::from_millis(rem_for_capture)).filter(|f| f.valid()) else {
+            if should_abort() {
+                return SettleOutcome::Aborted;
+            }
+            // Fail closed if motion was already detected before capture dropped out.
+            return if saw_real_change {
+                SettleOutcome::StillMoving { frames_checked, changed_rect: last_changed_rect }
+            } else {
+                SettleOutcome::Unavailable
+            };
         };
-        if !frame.valid() {
-            return SettleOutcome::Unavailable;
+        if should_abort() {
+            return SettleOutcome::Aborted;
         }
         frames_checked += 1;
         let t = now_ms();
@@ -165,7 +189,7 @@ mod tests {
     fn calm_window_settles_quickly() {
         let clock = Cell::new(0u64);
         let outcome = wait_for_calm_with_clock(
-            || Some(solid_frame(200, [0.0, 0.0, 256.0, 160.0])),
+            |_| Some(solid_frame(200, [0.0, 0.0, 256.0, 160.0])),
             || false,
             || clock.get(),
             |ms| clock.set(clock.get() + ms),
@@ -182,7 +206,7 @@ mod tests {
         let clock = Cell::new(0u64);
         let step = Cell::new(0usize);
         let outcome = wait_for_calm_with_clock(
-            || {
+            |_| {
                 let s = step.get();
                 step.set(s + 1);
                 // Changes for first 4 frames, then holds steady.
@@ -205,7 +229,7 @@ mod tests {
         let clock = Cell::new(0u64);
         let step = Cell::new(0usize);
         let outcome = wait_for_calm_with_clock(
-            || {
+            |_| {
                 let s = step.get();
                 step.set(s + 1);
                 let shade = if s % 2 == 0 { 40 } else { 220 };
@@ -227,7 +251,7 @@ mod tests {
         let clock = Cell::new(0u64);
         let step = Cell::new(0usize);
         let outcome = wait_for_calm_with_clock(
-            || {
+            |_| {
                 let s = step.get();
                 step.set(s + 1);
                 Some(solid_frame(200, [(s as f64) * 5.0, 80.0, 256.0, 160.0]))
@@ -247,7 +271,7 @@ mod tests {
         let clock = Cell::new(0u64);
         let step = Cell::new(0usize);
         let outcome = wait_for_calm_with_clock(
-            || {
+            |_| {
                 let s = step.get();
                 step.set(s + 1);
                 let mut f = solid_frame(240, [0.0, 0.0, 256.0, 160.0]);
@@ -277,7 +301,7 @@ mod tests {
         let clock = Cell::new(0u64);
         let calls = Cell::new(0usize);
         let outcome = wait_for_calm_with_clock(
-            || Some(solid_frame(100, [0.0, 0.0, 256.0, 160.0])),
+            |_| Some(solid_frame(100, [0.0, 0.0, 256.0, 160.0])),
             || {
                 let c = calls.get();
                 calls.set(c + 1);
@@ -290,6 +314,53 @@ mod tests {
             POLL_MS,
         );
         assert_eq!(outcome, SettleOutcome::Aborted);
+    }
+
+    #[test]
+    fn dropped_frame_after_motion_returns_still_moving() {
+        let clock = Cell::new(0u64);
+        let step = Cell::new(0usize);
+        let outcome = wait_for_calm_with_clock(
+            |_| {
+                let s = step.get();
+                step.set(s + 1);
+                match s {
+                    0 => Some(solid_frame(40, [0.0, 0.0, 256.0, 160.0])),
+                    1 => Some(solid_frame(220, [0.0, 0.0, 256.0, 160.0])),
+                    _ => None,
+                }
+            },
+            || false,
+            || clock.get(),
+            |ms| clock.set(clock.get() + ms),
+            QUIET_MS,
+            MAX_SETTLE_MS,
+            POLL_MS,
+        );
+        assert!(matches!(outcome, SettleOutcome::StillMoving { frames_checked: 2, .. }), "{outcome:?}");
+    }
+
+    #[test]
+    fn slow_first_capture_counts_against_two_second_cap() {
+        let clock = Cell::new(0u64);
+        let calls = Cell::new(0usize);
+        let outcome = wait_for_calm_with_clock(
+            |budget| {
+                assert_eq!(budget, Duration::from_millis(MAX_SETTLE_MS));
+                calls.set(calls.get() + 1);
+                // First capture itself takes 2.1 seconds, exhausting the 2-second cap immediately.
+                clock.set(clock.get() + 2_100);
+                Some(solid_frame(120, [0.0, 0.0, 256.0, 160.0]))
+            },
+            || false,
+            || clock.get(),
+            |ms| clock.set(clock.get() + ms),
+            QUIET_MS,
+            MAX_SETTLE_MS,
+            POLL_MS,
+        );
+        assert_eq!(calls.get(), 1);
+        assert_eq!(outcome, SettleOutcome::Calm { frames_checked: 1 });
     }
 
     #[test]

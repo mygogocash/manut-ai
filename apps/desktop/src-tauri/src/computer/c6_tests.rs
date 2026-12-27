@@ -46,6 +46,14 @@ fn look(r: &Room, app: &str) -> Reply {
     r.run(LOOK, &args)
 }
 
+fn look_with_picture(r: &Room, app: &str) -> Reply {
+    let args = json!({"app": app, "picture": true});
+    if let Decision::Card(a) = r.ask(LOOK, &args) {
+        assert!(r.answered(LOOK, &args, &a));
+    }
+    r.run(LOOK, &args)
+}
+
 fn allow_and_run(r: &Room, tool: &str, args: &Value) -> Reply {
     let a = card(r, tool, args);
     assert!(r.answered(tool, args, &a));
@@ -450,4 +458,305 @@ fn the_tree_only_road_finishes_the_ten_sample_jobs() {
 
     // Confirm zero pictures or screen captures were ever requested across all 10 jobs!
     assert!(!s.calls().iter().any(|c| c.starts_with("picture") || c.starts_with("capture") || c.starts_with("snapshot")), "tree-only jobs must not capture pictures: {:?}", s.calls());
+}
+
+/// CodeRabbit #3: overlapping window of another app covering `(x, y)` blocks BOTH `click_at` and `scroll` at ask and
+/// again at run so the occluding window never receives an event approved for TextEdit.
+#[test]
+fn overlapping_window_blocks_click_at_and_scroll_at_ask_and_run() {
+    let s = Arc::new(Stand::new());
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+
+    let spot = json!({"app": "TextEdit", "x": 450.0, "y": 320.0});
+    let sc = json!({"app": "TextEdit", "direction": "down", "amount": 3});
+
+    // 1. Occluded already at ask time -> both click_at and scroll are refused before any card.
+    s.set_occluding_window(Some((super::stand::NOTES, 4000, [100, 80, 600, 400])));
+    assert!(refused(&r, CLICK_AT, &spot).contains("Another window is covering"));
+    assert!(refused(&r, SCROLL, &sc).contains("Another window is covering"));
+
+    // 2. Clear at ask time, then an overlapping window moves over the spot BEFORE run -> both refuse with zero events!
+    s.set_occluding_window(None);
+    let spot_card = card(&r, CLICK_AT, &spot);
+    assert!(r.answered(CLICK_AT, &spot, &spot_card));
+    s.set_occluding_window(Some((super::stand::NOTES, 4000, [400, 280, 120, 120])));
+    let res_click = r.run(CLICK_AT, &spot);
+    assert!(res_click.error && res_click.text.contains("Another window is covering"), "{}", res_click.text);
+
+    s.set_occluding_window(None);
+    let sc_card = card(&r, SCROLL, &sc);
+    assert!(r.answered(SCROLL, &sc, &sc_card));
+    s.set_occluding_window(Some((super::stand::NOTES, 4000, [100, 80, 600, 400])));
+    let res_scroll = r.run(SCROLL, &sc);
+    assert!(res_scroll.error && res_scroll.text.contains("Another window is covering"), "{}", res_scroll.text);
+
+    assert!(s.acts().is_empty(), "occluding window must receive zero click_at or scroll events: {:?}", s.acts());
+}
+
+/// CodeRabbit #5: two checkboxes sharing the same label confirm the clicked control by handle identity, not by the
+/// first matching label in the tree.
+#[test]
+fn duplicate_checkbox_labels_confirm_clicked_control_by_identity() {
+    let s = Arc::new(Stand::new().no_screen());
+    let r = room_with(s.clone());
+    let mut cb1 = f("AXCheckBox", "Enable");
+    cb1.value = Some("0".into());
+    let mut cb2 = f("AXCheckBox", "Enable");
+    cb2.value = Some("0".into());
+    s.push_node(TEXTEDIT, 0, cb1); // index 6 -> element_index 7
+    s.push_node(TEXTEDIT, 0, cb2); // index 7 -> element_index 8
+    look(&r, "TextEdit");
+
+    let s2 = s.clone();
+    s.on_press(Some(Arc::new(move || {
+        // Only the SECOND checkbox changes; the first stays "0".
+        s2.change(TEXTEDIT, 0, 7, |x| x.value = Some("1".into()));
+        Ok(())
+    })));
+    let res = allow_and_run(&r, CLICK, &json!({"app": "TextEdit", "element_index": 8}));
+    assert!(!res.error && res.text.contains("State confirmed (1)"), "{}", res.text);
+}
+
+/// CodeRabbit #9: empty or truncated trees (`MAX_NODES` or `MAX_DEPTH`) refuse to send any picture so unwalked
+/// sensitive controls can never leak unmasked.
+#[test]
+fn truncated_or_empty_tree_refuses_to_send_any_picture() {
+    let s = Arc::new(Stand::new());
+    let r = room_with(s.clone());
+
+    // Push a node at MAX_DEPTH (30) -> tree is truncated at depth limit.
+    let mut deep = f("AXStaticText", "Nested");
+    deep.depth = Some(super::room::MAX_DEPTH);
+    s.push_node(TEXTEDIT, 0, deep);
+    let rep_depth = look_with_picture(&r, "TextEdit");
+    assert!(rep_depth.image.is_none(), "truncated-depth tree must send no picture");
+    assert!(rep_depth.text.contains("No picture:"), "{}", rep_depth.text);
+
+    // Fill a fresh room's window to MAX_NODES (400) -> tree is truncated at node limit.
+    let s2 = Arc::new(Stand::new());
+    let r2 = room_with(s2.clone());
+    for i in 0..super::room::MAX_NODES {
+        s2.push_node(TEXTEDIT, 0, f("AXStaticText", &format!("Row {i}")));
+    }
+    let rep_nodes = look_with_picture(&r2, "TextEdit");
+    assert!(rep_nodes.image.is_none(), "truncated-node-count tree must send no picture");
+    assert!(rep_nodes.text.contains("No picture:"), "{}", rep_nodes.text);
+}
+
+/// CodeRabbit #11 and #14: a field with generic label "Payment" holding a card number stays tracked in `Look.sensitive`
+/// after `look` masks its tree text, so `type_text`, `click`, and overlapping `click_at` ask-card previews ALL paint
+/// solid `MASK_RGBA` over the card pixels.
+#[test]
+fn card_previews_mask_sensitive_payment_fields_even_after_look_redaction() {
+    let s = Arc::new(Stand::new());
+    let mut pay = f("AXTextField", "Payment");
+    pay.value = Some(synth_luhn_card(11));
+    pay.frame = [200, 200, 160, 28];
+    s.push_node(TEXTEDIT, 0, pay); // index 6 -> element_index 7
+
+    // Distinct bright red pixels inside the Payment field so any unmasked pixel is immediately detected.
+    s.on_frame(Some(Arc::new(|_pid, _w| {
+        let mut frame = RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [240, 240, 240, 255]);
+        for y in 120..148 {
+            for x in 100..260 {
+                let idx = (y * 600 + x) * 4;
+                frame.pixels[idx..idx + 4].copy_from_slice(&[220, 20, 20, 255]);
+            }
+        }
+        Some(frame)
+    })));
+
+    let r = room_with(s.clone());
+    let seen = look(&r, "TextEdit");
+    assert!(seen.text.contains("[hidden: card]"), "{}", seen.text);
+
+    // 1. `type_text` card preview on the Payment field itself must paint solid MASK_RGBA (never red).
+    let tt_card = card(&r, TYPE_TEXT, &json!({"app": "TextEdit", "element_index": 7, "value": " ok"}));
+    let tt_b64 = tt_card.shown.picture.as_deref().expect("type_text card should include masked preview");
+    let tt_png = data_encoding::BASE64.decode(tt_b64.as_bytes()).unwrap();
+    let (tw, th, tpx) = decode_stored_png_rgba(&tt_png).unwrap();
+    let center = ((th as usize / 2) * (tw as usize) + (tw as usize / 2)) * 4;
+    assert_eq!(&tpx[center..center + 4], &MASK_RGBA, "type_text card preview leaked unmasked payment pixels");
+
+    // 2. `click_at` spot overlapping the Payment field must ALSO paint solid MASK_RGBA over every Payment pixel
+    // (leaving ZERO bright-red [220, 20, 20, 255] pixels anywhere in the crop) even though `Look.nodes` already
+    // replaced the card digits with `[hidden: card]`.
+    let spot_card = card(&r, CLICK_AT, &json!({"app": "TextEdit", "x": 380.0, "y": 214.0}));
+    let sp_b64 = spot_card.shown.picture.as_deref().expect("click_at card must include masked spot preview");
+    let sp_png = data_encoding::BASE64.decode(sp_b64.as_bytes()).unwrap();
+    let (sw, sh, spx) = decode_stored_png_rgba(&sp_png).unwrap();
+    assert!(sw > 60 && sh > 60);
+    let mut leaked_red = 0usize;
+    let mut masked_px = 0usize;
+    for chunk in spx.chunks_exact(4) {
+        if chunk == [220, 20, 20, 255] {
+            leaked_red += 1;
+        }
+        if chunk == MASK_RGBA {
+            masked_px += 1;
+        }
+    }
+    assert_eq!(leaked_red, 0, "click_at spot crop leaked {leaked_red} unmasked Payment pixels");
+    assert!(masked_px >= 500, "expected solid MASK_RGBA region over Payment field, saw only {masked_px} pixels");
+}
+
+/// CodeRabbit #12: after looking at window 2, if focus moves to window 1, `press_key` observes window 1 (where the
+/// key actually runs), not stale window 2.
+#[test]
+fn key_action_observes_focused_target_window_not_last_looked_window() {
+    let s = Arc::new(Stand::new().no_screen());
+    let r = room_with(s.clone());
+    // Look at window 2 ("Letter to the bank.rtf").
+    let args2 = json!({"app": "TextEdit", "window": 2});
+    let a = card(&r, LOOK, &args2);
+    assert!(r.answered(LOOK, &args2, &a));
+    let _ = r.run(LOOK, &args2);
+    // Focus is on window 1 (window index 0, "Untitled").
+    let key_args = json!({"app": "TextEdit", "key": "Return"});
+    let kcard = card(&r, KEY, &key_args);
+    assert_eq!(kcard.shown.window.as_deref(), Some("Untitled"));
+    assert!(r.answered(KEY, &key_args, &kcard));
+    let before_calls = s.calls().len();
+    let res = r.run(KEY, &key_args);
+    assert!(!res.error, "{}", res.text);
+    // Observation calls during key execution must read window 0 ("Untitled"), not stale window 1.
+    let key_calls = &s.calls()[before_calls..];
+    assert!(key_calls.iter().any(|c| c == &format!("tree {TEXTEDIT} 0")), "expected window 0 observation: {key_calls:?}");
+}
+
+/// CodeRabbit #13: `click_at` refuses to issue an approvable card when its masked spot preview cannot be generated
+/// (Screen capture off or unreadable frames).
+#[test]
+fn click_at_refuses_without_masked_spot_preview() {
+    // 1. Screen capture off -> click_at refuses (no card!).
+    let s_off = Arc::new(Stand::new().no_screen());
+    let r_off = room_with(s_off);
+    look(&r_off, "TextEdit");
+    let err_off = refused(&r_off, CLICK_AT, &json!({"app": "TextEdit", "x": 450.0, "y": 320.0}));
+    assert!(err_off.contains("Screen capture") && err_off.contains("spot"), "{err_off}");
+
+    // 2. Screen capture on, but frames unreadable -> click_at refuses (no card!).
+    let s_bad = Arc::new(Stand::new());
+    let r_bad = room_with(s_bad.clone());
+    look(&r_bad, "TextEdit");
+    s_bad.set_hide_frames(true);
+    let err_bad = refused(&r_bad, CLICK_AT, &json!({"app": "TextEdit", "x": 450.0, "y": 320.0}));
+    assert!(err_bad.contains("Screen capture") || err_bad.contains("frames") || err_bad.contains("where that window is"), "{err_bad}");
+}
+
+/// CodeRabbit #15: when `look` settles with `StillMoving`, it refreshes the tree and re-masks before capturing the
+/// picture so a sensitive field that appeared during the 2-second settle wait is hidden in both tree and pixels.
+#[test]
+fn still_moving_look_refreshes_tree_and_masks_newly_appeared_sensitive_field() {
+    let s = Arc::new(Stand::new());
+    let card_num = synth_luhn_card(15);
+    let card_for_hook = card_num.clone();
+    let s_hook = s.clone();
+    let tick = Arc::new(AtomicUsize::new(0));
+    let tick_hook = tick.clone();
+    s.on_frame(Some(Arc::new(move |_pid, _w| {
+        let n = tick_hook.fetch_add(1, Ordering::SeqCst);
+        if n == 2 {
+            // A sensitive card field appears mid-animation while the window keeps moving!
+            let mut late = f("AXTextField", "Late Card");
+            late.value = Some(card_for_hook.clone());
+            late.frame = [220, 260, 180, 28];
+            s_hook.push_node(TEXTEDIT, 0, late);
+        }
+        // Keep changing shade every sample so settle returns StillMoving at 2s cap.
+        let shade = if n % 2 == 0 { 60 } else { 210 };
+        Some(RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [shade, shade, shade, 255]))
+    })));
+    let r = room_with(s);
+    let rep = look_with_picture(&r, "TextEdit");
+    assert!(!rep.error, "{}", rep.text);
+    assert!(rep.text.contains("still moving"), "{}", rep.text);
+    assert!(!rep.text.contains(&card_num[..6]), "late sensitive field leaked into tree: {}", rep.text);
+    let png = rep.image.expect("picture should be returned with refreshed tree masking");
+    let (w, _h, pixels) = decode_stored_png_rgba(&png).unwrap();
+    // Late Card frame [220..400, 260..288] -> frame-local (120..300, 180..208); check pixel (160, 194).
+    let idx = (194 * (w as usize) + 160) * 4;
+    assert_eq!(&pixels[idx..idx + 4], &MASK_RGBA, "newly appeared sensitive field was not painted over after StillMoving");
+}
+
+/// CodeRabbit #16: `wait_until` hides approval-link tokens before matching `text` or `element` so callers cannot
+/// oracle-probe `/approve/<token>`.
+#[test]
+fn wait_until_hides_approval_links_before_matching() {
+    let s = Arc::new(Stand::new().no_screen());
+    let r = room_with(s.clone());
+    s.change(TEXTEDIT, 0, 2, |x| x.value = Some("Open https://app.manut.xyz/approve/SECRETTOKEN99 now".into()));
+    look(&r, "TextEdit");
+    let probe = r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "SECRETTOKEN99", "timeout_ms": 200}));
+    assert!(probe.error && probe.text.contains("Timed out"), "approval token leaked via wait_until: {}", probe.text);
+}
+
+/// CodeRabbit #17: `scroll` revalidates the approved target's `Place` and refuses without scrolling if it moved.
+#[test]
+fn scroll_refuses_when_approved_target_moved_before_run() {
+    let s = Arc::new(Stand::new().no_screen());
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+    let sc = json!({"app": "TextEdit", "direction": "down", "amount": 4, "element_index": 3});
+    let sc_card = card(&r, SCROLL, &sc);
+    assert!(r.answered(SCROLL, &sc, &sc_card));
+    // Move the target control before running.
+    s.change(TEXTEDIT, 0, 2, |x| x.frame = [260, 240, 80, 24]);
+    let res = r.run(SCROLL, &sc);
+    assert!(res.error && res.text.contains("moved"), "{}", res.text);
+    assert!(s.acts().is_empty(), "scroll must not run after target moved: {:?}", s.acts());
+}
+
+/// CodeRabbit #18: a failed post-action AX tree read never claims controls disappeared; it says outcome unconfirmed.
+#[test]
+fn failed_after_action_tree_read_reports_unconfirmed_instead_of_disappeared() {
+    let s = Arc::new(Stand::new().no_screen());
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+    let s_fail = s.clone();
+    s.on_press(Some(Arc::new(move || {
+        s_fail.set_fail_tree(true);
+        Ok(())
+    })));
+    let res = allow_and_run(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+    assert!(!res.error, "{}", res.text);
+    assert!(!res.text.contains("disappeared"), "failed AX read must not claim controls disappeared: {}", res.text);
+    assert!(res.text.contains("Could not re-read"), "{}", res.text);
+}
+
+/// CodeRabbit #24: `click_at` fails closed whenever the password-field safety check cannot read the window tree or
+/// a secure field's bounds (at both ask time and run time).
+#[test]
+fn click_at_fails_closed_when_password_check_cannot_read_tree_or_bounds() {
+    // 1. Ask time: secure field [4] (index 3) has zero-width unreadable bounds -> refused before any card.
+    let s1 = Arc::new(Stand::new());
+    let r1 = room_with(s1.clone());
+    look(&r1, "TextEdit");
+    s1.change(TEXTEDIT, 0, 3, |x| x.frame = [100, 190, 0, 24]);
+    let err_ask = refused(&r1, CLICK_AT, &json!({"app": "TextEdit", "x": 450.0, "y": 320.0}));
+    assert!(err_ask.contains("password field's bounds"), "{err_ask}");
+
+    // 2. Run time: tree read fails after Allow -> refused with zero click_at sent.
+    let s2 = Arc::new(Stand::new());
+    let r2 = room_with(s2.clone());
+    look(&r2, "TextEdit");
+    let spot = json!({"app": "TextEdit", "x": 450.0, "y": 320.0});
+    let sc = card(&r2, CLICK_AT, &spot);
+    assert!(r2.answered(CLICK_AT, &spot, &sc));
+    s2.set_fail_tree(true);
+    let res_tree = r2.run(CLICK_AT, &spot);
+    assert!(res_tree.error && res_tree.text.contains("password fields"), "{}", res_tree.text);
+    assert!(s2.acts().is_empty(), "click_at must not run when tree read failed: {:?}", s2.acts());
+
+    // 3. Run time: secure field loses readable bounds after Allow -> refused with zero click_at sent.
+    let s3 = Arc::new(Stand::new());
+    let r3 = room_with(s3.clone());
+    look(&r3, "TextEdit");
+    let sc3 = card(&r3, CLICK_AT, &spot);
+    assert!(r3.answered(CLICK_AT, &spot, &sc3));
+    s3.change(TEXTEDIT, 0, 3, |x| x.frame = [100, 190, 0, 0]);
+    let res_bounds = r3.run(CLICK_AT, &spot);
+    assert!(res_bounds.error && res_bounds.text.contains("password field's bounds"), "{}", res_bounds.text);
+    assert!(s3.acts().is_empty(), "click_at must not run when secure bounds are unreadable: {:?}", s3.acts());
 }

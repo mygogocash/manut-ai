@@ -552,30 +552,45 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   `objc2` (no new crate or `Cargo.lock` change). Strictly gated behind `CGPreflightScreenCaptureAccess()` so nothing
   ever prompts macOS, and serialized through `FrameGate` so captures never pile up.
 - **Hide before sending:** every `get_app_state` and `wait_until` masks password fields, payment card numbers (Luhn and
-  grouped), bank account numbers (IBAN, Thai formats and labeled accounts), national IDs (Thai 13-digit mod-11/grouped,
-  SSN and labeled IDs) and phone numbers in the tree text. Whenever a picture is produced (`get_app_state` with
-  `"picture": true`, or the ask card's preview for `click`, `click_at`, `set_value` or `type_text`), every password
-  field and sensitive text control's frame is painted over with a solid opaque dark rectangle (never blurred). If
-  element frames cannot be read for a window, no picture is sent (fail-closed).
-- **Wait for calm:** before returning a look or running `click` / `click_at`, `settle.rs` compares small local RGBA
-  captures of that window (never sent off the Mac) for up to 2 seconds until frames stay quiet for 300 ms (filtering
-  blinking carets up to 4 px) and the window bounds stop moving. A moving window is never clicked: `click` and `click_at`
-  refuse with a plain message instead of landing on a shifted target.
+  grouped), bank account numbers (IBAN, Thai formats and labeled accounts, including split label/value fields), national
+  IDs (Thai 13-digit mod-11/grouped, SSN and labeled IDs) and phone numbers in the tree text (and `wait_until` hides
+  approval-link tokens before matching). Whenever a picture is produced (`get_app_state` with `"picture": true`, or the
+  ask card's preview for `click`, `click_at`, `set_value` or `type_text`), every password field and sensitive text
+  control's frame is painted over with a solid opaque dark rectangle (never blurred). Pictures fail closed whenever the
+  accessibility tree is empty or cut at the `MAX_NODES` (400) / `MAX_DEPTH` (30) limit or when element frames cannot be
+  read: no picture is sent.
+- **Wait for calm:** when Screen capture is on, `settle.rs` compares small local RGBA captures of that window (never
+  sent off the Mac) for up to 2 seconds (including capture time) until frames stay quiet for 300 ms (filtering blinking
+  carets up to 4 px) and window bounds stop shifting, failing closed if frames drop after motion is detected. In that
+  mode `click` and `click_at` refuse while the window keeps moving; when Screen capture is off, pixel settling is
+  unavailable and control-place plus window-bounds geometry checks still reject shifted targets.
 - **Four new tools, one road:** `scroll`, `type_text` (appends to existing text, never replaces, refuses if the field
   changed since the ask), `wait_until` (read-only poll on an allowed app for an element or masked text, capped at 10 s),
-  and `click_at` (only for controls not in the tree, always asks, and shows a masked picture of the spot with a reticle
-  on the card). Every new tool passes through `Room::ask_inner` (`target_app`, `window_of`, `front_not_own`,
-  `own_window` and `Decision::Card(Ask)`), so existing and sibling app/window/risk rules cover all 10 tools from one
-  place without a second list.
-- **After-action outcome and tree-first pictures:** every write tool looks again after running (respecting Stop/TakeOver)
-  and appends a masked summary of what changed (added/removed/changed controls, toggle state, focus change, scroll
-  column comparison, or local click pixel diff), or explicitly reports "No visible change" without repeating itself.
-  `get_app_state` returns the accessibility tree alone unless the agent explicitly passes `"picture": true`.
+  and `click_at` (global Quartz screen points only for controls not in the tree; always asks and refuses unless Screen
+  capture and readable frames provide a masked reticle preview of the spot). Both `scroll` and `click_at` check
+  front-to-back on-screen window order (`window_at_point`) at ask and execution time so an overlapping window of another
+  app can never receive the pointer event; `scroll` also revalidates its target `Place`. Every new tool passes through
+  `Room::ask_inner` (`target_app`, `window_of`, `front_not_own`, `own_window` and `Decision::Card(Ask)`), so existing
+  and sibling app/window/risk rules cover all 10 tools from one place without a second list.
+- **After-action outcome and tree-first pictures:** every write tool looks again after running (respecting Stop/TakeOver,
+  observing the actual bound target window, sanitizing titles, updated labels and same-window focus labels through
+  `hide_links` plus numeric masking, matching toggled controls by handle identity, and distinguishing failed AX reads
+  from empty windows) and appends a masked summary of what changed, or explicitly reports "No visible change" or
+  unconfirmed outcome without repeating itself. `get_app_state` returns the accessibility tree alone unless the agent
+  explicitly passes `"picture": true`.
 - **Tests:** `c6_tests.rs` (`fifty_made_up_windows_leave_no_digit_readable_in_picture_or_tree`,
   `unreadable_frames_fail_closed_and_send_no_picture`, `a_moving_window_is_never_clicked`,
-  `new_tools_enforce_refusals_cards_and_privacy_bounds`, `the_tree_only_road_finishes_the_ten_sample_jobs`), plus unit
-  and no-network-grep tests in `capture.rs`, `privacy.rs`, `settle.rs`, `outcome.rs`, `room.rs`, `mcp.rs`, `hub.rs`,
-  `mod.rs` and `preview_view/mac.rs`.
+  `new_tools_enforce_refusals_cards_and_privacy_bounds`, `the_tree_only_road_finishes_the_ten_sample_jobs`,
+  `overlapping_window_blocks_click_at_and_scroll_at_ask_and_run`,
+  `duplicate_checkbox_labels_confirm_clicked_control_by_identity`, `truncated_or_empty_tree_refuses_to_send_any_picture`,
+  `card_previews_mask_sensitive_payment_fields_even_after_look_redaction`,
+  `key_action_observes_focused_target_window_not_last_looked_window`, `click_at_refuses_without_masked_spot_preview`,
+  `still_moving_look_refreshes_tree_and_masks_newly_appeared_sensitive_field`,
+  `wait_until_hides_approval_links_before_matching`, `scroll_refuses_when_approved_target_moved_before_run`,
+  `failed_after_action_tree_read_reports_unconfirmed_instead_of_disappeared`,
+  `click_at_fails_closed_when_password_check_cannot_read_tree_or_bounds`), plus unit and no-network-grep tests in
+  `capture.rs`, `privacy.rs`, `settle.rs`, `outcome.rs`, `room.rs`, `mcp.rs`, `hub.rs`, `mod.rs` and
+  `preview_view/mac.rs`.
 
 ## Needs the owner
 

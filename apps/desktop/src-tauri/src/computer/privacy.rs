@@ -265,29 +265,52 @@ fn is_text_input_role(role: &str) -> bool {
 pub fn mask_nodes(nodes: &mut [Node]) -> Vec<usize> {
     let mut sensitive = Vec::new();
     for (i, n) in nodes.iter_mut().enumerate() {
-        let mut is_sens = n.secure();
+        let mut is_sens = n.secure() || n.label.contains("[hidden");
         if n.secure() {
             n.value = None;
         }
-        let field_labeled_sensitive = is_text_input_role(&n.role) && sensitive_field_label(&n.label);
+        let raw_label = n.label.clone();
+        let field_labeled_sensitive = is_text_input_role(&n.role) && sensitive_field_label(&raw_label);
         if field_labeled_sensitive {
             is_sens = true;
         }
-        let (masked_label, hit_l) = mask_text(&n.label);
+        let (masked_label, hit_l) = mask_text(&raw_label);
         if hit_l {
             n.label = masked_label;
             is_sens = true;
         }
         if let Some(val) = n.value.take() {
-            if field_labeled_sensitive && val.bytes().any(|b| b.is_ascii_digit()) {
+            if val.contains("[hidden") {
+                is_sens = true;
+            }
+            if field_labeled_sensitive && !val.trim().is_empty() {
+                // Once a field's label marks it sensitive (e.g. "Password"), hide its value regardless of characters.
                 n.value = Some("[hidden]".to_string());
                 is_sens = true;
             } else {
                 let (masked_val, hit_v) = mask_text(&val);
                 if hit_v {
                     is_sens = true;
+                    n.value = Some(masked_val);
+                } else if !raw_label.trim().is_empty() && !val.trim().is_empty() {
+                    // Check labeled-number patterns across `label` + `value` combined (e.g. label "Account",
+                    // value "9876543210"), while preserving ordinary non-sensitive fields like "Order" + "1042".
+                    let combined = format!("{raw_label}: {val}");
+                    let (masked_combined, hit_c) = mask_text(&combined);
+                    if hit_c {
+                        let prefix = format!("{raw_label}: ");
+                        let replacement = masked_combined
+                            .strip_prefix(&prefix)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| "[hidden]".to_string());
+                        n.value = Some(replacement);
+                        is_sens = true;
+                    } else {
+                        n.value = Some(masked_val);
+                    }
+                } else {
+                    n.value = Some(masked_val);
                 }
-                n.value = Some(masked_val);
             }
         }
         if is_sens {
@@ -305,20 +328,27 @@ fn valid_frame_rect(r: [i64; 4]) -> bool {
 /// field in `frame`, rounding outward so no pixel edge survives (adapted from Freefall's `privacy.rs::black_out` and
 /// `SecureFieldMask.swift`).
 ///
-/// **Fails closed:** if `frames` cannot be read (`frames.len() != nodes.len()`), or if any sensitive node, any focused
-/// password field, or any text/content element lacks a readable positive frame, returns `Err` so the caller sends NO
-/// picture.
+/// **Fails closed:** if the tree is empty or incomplete (truncated at the node/depth limit), if `frames` cannot be
+/// read (`frames.len() != nodes.len()`), or if any sensitive node, any focused password field, or any text/content
+/// element lacks a readable positive frame, returns `Err` so the caller sends NO picture.
 pub fn paint_sensitive_regions(
     frame: &mut RgbaFrame,
     nodes: &[Node],
     frames: &[Option<[i64; 4]>],
     focused: Option<&Focus>,
     sensitive_indices: &[usize],
+    tree_complete: bool,
 ) -> Result<usize, String> {
     if !frame.valid() {
         return Err("the picture had an invalid frame".into());
     }
-    if !nodes.is_empty() && frames.len() != nodes.len() {
+    if nodes.is_empty() {
+        return Err("no accessibility controls were read for this window, so sensitive fields cannot be verified and no picture was sent".into());
+    }
+    if !tree_complete {
+        return Err("the window tree was cut at its node or depth limit, so sensitive fields beyond the limit cannot be verified and no picture was sent".into());
+    }
+    if frames.len() != nodes.len() {
         return Err("element frames could not be read, so sensitive fields cannot be hidden".into());
     }
 
@@ -450,11 +480,69 @@ mod tests {
             handle: Arc::new(1usize),
         };
         // Missing frame on a sensitive node must fail closed.
-        assert!(paint_sensitive_regions(&mut frame, &[node.clone()], &[None], None, &[0]).is_err());
+        assert!(paint_sensitive_regions(&mut frame, &[node.clone()], &[None], None, &[0], true).is_err());
         // Zero-width frame must fail closed.
-        assert!(paint_sensitive_regions(&mut frame, &[node.clone()], &[Some([10, 10, 0, 20])], None, &[0]).is_err());
+        assert!(paint_sensitive_regions(&mut frame, &[node.clone()], &[Some([10, 10, 0, 20])], None, &[0], true).is_err());
         // Mismatched frames list must fail closed.
-        assert!(paint_sensitive_regions(&mut frame, &[node], &[], None, &[0]).is_err());
+        assert!(paint_sensitive_regions(&mut frame, &[node.clone()], &[], None, &[0], true).is_err());
+        // Empty tree and truncated tree must both fail closed.
+        assert!(paint_sensitive_regions(&mut frame, &[], &[], None, &[], true).is_err());
+        assert!(paint_sensitive_regions(&mut frame, &[node.clone()], &[Some([10, 10, 80, 20])], None, &[0], false).is_err());
+        // Complete tree with readable frame paints solid MASK_RGBA.
+        let count = paint_sensitive_regions(&mut frame, &[node], &[Some([20, 30, 80, 24])], None, &[0], true).unwrap();
+        assert_eq!(count, 1);
+        let idx = (40 * 200 + 50) * 4;
+        assert_eq!(&frame.pixels[idx..idx + 4], &MASK_RGBA);
+    }
+
+    #[test]
+    fn masks_labeled_account_split_across_label_and_value_without_false_positives() {
+        use std::sync::Arc;
+        let mut nodes = vec![
+            Node {
+                depth: 1,
+                role: "AXTextField".into(),
+                subrole: String::new(),
+                label: "Account".into(),
+                value: Some("9876543210".into()),
+                enabled: true,
+                address: None,
+                handle: Arc::new(1usize),
+            },
+            Node {
+                depth: 1,
+                role: "AXTextField".into(),
+                subrole: String::new(),
+                label: "Order".into(),
+                value: Some("1042".into()),
+                enabled: true,
+                address: None,
+                handle: Arc::new(2usize),
+            },
+        ];
+        let sens = mask_nodes(&mut nodes);
+        assert_eq!(sens, vec![0]);
+        assert!(!nodes[0].value.as_deref().unwrap().contains("987654"));
+        assert!(nodes[0].value.as_deref().unwrap().contains("[hidden:"));
+        assert_eq!(nodes[1].value.as_deref(), Some("1042"));
+    }
+
+    #[test]
+    fn masks_non_digit_value_in_sensitive_labeled_field() {
+        use std::sync::Arc;
+        let mut nodes = vec![Node {
+            depth: 1,
+            role: "AXTextField".into(),
+            subrole: String::new(),
+            label: "Password".into(),
+            value: Some("open-sesame".into()),
+            enabled: true,
+            address: None,
+            handle: Arc::new(1usize),
+        }];
+        let sens = mask_nodes(&mut nodes);
+        assert_eq!(sens, vec![0]);
+        assert_eq!(nodes[0].value.as_deref(), Some("[hidden]"));
     }
 
     #[test]
