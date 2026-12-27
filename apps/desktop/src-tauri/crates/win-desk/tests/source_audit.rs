@@ -8,10 +8,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Forbidden tokens in non-comment Rust code under `src/` (fixture excluded).
-const FORBIDDEN_CODE_TOKENS: &[(&str, &str)] = &[
+/// Forbidden tokens matched as identifier prefixes (left word boundary only,
+/// so Win32 `A`/`W`/`Ex`/`Timeout` suffixes such as `PostMessageW`,
+/// `SendMessageTimeoutW`, `CreateProcessW`, `CreateFileW` are all caught).
+const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     // UI Automation / Win32 acting and focus-stealing APIs
-    ("Invoke", "UI Automation Invoke action"),
     ("IUIAutomationInvokePattern", "UI Automation Invoke pattern"),
     ("UIA_InvokePatternId", "UI Automation Invoke pattern id"),
     ("SetValue", "UI Automation SetValue action"),
@@ -20,7 +21,6 @@ const FORBIDDEN_CODE_TOKENS: &[(&str, &str)] = &[
     ("BringWindowToTop", "z-order-changing call"),
     ("SwitchToThisWindow", "window-switching call"),
     ("AllowSetForegroundWindow", "foreground-changing call"),
-    ("Toggle", "UI Automation Toggle action"),
     ("IUIAutomationTogglePattern", "UI Automation Toggle pattern"),
     ("UIA_TogglePatternId", "UI Automation Toggle pattern id"),
     ("SelectionItem", "UI Automation SelectionItem action"),
@@ -100,6 +100,15 @@ const FORBIDDEN_CODE_TOKENS: &[(&str, &str)] = &[
     ("dbg!", "debug logging"),
     ("log::", "logging crate"),
     ("tracing::", "tracing crate"),
+];
+
+/// Short UIA action verbs matched on both identifier boundaries.
+const FORBIDDEN_EXACT_TOKENS: &[(&str, &str)] = &[
+    ("Invoke", "UI Automation Invoke action"),
+    ("Toggle", "UI Automation Toggle action"),
+    ("Select", "UI Automation Select action"),
+    ("Expand", "UI Automation Expand action"),
+    ("Collapse", "UI Automation Collapse action"),
 ];
 
 /// Strip `//` line comments and nested `/* ... */` block comments while keeping
@@ -201,29 +210,32 @@ fn is_ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// Find forbidden token occurrences in comment-stripped code. Whole-identifier
-/// boundaries are checked when a token begins or ends with an identifier char.
+/// Find forbidden token occurrences in comment-stripped code.
 fn scan_source(src: &str) -> Vec<(usize, &'static str, &'static str)> {
     let cleaned = strip_rust_comments(src);
     let mut hits = Vec::new();
     for (line_idx, line) in cleaned.lines().enumerate() {
         let lb = line.as_bytes();
-        for &(needle, why) in FORBIDDEN_CODE_TOKENS {
-            let nb = needle.as_bytes();
-            let check_left = nb.first().is_some_and(|&b| is_ident_char(b));
-            let check_right = nb.last().is_some_and(|&b| is_ident_char(b));
-            let mut start = 0;
-            while let Some(pos) = line[start..].find(needle) {
-                let abs = start + pos;
-                let left_ok = !check_left || abs == 0 || !is_ident_char(lb[abs - 1]);
-                let right_end = abs + needle.len();
-                let right_ok = !check_right || right_end == lb.len() || !is_ident_char(lb[right_end]);
-                if left_ok && right_ok {
-                    hits.push((line_idx + 1, needle, why));
+        let mut scan_table = |table: &[(&'static str, &'static str)], exact_right: bool| {
+            for &(needle, why) in table {
+                let nb = needle.as_bytes();
+                let check_left = nb.first().is_some_and(|&b| is_ident_char(b));
+                let check_right = exact_right && nb.last().is_some_and(|&b| is_ident_char(b));
+                let mut start = 0;
+                while let Some(pos) = line[start..].find(needle) {
+                    let abs = start + pos;
+                    let left_ok = !check_left || abs == 0 || !is_ident_char(lb[abs - 1]);
+                    let right_end = abs + needle.len();
+                    let right_ok = !check_right || right_end == lb.len() || !is_ident_char(lb[right_end]);
+                    if left_ok && right_ok {
+                        hits.push((line_idx + 1, needle, why));
+                    }
+                    start = abs + 1;
                 }
-                start = abs + 1;
             }
-        }
+        };
+        scan_table(FORBIDDEN_PREFIX_TOKENS, false);
+        scan_table(FORBIDDEN_EXACT_TOKENS, true);
     }
     hits
 }
@@ -450,7 +462,11 @@ fn audit_scanner_catches_every_forbidden_category() {
         ("el.SetFocus()", "SetFocus"),
         ("SendInput(&inputs, sz)", "SendInput"),
         ("PostMessageW(hwnd, msg, w, l)", "PostMessage"),
-        ("SendMessageW(hwnd, msg, w, l)", "SendMessage"),
+        ("SendMessageTimeoutW(hwnd, msg, w, l, f, t, out)", "SendMessage"),
+        ("CreateProcessW(a, b)", "CreateProcess"),
+        ("ShellExecuteExW(info)", "ShellExecute"),
+        ("CreateFileW(p, a, b, c, d, e, f)", "CreateFile"),
+        ("WriteFile(h, buf)", "WriteFile"),
         ("std::net::TcpStream::connect(a)", "TcpStream"),
         ("reqwest::get(url)", "reqwest"),
         ("std::fs::write(p, b)", "fs::write"),
