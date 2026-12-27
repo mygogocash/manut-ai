@@ -1887,6 +1887,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       const res = await threadReq("thread.open", { bot, thread });
       if (shopChangedSince(movesAtSend, shopAtSend)) return true;
+      if (goneThreads.has(key)) return false;
       missingThreads.delete(key);
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
@@ -1894,6 +1895,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
       if (shopChangedSince(movesAtSend, shopAtSend)) return true;
+      if (goneThreads.has(key)) return false;
       dispatch({ type: "chat.failed", bot: key, message: errText(e) });
       const gone = (e as { code?: unknown }).code === "thread_not_found";
       if (gone) missingThreads.add(key);
@@ -2097,9 +2099,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           const hasThread = (state.threads[first] ?? []).some((r) => r.thread === wantThread);
           if (stillWaiting && sameShop && hasThread) {
             const opened = await loadThread(first, wantThread);
+            const stillListed =
+              !goneThreads.has(threadKey(first, wantThread)) &&
+              (state.threads[first] ?? []).some((r) => r.thread === wantThread);
             if (!opened) {
               dispatch({ type: "thread.gone", bot: first, thread: wantThread }, false);
-            } else if (state.ui === bootUi && shopMoves === bootMoves) {
+            } else if (stillListed && state.ui === bootUi && shopMoves === bootMoves) {
               dispatch({ type: "ui.thread", bot: first, thread: wantThread }, false);
             }
           }
