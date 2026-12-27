@@ -84,8 +84,10 @@ describe("a computer use card", () => {
 
   it("names both the menu item and shortcut for menu-matched keys and notes when a key brings an app forward", () => {
     setLang("en");
-    const shortcutMenu = computerWords({ act: "menu", app: "TextEdit", menu: ["File", "Save…"], keys: "Cmd+S" });
+    const shortcutMenu = computerWords({ act: "menu", app: "TextEdit", window: "Draft", control: "text area", menu: ["File", "Save…"], keys: "Cmd+S" });
     expect(shortcutMenu.title).toBe("Choose File › Save… (Cmd+S) in TextEdit?");
+    expect(shortcutMenu.lines).toContain("Window: Draft");
+    expect(shortcutMenu.lines).toContain("Control: text area");
     expect(shortcutMenu.lines).toContain("Keys: Cmd+S");
     expect(shortcutMenu.lines).toContain("Menu: File › Save…");
 

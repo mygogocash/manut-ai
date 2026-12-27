@@ -30,7 +30,7 @@ use core_foundation::url::CFURL;
 
 use super::capture::{macos as sck, RgbaFrame};
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{apple_menu, clean, App, Desk, Focus, Handle, MenuShortcut, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE, MAX_DEPTH, MAX_NODES, MENU_DEPTH, SECURE};
+use super::room::{clean, App, Desk, Focus, Handle, MenuShortcut, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE, MAX_DEPTH, MAX_NODES, MENU_DEPTH, NO_FOCUS, SECURE};
 use super::stop::{UserEventKind, EVENT_TAG};
 use super::vision::macos as vision_mac;
 
@@ -341,6 +341,24 @@ impl Ax {
     fn element(&self, name: &str) -> Option<Ax> {
         let v = self.attr(name)?;
         Some(Ax(v))
+    }
+
+    /// Reads an element-valued AX attribute, distinguishing genuinely absent attributes (`kAXErrorAttributeUnsupported`
+    /// `-25205`, `kAXErrorNoValue` `-25212`) from real AX read errors (e.g. `kAXErrorCannotComplete` `-25204` timeout or
+    /// busy app) so callers can fail closed instead of treating an unreadable menu bar as empty.
+    fn element_checked(&self, name: &str) -> Result<Option<Ax>, i32> {
+        const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+        const AX_ERROR_NO_VALUE: i32 = -25212;
+        let key = CFString::new(name);
+        let mut v: CFTypeRef = std::ptr::null();
+        let err = unsafe { AXUIElementCopyAttributeValue(self.ptr(), key.as_concrete_TypeRef(), &mut v) };
+        if err == AX_ERROR_ATTRIBUTE_UNSUPPORTED || err == AX_ERROR_NO_VALUE {
+            return Ok(None);
+        }
+        if err != 0 || v.is_null() {
+            return Err(if err != 0 { err } else { -1 });
+        }
+        Ok(Some(Ax(unsafe { CFType::wrap_under_create_rule(v) })))
     }
 
     /// An `AXValue` attribute (`AXPosition`, `AXSize`, `AXSelectedTextRange`) as the structure it wraps.
@@ -1046,7 +1064,10 @@ impl Desk for Mac {
         if super::room::is_key_refused_terminal(&bundle, &path) {
             return Err("Computer use never sends keys or paste shortcuts to terminal apps; use Manut AI's terminal tool instead.".into());
         }
-        if self.focus(pid).is_some_and(|f| f.control.as_ref().is_some_and(|(n, _)| n.secure())) {
+        let Some(focus) = self.focus(pid) else {
+            return Err(NO_FOCUS.into());
+        };
+        if focus.control.as_ref().is_some_and(|(n, _)| super::room::Room::tidy(n.clone()).secure()) {
             return Err("The keyboard is in a password field, and computer use never types into one.".into());
         }
         for down in [true, false] {
@@ -1140,8 +1161,14 @@ impl Desk for Mac {
 
     fn menu_shortcuts(&self, pid: i32) -> (Vec<MenuShortcut>, bool) {
         const MAX_MENU_ITEMS: usize = 500;
-        let Some(app) = Mac::app(pid) else { return (Vec::new(), false) };
-        let Some(bar) = app.element("AXMenuBar") else { return (Vec::new(), false) };
+        let Some(app) = Mac::app(pid) else { return (Vec::new(), true) };
+        let bar = match app.element_checked("AXMenuBar") {
+            Ok(Some(bar)) => bar,
+            // App genuinely has no menu bar (`kAXErrorAttributeUnsupported` / `kAXErrorNoValue`).
+            Ok(None) => return (Vec::new(), false),
+            // Busy/unreadable menu bar: fail closed as truncated so modified shortcuts never bypass menu safety checks.
+            Err(_) => return (Vec::new(), true),
+        };
         let mut out = Vec::new();
         let mut visited = 0usize;
         let mut truncated = false;
@@ -1154,7 +1181,14 @@ impl Desk for Mac {
             visited: &mut usize,
             truncated: &mut bool,
         ) {
-            for item in menu.elements("AXChildren") {
+            let children = match menu.elements_checked("AXChildren") {
+                Ok(c) => c,
+                Err(_) => {
+                    *truncated = true;
+                    return;
+                }
+            };
+            for item in children {
                 let title = item.string("AXTitle").map(|t| clean(&t).trim().to_string()).unwrap_or_default();
                 // Do not count empty separator lines against the item cap.
                 if title.is_empty() {
@@ -1168,7 +1202,13 @@ impl Desk for Mac {
                 let item_enabled = parent_enabled && item.boolean("AXEnabled") != Some(false);
                 let mut path = prefix.to_vec();
                 path.push(title);
-                let sub_children = item.elements("AXChildren");
+                let sub_children = match item.elements_checked("AXChildren") {
+                    Ok(c) => c,
+                    Err(_) => {
+                        *truncated = true;
+                        continue;
+                    }
+                };
                 if let Some(submenu) = sub_children.into_iter().next() {
                     if path.len() < MENU_DEPTH {
                         walk(&submenu, &path, item_enabled, out, visited, truncated);
@@ -1194,14 +1234,27 @@ impl Desk for Mac {
             }
         }
 
-        for bar_item in bar.elements("AXChildren") {
+        let bar_items = match bar.elements_checked("AXChildren") {
+            Ok(c) => c,
+            Err(_) => return (out, true),
+        };
+        for bar_item in bar_items {
+            // Walk the Apple menu too so `room.rs` refuses any shortcut bound to an Apple menu item instead of
+            // falling through to `Target::Key`.
             let top_title = bar_item.string("AXTitle").map(|t| clean(&t).trim().to_string()).unwrap_or_default();
-            if top_title.is_empty() || apple_menu(&top_title) {
+            if top_title.is_empty() {
                 continue;
             }
             let top_enabled = bar_item.boolean("AXEnabled") != Some(false);
-            if let Some(menu) = bar_item.elements("AXChildren").into_iter().next() {
-                walk(&menu, &[top_title], top_enabled, &mut out, &mut visited, &mut truncated);
+            match bar_item.elements_checked("AXChildren") {
+                Ok(children) => {
+                    if let Some(menu) = children.into_iter().next() {
+                        walk(&menu, &[top_title], top_enabled, &mut out, &mut visited, &mut truncated);
+                    }
+                }
+                Err(_) => {
+                    truncated = true;
+                }
             }
         }
         (out, truncated)

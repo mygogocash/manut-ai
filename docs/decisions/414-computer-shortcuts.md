@@ -11,25 +11,32 @@ force quit, empty Trash) must be refused uniformly whether requested as a key or
 ## Decisions
 
 1. **Menu-bar lookup before key events (`Desk::menu_shortcuts`, `keys::from_ax_menu_shortcut`, `Room::ask_inner`).**
+   - Before any shortcut-to-menu conversion, `room.rs` reads the focused window and control and refuses own-page or
+     password-field focus immediately with no card.
    - When `press_key` names a chord with Cmd, Control, or Option, `room.rs` queries `Desk::menu_shortcuts(pid)` (which
-     reads `AXMenuBar` leaf items' `AXTitle`, `AXEnabled`, `AXMenuItemCmdChar`, `AXMenuItemCmdVirtualKey`, and
-     `AXMenuItemCmdModifiers`, respecting `kAXMenuItemModifierNoCommand = 1 << 3`).
+     reads `AXMenuBar` leaf items — including the Apple menu — via `AXTitle`, `AXEnabled`, `AXMenuItemCmdChar`,
+     `AXMenuItemCmdVirtualKey`, and `AXMenuItemCmdModifiers`, respecting `kAXMenuItemModifierNoCommand = 1 << 3`, and
+     distinguishes genuinely absent `AXMenuBar` from AX read errors by reporting unreadable apps, menu bars, or
+     submenus as truncated).
    - If ANY enabled menu item matching the chord is in the Apple menu or matches `blocked_menu_name`, `room.rs` refuses
      immediately with no card (even when there are multiple matches or a truncated walk; it never falls back to a raw key).
-   - If the menu walk is truncated (hitting the 500-item cap or `MENU_DEPTH`), modified shortcuts fail closed at both ask
-     and run time so a blocked menu item past the walk cap can never receive a raw chord.
+   - If the menu walk is truncated or unreadable (hitting the 500-item cap, `MENU_DEPTH`, or an AX read error), modified
+     shortcuts fail closed at both ask and run time so a blocked menu item can never receive a raw chord.
    - Otherwise, when the menu walk is untruncated (`!truncated`) and finds exactly one enabled matching item whose path
-     is valid and unique in the menu bar, the ask converts into `Target::Menu` with `expected_chord: Some(chord)`, shows
-     both the menu path and shortcut on the card (`Choose File › Save… (Cmd+S) in TextEdit?`), inherits the menu item's
-     refusals and risk class, re-checks at run time that the menu item still carries the approved chord, and runs
-     `Desk::menu` with zero key events posted.
+     is valid and unique in the menu bar, the ask converts into `Target::Menu` with `expected_chord: Some(chord)` and
+     `aim: Some(Aim::of(&focus))`, shows the menu path, shortcut, window, and control on the card (`Choose File › Save…
+     (Cmd+S) in TextEdit?`), inherits the menu item's refusals and risk class, re-checks app, terminal refusal,
+     frontmost app (target app or Manut AI), password focus, bound `Aim`, shortcut match, and menu safety immediately
+     before `begin_mutation`, and runs `Desk::menu` with zero key events posted. Explicit `choose_menu_item` applies the
+     same terminal, password-field, and focused-window `Aim` checks at ask and right before `begin_mutation`.
    - Zero matches, two or more enabled matches, a duplicate title path, or keys without Cmd/Control/Option stay on
      `Target::Key` (which also re-checks menu-derived refusals and truncation at run time).
 
 2. **Active-app key delivery and terminal refusal (`Desk::activate`, `REFUSED_KEY_TERMINALS`, `ensure_target_active_for_key_on`, `Mac::key`).**
-   - `press_key` and paste shortcuts into terminal emulators (`REFUSED_KEY_TERMINALS`: Terminal, iTerm2, Warp, Alacritty,
-     Kitty, Ghostty, WezTerm, Hyper, Tabby) are refused fail-closed at ask time, run time, and `Mac::key` (Manut AI uses
-     its own gated terminal tool instead).
+   - Terminal emulators (`REFUSED_KEY_TERMINALS`: Terminal, iTerm2, Warp, Alacritty, Kitty, Ghostty, WezTerm, Hyper,
+     Tabby) refuse `press_key`, `choose_menu_item`, `set_value`, and `type_text` fail-closed at ask time and run time
+     (and `Mac::key` at the event boundary); Manut AI uses its own gated terminal tool instead. This list covers those
+     listed standalone terminal emulators and may not cover every third-party or IDE-embedded terminal.
    - `Target::Key` cards disclose `{app} will be brought to the front.` (`bringsFront: true`).
    - At run time, `room.rs` brings `pid` forward only when Manut AI itself is currently frontmost (`front == own_pid`).
      If the person has moved on to a third app (or does so during the 500 ms wait), nothing is activated and no key is
@@ -39,7 +46,7 @@ force quit, empty Trash) must be refused uniformly whether requested as a key or
      truncation, keyboard layout, focused window and control, `Aim`, own-window and password rules, Accessibility, screen
      lock, and `front == pid`.
    - `Mac::key` posts strictly via `CGEventPostToPid` (never `CGEventPost`) with defense-in-depth checks for
-     `self.front() == Some(pid)`, terminal bundle refusal, and focused password fields.
+     `self.front() == Some(pid)`, terminal bundle refusal, and fail-closed focus/password-field verification.
    - `MutationGate::begin_self_activate(pid)` marks Manut's own activation window on `Control` so C4 take-over ignores
      Manut's own activation / AppKit modifier-flag transition for `pid` while keeping genuine user keys, clicks, scrolls,
      and Esc-Esc Stop active.

@@ -605,23 +605,31 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   done."`. `get_app_state` returns the accessibility tree alone unless the agent explicitly passes `"picture": true`.
 - **Menu-matched shortcuts, active-app key delivery, and unified refusals (item 414):**
   - Terminal emulators (`REFUSED_KEY_TERMINALS`: Terminal, iTerm2, Warp, Alacritty, Kitty, Ghostty, WezTerm, Hyper,
-    Tabby) refuse `press_key` and paste shortcuts fail-closed at ask, run, and the macOS event boundary (Manut AI uses
-    its own gated terminal tool instead).
-  - A `press_key` chord with Cmd, Control or Option queries `Desk::menu_shortcuts(pid)` (`AXMenuBar` leaf items via
-    `AXMenuItemCmdChar`, `AXMenuItemCmdVirtualKey`, and `AXMenuItemCmdModifiers`). If ANY enabled matching item is in
-    the Apple menu or has a blocked effect name, the ask refuses immediately with no card (never falling back to
-    `Target::Key`, even with multiple matches or a truncated walk). If the menu walk was truncated (500-item cap or
-    `MENU_DEPTH`), modified shortcuts fail closed at both ask and run because a blocked menu item past the cap could
-    own the chord. Otherwise, conversion into a menu choice (no key event posted; card names both: `Choose File › Save…
-    (Cmd+S) in TextEdit?`) requires an untruncated menu walk with exactly one enabled matching item whose path is valid
-    and unique in the menu bar; at run time `room.rs` re-verifies that the menu item still carries the approved chord.
+    Tabby) refuse `press_key`, `choose_menu_item`, `set_value`, and `type_text` fail-closed at ask and run time (and
+    `Mac::key` at the macOS event boundary); Manut AI uses its own gated terminal tool instead. Note: this list covers
+    those listed standalone terminal emulators and may not cover every third-party terminal emulator or terminal pane
+    embedded inside a code editor or IDE.
+  - A `press_key` chord with Cmd, Control or Option checks focused window, own-page, and password-field bounds first,
+    then queries `Desk::menu_shortcuts(pid)` (`AXMenuBar` leaf items including the Apple menu via `AXMenuItemCmdChar`,
+    `AXMenuItemCmdVirtualKey`, and `AXMenuItemCmdModifiers`, distinguishing an app with genuinely no `AXMenuBar` from an
+    unreadable app/menu bar/submenu read, which is treated as truncated). If ANY enabled matching item is in the Apple
+    menu or has a blocked effect name, the ask refuses immediately with no card (never falling back to `Target::Key`,
+    even with multiple matches or a truncated walk). If the menu walk was truncated or unreadable (500-item cap,
+    `MENU_DEPTH`, or AX read error), modified shortcuts fail closed at both ask and run because a blocked menu item
+    could own the chord. Otherwise, conversion into a menu choice (no key event posted; card names menu path, shortcut,
+    window, and control: `Choose File › Save… (Cmd+S) in TextEdit?`) requires an untruncated menu walk with exactly one
+    enabled matching item whose path is valid and unique in the menu bar; at run time `room.rs` re-verifies the app,
+    terminal refusal, frontmost app (target app or Manut AI), password focus, bound `Aim` (window and control),
+    approved chord match, and menu safety immediately before `begin_mutation`. Explicit `choose_menu_item` applies the
+    same terminal, password-field, and focused-window `Aim` checks at ask and right before `begin_mutation`.
   - Keys that stay on `Target::Key` (zero matches, multiple enabled matches, duplicate path, or keys without
     Cmd/Control/Option) disclose on the card that the app will be brought to the front, bring the app forward only from
     Manut AI (refusing if the person switched to a third app), wait up to 0.5 s for activation while exempting only
     Manut's own activation zero-flags transition from C4 take-over, re-verify every bound (including focus, password
     field, `Aim`, layout, terminal refusal, and menu-derived refusals) both before activation and immediately before
     `begin_mutation` (after pre-action observation), and post strictly through `CGEventPostToPid` (never `CGEventPost`)
-    only while that app is active (with defensive active-app, terminal, and secure-field checks in `Mac::key`).
+    only while that app is active (with defensive active-app, terminal, and fail-closed focus/secure-field checks in
+    `Mac::key`).
   - Menu items whose own shortcut is in `BLOCKED` or whose title means quit, log out, lock the screen, force quit or
     empty the Trash in any of the five languages are refused before any card and again at run time (telling the person
     they can do it themselves), while open document titles inside the `Window` menu (such as `"Quit plan"`) remain

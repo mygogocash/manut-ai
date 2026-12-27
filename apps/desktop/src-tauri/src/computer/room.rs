@@ -792,9 +792,10 @@ enum Target {
     TypeText { pid: i32, window_number: Option<u32>, role: String, label: String, handle: Handle, text: String, held: String, place: Place },
     /// A key press, where it was aimed at the ask, and the key that sends it on the layout then in use.
     Key { pid: i32, aim: Aim, chord: Chord, code: u16 },
-    /// A menu choice; when converted from `press_key`, `expected_chord` preserves the approved shortcut binding so
-    /// run-time checks verify the same menu item still carries that chord.
-    Menu { pid: i32, path: Vec<String>, expected_chord: Option<Chord> },
+    /// A menu choice; carries the focused window and control (`aim`) when present, and when converted from `press_key`,
+    /// `expected_chord` preserves the approved shortcut binding so run-time checks verify the same menu item still
+    /// carries that chord.
+    Menu { pid: i32, path: Vec<String>, expected_chord: Option<Chord>, aim: Option<Aim> },
     /// Scrolling at global Quartz point `(x, y)` inside window `window_number`, bound to its approved `title`,
     /// optional control identity `(role, label)`, and `place`.
     Scroll { pid: i32, window_number: Option<u32>, title: String, root_handle: Option<Handle>, handle: Option<Handle>, control: Option<(String, String)>, place: Place, x: f64, y: f64, dx: i32, dy: i32, direction: String },
@@ -885,7 +886,7 @@ pub struct Room {
 
 pub const NO_YES: &str = "Manut AI has no yes from the person for this action. Each action runs only right after the person allows it once on its card in the chat, and that yes is used once. If they said no, do not try again unless they ask.";
 /// Why a key press is not asked about or sent when the window that has the keyboard cannot be told.
-const NO_FOCUS: &str = "Computer use cannot tell which window of the app has the keyboard now, so it does not press a key there. Ask the person to click into the window, or use a control's own action instead.";
+pub(crate) const NO_FOCUS: &str = "Computer use cannot tell which window of the app has the keyboard now, so it does not press a key there. Ask the person to click into the window, or use a control's own action instead.";
 /// Why a window that shows one of Manut AI's own windows or pages is never looked at or worked.
 const OWN_PAGE: &str = "That window shows one of Manut AI's own windows or pages, where the person answers what agents ask, so computer use never looks at or works it, whatever the person allowed. Ask the person to answer it themselves.";
 /// Why a control whose window cannot be told is not touched.
@@ -1209,6 +1210,9 @@ impl Room {
                 Ok(Decision::Card(Box::new(Ask { shown: shown("look"), target: Target::App { key }, run })))
             }
             CLICK | SET | TYPE_TEXT => {
+                if (tool == SET || tool == TYPE_TEXT) && is_key_refused_terminal(&app.bundle, &app.path) {
+                    return Err(format!("Computer use never types or pastes into terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                }
                 let i = index_arg(args, "element_index").ok_or("Name the control by its `element_index` from the latest `get_app_state`.")?;
                 let (handle, title) = {
                     let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1278,13 +1282,31 @@ impl Room {
                 if let Some(effect) = chord.blocked() {
                     return Err(format!("{} would {effect}, so computer use never sends it. The person can do it themselves.", chord.shown()));
                 }
+                // Check focused window, own-page, and password-field rules BEFORE any shortcut-to-menu conversion so
+                // e.g. `Cmd+V` matching `Edit › Paste` in a password field is always refused with no card, and any
+                // converted menu card names and binds the approved window and control.
+                if let Some(raw_focus) = self.desk.focus(app.pid) {
+                    if own_window(&raw_focus.window.title, &raw_focus.window.addresses) {
+                        return Err(OWN_PAGE.into());
+                    }
+                    if raw_focus.control.as_ref().is_some_and(|(n, _)| Room::tidy(n.clone()).secure()) {
+                        return Err("The keyboard is in a password field, and computer use never types into one.".into());
+                    }
+                }
+                let focus = self.focus(app.pid).ok_or(NO_FOCUS)?;
+                if own_window(&focus.window.title, &focus.window.addresses) {
+                    return Err(OWN_PAGE.into());
+                }
+                if focus.control.as_ref().is_some_and(|(n, _)| n.secure()) {
+                    return Err("The keyboard is in a password field, and computer use never types into one.".into());
+                }
                 // A key with Cmd, Control or Option is looked up in the app's own menu bar first:
                 // 1. If ANY enabled menu item bound to this chord is blocked (Apple menu or blocked effect), refuse
                 //    immediately with no card so duplicates or unusual paths never fall through to `Target::Key`.
-                // 2. If the menu bar walk was truncated (500-item cap or `MENU_DEPTH`), fail closed because a blocked
-                //    menu item past the cap could own the chord.
+                // 2. If the menu bar walk was truncated or unreadable (500-item cap, `MENU_DEPTH`, or AX error), fail
+                //    closed because a blocked menu item past the cap could own the chord.
                 // 3. Otherwise, when exactly one enabled menu item matches (with a valid unique path), convert the ask
-                //    into a menu choice (no key event sent).
+                //    into a menu choice (no key event sent) bound to the focused window and control.
                 if chord.cmd || chord.ctrl || chord.alt {
                     let (all_items, truncated) = self.desk.menu_shortcuts(app.pid);
                     let enabled_for_chord: Vec<&MenuShortcut> = all_items
@@ -1300,7 +1322,7 @@ impl Room {
                         }
                     }
                     if truncated {
-                        return Err("The app's menu bar is too large or deeply nested to check all shortcuts safely, so computer use will not send this modified shortcut. The person can do it themselves.".into());
+                        return Err("The app's menu bar could not be read completely (unreadable, too large or deeply nested) to check all shortcuts safely, so computer use will not send this modified shortcut. The person can do it themselves.".into());
                     }
                     // Count ALL enabled matches BEFORE validating the selected path so an ambiguous chord (e.g. one
                     // valid item plus a second >100-char item) stays on `Target::Key`, and also verify no other menu
@@ -1320,10 +1342,16 @@ impl Room {
                             }
                             self.front_not_own(app.pid)?;
                             let path = m.path.clone();
-                            let s = Shown { menu: Some(path.clone()), keys: Some(chord.shown()), ..shown("menu") };
+                            let s = Shown {
+                                window: Some(focus.window.title.clone()),
+                                control: focus.control.as_ref().map(|(n, _)| control_name(n)),
+                                menu: Some(path.clone()),
+                                keys: Some(chord.shown()),
+                                ..shown("menu")
+                            };
                             return Ok(Decision::Card(Box::new(Ask {
                                 shown: s,
-                                target: Target::Menu { pid: app.pid, path, expected_chord: Some(chord) },
+                                target: Target::Menu { pid: app.pid, path, expected_chord: Some(chord), aim: Some(Aim::of(&focus)) },
                                 run,
                             })));
                         }
@@ -1332,15 +1360,6 @@ impl Room {
                 // the key that types the chord's character on the layout in use, never read as a blocked shortcut on
                 // any layout turned on
                 let code = chord.code(&self.desk.keyboard()?)?;
-                // the key goes to the window that has the keyboard and the control focused there: the card names both,
-                // and the yes is bound to them, not to a title another window can share
-                let focus = self.focus(app.pid).ok_or(NO_FOCUS)?;
-                if own_window(&focus.window.title, &focus.window.addresses) {
-                    return Err(OWN_PAGE.into());
-                }
-                if focus.control.as_ref().is_some_and(|(n, _)| n.secure()) {
-                    return Err("The keyboard is in a password field, and computer use never types into one.".into());
-                }
                 let s = Shown {
                     window: Some(focus.window.title.clone()),
                     control: focus.control.as_ref().map(|(n, _)| control_name(n)),
@@ -1351,6 +1370,9 @@ impl Room {
                 Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Key { pid: app.pid, aim: Aim::of(&focus), chord, code }, run })))
             }
             MENU => {
+                if is_key_refused_terminal(&app.bundle, &app.path) {
+                    return Err(format!("Computer use never chooses menu items in terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                }
                 let path: Vec<String> = args
                     .get("menu")
                     .and_then(Value::as_array)
@@ -1370,9 +1392,24 @@ impl Room {
                 if let Some(effect) = blocked_menu_item_on(self.desk.as_ref(), app.pid, &path) {
                     return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", path.join(" › ")));
                 }
+                if let Some(raw_focus) = self.desk.focus(app.pid) {
+                    if own_window(&raw_focus.window.title, &raw_focus.window.addresses) {
+                        return Err(OWN_PAGE.into());
+                    }
+                    if raw_focus.control.as_ref().is_some_and(|(n, _)| Room::tidy(n.clone()).secure()) {
+                        return Err("The keyboard is in a password field, and computer use never touches one.".into());
+                    }
+                }
                 self.front_not_own(app.pid)?;
-                let s = Shown { menu: Some(path.clone()), ..shown("menu") };
-                Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Menu { pid: app.pid, path, expected_chord: None }, run })))
+                let focus = self.focus(app.pid);
+                let s = Shown {
+                    window: focus.as_ref().map(|f| f.window.title.clone()),
+                    control: focus.as_ref().and_then(|f| f.control.as_ref().map(|(n, _)| control_name(n))),
+                    menu: Some(path.clone()),
+                    ..shown("menu")
+                };
+                let aim = focus.as_ref().map(Aim::of);
+                Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Menu { pid: app.pid, path, expected_chord: None, aim }, run })))
             }
             SCROLL => {
                 let dir = text_arg(args, "direction")
@@ -1921,10 +1958,10 @@ impl Room {
                                     return Err("Computer use never touches a password field.".into());
                                 }
                                 if latest_tidy.role != role || latest_tidy.label != label {
-                                    return Err("The control changed since the person said yes, so nothing was clicked. Look again and ask again.".into());
+                                    return Err("The control changed after this card was shown, so nothing was clicked. Look again and ask again.".into());
                                 }
                                 if desk.place(&handle).as_ref() != Some(&place) {
-                                    return Err("The control moved or changed its place in the window since the person said yes, so nothing was clicked. Look again and ask again.".into());
+                                    return Err("The control moved or changed its place in the window after this card was shown, so nothing was clicked. Look again and ask again.".into());
                                 }
                                 window_of_on(desk.as_ref(), &handle)?;
                                 if !desk.accessibility() {
@@ -1954,6 +1991,9 @@ impl Room {
                                 Ok(format!("Clicked {name} in {}. {}", app.name, outcome.summary))
                             }
                             Some(text) => {
+                                if is_key_refused_terminal(&app.bundle, &app.path) {
+                                    return Err(format!("Computer use never types or pastes into terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                                }
                                 // the yes was for the field as it was at the ask: empty to type into, or holding exactly what
                                 // the card said the text replaces; a yes to type never covers a field filled since
                                 if raw.value != held {
@@ -1963,13 +2003,17 @@ impl Room {
                                 let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, false)).unwrap_or_default();
                                 // Re-check full control identity, place, field contents, Accessibility, and screen lock
                                 // immediately before mutating.
+                                let app = still_app_on(desk.as_ref(), pid)?;
+                                if is_key_refused_terminal(&app.bundle, &app.path) {
+                                    return Err(format!("Computer use never types or pastes into terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                                }
                                 let latest = desk.again(&handle).ok_or("The control is gone from the window, so nothing was typed. Look again.")?;
                                 let latest_tidy = Room::tidy(latest.clone());
                                 if latest_tidy.secure() {
                                     return Err("Computer use never touches a password field.".into());
                                 }
                                 if latest_tidy.role != role || latest_tidy.label != label || desk.place(&handle).as_ref() != Some(&place) {
-                                    return Err("The control changed since the person said yes, so nothing was typed. Look again and ask again.".into());
+                                    return Err("The control changed after this card was shown, so nothing was typed. Look again and ask again.".into());
                                 }
                                 window_of_on(desk.as_ref(), &handle)?;
                                 if latest.value != held {
@@ -2007,6 +2051,9 @@ impl Room {
                     .control
                     .run_desk_checked(ticket, move |gate| {
                         let app = still_app_on(desk.as_ref(), pid)?;
+                        if is_key_refused_terminal(&app.bundle, &app.path) {
+                            return Err(format!("Computer use never types or pastes into terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                        }
                         let raw = desk.again(&handle).ok_or("The control is gone from the window, so nothing was typed. Look again.")?;
                         let now = Room::tidy(raw.clone());
                         if now.secure() {
@@ -2025,7 +2072,11 @@ impl Room {
                         let name = sanitize_reply_text(&control_name(&now));
                         let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
                         let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, false)).unwrap_or_default();
-                        // Re-check field contents, Accessibility, and screen lock immediately before mutating.
+                        // Re-check app, terminal refusal, field contents, Accessibility, and screen lock immediately before mutating.
+                        let app = still_app_on(desk.as_ref(), pid)?;
+                        if is_key_refused_terminal(&app.bundle, &app.path) {
+                            return Err(format!("Computer use never types or pastes into terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                        }
                         let latest = desk.again(&handle).ok_or("The control is gone from the window, so nothing was typed. Look again.")?;
                         let latest_tidy = Room::tidy(latest.clone());
                         if latest_tidy.secure() {
@@ -2093,7 +2144,7 @@ impl Room {
                                     }
                                 }
                                 if truncated {
-                                    return Err("The app's menu bar is too large or deeply nested to check all shortcuts safely, so the key was not pressed. The person can do it themselves.".into());
+                                    return Err("The app's menu bar could not be read completely (unreadable, too large or deeply nested) to check all shortcuts safely, so the key was not pressed. The person can do it themselves.".into());
                                 }
                             }
                             if !desk.accessibility() {
@@ -2158,42 +2209,85 @@ impl Room {
                     .map_err(unclear_if_ambiguous)?;
                 Ok(Reply::ok(text))
             }
-            Target::Menu { pid, path, expected_chord } => {
+            Target::Menu { pid, path, expected_chord, aim } => {
                 let app = self.still_app(pid)?;
                 let can_observe = self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app));
                 let doing = format!("Choosing {} in {}", path.join(" › "), app.name);
-                let win = self.control.worked_target().filter(|w| w.pid == pid).and_then(|w| w.window);
+                let win = aim
+                    .as_ref()
+                    .and_then(|a| a.window)
+                    .or_else(|| self.control.worked_target().filter(|w| w.pid == pid).and_then(|w| w.window));
                 let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, win))?;
                 let desk = self.desk.clone();
                 let text = self
                     .control
                     .run_desk_checked(ticket, move |gate| {
-                        let app = still_app_on(desk.as_ref(), pid)?;
-                        if path.first().is_some_and(|p| apple_menu(p)) {
-                            return Err("Computer use never chooses from the Apple menu. The person can do it themselves.".into());
-                        }
-                        if let Some(effect) = blocked_menu_item_on(desk.as_ref(), pid, &path) {
-                            return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", path.join(" › ")));
-                        }
-                        if let Some(ref want_chord) = expected_chord {
-                            let still_matches = desk
-                                .menu_item_shortcut(pid, &path)
-                                .is_some_and(|m| m.enabled && m.to_chord().as_ref() == Some(want_chord));
-                            if !still_matches {
-                                return Err("That menu item's shortcut changed after this card was shown, so nothing was chosen. Look again and ask again.".into());
+                        let check_menu_bounds = |desk: &dyn Desk| -> Result<App, String> {
+                            let app = still_app_on(desk, pid)?;
+                            if is_key_refused_terminal(&app.bundle, &app.path) {
+                                return Err(format!("Computer use never chooses menu items in terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
                             }
-                        }
-                        front_not_own_on(desk.as_ref(), pid)?;
+                            if path.first().is_some_and(|p| apple_menu(p)) {
+                                return Err("Computer use never chooses from the Apple menu. The person can do it themselves.".into());
+                            }
+                            if let Some(effect) = blocked_menu_item_on(desk, pid, &path) {
+                                return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", path.join(" › ")));
+                            }
+                            if let Some(ref want_chord) = expected_chord {
+                                let still_matches = desk
+                                    .menu_item_shortcut(pid, &path)
+                                    .is_some_and(|m| m.enabled && m.to_chord().as_ref() == Some(want_chord));
+                                if !still_matches {
+                                    return Err("That menu item's shortcut changed after this card was shown, so nothing was chosen. Look again and ask again.".into());
+                                }
+                                // A shortcut converted to a menu choice runs while the target app or Manut AI (after
+                                // clicking Allow once) is in front; refuse if the person switched to a third app.
+                                match desk.front() {
+                                    Some(front) if front == pid || front == desk.own_pid() => {}
+                                    _ => {
+                                        return Err("Another app is in front now, so nothing was chosen. Look again and ask again.".into());
+                                    }
+                                }
+                            }
+                            front_not_own_on(desk, pid)?;
+                            if let Some(raw_focus) = desk.focus(pid) {
+                                if own_window(&raw_focus.window.title, &raw_focus.window.addresses) {
+                                    return Err(OWN_PAGE.into());
+                                }
+                                if raw_focus.control.as_ref().is_some_and(|(n, _)| Room::tidy(n.clone()).secure()) {
+                                    return Err("The keyboard is in a password field, and computer use never touches one.".into());
+                                }
+                            }
+                            if let Some(ref want_aim) = aim {
+                                let now = focus_on(desk, pid).ok_or(NO_FOCUS)?;
+                                if own_window(&now.window.title, &now.window.addresses) {
+                                    return Err(OWN_PAGE.into());
+                                }
+                                if now.control.as_ref().is_some_and(|(n, _)| n.secure()) {
+                                    return Err("The keyboard is in a password field, and computer use never touches one.".into());
+                                }
+                                if Aim::of(&now) != *want_aim {
+                                    return Err(format!("A different window or control of {} has the keyboard now, so nothing was chosen. Look again and ask again.", app.name));
+                                }
+                            }
+                            if !desk.accessibility() {
+                                return Err(NO_ACCESSIBILITY.into());
+                            }
+                            if desk.locked() {
+                                return Err(LOCKED.into());
+                            }
+                            Ok(app)
+                        };
+                        let _ = check_menu_bounds(desk.as_ref())?;
                         // Only read window trees/pictures if the person already let this chat look at this app.
-                        let focused_num = can_observe.then(|| focus_on(desk.as_ref(), pid).and_then(|f| f.window.number)).flatten();
+                        let focused_num = can_observe
+                            .then(|| aim.as_ref().and_then(|a| a.window).or_else(|| focus_on(desk.as_ref(), pid).and_then(|f| f.window.number)))
+                            .flatten();
                         let obs_win = focused_num.and_then(|num| window_index_for_number(desk.as_ref(), pid, Some(num)));
                         let before = obs_win.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
-                        if !desk.accessibility() {
-                            return Err(NO_ACCESSIBILITY.into());
-                        }
-                        if desk.locked() {
-                            return Err(LOCKED.into());
-                        }
+                        // Re-check app, terminal refusal, frontmost app, password focus, bound window/control `Aim`,
+                        // shortcut/menu safety, Accessibility, and screen lock IMMEDIATELY before `begin_mutation`.
+                        let app = check_menu_bounds(desk.as_ref())?;
                         gate.begin_mutation()?;
                         desk.menu(pid, &path)?;
                         if !can_observe {
@@ -2309,7 +2403,7 @@ impl Room {
                         let before = observe_window_on(desk.as_ref(), pid, win_idx, desk.screen());
                         let win_before_spot = window_of_on(desk.as_ref(), &root_handle)?;
                         if win_before_spot.title != title || desk.place(&root_handle).and_then(|p| p.frame) != Some(window_frame) {
-                            return Err("The window changed or moved since the person said yes, so nothing was clicked. Look again and ask again.".into());
+                            return Err("The window changed or moved after this card was shown, so nothing was clicked. Look again and ask again.".into());
                         }
                         let win_idx = window_index_for_number(desk.as_ref(), pid, window_number).ok_or(NO_WINDOW)?;
                         // Fail closed: require a fresh tree read on the resolved window, verify no password field is

@@ -3112,3 +3112,204 @@ fn click_refuses_when_button_label_changes_during_settle_or_observation() {
     assert!(rep2.error && rep2.text.contains("control changed"), "label change during observation must refuse: {}", rep2.text);
     assert!(s2.acts().is_empty(), "must not click after button label changed during observation");
 }
+
+/// Shortcut-to-menu conversion refuses password fields before converting (so `Cmd+V` matching `Edit › Paste` inside a
+/// password field gets no card), carries the focused window and control on the menu card, binds approval to `Aim`, and
+/// re-checks frontmost app, password focus, bound window/control, and shortcut match immediately before `begin_mutation`.
+/// Explicit `choose_menu_item` enforces the same password-field refusal at both ask and execution time.
+#[test]
+fn shortcut_to_menu_checks_password_binds_window_and_rechecks_before_mutation() {
+    use super::room::MenuShortcut;
+    use super::stand::{NOTES, OWN};
+
+    let s = Arc::new(Stand::new().no_screen());
+    s.add_window(TEXTEDIT, "Secret.rtf", vec![f("AXWindow", "Secret.rtf"), f("AXTextArea", "Body")]);
+    s.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![
+            MenuShortcut { path: vec!["Edit".into(), "Paste".into()], enabled: true, cmd_char: Some("V".into()), virtual_key: None, modifiers: 0 },
+            MenuShortcut { path: vec!["File".into(), "Save…".into()], enabled: true, cmd_char: Some("S".into()), virtual_key: None, modifiers: 0 },
+        ],
+    );
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+
+    // 1. `Cmd+V` matching `Edit › Paste` while password field (index 3) is focused -> refused with NO card.
+    s.focus_control(TEXTEDIT, 0, Some(3));
+    let why_pw = refused(&r, KEY, &json!({"app": "TextEdit", "key": "Cmd+V"}));
+    assert!(why_pw.contains("password"), "Cmd+V in password field must refuse: {why_pw}");
+    assert!(s.acts().is_empty());
+
+    // 2. Converted `Cmd+S` menu card carries window & control, and refuses if focus shifts to another window before run.
+    s.focus_control(TEXTEDIT, 0, Some(2));
+    let args_s = json!({"app": "TextEdit", "key": "Cmd+S"});
+    let a1 = card(&r, KEY, &args_s);
+    assert_eq!(a1.shown.act, "menu");
+    assert_eq!(a1.shown.window.as_deref(), Some("Untitled"));
+    assert_eq!(a1.shown.control.as_deref(), Some("text area"));
+    assert_eq!(a1.shown.keys.as_deref(), Some("Cmd+S"));
+    assert!(r.answered(KEY, &args_s, &a1));
+    s.focus_window(TEXTEDIT, Some(1));
+    let rep_win = r.run(KEY, &args_s);
+    assert!(rep_win.error && rep_win.text.contains("different window or control"), "window switch must refuse: {}", rep_win.text);
+    assert!(s.acts().is_empty());
+
+    // 3. Converted `Cmd+S` menu card refuses if focus shifts onto password field DURING pre-action `observe_window_on`.
+    s.focus_window(TEXTEDIT, Some(0));
+    s.focus_control(TEXTEDIT, 0, Some(2));
+    let a2 = card(&r, KEY, &args_s);
+    assert!(r.answered(KEY, &args_s, &a2));
+    let s_obs = Arc::clone(&s);
+    s.on_tree(Some(Arc::new(move |_pid, _w| {
+        s_obs.focus_control(TEXTEDIT, 0, Some(3));
+    })));
+    let rep_pw_obs = r.run(KEY, &args_s);
+    s.on_tree(None);
+    assert!(rep_pw_obs.error && rep_pw_obs.text.contains("password"), "mid-observation password shift must refuse: {}", rep_pw_obs.text);
+    assert!(s.acts().is_empty());
+
+    // 4. Converted `Cmd+S` menu card refuses if a third app (`NOTES`) comes to front before execution.
+    s.focus_control(TEXTEDIT, 0, Some(2));
+    let a3 = card(&r, KEY, &args_s);
+    assert!(r.answered(KEY, &args_s, &a3));
+    s.front_app(Some(NOTES));
+    let rep_third = r.run(KEY, &args_s);
+    assert!(rep_third.error && rep_third.text.contains("Another app is in front"), "third app in front must refuse: {}", rep_third.text);
+    assert!(s.acts().is_empty());
+
+    // 5. With Manut AI (`OWN`) frontmost and unchanged focus, the converted menu card executes cleanly with 0 key events.
+    s.front_app(Some(OWN));
+    let a4 = card(&r, KEY, &args_s);
+    assert!(r.answered(KEY, &args_s, &a4));
+    let rep_ok = r.run(KEY, &args_s);
+    assert!(!rep_ok.error, "{}", rep_ok.text);
+    assert_eq!(s.acts(), [format!("menu {TEXTEDIT} File › Save…")]);
+    assert!(s.key_posted_fronts().is_empty());
+
+    // 6. Explicit `choose_menu_item` (`Edit › Paste`) refuses password fields at ask AND when focus shifts to password
+    //    during pre-action observation.
+    s.front_app(Some(TEXTEDIT));
+    s.focus_control(TEXTEDIT, 0, Some(3));
+    let why_menu_pw = refused(&r, MENU, &json!({"app": "TextEdit", "menu": ["Edit", "Paste"]}));
+    assert!(why_menu_pw.contains("password"), "choose_menu_item in password field must refuse: {why_menu_pw}");
+
+    s.focus_control(TEXTEDIT, 0, Some(2));
+    let paste_args = json!({"app": "TextEdit", "menu": ["Edit", "Paste"]});
+    let a5 = card(&r, MENU, &paste_args);
+    assert!(r.answered(MENU, &paste_args, &a5));
+    let s_obs2 = Arc::clone(&s);
+    s.on_tree(Some(Arc::new(move |_pid, _w| {
+        s_obs2.focus_control(TEXTEDIT, 0, Some(3));
+    })));
+    let rep_menu_obs = r.run(MENU, &paste_args);
+    s.on_tree(None);
+    assert!(rep_menu_obs.error && rep_menu_obs.text.contains("password"), "choose_menu_item mid-observation password shift must refuse: {}", rep_menu_obs.text);
+    assert_eq!(s.acts().len(), 1, "no second menu action may run after password shift");
+}
+
+/// Terminal emulators refuse `choose_menu_item` (such as `Edit › Paste`), `set_value`, and `type_text` fail-closed at
+/// both ask time and execution time.
+#[test]
+fn menu_set_value_and_type_text_refuse_terminal_emulators_at_ask_and_run() {
+    use super::room::App;
+
+    let s = Arc::new(Stand::new().no_screen());
+    for (idx, (name, bundle, path)) in [
+        ("Terminal", "com.apple.Terminal", "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"),
+        ("iTerm2", "com.googlecode.iterm2", "/Applications/iTerm.app/Contents/MacOS/iTerm2"),
+        ("Ghostty", "com.mitchellh.ghostty", "/Applications/Ghostty.app/Contents/MacOS/ghostty"),
+        ("Warp", "dev.warp.warp-stable", "/Applications/Warp.app/Contents/MacOS/stable"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let pid = 450 + idx as i32;
+        s.add_app(App { pid, name: (*name).into(), bundle: (*bundle).into(), path: (*path).into(), mine: true });
+        let mut area = f("AXTextArea", "zsh");
+        area.insert_settable = true;
+        s.add_window(pid, "zsh", vec![f("AXWindow", "zsh"), area]);
+        s.front_app(Some(pid));
+        let r = room_with(s.clone());
+        look(&r, bundle);
+
+        let why_menu = refused(&r, MENU, &json!({"app": bundle, "menu": ["Edit", "Paste"]}));
+        assert!(why_menu.contains("terminal"), "{bundle} menu: {why_menu}");
+        let why_set = refused(&r, SET, &json!({"app": bundle, "element_index": 2, "value": "ls"}));
+        assert!(why_set.contains("terminal"), "{bundle} set_value: {why_set}");
+        let why_type = refused(&r, TYPE_TEXT, &json!({"app": bundle, "element_index": 2, "value": "ls"}));
+        assert!(why_type.contains("terminal"), "{bundle} type_text: {why_type}");
+    }
+    assert!(s.acts().is_empty());
+
+    // Run-time defense in depth: if a pid resolves to a terminal app at run time after approval was granted,
+    // `choose_menu_item`, `set_value`, and `type_text` all refuse before `begin_mutation`.
+    let pid = 490;
+    let mut area = f("AXTextArea", "Shell");
+    area.value = Some(String::new());
+    area.insert_settable = true;
+    for (tool, args) in [
+        (MENU, json!({"app": "com.example.TempApp", "menu": ["Edit", "Paste"]})),
+        (SET, json!({"app": "com.example.TempApp", "element_index": 2, "value": "echo hi"})),
+        (TYPE_TEXT, json!({"app": "com.example.TempApp", "element_index": 2, "value": "echo hi"})),
+    ] {
+        let s_run = Arc::new(Stand::new().no_screen());
+        s_run.add_app(App { pid, name: "TempApp".into(), bundle: "com.example.TempApp".into(), path: "/Applications/TempApp.app/Contents/MacOS/TempApp".into(), mine: true });
+        s_run.add_window(pid, "Shell", vec![f("AXWindow", "Shell"), area.clone()]);
+        s_run.front_app(Some(pid));
+        let r_run = room_with(s_run.clone());
+        look(&r_run, "com.example.TempApp");
+        let a = card(&r_run, tool, &args);
+        assert!(r_run.answered(tool, &args, &a), "{tool}");
+        s_run.quit(pid);
+        s_run.add_app(App { pid, name: "Terminal".into(), bundle: "com.apple.Terminal".into(), path: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal".into(), mine: true });
+        let rep = r_run.run(tool, &args);
+        assert!(rep.error && rep.text.contains("terminal"), "{tool} runtime terminal check must refuse: {}", rep.text);
+        assert!(s_run.acts().is_empty(), "{tool} must not execute after becoming a terminal app");
+    }
+}
+
+/// An unreadable menu bar or submenu (`menu_shortcuts` returning empty + `truncated = true`) fails closed on modified
+/// shortcuts at both ask and run time, and an enabled Apple menu shortcut is refused with no card and at run time.
+#[test]
+fn unreadable_menu_bar_and_apple_menu_shortcuts_fail_closed() {
+    use super::room::MenuShortcut;
+
+    // 1. Unreadable menu bar (`items = []`, `truncated = true`, as returned on AX read error) refuses modified chords.
+    let s_unreadable = Arc::new(Stand::new().no_screen());
+    s_unreadable.set_menu_shortcuts(TEXTEDIT, vec![]);
+    s_unreadable.set_menu_shortcuts_truncated(TEXTEDIT, true);
+    let r_unreadable = room_with(s_unreadable.clone());
+    for chord in ["Cmd+S", "Cmd+V"] {
+        let why = refused(&r_unreadable, KEY, &json!({"app": "TextEdit", "key": chord}));
+        assert!(why.contains("unreadable") && why.contains("person can do it themselves"), "{chord}: {why}");
+    }
+    // Unmodified keys (`Return`) still work when menu bar cannot be read.
+    let ret = card(&r_unreadable, KEY, &json!({"app": "TextEdit", "key": "Return"}));
+    assert_eq!(ret.shown.act, "key");
+
+    // 2. Enabled Apple menu item bound to a user shortcut (`Cmd+K`) is refused at ask with NO card, and also at run if
+    //    bound after approval.
+    let s_apple = Arc::new(Stand::new().no_screen());
+    s_apple.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![MenuShortcut { path: vec!["\u{F8FF}".into(), "Custom Item".into()], enabled: true, cmd_char: Some("K".into()), virtual_key: None, modifiers: 0 }],
+    );
+    let r_apple = room_with(s_apple.clone());
+    let why_apple = refused(&r_apple, KEY, &json!({"app": "TextEdit", "key": "Cmd+K"}));
+    assert!(why_apple.contains("Apple menu") && why_apple.contains("person can do it themselves"), "{why_apple}");
+
+    let s_apple_run = Arc::new(Stand::new().no_screen());
+    let r_apple_run = room_with(s_apple_run.clone());
+    look(&r_apple_run, "TextEdit");
+    let args_k = json!({"app": "TextEdit", "key": "Cmd+K"});
+    let c_k = card(&r_apple_run, KEY, &args_k);
+    assert_eq!(c_k.shown.act, "key");
+    assert!(r_apple_run.answered(KEY, &args_k, &c_k));
+    s_apple_run.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![MenuShortcut { path: vec!["Apple".into(), "Sleep".into()], enabled: true, cmd_char: Some("K".into()), virtual_key: None, modifiers: 0 }],
+    );
+    let rep_apple = r_apple_run.run(KEY, &args_k);
+    assert!(rep_apple.error && rep_apple.text.contains("Apple menu"), "{}", rep_apple.text);
+    assert!(s_apple_run.key_posted_fronts().is_empty(), "must not post key bound to Apple menu item");
+}
