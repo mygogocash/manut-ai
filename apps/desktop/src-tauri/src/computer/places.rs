@@ -49,8 +49,17 @@ struct Entry {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+struct BrowserSpec {
+    #[serde(default)]
+    bundles: Vec<String>,
+    #[serde(default)]
+    programs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 struct Spec {
     groups: HashMap<Group, GroupSpec>,
+    browsers: BrowserSpec,
     entries: Vec<Entry>,
 }
 
@@ -63,6 +72,8 @@ struct CompiledEntry {
 }
 
 struct Compiled {
+    browser_bundles: Vec<String>,
+    browser_programs: Vec<String>,
     entries: Vec<CompiledEntry>,
 }
 
@@ -71,6 +82,8 @@ static COMPILED: OnceLock<Compiled> = OnceLock::new();
 fn spec() -> &'static Compiled {
     COMPILED.get_or_init(|| {
         let raw: Spec = serde_json::from_str(PLACES_JSON).expect("places.json must parse");
+        let browser_bundles = raw.browsers.bundles.into_iter().map(|b| b.to_ascii_lowercase()).collect();
+        let browser_programs = raw.browsers.programs.into_iter().map(|p| squash(&p)).collect();
         let entries = raw
             .entries
             .into_iter()
@@ -90,7 +103,7 @@ fn spec() -> &'static Compiled {
                 }
             })
             .collect();
-        Compiled { entries }
+        Compiled { browser_bundles, browser_programs, entries }
     })
 }
 
@@ -186,13 +199,25 @@ pub fn refused_address(address: &str) -> Option<String> {
     None
 }
 
-/// Whether a window is a listed place by any page address it shows or, for browsers that give no address, by its title.
-pub fn refused_window(title: &str, addresses: &[String]) -> Option<String> {
-    for address in addresses {
-        if let Some(why) = refused_address(address) {
-            return Some(why);
-        }
+/// Whether `app` is a known web browser whose windows may omit an address and therefore fall back to title matching.
+pub fn is_browser(app: &App) -> bool {
+    let s = spec();
+    let bundle = clean(&app.bundle).to_ascii_lowercase();
+    if !bundle.is_empty() && s.browser_bundles.iter().any(|b| b == &bundle) {
+        return true;
     }
+    let file = app.path.rsplit(['/', '\\']).next().unwrap_or("");
+    let stem = file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(file);
+    let exe = squash(stem);
+    let name = squash(&app.name);
+    s.browser_programs.iter().any(|p| {
+        !p.is_empty() && ((!exe.is_empty() && exe.starts_with(p)) || (!name.is_empty() && name.starts_with(p)))
+    })
+}
+
+/// Whether `title` matches a listed place's title (used for browsers that give no address and for scrubbing background
+/// browser tab labels).
+pub fn refused_title(title: &str) -> Option<String> {
     let norm = normalize_title(title);
     if norm.is_empty() {
         return None;
@@ -203,6 +228,22 @@ pub fn refused_window(title: &str, addresses: &[String]) -> Option<String> {
         }
     }
     None
+}
+
+/// Whether a window is a listed place by any page address it shows, or, only for browsers that give no address, by its
+/// window title. Ordinary non-browser documents (such as `thaimart-orders.csv` or `Instagram captions.docx`) and
+/// browser pages with a known non-listed address (such as Google Sheets) are not refused by title.
+pub fn refused_window(app: &App, title: &str, addresses: &[String]) -> Option<String> {
+    for address in addresses {
+        if let Some(why) = refused_address(address) {
+            return Some(why);
+        }
+    }
+    let has_address = addresses.iter().any(|a| !a.trim().is_empty());
+    if has_address || !is_browser(app) {
+        return None;
+    }
+    refused_title(title)
 }
 
 #[cfg(test)]
@@ -310,8 +351,17 @@ mod tests {
             "https://seller.shopee.co.th./",
             "HTTPS://SELLER.SHOPEE.CO.TH/",
             "https://seller\u{200B}.shopee.co.th/",
+            "https://seller.shopee%E2%80%8B.co.th/",
+            "https://seller.shopee%EF%BC%8Eco.th/",
+            "https:/seller.shopee.co.th/",
+            "https:///seller.shopee.co.th/",
+            "view-source:https://seller.shopee.co.th/",
+            "blob:https://seller.shopee.co.th/00000000-0000-0000-0000-000000000000",
             "https://seller。shopee。co。th/",
             "https://thaimart.com/",
+            "https:/thaimart.com/",
+            "https:///thaimart.com/",
+            "https://thaimart%E2%80%8B.com/",
             "https://seller.thaimart.com/orders",
             "https://th%61imart.com/",
             "https://s%65ller.th%61imart.com/dashboard",
@@ -357,7 +407,21 @@ mod tests {
     }
 
     #[test]
-    fn title_matching_catches_no_address_windows_without_false_positives() {
+    fn title_matching_catches_no_address_browser_windows_without_false_positives() {
+        let safari = App {
+            pid: 10,
+            name: "Safari".into(),
+            bundle: "com.apple.Safari".into(),
+            path: "/System/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari".into(),
+            mine: true,
+        };
+        let editor = App {
+            pid: 11,
+            name: "TextEdit".into(),
+            bundle: "com.apple.TextEdit".into(),
+            path: "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit".into(),
+            mine: true,
+        };
         for title in [
             "Thaimart - Safari",
             "Thaimart Seller",
@@ -372,8 +436,24 @@ mod tests {
             "AnyDesk",
             "Chrome Remote Desktop",
         ] {
-            assert!(refused_window(title, &[]).is_some(), "expected refusal for title {title}");
+            assert!(refused_window(&safari, title, &[]).is_some(), "expected refusal for browser title {title}");
         }
+
+        // Ordinary documents in non-browser apps are never refused by title.
+        for doc in [
+            "Instagram captions.docx",
+            "flowaccount-invoices.xlsx",
+            "thaimart-orders.csv",
+            "K BIZ transfer receipt.pdf",
+            "Letter to the bank.rtf",
+        ] {
+            assert_eq!(refused_window(&editor, doc, &[]), None, "non-browser doc refused: {doc}");
+        }
+
+        // A browser page that gives a known non-listed address is not refused by title.
+        let sheets = vec!["https://docs.google.com/spreadsheets/d/demo".to_string()];
+        assert_eq!(refused_window(&safari, "Facebook Ads budget - Google Sheets", &sheets), None);
+        assert_eq!(refused_window(&safari, "Thaimart order export - Google Sheets", &sheets), None);
 
         for safe in [
             "Shopee Seller Centre",
@@ -384,7 +464,7 @@ mod tests {
             "Untitled",
             "",
         ] {
-            assert_eq!(refused_window(safe, &[]), None, "unexpected refusal for title {safe}");
+            assert_eq!(refused_window(&safari, safe, &[]), None, "unexpected refusal for title {safe}");
         }
     }
 
@@ -406,6 +486,8 @@ mod tests {
             (app("AnyDesk", "com.philandro.anydesk", "/Applications/AnyDesk.app/Contents/MacOS/AnyDesk"), "remote control"),
             (app("TeamViewer", "com.teamviewer.TeamViewer", "/Applications/TeamViewer.app/Contents/MacOS/TeamViewer"), "remote control"),
             (app("RustDesk", "com.carriez.RustDesk", "/Applications/RustDesk.app/Contents/MacOS/RustDesk"), "remote control"),
+            (app("Screen Sharing", "com.apple.ScreenSharing", "/System/Applications/Utilities/Screen Sharing.app/Contents/MacOS/Screen Sharing"), "remote control"),
+            (app("iPhone Mirroring", "com.apple.ScreenContinuity", "/System/Applications/iPhone Mirroring.app/Contents/MacOS/iPhone Mirroring"), "remote control"),
         ] {
             let why = refused_app(&a).unwrap_or_else(|| panic!("expected refusal for {}", a.name));
             assert!(why.contains(group_word), "{}: {why}", a.name);

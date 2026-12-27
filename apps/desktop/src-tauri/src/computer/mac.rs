@@ -333,18 +333,63 @@ impl Ax {
         v.downcast::<CFString>().map(|s| s.to_string())
     }
 
-    /// The window this element is in, its title, and the addresses it shows there: the window's document and the page
-    /// of every web area the element is in, read up its parents to the window.
+    /// All document and web-area page addresses inside this window, found by a bounded breadth-first walk from the
+    /// window so Safari and Firefox pages (which place `AXURL` on a child `AXWebArea`, not on `AXWindow`) are found
+    /// even when focus is in the address bar or toolbar, or when more than `MAX_NODES` elements precede the web area.
+    fn web_addresses(&self) -> Vec<String> {
+        let mut addresses = Vec::new();
+        let mut push = |addr: Option<String>| {
+            if let Some(a) = addr.filter(|a| !a.trim().is_empty()) {
+                if !addresses.contains(&a) {
+                    addresses.push(a);
+                }
+            }
+        };
+        push(self.address("AXDocument"));
+        let mut queue = std::collections::VecDeque::new();
+        queue.push_back((Ax(self.0.clone()), 0usize, false));
+        let mut visited = 0usize;
+        const MAX_SCAN: usize = 600;
+        while let Some((el, depth, in_web)) = queue.pop_front() {
+            if visited >= MAX_SCAN {
+                break;
+            }
+            visited += 1;
+            let role = el.string("AXRole").unwrap_or_default();
+            let is_web = role == "AXWebArea";
+            if is_web {
+                push(el.address("AXURL"));
+            }
+            // Walk chrome containers freely to reach top-level web areas first; inside a web area only descend a
+            // shallow distance to catch direct child frame wrappers without walking deep page DOM trees.
+            let next_in_web = in_web || is_web;
+            let can_descend = if next_in_web { depth < MAX_DEPTH && depth < 12 } else { depth < MAX_DEPTH };
+            if can_descend {
+                for child in el.elements("AXChildren") {
+                    queue.push_back((child, depth + 1, next_in_web));
+                }
+            }
+        }
+        addresses
+    }
+
+    /// The window this element is in, its title, and every address it shows: the window's document, the page of every
+    /// web area containing the element, and every web area inside the window (so toolbar, address-bar and menu checks
+    /// still see the page open in Safari or Firefox).
     fn window_facts(&self) -> Option<Win> {
         let win = if self.string("AXRole")? == "AXWindow" { Ax(self.0.clone()) } else { self.element("AXWindow")? };
-        let mut addresses: Vec<String> = win.address("AXDocument").into_iter().collect();
+        let mut addresses = win.web_addresses();
         let mut here = Ax(self.0.clone());
         for _ in 0..=MAX_DEPTH + 1 {
             if here.0 == win.0 {
                 break;
             }
             if here.string("AXRole").as_deref() == Some("AXWebArea") {
-                addresses.extend(here.address("AXURL"));
+                if let Some(a) = here.address("AXURL").filter(|a| !a.trim().is_empty()) {
+                    if !addresses.contains(&a) {
+                        addresses.push(a);
+                    }
+                }
             }
             let Some(parent) = here.element("AXParent") else { break };
             here = parent;
@@ -667,6 +712,10 @@ impl Desk for Mac {
     fn windows(&self, pid: i32) -> Result<Vec<String>, String> {
         let app = Mac::app(pid).ok_or("the app cannot be reached")?;
         Ok(app.elements("AXWindows").iter().map(|w| w.string("AXTitle").unwrap_or_default()).collect())
+    }
+
+    fn window_addresses(&self, pid: i32, window: usize) -> Result<Vec<String>, String> {
+        Ok(Mac::window(pid, window)?.web_addresses())
     }
 
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {

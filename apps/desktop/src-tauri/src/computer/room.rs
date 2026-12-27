@@ -165,6 +165,9 @@ pub trait Desk: Send + Sync {
     fn apps(&self) -> Vec<App>;
     /// The titles of an app's windows, frontmost first.
     fn windows(&self, pid: i32) -> Result<Vec<String>, String>;
+    /// Every document and web-area page address shown in window `window` (0-based) of app `pid`, even when more than
+    /// [`MAX_NODES`] elements precede the web area.
+    fn window_addresses(&self, pid: i32, window: usize) -> Result<Vec<String>, String>;
     /// Window `window` (0-based) of app `pid`, walked to at most [`MAX_NODES`] elements and [`MAX_DEPTH`] levels.
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String>;
     /// A PNG picture of that window.
@@ -368,11 +371,10 @@ fn split_host_and_path(a: &str) -> (&str, &str) {
     (host, path)
 }
 
-/// Decodes `address` once for both `own_address` and `places::refused_address`: strips invisible format characters and
-/// WHATWG URL tab/newline characters, folds fullwidth ASCII and Unicode dot separators, runs `decode_all` up to
-/// `DECODE_ROUNDS` rounds, and returns `None` if anything stays encoded past `DECODE_ROUNDS`.
-pub(crate) fn decoded_address(address: &str) -> Option<DecodedAddress> {
-    let cleaned: String = clean(address)
+/// Strips invisible format characters and WHATWG URL tab/newline characters, and folds Unicode dot separators and
+/// fullwidth ASCII characters into their ASCII equivalents.
+fn tidy_address_str(s: &str) -> String {
+    clean(s)
         .chars()
         .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
         .map(|c| match c {
@@ -380,28 +382,41 @@ pub(crate) fn decoded_address(address: &str) -> Option<DecodedAddress> {
             '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
             _ => c,
         })
-        .collect();
+        .collect()
+}
+
+/// Decodes `address` once for both `own_address` and `places::refused_address`: strips invisible format characters and
+/// WHATWG URL tab/newline characters (both before and after decoding, so `%E2%80%8B` and fullwidth escapes are folded),
+/// runs `decode_all` up to `DECODE_ROUNDS` rounds, also reads the host from `tauri::Url::parse` (for browser-accepted
+/// forms such as `https:/host/` and `https:///host/`), and returns `None` if anything stays encoded past `DECODE_ROUNDS`.
+pub(crate) fn decoded_address(address: &str) -> Option<DecodedAddress> {
+    let cleaned = tidy_address_str(address);
     let (decoded, _) = decode_all(cleaned.as_bytes())?;
-    let stripped: Vec<u8> = normalized(&decoded)
-        .into_iter()
-        .filter(|b| !matches!(b, b'\t' | b'\r' | b'\n'))
-        .collect();
-    let full = String::from_utf8_lossy(&stripped).trim().to_string();
+    let full = tidy_address_str(&String::from_utf8_lossy(&normalized(&decoded))).trim().to_string();
     let (full_host, path) = split_host_and_path(&full);
-    let mut hosts = Vec::with_capacity(2);
-    if !full_host.is_empty() {
-        hosts.push(full_host.to_string());
+    let mut hosts = Vec::with_capacity(4);
+    let mut push_host = |raw: &str| {
+        let h = tidy_address_str(raw).to_ascii_lowercase();
+        let h = h.trim().trim_end_matches('.');
+        if !h.is_empty() && !hosts.iter().any(|existing| existing == h) {
+            hosts.push(h.to_string());
+        }
+    };
+    push_host(full_host);
+    // Also read hosts as WHATWG URL parsing sees them (handles `https:/host/`, `https:///host/`, etc.).
+    for candidate in [cleaned.as_str(), full.as_str()] {
+        if let Ok(url) = tauri::Url::parse(candidate) {
+            if let Some(h) = url.host_str() {
+                push_host(h);
+            }
+        }
     }
     // Also read the host from the raw authority before decoding `%2f`/`%3f`/`%23`, then decode that host, so an
     // encoded delimiter inside userinfo cannot move the authority boundary past the real host.
     let raw_norm = String::from_utf8_lossy(&normalized(cleaned.as_bytes())).trim().to_string();
     let (raw_host, _) = split_host_and_path(&raw_norm);
     if let Some((raw_dec, _)) = decode_all(raw_host.as_bytes()) {
-        let raw_stripped: Vec<u8> = normalized(&raw_dec)
-            .into_iter()
-            .filter(|b| !matches!(b, b'\t' | b'\r' | b'\n'))
-            .collect();
-        let raw_text = String::from_utf8_lossy(&raw_stripped);
+        let raw_text = tidy_address_str(&String::from_utf8_lossy(&normalized(&raw_dec)));
         let h = raw_text
             .trim()
             .rsplit('@')
@@ -411,9 +426,7 @@ pub(crate) fn decoded_address(address: &str) -> Option<DecodedAddress> {
             .next()
             .unwrap_or("")
             .trim_end_matches('.');
-        if !h.is_empty() && !hosts.iter().any(|existing| existing == h) {
-            hosts.push(h.to_string());
-        }
+        push_host(h);
     }
     Some(DecodedAddress { hosts, path: path.to_string() })
 }
@@ -746,6 +759,8 @@ pub const NO_YES: &str = "Manut AI has no yes from the person for this action. E
 const NO_FOCUS: &str = "Computer use cannot tell which window of the app has the keyboard now, so it does not press a key there. Ask the person to click into the window, or use a control's own action instead.";
 /// Why a window that shows one of Manut AI's own windows or pages is never looked at or worked.
 const OWN_PAGE: &str = "That window shows one of Manut AI's own windows or pages, where the person answers what agents ask, so computer use never looks at or works it, whatever the person allowed. Ask the person to answer it themselves.";
+/// Why a refused window of an app not yet allowed in this chat says nothing about which site or bank is open there.
+const UNALLOWED_WINDOW: &str = "Computer use never looks at or works that window.";
 /// Why a control whose window cannot be told is not touched.
 const NO_WINDOW: &str = "Computer use cannot tell which window that control is in now, so it does not touch it. Look again.";
 const LOCKED: &str = "The Mac's screen is locked or asleep, or someone else's session is in front, so computer use does nothing now. Ask the person to unlock the Mac and say when.";
@@ -857,28 +872,31 @@ impl Room {
 
     /// The window a control is in now, its title and addresses without invisible format characters; an error when it
     /// cannot be told, it shows one of Manut AI's own windows or pages, or it shows a refused place (`places.rs`).
-    fn window_of(&self, handle: &Handle) -> Result<Win, String> {
+    fn window_of(&self, app: &App, handle: &Handle) -> Result<Win, String> {
         let w = self.desk.window_of(handle).ok_or(NO_WINDOW)?;
         let w = Win { title: clean(&w.title), addresses: w.addresses.iter().map(|a| clean(a)).collect(), ..w };
         if own_window(&w.title, &w.addresses) {
             return Err(OWN_PAGE.into());
         }
-        if let Some(why) = places::refused_window(&w.title, &w.addresses) {
+        if let Some(why) = places::refused_window(app, &w.title, &w.addresses) {
             return Err(why);
         }
         Ok(w)
     }
 
-    /// An error when the window that has the app's keyboard, as far as the Mac can tell, shows one of Manut AI's own
-    /// windows or pages or a refused place (`places.rs`): a menu item acts there.
-    fn front_not_own(&self, pid: i32) -> Result<(), String> {
-        if let Some(f) = self.desk.focus(pid) {
-            if own_window(&f.window.title, &f.window.addresses) {
-                return Err(OWN_PAGE.into());
-            }
-            if let Some(why) = places::refused_window(&f.window.title, &f.window.addresses) {
-                return Err(why);
-            }
+    /// An error when the window that has the app's keyboard cannot be told, or shows one of Manut AI's own windows or
+    /// pages or a refused place (`places.rs`): a menu item acts there. When the app is not yet allowed in this chat,
+    /// the refusal omits the site name and group so nothing reveals which site is open.
+    fn front_not_own(&self, app: &App) -> Result<(), String> {
+        let Some(f) = self.desk.focus(app.pid) else {
+            return Err(NO_FOCUS.into());
+        };
+        let allowed = self.state.lock().unwrap().allowed.contains(&app_key(app));
+        if own_window(&f.window.title, &f.window.addresses) {
+            return Err(if allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
+        }
+        if let Some(why) = places::refused_window(app, &f.window.title, &f.window.addresses) {
+            return Err(if allowed { why } else { UNALLOWED_WINDOW.into() });
         }
         Ok(())
     }
@@ -952,20 +970,18 @@ impl Room {
                             Some(_) => index_arg(args, "window"),
                         };
                         if let Some(w) = w.filter(|w| *w >= 1 && *w <= titles.len()) {
-                            if own_window(&titles[w - 1], &[]) {
+                            let addresses: Vec<String> = self
+                                .desk
+                                .window_addresses(app.pid, w - 1)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|a| clean(&a))
+                                .collect();
+                            if own_window(&titles[w - 1], &addresses) {
                                 return Err(OWN_PAGE.into());
                             }
-                            if let Some(why) = places::refused_window(&titles[w - 1], &[]) {
+                            if let Some(why) = places::refused_window(&app, &titles[w - 1], &addresses) {
                                 return Err(why);
-                            }
-                            if let Ok(nodes) = self.desk.tree(app.pid, w - 1) {
-                                let addresses: Vec<String> = nodes.into_iter().filter_map(|n| n.address.map(|a| clean(&a))).collect();
-                                if own_window(&titles[w - 1], &addresses) {
-                                    return Err(OWN_PAGE.into());
-                                }
-                                if let Some(why) = places::refused_window(&titles[w - 1], &addresses) {
-                                    return Err(why);
-                                }
                             }
                         }
                     }
@@ -991,8 +1007,8 @@ impl Room {
                     return Err("Computer use never touches a password field.".into());
                 }
                 let place = self.desk.place(&handle).ok_or("Computer use cannot tell where that control is on the screen, so it does not ask about it. Look again.")?;
-                // the window it is in now, which must not show one of Manut AI's own windows or pages
-                self.window_of(&handle)?;
+                // the window it is in now, which must not show one of Manut AI's own windows or pages or a refused place
+                self.window_of(&app, &handle)?;
                 let mut s = Shown { window: Some(title), control: Some(control_name(&n)), ..shown(if tool == CLICK { "click" } else { "set" }) };
                 let mut held = None;
                 if tool == SET {
@@ -1025,11 +1041,12 @@ impl Room {
                 // the key goes to the window that has the keyboard and the control focused there: the card names both,
                 // and the yes is bound to them, not to a title another window can share
                 let focus = self.focus(app.pid).ok_or(NO_FOCUS)?;
+                let app_allowed = self.state.lock().unwrap().allowed.contains(&app_key(&app));
                 if own_window(&focus.window.title, &focus.window.addresses) {
-                    return Err(OWN_PAGE.into());
+                    return Err(if app_allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
                 }
-                if let Some(why) = places::refused_window(&focus.window.title, &focus.window.addresses) {
-                    return Err(why);
+                if let Some(why) = places::refused_window(&app, &focus.window.title, &focus.window.addresses) {
+                    return Err(if app_allowed { why } else { UNALLOWED_WINDOW.into() });
                 }
                 if focus.control.as_ref().is_some_and(|(n, _)| n.secure()) {
                     return Err("The keyboard is in a password field, and computer use never types into one.".into());
@@ -1054,7 +1071,7 @@ impl Room {
                 if apple_menu(&path[0]) {
                     return Err("Computer use never chooses from the Apple menu, which reaches System Settings, logging out and shutting down.".into());
                 }
-                self.front_not_own(app.pid)?;
+                self.front_not_own(&app)?;
                 let s = Shown { menu: Some(path.clone()), ..shown("menu") };
                 Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Menu { pid: app.pid, path } })))
             }
@@ -1123,15 +1140,13 @@ impl Room {
                 let titles = self.windows(app.pid).unwrap_or_default();
                 out.push(format!("- {}{id}, allowed in this chat, {} window(s):", app.name, titles.len()));
                 for (i, t) in titles.iter().enumerate() {
-                    let hidden = own_window(t, &[])
-                        || places::refused_window(t, &[]).is_some()
-                        || match self.desk.tree(app.pid, i) {
-                            Ok(nodes) => {
-                                let addresses: Vec<String> = nodes.into_iter().filter_map(|n| n.address.map(|a| clean(&a))).collect();
-                                own_window(t, &addresses) || places::refused_window(t, &addresses).is_some()
-                            }
-                            Err(_) => true,
-                        };
+                    let hidden = match self.desk.window_addresses(app.pid, i) {
+                        Ok(raw_addrs) => {
+                            let addresses: Vec<String> = raw_addrs.into_iter().map(|a| clean(&a)).collect();
+                            own_window(t, &addresses) || places::refused_window(app, t, &addresses).is_some()
+                        }
+                        Err(_) => true,
+                    };
                     let shown = if hidden {
                         "(not shown)".to_string()
                     } else if t.trim().is_empty() {
@@ -1167,13 +1182,34 @@ impl Room {
         }
         let mut nodes: Vec<Node> = self.desk.tree(app.pid, w - 1)?.into_iter().map(Room::tidy).collect();
         nodes.truncate(MAX_NODES);
-        // a window that shows one of Manut AI's own windows or pages or a refused place is never read out
-        let addresses: Vec<String> = nodes.iter().filter_map(|n| n.address.clone()).collect();
+        // a window that shows one of Manut AI's own windows or pages or a refused place is never read out; check both
+        // the window's full address walk (even past MAX_NODES) and the nodes collected in the tree
+        let mut addresses: Vec<String> = self
+            .desk
+            .window_addresses(app.pid, w - 1)?
+            .into_iter()
+            .map(|a| clean(&a))
+            .collect();
+        for a in nodes.iter().filter_map(|n| n.address.clone()) {
+            if !addresses.contains(&a) {
+                addresses.push(a);
+            }
+        }
         if own_window(&titles[w - 1], &addresses) {
             return Err(OWN_PAGE.into());
         }
-        if let Some(why) = places::refused_window(&titles[w - 1], &addresses) {
+        if let Some(why) = places::refused_window(&app, &titles[w - 1], &addresses) {
             return Err(why);
+        }
+        // Blank titles of background browser tabs that match Manut AI or a listed place so they are not leaked.
+        if places::is_browser(&app) {
+            for n in &mut nodes {
+                let is_tab = n.role == "AXTab" || n.subrole == "AXTabButton";
+                if is_tab && (own_window(&n.label, &[]) || places::refused_title(&n.label).is_some()) {
+                    n.label = "(not shown)".into();
+                    n.value = None;
+                }
+            }
         }
         for n in nodes.iter_mut().filter(|n| n.secure()) {
             n.value = None;
@@ -1186,7 +1222,25 @@ impl Room {
                 reply.text.push_str("\n\nNo picture: macOS has not given Manut AI Screen capture. The person can turn it on in Settings › Computer.");
             } else {
                 match self.desk.picture(app.pid, w - 1) {
-                    Ok(png) => reply.image = Some(png),
+                    Ok(png) => {
+                        // Re-check the window after taking the picture so a tab that navigated to a listed place
+                        // while the picture was captured is refused and its image is never returned.
+                        let after_titles = self.windows(app.pid)?;
+                        let after_title = after_titles.get(w - 1).ok_or("That window is no longer open.")?;
+                        let after_addrs: Vec<String> = self
+                            .desk
+                            .window_addresses(app.pid, w - 1)?
+                            .into_iter()
+                            .map(|a| clean(&a))
+                            .collect();
+                        if own_window(after_title, &after_addrs) {
+                            return Err(OWN_PAGE.into());
+                        }
+                        if let Some(why) = places::refused_window(&app, after_title, &after_addrs) {
+                            return Err(why);
+                        }
+                        reply.image = Some(png);
+                    }
                     Err(e) => reply.text.push_str(&format!("\n\nNo picture: {e}")),
                 }
             }
@@ -1224,7 +1278,7 @@ impl Room {
                 if self.desk.place(&handle).as_ref() != Some(&place) {
                     return Err("The control moved or changed its place in the window since the person said yes, so nothing was done. Look again and ask again.".into());
                 }
-                self.window_of(&handle)?;
+                self.window_of(&app, &handle)?;
                 let name = control_name(&now);
                 match value {
                     None => {
@@ -1257,11 +1311,12 @@ impl Room {
                     return Err("The keyboard layout changed since the person said yes, so the key was not pressed. Look again and ask again.".into());
                 }
                 let now = self.focus(pid).ok_or(NO_FOCUS)?;
+                let app_allowed = self.state.lock().unwrap().allowed.contains(&app_key(&app));
                 if own_window(&now.window.title, &now.window.addresses) {
-                    return Err(OWN_PAGE.into());
+                    return Err(if app_allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
                 }
-                if let Some(why) = places::refused_window(&now.window.title, &now.window.addresses) {
-                    return Err(why);
+                if let Some(why) = places::refused_window(&app, &now.window.title, &now.window.addresses) {
+                    return Err(if app_allowed { why } else { UNALLOWED_WINDOW.into() });
                 }
                 if now.control.as_ref().is_some_and(|(n, _)| n.secure()) {
                     return Err("The keyboard is in a password field, and computer use never types into one.".into());
@@ -1274,7 +1329,7 @@ impl Room {
             }
             Target::Menu { pid, path } => {
                 let app = self.still_app(pid)?;
-                self.front_not_own(pid)?;
+                self.front_not_own(&app)?;
                 self.desk.menu(pid, &path)?;
                 Ok(Reply::ok(format!("Chose {} in {}. Call `get_app_state` to see what changed.", path.join(" › "), app.name)))
             }
@@ -2297,5 +2352,84 @@ mod tests {
             }
         }
         assert!(s.acts().is_empty());
+    }
+
+    /// Hardening checks from security review: menus fail closed when focus is unknown; unallowed browsers never reveal
+    /// which bank is open; toolbar/address-bar controls on a listed page with an unlisted title are refused; windows
+    /// with more than MAX_NODES elements before the web area are still refused; pictures re-check after capture;
+    /// background browser tab titles matching listed places are blanked; and ordinary non-browser documents or browser
+    /// pages with known non-listed addresses are not falsely refused by title.
+    #[test]
+    fn places_hardening_covers_focus_privacy_large_trees_pictures_tabs_and_documents() {
+        use crate::computer::stand::{f, SAFARI, SAFARI_PATH};
+        let (s, r) = room();
+        s.add_app(App { pid: SAFARI, name: "Safari".into(), bundle: "com.apple.Safari".into(), path: SAFARI_PATH.into(), mine: true });
+        let mut bank_page = f("AXWebArea", "Login");
+        bank_page.address = Some("https://kbiz.kasikornbank.com/".into());
+        s.add_window(SAFARI, "K BIZ", vec![f("AXWindow", "K BIZ"), bank_page, f("AXButton", "Sign in")]);
+
+        // Before Safari is allowed in this chat, press_key and choose_menu_item refuse without naming the bank.
+        for (tool, args) in [
+            (KEY, json!({"app": "Safari", "key": "Escape"})),
+            (MENU, json!({"app": "Safari", "menu": ["File", "Print…"]})),
+        ] {
+            let why = refused(&r, tool, &args);
+            let low = why.to_ascii_lowercase();
+            assert!(!low.contains("kasikorn") && !low.contains("kbank") && !low.contains("bank"), "{tool} leaked bank name: {why}");
+        }
+
+        // Menus fail closed when the focused window cannot be told.
+        s.focus_window(SAFARI, None);
+        assert!(refused(&r, MENU, &json!({"app": "Safari", "menu": ["File", "Print…"]})).contains("cannot tell which window"));
+        s.focus_window(SAFARI, Some(0));
+
+        // Ordinary documents in non-browser apps (TextEdit) are never refused by title.
+        s.add_window(TEXTEDIT, "thaimart-orders.csv", vec![f("AXWindow", "thaimart-orders.csv"), f("AXButton", "Save")]);
+        assert!(!look(&r, "TextEdit").error);
+        let csv_look = r.run(LOOK, &json!({"app": "TextEdit", "window": 3}));
+        assert!(!csv_look.error, "{}", csv_look.text);
+
+        // Browser page with known non-listed address and listed-sounding title (Google Sheets) stays allowed, and
+        // background tabs matching listed places are blanked in look output.
+        let mut sheets = f("AXWebArea", "Sheet");
+        sheets.address = Some("https://docs.google.com/spreadsheets/d/demo".into());
+        let mut bg_tab = f("AXRadioButton", "K BIZ - Account 1234");
+        bg_tab.subrole = "AXTabButton";
+        let mut ok_tab = f("AXRadioButton", "Budget 2026");
+        ok_tab.subrole = "AXTabButton";
+        let mut url_bar = f("AXTextField", "Address");
+        url_bar.value = Some(String::new());
+        s.add_window(
+            SAFARI,
+            "Facebook Ads budget - Google Sheets",
+            vec![f("AXWindow", "Facebook Ads budget - Google Sheets"), sheets, bg_tab, ok_tab, url_bar],
+        );
+        // Allow Safari using window 2 (Google Sheets).
+        let look_w2 = json!({"app": "Safari", "window": 2});
+        let a = card(&r, LOOK, &look_w2);
+        r.answered(LOOK, &look_w2, &a);
+        let seen = r.run(LOOK, &look_w2);
+        assert!(!seen.error, "{}", seen.text);
+        assert!(seen.text.contains("Budget 2026") && !seen.text.contains("K BIZ"), "background tab leaked: {}", seen.text);
+
+        // A tab that navigates to a listed host DURING picture() is refused and never returns the image.
+        s.on_picture(|st| st.change(SAFARI, 1, 1, |x| x.address = Some("https://kbiz.kasikornbank.com/".into())));
+        let pic = r.run(LOOK, &json!({"app": "Safari", "window": 2, "picture": true}));
+        assert!(pic.error && pic.image.is_none(), "picture returned after navigation: {:?}", pic);
+
+        // A window with more than MAX_NODES elements before its AXWebArea is still refused via window_addresses.
+        let mut many = vec![f("AXWindow", "Shopee Seller Centre")];
+        for i in 0..MAX_NODES + 5 {
+            many.push(f("AXStaticText", &format!("item {i}")));
+        }
+        let mut late_web = f("AXWebArea", "Portal");
+        late_web.address = Some("https://seller.shopee.co.th/".into());
+        many.push(late_web);
+        s.add_window(SAFARI, "Shopee Seller Centre", many);
+        let look_w3 = json!({"app": "Safari", "window": 3});
+        assert!(refused(&r, LOOK, &look_w3).contains("automated use"));
+        assert!(r.run(LOOK, &look_w3).error);
+        let list_text = r.run(LIST, &json!({})).text;
+        assert!(list_text.contains("3. (not shown)"), "{list_text}");
     }
 }

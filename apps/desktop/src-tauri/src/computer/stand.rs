@@ -141,6 +141,8 @@ pub struct Stand {
     keyboard: Mutex<Option<Keyboard>>,
     /// The app that has the keyboard on the Mac, by its process; None for none that can be told.
     front: Mutex<Option<i32>>,
+    /// Optional hook run during `picture` to simulate a tab navigating while a screenshot is taken.
+    on_picture: Mutex<Option<Box<dyn Fn(&Stand) + Send + Sync>>>,
     calls: Mutex<Vec<String>>,
 }
 
@@ -199,8 +201,13 @@ impl Stand {
             focused_control: Mutex::new(HashMap::new()),
             keyboard: Mutex::new(Some(Keyboard { current: layout("U.S.", &US), others: Vec::new() })),
             front: Mutex::new(Some(TEXTEDIT)),
+            on_picture: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
         }
+    }
+
+    pub fn on_picture(&self, hook: impl Fn(&Stand) + Send + Sync + 'static) {
+        *self.on_picture.lock_or_recover() = Some(Box::new(hook));
     }
 
     pub fn no_accessibility(mut self) -> Stand {
@@ -338,6 +345,15 @@ impl Desk for Stand {
         self.note(format!("windows {pid}"));
         Ok(self.windows.lock_or_recover().get(&pid).cloned().unwrap_or_default())
     }
+    fn window_addresses(&self, pid: i32, window: usize) -> Result<Vec<String>, String> {
+        self.note(format!("addresses {pid} {window}"));
+        Ok(self
+            .nodes
+            .lock_or_recover()
+            .get(&(pid, window))
+            .map(|l| l.iter().filter_map(|x| x.address.clone()).collect())
+            .unwrap_or_default())
+    }
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {
         self.note(format!("tree {pid} {window}"));
         let n = self.nodes.lock_or_recover().get(&(pid, window)).map_or(0, Vec::len);
@@ -345,6 +361,10 @@ impl Desk for Stand {
     }
     fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String> {
         self.note(format!("picture {pid} {window}"));
+        let hook = self.on_picture.lock_or_recover().take();
+        if let Some(f) = hook {
+            f(self);
+        }
         Ok(b"\x89PNG stand-in".to_vec())
     }
     fn again(&self, handle: &Handle) -> Option<Node> {

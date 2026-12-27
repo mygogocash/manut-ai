@@ -180,16 +180,20 @@ Reads (`room.rs` tests unless named):
   and state web banking (`bank`), payment and wallet checkouts (`payment`), sites whose terms bar automated use
   (`no_bots`, including Shopee, Lazada and TikTok Shop Thai seller/sign-in hosts, Thaimart, Facebook/Meta Business
   Suite, Instagram and FlowAccount), password managers (`passwords`, started from Freefall `b619728` plus macOS bundle
-  identifiers and web vaults), and remote control apps (`remote_control`). Host matching reuses `room.rs`'s single
-  decoded address helper (`decoded_address`, refusing addresses still encoded past `DECODE_ROUNDS`, matching exact host
-  and subdomains, and checking raw authority so percent-encoded slashes in userinfo cannot mask the host). Refused for
-  looks and every write before any card, re-checked right before acting when a tab navigates to a listed place, and
-  hidden from `list_windows` (refused apps omitted, refused window titles shown as `(not shown)`). Reasons name the
-  group in plain words (`no_bots` points to a file or connector instead; `bank` and `payment` say the person does the
-  step themselves). The snapshot key (`snap.rs`, item 104) is not changed by this list
-  (`places::tests::*`, `room.rs` `every_place_group_refuses_look_click_typing_key_and_menu_before_any_card`,
+  identifiers and web vaults), and remote control apps (`remote_control`, including AnyDesk, TeamViewer, RustDesk,
+  Chrome Remote Desktop, Apple Screen Sharing and Apple iPhone Mirroring). Host matching reuses `room.rs`'s single
+  decoded address helper (`decoded_address`, refusing addresses still encoded past `DECODE_ROUNDS`, folding format and
+  fullwidth characters both before and after decoding, reading hosts through `tauri::Url::parse` as well as raw
+  authority, and matching exact host and subdomains without matching look-alikes). Window checks read every `AXWebArea`
+  address in the window (`Desk::window_addresses` / `Ax::web_addresses`), apply title matching only for browsers that
+  give no address, fail menus closed when focus cannot be told, withhold site names on unallowed apps, blank listed
+  background browser tab labels, re-check after taking a window picture, and hide refused apps and refused window
+  titles from `list_windows`. Reasons name the group in plain words (`no_bots` points to a file or connector instead;
+  `bank` and `payment` say the person does the step themselves). The snapshot key (`snap.rs`, item 104) is not changed
+  by this list (`places::tests::*`, `room.rs` `every_place_group_refuses_look_click_typing_key_and_menu_before_any_card`,
   `thaimart_hosts_subdomains_encoded_and_titles_are_refused_and_lookalikes_are_not`,
-  `a_tab_that_changes_to_a_listed_place_between_ask_and_run_is_refused`).
+  `a_tab_that_changes_to_a_listed_place_between_ask_and_run_is_refused`,
+  `places_hardening_covers_focus_privacy_large_trees_pictures_tabs_and_documents`).
 - At most 400 elements and 30 levels a look; a picture only with Screen capture
   (`a_picture_comes_only_with_screen_capture`).
 

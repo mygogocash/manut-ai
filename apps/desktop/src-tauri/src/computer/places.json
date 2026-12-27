@@ -22,6 +22,58 @@
       "reason": "Computer use never touches remote control apps or sites ({name}). Ask the person to do this step themselves."
     }
   },
+  "browsers": {
+    "bundles": [
+      "com.apple.Safari",
+      "com.apple.SafariTechnologyPreview",
+      "com.google.Chrome",
+      "com.google.Chrome.beta",
+      "com.google.Chrome.canary",
+      "com.google.Chrome.dev",
+      "org.chromium.Chromium",
+      "org.mozilla.firefox",
+      "org.mozilla.firefoxdeveloperedition",
+      "org.mozilla.nightly",
+      "com.brave.Browser",
+      "com.brave.Browser.beta",
+      "com.brave.Browser.nightly",
+      "com.microsoft.edgemac",
+      "com.microsoft.edgemac.Beta",
+      "company.thebrowser.Browser",
+      "company.thebrowser.dia",
+      "com.vivaldi.Vivaldi",
+      "com.operasoftware.Opera",
+      "com.operasoftware.OperaGX",
+      "com.kagi.kagimacOS",
+      "app.zen-browser.zen",
+      "com.duckduckgo.macos.browser",
+      "org.torproject.torbrowser",
+      "net.waterfox.waterfox",
+      "org.mozilla.librewolf",
+      "org.mozilla.floorp",
+      "net.mullvad.mullvadbrowser",
+      "com.sigmaos.sigmaos.macos",
+      "ai.perplexity.comet"
+    ],
+    "programs": [
+      "safari",
+      "googlechrome",
+      "chromium",
+      "firefox",
+      "bravebrowser",
+      "microsoftedge",
+      "arc",
+      "vivaldi",
+      "opera",
+      "orion",
+      "zen",
+      "duckduckgo",
+      "torbrowser",
+      "waterfox",
+      "librewolf",
+      "floorp"
+    ]
+  },
   "entries": [
     {
       "name": "Shopee Thailand",
@@ -348,7 +400,7 @@
       "name": "Proton Pass",
       "group": "passwords",
       "hosts": ["pass.proton.me"],
-      "bundles": ["me.proton.pass.electron", "me.proton.pass.catalyst"],
+      "bundles": ["me.proton.pass.electron"],
       "programs": ["protonpass"],
       "titles": ["proton pass"],
       "source": "https://raw.githubusercontent.com/ProtonMail/WebClients/main/applications/pass-desktop/forge.config.ts",
@@ -357,11 +409,29 @@
     {
       "name": "AnyDesk",
       "group": "remote_control",
-      "bundles": ["com.philandro.anydesk", "com.anydesk.AnyDesk"],
+      "bundles": ["com.philandro.anydesk"],
       "programs": ["anydesk"],
       "titles": ["anydesk"],
       "source": "https://anydesk.com/",
       "note": "com.philandro.anydesk verified from AnyDesk macOS deployment documentation."
+    },
+    {
+      "name": "Apple Screen Sharing",
+      "group": "remote_control",
+      "bundles": ["com.apple.ScreenSharing"],
+      "programs": ["screensharing"],
+      "titles": ["screen sharing"],
+      "source": "https://support.apple.com/guide/mac-help/share-the-screen-of-another-mac-mh14066/mac",
+      "note": "CFBundleIdentifier com.apple.ScreenSharing verified from /System/Applications/Utilities/Screen Sharing.app/Contents/Info.plist on 27 Dec 2026."
+    },
+    {
+      "name": "Apple iPhone Mirroring",
+      "group": "remote_control",
+      "bundles": ["com.apple.ScreenContinuity"],
+      "programs": ["iphonemirroring"],
+      "titles": ["iphone mirroring"],
+      "source": "https://support.apple.com/en-us/120421",
+      "note": "CFBundleIdentifier com.apple.ScreenContinuity verified from /System/Applications/iPhone Mirroring.app/Contents/Info.plist on 27 Dec 2026."
     },
     {
       "name": "TeamViewer",
