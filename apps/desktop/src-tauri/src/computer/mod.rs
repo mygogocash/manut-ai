@@ -22,6 +22,8 @@
 pub mod hub;
 pub mod keys;
 pub mod mcp;
+pub mod nfc;
+pub mod risk;
 pub mod room;
 pub mod snap;
 pub mod tap;
@@ -131,7 +133,7 @@ mod tests {
     /// grant either permission, in System Settings.
     #[test]
     fn reading_the_permissions_never_prompts() {
-        let files = [include_str!("mod.rs"), include_str!("mac.rs"), include_str!("room.rs"), include_str!("hub.rs"), include_str!("tap.rs"), include_str!("mcp.rs"), include_str!("snap.rs")];
+        let files = [include_str!("mod.rs"), include_str!("mac.rs"), include_str!("room.rs"), include_str!("hub.rs"), include_str!("tap.rs"), include_str!("mcp.rs"), include_str!("snap.rs"), include_str!("risk.rs"), include_str!("nfc.rs")];
         for src in files {
             // the code, without the comments that name what is not here
             let code: String = src.split("#[cfg(test)]\nmod tests").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");

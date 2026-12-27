@@ -63,4 +63,24 @@ describe("computer use on the page", () => {
       expect(c, String(picture).slice(0, 30)).toEqual({ act: "click", app: "TextEdit", control: "button “Save”" });
     }
   });
+
+  it("ignores unknown fields the shell adds, such as risk on click, menu and key asks (item 392)", () => {
+    expect(computerAsk({ act: "click", app: "TextEdit", window: "Untitled", control: "button “Pay”", risk: "pay" })).toEqual({
+      act: "click",
+      app: "TextEdit",
+      window: "Untitled",
+      control: "button “Pay”",
+    });
+    expect(computerAsk({ act: "menu", app: "TextEdit", menu: ["File", "Print…"], risk: "print" })).toEqual({
+      act: "menu",
+      app: "TextEdit",
+      menu: ["File", "Print…"],
+    });
+    expect(computerAsk({ act: "key", app: "TextEdit", window: "Untitled", keys: "Return", risk: "delete" })).toEqual({
+      act: "key",
+      app: "TextEdit",
+      window: "Untitled",
+      keys: "Return",
+    });
+  });
 });

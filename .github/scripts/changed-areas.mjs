@@ -117,9 +117,10 @@ function areasOfPath(path) {
   if (path.startsWith(".github/") || path.startsWith(".claude/") || path.startsWith(".vscode/") ||
       [".gitignore", ".gitattributes", ".editorconfig", "LICENSE", "NOTICE"].includes(path)) return flags(false);
   // The one masker's package reaches the shell too: mask.rs reads its patterns and its table of cases with include_str!.
-  // So does approval-core's one case file: session_core/asks.rs reads it with include_str!. Its rules and tests reach
-  // the shell only through that file, which the package's own job fails on when it is not current (item 215).
-  if (path.startsWith("packages/mask-secrets/") || path === "packages/approval-core/test/cases.json") {
+  // So does step-risk's word list (computer/risk.rs reads src/words.json and test/names.cases.json with include_str!,
+  // item 392) and approval-core's one case file (session_core/asks.rs reads it with include_str!). Its rules and tests
+  // reach the shell only through that file, which the package's own job fails on when it is not current (item 215).
+  if (path.startsWith("packages/mask-secrets/") || path.startsWith("packages/step-risk/") || path === "packages/approval-core/test/cases.json") {
     return only("typecheck", "packages", "api", "web", "phones", "desktop", "e2e", "rust");
   }
   // The shared mobile views (item 335b) reach only the iPhone app and the web's `/app/`: the desktop never imports them
