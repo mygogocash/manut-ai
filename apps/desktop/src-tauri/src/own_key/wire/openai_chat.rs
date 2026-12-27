@@ -109,6 +109,15 @@ impl Wire for OpenaiChat {
     }
 
     fn map_failure(&self, provider: &ProviderSpec, status: u16, body: &str) -> Failure {
+        let lower = body.to_ascii_lowercase();
+        if matches!(status, 400 | 413)
+            && (lower.contains("context length")
+                || lower.contains("context_length_exceeded")
+                || lower.contains("prompt is too long")
+                || lower.contains("exceeds the context"))
+        {
+            return Failure::PromptTooLong;
+        }
         map_common_failure(provider, status, body)
     }
 }

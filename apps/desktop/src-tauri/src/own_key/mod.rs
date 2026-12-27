@@ -14,11 +14,12 @@
 
 pub mod catalog;
 pub mod limits;
+pub mod local;
 pub mod provider_limits;
 pub mod store;
 pub mod wire;
 
-use catalog::{Catalog, LimitReaderKind, ModelSpec, ProviderSpec, DEFAULT_SATANG_PER_USD};
+use catalog::{Catalog, LimitReaderKind, ModelLevel, ModelSpec, ProviderSpec, WireKind, DEFAULT_SATANG_PER_USD};
 use limits::{now_ms, worst_case_millisatang, ConnectionUsageView, KeyMeter, SettleOutcome};
 use provider_limits::{fetch_provider_limit_at, ProviderLimitState};
 use serde::{Deserialize, Serialize};
@@ -86,6 +87,10 @@ pub enum Failure {
     Declined,
     /// The answer reached the output token limit.
     Cut,
+    /// The prompt and instructions do not fit in the local model's context window (item 397).
+    PromptTooLong,
+    /// The local Ollama server is older than the minimum safe version (0.17.1, CVE-2026-7482).
+    OldVersion,
     /// Anything else. The reason stays in the shell.
     Failed,
 }
@@ -100,6 +105,8 @@ impl Failure {
             Failure::Offline => "offline",
             Failure::Declined => "declined",
             Failure::Cut => "cut",
+            Failure::PromptTooLong => "prompt_too_long",
+            Failure::OldVersion => "old_version",
             Failure::Failed => "failed",
         }
     }
@@ -148,7 +155,35 @@ pub fn endpoint(provider: &str, what: &str) -> Option<String> {
     Catalog::builtin().endpoint_url(provider, what, None)
 }
 
+/// Resolves a model spec for `provider`: looks up catalog models first, and for `local: true` providers synthesizes
+/// a zero-cost `ModelSpec` for a validated local model id discovered on this computer (item 397).
+fn resolve_model_spec(provider: &ProviderSpec, model_id: Option<&str>, context_tokens: Option<u64>) -> Result<ModelSpec, &'static str> {
+    if let Some(mid) = model_id {
+        if let Some(found) = provider.models.iter().find(|m| m.id == mid) {
+            return Ok(found.clone());
+        }
+        if provider.local && local::valid_local_model_id(mid) {
+            return Ok(ModelSpec {
+                id: mid.to_owned(),
+                name: mid.to_owned(),
+                level: ModelLevel::Recommended,
+                input_micros_usd: 0,
+                output_micros_usd: 0,
+                long_prompt: None,
+                max_output_tokens: MAX_TOKENS,
+                context_tokens: context_tokens.filter(|&c| c > 0).unwrap_or(local::DEFAULT_UNKNOWN_LOCAL_CTX),
+                reasoning: None,
+                source_url: String::new(),
+                checked_at: "2026-12-27".into(),
+            });
+        }
+        return Err("model");
+    }
+    provider.default_model_spec().cloned().ok_or("model")
+}
+
 /// The JSON body of a streamed chat request built by the provider's wire module, with no tools offered.
+#[cfg(test)]
 pub fn chat_body_with(
     catalog: &Catalog,
     provider_id: &str,
@@ -158,12 +193,9 @@ pub fn chat_body_with(
     extra: Option<&Value>,
 ) -> Result<String, &'static str> {
     let provider = catalog.provider(provider_id).ok_or("provider")?;
-    let model: &ModelSpec = match model_id {
-        Some(mid) => provider.models.iter().find(|m| m.id == mid).ok_or("model")?,
-        None => provider.default_model_spec().ok_or("model")?,
-    };
+    let model = resolve_model_spec(provider, model_id, None)?;
     let max_tokens = model.max_output_tokens.min(MAX_TOKENS);
-    wire_for(provider.wire).build_body(provider, model, system, lines, max_tokens, extra)
+    wire_for(provider.wire).build_body(provider, &model, system, lines, max_tokens, extra)
 }
 
 /// Escapes `value` inside a curl config quoted string directly into `out`, avoiding intermediate allocations for keys.
@@ -486,12 +518,30 @@ where
         let k = key.ok_or_else(|| "none".to_string())?;
         catalog.checked_key(&provider.id, k).map_err(String::from)?;
     }
-    let model = match model_id {
-        Some(mid) => provider.models.iter().find(|m| m.id == mid).ok_or_else(|| "model".to_string())?.clone(),
-        None => provider.default_model_spec().ok_or_else(|| "model".to_string())?.clone(),
+    let effective_model_id = model_id.or(conn.model.as_deref());
+    let model = resolve_model_spec(&provider, effective_model_id, conn.context_tokens).map_err(String::from)?;
+    let (max_tokens, effective_extra) = if provider.local {
+        let (chosen_num_ctx, max_reply) = local::plan_local_context(system, lines, conn.context_tokens)
+            .map_err(|f| f.word().to_string())?;
+        let merged = if provider.wire == WireKind::OllamaChat {
+            let mut base = extra.cloned().unwrap_or_else(|| json!({}));
+            if let Some(obj) = base.as_object_mut() {
+                let opts = obj.entry("options").or_insert_with(|| json!({}));
+                if let Some(omap) = opts.as_object_mut() {
+                    omap.entry("num_ctx").or_insert_with(|| json!(chosen_num_ctx));
+                }
+            }
+            Some(base)
+        } else {
+            extra.cloned()
+        };
+        (max_reply.min(model.max_output_tokens).min(MAX_TOKENS), merged)
+    } else {
+        (model.max_output_tokens.min(MAX_TOKENS), extra.cloned())
     };
-    let max_tokens = model.max_output_tokens.min(MAX_TOKENS);
-    let body = chat_body_with(catalog, &provider.id, Some(&model.id), system, lines, extra).map_err(String::from)?;
+    let body = wire_for(provider.wire)
+        .build_body(&provider, &model, system, lines, max_tokens, effective_extra.as_ref())
+        .map_err(String::from)?;
     let worst_msat = if provider.local {
         0
     } else {
@@ -1006,6 +1056,11 @@ pub fn test_with(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id_or_prov
     let url = catalog.endpoint_url(&provider_id, "models", None).ok_or("provider")?;
     let spec = catalog.provider(&provider_id).ok_or("provider")?;
     if spec.auth.kind == "none" {
+        if spec.id == "ollama" {
+            if let Err(f) = local::verify_ollama_version_at(local::OLLAMA_ORIGIN) {
+                return Ok(f.word());
+            }
+        }
         return Ok(test_at_with(catalog, &provider_id, &url, None));
     }
     match keys.read(&conn_id)? {
@@ -1052,6 +1107,9 @@ where
         }
     })?;
     let spec = catalog.provider(&conn.provider).ok_or("provider")?;
+    if spec.id == "ollama" {
+        local::verify_ollama_version_at(local::OLLAMA_ORIGIN).map_err(|f| f.word().to_string())?;
+    }
     let url = catalog.endpoint_url(&conn.provider, "chat", None).ok_or("provider")?;
     let key = if spec.auth.kind == "none" {
         None
@@ -1069,13 +1127,14 @@ where
     } else {
         None
     };
+    let chosen_model = conn.model.clone();
     chat_metered_at_with(
         home,
         catalog,
         chats,
         meter,
         &conn,
-        None,
+        chosen_model.as_deref(),
         &url,
         key.as_deref().map(String::as_str),
         chat_key,

@@ -181,51 +181,11 @@ fn custom_catalog_with_acme() -> Catalog {
 fn catalog_with_all_four_wires() -> Catalog {
     let mut raw: Value = serde_json::from_str(BUILTIN_JSON).unwrap();
     let providers = raw["providers"].as_array_mut().unwrap();
-    // Built-in catalog already covers openai_chat, anthropic_messages, and gemini_native;
-    // append ollama_chat so wire tests exercise all four formats.
-    providers.push(json!({
-        "id": "ollama",
-        "name": "Ollama",
-        "wire": "ollama_chat",
-        "host": "127.0.0.1:11434",
-        "local": true,
-        "paths": {
-            "chat": "/api/chat",
-            "models": "/api/tags"
-        },
-        "auth": {
-            "kind": "none",
-            "extraHeaders": {}
-        },
-        "keyPrefixes": [],
-        "refusedPrefixes": [],
-        "keyChars": "alnum_dash_underscore",
-        "keyHintPrefix": "",
-        "keyPage": "",
-        "limitPage": "",
-        "limitReader": "none",
-        "dataNote": {
-            "id": "local_only",
-            "sourceUrl": "",
-            "checkedAt": "2026-12-27",
-            "summary": "Runs on this computer."
-        },
-        "requestOptions": {
-            "tokenLimitField": "max_tokens",
-            "storeFalse": false,
-            "includeUsage": true,
-            "extraBody": {}
-        },
-        "stopCodes": {
-            "sourceUrl": "",
-            "checkedAt": "2026-12-27",
-            "noCreditHttp": [],
-            "noCreditMatches": [],
-            "declinedMatches": [],
-            "temporary402Matches": []
-        },
-        "defaultModel": "gemma4:26b",
-        "models": [{
+    // Built-in catalog already includes openai_chat, anthropic_messages, gemini_native, and ollama_chat.
+    // Give the test copy of ollama a default model so generic wire helpers can omit model_id.
+    if let Some(ollama) = providers.iter_mut().find(|p| p["id"] == "ollama") {
+        ollama["defaultModel"] = json!("gemma4:26b");
+        ollama["models"] = json!([{
             "id": "gemma4:26b",
             "name": "Gemma 4 26B",
             "level": "recommended",
@@ -235,8 +195,8 @@ fn catalog_with_all_four_wires() -> Catalog {
             "contextTokens": 128000,
             "sourceUrl": "",
             "checkedAt": "2026-12-27"
-        }]
-    }));
+        }]);
+    }
     Catalog::from_json(&raw.to_string()).unwrap()
 }
 
@@ -564,6 +524,8 @@ fn made_up_provider_in_test_catalogue_saves_tests_and_chats_through_store_with_n
             "gemini": false,
             "deepseek": false,
             "openrouter": false,
+            "ollama": false,
+            "lmstudio": false,
             "acme": true
         })
     );
@@ -845,6 +807,9 @@ fn make_conn(id: &str, provider: &str, free_tier: bool, limit: LimitConfig) -> C
         limit,
         tryout: None,
         untested: false,
+        model: None,
+        context_tokens: None,
+        cloud_backed: false,
     }
 }
 
@@ -1512,6 +1477,324 @@ fn k4_save_box_enforces_s9_consent_refuses_bad_key_and_keeps_offline_as_untested
     assert_eq!(ok, SaveBoxResult { kept: true, test: "ok".into(), untested: false });
     let views2 = connections_with(&home, cat, &keys).unwrap();
     assert!(!views2[0].untested);
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+fn read_http_request(stream: &mut std::net::TcpStream) -> String {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut seen = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        seen.extend_from_slice(&buf[..n]);
+        let text = String::from_utf8_lossy(&seen);
+        if let Some(end) = text.find("\r\n\r\n") {
+            let length = text[..end]
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            if seen.len() >= end + 4 + length {
+                break;
+            }
+        }
+    }
+    String::from_utf8_lossy(&seen).to_string()
+}
+
+/// Multi-request stand-in HTTP server on 127.0.0.1 for K6 local-model tests (never touches real Ollama/LM Studio).
+fn serve_routes<F>(count: usize, handler: F) -> (String, std::thread::JoinHandle<Vec<String>>)
+where
+    F: Fn(&str) -> (u16, String) + Send + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let mut seen = Vec::with_capacity(count);
+        for _ in 0..count {
+            let Ok((mut stream, _)) = listener.accept() else { break };
+            let req = read_http_request(&mut stream);
+            let (status, body) = handler(&req);
+            seen.push(req);
+            let head = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+            let _ = stream.flush();
+        }
+        seen
+    });
+    (origin, handle)
+}
+
+/// Stand-in server on 127.0.0.1 that accepts one TCP connection and hangs without replying until released.
+fn serve_hang() -> (String, std::sync::Arc<std::sync::atomic::AtomicBool>, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop2 = stop.clone();
+    let handle = std::thread::spawn(move || {
+        if let Ok((_stream, _)) = listener.accept() {
+            while !stop2.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    });
+    (origin, stop, handle)
+}
+
+#[test]
+fn k6_local_scan_covers_old_ollama_cloud_model_open_network_missing_and_hanging_servers() {
+    use super::local::{
+        is_ollama_version_safe, recommend_for_memory_gb, save_local_connection_at_with, scan_lmstudio_at, scan_ollama_at,
+        MIN_OLLAMA_VERSION_STR,
+    };
+
+    // Semver boundary checks for CVE-2026-7482 (fixed in 0.17.1).
+    assert!(!is_ollama_version_safe("0.17.0"));
+    assert!(!is_ollama_version_safe("0.16.9"));
+    assert!(!is_ollama_version_safe("0.17.1-rc1"));
+    assert!(!is_ollama_version_safe("garbage"));
+    assert!(is_ollama_version_safe("0.17.1"));
+    assert!(is_ollama_version_safe("v0.17.2"));
+    assert!(is_ollama_version_safe("1.0.0"));
+
+    // Memory recommendations (< 32 GB, 32-47 GB, >= 48 GB).
+    let small = recommend_for_memory_gb(Some(16));
+    assert_eq!(small.tier, "small");
+    assert!(small.suggested_models.is_empty());
+    let med = recommend_for_memory_gb(Some(32));
+    assert_eq!(med.tier, "medium");
+    assert_eq!(med.suggested_models.iter().map(|m| m.tag.as_str()).collect::<Vec<_>>(), vec!["gemma4:26b"]);
+    let large = recommend_for_memory_gb(Some(48));
+    assert_eq!(large.tier, "large");
+    assert_eq!(
+        large.suggested_models.iter().map(|m| m.tag.as_str()).collect::<Vec<_>>(),
+        vec!["qwen4:35b-a3b", "gemma4:26b"]
+    );
+
+    // `localhost` is always refused (127.0.0.1 literal only, S1).
+    assert_eq!(scan_ollama_at("http://localhost:11434", None, None).status, "error");
+    assert_eq!(scan_lmstudio_at("http://localhost:1234", None, None).status, "error");
+
+    // 1. Old Ollama version (< 0.17.1): refused, empty models, save also refused.
+    let (old_origin, old_srv) = serve_routes(2, |_req| (200, r#"{"version":"0.17.0"}"#.into()));
+    let rep_old = scan_ollama_at(&old_origin, None, None);
+    assert_eq!(rep_old.status, "old_version");
+    assert_eq!(rep_old.version.as_deref(), Some("0.17.0"));
+    assert_eq!(rep_old.min_version.as_deref(), Some(MIN_OLLAMA_VERSION_STR));
+    assert!(rep_old.models.is_empty());
+
+    let home = temp_home("k6-old");
+    let keys = MemKeyStore::default();
+    let err = save_local_connection_at_with(&home, Catalog::builtin(), &keys, "ollama", "gemma4:26b", Some(32768), false, None, Some(&old_origin));
+    assert_eq!(err, Err("old_version".into()));
+    let seen_old = old_srv.join().unwrap();
+    assert!(seen_old.iter().all(|r| !r.to_ascii_lowercase().contains("authorization:")));
+    let _ = std::fs::remove_dir_all(&home);
+
+    // 2. Safe Ollama (0.17.1) + cloud models (`remote_host` & `remote_model`) + `/api/show` context + open LAN probe.
+    let (lan_origin, lan_srv) = serve_routes(1, |_req| (200, r#"{"version":"0.17.1"}"#.into()));
+    let (ok_origin, ok_srv) = serve_routes(3, |req| {
+        if req.starts_with("GET /api/version ") {
+            (200, r#"{"version":"0.17.1"}"#.into())
+        } else if req.starts_with("GET /api/tags ") {
+            (
+                200,
+                json!({
+                    "models": [
+                        { "name": "gemma4:26b", "model": "gemma4:26b" },
+                        { "name": "deepseek-v3.1:671b-cloud", "model": "deepseek-v3.1:671b-cloud", "remote_host": "https://ollama.com" },
+                        { "name": "qwen-cloud:latest", "model": "qwen-cloud:latest", "remote_model": "qwen4:cloud" }
+                    ]
+                })
+                .to_string(),
+            )
+        } else {
+            (200, json!({"model_info": {"gemma4.context_length": 32768}}).to_string())
+        }
+    });
+    let rep_ok = scan_ollama_at(&ok_origin, Some(&lan_origin), None);
+    assert_eq!(rep_ok.status, "ready");
+    assert_eq!(rep_ok.version.as_deref(), Some("0.17.1"));
+    assert!(rep_ok.exposed_on_network);
+    assert!(rep_ok.exposed_address.as_deref().is_some_and(|a| a.starts_with("127.0.0.1:")));
+    assert_eq!(rep_ok.models.len(), 3);
+    assert_eq!(rep_ok.models[0].id, "gemma4:26b");
+    assert!(!rep_ok.models[0].cloud);
+    assert_eq!(rep_ok.models[0].context_tokens, Some(32768));
+    assert!(rep_ok.models[1].cloud);
+    assert_eq!(rep_ok.models[1].remote_host.as_deref(), Some("https://ollama.com"));
+    assert!(rep_ok.models[2].cloud);
+    let seen_ok = ok_srv.join().unwrap();
+    let seen_lan = lan_srv.join().unwrap();
+    assert!(seen_ok.iter().chain(seen_lan.iter()).all(|r| !r.to_ascii_lowercase().contains("authorization:")));
+
+    // 3. LM Studio `/api/v0/models` context reading + `/v1/models` fallback + closed LAN probe.
+    let dead_lan = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_lan_origin = format!("http://{}", dead_lan.local_addr().unwrap());
+    drop(dead_lan);
+    let (lms_origin, lms_srv) = serve_routes(1, |_req| {
+        (
+            200,
+            json!({
+                "data": [
+                    { "id": "qwen4-35b-a3b", "type": "llm", "max_context_length": 65536, "loaded_context_length": 32768 },
+                    { "id": "embed-small", "type": "embeddings", "max_context_length": 2048 }
+                ]
+            })
+            .to_string(),
+        )
+    });
+    let rep_lms = scan_lmstudio_at(&lms_origin, Some(&dead_lan_origin), None);
+    assert_eq!(rep_lms.status, "ready");
+    assert!(!rep_lms.exposed_on_network);
+    assert_eq!(rep_lms.models.len(), 1);
+    assert_eq!(rep_lms.models[0].id, "qwen4-35b-a3b");
+    assert_eq!(rep_lms.models[0].context_tokens, Some(32768));
+    let _ = lms_srv.join();
+
+    // 4. Server not there -> `not_found`.
+    let dead = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_origin = format!("http://{}", dead.local_addr().unwrap());
+    drop(dead);
+    assert_eq!(scan_ollama_at(&dead_origin, None, None).status, "not_found");
+    assert_eq!(scan_lmstudio_at(&dead_origin, None, None).status, "not_found");
+
+    // 5. Server that hangs -> 2s timeout returns `timeout` cleanly.
+    let (hang_origin, hang_stop, hang_srv) = serve_hang();
+    let rep_hang = scan_ollama_at(&hang_origin, None, None);
+    assert_eq!(rep_hang.status, "timeout");
+    hang_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = hang_srv.join();
+}
+
+#[test]
+fn k6_local_chat_sets_num_ctx_refuses_prompt_that_does_not_fit_enforces_cloud_consent_and_brake() {
+    use super::local::save_local_connection_at_with;
+    use super::limits::BRAKE_MAX_CALLS;
+
+    let cat = Catalog::builtin();
+    let home = temp_home("k6-chat");
+    let keys = MemKeyStore::default();
+    let chats = Chats::new();
+    let meter = KeyMeter::new();
+
+    // Cloud-backed Ollama model requires explicit S9 consent before saving.
+    let (ver_origin, ver_srv) = serve_routes(3, |_req| (200, r#"{"version":"0.17.1"}"#.into()));
+    assert_eq!(
+        save_local_connection_at_with(&home, cat, &keys, "ollama", "deepseek-v3.1:671b-cloud", Some(65536), true, None, Some(&ver_origin)),
+        Err("consent_required".into())
+    );
+    save_local_connection_at_with(
+        &home,
+        cat,
+        &keys,
+        "ollama",
+        "deepseek-v3.1:671b-cloud",
+        Some(65536),
+        true,
+        Some("Messages go to Ollama Cloud."),
+        Some(&ver_origin),
+    )
+    .unwrap();
+    let views_cloud = connections_with(&home, cat, &keys).unwrap();
+    assert_eq!(views_cloud.len(), 1);
+    assert!(views_cloud[0].cloud_backed);
+    assert!(views_cloud[0].label.contains("Ollama Cloud"));
+
+    // Save a true local model (`gemma4:26b`, context 4096) without touching the OS keychain.
+    save_local_connection_at_with(&home, cat, &keys, "ollama", "gemma4:26b", Some(4096), false, None, Some(&ver_origin)).unwrap();
+    let _ = ver_srv.join();
+    assert_eq!(keys.raw_value("ollama"), None, "local connections must never write to the OS keychain");
+    let conn = find_connection(&home, cat, &keys, "ollama").unwrap().unwrap();
+    assert_eq!(conn.model.as_deref(), Some("gemma4:26b"));
+    assert_eq!(conn.context_tokens, Some(4096));
+    assert!(!conn.cloud_backed);
+
+    // 1. Prompt that does not fit in 4096 context -> refused BEFORE curl starts (`prompt_too_long`).
+    let huge_prompt = "x".repeat(4200);
+    let err = chat_metered_at_with(
+        &home,
+        cat,
+        &chats,
+        &meter,
+        &conn,
+        conn.model.as_deref(),
+        "http://127.0.0.1:1/api/chat",
+        None,
+        "chat-1",
+        &huge_prompt,
+        &hello(),
+        None,
+        1_700_000_000_000,
+        |_| {},
+        Option::<fn()>::None,
+    );
+    assert_eq!(err, Err("prompt_too_long".into()));
+
+    // 2. Prompt that fits -> Ollama `/api/chat` receives explicit `options.num_ctx`, chosen model, no auth header, no tools (S6).
+    let ndjson = concat!(
+        "{\"message\":{\"role\":\"assistant\",\"content\":\"สวัสดี\"},\"done\":false}\n",
+        "{\"message\":{\"role\":\"assistant\",\"content\":\"แล้ว\"},\"done\":true,\"done_reason\":\"stop\",\"prompt_eval_count\":20,\"eval_count\":5}\n",
+    );
+    let (chat_origin, chat_srv) = serve_once(200, "application/x-ndjson", "", ndjson.into());
+    let (tx, rx) = mpsc::channel();
+    chat_metered_at_with(
+        &home,
+        cat,
+        &chats,
+        &meter,
+        &conn,
+        conn.model.as_deref(),
+        &format!("{chat_origin}/api/chat"),
+        None,
+        "chat-1",
+        "You are Buddy.",
+        &hello(),
+        None,
+        1_700_000_000_000,
+        move |o| {
+            let _ = tx.send(o);
+        },
+        Option::<fn()>::None,
+    )
+    .unwrap();
+    let mut got = Vec::new();
+    while let Ok(o) = rx.recv_timeout(Duration::from_secs(10)) {
+        let last = !matches!(o, Out::Delta(_) | Out::Warning(_));
+        got.push(o);
+        if last {
+            break;
+        }
+    }
+    assert_eq!(got, vec![Out::Delta("สวัสดี".into()), Out::Delta("แล้ว".into()), Out::Done]);
+    let seen = chat_srv.join().unwrap();
+    assert!(!seen.to_ascii_lowercase().contains("authorization:"), "{seen}");
+    let body_text = seen.split("\r\n\r\n").nth(1).unwrap_or("");
+    let body_json: Value = serde_json::from_str(body_text).unwrap();
+    assert_eq!(body_json["model"], "gemma4:26b");
+    assert_eq!(body_json["options"]["num_ctx"], 4096);
+    assert!(body_json.get("tools").is_none());
+
+    // 3. No money cap, but the runaway brake (60 calls / 10 min) STILL applies to local connections.
+    // Start in a fresh 10-minute window after the single chat call above.
+    let base_ms = 1_700_001_000_000u64;
+    for i in 0..BRAKE_MAX_CALLS {
+        let g = meter.reserve(&home, &conn, true, &format!("local-chat-{i}"), 0, base_ms + (i as u64) * 1000).unwrap();
+        meter.settle(&home, &conn, true, g.hold_id, SettleOutcome::Exact { input_tokens: 10, output_tokens: 5, millisatang: 0 }, base_ms + (i as u64) * 1000);
+    }
+    let blocked = meter.reserve(&home, &conn, true, "local-chat-61", 0, base_ms + 65_000);
+    assert_eq!(blocked, Err(limits::ReserveDeny::RateBrake));
 
     let _ = std::fs::remove_dir_all(&home);
 }

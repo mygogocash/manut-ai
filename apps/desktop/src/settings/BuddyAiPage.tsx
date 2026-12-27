@@ -38,11 +38,13 @@ import {
   type FeatureSpend,
   type KeyFailure,
   type KeyTest,
+  type LocalScanResult,
   type MeterFeature,
   type OwnKeyHost,
   type Provider,
   type Runtime,
 } from "../runtime/ownKey";
+import { LocalModelsSection } from "./LocalModelsSection";
 import { OneKeyBox, type BoxStatus } from "./OneKeyBox";
 import { OwnKeyLimits } from "./OwnKeyLimits";
 import { Row } from "./DevRow";
@@ -84,6 +86,10 @@ export interface BuddyAiViewProps {
   connectedNote?: boolean;
   /** Per-connection own-key usage & spending limits, keyed by provider id. Separate from `hostedUse`. */
   usage?: Record<Provider, ConnectionUsageView>;
+  /** On-demand local model scan result (Ollama / LM Studio, item 397). */
+  localScan?: LocalScanResult | null;
+  localScanning?: boolean;
+  localError?: string | null;
   onRuntime: (runtime: Runtime) => void;
   onProvider: (provider: Provider) => void;
   onBoxDraft?: (value: string) => void;
@@ -95,6 +101,14 @@ export interface BuddyAiViewProps {
   onGetKey: (provider: Provider) => void;
   onSaveLimit?: (provider: Provider, limit: ConnectionLimit) => void;
   onOpenLimitPage?: (provider: Provider) => void;
+  onLocalScan?: () => void;
+  onLocalSave?: (args: {
+    provider: "ollama" | "lmstudio";
+    model: string;
+    contextTokens?: number;
+    cloudBacked: boolean;
+    consentWords?: string;
+  }) => void;
 }
 
 /** Each feature's name on the page (item 304f). */
@@ -137,6 +151,11 @@ const HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", 
 export function BuddyAiView(p: BuddyAiViewProps) {
   const catalog = p.catalog ?? CATALOG;
   const providers = catalog.providers;
+  const cloudProviders = providers.filter((spec) => !spec.local);
+  const kept = typeof p.kept === "object" ? p.kept : null;
+  const selectableProviders = providers.filter(
+    (spec) => !spec.local || !!kept?.[spec.id] || p.choice.provider === spec.id,
+  );
   const roads: { value: Runtime; label: string }[] = [
     { value: "auto", label: t("bai.auto") },
     ...(p.hostedOn ? [{ value: "hosted" as const, label: t("bai.hosted") }] : []),
@@ -151,7 +170,6 @@ export function BuddyAiView(p: BuddyAiViewProps) {
     agent: t("bai.agentHint"),
     sample: t("bai.sampleHint"),
   };
-  const kept = typeof p.kept === "object" ? p.kept : null;
   return (
     <div className="st-page" data-testid="buddy-ai-page">
       <div className="st-gh st-gh0 st-gh-title">{t("bai.page")}</div>
@@ -193,7 +211,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
             label={t("bai.provider")}
             value={p.choice.provider}
             onChange={(v) => p.onProvider(v)}
-            options={providers.map((spec) => ({ value: spec.id, label: spec.name }))}
+            options={selectableProviders.map((spec) => ({ value: spec.id, label: spec.name }))}
             testId="bai-provider"
           />
         </Row>
@@ -215,7 +233,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
             onSubmit={(args) => p.onBoxSubmit?.(args)}
           />
           <div className="st-grp" data-testid="bai-saved-keys">
-            {providers.map((spec) => {
+            {cloudProviders.map((spec) => {
               const x = spec.id;
               const name = spec.name;
               const has = !!kept?.[x];
@@ -276,6 +294,20 @@ export function BuddyAiView(p: BuddyAiViewProps) {
             })}
           </div>
         </>
+      )}
+      {p.onLocalScan && p.onLocalSave && (
+        <LocalModelsSection
+          scan={p.localScan ?? null}
+          scanning={p.localScanning ?? false}
+          scanError={p.localError ?? null}
+          connections={p.connections ?? {}}
+          consents={p.consents ?? []}
+          busy={p.busy}
+          onScan={p.onLocalScan}
+          onSaveLocal={p.onLocalSave}
+          onTest={p.onTest}
+          onRemove={p.onRemove}
+        />
       )}
     </div>
   );
@@ -349,6 +381,31 @@ export function BuddyAiPage({
   const [boxStatus, setBoxStatus] = useState<BoxStatus>({ kind: "idle" });
   const [notes, setNotes] = useState<Record<Provider, KeyNote>>({});
   const [busy, setBusy] = useState<Provider | null>(null);
+  const [localScan, setLocalScan] = useState<LocalScanResult | null>(null);
+  const [localScanning, setLocalScanning] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const scanGen = useRef(0);
+  const runLocalScan = useCallback(async () => {
+    if (!host.ownKeyLocalScan) return;
+    const mine = ++scanGen.current;
+    setLocalScanning(true);
+    setLocalError(null);
+    try {
+      const res = await host.ownKeyLocalScan();
+      if (mine === scanGen.current) setLocalScan(res);
+    } catch {
+      if (mine === scanGen.current) setLocalError(t("bai.local.error", { provider: "Ollama / LM Studio", address: "127.0.0.1" }));
+    } finally {
+      if (mine === scanGen.current) setLocalScanning(false);
+    }
+  }, [host]);
+  useEffect(() => {
+    // Look for local models only when the person opens this page (or clicks "Find a model on this computer").
+    void runLocalScan();
+    return () => {
+      scanGen.current += 1;
+    };
+  }, [runLocalScan]);
   useEffect(() => onAiChoice(() => setChoice(aiChoice(catalog))), [catalog]);
   const generation = useRef(0);
   const read = useCallback(
@@ -490,8 +547,23 @@ export function BuddyAiPage({
       boxDraft={boxDraft}
       boxStatus={boxStatus}
       usage={usage}
+      localScan={localScan}
+      localScanning={localScanning}
+      localError={localError}
       notes={notes}
       busy={busy}
+      onLocalScan={host.ownKeyLocalScan ? () => void runLocalScan() : undefined}
+      onLocalSave={
+        host.ownKeyLocalSave
+          ? ({ provider, model, contextTokens, cloudBacked, consentWords }) => {
+              void run(provider, async () => {
+                await host.ownKeyLocalSave?.(provider, model, contextTokens, cloudBacked, consentWords);
+                setAiChoice({ runtime: "own", provider });
+                return "saved";
+              });
+            }
+          : undefined
+      }
       onRuntime={(runtime) => setAiChoice({ ...choice, runtime })}
       onProvider={(provider) => setAiChoice({ runtime: choice.runtime, provider })}
       onBoxDraft={(v) => {

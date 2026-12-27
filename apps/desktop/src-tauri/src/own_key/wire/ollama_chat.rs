@@ -87,6 +87,9 @@ impl Wire for OllamaChat {
 
     fn map_failure(&self, provider: &ProviderSpec, status: u16, body: &str) -> Failure {
         let lower = body.to_ascii_lowercase();
+        if lower.contains("context length") || lower.contains("prompt is too long") || lower.contains("exceeds context") {
+            return Failure::PromptTooLong;
+        }
         if lower.contains("model") && lower.contains("not found") {
             return Failure::Model;
         }

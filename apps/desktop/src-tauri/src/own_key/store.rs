@@ -93,6 +93,15 @@ pub struct ConnectionRecord {
     /// True when the key was saved offline and has not yet passed a live provider check (item 396).
     #[serde(default)]
     pub untested: bool,
+    /// Selected model id for local connections (Ollama / LM Studio) or level overrides (item 397).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Discovered context window in tokens for local models, used to set `num_ctx` and refuse oversized prompts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u64>,
+    /// True when an Ollama model runs in Ollama's cloud (`remote_host`/`remote_model`) rather than on this computer.
+    #[serde(default)]
+    pub cloud_backed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -116,6 +125,11 @@ pub struct ConnectionView {
     pub limit: LimitConfig,
     pub tryout: Option<TryoutSummary>,
     pub untested: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u64>,
+    pub cloud_backed: bool,
     pub kept: bool,
 }
 
@@ -420,6 +434,9 @@ fn load_or_upgrade_locked(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -
                     limit: LimitConfig::default(),
                     tryout: None,
                     untested: false,
+                    model: None,
+                    context_tokens: None,
+                    cloud_backed: false,
                 });
                 added = true;
             }
@@ -449,6 +466,9 @@ pub fn list_views(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result
             limit: conn.limit,
             tryout: conn.tryout,
             untested: conn.untested,
+            model: conn.model,
+            context_tokens: conn.context_tokens,
+            cloud_backed: conn.cloud_backed,
             kept,
         });
     }
@@ -529,6 +549,9 @@ pub fn upsert_connection(
             limit: limit.unwrap_or_default(),
             tryout: None,
             untested: false,
+            model: None,
+            context_tokens: None,
+            cloud_backed: false,
         }),
     }
 
@@ -558,30 +581,99 @@ pub fn remove_connection(home: &Path, catalog: &Catalog, keys: &dyn KeyStore, id
     let mut file = load_or_upgrade_locked(home, catalog, keys)?;
     let exact = file.connections.iter().any(|c| c.id == id_or_provider);
     if exact {
-        keys.clear(id_or_provider)?;
+        let is_keyless = file
+            .connections
+            .iter()
+            .find(|c| c.id == id_or_provider)
+            .and_then(|c| catalog.provider(&c.provider))
+            .is_some_and(|p| p.auth.kind == "none");
+        if !is_keyless {
+            keys.clear(id_or_provider)?;
+        }
         file.connections.retain(|c| c.id != id_or_provider);
         write_store(home, &file)?;
         return Ok(());
     }
-    let matching_ids: Vec<String> = file
+    let matching_ids: Vec<(String, bool)> = file
         .connections
         .iter()
         .filter(|c| c.provider == id_or_provider)
-        .map(|c| c.id.clone())
+        .map(|c| {
+            let keyless = catalog.provider(&c.provider).is_some_and(|p| p.auth.kind == "none");
+            (c.id.clone(), keyless)
+        })
         .collect();
     if !matching_ids.is_empty() {
-        for cid in &matching_ids {
-            keys.clear(cid)?;
+        for (cid, keyless) in &matching_ids {
+            if !keyless {
+                keys.clear(cid)?;
+            }
         }
         file.connections.retain(|c| c.provider != id_or_provider);
         write_store(home, &file)?;
         return Ok(());
     }
-    if catalog.provider(id_or_provider).is_none() {
+    let Some(spec) = catalog.provider(id_or_provider) else {
         return Err("provider".into());
+    };
+    if spec.auth.kind != "none" {
+        keys.clear(id_or_provider)?;
     }
-    keys.clear(id_or_provider)?;
     Ok(())
+}
+
+/// Inserts or updates a keyless local model connection (`ollama` or `lmstudio`) without touching the OS keychain.
+#[allow(clippy::too_many_arguments)]
+pub fn upsert_local_connection(
+    home: &Path,
+    catalog: &Catalog,
+    keys: &dyn KeyStore,
+    id: &str,
+    provider_id: &str,
+    label: &str,
+    model_id: &str,
+    context_tokens: Option<u64>,
+    cloud_backed: bool,
+    limit: LimitConfig,
+) -> Result<(), String> {
+    let spec = catalog.provider(provider_id).ok_or_else(|| "refused".to_string())?;
+    if !spec.local || spec.auth.kind != "none" || !valid_connection_id(id) {
+        return Err("refused".into());
+    }
+    let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
+    let mut file = load_or_upgrade_locked(home, catalog, keys)?;
+    let existed_idx = file.connections.iter().position(|c| c.id == id);
+    if existed_idx.is_none() && file.connections.len() >= MAX_CONNECTIONS {
+        return Err("too many connections".into());
+    }
+    match existed_idx {
+        Some(idx) => {
+            if file.connections[idx].provider != spec.id {
+                return Err("provider_mismatch".into());
+            }
+            let cur = &mut file.connections[idx];
+            cur.label = label.to_owned();
+            cur.model = Some(model_id.to_owned());
+            cur.context_tokens = context_tokens;
+            cur.cloud_backed = cloud_backed;
+            cur.limit = limit;
+            cur.untested = false;
+        }
+        None => file.connections.push(ConnectionRecord {
+            id: id.to_owned(),
+            provider: spec.id.clone(),
+            label: label.to_owned(),
+            free_tier: false,
+            added_at: now_iso_utc(),
+            limit,
+            tryout: None,
+            untested: false,
+            model: Some(model_id.to_owned()),
+            context_tokens,
+            cloud_backed,
+        }),
+    }
+    write_store(home, &file)
 }
 
 /// Finds a connection by exact id, or falls back to the first connection for that provider whose key is actually kept

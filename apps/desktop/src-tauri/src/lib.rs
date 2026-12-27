@@ -2694,6 +2694,37 @@ async fn own_key_bump_today(webview: tauri::Webview, shell: State<'_, Shell>, pr
     tauri::async_runtime::spawn_blocking(move || own_key::bump_today(&home, &meter, &provider, extra_satang, extra_messages)).await.map_err(|e| e.to_string())?
 }
 
+/// On-demand scan for local model servers (Ollama at 127.0.0.1:11434, LM Studio at 127.0.0.1:1234) and memory-based
+/// model recommendations (item 397). Never installs, starts, downloads or deletes models.
+#[tauri::command]
+async fn own_key_local_scan(webview: tauri::Webview) -> Result<own_key::local::LocalScanResult, String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(own_key::local::scan_local_models)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Saves a local model connection (`ollama` or `lmstudio`) without touching the OS keychain (item 397). Enforces
+/// Ollama's 0.17.1 minimum version (CVE-2026-7482) and S9 consent for cloud-backed Ollama models.
+#[tauri::command]
+async fn own_key_local_save(
+    webview: tauri::Webview,
+    provider: String,
+    model: String,
+    context_tokens: Option<u64>,
+    cloud_backed: Option<bool>,
+    consent_words: Option<String>,
+) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let cloud_backed = cloud_backed.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        own_key::local::save_local_connection(&home, &provider, &model, context_tokens, cloud_backed, consent_words.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Stop every one of Buddy's chats: the page calls it before its first, since a reload keeps the shell and any chat
 /// the page before it started.
 #[tauri::command]
@@ -4130,6 +4161,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         own_key_usage,
         own_key_set_limit,
         own_key_bump_today,
+        own_key_local_scan,
+        own_key_local_save,
         session_reveal,
         session_open_terminal,
         editors_installed,
@@ -4339,6 +4372,8 @@ mod tests {
             "async fn own_key_usage(",
             "async fn own_key_set_limit(",
             "async fn own_key_bump_today(",
+            "async fn own_key_local_scan(",
+            "async fn own_key_local_save(",
         ] {
             let body = &src[src.find(command).unwrap()..];
             let body = &body[..body.find("\n}\n").unwrap()];

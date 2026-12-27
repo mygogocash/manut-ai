@@ -477,6 +477,94 @@
           "checkedAt": "2026-12-27"
         }
       ]
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "wire": "ollama_chat",
+      "host": "127.0.0.1:11434",
+      "local": true,
+      "paths": {
+        "chat": "/api/chat",
+        "models": "/api/tags"
+      },
+      "auth": {
+        "kind": "none",
+        "extraHeaders": {}
+      },
+      "keyPrefixes": [],
+      "refusedPrefixes": [],
+      "keyChars": "alnum_dash_underscore",
+      "keyHintPrefix": "",
+      "keyPage": "",
+      "limitPage": "",
+      "limitReader": "none",
+      "dataNote": {
+        "id": "local_ollama",
+        "sourceUrl": "https://docs.ollama.com/api",
+        "checkedAt": "2026-12-27",
+        "summary": "Local models run on this computer at 127.0.0.1:11434. Models marked Ollama Cloud send your messages to Ollama's cloud."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_tokens",
+        "storeFalse": false,
+        "includeUsage": true,
+        "extraBody": {}
+      },
+      "stopCodes": {
+        "sourceUrl": "https://docs.ollama.com/api",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [],
+        "noCreditMatches": [],
+        "declinedMatches": [],
+        "temporary402Matches": []
+      },
+      "defaultModel": "",
+      "models": []
+    },
+    {
+      "id": "lmstudio",
+      "name": "LM Studio",
+      "wire": "openai_chat",
+      "host": "127.0.0.1:1234",
+      "local": true,
+      "paths": {
+        "chat": "/v1/chat/completions",
+        "models": "/v1/models"
+      },
+      "auth": {
+        "kind": "none",
+        "extraHeaders": {}
+      },
+      "keyPrefixes": [],
+      "refusedPrefixes": [],
+      "keyChars": "alnum_dash_underscore",
+      "keyHintPrefix": "",
+      "keyPage": "",
+      "limitPage": "",
+      "limitReader": "none",
+      "dataNote": {
+        "id": "local_lmstudio",
+        "sourceUrl": "https://lmstudio.ai/docs/app/api/endpoints/openai",
+        "checkedAt": "2026-12-27",
+        "summary": "Runs on this computer at 127.0.0.1:1234. Your messages stay on this computer."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_tokens",
+        "storeFalse": false,
+        "includeUsage": true,
+        "extraBody": {}
+      },
+      "stopCodes": {
+        "sourceUrl": "https://lmstudio.ai/docs/app/api/endpoints/openai",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [],
+        "noCreditMatches": [],
+        "declinedMatches": [],
+        "temporary402Matches": []
+      },
+      "defaultModel": "",
+      "models": []
     }
   ]
 }

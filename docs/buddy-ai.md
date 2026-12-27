@@ -115,6 +115,19 @@ or choose a compatible agent before sending.
   chat, and 8,000 output tokens per call. Crossing 80% warns without cutting an in-flight answer; reaching 100% opens a stop
   card offering a higher cap for today only, choosing another saved connection (never silent switching), opening the
   provider's limit page, or waiting.
+- **Models on the person's own computer (item 397).** Ollama (`http://127.0.0.1:11434`, `ollama_chat`, `/api/chat`) and
+  LM Studio (`http://127.0.0.1:1234`, `openai_chat`, `/v1/chat/completions`) are built into `@manut/model-catalog` as
+  keyless `local: true` providers using the IP literal `127.0.0.1` (never `localhost`). `own_key/local.rs` probes them
+  only on demand (when Settings › Manut's AI opens or the person presses "Find a model on this computer") via
+  `curl --noproxy * --proto =http --max-redirs 0` with a 2-second timeout and no auth headers. Ollama older than
+  `0.17.1` is refused (CVE-2026-7482). A read-only probe on this computer's own non-loopback IPv4 interface warns if
+  other machines on the network can reach the server. Any Ollama model carrying `remote_host` or `remote_model` in
+  `/api/tags` is labelled "Ollama Cloud (not on this computer)" and requires explicit S9 consent. Chats through Ollama
+  use native `/api/chat` with explicit `options.num_ctx`, and both local servers refuse with `prompt_too_long` before
+  `curl` starts if the prompt and reply room do not fit in the model's context window. Memory suggestions (<32 GB:
+  sorting and short summaries only; 32 GB+: `gemma4:26b`; 48 GB+: `qwen4:35b-a3b`) are informational only: Manut never
+  installs, starts, downloads or deletes models. Local connections have no money cap and never touch the OS keychain,
+  while the runaway brake (60 calls in 10 minutes, one active answer per chat, 8,000 output tokens) still applies.
 
 ## The hosted allowance
 

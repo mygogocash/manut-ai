@@ -36,6 +36,7 @@ import type {
   ConnectionView,
   KeyEvent,
   KeyTest,
+  LocalScanResult,
   OwnKeyHost,
   Provider,
   SaveBoxResult,
@@ -447,6 +448,9 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   __manutOwnKeyTestDelayMs?: number;
   /** Optional override model catalogue for testing a provider added without code changes (item 394). */
   __manutModelCatalog?: Catalog;
+  /** Optional stand-in local model scan result for testing Ollama / LM Studio flows (item 397). */
+  __manutLocalScan?: LocalScanResult;
+  __manutLocalSaveError?: string;
   /** Settings › Providers: the mock's copy of the shell's providers file, by agent id (values kept, as the shell keeps
    *  them; the page is only ever sent the names) */
   __manutProviders?: Record<string, MockProvider>;
@@ -1430,6 +1434,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   private ownKeyAddedAt = new Map<Provider, string>();
   private ownKeyFreeTier = new Map<Provider, boolean>();
   private ownKeyUntested = new Map<Provider, boolean>();
+  private ownKeyModel = new Map<Provider, string>();
+  private ownKeyContext = new Map<Provider, number>();
+  private ownKeyCloudBacked = new Map<Provider, boolean>();
   private ownKeyConsentsMap = new Map<Provider, CompanyConsent>();
   private ownKeyLimits = new Map<Provider, ConnectionLimit>();
   private ownKeyDaySpent = new Map<Provider, number>();
@@ -1458,15 +1465,21 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     for (const id of this.ownKeys.keys()) {
       const spec = findProvider(id, cat);
       if (!spec) continue;
+      const model = this.ownKeyModel.get(id);
+      const cloudBacked = this.ownKeyCloudBacked.get(id) ?? false;
+      const contextTokens = this.ownKeyContext.get(id);
       out.push({
         id,
         provider: spec.id,
-        label: spec.name,
+        label: model ? (cloudBacked ? `Ollama Cloud (${model})` : `${spec.name} (${model})`) : spec.name,
         freeTier: this.ownKeyFreeTier.get(id) ?? false,
         addedAt: this.ownKeyAddedAt.get(id) ?? "2026-12-27T00:00:00Z",
         limit: this.ownKeyLimits.get(id) ?? { mode: "follow_key" },
         tryout: null,
         untested: this.ownKeyUntested.get(id) ?? false,
+        ...(model ? { model } : {}),
+        ...(contextTokens !== undefined ? { contextTokens } : {}),
+        ...(cloudBacked ? { cloudBacked } : {}),
         kept: true,
       });
     }
@@ -1536,9 +1549,78 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.ownKeyAddedAt.delete(provider);
     this.ownKeyFreeTier.delete(provider);
     this.ownKeyUntested.delete(provider);
+    this.ownKeyModel.delete(provider);
+    this.ownKeyContext.delete(provider);
+    this.ownKeyCloudBacked.delete(provider);
     this.ownKeyLimits.delete(provider);
     this.ownKeyDaySpent.delete(provider);
     this.ownKeyBumpSatang.delete(provider);
+  }
+  async ownKeyLocalScan(): Promise<LocalScanResult> {
+    if (this.g.__manutLocalScan) return this.g.__manutLocalScan;
+    return {
+      memoryGb: 32,
+      recommendation: {
+        tier: "medium",
+        suggestedModels: [
+          {
+            tag: "gemma4:26b",
+            name: "Gemma 4 26B",
+            purpose: "thai_drafts",
+            sourceUrl: "https://ollama.com/library/gemma4",
+            checkedAt: "2026-12-27",
+          },
+        ],
+      },
+      servers: [
+        {
+          provider: "ollama",
+          status: "not_found",
+          minVersion: "0.17.1",
+          exposedOnNetwork: false,
+          models: [],
+        },
+        {
+          provider: "lmstudio",
+          status: "not_found",
+          exposedOnNetwork: false,
+          models: [],
+        },
+      ],
+    };
+  }
+  async ownKeyLocalSave(
+    provider: Provider,
+    model: string,
+    contextTokens?: number,
+    cloudBacked = false,
+    consentWords?: string,
+  ): Promise<void> {
+    if (this.g.__manutLocalSaveError) throw new Error(this.g.__manutLocalSaveError);
+    const cat = this.modelCatalog();
+    const spec = findProvider(provider, cat);
+    if (!spec || !spec.local) throw new Error("refused");
+    if (!model.trim()) throw new Error("model");
+    if (cloudBacked) {
+      if (consentWords?.trim()) {
+        this.ownKeyConsentsMap.set(provider, {
+          provider,
+          acceptedAt: new Date().toISOString(),
+          noteId: "ollama_cloud",
+          words: consentWords.trim(),
+        });
+      } else if (!this.ownKeyConsentsMap.has(provider)) {
+        throw new Error("consent_required");
+      }
+    }
+    this.ownKeys.set(provider, "local-model");
+    this.ownKeyModel.set(provider, model.trim());
+    if (contextTokens !== undefined) this.ownKeyContext.set(provider, contextTokens);
+    else this.ownKeyContext.delete(provider);
+    this.ownKeyCloudBacked.set(provider, cloudBacked);
+    this.ownKeyLimits.set(provider, { mode: "unlimited" });
+    this.ownKeyUntested.set(provider, false);
+    if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
   }
   async ownKeyTest(provider: Provider) {
     const res = this.ownKeyFailure(provider);

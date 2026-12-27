@@ -120,7 +120,52 @@ export interface ConnectionView {
   limit: ConnectionLimit;
   tryout: ConnectionTryout | null;
   untested?: boolean;
+  model?: string;
+  contextTokens?: number;
+  cloudBacked?: boolean;
   kept: boolean;
+}
+
+/** One suggested local model tag based on this computer's RAM (item 397). */
+export interface SuggestedLocalModel {
+  tag: string;
+  name: string;
+  purpose: string;
+  sourceUrl: string;
+  checkedAt: string;
+}
+
+/** RAM-tier suggestion for local models (item 397). */
+export interface MemoryRecommendation {
+  tier: "small" | "medium" | "large";
+  suggestedModels: SuggestedLocalModel[];
+}
+
+/** One model discovered on Ollama (`127.0.0.1:11434`) or LM Studio (`127.0.0.1:1234`). */
+export interface LocalModelInfo {
+  id: string;
+  name: string;
+  cloud: boolean;
+  remoteHost?: string;
+  contextTokens?: number;
+}
+
+/** Discovery report for one local server (`ollama` or `lmstudio`). */
+export interface LocalServerReport {
+  provider: "ollama" | "lmstudio";
+  status: "ready" | "old_version" | "not_found" | "timeout" | "error";
+  version?: string;
+  minVersion?: string;
+  exposedOnNetwork: boolean;
+  exposedAddress?: string;
+  models: LocalModelInfo[];
+}
+
+/** Full result of an on-demand local model scan (`own_key_local_scan`, item 397). */
+export interface LocalScanResult {
+  memoryGb: number | null;
+  recommendation: MemoryRecommendation;
+  servers: LocalServerReport[];
 }
 
 /** Provider-reported key limit/balance normalized into whole satang (item 395). */
@@ -174,6 +219,8 @@ export type KeyFailure =
   | "offline"
   | "declined"
   | "cut"
+  | "prompt_too_long"
+  | "old_version"
   | "cap_reached"
   | "rate_brake"
   | "chat_busy"
@@ -209,6 +256,16 @@ export interface OwnKeyHost {
   ownKeyUsage?(refresh?: boolean): Promise<ConnectionUsageView[]>;
   ownKeySetLimit?(provider: Provider, limit: ConnectionLimit): Promise<void>;
   ownKeyBumpToday?(provider: Provider, extraSatang?: number, extraMessages?: number): Promise<void>;
+  /** On-demand scan for Ollama (`127.0.0.1:11434`) and LM Studio (`127.0.0.1:1234`), item 397. */
+  ownKeyLocalScan?(): Promise<LocalScanResult>;
+  /** Saves a keyless local model connection (`ollama` or `lmstudio`) without touching the OS keychain. */
+  ownKeyLocalSave?(
+    provider: Provider,
+    model: string,
+    contextTokens?: number,
+    cloudBacked?: boolean,
+    consentWords?: string,
+  ): Promise<void>;
 }
 
 /** The roads, and "auto" for no choice made. "sample" keeps Practice local with zero provider calls (UX G03, #1112). */
@@ -295,6 +352,10 @@ export function failureSaid(kind: KeyFailure | "none" | "refused" | "locked" | "
       return t("bai.err.declined", { provider: name });
     case "cut":
       return t("bai.err.cut");
+    case "prompt_too_long":
+      return t("bai.err.promptTooLong", { provider: name });
+    case "old_version":
+      return t("bai.err.oldVersion");
     case "cap_reached":
       return t("bai.err.capReached", { provider: name });
     case "rate_brake":
@@ -494,7 +555,11 @@ export class KeyBuddy implements BuddyMind {
               ? "refused"
               : word === "cap_reached"
                 ? "cap_reached"
-                : word === "rate_brake"
+                : word === "prompt_too_long"
+                  ? "prompt_too_long"
+                  : word === "old_version"
+                    ? "old_version"
+                    : word === "rate_brake"
                   ? "rate_brake"
                   : word === "chat_busy"
                     ? "chat_busy"

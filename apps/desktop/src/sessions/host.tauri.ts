@@ -298,6 +298,26 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
       ...(extraMessages !== undefined ? { extraMessages } : {}),
     });
   }
+  async ownKeyLocalScan() {
+    const { invoke } = await this.core();
+    return invoke<import("../runtime/ownKey").LocalScanResult>("own_key_local_scan");
+  }
+  async ownKeyLocalSave(
+    provider: Provider,
+    model: string,
+    contextTokens?: number,
+    cloudBacked?: boolean,
+    consentWords?: string,
+  ) {
+    const { invoke } = await this.core();
+    await invoke("own_key_local_save", {
+      provider,
+      model,
+      ...(contextTokens !== undefined ? { contextTokens } : {}),
+      ...(cloudBacked !== undefined ? { cloudBacked } : {}),
+      ...(consentWords !== undefined ? { consentWords } : {}),
+    });
+  }
   async saveFile(session: string, name: string, data: Uint8Array) {
     const { invoke } = await this.core();
     // the bytes go raw (no JSON array of numbers); the name rides in a header

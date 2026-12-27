@@ -175,4 +175,74 @@ describe("Settings › Manut's AI", () => {
     expect(text).toContain("Set a limit at OpenAI");
     expect(text).toContain("60 calls in 10 minutes");
   });
+
+  it("shows local model discovery with old-version refusal, LAN warning, cloud vs local badges and RAM suggestions (item 397)", () => {
+    const html = draw({
+      localScan: {
+        memoryGb: 48,
+        recommendation: {
+          tier: "large",
+          suggestedModels: [
+            { tag: "qwen4:35b-a3b", name: "Qwen4 35B A3B", purpose: "thai_drafts_strong", sourceUrl: "https://ollama.com/library/qwen4", checkedAt: "2026-12-27" },
+            { tag: "gemma4:26b", name: "Gemma 4 26B", purpose: "thai_drafts", sourceUrl: "https://ollama.com/library/gemma4", checkedAt: "2026-12-27" },
+          ],
+        },
+        servers: [
+          {
+            provider: "ollama",
+            status: "ready",
+            version: "0.17.1",
+            minVersion: "0.17.1",
+            exposedOnNetwork: true,
+            exposedAddress: "192.168.1.50:11434",
+            models: [
+              { id: "gemma4:26b", name: "gemma4:26b", cloud: false, contextTokens: 32768 },
+              { id: "deepseek-v3.1:671b-cloud", name: "deepseek-v3.1:671b-cloud", cloud: true, remoteHost: "https://ollama.com" },
+            ],
+          },
+          {
+            provider: "lmstudio",
+            status: "timeout",
+            exposedOnNetwork: false,
+            models: [],
+          },
+        ],
+      },
+      onLocalScan: noop,
+      onLocalSave: noop,
+    });
+    const text = words(html);
+    expect(html).toContain('data-testid="bai-local-scan"');
+    expect(text).toContain("qwen4:35b-a3b, gemma4:26b");
+    expect(html).toContain('data-testid="bai-local-exposed-ollama"');
+    expect(text).toContain("192.168.1.50:11434");
+    expect(html).toContain('data-testid="bai-local-badge-local"');
+    expect(html).toContain('data-testid="bai-local-badge-cloud"');
+    expect(text).toContain("Ollama Cloud (not on this computer)");
+    expect(text).toContain("Did not answer within 2 seconds on 127.0.0.1:1234.");
+
+    const oldHtml = draw({
+      localScan: {
+        memoryGb: 16,
+        recommendation: { tier: "small", suggestedModels: [] },
+        servers: [
+          {
+            provider: "ollama",
+            status: "old_version",
+            version: "0.17.0",
+            minVersion: "0.17.1",
+            exposedOnNetwork: false,
+            models: [],
+          },
+          { provider: "lmstudio", status: "not_found", exposedOnNetwork: false, models: [] },
+        ],
+      },
+      onLocalScan: noop,
+      onLocalSave: noop,
+    });
+    expect(oldHtml).toContain('data-testid="bai-local-old-ollama"');
+    expect(words(oldHtml)).toContain("CVE-2026-7482");
+    expect(words(oldHtml)).toContain("best for sorting and short summaries only");
+    expect(words(oldHtml)).toContain("Not running on 127.0.0.1:1234.");
+  });
 });
