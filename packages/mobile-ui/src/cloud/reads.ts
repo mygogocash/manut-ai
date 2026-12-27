@@ -8,6 +8,7 @@
 // hands to the account so it checks the session the way item 341c does, and nothing is read again by itself.
 import type { CloudAnswer, CloudClient, CloudResult } from "./client";
 import { refusalOf, type CompanionApi, type CompanionRefusal, type WebAnswer } from "./companion";
+import { parseMessageJob, type MessageJob } from "./given";
 import { cloudReadsEn } from "../strings/cloudReads";
 
 type Obj = Record<string, unknown>;
@@ -115,6 +116,7 @@ export interface CloudMessage {
   readonly from: "owner" | "buddy";
   readonly text: string;
   readonly at: number;
+  readonly job?: MessageJob;
 }
 
 /** One page of a `GET /v1/web/chat/threads/{id}` answer: its messages, oldest first, and where the page before starts. */
@@ -123,8 +125,11 @@ export interface ThreadPage {
   readonly next: string | null;
 }
 
-const messageOf = (m: unknown): CloudMessage | null =>
-  !isObj(m) || !plainId(m.id) || typeof m.text !== "string" || (m.from !== "owner" && m.from !== "buddy") ? null : { id: m.id, from: m.from, text: m.text, at: msOf(m.at) ?? 0 };
+const messageOf = (m: unknown): CloudMessage | null => {
+  if (!isObj(m) || !plainId(m.id) || typeof m.text !== "string" || (m.from !== "owner" && m.from !== "buddy")) return null;
+  const job = m.from === "buddy" ? parseMessageJob(m.job) : undefined;
+  return { id: m.id, from: m.from, text: m.text, at: msOf(m.at) ?? 0, ...(job ? { job } : {}) };
+};
 
 export function threadPageOf(body: Obj): ThreadPage | null {
   if (!Array.isArray(body.messages)) return null;

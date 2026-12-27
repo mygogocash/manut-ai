@@ -12,6 +12,7 @@ export const ja: SharedStrings = {
   cut: "新しいメッセージだけを表示しています。",
   owner: "ワークスペースのオーナー",
   buddy: "Manut",
+  gaveTo: (who) => `Manutがこの仕事を${who}に任せました`,
   file: (name) => `ファイル: ${name}`,
   offTitle: "このリンクは無効にされました",
   offBody: "このチャットを共有した人が共有をやめました。",
