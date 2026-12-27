@@ -48,7 +48,7 @@ export type SharedChatView = {
   createdAt: number;
   expiresAt: number;
   cut: boolean;
-  messages: { from: "owner" | "buddy"; text: string; at: number; file?: string }[];
+  messages: { from: "owner" | "buddy"; text: string; at: number; file?: string; job?: { kind: string; member: string } }[];
 };
 
 /// Who asked for a workspace deletion: the owner from Settings or account deletion, or the Manut AI team from the

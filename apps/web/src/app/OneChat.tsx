@@ -7,7 +7,7 @@ import { openPath, type ChatRef } from "../open/chatLink";
 import { Link } from "../router";
 import { ChatIcon, CloudOffIcon } from "../ui/marks";
 import { Loading, Notice, whenText } from "../ui/owner";
-import type { AppStrings } from "@manut/mobile-ui";
+import { givenMemberName, isGivenMessage, parseMessageJob, type AppStrings, type MessageJob } from "@manut/mobile-ui";
 
 const MD_WORDS: MarkdownWords = {
   code: "Code",
@@ -25,7 +25,7 @@ const MD_WORDS: MarkdownWords = {
 /// sends, asks or approves. Back goes to the app's own pages, and "Copy link" copies the link to this chat (the hand-off
 /// page's address), which grants nothing.
 
-type Message = { id: string; from: "owner" | "buddy"; text: string; at: string; cut: boolean };
+type Message = { id: string; from: "owner" | "buddy"; text: string; at: string; cut: boolean; job?: MessageJob };
 type Read = { title: string; messages: Message[]; next: string | null };
 
 type State =
@@ -44,7 +44,8 @@ export function chatReadOf(body: unknown): Read | null {
   for (const one of body.messages) {
     if (!isRecord(one) || typeof one.id !== "string" || (one.from !== "owner" && one.from !== "buddy") ||
         typeof one.text !== "string" || typeof one.at !== "string") continue;
-    messages.push({ id: one.id, from: one.from, text: one.text, at: one.at, cut: one.stopReason === "max_tokens" });
+    const job = one.from === "buddy" ? parseMessageJob(one.job) : undefined;
+    messages.push({ id: one.id, from: one.from, text: one.text, at: one.at, cut: one.stopReason === "max_tokens", ...(job ? { job } : {}) });
   }
   return { title: body.thread.title, messages, next: typeof body.next === "string" ? body.next : null };
 }
@@ -205,6 +206,22 @@ export function OneChat({ api, chat, s, onSignedOut, copy = copyText }: Props) {
       <ol className="pf-thread" aria-label={w.messages} style={{ listStyle: "none", margin: 0, padding: 0 }}>
         {read.messages.map((message) => {
           const isOwner = message.from === "owner";
+          if (isGivenMessage(message)) {
+            return (
+              <li
+                key={message.id}
+                className="pf-given"
+                data-testid="one-chat-given"
+                data-member={message.job.member}
+                style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4 }}
+              >
+                <span className="hint" style={{ fontSize: 13 }}>
+                  {w.manut} · {whenText(s, message.at)}
+                </span>
+                <span>{w.gaveTo(givenMemberName(message.job.member))}</span>
+              </li>
+            );
+          }
           return (
             <li
               key={message.id}

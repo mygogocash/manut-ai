@@ -22,6 +22,7 @@ export type SharedStrings = {
   cut: string;
   owner: string;
   buddy: string;
+  gaveTo: (who: string) => string;
   file: (name: string) => string;
   offTitle: string;
   offBody: string;
@@ -46,6 +47,7 @@ const en: SharedStrings = {
   cut: "Only the newest messages are shown.",
   owner: "Workspace owner",
   buddy: "Manut",
+  gaveTo: (who) => `Manut gave this to ${who}`,
   file: (name) => `File: ${name}`,
   offTitle: "This link was switched off",
   offBody: "The person who shared this chat stopped sharing it.",

@@ -312,7 +312,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const appS = useMemo(() => appStringsFrom(s, f), [s, f]);
   const check = session?.account.check;
   const clearSession = session?.account.accountDeleted;
-  const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"] }), [m.you, f]);
+  const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"], gaveTo: appS.companion.gaveTo }), [m.you, f, appS.companion.gaveTo]);
   // One account check per wave of 401/403 refusals across feed, threads, approvals and companion so simultaneous failures
   // never clear the offline copy or query `/v1/web/shops` twice. Cleared in `finally` so a later refusal checks again.
   const endedOnce = useRef<Promise<boolean> | null>(null);
@@ -1728,7 +1728,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   };
   // After an unconfirmed step 3 the server may or may not have deleted the chat. Uncertainty stays per workspace and chat
   // across workspace switches, failed reads, and restarts, and only `404 thread_not_found` from `GET /v1/web/chat/threads/{id}?shop=`
-  // proves the chat is gone (never absence from the capped 50-thread list). A `200` keeps `"pending"` up to
+  // proves the chat is gone (never absence from the capped 500-thread list). A `200` keeps `"pending"` up to
   // MAX_STILL_LISTED_READS (3) checks and then shifts to `"watch"` (dropping the Retry notice while still probing on future
   // refreshes, switches, reconnects, and restarts); offline/5xx keeps `"pending"` until settled or sign-out/owner-loss.
   const reconcileUncertain = async (shop: string, add?: { id: string; person: string | null }, refreshList = true) => {
