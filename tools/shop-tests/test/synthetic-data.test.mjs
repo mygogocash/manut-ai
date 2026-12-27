@@ -47,8 +47,8 @@ describe("made-up data lists are themselves provably synthetic", () => {
     // Unlisted synthetic phone is also refused.
     assert.ok(auditSyntheticText("โทร 000-000-9999").length > 0);
 
-    // Valid-checksum 13-digit Thai ID (1-1001-00000-00-2: sum = 13+12+10 = 35, 35%11=2, (11-2)%10=9 -> 1100100000009).
-    const validChecksumId = "1100100000009";
+    // Valid-checksum 13-digit Thai ID (1-1001-00000-00-0: sum = 13+12+9 = 34, 34%11=1, (11-1)%10=0).
+    const validChecksumId = "1100100000000";
     assert.equal(isValidThaiIdChecksum(validChecksumId), true);
     assert.ok(auditSyntheticText(`เลขบัตร ${validChecksumId}`).length > 0);
 

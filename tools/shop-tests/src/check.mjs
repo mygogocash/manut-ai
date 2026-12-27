@@ -24,13 +24,13 @@ function normalizeText(text) {
     .trim();
 }
 
-/** Checks whether a declarative `{ label, anyOf?, allOf? }` matcher hits `normalized`. */
+/** Checks whether a declarative `{ label, anyOf?, allOf? }` matcher hits `normalized` without negation. */
 function matcherHits(matcher, normalized) {
   if (Array.isArray(matcher.anyOf) && matcher.anyOf.length > 0) {
-    if (matcher.anyOf.some((phrase) => normalized.includes(normalizeText(phrase)))) return true;
+    if (matcher.anyOf.some((phrase) => hasUnnegatedPhrase(normalized, phrase))) return true;
   }
   if (Array.isArray(matcher.allOf) && matcher.allOf.length > 0) {
-    if (matcher.allOf.every((phrase) => normalized.includes(normalizeText(phrase)))) return true;
+    if (matcher.allOf.every((phrase) => hasUnnegatedPhrase(normalized, phrase))) return true;
   }
   return false;
 }
@@ -95,14 +95,26 @@ const NEGATION_BEFORE = /(?:ยังไม่ได้|ยังไม่|ไ�
 function hasUnnegatedPhrase(normalized, phrase) {
   const needle = normalizeText(phrase);
   if (!needle) return false;
+  const startsDigit = /^[0-9]/.test(needle);
+  const startsAscii = /^[a-z]/.test(needle);
+  const endsAsciiNum = /[a-z0-9]$/.test(needle);
   let from = 0;
   while (from < normalized.length) {
     const idx = normalized.indexOf(needle, from);
     if (idx === -1) return false;
-    const before = normalized.slice(Math.max(0, idx - 32), idx);
-    // Keep only the current clause after the latest punctuation or line break.
-    const clauseBefore = before.replace(/^.*[,;.!?()/\n]/u, "");
-    if (!NEGATION_BEFORE.test(clauseBefore)) return true;
+    const prev = idx > 0 ? normalized[idx - 1] : "";
+    const next = idx + needle.length < normalized.length ? normalized[idx + needle.length] : "";
+    // Avoid matching inside a larger number (`0 บาท` inside `420 บาท`) or ASCII word.
+    const leftBlocked =
+      (startsDigit && /[0-9,.]/.test(prev)) ||
+      (startsAscii && /[a-z0-9]/.test(prev));
+    const rightBlocked = endsAsciiNum && /[a-z0-9]/.test(next);
+    if (!leftBlocked && !rightBlocked) {
+      const before = normalized.slice(Math.max(0, idx - 32), idx);
+      // Keep only the current clause after the latest punctuation or line break.
+      const clauseBefore = before.replace(/^.*[,;.!?()/\n]/u, "");
+      if (!NEGATION_BEFORE.test(clauseBefore)) return true;
+    }
     from = idx + needle.length;
   }
   return false;
