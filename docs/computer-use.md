@@ -184,16 +184,25 @@ Reads (`room.rs` tests unless named):
   Chrome Remote Desktop, Apple Screen Sharing and Apple iPhone Mirroring). Host matching reuses `room.rs`'s single
   decoded address helper (`decoded_address`, refusing addresses still encoded past `DECODE_ROUNDS`, folding format and
   fullwidth characters both before and after decoding, reading hosts through `tauri::Url::parse` as well as raw
-  authority, and matching exact host and subdomains without matching look-alikes). Window checks read every `AXWebArea`
-  address in the window (`Desk::window_addresses` / `Ax::web_addresses`), apply title matching only for browsers that
-  give no address, fail menus closed when focus cannot be told, withhold site names on unallowed apps, blank listed
-  background browser tab labels, re-check after taking a window picture, and hide refused apps and refused window
-  titles from `list_windows`. Reasons name the group in plain words (`no_bots` points to a file or connector instead;
-  `bank` and `payment` say the person does the step themselves). The snapshot key (`snap.rs`, item 104) is not changed
-  by this list (`places::tests::*`, `room.rs` `every_place_group_refuses_look_click_typing_key_and_menu_before_any_card`,
+  authority, and matching exact host and subdomains without matching look-alikes). Window checks walk non-web-area
+  window chrome up to `MAX_ADDRESS_SCAN` (600) elements and `MAX_DEPTH` (30) levels (`Desk::window_state` /
+  `Ax::web_addresses`) and fail closed whenever that budget, depth limit or an accessibility read fails, while nested
+  web areas inside a page are checked via the 400-element look tree and the targeted or focused control's ancestor
+  walk (so a deeply nested frame outside both may not be seen until targeted). Checks apply title matching only for
+  known browsers (by exact bundle identifier or exact normalized program name) that give no address, fail menus closed
+  when focus cannot be told, withhold site names on unallowed apps, blank listed background browser tab labels and
+  withhold whole-window pictures whenever a background tab label was hidden, bind look trees, window pictures and
+  post-capture checks to the window's stable window number (`tree_by_id`, `picture_by_id`, `window_state_by_id`,
+  withholding or refusing the image if the window closes, fails validation or navigates), and hide refused apps and
+  refused window titles from `list_windows`. Reasons name the group in plain words (`no_bots` points to a file or
+  connector instead; `bank` and `payment` say the person does the step themselves). Listed places refuse every look,
+  click, typing, key press and menu choice, except a deliberate snapshot taken with the snapshot key (`snap.rs`, item
+  104), which does not check `places.json` and can still read a listed place (`places::tests::*`, `room.rs`
+  `every_place_group_refuses_look_click_typing_key_and_menu_before_any_card`,
   `thaimart_hosts_subdomains_encoded_and_titles_are_refused_and_lookalikes_are_not`,
   `a_tab_that_changes_to_a_listed_place_between_ask_and_run_is_refused`,
-  `places_hardening_covers_focus_privacy_large_trees_pictures_tabs_and_documents`).
+  `places_hardening_covers_focus_privacy_large_trees_pictures_tabs_and_documents`,
+  `incomplete_address_scans_window_reorders_and_blanked_tabs_fail_closed`).
 - At most 400 elements and 30 levels a look; a picture only with Screen capture
   (`a_picture_comes_only_with_screen_capture`).
 
@@ -302,12 +311,14 @@ person", so this is the design, written before the code, and what was built from
   ⌃⌥⌘J. Choose other keys." and are not held. What cannot be seen: another app's own hot key. macOS lets several apps
   register the same key and tells each of them (`CarbonEvents.h`), so registering it does not fail; pressing it then
   does both things. The person sees that and picks other keys.
-- **What the key reads is a look's, with a look's refusals.** The app that has the keyboard (`AXFocusedApplication`), its
-  frontmost window (the first `AXWindows` gives, as a look with no window named), walked by the same desk to at most 400
-  elements and 30 levels. Never Manut AI or another copy of it (pressed with Manut AI in front, it says to press the key
-  in the app to bring in), System Settings, Keychain Access, Passwords, macOS's prompts and helpers, an app that does not
-  run as the person, a window that shows one of Manut AI's pages by its address or title, or what a password field
-  holds (named, never read). Nothing while the screen is locked. Nothing on the Mac is changed: a snapshot only reads.
+- **What the key reads is a look's, with a look's refusals except listed places (`places.json`).** The app that has the
+  keyboard (`AXFocusedApplication`), its frontmost window (the first `AXWindows` gives, as a look with no window named),
+  walked by the same desk to at most 400 elements and 30 levels. Never Manut AI or another copy of it (pressed with
+  Manut AI in front, it says to press the key in the app to bring in), System Settings, Keychain Access, Passwords,
+  macOS's prompts and helpers, an app that does not run as the person, a window that shows one of Manut AI's pages by
+  its address or title, or what a password field holds (named, never read); because the person presses the key
+  deliberately, it does not check item 393's `places.json` list and can still read a listed place. Nothing while the
+  screen is locked. Nothing on the Mac is changed: a snapshot only reads.
 - **Masked before it leaves the shell.** Every name, title and value loses its invisible format characters and control
   characters, a link that answers an ask loses its token (`/approve/…`, `room.rs` `hide_links`), and text that looks
   like a key or a password becomes `••••` through the app's one masker (`packages/mask-secrets/src/secrets.json`, the shell's

@@ -166,13 +166,21 @@ pub trait Desk: Send + Sync {
     fn apps(&self) -> Vec<App>;
     /// The titles of an app's windows, frontmost first.
     fn windows(&self, pid: i32) -> Result<Vec<String>, String>;
-    /// Every document and web-area page address shown in window `window` (0-based) of app `pid`, even when more than
-    /// [`MAX_NODES`] elements precede the web area.
-    fn window_addresses(&self, pid: i32, window: usize) -> Result<Vec<String>, String>;
+    /// Window `window` (0-based) of app `pid`: its stable window number, title, and verified document and top-level
+    /// web-area addresses, failing closed if the address walk hits [`MAX_ADDRESS_SCAN`] or [`MAX_DEPTH`] or an
+    /// accessibility read fails.
+    fn window_state(&self, pid: i32, window: usize) -> Result<Win, String>;
+    /// Current state of app `pid`'s window with stable number `id`, failing if that window closed or its address scan
+    /// is incomplete.
+    fn window_state_by_id(&self, pid: i32, id: u32) -> Result<Win, String>;
     /// Window `window` (0-based) of app `pid`, walked to at most [`MAX_NODES`] elements and [`MAX_DEPTH`] levels.
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String>;
-    /// A PNG picture of that window.
+    /// App `pid`'s window with stable number `id`, walked to at most [`MAX_NODES`] elements and [`MAX_DEPTH`] levels.
+    fn tree_by_id(&self, pid: i32, id: u32) -> Result<Vec<Node>, String>;
+    /// A PNG picture of window `window` (0-based), used by the deliberate snapshot key (`snap.rs`).
     fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String>;
+    /// A PNG picture of app `pid`'s window with stable number `id`, failing if that window no longer belongs to `pid`.
+    fn picture_by_id(&self, pid: i32, id: u32) -> Result<Vec<u8>, String>;
     /// The control read again now, or None when it is gone.
     fn again(&self, handle: &Handle) -> Option<Node>;
     /// Where the control is now (its window's number, its place in the window's tree, its frame), or None when that
@@ -198,9 +206,10 @@ pub trait Desk: Send + Sync {
     fn menu(&self, pid: i32, path: &[String]) -> Result<(), String>;
 }
 
-/// The most elements a look reads, and the deepest level.
+/// The most elements a look reads, the deepest level, and the chrome-element budget for verifying page addresses.
 pub const MAX_NODES: usize = 400;
 pub const MAX_DEPTH: usize = 30;
+pub const MAX_ADDRESS_SCAN: usize = 600;
 /// How long a yes waits for its action: Claude Code calls the tool as soon as it has the answer.
 pub const GRANT_TTL: Duration = Duration::from_secs(120);
 /// The longest text `set_value` types, a label or a value shown, and a menu item's name.
@@ -969,25 +978,20 @@ impl Room {
             LOOK => {
                 let key = app_key(&app);
                 if self.state.lock().unwrap().allowed.contains(&key) {
-                    if let Ok(titles) = self.windows(app.pid) {
-                        let w = match args.get("window") {
-                            None | Some(Value::Null) => Some(1),
-                            Some(_) => index_arg(args, "window"),
-                        };
-                        if let Some(w) = w.filter(|w| *w >= 1 && *w <= titles.len()) {
-                            let addresses: Vec<String> = self
-                                .desk
-                                .window_addresses(app.pid, w - 1)
-                                .unwrap_or_default()
-                                .into_iter()
-                                .map(|a| clean(&a))
-                                .collect();
-                            if own_window(&titles[w - 1], &addresses) {
-                                return Err(OWN_PAGE.into());
-                            }
-                            if let Some(why) = places::refused_window(&app, &titles[w - 1], &addresses) {
-                                return Err(why);
-                            }
+                    let titles = self.windows(app.pid)?;
+                    let w = match args.get("window") {
+                        None | Some(Value::Null) => Some(1),
+                        Some(_) => index_arg(args, "window"),
+                    };
+                    if let Some(w) = w.filter(|w| *w >= 1 && *w <= titles.len()) {
+                        let win = self.desk.window_state(app.pid, w - 1)?;
+                        let title = clean(&win.title);
+                        let addresses: Vec<String> = win.addresses.into_iter().map(|a| clean(&a)).collect();
+                        if own_window(&title, &addresses) {
+                            return Err(OWN_PAGE.into());
+                        }
+                        if let Some(why) = places::refused_window(&app, &title, &addresses) {
+                            return Err(why);
                         }
                     }
                     return Ok(Decision::Free);
@@ -1156,10 +1160,14 @@ impl Room {
                 let titles = self.windows(app.pid).unwrap_or_default();
                 out.push(format!("- {}{id}, allowed in this chat, {} window(s):", app.name, titles.len()));
                 for (i, t) in titles.iter().enumerate() {
-                    let hidden = match self.desk.window_addresses(app.pid, i) {
-                        Ok(raw_addrs) => {
-                            let addresses: Vec<String> = raw_addrs.into_iter().map(|a| clean(&a)).collect();
-                            own_window(t, &addresses) || places::refused_window(app, t, &addresses).is_some()
+                    let hidden = match self.desk.window_state(app.pid, i) {
+                        Ok(win) => {
+                            let title = clean(&win.title);
+                            let addresses: Vec<String> = win.addresses.into_iter().map(|a| clean(&a)).collect();
+                            own_window(t, &addresses)
+                                || own_window(&title, &addresses)
+                                || places::refused_window(app, t, &addresses).is_some()
+                                || places::refused_window(app, &title, &addresses).is_some()
                         }
                         Err(_) => true,
                     };
@@ -1196,69 +1204,77 @@ impl Room {
         if w > titles.len() {
             return Err(format!("{} has {} window(s); there is no window {w}.", app.name, titles.len()));
         }
-        let mut nodes: Vec<Node> = self.desk.tree(app.pid, w - 1)?.into_iter().map(Room::tidy).collect();
+        // Resolve the target window once by stable window identity before reading its tree or capturing a picture.
+        let before = self.desk.window_state(app.pid, w - 1)?;
+        let title = clean(&before.title);
+        let mut addresses: Vec<String> = before.addresses.into_iter().map(|a| clean(&a)).collect();
+        if own_window(&title, &addresses) {
+            return Err(OWN_PAGE.into());
+        }
+        if let Some(why) = places::refused_window(&app, &title, &addresses) {
+            return Err(why);
+        }
+        let raw_nodes = match before.number {
+            Some(id) => self.desk.tree_by_id(app.pid, id)?,
+            None => self.desk.tree(app.pid, w - 1)?,
+        };
+        let mut nodes: Vec<Node> = raw_nodes.into_iter().map(Room::tidy).collect();
         nodes.truncate(MAX_NODES);
-        // a window that shows one of Manut AI's own windows or pages or a refused place is never read out; check both
-        // the window's full address walk (even past MAX_NODES) and the nodes collected in the tree
-        let mut addresses: Vec<String> = self
-            .desk
-            .window_addresses(app.pid, w - 1)?
-            .into_iter()
-            .map(|a| clean(&a))
-            .collect();
         for a in nodes.iter().filter_map(|n| n.address.clone()) {
             if !addresses.contains(&a) {
                 addresses.push(a);
             }
         }
-        if own_window(&titles[w - 1], &addresses) {
+        if own_window(&title, &addresses) {
             return Err(OWN_PAGE.into());
         }
-        if let Some(why) = places::refused_window(&app, &titles[w - 1], &addresses) {
+        if let Some(why) = places::refused_window(&app, &title, &addresses) {
             return Err(why);
         }
-        // Blank titles of background browser tabs that match Manut AI or a listed place so they are not leaked.
+        // Blank titles of background browser tabs that match Manut AI or a listed place so they are not leaked; also
+        // withhold whole-window pictures when any background tab title had to be hidden, since the tab strip is visible
+        // in the PNG.
+        let mut blanked_tab = false;
         if places::is_browser(&app) {
             for n in &mut nodes {
                 let is_tab = n.role == "AXTab" || n.subrole == "AXTabButton";
                 if is_tab && (own_window(&n.label, &[]) || places::refused_title(&n.label).is_some()) {
                     n.label = "(not shown)".into();
                     n.value = None;
+                    blanked_tab = true;
                 }
             }
         }
         for n in nodes.iter_mut().filter(|n| n.secure()) {
             n.value = None;
         }
-        let title = titles[w - 1].clone();
         let text = render(&app, w, titles.len(), &title, &nodes);
         let mut reply = Reply::ok(text);
         if args.get("picture").and_then(Value::as_bool) == Some(true) {
             if !self.desk.screen() {
                 reply.text.push_str("\n\nNo picture: macOS has not given Manut AI Screen capture. The person can turn it on in Settings › Computer.");
-            } else {
-                match self.desk.picture(app.pid, w - 1) {
+            } else if blanked_tab {
+                reply.text.push_str("\n\nNo picture: this browser window has a background tab whose title is hidden, so no picture of it was taken.");
+            } else if let Some(id) = before.number {
+                match self.desk.picture_by_id(app.pid, id) {
                     Ok(png) => {
-                        // Re-check the window after taking the picture so a tab that navigated to a listed place
-                        // while the picture was captured is refused and its image is never returned.
-                        let after_titles = self.windows(app.pid)?;
-                        let after_title = after_titles.get(w - 1).ok_or("That window is no longer open.")?;
-                        let after_addrs: Vec<String> = self
-                            .desk
-                            .window_addresses(app.pid, w - 1)?
-                            .into_iter()
-                            .map(|a| clean(&a))
-                            .collect();
-                        if own_window(after_title, &after_addrs) {
+                        // Re-check the exact captured window by its stable ID after taking the picture so a window
+                        // closure, reordering or navigation to a listed place never returns an unverified image.
+                        let after = self.desk.window_state_by_id(app.pid, id)?;
+                        let after_title = clean(&after.title);
+                        let after_addrs: Vec<String> = after.addresses.into_iter().map(|a| clean(&a)).collect();
+                        if own_window(&after_title, &after_addrs) {
                             return Err(OWN_PAGE.into());
                         }
-                        if let Some(why) = places::refused_window(&app, after_title, &after_addrs) {
+                        if let Some(why) = places::refused_window(&app, &after_title, &after_addrs) {
                             return Err(why);
                         }
                         reply.image = Some(png);
                     }
                     Err(e) => reply.text.push_str(&format!("\n\nNo picture: {e}")),
                 }
+            } else {
+                reply.text.push_str("\n\nNo picture: this window has no window number, so its picture could not be verified.");
             }
         }
         self.state.lock().unwrap().looks.insert(app.pid, Look { title, nodes });
@@ -2428,12 +2444,20 @@ mod tests {
         assert!(!seen.error, "{}", seen.text);
         assert!(seen.text.contains("Budget 2026") && !seen.text.contains("K BIZ"), "background tab leaked: {}", seen.text);
 
-        // A tab that navigates to a listed host DURING picture() is refused and never returns the image.
+        // With a hidden background tab present, requesting a picture omits the image so the tab strip does not leak it.
+        let hidden_pic = r.run(LOOK, &json!({"app": "Safari", "window": 2, "picture": true}));
+        assert!(!hidden_pic.error && hidden_pic.image.is_none(), "picture leaked hidden background tab: {:?}", hidden_pic);
+        assert!(hidden_pic.text.contains("background tab"), "{}", hidden_pic.text);
+
+        // Once no background tab is hidden, a tab that navigates to a listed host DURING picture_by_id is refused and
+        // never returns the image.
+        s.change(SAFARI, 1, 2, |x| x.label = "Notes".into());
         s.on_picture(|st| st.change(SAFARI, 1, 1, |x| x.address = Some("https://kbiz.kasikornbank.com/".into())));
         let pic = r.run(LOOK, &json!({"app": "Safari", "window": 2, "picture": true}));
         assert!(pic.error && pic.image.is_none(), "picture returned after navigation: {:?}", pic);
 
-        // A window with more than MAX_NODES elements before its AXWebArea is still refused via window_addresses.
+        // A window with more than MAX_NODES elements (but within MAX_ADDRESS_SCAN) before its AXWebArea is still
+        // refused via window_state.
         let mut many = vec![f("AXWindow", "Shopee Seller Centre")];
         for i in 0..MAX_NODES + 5 {
             many.push(f("AXStaticText", &format!("item {i}")));
@@ -2447,6 +2471,108 @@ mod tests {
         assert!(r.run(LOOK, &look_w3).error);
         let list_text = r.run(LIST, &json!({})).text;
         assert!(list_text.contains("3. (not shown)"), "{list_text}");
+    }
+
+    /// Incomplete address scans (exceeding MAX_ADDRESS_SCAN or a failed accessibility read) fail closed across listing,
+    /// looking and every action, and window closures or reorderings before or during capture never return another
+    /// window's picture or validate a different window at the same ordinal.
+    #[test]
+    fn incomplete_address_scans_window_reorders_and_blanked_tabs_fail_closed() {
+        use crate::computer::stand::{f, SAFARI, SAFARI_PATH};
+        let (s, r) = room();
+        s.add_app(App { pid: SAFARI, name: "Safari".into(), bundle: "com.apple.Safari".into(), path: SAFARI_PATH.into(), mine: true });
+
+        // Window 1 (index 0): allowed page A.
+        let mut page_a = f("AXWebArea", "Docs");
+        page_a.address = Some("https://example.com/a".into());
+        let mut field_a = f("AXTextField", "Search");
+        field_a.value = Some(String::new());
+        s.add_window(SAFARI, "Docs A", vec![f("AXWindow", "Docs A"), page_a, f("AXButton", "Go"), field_a]);
+
+        // Window 2 (index 1): refused bank page B.
+        let mut page_b = f("AXWebArea", "Portal");
+        page_b.address = Some("https://kbiz.kasikornbank.com/".into());
+        s.add_window(SAFARI, "Account Summary", vec![f("AXWindow", "Account Summary"), page_b, f("AXButton", "Transfer")]);
+
+        // Window 3 (index 2): allowed page C.
+        let mut page_c = f("AXWebArea", "Notes");
+        page_c.address = Some("https://example.com/c".into());
+        s.add_window(SAFARI, "Notes C", vec![f("AXWindow", "Notes C"), page_c, f("AXButton", "Save")]);
+
+        // Allow Safari using window 1 (Docs A) and capture a valid look handle on A.
+        let look_w1 = json!({"app": "Safari", "window": 1});
+        let a = card(&r, LOOK, &look_w1);
+        r.answered(LOOK, &look_w1, &a);
+        let first = r.run(LOOK, &json!({"app": "Safari", "window": 1, "picture": true}));
+        assert!(!first.error && first.image.is_some(), "normal allowed window should return picture");
+
+        // 1. Window exceeding MAX_ADDRESS_SCAN (601 non-web-area chrome controls before a bank AXWebArea, with a benign
+        // title) must fail closed in list_windows, ask(LOOK), run(LOOK), press_key and choose_menu_item, and on any
+        // action targeting its controls.
+        let mut oversized = vec![f("AXWindow", "Account Summary")];
+        for i in 0..MAX_ADDRESS_SCAN {
+            oversized.push(f("AXGroup", &format!("chrome {i}")));
+        }
+        let mut hidden_bank = f("AXWebArea", "Bank");
+        hidden_bank.address = Some("https://kbiz.kasikornbank.com/".into());
+        oversized.push(hidden_bank);
+        s.add_window(SAFARI, "Account Summary", oversized);
+        let look_w4 = json!({"app": "Safari", "window": 4});
+        assert!(r.run(LIST, &json!({})).text.contains("4. (not shown)"));
+        assert!(refused(&r, LOOK, &look_w4).contains("too many controls"));
+        assert!(r.run(LOOK, &look_w4).error);
+        s.focus_window(SAFARI, Some(3));
+        assert!(!refused(&r, KEY, &json!({"app": "Safari", "key": "Escape"})).is_empty());
+        assert!(!refused(&r, MENU, &json!({"app": "Safari", "menu": ["File", "Print…"]})).is_empty());
+
+        // 2. Simulated accessibility read failure on window 1 fails closed everywhere (including click/set on an
+        // already-looked control).
+        s.focus_window(SAFARI, Some(0));
+        s.fail_addresses(SAFARI, 0, true);
+        assert!(r.run(LIST, &json!({})).text.contains("1. (not shown)"));
+        assert!(!refused(&r, LOOK, &look_w1).is_empty());
+        assert!(r.run(LOOK, &look_w1).error);
+        assert!(!refused(&r, CLICK, &json!({"app": "Safari", "element_index": 3})).is_empty());
+        assert!(!refused(&r, SET, &json!({"app": "Safari", "element_index": 4, "value": "hi"})).is_empty());
+        assert!(!refused(&r, KEY, &json!({"app": "Safari", "key": "Escape"})).is_empty());
+        assert!(!refused(&r, MENU, &json!({"app": "Safari", "menu": ["File", "Print…"]})).is_empty());
+        s.fail_addresses(SAFARI, 0, false);
+
+        // 3. Reordering BEFORE capture: [A (allowed), B (refused bank), C (allowed)], w = 1. A closes after tree_by_id
+        // and before picture_by_id, moving B into index 0. picture_by_id looks up A's stable ID, so B is never captured
+        // and no PNG is returned.
+        let calls_before = s.calls().len();
+        s.on_after_tree(|st| {
+            st.close_window(SAFARI, 0);
+        });
+        let reordered_before = r.run(LOOK, &json!({"app": "Safari", "window": 1, "picture": true}));
+        assert!(reordered_before.image.is_none(), "refused window B's picture must never be returned: {:?}", reordered_before);
+        let new_calls = &s.calls()[calls_before..];
+        let bank_id = crate::computer::stand::window_number(SAFARI, 1);
+        assert!(!new_calls.iter().any(|c| c == &format!("picture {SAFARI} {bank_id}")), "captured bank window: {new_calls:?}");
+
+        // 4. Reordering DURING capture: fresh [A2 (allowed), B2 (refused), C2 (allowed)] -> during picture_by_id, A2
+        // and B2 close so allowed C2 slides into index 0. window_state_by_id looks up A2's stable ID (gone) rather
+        // than validating C2 at index 0, so no PNG is returned.
+        let (s2, r2) = room();
+        s2.add_app(App { pid: SAFARI, name: "Safari".into(), bundle: "com.apple.Safari".into(), path: SAFARI_PATH.into(), mine: true });
+        let mut pa = f("AXWebArea", "A2");
+        pa.address = Some("https://example.com/a2".into());
+        let mut pb = f("AXWebArea", "B2");
+        pb.address = Some("https://kbiz.kasikornbank.com/".into());
+        let mut pc = f("AXWebArea", "C2");
+        pc.address = Some("https://example.com/c2".into());
+        s2.add_window(SAFARI, "A2", vec![f("AXWindow", "A2"), pa]);
+        s2.add_window(SAFARI, "B2", vec![f("AXWindow", "B2"), pb]);
+        s2.add_window(SAFARI, "C2", vec![f("AXWindow", "C2"), pc]);
+        let ask2 = card(&r2, LOOK, &look_w1);
+        r2.answered(LOOK, &look_w1, &ask2);
+        s2.on_picture(|st| {
+            st.close_window(SAFARI, 0);
+            st.close_window(SAFARI, 0);
+        });
+        let reordered_during = r2.run(LOOK, &json!({"app": "Safari", "window": 1, "picture": true}));
+        assert!(reordered_during.error && reordered_during.image.is_none(), "post-check must not validate C2 at index 0: {:?}", reordered_during);
     }
 
     /// Click, menu and key asks carry the shell's risk class on `tool.computer.risk` (item 392); look, set and replace

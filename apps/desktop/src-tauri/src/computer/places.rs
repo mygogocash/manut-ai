@@ -210,9 +210,7 @@ pub fn is_browser(app: &App) -> bool {
     let stem = file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(file);
     let exe = squash(stem);
     let name = squash(&app.name);
-    s.browser_programs.iter().any(|p| {
-        !p.is_empty() && ((!exe.is_empty() && exe.starts_with(p)) || (!name.is_empty() && name.starts_with(p)))
-    })
+    s.browser_programs.iter().any(|p| !p.is_empty() && (exe == *p || name == *p))
 }
 
 /// Whether `title` matches a listed place's title (used for browsers that give no address and for scrubbing background
@@ -439,7 +437,29 @@ mod tests {
             assert!(refused_window(&safari, title, &[]).is_some(), "expected refusal for browser title {title}");
         }
 
-        // Ordinary documents in non-browser apps are never refused by title.
+        // Ordinary documents in non-browser apps (including apps whose names begin with a browser name, such as
+        // Archive Utility starting with "arc") are never classified as browsers or refused by title.
+        let archive_utility = App {
+            pid: 43,
+            name: "Archive Utility".into(),
+            bundle: "com.apple.archiveutility".into(),
+            path: "/System/Library/CoreServices/Applications/Archive Utility.app/Contents/MacOS/Archive Utility".into(),
+            mine: true,
+        };
+        assert!(!is_browser(&archive_utility), "Archive Utility must not match the Arc browser entry");
+        assert_eq!(refused_window(&archive_utility, "Thaimart.zip", &[]), None);
+
+        // Arc without a bundle identifier still matches by exact normalized program name.
+        let arc = App {
+            pid: 44,
+            name: "Arc".into(),
+            bundle: String::new(),
+            path: "/Applications/Arc.app/Contents/MacOS/Arc".into(),
+            mine: true,
+        };
+        assert!(is_browser(&arc), "Arc must match as a browser");
+        assert!(refused_window(&arc, "Thaimart - Arc", &[]).is_some());
+
         for doc in [
             "Instagram captions.docx",
             "flowaccount-invoices.xlsx",
