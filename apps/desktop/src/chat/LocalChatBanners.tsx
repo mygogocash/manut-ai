@@ -21,13 +21,21 @@ export function LocalChatBanners({
   if (runtimeKind() !== "mock" || botName !== BUDDY) return null;
   const full = state.fullChats.has(chatId);
   const notKept = state.storage === "unavailable";
-  if (!full && !notKept) return null;
+  const locked = state.storage === "locked";
+  if (!full && !notKept && !locked) return null;
   return (
     <>
       {notKept && (
         <div className="chat-banner">
           <Banner tone="info" icon={<Icon name="info" />} testId="chat-not-kept">
             {t("chat.notKeptHere")}
+          </Banner>
+        </div>
+      )}
+      {locked && (
+        <div className="chat-banner">
+          <Banner tone="warn" icon={<Icon name="circle-alert" />} testId="chat-keychain-locked">
+            {t("chat.localKeychainLocked")}
           </Banner>
         </div>
       )}

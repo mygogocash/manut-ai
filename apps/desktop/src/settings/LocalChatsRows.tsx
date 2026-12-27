@@ -158,7 +158,12 @@ export function LocalChatsRows() {
   return (
     <LocalChatsRowsView
       onDeleted={() => {
-        getStore().dispatch({ type: "chat.forget", bot: "buddy" });
+        const store = getStore();
+        const reloadBuddy = store.getState().selectedBot === "buddy";
+        store.dispatch({ type: "chat.forget", bot: "buddy" });
+        if (reloadBuddy) {
+          void store.actions.selectBot("buddy", true);
+        }
       }}
     />
   );

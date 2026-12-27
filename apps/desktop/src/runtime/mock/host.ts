@@ -137,6 +137,8 @@ interface Turn {
   text: string;
   /** Answered by Buddy's coding agent rather than a script: Stop goes to the agent too. */
   agent?: boolean;
+  /** Persists any accumulated partial answer with `ended: "cut"` (or `omit`) on explicit `chat.interrupt`. */
+  onInterrupt?: () => void;
 }
 interface Wait {
   /** The chat that asked: a bot's name, or `turnKey(bot, session)`. */
@@ -354,7 +356,12 @@ export class MockHost {
   private avatars: Record<string, { rev: number; data: string }> = {};
   private turns: Record<string, Turn> = {};
   /** A held message keeps the workspace it was sent in, so its turn answers by that workspace's style after a switch. */
-  private queues: Record<string, { text: string; shop: string; local?: { persisted: boolean; model?: HistoryModel; userEntryId?: string } }[]> = {};
+  private queues: Record<
+    string,
+    { text: string; shop: string; deferredBuddy?: boolean; local?: { persisted: boolean; model?: HistoryModel; userEntryId?: string } }[]
+  > = {};
+  /** Serializes Buddy `chat.send` / deferred queued starts per chat key so concurrent sends never interleave disk writes. */
+  private readonly buddySendChain = new Map<string, Promise<unknown>>();
   private pending = new Map<string, Wait>();
   /** Every ask sent, by request id: `chat.open` sends the ones still waiting again, as a real runtime replays them. */
   private asked = new Map<string, MockEvent>();
@@ -1656,7 +1663,8 @@ export class MockHost {
   ): void {
     const turn = this.turns[key];
     turn.agent = true;
-    const live = () => this.turns[key] === turn;
+    let ending = false;
+    const live = () => this.turns[key] === turn && !ending;
     const [, sessionId] = splitKey(key);
     const chatId = this.buddyChatId(sessionId);
     const persist = local?.persisted === true;
@@ -1664,6 +1672,37 @@ export class MockHost {
     const answerEntryId = makeEntryId("a");
     let answerSaved = false;
     let turnOmitted = false;
+    const flushTurn = (outcome: "done" | "interrupted" | "error"): Promise<unknown> | null => {
+      if (turnOmitted) this.mind.close(key);
+      if (!persist || answerSaved) return null;
+      if (!turnOmitted && !answerText && outcome !== "error") return null;
+      answerSaved = true;
+      const ended = outcome === "done" ? "whole" : outcome === "interrupted" ? "cut" : "failed";
+      return this.localChats.finishTurn(chatId, {
+        userEntryId: local?.userEntryId,
+        answerEntryId,
+        text: answerText,
+        ended,
+        model: local?.model,
+        omit: turnOmitted,
+        atMs: this.nowMs(),
+      });
+    };
+    turn.onInterrupt = () => {
+      if (turnOmitted) this.mind.close(key);
+      if (!persist || answerSaved) return;
+      if (!turnOmitted && !answerText) return;
+      answerSaved = true;
+      void this.localChats.finishTurn(chatId, {
+        userEntryId: local?.userEntryId,
+        answerEntryId,
+        text: answerText,
+        ended: "cut",
+        model: local?.model,
+        omit: turnOmitted,
+        atMs: this.nowMs(),
+      });
+    };
     const out: BuddyOut = {
       step: (event, fields) => live() && this.ev(key, event, fields),
       say: (said, options) => {
@@ -1702,18 +1741,13 @@ export class MockHost {
       },
       end: (outcome, usage) => {
         if (!live()) return;
-        if (persist && !answerSaved && (turnOmitted || answerText || outcome === "error")) {
-          answerSaved = true;
-          const ended = outcome === "done" ? "whole" : outcome === "interrupted" ? "cut" : "failed";
-          void this.localChats.finishTurn(chatId, {
-            userEntryId: local?.userEntryId,
-            answerEntryId,
-            text: answerText,
-            ended,
-            model: local?.model,
-            omit: turnOmitted,
-            atMs: this.nowMs(),
+        ending = true;
+        const saving = flushTurn(outcome);
+        if (saving && this.hasExternalChatLog) {
+          void saving.finally(() => {
+            if (this.turns[key] === turn) this.endTurn(key, outcome, { usage });
           });
+          return;
         }
         this.endTurn(key, outcome, { usage });
       },
@@ -1803,6 +1837,62 @@ export class MockHost {
     if (!this.stoppedByPause(bot)) this.startQueued(key);
   }
 
+  /** Serializes Buddy sends and deferred queued starts per chat key so disk appends never interleave across turns. */
+  private runBuddySend<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.buddySendChain.get(key) ?? Promise.resolve();
+    let settled!: Promise<void>;
+    const clear = () => {
+      if (this.buddySendChain.get(key) === settled) this.buddySendChain.delete(key);
+    };
+    const next = prev.catch(() => undefined).then(fn);
+    settled = next.then(clear, clear);
+    this.buddySendChain.set(key, settled);
+    return next;
+  }
+
+  /** Appends a Buddy user message (persisted for real AI, ephemeral for sample/demo) and begins its turn. */
+  private async prepareAndStartBuddyTurn(
+    key: string,
+    chatId: string,
+    text: string,
+    shop: string,
+    folder: Folder | null,
+    isDemo: boolean,
+  ): Promise<void> {
+    const gen = this.hostGen;
+    this.buddyWrote = true;
+    const entryId = makeEntryId("u");
+    let localMeta: { persisted: boolean; model?: HistoryModel; userEntryId?: string } = { persisted: false, userEntryId: entryId };
+    if (!isDemo) {
+      const road = this.mind.describeRoad ? await this.mind.describeRoad(key) : { real: isRealAiProvider(this.mind.who().provider) };
+      if (this.hostGen !== gen || this.stoppedByPause("buddy")) return;
+      if (road.real) {
+        // Write the person's message BEFORE calling the model; throws `chat_full` at 32 MiB without calling the model.
+        const kept = await this.localChats.appendUser(chatId, entryId, text, this.nowMs());
+        localMeta = { persisted: kept.persisted, model: road.model, userEntryId: kept.id };
+      } else {
+        this.localChats.pushEphemeral(chatId, { id: entryId, role: "user", text, ts: this.now() });
+      }
+    } else {
+      this.localChats.pushEphemeral(chatId, { id: entryId, role: "user", text, ts: this.now() });
+    }
+    if (this.hostGen !== gen || this.stoppedByPause("buddy")) return;
+    if (folder && folder.thread && !folder.title) {
+      const title = firstWords(maskSecrets(text));
+      folder.title = title;
+      const session = splitKey(key)[1]!;
+      this.soon(() => this.broadcast({ event: "session.title", bot: "buddy", session, title }));
+    }
+    if (isDemo) {
+      this.startTurn(key, text, shop, localMeta);
+      return;
+    }
+    const prior = await this.before(key, text, localMeta.userEntryId);
+    if (this.hostGen !== gen || this.stoppedByPause("buddy")) return;
+    if (this.turns[key]) (this.queues[key] ??= []).push({ text, shop, local: localMeta });
+    else this.startTurn(key, text, shop, { ...localMeta, prior });
+  }
+
   /** The next held message of a chat starts its turn, once the reply to the request that ended the last one is out. */
   private startQueued(key: string): void {
     if (this.turns[key]) return;
@@ -1812,7 +1902,21 @@ export class MockHost {
       // busy, leaves the queue as it was and in order for the next resume.
       if (this.turns[key] || this.stoppedByPause(splitKey(key)[0])) return;
       const next = this.queues[key]?.shift();
-      if (next !== undefined) this.startTurn(key, next.text, next.shop, next.local);
+      if (next === undefined) return;
+      if (next.deferredBuddy) {
+        const [, session] = splitKey(key);
+        const chatId = this.buddyChatId(session);
+        const folder = session !== undefined ? (this.folders.get(session) ?? null) : null;
+        const isDemo = DEMO_COMMANDS.some((c) => next.text === c || next.text.startsWith(`${c} `));
+        void this.runBuddySend(key, async () => {
+          if (this.turns[key] || this.stoppedByPause("buddy")) return;
+          await this.prepareAndStartBuddyTurn(key, chatId, next.text, next.shop, folder, isDemo);
+        }).catch(() => {
+          this.ev(key, "turn.end", { outcome: "error" });
+        });
+        return;
+      }
+      this.startTurn(key, next.text, next.shop, next.local);
     });
   }
 
@@ -2096,45 +2200,28 @@ export class MockHost {
       const input_id = this.nextId("input");
       const isDemo = DEMO_COMMANDS.some((c) => text === c || text.startsWith(`${c} `));
       if (b.name === "buddy") {
-        this.buddyWrote = true;
         let key: string = b.name;
         let chatId = MAIN_BUDDY_CHAT_ID;
-        let folder: Folder | null = null;
         if (p.session !== undefined) {
-          folder = this.needFolder(p.session, b.name);
+          this.needFolder(p.session, b.name);
           key = turnKey(b.name, p.session);
           chatId = p.session;
           if (this.turns[key] && p.queued !== true) throw new OpError("busy", "a turn is running");
         }
-        const entryId = makeEntryId("u");
-        let localMeta: { persisted: boolean; model?: HistoryModel; userEntryId?: string } = { persisted: false, userEntryId: entryId };
-        if (!isDemo) {
-          const road = this.mind.describeRoad ? await this.mind.describeRoad(key) : { real: isRealAiProvider(this.mind.who().provider) };
-          if (road.real) {
-            // Write the person's message BEFORE calling the model; throws `chat_full` at 32 MiB without calling the model.
-            const kept = await this.localChats.appendUser(chatId, entryId, text, this.nowMs());
-            localMeta = { persisted: kept.persisted, model: road.model, userEntryId: entryId };
-          } else {
-            this.localChats.pushEphemeral(chatId, { id: entryId, role: "user", text, ts: this.now() });
+        const shopAtSend = this.shop;
+        await this.runBuddySend(key, async () => {
+          this.refusePaused(b.name);
+          const folder = p.session !== undefined ? this.needFolder(p.session, b.name) : null;
+          if (p.session !== undefined && this.turns[key] && p.queued !== true) {
+            throw new OpError("busy", "a turn is running");
           }
-        } else {
-          this.localChats.pushEphemeral(chatId, { id: entryId, role: "user", text, ts: this.now() });
-        }
-        if (folder && folder.thread && !folder.title) {
-          const title = firstWords(text);
-          folder.title = title;
-          const session = p.session!;
-          this.soon(() => this.broadcast({ event: "session.title", bot: b.name, session, title }));
-        }
-        if (this.turns[key]) {
-          (this.queues[key] ??= []).push({ text, shop: this.shop, local: localMeta });
-        } else if (isDemo) {
-          this.startTurn(key, text, this.shop, localMeta);
-        } else {
-          const prior = await this.before(key, text, localMeta.userEntryId);
-          if (this.turns[key]) (this.queues[key] ??= []).push({ text, shop: this.shop, local: localMeta });
-          else this.startTurn(key, text, this.shop, { ...localMeta, prior });
-        }
+          if (this.turns[key]) {
+            // Defer appending queued messages until the current turn writes its answer so disk order stays [U1, A1, U2, A2].
+            (this.queues[key] ??= []).push({ text, shop: shopAtSend, deferredBuddy: true });
+            return;
+          }
+          await this.prepareAndStartBuddyTurn(key, chatId, text, shopAtSend, folder, isDemo);
+        });
         return { input_id };
       }
       if (p.session !== undefined) {
@@ -2169,6 +2256,7 @@ export class MockHost {
     "chat.interrupt": (p) => {
       const key = this.target(p);
       if (this.turns[key]?.agent) this.mind.interrupt(key);
+      this.turns[key]?.onInterrupt?.();
       if (this.turns[key]) this.endTurn(key, "interrupted", { drop: true });
       return {};
     },
@@ -2489,11 +2577,12 @@ export class MockHost {
       const settings = titleModel();
       const runner = this.customTitleRun ?? (titlesFor("claude", settings) ? getHost().titleRun?.bind(getHost()) : undefined);
       if (!runner) return { thread, title: f.title, generated: false };
-      const rows = (
+      const rows =
         b.name === "buddy"
-          ? (await this.localChats.open(thread, false)).messages
-          : (this.threadHistory.get(thread) ?? [])
-      ).filter((m): m is Msg & { role: "user" | "assistant" } => m.role === "user" || m.role === "assistant");
+          ? await this.localChats.titleRows(thread)
+          : (this.threadHistory.get(thread) ?? []).filter(
+              (m): m is Msg & { role: "user" | "assistant" } => m.role === "user" || m.role === "assistant",
+            );
       if (rows.length > 2) {
         f.titleGenerated = true;
         return { thread, title: f.title, generated: false };

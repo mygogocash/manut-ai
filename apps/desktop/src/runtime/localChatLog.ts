@@ -498,7 +498,7 @@ export class LocalChatStore {
     }
     if (res.status === "locked") {
       setLocalChatStorageStatus("locked");
-      return { messages: [], unreadable: true, hadDiskEntries: false };
+      return { messages: [], hadDiskEntries: false };
     }
     if (res.status === "unreadable") {
       setLocalChatStorageStatus("ready");
@@ -531,7 +531,21 @@ export class LocalChatStore {
     if (!b || !Number.isSafeInteger(beforeSeq) || beforeSeq < 2) {
       return { messages: [], older: null };
     }
-    const res = await b.chatLogRead(chatId, beforeSeq);
+    let res: LocalChatReadResult;
+    try {
+      res = await b.chatLogRead(chatId, beforeSeq);
+    } catch (err) {
+      const code = errorCodeOf(err);
+      if (code === "keychain") {
+        setLocalChatStorageStatus("locked");
+        throw new OpError("keychain", t("chat.localKeychainLocked"));
+      }
+      throw new OpError("unreadable", t("chat.localUnreadable"));
+    }
+    if (res.status === "locked") {
+      setLocalChatStorageStatus("locked");
+      throw new OpError("keychain", t("chat.localKeychainLocked"));
+    }
     if (res.status !== "ok") {
       if (res.status === "unreadable") throw new OpError("unreadable", t("chat.localUnreadable"));
       return { messages: [], older: null };
@@ -562,11 +576,7 @@ export class LocalChatStore {
     }
   }
 
-  /** Reads conversation lines for model context before sending `currentText` (excluding the newest entry itself).
-   *  Walks across pages from newest to oldest so every sealed `omit` entry anywhere in the chat is applied before
-   *  any message can reach a model, omits both the user prompt and paired answer of an omitted turn, and fails closed
-   *  on unreadable logs, unanswered user turns, and failed/refused answers. */
-  async beforeLines(chatId: string, currentText: string, currentEntryId?: string): Promise<BuddyLine[]> {
+  private async readChronologicalRows(chatId: string): Promise<{ rows: ContextRow[]; omitted: Set<string> } | null> {
     const pending = this.writeTailByChat.get(chatId);
     if (pending) await pending;
     const omitted = new Set<string>(this.omittedByChat.get(chatId) ?? []);
@@ -605,7 +615,7 @@ export class LocalChatStore {
           }
           beforeSeq = res.older;
         }
-        if (failedClosed) return [];
+        if (failedClosed) return null;
         if (!useEphemeral) {
           const chronological: HistoryEntryV1[] = [];
           for (let p = pagesNewestFirst.length - 1; p >= 0; p -= 1) {
@@ -625,7 +635,7 @@ export class LocalChatStore {
         }
       } catch {
         // Fail closed on unexpected bridge read errors instead of leaking unfiltered context.
-        return [];
+        return null;
       }
     }
     if (rows === null) {
@@ -633,6 +643,24 @@ export class LocalChatStore {
         m.role === "user" || m.role === "assistant" ? [{ id: m.id, role: m.role, text: m.text }] : [],
       );
     }
+    return { rows, omitted };
+  }
+
+  /** Returns filtered chronological lines safe to send to a title model (excludes omitted, unanswered, and failed turns). */
+  async titleRows(chatId: string): Promise<BuddyLine[]> {
+    const loaded = await this.readChronologicalRows(chatId);
+    if (!loaded) return [];
+    return buildContextLines(loaded.rows, loaded.omitted);
+  }
+
+  /** Reads conversation lines for model context before sending `currentText` (excluding the newest entry itself).
+   *  Walks across pages from newest to oldest so every sealed `omit` entry anywhere in the chat is applied before
+   *  any message can reach a model, omits both the user prompt and paired answer of an omitted turn, and fails closed
+   *  on unreadable logs, unanswered user turns, and failed/refused answers. */
+  async beforeLines(chatId: string, currentText: string, currentEntryId?: string): Promise<BuddyLine[]> {
+    const loaded = await this.readChronologicalRows(chatId);
+    if (!loaded) return [];
+    const { rows, omitted } = loaded;
     let last = rows.length - 1;
     if (currentEntryId) {
       while (last >= 0 && rows[last].id !== currentEntryId) last -= 1;
@@ -646,15 +674,37 @@ export class LocalChatStore {
   }
 
   /** Appends the owner's message BEFORE calling the model.
+   *  If the newest entry on disk is already an unanswered, non-omitted owner message with the exact same masked text
+   *  (a manual "Try again" after a cut-short answer), reuses that entry's id instead of writing a duplicate line.
    *  Throws `OpError("chat_full", ...)` when the 32 MiB cap is reached (never trims).
    *  Falls back to ephemeral memory with zero disk writes when keychain is unavailable. */
-  appendUser(chatId: string, id: string, text: string, atMs: number): Promise<{ persisted: boolean }> {
+  appendUser(chatId: string, id: string, text: string, atMs: number): Promise<{ persisted: boolean; id: string }> {
     return this.enqueue(chatId, async () => {
       const b = this.bridge();
       if (!b) {
         setLocalChatStorageStatus("unavailable");
         this.pushEphemeral(chatId, { id, role: "user", text, ts: atMs / 1000 });
-        return { persisted: false };
+        return { persisted: false, id };
+      }
+      try {
+        const tail = await b.chatLogRead(chatId, undefined, 1);
+        if (tail.status === "ok" && tail.entries.length === 1) {
+          const decoded = decodeHistoryEntries(tail.entries);
+          const last = decoded?.[0];
+          if (
+            last &&
+            isHistoryMessage(last) &&
+            last.by.kind === "owner" &&
+            !this.omittedByChat.get(chatId)?.has(last.id) &&
+            last.what.text === maskSecrets(text)
+          ) {
+            setLocalChatStorageStatus("ready");
+            clearLocalChatFull(chatId);
+            return { persisted: true, id: last.id };
+          }
+        }
+      } catch {
+        // Fall through to append so error mapping remains uniform.
       }
       try {
         await b.chatLogAppend({
@@ -667,7 +717,7 @@ export class LocalChatStore {
         });
         setLocalChatStorageStatus("ready");
         clearLocalChatFull(chatId);
-        return { persisted: true };
+        return { persisted: true, id };
       } catch (err) {
         const code = errorCodeOf(err);
         if (code === "chat_full") {
@@ -680,11 +730,11 @@ export class LocalChatStore {
         if (code === "unavailable") {
           setLocalChatStorageStatus("unavailable");
           this.pushEphemeral(chatId, { id, role: "user", text, ts: atMs / 1000 });
-          return { persisted: false };
+          return { persisted: false, id };
         }
         if (code === "keychain") {
           setLocalChatStorageStatus("locked");
-          throw new OpError("keychain", t("bai.err.keychainLocked"));
+          throw new OpError("keychain", t("chat.localKeychainLocked"));
         }
         if (code === "corrupt" || code === "unsupported_version" || code === "unreadable") {
           throw new OpError("unreadable", t("chat.localUnreadable"));
@@ -747,13 +797,22 @@ export class LocalChatStore {
 
   deleteChat(chatId: string): Promise<void> {
     return this.enqueue(chatId, async () => {
+      const b = this.bridge();
+      if (b) {
+        try {
+          await b.chatLogDelete(chatId);
+        } catch (err) {
+          const code = errorCodeOf(err);
+          if (code === "keychain") {
+            setLocalChatStorageStatus("locked");
+            throw new OpError("keychain", t("chat.localKeychainLocked"));
+          }
+          throw new OpError("unavailable", t("lchat.deleteFailed"));
+        }
+      }
       this.ephemeral.delete(chatId);
       this.omittedByChat.delete(chatId);
       clearLocalChatFull(chatId);
-      const b = this.bridge();
-      if (b) {
-        await b.chatLogDelete(chatId);
-      }
     });
   }
 }

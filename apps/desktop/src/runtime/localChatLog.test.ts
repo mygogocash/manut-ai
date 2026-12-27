@@ -602,4 +602,281 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
     ]);
     expect(olderMsgs.map((m) => m.id)).toEqual(["u-older"]);
   });
+
+  it("addresses Neon second-look findings: auto_title omission, masked thread title, queued turn order, live agent close, awaited finishTurn, interrupt cut, locked keychain, retry dedupe, and error mapping", async () => {
+    // 1. (a)#1: thread.auto_title MUST NOT send omitted/refused turns to titleRun.
+    const autoMem = createMemoryChatLogHost();
+    const titleCalls: unknown[] = [];
+    const closeCalls: string[] = [];
+    const refuseMind: BuddyMind = {
+      who: () => ({ model: "gpt-4.1-mini", provider: "openai" }),
+      onWho: () => () => {},
+      ready: async () => {},
+      describeRoad: async () => ({ real: true, model: { road: "own_key", maker: "openai", name: "gpt-4.1-mini" } }),
+      send: (_turn, out) => {
+        out.say("Refused by provider", { omitFromHistory: true });
+        out.end("done");
+      },
+      interrupt: () => {},
+      approve: () => {},
+      answer: () => {},
+      close: (key) => closeCalls.push(key),
+      closeAll: () => {},
+      box: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      set: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      onBox: () => () => {},
+      commands: () => [],
+      saveFile: async () => "",
+    };
+    const hostTitle = new MockHost({
+      now: () => T0,
+      pace: 0,
+      buddy: refuseMind,
+      chatLog: autoMem,
+      titleRun: async (req) => {
+        titleCalls.push(req);
+        return { title: "Should Not Run", body: "" };
+      },
+    });
+    const events: Array<{ event: string; title?: string }> = [];
+    hostTitle.subscribe((ev) => events.push(ev));
+    const created = (await hostTitle.handle("thread.create", { bot: "buddy" })) as ThreadRow;
+    const canaryKey = "sk-proj-canaryTitleKey9876543210ABCDEFGHIJKLMNOPQRSTUVWXYZ1234";
+    await hostTitle.handle("chat.send", { bot: "buddy", session: created.thread, text: `Customer private key ${canaryKey}` });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // (a)#2: broadcasted initial thread title MUST mask secrets (not leak unmasked key prefix).
+    const titleEv = events.find((e) => e.event === "session.title");
+    expect(titleEv?.title).toBeDefined();
+    expect(titleEv?.title).not.toContain("sk-proj-");
+
+    // (b)#4: omitting a turn MUST close the live agent session so a live CLI process cannot retain it.
+    expect(closeCalls).toContain(`buddy\u0000${created.thread}`);
+
+    // (a)#1: auto_title MUST skip omitted turns and never call titleRun.
+    const autoRes = (await hostTitle.handle("thread.auto_title", { bot: "buddy", thread: created.thread })) as { generated: boolean };
+    expect(autoRes.generated).toBe(false);
+    expect(titleCalls).toEqual([]);
+
+    // 2. (a)#3 / (e)#6: older() and deleteChat() MUST map rejected bridge errors without leaking sentinel text.
+    const sentinel = "BRIDGE_LEAK_SENTINEL_883322";
+    const leakyBridge: ChatLogHost = {
+      chatLogStatus: async () => "ready",
+      chatLogAppend: async () => { throw new Error(`append failed: ${sentinel}`); },
+      chatLogRead: async () => { throw new Error(`read failed: ${sentinel}`); },
+      chatLogList: async () => { throw new Error(`list failed: ${sentinel}`); },
+      chatLogDelete: async () => { throw new Error(`delete failed: ${sentinel}`); },
+      chatLogDeleteAll: async () => { throw new Error(`deleteAll failed: ${sentinel}`); },
+    };
+    const leakyStore = new LocalChatStore(() => leakyBridge);
+    await expect(leakyStore.older(MAIN_BUDDY_CHAT_ID, "5")).rejects.toMatchObject({ code: "unreadable" });
+    try {
+      await leakyStore.older(MAIN_BUDDY_CHAT_ID, "5");
+    } catch (e) {
+      expect(String(e)).not.toContain(sentinel);
+    }
+    try {
+      await leakyStore.deleteChat(MAIN_BUDDY_CHAT_ID);
+      throw new Error("expected deleteChat to reject");
+    } catch (e) {
+      expect(String(e)).not.toContain(sentinel);
+    }
+
+    // 3. (b)#2 / (d)#1: queued Buddy send U2 while Turn 1 (U1) runs MUST NOT interleave [U1, U2, A1],
+    //    and Turn 3 MUST still receive U1, A1, U2, A2 in order across restart.
+    const qMem = createMemoryChatLogHost();
+    let finishTurn1!: () => void;
+    const seenQueueBefores: Array<readonly { role: string; text: string }[]> = [];
+    let qTurn = 0;
+    const queueMind: BuddyMind = {
+      who: () => ({ model: "gpt-4.1-mini", provider: "openai" }),
+      onWho: () => () => {},
+      ready: async () => {},
+      describeRoad: async () => ({ real: true, model: { road: "own_key", maker: "openai", name: "gpt-4.1-mini" } }),
+      send: (turn, out) => {
+        seenQueueBefores.push(turn.before);
+        qTurn += 1;
+        if (qTurn === 1) {
+          finishTurn1 = () => {
+            out.say("Answer 1");
+            out.end("done");
+          };
+        } else {
+          out.say(`Answer ${qTurn}`);
+          out.end("done");
+        }
+      },
+      interrupt: () => {},
+      approve: () => {},
+      answer: () => {},
+      close: () => {},
+      closeAll: () => {},
+      box: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      set: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      onBox: () => () => {},
+      commands: () => [],
+      saveFile: async () => "",
+    };
+    const qHost1 = new MockHost({ now: () => T0, pace: 0, buddy: queueMind, chatLog: qMem });
+    await qHost1.handle("chat.send", { bot: "buddy", text: "Budget is 50,000 THB" });
+    // Queue U2 while Turn 1 is still active.
+    await qHost1.handle("chat.send", { bot: "buddy", text: "Keep tone friendly", queued: true });
+    finishTurn1();
+    await new Promise((r) => setTimeout(r, 40));
+    // Turn 2 must have seen U1 + A1!
+    expect(seenQueueBefores[1]).toEqual([
+      { role: "user", text: "Budget is 50,000 THB" },
+      { role: "assistant", text: "Answer 1" },
+    ]);
+    // After restart, Turn 3 must still receive both U1+A1 and U2+A2!
+    const qHost2 = new MockHost({ now: () => T0 + 10, pace: 0, buddy: queueMind, chatLog: qMem });
+    await qHost2.handle("chat.send", { bot: "buddy", text: "Summarize plan" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seenQueueBefores[2]).toEqual([
+      { role: "user", text: "Budget is 50,000 THB" },
+      { role: "assistant", text: "Answer 1" },
+      { role: "user", text: "Keep tone friendly" },
+      { role: "assistant", text: "Answer 2" },
+    ]);
+
+    // 4. (c)#1: turn.end MUST wait until finishTurn completes on disk.
+    const slowBase = createMemoryChatLogHost();
+    let releaseAnswerWrite!: () => void;
+    let answerWriteStarted = false;
+    const slowLog: ChatLogHost = {
+      ...slowBase,
+      async chatLogAppend(input) {
+        if (input.by.kind === "member") {
+          answerWriteStarted = true;
+          await new Promise<void>((r) => {
+            releaseAnswerWrite = r;
+          });
+        }
+        return slowBase.chatLogAppend(input);
+      },
+    };
+    const orderEvents: string[] = [];
+    const fastMind: BuddyMind = {
+      who: () => ({ model: "gpt-4.1-mini", provider: "openai" }),
+      onWho: () => () => {},
+      ready: async () => {},
+      describeRoad: async () => ({ real: true, model: { road: "own_key", maker: "openai", name: "gpt-4.1-mini" } }),
+      send: (_turn, out) => {
+        out.say("Synced answer");
+        out.end("done");
+      },
+      interrupt: () => {},
+      approve: () => {},
+      answer: () => {},
+      close: () => {},
+      closeAll: () => {},
+      box: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      set: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      onBox: () => () => {},
+      commands: () => [],
+      saveFile: async () => "",
+    };
+    const syncHost = new MockHost({ now: () => T0, pace: 0, buddy: fastMind, chatLog: slowLog });
+    syncHost.subscribe((ev) => {
+      if (ev.event === "turn.end") orderEvents.push("turn.end");
+    });
+    await syncHost.handle("chat.send", { bot: "buddy", text: "Wait for disk sync" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(answerWriteStarted).toBe(true);
+    expect(orderEvents).toEqual([]); // turn.end has NOT fired while disk write is still pending!
+    releaseAnswerWrite();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(orderEvents).toEqual(["turn.end"]);
+
+    // 5. (c)#4.1: chat.interrupt mid-answer MUST persist partial answer with ended="cut".
+    const cutMem = createMemoryChatLogHost();
+    const midMind: BuddyMind = {
+      who: () => ({ model: "claude", provider: "claude" }),
+      onWho: () => () => {},
+      ready: async () => {},
+      describeRoad: async () => ({ real: true, model: { road: "coding_agent", maker: "claude", name: "claude" } }),
+      send: (_turn, out) => {
+        out.say("Partial paragraph before stop");
+      },
+      interrupt: () => {},
+      approve: () => {},
+      answer: () => {},
+      close: () => {},
+      closeAll: () => {},
+      box: () => ({ agent: "claude", label: "Claude", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      set: () => ({ agent: "claude", label: "Claude", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      onBox: () => () => {},
+      commands: () => [],
+      saveFile: async () => "",
+    };
+    const cutHost = new MockHost({ now: () => T0, pace: 0, buddy: midMind, chatLog: cutMem });
+    await cutHost.handle("chat.send", { bot: "buddy", text: "Start long answer" });
+    await cutHost.handle("chat.interrupt", { bot: "buddy" });
+    await new Promise((r) => setTimeout(r, 20));
+    const cutReopen = await new LocalChatStore(() => cutMem).open(MAIN_BUDDY_CHAT_ID, false);
+    expect(cutReopen.messages.map((m) => [m.role, m.text, m.cut_short])).toEqual([
+      ["user", "Start long answer", undefined],
+      ["assistant", "Partial paragraph before stop", true],
+    ]);
+
+    // 6. (c)#7: locked keychain sets storage="locked" without falsely reporting unreadable=true,
+    //    and appendUser throws local-chat locked message (not saved AI key message).
+    resetLocalChatUiState();
+    const lockedLog: ChatLogHost = {
+      chatLogStatus: async () => "locked",
+      chatLogAppend: async () => { throw new Error("keychain"); },
+      chatLogRead: async () => ({ status: "locked" }),
+      chatLogList: async () => ({ status: "locked" }),
+      chatLogDelete: async () => {},
+      chatLogDeleteAll: async () => {},
+    };
+    const lockedStore = new LocalChatStore(() => lockedLog);
+    const lockedOpen = await lockedStore.open(MAIN_BUDDY_CHAT_ID, false);
+    expect(lockedOpen.unreadable).toBeUndefined();
+    expect(getLocalChatUiState().storage).toBe("locked");
+    await expect(lockedStore.appendUser(MAIN_BUDDY_CHAT_ID, "u-1", "Hi", T0 * 1000)).rejects.toMatchObject({
+      code: "keychain",
+      message: expect.not.stringContaining("saved AI key"),
+    });
+
+    // 7. (g)#1.2: retrying a cut-short unanswered user message reuses its disk entry instead of doubling it.
+    const retryMem = createMemoryChatLogHost();
+    await new LocalChatStore(() => retryMem).appendUser(MAIN_BUDDY_CHAT_ID, "u-cut-orig", "Check yesterday's numbers", T0 * 1000);
+    const retryHost = new MockHost({ now: () => T0 + 10, pace: 0, buddy: fastMind, chatLog: retryMem });
+    await retryHost.handle("chat.send", { bot: "buddy", text: "Check yesterday's numbers" });
+    await new Promise((r) => setTimeout(r, 20));
+    const afterRetry = await new LocalChatStore(() => retryMem).open(MAIN_BUDDY_CHAT_ID, false);
+    expect(afterRetry.messages.filter((m) => m.role === "user")).toHaveLength(1);
+    expect(afterRetry.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+
+    // 8. (e)#1: decode raw wire JSON (including unknown future type and omit) through open() with zero unreadable error.
+    const rawMem = createMemoryChatLogHost();
+    await rawMem.chatLogAppend({
+      chat: MAIN_BUDDY_CHAT_ID,
+      id: "u-wire",
+      at: T0 * 1000,
+      place: "computer",
+      by: { kind: "owner" },
+      what: { type: "message", text: "Wire test" },
+    });
+    await rawMem.chatLogAppend({
+      chat: MAIN_BUDDY_CHAT_ID,
+      id: "x-future",
+      at: (T0 + 1) * 1000,
+      place: "computer",
+      by: { kind: "member", id: "buddy" },
+      what: { type: "approval", requestId: "req-9" },
+    });
+    await rawMem.chatLogAppend({
+      chat: MAIN_BUDDY_CHAT_ID,
+      id: "o-wire",
+      at: (T0 + 2) * 1000,
+      place: "computer",
+      by: { kind: "owner" },
+      what: { type: "omit", ids: ["u-wire"] },
+    });
+    const wireOpen = await new LocalChatStore(() => rawMem).open(MAIN_BUDDY_CHAT_ID, false);
+    expect(wireOpen.unreadable).toBeUndefined();
+    expect(wireOpen.messages.map((m) => m.id)).toEqual(["u-wire"]);
+  });
 });

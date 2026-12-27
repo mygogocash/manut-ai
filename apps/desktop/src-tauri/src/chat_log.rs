@@ -18,7 +18,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::RwLock;
 
 use data_encoding::BASE64URL_NOPAD;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
@@ -36,6 +36,11 @@ pub const VERSION: u32 = 1;
 pub const ACCOUNT: &str = "chat-log-key";
 /// Maximum size of one chat file on disk (32 MiB). Full is refused, never trimmed.
 pub const MAX_CHAT_BYTES: u64 = 32 * 1024 * 1024;
+/// Space reserved inside `MAX_CHAT_BYTES` for small append-only `omit` entries so privacy choices can still be
+/// written even after regular messages hit the chat cap, without ever exceeding 32 MiB on disk.
+pub const OMIT_HEADROOM_BYTES: u64 = 64 * 1024;
+/// Lock file inside `~/.manut/chats` used with `File::lock` / `File::lock_shared` to serialize concurrent windows.
+const LOCK_FILE: &str = ".lock";
 /// Maximum number of local chat files allowed in `~/.manut/chats`, matching the API's 500-chat limit (item 383c1).
 pub const MAX_CHATS: usize = 500;
 /// Default number of entries returned for one page of a chat.
@@ -63,8 +68,8 @@ const PLACES: [&str; 4] = ["computer", "web", "phone", "cloud"];
 const ROADS: [&str; 4] = ["own_key", "manut", "coding_agent", "this_computer"];
 const ENDED: [&str; 3] = ["whole", "cut", "failed"];
 
-/// Serializes writes and deletions so concurrent appends never interleave bytes or race on sequence numbers.
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
+/// Coordinates in-process readers and writers; paired with an OS file lock on `~/.manut/chats/.lock` across windows.
+static LOG_LOCK: RwLock<()> = RwLock::new(());
 
 /// Availability of local sealed chat storage on this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -82,6 +87,10 @@ pub enum StorageStatus {
 /// without touching the owner's macOS login keychain.
 pub trait KeyStore: Sync {
     fn status(&self) -> StorageStatus;
+    /// Cheap platform-support check with no keychain I/O (false on platforms without a keychain yet).
+    fn supported(&self) -> bool {
+        true
+    }
     fn get(&self, make: bool) -> Result<Option<Zeroizing<[u8; KEY_BYTES]>>, String>;
     fn clear(&self) -> Result<(), String>;
 }
@@ -90,6 +99,10 @@ pub trait KeyStore: Sync {
 pub struct KeychainStore;
 
 impl KeyStore for KeychainStore {
+    fn supported(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
+
     fn status(&self) -> StorageStatus {
         #[cfg(target_os = "macos")]
         {
@@ -258,6 +271,52 @@ fn ensure_dir(home: &Path) -> Result<(), String> {
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Acquires an OS-level lock on `<home>/.manut/chats/.lock` so two app windows cannot interleave appends or read
+/// partially written lines. When `create` is false and the folder does not exist yet, returns `Ok(None)` without
+/// creating any directory or file.
+fn lock_dir(home: &Path, exclusive: bool, create: bool) -> Result<Option<File>, String> {
+    if create {
+        ensure_dir(home)?;
+    } else {
+        no_links(home, None)?;
+        if !root(home).is_dir() {
+            return Ok(None);
+        }
+    }
+    let lock_path = root(home).join(LOCK_FILE);
+    no_links(home, Some(&lock_path))?;
+    if exclusive {
+        let mut opts = OpenOptions::new();
+        opts.create(true).read(true).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let f = opts.open(&lock_path).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600));
+        }
+        f.lock().map_err(|e| e.to_string())?;
+        return Ok(Some(f));
+    }
+    let file = match File::open(&lock_path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut opts = OpenOptions::new();
+            opts.create(true).read(true).write(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+            match opts.open(&lock_path) {
+                Ok(f) => f,
+                Err(_) => return Ok(None),
+            }
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    file.lock_shared().map_err(|e| e.to_string())?;
+    Ok(Some(file))
 }
 
 /// Input to append one `HistoryEntryV1` to a chat log.
@@ -436,7 +495,7 @@ fn mask_what(what: Value) -> Result<Value, String> {
             let Some(id) = item.as_str() else {
                 return Err("invalid_what".into());
             };
-            if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_graphic()) {
+            if !valid_entry_id(id) {
                 return Err("invalid_what".into());
             }
             clean_ids.push(Value::String(id.to_string()));
@@ -600,8 +659,10 @@ fn scan_backwards(
 
         // Walk complete lines from the right end of `chunk`.
         let mut end = chunk.len();
-        // Skip the single `\n` at the very end of this slice (every complete line ends with `\n`).
-        if end > 0 && chunk[end - 1] == b'\n' {
+        // Only the very first chunk ending at `end_offset` has the file's trailing `\n` to strip;
+        // stripping on earlier chunks would silently swallow a stray empty line at a 64 KiB boundary.
+        let first_chunk = pos + chunk_len as u64 == end_offset;
+        if first_chunk && end > 0 && chunk[end - 1] == b'\n' {
             end -= 1;
         }
         loop {
@@ -718,29 +779,35 @@ pub fn append(home: &Path, keys: &dyn KeyStore, input: AppendInput) -> Result<Va
     let by = validate_by(&input.by)?;
     let by_kind = by.get("kind").and_then(Value::as_str).unwrap_or("");
     let what = mask_what(input.what)?;
+    let is_omit = what.get("type").and_then(Value::as_str) == Some("omit");
     let model = validate_model(input.model, by_kind)?;
 
     let key = keys.get(true)?.ok_or_else(|| "keychain".to_string())?;
     let file_path = file_of(home, &input.chat)?;
 
-    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    ensure_dir(home)?;
+    let _guard = LOG_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = lock_dir(home, true, true)?;
     no_links(home, Some(&file_path))?;
 
-    let existed = file_path.exists();
-    if !existed {
-        // Count existing chat files against MAX_CHATS before creating a new one.
+    let existed_len = fs::symlink_metadata(&file_path).ok().map(|m| m.len());
+    let existed = existed_len.is_some();
+    let existed_nonempty = existed_len.is_some_and(|n| n > 0);
+    if !existed_nonempty {
+        // Count existing non-empty chat files against MAX_CHATS before creating a new one (0-byte orphans do not count).
         let count = fs::read_dir(root(home))
             .map_err(|e| e.to_string())?
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".jsonl"))
+            .filter(|e| {
+                e.file_name().to_string_lossy().ends_with(".jsonl")
+                    && e.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+            })
             .count();
         if count >= MAX_CHATS {
             return Err("chats_full".into());
         }
     }
 
-    let (valid_end, last_seq, existing_dup, needs_newline, needs_truncate) = if existed {
+    let (valid_end, last_seq, existing_dup, needs_newline, needs_truncate) = if existed_nonempty {
         let mut reader = File::open(&file_path).map_err(|e| e.to_string())?;
         let (v_end, trailing, has_torn) = classify_tail(&mut reader, &input.chat, &key).map_err(|e| e.reason().to_string())?;
         let needs_nl = trailing.is_some();
@@ -789,7 +856,8 @@ pub fn append(home: &Path, keys: &dyn KeyStore, input: AppendInput) -> Result<Va
         .checked_add(extra_nl)
         .and_then(|n| n.checked_add(sealed.len() as u64 + 1))
         .ok_or_else(|| "chat_full".to_string())?;
-    if new_len > MAX_CHAT_BYTES {
+    let size_cap = if is_omit { MAX_CHAT_BYTES } else { MAX_CHAT_BYTES - OMIT_HEADROOM_BYTES };
+    if new_len > size_cap {
         return Err("chat_full".into());
     }
 
@@ -817,8 +885,16 @@ pub fn append(home: &Path, keys: &dyn KeyStore, input: AppendInput) -> Result<Va
     }
     line_buf.extend_from_slice(sealed.as_bytes());
     line_buf.push(b'\n');
-    f.write_all(&line_buf).map_err(|e| e.to_string())?;
-    f.sync_all().map_err(|e| e.to_string())?;
+    if let Err(e) = f.write_all(&line_buf).and_then(|()| f.sync_all()) {
+        drop(f);
+        if !existed_nonempty {
+            let _ = fs::remove_file(&file_path);
+        } else if let Ok(trunc) = OpenOptions::new().write(true).open(&file_path) {
+            let _ = trunc.set_len(valid_end);
+            let _ = trunc.sync_all();
+        }
+        return Err(e.to_string());
+    }
 
     Ok(entry_val)
 }
@@ -828,12 +904,12 @@ pub fn read_page(home: &Path, keys: &dyn KeyStore, chat: &str, before_seq: Optio
     if !valid_chat_id(chat) {
         return Err("invalid_chat_id".into());
     }
-    match keys.status() {
-        StorageStatus::Unavailable => return Ok(ReadResult::Unavailable),
-        StorageStatus::Locked => return Ok(ReadResult::Locked),
-        StorageStatus::Ready => {}
+    if !keys.supported() {
+        return Ok(ReadResult::Unavailable);
     }
     let file_path = file_of(home, chat)?;
+    let _guard = LOG_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = lock_dir(home, false, false)?;
     no_links(home, Some(&file_path))?;
 
     let Ok(meta) = fs::symlink_metadata(&file_path) else {
@@ -872,11 +948,11 @@ pub fn read_page(home: &Path, keys: &dyn KeyStore, chat: &str, before_seq: Optio
 
 /// Lists all saved chats in `~/.manut/chats`, reading only the first and last line of each file.
 pub fn list_chats(home: &Path, keys: &dyn KeyStore) -> Result<ListResult, String> {
-    match keys.status() {
-        StorageStatus::Unavailable => return Ok(ListResult::Unavailable),
-        StorageStatus::Locked => return Ok(ListResult::Locked),
-        StorageStatus::Ready => {}
+    if !keys.supported() {
+        return Ok(ListResult::Unavailable);
     }
+    let _guard = LOG_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = lock_dir(home, false, false)?;
     no_links(home, None)?;
     let dir = root(home);
     if !dir.is_dir() {
@@ -982,7 +1058,8 @@ fn summarize_file(path: &Path, chat_id: &str, key: &[u8; KEY_BYTES]) -> ChatSumm
 /// Deletes one chat file (`~/.manut/chats/<chat>.jsonl`), leaving other chats and the keychain key intact.
 pub fn delete_chat(home: &Path, chat: &str) -> Result<(), String> {
     let file_path = file_of(home, chat)?;
-    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = LOG_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = lock_dir(home, true, false)?;
     no_links(home, Some(&file_path))?;
     match fs::remove_file(&file_path) {
         Ok(()) => Ok(()),
@@ -991,10 +1068,13 @@ pub fn delete_chat(home: &Path, chat: &str) -> Result<(), String> {
     }
 }
 
-/// Deletes every chat file in `~/.manut/chats`, removes the folder if empty, and deletes the keychain key.
+/// Deletes the keychain key first (so a locked keychain fails cleanly before any file is lost), then deletes every
+/// chat file in `~/.manut/chats`, removes the lock file, and removes the folder if empty.
 pub fn delete_all(home: &Path, keys: &dyn KeyStore) -> Result<(), String> {
-    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = LOG_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    let file_lock = lock_dir(home, true, false)?;
     no_links(home, None)?;
+    keys.clear()?;
     let dir = root(home);
     if dir.is_dir() {
         for entry in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
@@ -1011,9 +1091,13 @@ pub fn delete_all(home: &Path, keys: &dyn KeyStore) -> Result<(), String> {
                 }
             }
         }
+        drop(file_lock);
+        let lock_path = dir.join(LOCK_FILE);
+        if !lock_path.is_symlink() {
+            let _ = fs::remove_file(&lock_path);
+        }
         let _ = fs::remove_dir(&dir);
     }
-    keys.clear()?;
     Ok(())
 }
 
@@ -1022,6 +1106,7 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
     use std::time::Instant;
 
     static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1055,6 +1140,9 @@ mod tests {
     }
 
     impl KeyStore for MemKeys {
+        fn supported(&self) -> bool {
+            self.status != StorageStatus::Unavailable
+        }
         fn status(&self) -> StorageStatus {
             self.status
         }
@@ -1077,8 +1165,10 @@ mod tests {
             Ok(Some(bytes))
         }
         fn clear(&self) -> Result<(), String> {
-            if self.status == StorageStatus::Unavailable {
-                return Ok(());
+            match self.status {
+                StorageStatus::Unavailable => return Ok(()),
+                StorageStatus::Locked => return Err("keychain".into()),
+                StorageStatus::Ready => {}
             }
             *self.key.lock().unwrap() = None;
             Ok(())
@@ -1396,7 +1486,7 @@ mod tests {
             });
             let sealed = seal_line(&key, chat, next_seq, &serde_json::to_vec(&entry).unwrap()).unwrap();
             let line_len = (sealed.len() + 1) as u64;
-            if cur_len + line_len > MAX_CHAT_BYTES - 4096 {
+            if cur_len + line_len > MAX_CHAT_BYTES - OMIT_HEADROOM_BYTES - 4096 {
                 break;
             }
             buf.extend_from_slice(sealed.as_bytes());
@@ -1506,7 +1596,7 @@ mod tests {
     }
 
     #[test]
-    fn non_keychain_platform_keeps_nothing_on_disk() {
+    fn unavailable_platform_keeps_nothing_on_disk() {
         let h = temp_home("unavailable");
         let keys = MemKeys::unavailable();
         assert_eq!(status(&keys), StorageStatus::Unavailable);
@@ -1694,7 +1784,7 @@ mod tests {
             json!({ "type": "omit", "ids": [""] }),
             json!({ "type": "omit", "ids": [123] }),
             json!({ "type": "omit", "ids": ["bad\nid"] }),
-            json!({ "type": "omit", "ids": ["a".repeat(65)] }),
+            json!({ "type": "omit", "ids": ["a".repeat(MAX_ENTRY_ID_LEN + 1)] }),
             json!({ "type": "omit", "ids": (0..65).map(|i| format!("id-{i}")).collect::<Vec<_>>() }),
         ] {
             let err = append(
@@ -1733,6 +1823,195 @@ mod tests {
             ReadResult::Unreadable { reason: "corrupt".into() }
         );
 
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn neon_review_regressions_chunk_boundary_headroom_locked_store_and_entry_ids() {
+        // 1. (b)#7: omit.ids accepts any valid entry id up to MAX_ENTRY_ID_LEN (128 bytes).
+        let h = temp_home("neon-regressions");
+        let keys = MemKeys::new();
+        let long_id = format!("u-{}", "x".repeat(98)); // 100 bytes (> 64, <= 128)
+        append(&h, &keys, owner_input("c-long-id", &long_id, 1000, "Private note")).unwrap();
+        let omitted = append(
+            &h,
+            &keys,
+            AppendInput {
+                chat: "c-long-id".into(),
+                id: "o-long".into(),
+                at: 1001,
+                place: "computer".into(),
+                by: json!({ "kind": "owner" }),
+                what: json!({ "type": "omit", "ids": [long_id.clone()] }),
+                model: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(omitted["what"], json!({ "type": "omit", "ids": [long_id] }));
+
+        // 2. (c)#7: nonexistent chat with locked keychain returns empty Ok (not Locked);
+        //    delete_all with locked keychain fails BEFORE deleting existing chat files.
+        let locked = MemKeys::locked();
+        assert_eq!(
+            read_page(&h, &locked, "does-not-exist", None, None).unwrap(),
+            ReadResult::Ok { entries: vec![], older: None, total: 0 }
+        );
+        let err = delete_all(&h, &locked).unwrap_err();
+        assert_eq!(err, "keychain");
+        assert!(root(&h).join("c-long-id.jsonl").exists(), "locked delete_all must not orphan key by deleting files first");
+
+        // 3. (g)#3.3: an extra `\n` inserted at the exact 64 KiB chunk boundary from EOF is rejected as corrupt.
+        let h_chunk = temp_home("neon-chunk-nl");
+        let k_chunk = MemKeys::new();
+        let chat_c = "chunk-chat";
+        let key_c = k_chunk.get(true).unwrap().unwrap();
+        ensure_dir(&h_chunk).unwrap();
+        let path_c = root(&h_chunk).join(format!("{chat_c}.jsonl"));
+        let mut lines_raw: Vec<Vec<u8>> = Vec::new();
+        let payload = "p".repeat(1200);
+        for seq in 1..=80u64 {
+            let entry = json!({
+                "v": 1, "id": format!("m-{seq}"), "chat": chat_c, "seq": seq,
+                "at": 1000 + seq, "place": "computer",
+                "by": { "kind": "owner" }, "what": { "type": "message", "text": payload }
+            });
+            let mut sealed = seal_line(&key_c, chat_c, seq, &serde_json::to_vec(&entry).unwrap()).unwrap().into_bytes();
+            sealed.push(b'\n');
+            lines_raw.push(sealed);
+        }
+        // Build a suffix whose exact byte length equals TAIL_CHUNK_BYTES (64 KiB) by adjusting the last line's padding,
+        // then insert a stray `\n` right at `EOF - 64 KiB` so chunk 2 ends with `\n`!
+        let mut suffix_len = 0usize;
+        let mut split_idx = lines_raw.len();
+        while split_idx > 1 {
+            let cand = suffix_len + lines_raw[split_idx - 1].len();
+            if cand >= TAIL_CHUNK_BYTES {
+                break;
+            }
+            suffix_len = cand;
+            split_idx -= 1;
+        }
+        // Pad the final line (seq = 80) so lines_raw[split_idx..] is EXACTLY TAIL_CHUNK_BYTES bytes.
+        let needed = TAIL_CHUNK_BYTES - suffix_len;
+        // Adjust seq = split_idx (1-based) so remaining suffix is exact; easiest: construct a clean line at split_idx
+        // and verify exact byte distance from EOF to the extra `\n` is TAIL_CHUNK_BYTES.
+        let mut file_bytes = Vec::new();
+        for l in &lines_raw[..split_idx] {
+            file_bytes.extend_from_slice(l);
+        }
+        // Insert ONE stray empty line `\n` right before a suffix of exact size TAIL_CHUNK_BYTES:
+        // Wait: base64 length changes in multiples of 4, so craft a suffix with an exact TAIL_CHUNK_BYTES distance
+        // using a trailing comment? No — `sealed` JSON is ASCII and `seq` length is fixed, while message text length
+        // adjusts base64 length by 4 bytes and exact JSON padding via valid escaped chars or whitespace? Even simpler:
+        // `needed` bytes can be matched to exact byte by putting a valid sealed line? Base64 is multiple of 4, wait:
+        // `{"v":1,"seq":N,"n":"...","c":"..."}` length mod 4 depends on `seq` digits & `c` (NOPAD base64 has length
+        // ceil(plain_len * 4 / 3) which hits EVERY residue mod 4: 0, 2, 3, 4!).
+        let mut matched = false;
+        let last_seq = (split_idx + 1) as u64;
+        for text_len in 0..2000usize {
+            let entry = json!({
+                "v": 1, "id": format!("m-{last_seq}"), "chat": chat_c, "seq": last_seq,
+                "at": 9000, "place": "computer",
+                "by": { "kind": "owner" }, "what": { "type": "message", "text": "z".repeat(text_len) }
+            });
+            let mut s = seal_line(&key_c, chat_c, last_seq, &serde_json::to_vec(&entry).unwrap()).unwrap().into_bytes();
+            s.push(b'\n');
+            let tail_len: usize = lines_raw[split_idx + 1..].iter().map(Vec::len).sum();
+            // Place the two `\n` bytes straddling the exact EOF - 64 KiB boundary (one at chunk1[0], stray one at chunk2[last]).
+            if s.len() + tail_len == TAIL_CHUNK_BYTES - 1 {
+                file_bytes.push(b'\n');
+                file_bytes.extend_from_slice(&s);
+                for old in &lines_raw[split_idx + 1..] {
+                    file_bytes.extend_from_slice(old);
+                }
+                matched = true;
+                break;
+            }
+        }
+        assert!(matched, "should construct exact 64 KiB suffix (needed={needed})");
+        fs::write(&path_c, &file_bytes).unwrap();
+        assert_eq!(
+            read_page(&h_chunk, &k_chunk, chat_c, None, Some(100)).unwrap(),
+            ReadResult::Unreadable { reason: "corrupt".into() }
+        );
+        let _ = fs::remove_dir_all(&h_chunk);
+
+        // 4. (b)#3: when a chat hits the message cap (`chat_full`), an `omit` entry for an already-answered turn
+        //    still succeeds using the 64 KiB reserved headroom while keeping file size <= MAX_CHAT_BYTES.
+        let h_cap = temp_home("neon-omit-headroom");
+        let k_cap = MemKeys::new();
+        let chat_cap = "cap-omit-chat";
+        append(&h_cap, &k_cap, owner_input(chat_cap, "u-1", 1000, "Private prompt")).unwrap();
+        append(&h_cap, &k_cap, member_input(chat_cap, "a-1", 1001, "Whole answer", "whole")).unwrap();
+        let key_cap = k_cap.get(false).unwrap().unwrap();
+        let path_cap = root(&h_cap).join(format!("{chat_cap}.jsonl"));
+        let fill_text = "a".repeat(240 * 1024);
+        let mut cur_len = fs::metadata(&path_cap).unwrap().len();
+        let mut seq = 2u64;
+        let mut buf = Vec::new();
+        loop {
+            let next_seq = seq + 1;
+            let entry = json!({
+                "v": 1, "id": format!("f-{next_seq}"), "chat": chat_cap, "seq": next_seq,
+                "at": 2000 + next_seq, "place": "computer",
+                "by": { "kind": "owner" }, "what": { "type": "message", "text": fill_text }
+            });
+            let sealed = seal_line(&key_cap, chat_cap, next_seq, &serde_json::to_vec(&entry).unwrap()).unwrap();
+            let line_len = (sealed.len() + 1) as u64;
+            if cur_len + line_len > MAX_CHAT_BYTES - 80 * 1024 {
+                break;
+            }
+            buf.extend_from_slice(sealed.as_bytes());
+            buf.push(b'\n');
+            cur_len += line_len;
+            seq = next_seq;
+        }
+        {
+            let mut f = OpenOptions::new().append(true).open(&path_cap).unwrap();
+            f.write_all(&buf).unwrap();
+            f.sync_all().unwrap();
+        }
+        // Top up with small messages until message append hits `chat_full`.
+        let filler_msg = "b".repeat(16 * 1024);
+        let mut fill_n = 0u64;
+        loop {
+            fill_n += 1;
+            match append(&h_cap, &k_cap, owner_input(chat_cap, &format!("top-{fill_n}"), 5000 + fill_n, &filler_msg)) {
+                Ok(_) => continue,
+                Err(e) => {
+                    assert_eq!(e, "chat_full");
+                    break;
+                }
+            }
+        }
+        // Now even a small message is refused with `chat_full`, yet omitting `u-1` STILL succeeds!
+        let omit_saved = append(
+            &h_cap,
+            &k_cap,
+            AppendInput {
+                chat: chat_cap.into(),
+                id: "o-at-cap".into(),
+                at: 999_999,
+                place: "computer".into(),
+                by: json!({ "kind": "owner" }),
+                what: json!({ "type": "omit", "ids": ["u-1", "a-1"] }),
+                model: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(omit_saved["what"], json!({ "type": "omit", "ids": ["u-1", "a-1"] }));
+        assert!(fs::metadata(&path_cap).unwrap().len() <= MAX_CHAT_BYTES);
+        let _ = fs::remove_dir_all(&h_cap);
+
+        // 5. (c)#6: 0-byte orphaned .jsonl files do not consume MAX_CHATS slots.
+        let h_zero = temp_home("neon-zero-slot");
+        let k_zero = MemKeys::new();
+        ensure_dir(&h_zero).unwrap();
+        for i in 0..MAX_CHATS {
+            fs::write(root(&h_zero).join(format!("empty-{i}.jsonl")), b"").unwrap();
+        }
+        append(&h_zero, &k_zero, owner_input("real-chat", "u-1", 1000, "Fits despite empty files")).unwrap();
+        let _ = fs::remove_dir_all(&h_zero);
         let _ = fs::remove_dir_all(&h);
     }
 

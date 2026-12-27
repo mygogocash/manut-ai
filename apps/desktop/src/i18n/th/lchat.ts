@@ -11,5 +11,5 @@ export const lchat: Record<keyof typeof en, string> = {
   "lchat.confirmCancel": "เก็บแชตไว้",
   "lchat.deleting": "กำลังลบ…",
   "lchat.deleted": "ลบแชตทั้งหมดในเครื่องนี้แล้ว",
-  "lchat.deleteFailed": "ไม่สามารถลบแชตในเครื่องนี้ได้ ลองอีกครั้ง",
+  "lchat.deleteFailed": "ลบแชตในเครื่องนี้ไม่ได้ ลองอีกครั้ง",
 };

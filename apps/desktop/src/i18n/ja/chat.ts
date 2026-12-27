@@ -89,4 +89,5 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.newChat": "新しいチャット",
   "chat.localUnreadable": "このチャットを読み込めませんでした。ファイルが変更されたか、鍵が見つかりません。",
   "chat.localWriteFailed": "このメッセージをこのパソコンに保存できませんでした。もう一度お試しください。",
+  "chat.localKeychainLocked": "このパソコンのキーチェーンがロックされています。このパソコンのチャットを読んだり保存したりするにはロックを解除してください。",
 };

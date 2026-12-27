@@ -89,4 +89,5 @@ export const chat = {
   "chat.newChat": "New chat",
   "chat.localUnreadable": "This chat could not be read. Its file may have been changed or its key is missing.",
   "chat.localWriteFailed": "Could not save this message on this computer. Try again.",
+  "chat.localKeychainLocked": "This computer's keychain is locked. Unlock it to read or save chats on this computer.",
 };

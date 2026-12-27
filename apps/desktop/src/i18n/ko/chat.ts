@@ -89,4 +89,5 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.newChat": "새 채팅",
   "chat.localUnreadable": "이 채팅을 읽을 수 없습니다. 파일이 변경되었거나 키가 없을 수 있습니다.",
   "chat.localWriteFailed": "이 메시지를 이 컴퓨터에 저장할 수 없었습니다. 다시 시도하세요.",
+  "chat.localKeychainLocked": "이 컴퓨터의 키체인이 잠겨 있습니다. 이 컴퓨터의 채팅을 읽거나 저장하려면 잠금을 해제하세요.",
 };

@@ -59,6 +59,11 @@ test.describe("Chats stay on this computer (item 400)", () => {
     await expect(page.getByTestId("cut-short-retry")).toHaveText("Try again");
     // Unknown what.type draws nothing, and nothing was resent automatically.
     await expect(page.getByTestId("bubble-bot")).toHaveCount(0);
+
+    // Clicking Try again sends the message manually and clears the cut-short state cleanly.
+    await page.getByTestId("cut-short-retry").click();
+    await expect(page.getByTestId("answer-cut-short")).toHaveCount(0);
+    await expect(page.getByTestId("bubble-bot").first()).toBeVisible();
   });
 
   test("shows unreadable banner with no crash when the sealed chat file cannot be read", async ({ page }) => {
@@ -72,7 +77,7 @@ test.describe("Chats stay on this computer (item 400)", () => {
     await expect(page.getByTestId("chat-unreadable")).toContainText("This chat could not be read.");
   });
 
-  test("shows notice when keychain is unavailable on this computer and deletes all chats from Settings", async ({ page }) => {
+  test("shows notice when keychain is unavailable on this computer", async ({ page }) => {
     await page.addInitScript(() => {
       const w = window as unknown as Record<string, unknown>;
       w.__MANUT_IN_PROCESS__ = true;
@@ -81,6 +86,40 @@ test.describe("Chats stay on this computer (item 400)", () => {
 
     await page.goto("/");
     await expect(page.getByTestId("chat-not-kept")).toContainText("This chat goes when the app closes.");
+  });
+
+  test("deletes all saved chats from Settings and reloads Buddy's chat cleanly without hanging on Loading", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as Record<string, unknown>;
+      w.__MANUT_IN_PROCESS__ = true;
+      w.__manutChatLogSeed = {
+        "main-buddy": [
+          {
+            v: 1,
+            id: "u-seed-del",
+            chat: "main-buddy",
+            seq: 1,
+            at: 1_735_257_600_000,
+            place: "computer",
+            by: { kind: "owner" },
+            what: { type: "message", text: "Saved prompt to delete" },
+          },
+          {
+            v: 1,
+            id: "a-seed-del",
+            chat: "main-buddy",
+            seq: 2,
+            at: 1_735_257_601_000,
+            place: "computer",
+            by: { kind: "member", id: "buddy" },
+            what: { type: "message", text: "Saved reply to delete", ended: "whole" },
+          },
+        ],
+      };
+    });
+
+    await page.goto("/");
+    await expect(page.getByTestId("timeline")).toContainText("Saved prompt to delete");
 
     // Open Settings › General and exercise "Delete all chats on this computer".
     await settingsFromMenu(page);
@@ -98,5 +137,11 @@ test.describe("Chats stay on this computer (item 400)", () => {
     await expect(page.getByTestId("lchat-delete-status")).toHaveText("All chats on this computer were deleted.");
     await expect(page.getByTestId("lchat-delete-dialog")).toHaveCount(0);
     await expect(deleteBtn).toBeFocused();
+
+    // Closing Settings returns to Buddy's chat freshly reloaded (never stuck on Loading, saved lines gone).
+    await page.getByTestId("settings-close").click();
+    await expect(page.getByTestId("timeline")).not.toContainText("Saved prompt to delete");
+    await expect(page.getByTestId("timeline")).not.toContainText("Loading");
+    await expect(page.getByTestId("bubble-bot").first()).toBeVisible();
   });
 });

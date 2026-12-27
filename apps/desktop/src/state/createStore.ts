@@ -145,7 +145,7 @@ export interface Actions {
   init(): Promise<void>;
   /** Revisit a place opened in this run. Only the view moves; no bridge operation or queued message runs. */
   navigateHistory(step: -1 | 1): void;
-  selectBot(bot: string): Promise<void>;
+  selectBot(bot: string, behind?: boolean): Promise<void>;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. While a turn runs, `how`
    *  says whether it waits for the turn or is steered in (chat/box/keys.ts; absent: Settings' choice). `mayGive`: a person typed these words

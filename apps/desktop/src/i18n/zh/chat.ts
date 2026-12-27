@@ -89,4 +89,5 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.newChat": "新建聊天",
   "chat.localUnreadable": "无法读取此聊天。文件可能已被改动，或缺少密钥。",
   "chat.localWriteFailed": "无法将这条消息保存到这台电脑。请重试。",
+  "chat.localKeychainLocked": "这台电脑的钥匙串已锁定。解锁后才能读取或保存这台电脑上的聊天。",
 };
