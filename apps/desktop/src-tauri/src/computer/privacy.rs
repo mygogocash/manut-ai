@@ -678,6 +678,7 @@ fn hide_split_links_pass(nodes: &mut [Node], scan_nodes: &[Node], affected: &mut
 ///   wrapping `AXStaticText`) while propagating both painting and redaction back to the parent container.
 /// - Trims boundary whitespace/newlines so `"https://.../ap\n"` + `"prove/TOK"` joins cleanly.
 /// - Redacts both `value` and `label` whenever differing `label`/`value` fields carry the split token.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn hide_split_links(nodes: &mut [Node]) -> (Vec<usize>, usize) {
     let mut affected: Vec<usize> = Vec::new();
     let mut redacted_count = 0usize;
