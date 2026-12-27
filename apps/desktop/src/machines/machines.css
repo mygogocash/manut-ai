@@ -372,7 +372,7 @@
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--rad-sm);
   background: transparent;
   color: inherit;
   font-family: var(--mono);
@@ -410,7 +410,7 @@
 /* Item 165's editor for a remote lane's file (item 278i): its frame as lanepane.css draws it, which this sheet does not load. */
 .mcs-edit .lf-cm {
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--rad-sm);
   overflow: hidden;
 }
 /* One unsaved draft in the list under the files: its path and "Not saved on ..." on one line, apart, then its note and buttons. */
@@ -429,7 +429,7 @@
 }
 .mcs-conflict {
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--rad-sm);
   padding: 12px;
   overflow-wrap: anywhere;
 }

@@ -389,7 +389,7 @@
   border-radius: var(--rad);
   font-size: var(--fs-13);
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.5;
   text-align: left;
   color: var(--ink);
 }
@@ -569,7 +569,7 @@
 .lf-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .lf-bar input { flex: 1 1 140px; min-width: 0; }
 .lf-list { list-style: none; padding: 0; margin: 12px 0; }
-.lf-hit { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: transparent; color: inherit; border-radius: 6px; overflow-wrap: anywhere; }
+.lf-hit { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: transparent; color: inherit; border-radius: var(--rad-sm); overflow-wrap: anywhere; }
 .lf-hit:hover { background: var(--hov); }
 .lf-hit span { display: block; }
 .lf-hit span + span { opacity: .7; }
@@ -580,8 +580,8 @@
 
 /* Editing remains inside the pane, with the conflict choices beside the draft they affect. */
 .lf-edit { min-width: 0; }
-.lf-cm { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 12px 0; }
-.lf-conflict, .lf-action { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 12px 0; }
+.lf-cm { border: 1px solid var(--line); border-radius: var(--rad-sm); overflow: hidden; margin: 12px 0; }
+.lf-conflict, .lf-action { border: 1px solid var(--line); border-radius: var(--rad-sm); padding: 12px; margin: 12px 0; }
 .lf-action label { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .lf-action p, .lf-conflict p { overflow-wrap: anywhere; }
 .lf-edit .lf-bar { align-items: center; }

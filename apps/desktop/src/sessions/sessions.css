@@ -122,7 +122,7 @@ body.side-resizing * {
 .ss-plus {
   width: 24px;
   height: 24px;
-  border-radius: 5px;
+  border-radius: var(--rad-xs, var(--rad-sm));
   display: grid;
   place-items: center;
   color: var(--muted);
@@ -424,7 +424,7 @@ body.side-resizing * {
   color: var(--ink);
 }
 .ag-img {
-  border-radius: 4px;
+  border-radius: var(--rad-xs, var(--rad-sm));
 }
 .ag-pi {
   color: var(--ink);
@@ -902,7 +902,7 @@ body.split-dragging .xterm {
   justify-content: center;
   gap: 5px;
   padding: 0 6px;
-  border-radius: 7px;
+  border-radius: var(--rad-sm);
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--muted);
@@ -1560,7 +1560,7 @@ body.split-dragging .xterm {
   position: relative;
   padding: 4px 0 3px;
   color: var(--ink);
-  border-radius: 8px;
+  border-radius: var(--rad);
   flex: none;
 }
 /* the first folder keeps the same air under the TERMINALS label as every folder has above it */
@@ -1589,7 +1589,7 @@ body.split-dragging .xterm {
   font: inherit;
   text-align: left;
   cursor: default;
-  border-radius: 8px;
+  border-radius: var(--rad);
 }
 .tg-open:hover {
   background: var(--hover);
@@ -1703,7 +1703,7 @@ body.split-dragging .xterm {
 .ss-row.tr {
   position: relative;
   display: flex;
-  border-radius: 8px;
+  border-radius: var(--rad);
   border: 1px solid transparent;
   flex: none;
   transition: background-color var(--tr-hover), border-color var(--tr-hover);
@@ -1719,7 +1719,7 @@ body.split-dragging .xterm {
   padding: 6px 8px 6px calc(var(--side-x) + 7px);
   font-size: var(--fs-12);
   color: var(--body);
-  border-radius: 7px;
+  border-radius: var(--rad);
 }
 .ss-row.tr .ss-open:focus-visible {
   outline: 2px solid var(--muted);

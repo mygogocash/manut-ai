@@ -99,7 +99,7 @@
   white-space: nowrap;
   font-size: var(--fs-17);
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 /* the title takes the focus when a page opens, so a screen reader says where it is; no ring on a heading */
 .pf-title:focus {
@@ -428,7 +428,7 @@
   margin: 0;
   padding: 10px 16px;
   border: 1px solid var(--line);
-  border-radius: 22px;
+  border-radius: var(--rad-lg);
   background: var(--soft);
   color: var(--mut);
   font-size: var(--fs-13-5);
@@ -836,7 +836,7 @@
   max-height: calc(100dvh - 48px);
   margin: 0 auto;
   padding-bottom: calc(16px + var(--pf-safe-b));
-  border-radius: 16px 16px 0 0;
+  border-radius: var(--rad-xl) var(--rad-xl) 0 0;
   background: var(--aui-overlay);
   box-shadow:
     var(--sh),

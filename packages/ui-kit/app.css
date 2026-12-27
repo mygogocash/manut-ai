@@ -15,11 +15,13 @@ sc-for,sc-if{display:contents}
    CSS and every affectUI component follows it. The short names below are only for
    these screens. */
 .r{
---aui-font:'Geist','IBM Plex Sans Thai',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+--aui-font:'Mitr','IBM Plex Sans Thai',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
 --aui-font-mono:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
---aui-radius:8px;--aui-radius-sm:6px;--aui-radius-lg:12px;
---rad-sm:var(--aui-radius-sm);--rad:var(--aui-radius);--rad-lg:var(--aui-radius-lg);--rad-xl:16px;--rad-pill:999px;
---font-read:'Source Serif 4','Noto Serif Thai',Georgia,serif;
+--aui-radius-xs:6px;--aui-radius-sm:10px;--aui-radius:16px;--aui-radius-lg:22px;
+--rad-xs:var(--aui-radius-xs);--rad-sm:var(--aui-radius-sm);--rad:var(--aui-radius);--rad-lg:var(--aui-radius-lg);--rad-xl:28px;--rad-pill:999px;
+--font-read:'Mitr','IBM Plex Sans Thai',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+--font-num:'Geist','IBM Plex Sans Thai',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+--font-serif:'Source Serif 4','Noto Serif Thai','IBM Plex Sans Thai',Georgia,serif;
 --aui-ink:#111110;--aui-muted:#6A6964;--aui-placeholder:#737269;
 --aui-surface:#FFFFFF;--aui-subtle:#F1F0EB;--aui-overlay:#FFFFFF;
 --aui-border:#E7E5DF;--aui-border-strong:#8A8881;
@@ -183,7 +185,7 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 /* chout: a row outside the current filter. Grey words and a grey bar, never faded: its numbers stay readable */
 .chout{color:var(--mut)}.chout .bar span{background:var(--aui-border-strong)}
 .day{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;font-size:12.5px;font-variant-numeric:tabular-nums}
-.day i{display:block;width:100%;max-width:40px;border-radius:6px 6px 2px 2px;background:var(--ink)}
+.day i{display:block;width:100%;max-width:40px;border-radius:var(--rad-xs) var(--rad-xs) 2px 2px;background:var(--ink)}
 
 /* motion: the moves the open-source kits ship, drawn here in plain CSS.
    rise  = staggered reveal (Magic UI blur-fade, Motion Primitives animated-group)
@@ -278,7 +280,7 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 .help{font-size:12.5px;color:var(--mut)}
 .help.err{color:var(--erri)}
 .select{display:inline-flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;padding:0 12px;border:1px solid var(--aui-border-strong);border-radius:var(--rad);background:var(--bg);font-size:14px}
-.check{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border-radius:var(--rad-sm);border:1.5px solid var(--aui-border-strong);background:var(--bg);color:var(--onpri)}
+.check{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border-radius:var(--rad-xs);border:1.5px solid var(--aui-border-strong);background:var(--bg);color:var(--onpri)}
 .check svg{opacity:0}
 .check[aria-checked="true"]{background:var(--pri);border-color:var(--pri)}
 .check[aria-checked="true"] svg{opacity:1}
