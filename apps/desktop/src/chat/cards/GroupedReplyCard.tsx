@@ -43,7 +43,7 @@ import Cards, {
 } from "./Cards.slot";
 import { MessageBox, OPENED_HOLD_MS, useWholeMessage } from "./MessageBox";
 import { plainAsk } from "./plain";
-import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
+import { getOperationRecord, subscribeOperationLedger, type OperationRecord } from "./reconcileOp";
 import { customerKey, MAX_REPLY_GROUP } from "./replyGroup";
 import { ALLOW_LABEL, checkApprovalStatus, expiredLabel, settleApprovalOutcome } from "./respond";
 import { canOpenReviewDialog, ReviewDialog } from "./ReviewDialog";
@@ -217,11 +217,30 @@ function outcomeText(outcome: RowOutcome): { icon: string; text: string; tone: "
   }
 }
 
+/** Maps a reconciled operation-ledger record to a concrete row outcome, or null while still inconclusive. */
+function reconciledOutcome(opRec: OperationRecord | null | undefined): RowOutcome | null {
+  if (!opRec) return null;
+  if (opRec.stage === "delivered" || opRec.stage === "read") {
+    return { kind: "sent", at: opRec.decidedAt };
+  }
+  if (opRec.stage === "failed") {
+    return opRec.note === t(ALLOW_LABEL.deny)
+      ? { kind: "declined" }
+      : { kind: "send_failed", reason: opRec.note || t("card.sendUnknown") };
+  }
+  if (opRec.stage === "accepted") {
+    return { kind: "approved", at: opRec.decidedAt };
+  }
+  return null;
+}
+
 /** Derives a row's truthful display outcome from its live store item (never claiming Sent before confirmed delivery). */
-function closedOutcomeFor(bot: string, item: ApprovalItem, settledHere: boolean): RowOutcome {
+function closedOutcomeFor(bot: string, item: ApprovalItem, settledHere: boolean, opRec?: OperationRecord | null): RowOutcome {
   if (item.resolved) {
     if (item.sendFailed) return { kind: "send_failed", reason: item.sendFailed };
-    if (item.delivery === "unknown") return { kind: "unknown", words: t("card.sendUnknown") };
+    if (item.delivery === "unknown") {
+      return reconciledOutcome(opRec) ?? { kind: "unknown", words: t("card.sendUnknown") };
+    }
     const remote = !settledHere && Boolean(item.decidedVia === "phone" || item.decidedVia === "link" || item.decidedBy);
     if (item.resolved === "deny") {
       return remote ? { kind: "elsewhere_declined", why: settledText(bot, item) } : { kind: "declined" };
@@ -240,23 +259,29 @@ function closedOutcomeFor(bot: string, item: ApprovalItem, settledHere: boolean)
   return { kind: "expired", why: item.expired ? expiredLabel(item) : t("card.batch.skippedExpired") };
 }
 
-/** Resolves a row's live outcome inside a settled batch summary by combining the local outcome with current store state. */
-function resolveLiveOutcome(bot: string, local: LocalOutcome, live: ApprovalItem | undefined): RowOutcome {
+/** Resolves a row's live outcome inside a settled batch summary by combining the local outcome with current store state
+ *  and any reconciled operation-ledger record (from "Check status"). */
+function resolveLiveOutcome(
+  bot: string,
+  local: LocalOutcome,
+  live: ApprovalItem | undefined,
+  opRec?: OperationRecord | null,
+): RowOutcome {
   if (local.kind === "accepted") {
-    if (live) return closedOutcomeFor(bot, live, true);
+    if (live) return closedOutcomeFor(bot, live, true, opRec);
     return local.choice === "deny" ? { kind: "declined" } : { kind: "approved" };
   }
   if (local.kind === "pre_closed") {
-    return live ? closedOutcomeFor(bot, live, local.settledHere) : { kind: "expired" };
+    return live ? closedOutcomeFor(bot, live, local.settledHere, opRec) : { kind: "expired" };
   }
   if (local.kind === "elsewhere") {
-    if (live && (live.resolved || live.expired)) return closedOutcomeFor(bot, live, false);
+    if (live && (live.resolved || live.expired)) return closedOutcomeFor(bot, live, false, opRec);
     if (local.choice === "deny") return { kind: "elsewhere_declined", why: local.why };
     return { kind: "elsewhere_other", why: local.why };
   }
   if (local.kind === "unknown") {
-    if (live?.resolved) return closedOutcomeFor(bot, live, true);
-    return { kind: "unknown", words: local.words };
+    if (live?.resolved) return closedOutcomeFor(bot, live, true, opRec);
+    return reconciledOutcome(opRec) ?? { kind: "unknown", words: local.words };
   }
   return local;
 }
@@ -371,13 +396,16 @@ export function GroupedReplyCard({
     subscribeOperationLedger,
     () =>
       capped
-        .map((it) => getOperationRecord(bot, it.request_id, it.shop?.id)?.stage ?? "")
+        .map((it) => {
+          const rec = getOperationRecord(bot, it.request_id, it.shop?.id);
+          return rec ? `${rec.stage}:${rec.note ?? ""}:${rec.decidedAt ?? ""}` : "";
+        })
         .join("|"),
     () => "",
   );
   const uncertainIds = new Set(
     capped
-      .filter((it, idx) => !it.resolved && ledgerKey.split("|")[idx] === "unknown")
+      .filter((it, idx) => !it.resolved && ledgerKey.split("|")[idx]?.startsWith("unknown:"))
       .map((it) => it.id),
   );
 
@@ -657,7 +685,8 @@ export function GroupedReplyCard({
       const latestItems = getStore().getState().chats[bot]?.items ?? [];
       const liveOutcomes = snapIds.map((id) => {
         const live = latestItems.find((i): i is ApprovalItem => i.kind === "approval" && i.id === id);
-        return resolveLiveOutcome(bot, localMap.get(id)!, live);
+        const opRec = live ? getOperationRecord(bot, live.request_id, live.shop?.id) : null;
+        return resolveLiveOutcome(bot, localMap.get(id)!, live, opRec);
       });
       setLiveMsg(summaryHeadline(choice, liveOutcomes));
     } finally {
@@ -706,7 +735,8 @@ export function GroupedReplyCard({
       ? batchRun.ids.map((id) => {
           const live = capped.find((it) => it.id === id);
           const recipient = live ? shownMeta(live.recipient ?? "") : batchRun.recipients.get(id) ?? "";
-          const outcome = resolveLiveOutcome(bot, batchRun.local.get(id)!, live);
+          const opRec = live ? getOperationRecord(bot, live.request_id, live.shop?.id) : null;
+          const outcome = resolveLiveOutcome(bot, batchRun.local.get(id)!, live, opRec);
           return { id, live, recipient, outcome };
         })
       : capped.map((it) => ({
@@ -715,7 +745,7 @@ export function GroupedReplyCard({
           recipient: shownMeta(it.recipient ?? ""),
           outcome: changedExternalRef.current.has(it.id)
             ? ({ kind: "changed" } as const)
-            : closedOutcomeFor(bot, it, editedHereRef.current.has(it.id)),
+            : closedOutcomeFor(bot, it, editedHereRef.current.has(it.id), getOperationRecord(bot, it.request_id, it.shop?.id)),
         }));
     const headline = summaryHeadline(batchRun?.choice ?? null, summaryEntries.map((r) => r.outcome));
 

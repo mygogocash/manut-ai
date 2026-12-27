@@ -271,13 +271,23 @@ test("gates a clipped reply behind Read it all + 700ms hold, excludes an expired
   const readBg = await sendBtn.evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(readBg).not.toBe(await tokenColor(page, "--aui-yes"));
 
-  // Double-click expands and holds without sending.
-  await sendBtn.dblclick();
+  // Freeze the browser clock right before expanding so the 700ms hold is measured cleanly to the millisecond.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await sendBtn.click({ force: true });
   await expect(sendBtn).toHaveText("Send 3 replies");
+  await expect(sendBtn).toHaveAttribute("aria-disabled", "true");
+  await page.clock.runFor(699);
+  await expect(sendBtn).toHaveAttribute("aria-disabled", "true");
+  await sendBtn.click({ force: true });
+  await card.focus();
+  await page.keyboard.press("2");
   expect(await decisions(page)).toEqual([]);
-  await expect(sendBtn).not.toHaveAttribute("aria-disabled", "true");
 
-  // Keyboard 2 settles all 3; r2 expired so card reports 2 of 3 sent.
+  // At 700ms the hold lifts and keyboard 2 settles all 3; r2 expired so card reports 2 of 3 sent.
+  await page.clock.runFor(1);
+  await page.clock.resume();
+  await expect(sendBtn).not.toHaveAttribute("aria-disabled", "true");
   await card.focus();
   await page.keyboard.press("2");
   const summary = page.getByTestId("timeline").getByTestId("card-batch-summary");

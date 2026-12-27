@@ -451,7 +451,7 @@ describe("grouped reply batches (item 383d)", () => {
         targetResourceId: BOT,
         resourceScope: [BOT],
         recipients: [u1, u2],
-        payload: { to: u1, text: "Never multicast in a batch" },
+        payload: { text: "Never multicast in a batch" },
         grantRevision: 1,
         expiresAt: new Date(Date.now() + 3600_000).toISOString(),
       }),
