@@ -57,9 +57,9 @@ export interface DeadlineRule {
 /**
  * Single data table of marketplace dispute deadlines.
  * Verified on 26 Dec 2026: Shopee Help Center 77253, Shopee Help Center 140783, MyCloud Fulfillment blog,
- * TikTok Shop Seller University 4227429091264258 and 7386791368197889 matched this table directly; Lazada Help
- * Center 1000134477 served an empty SPA shell without article text and is kept with the 26 Dec 2026 date as not
- * checked again.
+ * TikTok Shop Seller University 4227429091264258 and 7386791368197889 matched this table directly.
+ * Verified in a rendered browser on 27 Dec 2026: Lazada Seller Center Help Center 1000134477 (last updated
+ * 5 June 2026, covering returns sent straight to the seller) matched all three Lazada rows.
  */
 export const DEADLINE_RULES: readonly DeadlineRule[] = [
   {
@@ -146,9 +146,9 @@ export const DEADLINE_RULES: readonly DeadlineRule[] = [
     rule: { kind: "calendar_days", days: 2 },
     sourceUrl: "https://sellercenter.lazada.co.th/helpcenter/s/faq/knowledge?categoryId=1000028126&m_station=faq&questionId=1000134477",
     sourceDate: "2026-06-05",
-    checkedDate: "2026-12-26",
+    checkedDate: "2026-12-27",
     thirdParty: false,
-    rechecked: false,
+    rechecked: true,
   },
   {
     id: "lazada_return_decision",
@@ -157,9 +157,9 @@ export const DEADLINE_RULES: readonly DeadlineRule[] = [
     rule: { kind: "calendar_days", days: 2 },
     sourceUrl: "https://sellercenter.lazada.co.th/helpcenter/s/faq/knowledge?categoryId=1000028126&m_station=faq&questionId=1000134477",
     sourceDate: "2026-06-05",
-    checkedDate: "2026-12-26",
+    checkedDate: "2026-12-27",
     thirdParty: false,
-    rechecked: false,
+    rechecked: true,
   },
   {
     id: "lazada_add_evidence",
@@ -168,9 +168,9 @@ export const DEADLINE_RULES: readonly DeadlineRule[] = [
     rule: { kind: "working_hours", hours: 24 },
     sourceUrl: "https://sellercenter.lazada.co.th/helpcenter/s/faq/knowledge?categoryId=1000028126&m_station=faq&questionId=1000134477",
     sourceDate: "2026-06-05",
-    checkedDate: "2026-12-26",
+    checkedDate: "2026-12-27",
     thirdParty: false,
-    rechecked: false,
+    rechecked: true,
   },
 ];
 

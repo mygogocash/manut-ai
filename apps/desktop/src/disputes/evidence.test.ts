@@ -10,7 +10,7 @@ import {
   REASON_CHECKLIST,
   sanitizeOrderSlug,
 } from "./evidence";
-import { MockDisputesHost, sha256Hex } from "./host";
+import { MockDisputesHost, nextDisputeRoleSyncSeq, sha256Hex } from "./host";
 import { buildThaiStatement, REASON_FACTS } from "./statement";
 import { DISPUTE_REASONS, type DisputeReason } from "./types";
 
@@ -18,7 +18,7 @@ const enc = new TextEncoder();
 
 async function makeOwnerHost(ws = "ws-owner"): Promise<MockDisputesHost> {
   const host = new MockDisputesHost({});
-  await host.syncRoles([{ workspace: ws, role: "owner" }], true);
+  await host.syncRoles([{ workspace: ws, role: "owner" }], true, nextDisputeRoleSyncSeq());
   return host;
 }
 

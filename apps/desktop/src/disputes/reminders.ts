@@ -3,24 +3,36 @@
 // Rules:
 // - Remind at once ("now"), with 24 hours left ("24h"), and with 6 hours left ("6h"), each at most once per
 //   (case, deadlineIso), through `showOutside` (`src/lib/notify.ts`).
-// - Notification words name ONLY the marketplace and the time truly left — NEVER the order number, notes, or paths.
+// - Notification words name ONLY the marketplace and the time truly left, never the order number, notes, or paths.
+// - Respect the "Notify me" setting (`notifyEnabled()`): when off, return false and leave buckets pending for catch-up.
 // - If `showOutside` returns `false` (for example during quiet hours or before notification permission is granted),
 //   do NOT mark the buckets as sent so the catch-up check delivers ONE reminder with the true time left once allowed.
+// - If a notification succeeds but persisting `markReminded` fails, retain an in-memory delivery receipt so later
+//   checks retry `markReminded` without re-sending the same notification.
 // - Serialize checks so overlapping ticks, focus, or visibility events can never double-deliver a reminder, and
-//   re-verify the live case state right before notifying so a case closed or edited in flight never notifies.
+//   re-verify the live single case right before OS display (carrying `stillValid` through `showOutside`'s internal waits)
+//   so a case closed, deleted, edited, or signed out in flight never notifies.
 // - Never pass `focusOpen: true` to `showOutside`: returning to Manut AI from Seller Centre must not disturb an open
 //   draft; only clicking the notification itself requests opening that case (tied to its workspace).
-// - Only runs for an owned workspace while the app is open; deliberate sign-out clears roles and signals mounted UI
-//   to drop cases and drafts immediately without re-reading disk.
+// - Only runs for an owned workspace while the app is open; from the moment sign-out starts, disputes stay suspended
+//   (nothing syncs, reads, writes, or notifies) until a new authenticated session has begun and delivered fresh shops.
 import { t } from "../i18n";
 import { showOutside } from "../lib/notify";
 import { runtimeKind, startedRuntime } from "../runtime";
-import { getStore } from "../state/store";
+import { onForgetShop, onSignedIn } from "../runtime/http";
+import { getStore, notifyEnabled } from "../state/store";
 import { computeDeadline, DAY_MS, HOUR_MS, MARKETPLACE_NAME } from "./deadlines";
 import {
+  beginDisputeSession,
+  disputeSessionPhase,
   getDisputesHost,
-  resetDisputeRoleSyncCache,
+  isDisputeSessionShut,
+  MAX_CASES_PER_WORKSPACE,
+  observeDisputeShops,
+  onDisputeSessionChange,
   resolveDisputeScope,
+  retryPendingDisputeClear,
+  shutDisputeSession,
   syncDisputeRoles,
   type DisputesHost,
 } from "./host";
@@ -105,17 +117,26 @@ export function formatReminderWords(plan: Pick<PlannedReminder, "marketplace" | 
 }
 
 export interface ReminderNotifier {
-  send(plan: PlannedReminder, words: { title: string; body: string }, open: () => void): Promise<boolean>;
+  send(
+    plan: PlannedReminder,
+    words: { title: string; body: string },
+    open: () => void,
+    stillValid?: () => boolean | Promise<boolean>,
+  ): Promise<boolean>;
 }
 
 const defaultNotifier: ReminderNotifier = {
-  send(plan, words, open) {
+  async send(plan, words, open, stillValid) {
+    if (!notifyEnabled()) return false;
+    if (stillValid && !(await stillValid())) return false;
     // Pass focusOpen = false so switching back from Seller Centre never hijacks an open form draft.
     return showOutside(
       { kind: "notice", title: words.title, body: words.body },
       { open },
       `manut:dispute:${plan.caseId}`,
       false,
+      1,
+      stillValid,
     );
   },
 };
@@ -143,6 +164,8 @@ export interface ReminderRunnerDeps {
 export class DisputeReminderEngine {
   private generation = 0;
   private queue: Promise<void> = Promise.resolve();
+  /** In-memory receipts for notifications already delivered whose `markReminded` write failed; bounded and wiped on reset. */
+  private readonly pendingReceipts = new Map<string, { deadlineIso: string; buckets: Set<ReminderBucket> }>();
   private readonly hostFn: () => DisputesHost;
   private readonly notifier: ReminderNotifier;
   private readonly now: () => number;
@@ -175,6 +198,7 @@ export class DisputeReminderEngine {
     this.onOpenCase =
       deps.onOpenCase ??
       ((workspace, caseId) => {
+        if (isDisputeSessionShut()) return;
         selectedCaseFromNotification = { workspace, caseId };
         getStore().actions.openPage("artifacts");
         notifySelectionListeners();
@@ -182,13 +206,32 @@ export class DisputeReminderEngine {
     this.onCasesUpdated = deps.onCasesUpdated ?? (() => notifyCaseDataListeners());
   }
 
-  /** Invalidate all pending async reminder work (called on sign-out or workspace switch). */
+  /** Invalidate all pending async reminder work and clear delivery receipts (called on sign-out or reset). */
   reset(): void {
     this.generation += 1;
+    this.pendingReceipts.clear();
+  }
+
+  private stillInScope(gen: number, workspace: string): boolean {
+    if (isDisputeSessionShut() || gen !== this.generation) return false;
+    const s = this.getScope();
+    return s.owner && !s.pending && s.workspace === workspace;
+  }
+
+  private recordPendingReceipt(key: string, deadlineIso: string, buckets: readonly ReminderBucket[]): void {
+    const prev = this.pendingReceipts.get(key);
+    const next = prev && prev.deadlineIso === deadlineIso ? new Set(prev.buckets) : new Set<ReminderBucket>();
+    for (const b of buckets) next.add(b);
+    if (!this.pendingReceipts.has(key) && this.pendingReceipts.size >= MAX_CASES_PER_WORKSPACE) {
+      const oldest = this.pendingReceipts.keys().next().value;
+      if (oldest !== undefined) this.pendingReceipts.delete(oldest);
+    }
+    this.pendingReceipts.set(key, { deadlineIso, buckets: next });
   }
 
   /** Evaluate all cases for the active owned workspace once, serialized so two checks never overlap. */
   checkOnce(): Promise<number> {
+    if (isDisputeSessionShut()) return Promise.resolve(0);
     const gen = this.generation;
     const run = this.queue.then(() => this.runCheckOnce(gen));
     this.queue = run.then(
@@ -199,13 +242,17 @@ export class DisputeReminderEngine {
   }
 
   private async runCheckOnce(gen: number): Promise<number> {
-    if (gen !== this.generation) return 0;
+    if (isDisputeSessionShut() || gen !== this.generation) return 0;
     const scope = this.getScope();
     if (!scope.owner || scope.pending) return 0;
 
     if (this.syncRolesFn) {
-      await this.syncRolesFn();
-      if (gen !== this.generation) return 0;
+      try {
+        await this.syncRolesFn();
+      } catch {
+        return 0;
+      }
+      if (!this.stillInScope(gen, scope.workspace)) return 0;
     }
 
     let listed;
@@ -214,56 +261,103 @@ export class DisputeReminderEngine {
     } catch {
       return 0;
     }
-    if (gen !== this.generation) return 0;
-    const afterScope = this.getScope();
-    if (!afterScope.owner || afterScope.pending || afterScope.workspace !== scope.workspace) return 0;
+    if (!this.stillInScope(gen, scope.workspace)) return 0;
 
     const nowMs = this.now();
     const candidates = listed.cases.filter((c) => planCaseReminder(c, nowMs) !== null);
     if (candidates.length === 0) return 0;
 
     let sent = 0;
+    let marked = 0;
     for (const candidate of candidates) {
-      if (gen !== this.generation) break;
-      const curScope = this.getScope();
-      if (!curScope.owner || curScope.pending || curScope.workspace !== scope.workspace) break;
+      if (!this.stillInScope(gen, scope.workspace)) break;
+      const receiptKey = `${scope.workspace}\0${candidate.id}`;
 
       try {
-        // Re-verify live disk state right before sending so a case closed, deleted, or edited while an earlier read
-        // or notification was in flight never sends a stale reminder.
-        const freshList = await this.hostFn().list(scope.workspace, "owner");
-        if (gen !== this.generation) break;
-        const stillScope = this.getScope();
-        if (!stillScope.owner || stillScope.pending || stillScope.workspace !== scope.workspace) break;
-
-        const fresh = freshList.cases.find((c) => c.id === candidate.id);
-        if (!fresh || fresh.outcome !== "open") continue;
+        // Targeted single-case read right before notifying so we validate open/deleted/deadline state in O(1).
+        const fresh = await this.hostFn().get(scope.workspace, "owner", candidate.id);
+        if (!this.stillInScope(gen, scope.workspace)) break;
+        if (!fresh || fresh.outcome !== "open") {
+          this.pendingReceipts.delete(receiptKey);
+          continue;
+        }
 
         const plan = planCaseReminder(fresh, this.now());
-        if (!plan) continue;
+        if (!plan) {
+          this.pendingReceipts.delete(receiptKey);
+          continue;
+        }
+
+        // Check whether every due bucket was already delivered in an earlier tick whose markReminded failed.
+        const existingReceipt = this.pendingReceipts.get(receiptKey);
+        const deliveredAlready =
+          existingReceipt && existingReceipt.deadlineIso === plan.deadlineIso ? existingReceipt.buckets : null;
+        if (deliveredAlready) {
+          const unsentBuckets = plan.bucketsToMark.filter((b) => !deliveredAlready.has(b));
+          if (unsentBuckets.length === 0) {
+            await this.hostFn().markReminded(scope.workspace, "owner", plan.caseId, plan.deadlineIso, [
+              ...deliveredAlready,
+            ]);
+            this.pendingReceipts.delete(receiptKey);
+            marked += 1;
+            continue;
+          }
+        }
 
         const trueRemaining = Date.parse(plan.deadlineIso) - this.now();
         const words = formatReminderWords({ marketplace: plan.marketplace, remainingMs: trueRemaining });
-        const delivered = await this.notifier.send(plan, words, () => this.onOpenCase(scope.workspace, plan.caseId));
+        const stillValid = async (): Promise<boolean> => {
+          if (!this.stillInScope(gen, scope.workspace)) return false;
+          try {
+            const latest = await this.hostFn().get(scope.workspace, "owner", plan.caseId);
+            if (!this.stillInScope(gen, scope.workspace)) return false;
+            if (!latest || latest.outcome !== "open") return false;
+            const latestPlan = planCaseReminder(latest, this.now());
+            if (!latestPlan || latestPlan.deadlineIso !== plan.deadlineIso) return false;
+            const rec = this.pendingReceipts.get(receiptKey);
+            const recSet = rec && rec.deadlineIso === plan.deadlineIso ? rec.buckets : null;
+            return latestPlan.bucketsToMark.some((b) => !recSet?.has(b));
+          } catch {
+            return false;
+          }
+        };
+
+        const delivered = await this.notifier.send(
+          plan,
+          words,
+          () => this.onOpenCase(scope.workspace, plan.caseId),
+          stillValid,
+        );
         if (!delivered) {
-          // Quiet hours, missing permission, or OS declined: do not mark sent so catch-up runs when allowed.
+          // Quiet hours, Notify me off, missing permission, or invalidated in flight: keep pending for catch-up.
           continue;
         }
-        if (gen !== this.generation) break;
+
+        // Record delivery immediately BEFORE persisting so a failed markReminded never triggers a duplicate notice.
+        const combinedBuckets: ReminderBucket[] = deliveredAlready
+          ? [...new Set<ReminderBucket>([...deliveredAlready, ...plan.bucketsToMark])]
+          : [...plan.bucketsToMark];
+        this.recordPendingReceipt(receiptKey, plan.deadlineIso, combinedBuckets);
+        sent += 1;
+
+        if (!this.stillInScope(gen, scope.workspace)) break;
 
         await this.hostFn().markReminded(
           scope.workspace,
           "owner",
           plan.caseId,
           plan.deadlineIso,
-          plan.bucketsToMark,
+          combinedBuckets,
         );
-        sent += 1;
+        this.pendingReceipts.delete(receiptKey);
+        marked += 1;
       } catch {
-        /* best effort: damaged or removed case stops cleanly without sending */
+        /* best effort: damaged/removed case or failed mark write leaves pending receipt intact without crashing */
       }
     }
-    if (sent > 0) this.onCasesUpdated();
+    if ((sent > 0 || marked > 0) && this.stillInScope(gen, scope.workspace)) {
+      this.onCasesUpdated();
+    }
     return sent;
   }
 }
@@ -315,6 +409,7 @@ let sharedEngine: DisputeReminderEngine | null = null;
 let started = false;
 let timer: ReturnType<typeof setInterval> | null = null;
 let unsubStore: (() => void) | null = null;
+let unsubSession: (() => void) | null = null;
 let removeWindowListeners: (() => void) | null = null;
 
 function engine(): DisputeReminderEngine {
@@ -323,36 +418,56 @@ function engine(): DisputeReminderEngine {
 
 /** Trigger an immediate reminder check (e.g. right after saving a case with a new or changed deadline). */
 export function triggerDisputeReminderCheck(): void {
+  if (isDisputeSessionShut()) return;
   void engine().checkOnce();
 }
 
-/** Stop any in-flight reminder work, clear shell role cache, and wipe mounted UI state on deliberate sign-out. */
+/**
+ * Suspend all dispute access immediately, cancel any in-flight reminder work, revoke shell roles with a higher
+ * monotonic sequence number, and wipe mounted UI state. Stays shut until a new authenticated sign-in starts.
+ */
 export function clearDisputeSessionState(): void {
   selectedCaseFromNotification = null;
   sharedEngine?.reset();
-  const host = getDisputesHost();
-  resetDisputeRoleSyncCache(host);
-  void host.syncRoles([], true);
+  void shutDisputeSession(getDisputesHost(), getStore().getState().shops);
   notifySignOutListeners();
 }
+
+// Keep dispute access shut on any non-deliberate session end too (expiry, helper removal) and lift suspension only
+// once a fresh authenticated sign-in succeeds and delivers a new workspace list.
+onForgetShop(() => {
+  clearDisputeSessionState();
+});
+onSignedIn(() => {
+  beginDisputeSession(getStore().getState().shops);
+});
 
 /** Start the background reminder loop once while the main window runs; syncs workspace roles from app start. */
 export function startDisputeReminders(): void {
   if (started || typeof window === "undefined") return;
   started = true;
-  const syncFromStore = () => {
+  const syncFromStore = (): Promise<void> => {
     const state = getStore().getState();
+    observeDisputeShops(state.shops);
+    if (isDisputeSessionShut()) {
+      void retryPendingDisputeClear(getDisputesHost());
+      return Promise.reject(new Error("signed_out"));
+    }
     const connected = runtimeKind(startedRuntime()) === "http";
-    void syncDisputeRoles(getDisputesHost(), state.shops, connected);
+    return syncDisputeRoles(getDisputesHost(), state.shops, connected);
   };
   const run = () => {
-    void engine().checkOnce();
+    void syncFromStore()
+      .then(() => engine().checkOnce())
+      .catch(() => undefined);
   };
-  syncFromStore();
-  unsubStore = getStore().subscribe(() => {
-    syncFromStore();
-  });
   run();
+  unsubStore = getStore().subscribe(() => {
+    void syncFromStore().catch(() => undefined);
+  });
+  unsubSession = onDisputeSessionChange(() => {
+    if (disputeSessionPhase() === "active") run();
+  });
   timer = setInterval(run, TICK_INTERVAL_MS);
   const onVisible = () => {
     if (typeof document === "undefined" || document.visibilityState === "visible") run();
@@ -373,6 +488,8 @@ export function stopDisputeRemindersForTest(): void {
   }
   unsubStore?.();
   unsubStore = null;
+  unsubSession?.();
+  unsubSession = null;
   removeWindowListeners?.();
   removeWindowListeners = null;
   started = false;

@@ -9,16 +9,26 @@
 // - 90 days after a case ends, asks before deleting evidence files; never deletes files unasked.
 // - End actions are strictly Copy the statement and Open the folder (no send action, nothing touches approvals).
 import { Banner, Button, Tag } from "@manut/ui-kit";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t, type Key } from "../i18n";
 import { focusIfLost } from "../lib/focusLost";
+import { runtimeKind, startedRuntime } from "../runtime";
+import { getStore } from "../state/store";
 import {
   checklistProgress,
   formatClipDuration,
   formatFileSize,
   needsRetentionPrompt,
 } from "./evidence";
-import type { DisputesHost } from "./host";
+import {
+  disputeSessionEpoch,
+  disputeSessionPhase,
+  isDisputeSessionShut,
+  onDisputeSessionChange,
+  syncDisputeRoles,
+  type DisputesHost,
+} from "./host";
+import { onDisputeSignOut } from "./reminders";
 import { ATTACHMENT_MENTION_FACTS, buildThaiStatement, REASON_FACTS, type FactNumericField } from "./statement";
 import type { DisputeCase, EvidenceSlot, FactId, FactValues } from "./types";
 
@@ -39,6 +49,8 @@ export interface EvidencePanelProps {
   host: DisputesHost;
   nowMs: number;
   onCaseUpdated: (updated: DisputeCase) => void;
+  /** Synchronizes workspace roles before any S5 shell call; failures block the action and surface a retry message. */
+  syncRoles?: () => Promise<void>;
   /** Extension slot for optional own-key wording polish (Commit 2 of S5). */
   renderPolishSlot?: (args: PolishSlotArgs) => ReactNode;
 }
@@ -167,8 +179,10 @@ export function EvidencePanel({
   host,
   nowMs,
   onCaseUpdated,
+  syncRoles,
   renderPolishSlot,
 }: EvidencePanelProps) {
+  const sessionPhase = useSyncExternalStore(onDisputeSessionChange, disputeSessionPhase, disputeSessionPhase);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -180,6 +194,34 @@ export function EvidencePanel({
   const factSaveGenRef = useRef(0);
   const retentionAskBtnRef = useRef<HTMLButtonElement>(null);
   const wasConfirmingRet = useRef(false);
+
+  const ensureSynced = useCallback((): Promise<void> => {
+    if (isDisputeSessionShut()) return Promise.reject(new Error("signed_out"));
+    if (syncRoles) return syncRoles();
+    const state = getStore().getState();
+    const connected = runtimeKind(startedRuntime()) === "http";
+    return syncDisputeRoles(host, state.shops, connected);
+  }, [syncRoles, host]);
+
+  // Shut down immediately on sign-out or session suspension even if mounted standalone without DisputesSection.
+  useEffect(() => {
+    const clearAll = () => {
+      genRef.current += 1;
+      factSaveGenRef.current += 1;
+      setBusy(false);
+      setError(null);
+      setNotice(null);
+      setConfirmRetention(false);
+      setPolishedText(null);
+    };
+    if (sessionPhase !== "active") {
+      clearAll();
+    }
+    const offSignOut = onDisputeSignOut(clearAll);
+    return () => {
+      offSignOut();
+    };
+  }, [sessionPhase]);
 
   // Reset local transient state whenever the open case or workspace changes.
   useEffect(() => {
@@ -251,53 +293,82 @@ export function EvidencePanel({
   const activeStatement = polishedText ?? built.text;
 
   const handlePick = async (slot: EvidenceSlot) => {
-    if (busy) return;
+    if (busy || isDisputeSessionShut()) return;
     const gen = genRef.current;
+    const epoch = disputeSessionEpoch();
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
+      try {
+        await ensureSynced();
+      } catch {
+        if (!stale()) setError(t("dispute.err.roleSyncFailed"));
+        return;
+      }
+      if (stale()) return;
       const res = await host.pickEvidence(workspace, "owner", item.id, slot);
-      if (gen !== genRef.current) return;
+      if (stale()) return;
       if (res.status === "added") {
         onCaseUpdated(res.case);
         setNotice(t("dispute.ev.added"));
       }
     } catch (e) {
-      if (gen !== genRef.current) return;
+      if (stale()) return;
       const code = e instanceof Error ? e.message : "io_failed";
       setError(evidenceErrorWords(code));
     } finally {
-      if (gen === genRef.current) setBusy(false);
+      if (gen === genRef.current && epoch === disputeSessionEpoch()) setBusy(false);
     }
   };
 
   const handleRemoveFile = async (fileId: string) => {
-    if (busy) return;
+    if (busy || isDisputeSessionShut()) return;
     const gen = genRef.current;
+    const epoch = disputeSessionEpoch();
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
+      try {
+        await ensureSynced();
+      } catch {
+        if (!stale()) setError(t("dispute.err.roleSyncFailed"));
+        return;
+      }
+      if (stale()) return;
       const updated = await host.removeEvidence(workspace, "owner", item.id, fileId);
-      if (gen !== genRef.current) return;
+      if (stale()) return;
       onCaseUpdated(updated);
       setNotice(t("dispute.ev.removed"));
     } catch (e) {
-      if (gen !== genRef.current) return;
+      if (stale()) return;
       const code = e instanceof Error ? e.message : "io_failed";
       setError(evidenceErrorWords(code));
     } finally {
-      if (gen === genRef.current) setBusy(false);
+      if (gen === genRef.current && epoch === disputeSessionEpoch()) setBusy(false);
     }
   };
 
   const persistFacts = async (nextTicked: FactId[], nextValues: FactValues) => {
+    if (isDisputeSessionShut()) return;
     const gen = genRef.current;
+    const epoch = disputeSessionEpoch();
     const saveGen = ++factSaveGenRef.current;
+    const stale = () =>
+      gen !== genRef.current || saveGen !== factSaveGenRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
     setError(null);
     setNotice(null);
     try {
+      try {
+        await ensureSynced();
+      } catch {
+        if (!stale()) setError(t("dispute.err.roleSyncFailed"));
+        return;
+      }
+      if (stale()) return;
       const updated = await host.save(workspace, "owner", {
         id: item.id,
         marketplace: item.marketplace,
@@ -318,24 +389,24 @@ export function EvidencePanel({
         tickedFacts: nextTicked,
         factValues: nextValues,
       });
-      if (gen !== genRef.current || saveGen !== factSaveGenRef.current) return;
+      if (stale()) return;
       onCaseUpdated(updated);
     } catch (e) {
-      if (gen !== genRef.current || saveGen !== factSaveGenRef.current) return;
+      if (stale()) return;
       const code = e instanceof Error ? e.message : "io_failed";
       setError(t("dispute.err.saveFailed", { code }));
     }
   };
 
   const handleToggleFact = (factId: FactId, checked: boolean) => {
-    if (busy) return;
+    if (busy || isDisputeSessionShut()) return;
     const cur = item.tickedFacts ?? [];
     const next: FactId[] = checked ? (cur.includes(factId) ? [...cur] : [...cur, factId]) : cur.filter((f) => f !== factId);
     void persistFacts(next, liveFactValues);
   };
 
   const handleCommitNumber = (field: FactNumericField) => {
-    if (busy) return;
+    if (busy || isDisputeSessionShut()) return;
     const { min, max } = fieldBounds(field);
     const parsed = parseOptionalInt(numDraft[field], min, max);
     if (parsed === "invalid") {
@@ -349,75 +420,104 @@ export function EvidencePanel({
   };
 
   const handleCopyStatement = async () => {
-    if (!activeStatement) return;
+    if (!activeStatement || isDisputeSessionShut()) return;
     setError(null);
     try {
       await navigator.clipboard.writeText(activeStatement);
-      setNotice(t("dispute.stmt.copied"));
+      if (!isDisputeSessionShut()) setNotice(t("dispute.stmt.copied"));
     } catch {
-      setError(t("dispute.stmt.copyFailed"));
+      if (!isDisputeSessionShut()) setError(t("dispute.stmt.copyFailed"));
     }
   };
 
   const handleOpenFolder = async () => {
-    if (busy) return;
+    if (busy || isDisputeSessionShut()) return;
     const gen = genRef.current;
+    const epoch = disputeSessionEpoch();
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
+      try {
+        await ensureSynced();
+      } catch {
+        if (!stale()) setError(t("dispute.err.roleSyncFailed"));
+        return;
+      }
+      if (stale()) return;
       await host.openCaseFolder(workspace, "owner", item.id);
-      if (gen !== genRef.current) return;
+      if (stale()) return;
       setNotice(t("dispute.ev.folderOpened"));
     } catch (e) {
-      if (gen !== genRef.current) return;
+      if (stale()) return;
       const code = e instanceof Error ? e.message : "io_failed";
       setError(t("dispute.ev.openFolderFailed", { code }));
     } finally {
-      if (gen === genRef.current) setBusy(false);
+      if (gen === genRef.current && epoch === disputeSessionEpoch()) setBusy(false);
     }
   };
 
   const handleConfirmDeleteEvidence = async () => {
-    if (busy) return;
+    if (busy || isDisputeSessionShut()) return;
     const gen = genRef.current;
+    const epoch = disputeSessionEpoch();
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
+      try {
+        await ensureSynced();
+      } catch {
+        if (!stale()) setError(t("dispute.err.roleSyncFailed"));
+        return;
+      }
+      if (stale()) return;
       const updated = await host.deleteEvidenceFiles(workspace, "owner", item.id);
-      if (gen !== genRef.current) return;
+      if (stale()) return;
       setConfirmRetention(false);
       onCaseUpdated(updated);
       setNotice(t("dispute.ret.deleted"));
     } catch (e) {
-      if (gen !== genRef.current) return;
+      if (stale()) return;
       const code = e instanceof Error ? e.message : "io_failed";
       setError(evidenceErrorWords(code));
     } finally {
-      if (gen === genRef.current) setBusy(false);
+      if (gen === genRef.current && epoch === disputeSessionEpoch()) setBusy(false);
     }
   };
 
   const handleDismissRetention = async () => {
-    if (busy) return;
+    if (busy || isDisputeSessionShut()) return;
     const gen = genRef.current;
+    const epoch = disputeSessionEpoch();
+    const stale = () => gen !== genRef.current || epoch !== disputeSessionEpoch() || isDisputeSessionShut();
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
+      try {
+        await ensureSynced();
+      } catch {
+        if (!stale()) setError(t("dispute.err.roleSyncFailed"));
+        return;
+      }
+      if (stale()) return;
       const updated = await host.dismissRetention(workspace, "owner", item.id);
-      if (gen !== genRef.current) return;
+      if (stale()) return;
       setConfirmRetention(false);
       onCaseUpdated(updated);
     } catch (e) {
-      if (gen !== genRef.current) return;
+      if (stale()) return;
       const code = e instanceof Error ? e.message : "io_failed";
       setError(evidenceErrorWords(code));
     } finally {
-      if (gen === genRef.current) setBusy(false);
+      if (gen === genRef.current && epoch === disputeSessionEpoch()) setBusy(false);
     }
   };
+
+  if (sessionPhase !== "active") return null;
 
   return (
     <div className="dispute-ev" data-testid="dispute-evidence-panel" data-case-id={item.id}>

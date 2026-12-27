@@ -43,16 +43,19 @@ import {
 } from "./types";
 
 export const MAX_CASES_PER_WORKSPACE = 500;
+export const MAX_SCAN_ENTRIES = 1000;
 const CASE_VERSION = 1;
 const SAFE_WS = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SAFE_CASE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SAFE_EVIDENCE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const ROLE_SEQ_KEY = "manut.disputeRoleSeq";
 const encoder = new TextEncoder();
 
 export interface DisputesHost {
   readonly kind: "tauri" | "mock";
-  syncRoles(entries: readonly { workspace: string; role: DisputeCallerRole }[], clear: boolean): Promise<void>;
+  syncRoles(entries: readonly { workspace: string; role: DisputeCallerRole }[], clear: boolean, seq: number): Promise<void>;
   list(workspace: string, role: DisputeCallerRole): Promise<DisputeListResult>;
+  get(workspace: string, role: DisputeCallerRole, caseId: string): Promise<DisputeCase | null>;
   save(workspace: string, role: DisputeCallerRole, item: DisputeCaseInput): Promise<DisputeCase>;
   markReminded(
     workspace: string,
@@ -97,30 +100,198 @@ export function buildDisputeRoleEntries(
   return entries;
 }
 
-const syncedSignatures = new WeakMap<DisputesHost, { sig: string; promise: Promise<void> }>();
+export type DisputeSessionPhase = "active" | "shut" | "awaiting_shops";
+
+function readSavedRoleSeq(): number {
+  if (typeof window === "undefined" || !inTauri()) return 0;
+  try {
+    const raw = window.sessionStorage?.getItem(ROLE_SEQ_KEY);
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+let roleSyncSeq = readSavedRoleSeq();
+
+/** Monotonically increasing sequence number for `dispute_sync_roles` so an older async sync cannot reopen a revoked gate. */
+export function nextDisputeRoleSyncSeq(): number {
+  roleSyncSeq += 1;
+  if (typeof window !== "undefined" && inTauri()) {
+    try {
+      window.sessionStorage?.setItem(ROLE_SEQ_KEY, String(roleSyncSeq));
+    } catch {
+      /* kept in memory for this page load when storage is unavailable */
+    }
+  }
+  return roleSyncSeq;
+}
+
+let sessionPhase: DisputeSessionPhase = "active";
+let sessionEpoch = 1;
+let shopsAtShut: unknown = null;
+let shopsAtResume: unknown = null;
+let clearConfirmed = true;
+let clearInFlight: Promise<void> | null = null;
+let clearTargetHost: DisputesHost | null = null;
+const sessionListeners = new Set<() => void>();
+
+function notifySessionListeners(): void {
+  for (const fn of [...sessionListeners]) fn();
+}
+
+export function disputeSessionPhase(): DisputeSessionPhase {
+  return sessionPhase;
+}
+
+/** True from the instant sign-out starts until a new authenticated session has delivered fresh workspace roles. */
+export function isDisputeSessionShut(): boolean {
+  return sessionPhase !== "active";
+}
+
+/** Increments on every sign-out and new sign-in so any async work from an older session drops its result. */
+export function disputeSessionEpoch(): number {
+  return sessionEpoch;
+}
+
+export function onDisputeSessionChange(fn: () => void): () => void {
+  sessionListeners.add(fn);
+  return () => sessionListeners.delete(fn);
+}
+
+const syncedSignatures = new WeakMap<DisputesHost, { sig: string; epoch: number; promise: Promise<void> }>();
+
+/**
+ * Shut down all dispute access immediately when sign-out or session end begins.
+ * Stays shut even if the shell role-clear call fails (retrying only the empty clear while shut), and refuses to
+ * reopen until `beginDisputeSession` + a fresh workspace list arrive for a new authenticated session.
+ */
+export function shutDisputeSession(host: DisputesHost = getDisputesHost(), currentShops?: unknown): Promise<void> {
+  sessionPhase = "shut";
+  sessionEpoch += 1;
+  if (currentShops !== undefined) shopsAtShut = currentShops;
+  shopsAtResume = null;
+  syncedSignatures.delete(host);
+  if (activeHost && activeHost !== host) syncedSignatures.delete(activeHost);
+  clearTargetHost = host;
+  clearConfirmed = false;
+  const epoch = sessionEpoch;
+  const seq = nextDisputeRoleSyncSeq();
+  notifySessionListeners();
+  const attempt = host.syncRoles([], true, seq).then(
+    () => {
+      if (sessionEpoch === epoch) clearConfirmed = true;
+    },
+    () => {
+      /* stay shut; retryPendingDisputeClear will retry the empty clear */
+    },
+  );
+  const tracked = attempt.finally(() => {
+    if (clearInFlight === tracked) clearInFlight = null;
+  });
+  clearInFlight = tracked;
+  return tracked;
+}
+
+/** Retry only the empty shell role clear if an earlier sign-out clear failed; never reopens the session or sends owner roles. */
+export async function retryPendingDisputeClear(host: DisputesHost = getDisputesHost()): Promise<void> {
+  if (sessionPhase !== "shut" || clearConfirmed) return;
+  if (clearInFlight) {
+    await clearInFlight;
+    if (sessionPhase !== "shut" || clearConfirmed) return;
+  }
+  const target = clearTargetHost ?? host;
+  const epoch = sessionEpoch;
+  const seq = nextDisputeRoleSyncSeq();
+  const attempt = target.syncRoles([], true, seq).then(
+    () => {
+      if (sessionEpoch === epoch) clearConfirmed = true;
+    },
+    () => {
+      /* stay shut */
+    },
+  );
+  const tracked = attempt.finally(() => {
+    if (clearInFlight === tracked) clearInFlight = null;
+  });
+  clearInFlight = tracked;
+  await tracked;
+}
+
+/**
+ * Signal that a new authenticated session has succeeded (`ApiSession.keep`).
+ * When `currentShops` is passed, disputes stay suspended in `"awaiting_shops"` until the store receives a fresh
+ * workspace list distinct from the pre-sign-out snapshot, preventing old owner roles from ever being re-synced.
+ */
+export function beginDisputeSession(currentShops?: unknown): void {
+  if (sessionPhase === "active") return;
+  sessionEpoch += 1;
+  clearConfirmed = true;
+  clearInFlight = null;
+  clearTargetHost = null;
+  if (activeHost) syncedSignatures.delete(activeHost);
+  if (currentShops !== undefined) {
+    shopsAtResume = currentShops;
+    sessionPhase = "awaiting_shops";
+  } else {
+    shopsAtShut = null;
+    shopsAtResume = null;
+    sessionPhase = "active";
+  }
+  notifySessionListeners();
+}
+
+/** Advance `"awaiting_shops"` -> `"active"` once the store delivers a fresh, loaded workspace snapshot for the new session. */
+export function observeDisputeShops(
+  shops: { list: readonly ShopRow[]; current: string | null; loaded?: boolean },
+): boolean {
+  if (sessionPhase !== "awaiting_shops") return false;
+  if (shops.loaded === false) return false;
+  if (shops === shopsAtResume || shops === shopsAtShut) return false;
+  shopsAtShut = null;
+  shopsAtResume = null;
+  sessionPhase = "active";
+  notifySessionListeners();
+  return true;
+}
 
 /**
  * Synchronize known workspace roles with `host` and return the in-flight promise so callers (`DisputesSection`,
- * `DisputeReminderEngine`) can await role sync before reading or writing, preventing startup races.
+ * `DisputeReminderEngine`) can await role sync before reading or writing.
+ * Never caches failures: a failed sync evicts its cache entry and rejects so callers stop and retry next time.
+ * Refuses immediately while disputes are suspended after sign-out.
  */
 export function syncDisputeRoles(
   host: DisputesHost,
   shops: { list: readonly ShopRow[]; current: string | null; loaded?: boolean },
   connected: boolean,
 ): Promise<void> {
+  if (isDisputeSessionShut()) return Promise.reject(new Error("signed_out"));
   const entries = buildDisputeRoleEntries(shops, connected);
   if (entries === null) return Promise.resolve();
   const sig = JSON.stringify(entries);
+  const epoch = sessionEpoch;
   const prev = syncedSignatures.get(host);
-  if (prev && prev.sig === sig) return prev.promise;
-  const promise = host.syncRoles(entries, true).catch(() => {
-    if (syncedSignatures.get(host)?.sig === sig) syncedSignatures.delete(host);
-  });
-  syncedSignatures.set(host, { sig, promise });
+  if (prev && prev.sig === sig && prev.epoch === epoch) return prev.promise;
+  const seq = nextDisputeRoleSyncSeq();
+  const promise = host.syncRoles(entries, true, seq).then(
+    () => {
+      if (sessionEpoch !== epoch || isDisputeSessionShut()) {
+        if (syncedSignatures.get(host)?.promise === promise) syncedSignatures.delete(host);
+        throw new Error("signed_out");
+      }
+    },
+    (e: unknown) => {
+      if (syncedSignatures.get(host)?.promise === promise) syncedSignatures.delete(host);
+      throw e;
+    },
+  );
+  syncedSignatures.set(host, { sig, epoch, promise });
   return promise;
 }
 
-/** Drop the cached role-sync signature (called on deliberate sign-out so the next sign-in always re-syncs). */
+/** Drop the cached role-sync signature (called on sign-out or test reset so the next sign-in always re-syncs). */
 export function resetDisputeRoleSyncCache(host?: DisputesHost): void {
   if (host) {
     syncedSignatures.delete(host);
@@ -129,12 +300,27 @@ export function resetDisputeRoleSyncCache(host?: DisputesHost): void {
   }
 }
 
+/** Test-only helper to restore the active dispute session state between unit tests. */
+export function resetDisputeSessionForTest(): void {
+  sessionPhase = "active";
+  sessionEpoch += 1;
+  shopsAtShut = null;
+  shopsAtResume = null;
+  clearConfirmed = true;
+  clearInFlight = null;
+  clearTargetHost = null;
+  if (activeHost) syncedSignatures.delete(activeHost);
+}
+
 function normalizeError(e: unknown): string {
   const code = e instanceof Error ? e.message : typeof e === "string" ? e : "";
   if (
     [
       "main_only",
       "owner_only",
+      "signed_out",
+      "stale_sync",
+      "role_sync_failed",
       "bad_workspace",
       "bad_case_id",
       "bad_input",
@@ -143,6 +329,7 @@ function normalizeError(e: unknown): string {
       "damaged_case",
       "not_found",
       "too_many_cases",
+      "too_many_entries",
       "too_many_files",
       "too_large",
       "file_too_large",
@@ -237,13 +424,15 @@ export class TauriDisputesHost implements DisputesHost {
     return import("@tauri-apps/api/core");
   }
 
-  async syncRoles(entries: readonly { workspace: string; role: DisputeCallerRole }[], clear: boolean): Promise<void> {
-    try {
-      const { invoke } = await this.core();
-      await invoke("dispute_sync_roles", { req: { entries, clear } });
-    } catch {
-      /* role sync is best effort against an older shell; every command still enforces owner_only fail-closed */
-    }
+  async syncRoles(
+    entries: readonly { workspace: string; role: DisputeCallerRole }[],
+    clear: boolean,
+    seq: number,
+  ): Promise<void> {
+    const { invoke } = await this.core();
+    await invoke("dispute_sync_roles", { req: { entries, clear, seq } }).catch((e) => {
+      throw failCode(e);
+    });
   }
 
   async list(workspace: string, role: DisputeCallerRole): Promise<DisputeListResult> {
@@ -251,6 +440,16 @@ export class TauriDisputesHost implements DisputesHost {
     validateWorkspaceId(workspace);
     const { invoke } = await this.core();
     return invoke<DisputeListResult>("dispute_list", { req: { workspace, role } }).catch((e) => {
+      throw failCode(e);
+    });
+  }
+
+  async get(workspace: string, role: DisputeCallerRole, caseId: string): Promise<DisputeCase | null> {
+    if (role !== "owner") throw new Error("owner_only");
+    validateWorkspaceId(workspace);
+    validateCaseId(caseId);
+    const { invoke } = await this.core();
+    return invoke<DisputeCase | null>("dispute_get", { req: { workspace, role, caseId } }).catch((e) => {
       throw failCode(e);
     });
   }
@@ -382,15 +581,22 @@ export interface MockDisputesControl {
   roles: Record<string, DisputeCallerRole>;
   /** Records every call's op, workspace and sanitized metadata for security/canary tests (never raw paths or notes). */
   calls: { op: string; workspace?: string; caseId?: string; slot?: string }[];
+  /** Records every role-sync attempt for regression assertions (workspace ids, roles, clear flag, seq). */
+  syncCalls?: { entries: { workspace: string; role: DisputeCallerRole }[]; clear: boolean; seq: number }[];
   /** Stored copied evidence bytes keyed by `${workspace}/${caseId}/${storedName}` for hash verification in tests. */
   copiedFiles?: Record<string, Uint8Array>;
   /** Optional FIFO queue of mock OS dialog selections; when empty, defaults to a synthetic valid file. */
   pickQueue?: MockPickedFile[];
+  /** Optional async dialog callback for testing file dialogs held open across sign-out or role revocation. */
+  onPick?: () => Promise<MockPickedFile> | MockPickedFile;
   /** Optional overrides for size limits in tests. */
   maxFileBytes?: number;
   maxCaseBytes?: number;
   failNextRead?: string | null;
   failReads?: string | null;
+  failNextSync?: string | null;
+  failSyncs?: string | null;
+  failNextMark?: string | null;
 }
 
 type MockDisputesGlobals = { __manutMockDisputes?: MockDisputesControl };
@@ -408,14 +614,17 @@ export class MockDisputesHost implements DisputesHost {
   readonly control: MockDisputesControl;
   private seq = 1;
   private evSeq = 1;
+  private lastRoleSeq = 0;
 
   constructor(g: MockDisputesGlobals = globalThis as MockDisputesGlobals) {
     this.control = g.__manutMockDisputes ?? {
       byWorkspace: {},
       roles: {},
       calls: [],
+      syncCalls: [],
     };
     this.control.copiedFiles ??= {};
+    this.control.syncCalls ??= [];
     g.__manutMockDisputes = this.control;
   }
 
@@ -435,13 +644,30 @@ export class MockDisputesHost implements DisputesHost {
     return b;
   }
 
-  async syncRoles(entries: readonly { workspace: string; role: DisputeCallerRole }[], clear: boolean): Promise<void> {
+  async syncRoles(
+    entries: readonly { workspace: string; role: DisputeCallerRole }[],
+    clear: boolean,
+    seq: number,
+  ): Promise<void> {
+    this.control.syncCalls?.push({ entries: entries.map((e) => ({ ...e })), clear, seq });
+    if (this.control.failSyncs) {
+      throw new Error(this.control.failSyncs);
+    }
+    if (this.control.failNextSync) {
+      const err = this.control.failNextSync;
+      this.control.failNextSync = null;
+      throw new Error(err);
+    }
+    if (!Number.isSafeInteger(seq) || seq <= 0) throw new Error("bad_input");
+    // Validate all entries before changing the stored map, matching Rust `WorkspaceRoleGate::sync`.
     const validated: { workspace: string; role: DisputeCallerRole }[] = [];
     for (const e of entries) {
       const ws = validateWorkspaceId(e.workspace);
       if (e.role !== "owner" && e.role !== "helper") throw new Error("bad_input");
       validated.push({ workspace: ws, role: e.role });
     }
+    if (seq <= this.lastRoleSeq) throw new Error("stale_sync");
+    this.lastRoleSeq = seq;
     const next: Record<string, DisputeCallerRole> = clear ? {} : { ...this.control.roles };
     for (const e of validated) {
       next[e.workspace] = e.role;
@@ -462,11 +688,26 @@ export class MockDisputesHost implements DisputesHost {
     }
     const b = this.bucket(ws);
     const total = b.cases.length + b.damaged.length;
+    const scanLimited = total > MAX_SCAN_ENTRIES;
     return {
       cases: b.cases.slice(0, MAX_CASES_PER_WORKSPACE).map((c) => structuredClone(c)),
       damaged: b.damaged.slice(0, MAX_CASES_PER_WORKSPACE).map((d) => ({ ...d, deletable: d.deletable ?? true })),
       truncated: total > MAX_CASES_PER_WORKSPACE,
+      scanLimited,
     };
+  }
+
+  async get(workspace: string, role: DisputeCallerRole, caseId: string): Promise<DisputeCase | null> {
+    const ws = this.checkOwner(workspace, role);
+    const id = validateCaseId(caseId);
+    this.control.calls.push({ op: "get", workspace: ws, caseId: id });
+    if (this.control.failReads) {
+      throw new Error(this.control.failReads);
+    }
+    const b = this.bucket(ws);
+    if (b.damaged.some((d) => d.id === id)) throw new Error("damaged_case");
+    const found = b.cases.find((c) => c.id === id);
+    return found ? structuredClone(found) : null;
   }
 
   async save(workspace: string, role: DisputeCallerRole, item: DisputeCaseInput): Promise<DisputeCase> {
@@ -580,6 +821,11 @@ export class MockDisputesHost implements DisputesHost {
     const cleanDeadline = cleanMockTs(deadlineIso);
     if (!cleanDeadline) throw new Error("bad_input");
     this.control.calls.push({ op: "markReminded", workspace: ws, caseId: id });
+    if (this.control.failNextMark) {
+      const err = this.control.failNextMark;
+      this.control.failNextMark = null;
+      throw new Error(err);
+    }
     if (!buckets.length || buckets.some((bk) => !REMINDER_BUCKETS.includes(bk))) {
       throw new Error("bad_input");
     }
@@ -639,8 +885,9 @@ export class MockDisputesHost implements DisputesHost {
     const currentEvidence = cur.evidence ?? [];
     if (currentEvidence.length >= MAX_EVIDENCE_FILES_PER_CASE) throw new Error("too_many_files");
 
-    const picked: MockPickedFile =
-      this.control.pickQueue && this.control.pickQueue.length > 0
+    const picked: MockPickedFile = this.control.onPick
+      ? await this.control.onPick()
+      : this.control.pickQueue && this.control.pickQueue.length > 0
         ? (this.control.pickQueue.shift() ?? null)
         : {
             sourcePath: `/synthetic/${slot}.jpg`,
@@ -649,6 +896,9 @@ export class MockDisputesHost implements DisputesHost {
           };
 
     if (picked === null) return { status: "cancelled" };
+    // Re-check ownership after the dialog returns (mirroring `dispute_evidence.rs` Lock 2): if the user signed out
+    // or lost ownership while the dialog was open, refuse with `owner_only` without copying anything.
+    this.checkOwner(ws, role);
     if (picked.isSymlink) throw new Error("symlink_refused");
     if (picked.isFolder) throw new Error("not_a_file");
 

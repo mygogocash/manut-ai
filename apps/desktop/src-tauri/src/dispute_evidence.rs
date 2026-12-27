@@ -16,9 +16,9 @@
 //!   logged, or included in any error message.
 
 use crate::disputes::{
-    check_chain_no_links, clean_optional_ts, disputes_root, global_role_gate, io_lock, now_iso_utc,
-    read_case_file, tighten_existing_dir_0700, validate_case_id, write_case_atomic, DisputeCase,
-    WorkspaceRoleGate,
+    acquire_io_lock, check_chain_no_links, clean_optional_ts, disputes_root, global_role_gate,
+    now_iso_utc, read_case_file, tighten_existing_dir_0700, validate_case_id, write_case_atomic,
+    DisputeCase, WorkspaceRoleGate,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -692,9 +692,12 @@ where
         return Err("bad_input");
     }
 
+    // Fast-fail before waiting on `io_lock()`, then re-verify under `io_lock()` right before reading/mutating files.
+    gate.check_owner(&req.workspace, &req.role)?;
+
     // Lock 1 (brief): verify owner gate, case presence, file count, remaining budget, and sweep stale temp files.
     let (case_dir, initial_remaining_bytes) = {
-        let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let _io = acquire_io_lock();
         gate.check_owner(&req.workspace, &req.role)?;
         let root = disputes_root(home, &req.workspace)?;
         let dir = root.join(&req.case_id);
@@ -801,7 +804,7 @@ where
     let duration_sec = probe_video_duration_sec(&tmp, &ext);
 
     // Lock 2: re-check owner gate and live case.json under io_lock, then commit rename + metadata atomically.
-    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _io = acquire_io_lock();
     if let Err(e) = gate.check_owner(&req.workspace, &req.role) {
         let _ = fs::remove_file(&tmp);
         return Err(e);
@@ -911,10 +914,11 @@ pub fn remove_evidence_in(
     gate: &WorkspaceRoleGate,
     req: RemoveEvidenceRequest,
 ) -> Result<DisputeCase, &'static str> {
+    gate.check_owner(&req.workspace, &req.role)?;
     validate_case_id(&req.case_id)?;
     validate_evidence_id(&req.file_id)?;
 
-    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _io = acquire_io_lock();
     gate.check_owner(&req.workspace, &req.role)?;
     let root = disputes_root(home, &req.workspace)?;
     let case_dir = root.join(&req.case_id);
@@ -964,9 +968,10 @@ pub fn delete_evidence_files_in(
     gate: &WorkspaceRoleGate,
     req: DeleteEvidenceFilesRequest,
 ) -> Result<DisputeCase, &'static str> {
+    gate.check_owner(&req.workspace, &req.role)?;
     validate_case_id(&req.case_id)?;
 
-    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _io = acquire_io_lock();
     gate.check_owner(&req.workspace, &req.role)?;
     let root = disputes_root(home, &req.workspace)?;
     let case_dir = root.join(&req.case_id);
@@ -1025,9 +1030,10 @@ pub fn dismiss_retention_in(
     gate: &WorkspaceRoleGate,
     req: DismissRetentionRequest,
 ) -> Result<DisputeCase, &'static str> {
+    gate.check_owner(&req.workspace, &req.role)?;
     validate_case_id(&req.case_id)?;
 
-    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _io = acquire_io_lock();
     gate.check_owner(&req.workspace, &req.role)?;
     let root = disputes_root(home, &req.workspace)?;
     let case_dir = root.join(&req.case_id);
@@ -1052,15 +1058,21 @@ pub fn dismiss_retention_in(
     Ok(case)
 }
 
-/// Validate and resolve a case folder for `dispute_open_case_folder` without returning any path to the page.
-pub fn resolve_case_folder_in(
+/// Validate, verify ownership under `io_lock()`, and reveal the case folder through `reveal_fn` while holding
+/// `io_lock()` so a concurrent revocation cannot race between path resolution and opening the folder.
+pub fn open_case_folder_with<R>(
     home: &Path,
     gate: &WorkspaceRoleGate,
     req: OpenCaseFolderRequest,
-) -> Result<PathBuf, &'static str> {
+    reveal_fn: R,
+) -> Result<(), &'static str>
+where
+    R: FnOnce(&str) -> Result<(), &'static str>,
+{
+    gate.check_owner(&req.workspace, &req.role)?;
     validate_case_id(&req.case_id)?;
 
-    let _io = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _io = acquire_io_lock();
     gate.check_owner(&req.workspace, &req.role)?;
     let root = disputes_root(home, &req.workspace)?;
     let case_dir = root.join(&req.case_id);
@@ -1080,7 +1092,23 @@ pub fn resolve_case_folder_in(
         tighten_existing_dir_0700(dir)?;
     }
     tighten_existing_dir_0700(&case_dir)?;
-    Ok(case_dir)
+    let dir_str = case_dir.to_str().ok_or("io_failed")?;
+    reveal_fn(dir_str)
+}
+
+/// Validate and resolve a case folder for tests without returning any path to the page.
+#[cfg(test)]
+pub fn resolve_case_folder_in(
+    home: &Path,
+    gate: &WorkspaceRoleGate,
+    req: OpenCaseFolderRequest,
+) -> Result<PathBuf, &'static str> {
+    let mut out = PathBuf::new();
+    open_case_folder_with(home, gate, req, |s| {
+        out = PathBuf::from(s);
+        Ok(())
+    })?;
+    Ok(out)
 }
 
 // ---- Tauri commands (all strictly main-window-only, owner-only, pathless) ------------------------------------------
@@ -1167,10 +1195,11 @@ pub async fn dispute_open_case_folder(
     crate::main_window_only(webview.label())?;
     let home = crate::user_home()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let dir = resolve_case_folder_in(&home, global_role_gate(), req).map_err(String::from)?;
-        let dir_str = dir.to_str().ok_or_else(|| "io_failed".to_string())?;
         // Never leak the filesystem path in an error returned to the page.
-        crate::folder_open::reveal(dir_str).map_err(|_| "io_failed".to_string())
+        open_case_folder_with(&home, global_role_gate(), req, |dir_str| {
+            crate::folder_open::reveal(dir_str).map_err(|_| "io_failed")
+        })
+        .map_err(String::from)
     })
     .await
     .map_err(|_| "io_failed".to_string())?
@@ -1207,6 +1236,7 @@ mod tests {
                 })
                 .collect(),
             clear: true,
+            seq: 1,
         })
         .unwrap();
         gate
@@ -1484,7 +1514,8 @@ mod tests {
         .unwrap_err();
         assert_eq!(meta_err, "io_failed");
 
-        // Role revocation while the OS dialog is open must refuse with owner_only and write zero files.
+        // Role revocation while the OS dialog is open must refuse with owner_only, never invoke copy_fn, and write zero files.
+        let mut copy_called = false;
         let revoked_err = pick_evidence_with(
             &home,
             &gate,
@@ -1497,14 +1528,23 @@ mod tests {
             MAX_EVIDENCE_FILE_BYTES,
             MAX_EVIDENCE_CASE_BYTES,
             || {
-                gate.sync(SyncRolesRequest { entries: vec![], clear: true }).unwrap();
+                gate.sync(SyncRolesRequest {
+                    entries: vec![],
+                    clear: true,
+                    seq: 2,
+                })
+                .unwrap();
                 Some(src.clone())
             },
-            copy_and_hash_stream,
+            |r, w, mf, mc| {
+                copy_called = true;
+                copy_and_hash_stream(r, w, mf, mc)
+            },
             write_case_atomic,
         )
         .unwrap_err();
         assert_eq!(revoked_err, "owner_only");
+        assert!(!copy_called, "picked file must NOT be copied when sign-out revoked ownership during dialog");
 
         let entries: Vec<String> = fs::read_dir(&case_dir)
             .unwrap()
@@ -1711,6 +1751,210 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(remaining, vec!["case.json"]);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn queued_evidence_ops_see_revocation_under_io_lock_and_leave_files_unchanged() {
+        use crate::disputes::{io_lock, set_test_after_role_sync, set_test_before_io_lock};
+        use std::sync::atomic::AtomicBool;
+        use std::sync::{mpsc, Arc};
+
+        let home = scratch_home("ev-revoke-queued");
+        let gate = Arc::new(owner_gate(&["local"]));
+        let case = create_case(&home, &gate, "local", "ORD-EV-LOCK", "used_or_damaged");
+        let src = home.join("orig.png");
+        fs::write(&src, b"synthetic-png-payload").unwrap();
+
+        // Seed one attached evidence file so remove/delete/dismiss/open all operate on a real populated case.
+        let PickEvidenceResult::Added { file: seeded_ev, .. } = pick_evidence_with(
+            &home,
+            &gate,
+            PickEvidenceRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: case.id.clone(),
+                slot: "damage_photos".into(),
+            },
+            MAX_EVIDENCE_FILE_BYTES,
+            MAX_EVIDENCE_CASE_BYTES,
+            || Some(src.clone()),
+            copy_and_hash_stream,
+            write_case_atomic,
+        )
+        .unwrap()
+        else {
+            panic!("expected Added");
+        };
+
+        let case_dir = disputes_root(&home, "local").unwrap().join(&case.id);
+        let orig_case_bytes = fs::read(case_dir.join("case.json")).unwrap();
+        let orig_ev_bytes = fs::read(case_dir.join(&seeded_ev.stored_name)).unwrap();
+        let mut seq = 1u64;
+
+        for op_name in ["pick", "remove", "delete_files", "dismiss", "open_folder"] {
+            seq += 1;
+            gate.sync(SyncRolesRequest {
+                entries: vec![WorkspaceRoleEntry {
+                    workspace: "local".into(),
+                    role: "owner".into(),
+                }],
+                clear: true,
+                seq,
+            })
+            .unwrap();
+
+            let hold = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+            let (before_tx, before_rx) = mpsc::channel();
+            let h_op = home.clone();
+            let g_op = gate.clone();
+            let cid = case.id.clone();
+            let ev_id = seeded_ev.id.clone();
+            let src_clone = src.clone();
+            let revealed = Arc::new(AtomicBool::new(false));
+            let revealed_clone = revealed.clone();
+
+            let op_thread = std::thread::spawn(move || {
+                set_test_before_io_lock(before_tx);
+                match op_name {
+                    "pick" => pick_evidence_with(
+                        &h_op,
+                        &g_op,
+                        PickEvidenceRequest {
+                            workspace: "local".into(),
+                            role: "owner".into(),
+                            case_id: cid,
+                            slot: "packing_evidence".into(),
+                        },
+                        MAX_EVIDENCE_FILE_BYTES,
+                        MAX_EVIDENCE_CASE_BYTES,
+                        || Some(src_clone),
+                        copy_and_hash_stream,
+                        write_case_atomic,
+                    )
+                    .map(|_| ()),
+                    "remove" => remove_evidence_in(
+                        &h_op,
+                        &g_op,
+                        RemoveEvidenceRequest {
+                            workspace: "local".into(),
+                            role: "owner".into(),
+                            case_id: cid,
+                            file_id: ev_id,
+                        },
+                    )
+                    .map(|_| ()),
+                    "delete_files" => delete_evidence_files_in(
+                        &h_op,
+                        &g_op,
+                        DeleteEvidenceFilesRequest {
+                            workspace: "local".into(),
+                            role: "owner".into(),
+                            case_id: cid,
+                        },
+                    )
+                    .map(|_| ()),
+                    "dismiss" => dismiss_retention_in(
+                        &h_op,
+                        &g_op,
+                        DismissRetentionRequest {
+                            workspace: "local".into(),
+                            role: "owner".into(),
+                            case_id: cid,
+                        },
+                    )
+                    .map(|_| ()),
+                    "open_folder" => open_case_folder_with(
+                        &h_op,
+                        &g_op,
+                        OpenCaseFolderRequest {
+                            workspace: "local".into(),
+                            role: "owner".into(),
+                            case_id: cid,
+                        },
+                        |_| {
+                            revealed_clone.store(true, Ordering::SeqCst);
+                            Ok(())
+                        },
+                    ),
+                    _ => unreachable!(),
+                }
+            });
+
+            before_rx.recv().unwrap();
+
+            seq += 1;
+            let revoke_seq = seq;
+            let (revoked_tx, revoked_rx) = mpsc::channel();
+            let g_rev = gate.clone();
+            let rev_thread = std::thread::spawn(move || {
+                set_test_after_role_sync(revoked_tx);
+                g_rev.sync(SyncRolesRequest {
+                    entries: vec![],
+                    clear: true,
+                    seq: revoke_seq,
+                })
+            });
+            revoked_rx.recv().unwrap();
+
+            drop(hold);
+            assert_eq!(op_thread.join().unwrap(), Err("owner_only"), "queued S5 {op_name} must fail after revoke");
+            assert_eq!(rev_thread.join().unwrap(), Ok(()));
+            assert!(!revealed.load(Ordering::SeqCst), "open_folder must not invoke reveal after revoke");
+            assert_eq!(fs::read(case_dir.join("case.json")).unwrap(), orig_case_bytes);
+            assert_eq!(fs::read(case_dir.join(&seeded_ev.stored_name)).unwrap(), orig_ev_bytes);
+        }
+
+        // Also verify Lock 2 revocation in pick_evidence_with (revoked AFTER stream copy, BEFORE rename/metadata commit)
+        // removes the temp file and leaves the case folder untouched.
+        seq += 1;
+        gate.sync(SyncRolesRequest {
+            entries: vec![WorkspaceRoleEntry {
+                workspace: "local".into(),
+                role: "owner".into(),
+            }],
+            clear: true,
+            seq,
+        })
+        .unwrap();
+        let copy_revoke_seq = seq + 1;
+        let g_copy = gate.clone();
+        let err_lock2 = pick_evidence_with(
+            &home,
+            &gate,
+            PickEvidenceRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: case.id.clone(),
+                slot: "packing_evidence".into(),
+            },
+            MAX_EVIDENCE_FILE_BYTES,
+            MAX_EVIDENCE_CASE_BYTES,
+            || Some(src.clone()),
+            move |r, w, mf, mc| {
+                let res = copy_and_hash_stream(r, w, mf, mc);
+                g_copy
+                    .sync(SyncRolesRequest {
+                        entries: vec![],
+                        clear: true,
+                        seq: copy_revoke_seq,
+                    })
+                    .unwrap();
+                res
+            },
+            write_case_atomic,
+        )
+        .unwrap_err();
+        assert_eq!(err_lock2, "owner_only");
+        let mut names: Vec<String> = fs::read_dir(&case_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        let mut expected_names = vec!["case.json".to_string(), seeded_ev.stored_name];
+        expected_names.sort();
+        assert_eq!(names, expected_names, "Lock 2 revocation must clean up temp file and commit nothing");
         let _ = fs::remove_dir_all(&home);
     }
 

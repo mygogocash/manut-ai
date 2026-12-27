@@ -8,6 +8,7 @@ import { clearHalfDone } from "../app/signOutClear";
 import { setLang } from "../i18n";
 import type { KeyEvent, Provider } from "../runtime/ownKey";
 import { getStore } from "../state/store";
+import { beginDisputeSession, resetDisputeSessionForTest } from "./host";
 import { PolishControl, type DisputeOwnKeyHost } from "./PolishControl";
 import type { DisputeCase } from "./types";
 
@@ -56,6 +57,7 @@ function mount(node: React.ReactNode): HTMLDivElement {
 beforeEach(() => {
   setLang("en");
   localStorage.clear();
+  resetDisputeSessionForTest();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 
@@ -70,6 +72,7 @@ afterEach(() => {
     container.remove();
     container = null;
   }
+  resetDisputeSessionForTest();
   vi.restoreAllMocks();
 });
 
@@ -222,6 +225,7 @@ describe("PolishControl", () => {
     };
 
     const applied: string[] = [];
+    let resets = 0;
     const oldFact = "น้ำหนักพัสดุตอนจัดส่ง 520 กรัม และน้ำหนักพัสดุที่ได้รับคืน 110 กรัม";
     const newFact = "น้ำหนักพัสดุตอนจัดส่ง 250 กรัม และน้ำหนักพัสดุที่ได้รับคืน 110 กรัม";
 
@@ -234,7 +238,9 @@ describe("PolishControl", () => {
         hasContent={true}
         polishedText={null}
         onApplyPolished={(t) => applied.push(t)}
-        onResetPolished={() => {}}
+        onResetPolished={() => {
+          resets += 1;
+        }}
         ownKeyHost={slowHost}
       />
     );
@@ -277,21 +283,7 @@ describe("PolishControl", () => {
     });
     expect(stopped).toContain(12);
 
-    // 3. Sign-out cancels active run immediately.
-    act(() => {
-      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
-    });
-    await act(async () => {
-      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
-      await Promise.resolve();
-    });
-    await act(async () => {
-      clearHalfDone(getStore());
-      await Promise.resolve();
-    });
-    expect(stopped).toContain(13);
-
-    // 4. Case switch cancels active run immediately.
+    // 3. Case switch cancels active run immediately.
     act(() => {
       el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
     });
@@ -302,7 +294,40 @@ describe("PolishControl", () => {
     act(() => {
       root!.render(renderWith(sampleCase("dc-2"), [newFact]));
     });
+    expect(stopped).toContain(13);
+
+    // 4. Sign-out cancels active run, drops a late reply completely, resets polished state, and shows nothing!
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+      await Promise.resolve();
+    });
+    const signOutEmitter = emitters[emitters.length - 1];
+    await act(async () => {
+      clearHalfDone(getStore());
+      await Promise.resolve();
+    });
     expect(stopped).toContain(14);
+    expect(resets).toBeGreaterThanOrEqual(1);
+    expect(el.querySelector('[data-testid="dispute-polish-area"]')).toBeNull();
+    expect(el.querySelector('[data-testid="dispute-polish-btn"]')).toBeNull();
+    // Even if the provider still delivers a valid rewrite after sign-out, it is dropped and nothing appears!
+    await act(async () => {
+      signOutEmitter({ event: "delta", text: newFact });
+      signOutEmitter({ event: "done" });
+      await Promise.resolve();
+    });
     expect(applied).toEqual([]);
+    expect(el.querySelector('[data-testid="dispute-polish-area"]')).toBeNull();
+
+    // After a fresh authenticated session begins, the control can show again.
+    await act(async () => {
+      beginDisputeSession();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(el.querySelector('[data-testid="dispute-polish-btn"]')).toBeTruthy();
   });
 });

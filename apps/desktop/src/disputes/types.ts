@@ -165,6 +165,7 @@ export interface DisputeListResult {
   cases: DisputeCase[];
   damaged: DamagedCase[];
   truncated?: boolean;
+  scanLimited?: boolean;
 }
 
 export type DisputeCallerRole = "owner" | "helper";

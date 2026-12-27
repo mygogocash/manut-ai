@@ -8,8 +8,18 @@ import { setLang } from "../i18n";
 import { getStore } from "../state/store";
 import { clearHalfDone } from "../app/signOutClear";
 import { parseBangkokTime } from "./deadlines";
-import { MockDisputesHost, resetDisputeRoleSyncCache, resolveDisputeScope, setDisputesHostForTest, type DisputesHost } from "./host";
 import {
+  beginDisputeSession,
+  MockDisputesHost,
+  nextDisputeRoleSyncSeq,
+  resetDisputeRoleSyncCache,
+  resetDisputeSessionForTest,
+  resolveDisputeScope,
+  setDisputesHostForTest,
+  type DisputesHost,
+} from "./host";
+import {
+  deadlineSourceText,
   DisputesSection,
   DisputesView,
   emptyDraft,
@@ -20,6 +30,16 @@ import { DisputeReminderEngine } from "./reminders";
 import type { DisputeCase, DisputeListResult } from "./types";
 
 const NOW = parseBangkokTime("2026-12-27T12:00")!;
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 function sampleCase(id: string, over: Partial<DisputeCase> = {}): DisputeCase {
   return {
@@ -97,6 +117,7 @@ beforeEach(() => {
   setLang("en");
   localStorage.clear();
   sessionStorage.clear();
+  resetDisputeSessionForTest();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 
@@ -112,6 +133,7 @@ afterEach(() => {
     container = null;
   }
   resetDisputeRoleSyncCache();
+  resetDisputeSessionForTest();
   setDisputesHostForTest(null);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -145,6 +167,45 @@ describe("DisputesView states and security", () => {
 
     const failedHtml = renderToString(<DisputesView {...viewProps({ state: { kind: "failed", code: "io_failed" } })} />);
     expect(failedHtml).toContain('data-testid="dispute-read-failed"');
+    // New case must stay disabled whenever the list is not ready (e.g. failed initial read).
+    expect(failedHtml).toMatch(/disabled=""[^>]*data-testid="dispute-new"|data-testid="dispute-new"[^>]*disabled=""/);
+
+    const roleSyncFailedHtml = renderToString(
+      <DisputesView {...viewProps({ state: { kind: "failed", code: "role_sync_failed", roleSync: true } })} />,
+    );
+    expect(roleSyncFailedHtml).toContain("Could not check who may see this. Try again.");
+
+    const scanLimitedHtml = renderToString(
+      <DisputesView
+        {...viewProps({
+          state: { kind: "ready", cases: [], damaged: [], truncated: true, scanLimited: true },
+        })}
+      />,
+    );
+    expect(scanLimitedHtml).toContain('data-testid="dispute-scan-limited-banner"');
+
+    // Unverified rules (`rechecked: false`) must explicitly say "not checked again" instead of "Rule checked".
+    const checkedEff = {
+      kind: "known" as const,
+      deadlineMs: NOW,
+      deadlineIso: new Date(NOW).toISOString(),
+      source: "rule" as const,
+      rule: {
+        id: "lazada_return_decision" as const,
+        marketplace: "lazada" as const,
+        anchor: "returnArrivedAt" as const,
+        rule: { kind: "calendar_days" as const, days: 2 },
+        sourceUrl: "https://example.test/rule",
+        sourceDate: "2026-06-05",
+        checkedDate: "2026-12-27",
+        thirdParty: false,
+        rechecked: true,
+      },
+    };
+    expect(deadlineSourceText(checkedEff)).toContain("Rule checked 2026-12-27");
+    const unverifiedEff = { ...checkedEff, rule: { ...checkedEff.rule, rechecked: false } };
+    expect(deadlineSourceText(unverifiedEff)).toContain("not checked again");
+    expect(deadlineSourceText(unverifiedEff)).not.toContain("Rule checked");
 
     const damagedHtml = renderToString(
       <DisputesView
@@ -245,7 +306,7 @@ describe("DisputesView states and security", () => {
 
   it("supports keyboard navigation, focus restoration on edit/damaged cancel, draft protection, and optimistic delete", async () => {
     const host = new MockDisputesHost({});
-    await host.syncRoles([{ workspace: "local", role: "owner" }], true);
+    await host.syncRoles([{ workspace: "local", role: "owner" }], true, nextDisputeRoleSyncSeq());
     const c1 = await host.save("local", "owner", {
       marketplace: "shopee",
       step: "shopee_return_decision",
@@ -380,6 +441,9 @@ describe("DisputesView states and security", () => {
       list(ws) {
         if (ws === "ws-a") return pendingA;
         return Promise.resolve({ cases: [sampleCase("b1", { orderNumber: "ORD-B-ONLY" })], damaged: [] });
+      },
+      async get() {
+        return null;
       },
       async save() {
         throw new Error("unused");
@@ -526,12 +590,26 @@ describe("DisputesView states and security", () => {
     expect(el.querySelector('[data-testid="dispute-input-order"]')).toBeNull();
     expect(host.control.roles).toEqual({});
 
-    // Sign back in (simulate clearing shops then signing into the owned workspace again).
+    // Remounting Library while sign-out revocation is still pending (store still holds old owner!) MUST stay shut
+    // and perform zero role syncs and zero case reads.
+    const callsBeforeRemount = host.control.calls.length;
+    act(() => {
+      root!.unmount();
+    });
+    root = createRoot(container!);
     await act(async () => {
-      getStore().dispatch({ type: "shops", list: [], current: null, left: [] });
+      root!.render(<DisputesSection host={host} />);
+      await Promise.resolve();
       await Promise.resolve();
     });
+    expect(container!.querySelector('[data-testid="disputes-section"]')?.getAttribute("data-state")).toBe("signed_out");
+    expect(container!.textContent).not.toContain(canaries[0]);
+    expect(host.control.calls).toHaveLength(callsBeforeRemount);
+    expect(host.control.roles).toEqual({});
+
+    // Sign back in through a fresh authenticated session + new shops snapshot -> saved case reloads, draft stays gone.
     await act(async () => {
+      beginDisputeSession(getStore().getState().shops);
       getStore().dispatch({
         type: "shops",
         list: [{ id: "ws-owner", name: "Owner Team", owner: "Fon", role: "owner" }],
@@ -540,10 +618,11 @@ describe("DisputesView states and security", () => {
       });
       await Promise.resolve();
       await Promise.resolve();
+      await Promise.resolve();
     });
     // Saved case reloads cleanly while the discarded draft canary is permanently gone.
-    expect(el.textContent).toContain(canaries[0]);
-    expect(el.textContent).not.toContain(draftCanary);
+    expect(container!.textContent).toContain(canaries[0]);
+    expect(container!.textContent).not.toContain(draftCanary);
 
     // Search localStorage, sessionStorage, notifications, console output, and IPC call metadata for any canary.
     const storageDump = [
@@ -565,5 +644,140 @@ describe("DisputesView states and security", () => {
     const listed = await host.list("ws-owner", "owner");
     expect(listed.cases).toHaveLength(1);
     expect(listed.cases[0].notes).toContain(canaries[2]);
+  });
+
+  it("recovers from a failed role sync on retry, keeps saved cases visible when follow-up read fails, and clears stale read error on recovery", async () => {
+    const host = new MockDisputesHost({});
+    setDisputesHostForTest(host);
+    // Initial role sync fails once: must NOT read cases, New case stays disabled, shows plain role-sync message.
+    host.control.failNextSync = "io_failed";
+    getStore().dispatch({
+      type: "shops",
+      list: [{ id: "ws-sync", name: "Sync Team", owner: "Fon", role: "owner" }],
+      current: "ws-sync",
+      left: [],
+    });
+
+    const el = mount(<DisputesSection host={host} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.control.calls).toEqual([]);
+    expect(el.querySelector('[data-testid="dispute-read-failed"]')?.textContent).toContain(
+      "Could not check who may see this. Try again.",
+    );
+    expect(el.querySelector<HTMLButtonElement>('[data-testid="dispute-new"]')?.disabled).toBe(true);
+
+    // Clicking Try again retries role sync (was NOT cached!), succeeds, and loads ready empty list.
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-retry"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(el.querySelector('[data-testid="dispute-empty"]')).toBeTruthy();
+    expect(el.querySelector<HTMLButtonElement>('[data-testid="dispute-new"]')?.disabled).toBe(false);
+
+    // Save a new case when the follow-up list() fails: saved case MUST still appear in the list AND read error shows.
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-new"]')!.click();
+    });
+    act(() => {
+      setInputValue(el.querySelector<HTMLInputElement>('[data-testid="dispute-input-order"]')!, "SHP-SAVED-ON-FAIL");
+    });
+    host.control.failNextRead = "io_failed";
+    await act(async () => {
+      el.querySelector<HTMLFormElement>('[data-testid="dispute-form"]')!.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(el.querySelectorAll('[data-testid="dispute-row"]')).toHaveLength(1);
+    expect(el.textContent).toContain("SHP-SAVED-ON-FAIL");
+    expect(el.querySelector('[data-testid="dispute-error"]')).toBeTruthy();
+
+    // A subsequent successful read clears the stale read error cleanly.
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-row"]')?.click();
+      await Promise.resolve();
+    });
+    // Trigger reload via editing and saving again cleanly.
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-edit"]')!.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLFormElement>('[data-testid="dispute-form"]')!.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(el.querySelector('[data-testid="dispute-error"]')).toBeNull();
+  });
+
+  it("drops an in-flight read on sign-out and switches cleanly on new sign-in as helper", async () => {
+    const readGate = deferred<DisputeListResult>();
+    const readEntered = deferred();
+    const base = new MockDisputesHost({});
+    const host: DisputesHost = {
+      kind: "mock",
+      syncRoles: (...a) => base.syncRoles(...a),
+      async list(ws, role) {
+        readEntered.resolve();
+        await readGate.promise;
+        return base.list(ws, role);
+      },
+      get: (...a) => base.get(...a),
+      save: (...a) => base.save(...a),
+      markReminded: (...a) => base.markReminded(...a),
+      delete: (...a) => base.delete(...a),
+      pickEvidence: (...a) => base.pickEvidence(...a),
+      removeEvidence: (...a) => base.removeEvidence(...a),
+      deleteEvidenceFiles: (...a) => base.deleteEvidenceFiles(...a),
+      dismissRetention: (...a) => base.dismissRetention(...a),
+      openCaseFolder: (...a) => base.openCaseFolder(...a),
+    };
+    setDisputesHostForTest(host);
+    getStore().dispatch({
+      type: "shops",
+      list: [{ id: "ws-inflight", name: "Team", owner: "Fon", role: "owner" }],
+      current: "ws-inflight",
+      left: [],
+    });
+
+    const el = mount(<DisputesSection host={host} />);
+    await readEntered.promise;
+    // Sign out while list() is still in flight.
+    await act(async () => {
+      clearHalfDone(getStore());
+      await Promise.resolve();
+    });
+    // In-flight list resolves late with private rows -> must be dropped completely!
+    await act(async () => {
+      readGate.resolve({ cases: [sampleCase("late", { orderNumber: "ORD-PRIVATE-LATE" })], damaged: [] });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(el.querySelector('[data-testid="disputes-section"]')?.getAttribute("data-state")).toBe("signed_out");
+    expect(el.textContent).not.toContain("ORD-PRIVATE-LATE");
+
+    // Sign in again as a HELPER -> shows owner_only and never shows owner cases.
+    await act(async () => {
+      beginDisputeSession(getStore().getState().shops);
+      getStore().dispatch({
+        type: "shops",
+        list: [{ id: "ws-inflight", name: "Team", owner: "Fon", role: "helper" }],
+        current: "ws-inflight",
+        left: [],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(el.querySelector('[data-testid="disputes-owner-only"]')).toBeTruthy();
+    expect(el.textContent).not.toContain("ORD-PRIVATE-LATE");
   });
 });

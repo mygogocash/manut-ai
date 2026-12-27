@@ -9,7 +9,7 @@
 // - Cancels any in-flight call immediately if facts change, the case switches, Stop is clicked, the component unmounts,
 //   or the person signs out, so a late reply can never re-insert an unticked fact or stale weight.
 import { Button } from "@manut/ui-kit";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { focusIfLost } from "../lib/focusLost";
 import {
@@ -24,6 +24,12 @@ import {
 } from "../runtime/ownKey";
 import { getHost } from "../sessions/host";
 import type { PolishSlotArgs } from "./EvidencePanel";
+import {
+  disputeSessionEpoch,
+  disputeSessionPhase,
+  isDisputeSessionShut,
+  onDisputeSessionChange,
+} from "./host";
 import {
   buildPolishPayload,
   resolveOwnKeyProvider,
@@ -73,6 +79,7 @@ export function PolishControl({
   ownKeyHost: providedHost,
 }: PolishControlProps) {
   const host = providedHost ?? getHost();
+  const sessionPhase = useSyncExternalStore(onDisputeSessionChange, disputeSessionPhase, disputeSessionPhase);
   const [provider, setProvider] = useState<Provider | null>(null);
   const [asking, setAsking] = useState(false);
   const [running, setRunning] = useState(false);
@@ -84,6 +91,8 @@ export function PolishControl({
   const triggerBtnRef = useRef<HTMLButtonElement>(null);
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
   const wasAskingRef = useRef(false);
+  const onResetRef = useRef(onResetPolished);
+  onResetRef.current = onResetPolished;
 
   const factKey = factSentences.join("\n");
   const latestFactKeyRef = useRef(factKey);
@@ -93,16 +102,18 @@ export function PolishControl({
 
   // Probe whether an own API key is saved; re-check whenever Settings > AI changes.
   useEffect(() => {
+    if (sessionPhase !== "active") return;
     let alive = true;
     const probe = () => {
+      if (isDisputeSessionShut()) return;
       void host
         .ownKeyStatus()
         .then((st) => {
-          if (!alive) return;
+          if (!alive || isDisputeSessionShut()) return;
           setProvider(resolveOwnKeyProvider(st, aiChoice().provider));
         })
         .catch(() => {
-          if (!alive) return;
+          if (!alive || isDisputeSessionShut()) return;
           setProvider(null);
         });
     };
@@ -112,24 +123,28 @@ export function PolishControl({
       alive = false;
       offChoice();
     };
-  }, [host]);
+  }, [host, sessionPhase]);
 
-  // Cancel any in-flight call immediately on case switch, fact/number edit, unmount, or deliberate sign-out so a late
-  // reply written from stale facts can never overwrite the current statement.
+  // Cancel any in-flight call immediately on case switch, fact/number edit, unmount, or sign-out so a late
+  // reply written from stale facts or before sign-out can never overwrite the statement or appear on screen.
   useEffect(() => {
-    const cancelAll = () => {
+    const cancelAll = (clearPolished: boolean) => {
       activeRunRef.current?.stop();
       activeRunRef.current = null;
       setRunning(false);
       setAsking(false);
       setError(null);
+      if (clearPolished) onResetRef.current();
     };
-    const offSignOut = onDisputeSignOut(cancelAll);
+    if (sessionPhase !== "active") {
+      cancelAll(true);
+    }
+    const offSignOut = onDisputeSignOut(() => cancelAll(true));
     return () => {
       offSignOut();
-      cancelAll();
+      cancelAll(false);
     };
-  }, [item.id, factKey]);
+  }, [item.id, factKey, sessionPhase]);
 
   // Focus Cancel when confirm dialog opens, and restore focus to trigger button when closed.
   useEffect(() => {
@@ -141,16 +156,17 @@ export function PolishControl({
     wasAskingRef.current = asking;
   }, [asking]);
 
-  // With no own key set or no ticked facts to rewrite, do NOT show the button.
-  if (provider === null || !hasContent || factSentences.length === 0) return null;
+  // While signed out / suspended, with no own key set, or with no ticked facts to rewrite, show nothing.
+  if (sessionPhase !== "active" || provider === null || !hasContent || factSentences.length === 0) return null;
 
   const company = PROVIDER_NAME[provider];
 
   const handleConfirmSend = async () => {
-    if (running) return;
+    if (running || isDisputeSessionShut()) return;
     setAsking(false);
     setError(null);
     const capturedFactKey = latestFactKeyRef.current;
+    const capturedEpoch = disputeSessionEpoch();
     let payload;
     try {
       payload = buildPolishPayload(factSentences, item.orderNumber);
@@ -163,7 +179,14 @@ export function PolishControl({
     const run = startOwnKeyPolish(host, provider, payload);
     activeRunRef.current = run;
     const res = await run.promise;
-    if (activeRunRef.current !== run || latestFactKeyRef.current !== capturedFactKey) return;
+    if (
+      activeRunRef.current !== run ||
+      latestFactKeyRef.current !== capturedFactKey ||
+      capturedEpoch !== disputeSessionEpoch() ||
+      isDisputeSessionShut()
+    ) {
+      return;
+    }
     activeRunRef.current = null;
     setRunning(false);
 
