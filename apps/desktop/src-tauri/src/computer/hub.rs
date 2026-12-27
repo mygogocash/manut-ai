@@ -1344,6 +1344,7 @@ mod tests {
         })));
         let before_mod_keys = stand.key_posted_fronts().len();
         let rep_mod = a.room.run(KEY, &key_args);
+        a.room.wait_abandoned();
         assert!(rep_mod.error && rep_mod.text.contains("took over"), "{}", rep_mod.text);
         assert_eq!(stand.key_posted_fronts().len(), before_mod_keys, "genuine modifier press must abort before desk.key");
         assert!(!a.room.run(LOOK, &look).error);
@@ -1371,6 +1372,7 @@ mod tests {
         })));
         let before_keys = stand.key_posted_fronts().len();
         let rep_stop = a.room.run(KEY, &key_args);
+        a.room.wait_abandoned();
         assert!(rep_stop.error && rep_stop.text.contains("stopped by the person"), "{}", rep_stop.text);
         assert_eq!(stand.key_posted_fronts().len(), before_keys, "Stop during activation must never call desk.key");
         assert!(!a.room.is_self_activating(Some(TEXTEDIT)), "Stop during activation must clear self_activating");

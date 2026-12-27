@@ -970,6 +970,11 @@ impl Room {
         self.control.is_self_activating(pid)
     }
 
+    #[cfg(test)]
+    pub(crate) fn wait_abandoned(&self) {
+        self.control.wait_abandoned();
+    }
+
     pub fn is_busy(&self) -> bool {
         self.control.is_busy() || !self.state.lock().unwrap_or_else(|e| e.into_inner()).grants.is_empty()
     }

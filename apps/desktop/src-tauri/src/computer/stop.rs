@@ -611,6 +611,13 @@ impl Control {
         }
     }
 
+    /// Waits on the control condvar until every abandoned OS desk worker thread has exited (test helper).
+    #[cfg(test)]
+    pub fn wait_abandoned(&self) {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self.cv.wait_while(st, |s| s.abandoned > 0).unwrap_or_else(|e| e.into_inner());
+    }
+
     /// True while Manut is actively bringing `pid` to the front (or within the short grace window right after), so
     /// synthetic AppKit modifier-flag events for `pid` do not trigger C4 take over. Never fails open on `pid == None`.
     #[cfg(any(target_os = "macos", test))]
