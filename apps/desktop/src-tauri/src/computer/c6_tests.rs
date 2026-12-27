@@ -2126,3 +2126,125 @@ fn type_text_concurrent_edit_refuses_with_append_held_changed() {
     assert!(err.contains("holds other text") && err.contains("nothing was added") && !err.contains("in place of everything"), "{err}");
     assert_eq!(s.again(&handle).unwrap().value.as_deref(), Some("Changed by person"));
 }
+
+/// Capturing a masked picture binds both the AX tree and ScreenCaptureKit capture to one stable `window_number`
+/// (`CGWindowID`): reordering same-sized windows cannot swap pixels under a different window's mask plan, and any
+/// window-ID mismatch fails closed with no picture sent.
+#[test]
+fn window_capture_binds_stable_window_id_and_refuses_mismatch() {
+    use super::room::capture_masked_window_on;
+    use super::stand::window_number;
+
+    let s = Arc::new(Stand::new());
+    // Two identical-size windows: slot 0 ("Clean", blue pixels) vs slot 1 ("Other", red pixels).
+    s.change(TEXTEDIT, 0, 0, |x| x.frame = [100, 80, 600, 400]);
+    s.change(TEXTEDIT, 1, 0, |x| x.frame = [100, 80, 600, 400]);
+    let s_swap = Arc::clone(&s);
+    let swapped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sw_cb = Arc::clone(&swapped);
+    s.on_frame(Some(Arc::new(move |_pid, slot| {
+        if slot == 0 && !sw_cb.swap(true, Ordering::SeqCst) {
+            // Reorder AXWindows right during capture so slot 1 moves to index 0 and slot 0 moves to index 1.
+            s_swap.reorder_windows(TEXTEDIT, vec![1, 0]);
+        }
+        let color = if slot == 0 { [20, 40, 220, 255] } else { [220, 20, 40, 255] };
+        Some(RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], color))
+    })));
+    let wid0 = window_number(TEXTEDIT, 0);
+    let wid1 = window_number(TEXTEDIT, 1);
+
+    // 1. Even when AXWindows reorders mid-capture, `capture_masked_window_on` captures slot 0 by its bound window ID
+    //    and re-reads slot 0 by `wid0` (never mixing slot 1's red pixels).
+    let (frame, _) = capture_masked_window_on(s.as_ref(), TEXTEDIT, 0, Some(wid0)).expect("bound capture succeeds");
+    assert_eq!(&frame.pixels[0..4], &[20, 40, 220, 255], "must capture bound slot 0 pixels, not swapped slot 1");
+
+    // 2. If the caller bound `wid0` while index 0 now holds `wid1`, fail closed before capturing.
+    let Err(err_pre) = capture_masked_window_on(s.as_ref(), TEXTEDIT, 0, Some(wid0)) else {
+        panic!("expected window identity mismatch error");
+    };
+    assert!(err_pre.contains("changed identity"), "{err_pre}");
+
+    // 3. If the capture backend reports a mismatched window ID, fail closed on both `get_app_state` and `snap::take`.
+    s.reorder_windows(TEXTEDIT, vec![0, 1]);
+    s.set_capture_window_id_override(Some(wid1));
+    let r = room_with(s.clone());
+    let out = look_with_picture(&r, "TextEdit");
+    assert!(out.image.is_none(), "mismatched captured window ID must fail closed with no picture");
+    assert!(out.text.contains("did not match the bound window identity"), "{}", out.text);
+    let super::snap::Taken::Snapshot(sn) = super::snap::take(s.as_ref(), true) else {
+        panic!("expected Snapshot");
+    };
+    assert!(sn.picture.is_none() && sn.no_picture);
+    assert!(
+        sn.no_picture_why.as_deref().is_some_and(|w| w.contains("did not match the bound window identity")),
+        "{:?}",
+        sn.no_picture_why
+    );
+}
+
+/// Re-verifying the privacy-relevant AX snapshot around capture fails closed (sending no picture) whenever a node's
+/// value or secure subrole changes in-place during capture even if its screen frame does not move.
+#[test]
+fn in_place_sensitive_change_during_capture_fails_closed_with_no_picture() {
+    // 1. In-place text mutation to a payment card number with an identical frame -> fail closed on look & snap.
+    let s = Arc::new(Stand::new());
+    let mut note = f("AXStaticText", "Summary");
+    note.value = Some("Order ready".into());
+    note.frame = [120, 110, 300, 24];
+    s.add_window(TEXTEDIT, "Live Change", vec![f("AXWindow", "Live Change"), note]);
+    s.change(TEXTEDIT, 2, 0, |x| x.frame = [100, 80, 600, 400]);
+    s.change(TEXTEDIT, 2, 1, |x| x.frame = [120, 110, 300, 24]);
+    s.reorder_windows(TEXTEDIT, vec![2, 0, 1]);
+    s.focus_window(TEXTEDIT, Some(2));
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let s_mut = Arc::clone(&s);
+    let calls_cb = Arc::clone(&calls);
+    s.on_frame(Some(Arc::new(move |_pid, _slot| {
+        // Mutate the text value in-place (keeping frame [120, 110, 300, 24] unchanged) on every capture so post-
+        // capture privacy snapshot verification detects the change even after `wait_for_calm`'s settle samples.
+        let n = calls_cb.fetch_add(1, Ordering::SeqCst);
+        s_mut.change(TEXTEDIT, 2, 1, |x| {
+            x.value = Some(format!("Card {} ({n})", synth_luhn_card(n % 10)));
+        });
+        Some(RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [240, 240, 240, 255]))
+    })));
+
+    let r = room_with(s.clone());
+    let out = look_with_picture(&r, "TextEdit");
+    assert!(out.image.is_none(), "in-place sensitive text mutation during capture must fail closed");
+    assert!(out.text.contains("contents changed while capturing"), "{}", out.text);
+    let super::snap::Taken::Snapshot(sn) = super::snap::take(s.as_ref(), true) else {
+        panic!("expected Snapshot");
+    };
+    assert!(sn.picture.is_none() && sn.no_picture);
+    assert!(
+        sn.no_picture_why.as_deref().is_some_and(|w| w.contains("contents changed while capturing")),
+        "{:?}",
+        sn.no_picture_why
+    );
+
+    // 2. In-place subrole flip to `AXSecureTextField` with an identical frame -> fail closed.
+    let s2 = Arc::new(Stand::new());
+    let mut field = f("AXTextField", "Code");
+    field.value = Some("abc".into());
+    s2.add_window(TEXTEDIT, "Secure Flip", vec![f("AXWindow", "Secure Flip"), field]);
+    s2.change(TEXTEDIT, 2, 0, |x| x.frame = [100, 80, 600, 400]);
+    s2.change(TEXTEDIT, 2, 1, |x| x.frame = [120, 110, 200, 24]);
+    s2.reorder_windows(TEXTEDIT, vec![2, 0, 1]);
+    s2.focus_window(TEXTEDIT, Some(2));
+    let flip_n = Arc::new(AtomicUsize::new(0));
+    let s2_mut = Arc::clone(&s2);
+    let fn_cb = Arc::clone(&flip_n);
+    s2.on_frame(Some(Arc::new(move |_pid, _slot| {
+        let k = fn_cb.fetch_add(1, Ordering::SeqCst);
+        s2_mut.change(TEXTEDIT, 2, 1, |x| {
+            x.subrole = if k % 2 == 0 { "AXSecureTextField" } else { "" };
+        });
+        Some(RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [240, 240, 240, 255]))
+    })));
+    let r2 = room_with(s2.clone());
+    let out2 = look_with_picture(&r2, "TextEdit");
+    assert!(out2.image.is_none(), "in-place secure subrole flip during capture must fail closed");
+    assert!(out2.text.contains("contents changed while capturing"), "{}", out2.text);
+}

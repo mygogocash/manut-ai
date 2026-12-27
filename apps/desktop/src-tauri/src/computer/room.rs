@@ -187,6 +187,11 @@ pub trait Desk: Send + Sync {
     fn capture_rgba_within(&self, pid: i32, window: usize, _budget: Duration) -> Result<Option<RgbaFrame>, String> {
         self.capture_rgba(pid, window)
     }
+    /// Captures a specific window of app `pid` bound by its stable `CGWindowID` (`target_wid`), returning both the
+    /// captured frame and the confirmed window ID captured so the caller can fail closed on any identity mismatch.
+    fn capture_rgba_by_number(&self, _pid: i32, _target_wid: u32) -> Result<Option<(RgbaFrame, u32)>, String> {
+        Ok(None)
+    }
     /// Screen bounds in whole Quartz points `[x, y, w, h]` for UTF-16 character range `(utf16_start, utf16_len)` inside
     /// `handle` (`AXBoundsForRange` on macOS), or `None` when the app does not answer it.
     fn text_bounds(&self, _handle: &Handle, _utf16_start: usize, _utf16_len: usize) -> Option<[i64; 4]> {
@@ -1025,7 +1030,7 @@ impl Room {
             return None;
         }
         let win_idx = window_index_for_number(self.desk.as_ref(), pid, window_number)?;
-        let (rgba, _) = capture_masked_window_on(self.desk.as_ref(), pid, win_idx).ok()?;
+        let (rgba, _) = capture_masked_window_on(self.desk.as_ref(), pid, win_idx, window_number).ok()?;
         let cropped = rgba.crop([fx as f64, fy as f64, w as f64, h as f64])?;
         let png = self.desk.encode_png(&cropped).ok()?;
         (png.len() <= CARD_PICTURE_BYTES).then(|| super::hub::base64(&png))
@@ -1445,7 +1450,7 @@ impl Room {
             return None;
         }
         let win_idx = window_index_for_number(self.desk.as_ref(), pid, window_number)?;
-        let (rgba, _) = capture_masked_window_on(self.desk.as_ref(), pid, win_idx).ok()?;
+        let (rgba, _) = capture_masked_window_on(self.desk.as_ref(), pid, win_idx, window_number).ok()?;
         let crop_x = (x - SPOT_HALF_W).max(window_frame[0] as f64);
         let crop_y = (y - SPOT_HALF_H).max(window_frame[1] as f64);
         let crop_x2 = (x + SPOT_HALF_W).min((window_frame[0] + window_frame[2]) as f64);
@@ -1554,7 +1559,7 @@ impl Room {
                 reply.text.push_str("\n\nNo picture: macOS has not given Manut AI Screen capture. The person can turn it on in Settings › Computer.");
             } else {
                 let pic_idx = win_num.and_then(|num| window_index_for_number(self.desk.as_ref(), app.pid, Some(num))).unwrap_or(cur_idx);
-                match capture_masked_window_on(self.desk.as_ref(), app.pid, pic_idx) {
+                match capture_masked_window_on(self.desk.as_ref(), app.pid, pic_idx, win_num) {
                     Ok((rgba, _)) => match self.desk.encode_png(&rgba) {
                         Ok(png) => reply.image = Some(png),
                         Err(e) => reply.text.push_str(&format!("\n\nNo picture: {e}")),
@@ -2055,7 +2060,7 @@ impl Room {
                         }
                         // Verify the spot's masked pixels still match what the person approved on the card (ignoring
                         // thin blinking carets <= CARET_PX).
-                        let (cur_rgba, _) = capture_masked_window_on(desk.as_ref(), pid, win_idx)
+                        let (cur_rgba, _) = capture_masked_window_on(desk.as_ref(), pid, win_idx, window_number)
                             .map_err(|_| "Could not verify the spot picture before clicking, so nothing was clicked. Look again.")?;
                         let cur_spot = cur_rgba
                             .crop(spot_crop)
@@ -2173,14 +2178,55 @@ fn window_index_for_number(desk: &dyn Desk, pid: i32, target_num: Option<u32>) -
     nums.into_iter().position(|n| n == Some(want))
 }
 
-/// Captures a single window and paints solid opaque rectangles over every sensitive region (password fields,
-/// payment cards, bank accounts, national IDs, phone numbers, and `LINK_PATHS` approval links in single or split
-/// elements and in Vision-recognized text/QR codes) against the LIVE tree and LIVE element frames.
+/// Privacy-relevant fingerprint of one AX element used to bracket screenshot capture so any in-place change to
+/// element identity, role/subrole/secure state, label, value, URL/address, or tree path fails closed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PrivacyNodeSnap {
+    depth: usize,
+    role: String,
+    subrole: String,
+    label: String,
+    value: Option<String>,
+    address: Option<String>,
+    window: Option<u32>,
+    path: Vec<usize>,
+}
+
+fn privacy_snapshot_of(desk: &dyn Desk, raw_nodes: &[Node]) -> (Vec<PrivacyNodeSnap>, Vec<Option<[i64; 4]>>) {
+    let mut snaps = Vec::with_capacity(raw_nodes.len());
+    let mut frames = Vec::with_capacity(raw_nodes.len());
+    for n in raw_nodes {
+        let place = desk.place(&n.handle);
+        snaps.push(PrivacyNodeSnap {
+            depth: n.depth,
+            role: n.role.clone(),
+            subrole: n.subrole.clone(),
+            label: n.label.clone(),
+            value: n.value.clone(),
+            address: n.address.clone(),
+            window: place.as_ref().and_then(|p| p.window),
+            path: place.as_ref().map(|p| p.path.clone()).unwrap_or_default(),
+        });
+        frames.push(place.and_then(|p| p.frame));
+    }
+    (snaps, frames)
+}
+
+/// Captures a single window bound by its stable `CGWindowID` (`window_number`) and paints solid opaque rectangles over
+/// every sensitive region (password fields, payment cards, bank accounts, national IDs, phone numbers, and `LINK_PATHS`
+/// approval links in single or split elements and in Vision-recognized text/QR codes) against the LIVE tree and LIVE
+/// element frames.
 ///
-/// Fails closed if the window is Manut AI's own, locked, lacks permissions, is incomplete, has unreadable frames,
-/// shifted frames during capture, or if the Vision link check fails or takes longer than 1 second. Shared by
-/// `get_app_state { picture: true }`, card previews, and the snapshot key (`snap.rs`).
-pub(crate) fn capture_masked_window_on(desk: &dyn Desk, pid: i32, win_idx: usize) -> Result<(RgbaFrame, Vec<Node>), String> {
+/// Fails closed if the window is Manut AI's own, locked, lacks permissions, lacks a stable window ID, mismatches the
+/// bound window ID, is incomplete, has unreadable frames, shifts frames or changes any privacy-relevant AX node state
+/// during capture, or if the Vision link check fails or takes longer than 1 second. Shared by `get_app_state { picture:
+/// true }`, card previews, and the snapshot key (`snap.rs`).
+pub(crate) fn capture_masked_window_on(
+    desk: &dyn Desk,
+    pid: i32,
+    win_idx: usize,
+    expected_window_number: Option<u32>,
+) -> Result<(RgbaFrame, Vec<Node>), String> {
     if !desk.accessibility() {
         return Err(NO_ACCESSIBILITY.into());
     }
@@ -2190,22 +2236,38 @@ pub(crate) fn capture_masked_window_on(desk: &dyn Desk, pid: i32, win_idx: usize
     if !desk.screen() {
         return Err("macOS has not given Manut AI Screen capture. The person can turn it on in Settings › Computer.".into());
     }
-    let titles = desk.windows(pid)?;
-    let raw_title = titles.get(win_idx).map(|t| clean(t)).ok_or("that window is no longer open")?;
-    if own_window(&raw_title, &[]) {
+    let raw_nodes: Vec<Node> = desk.tree(pid, win_idx)?.into_iter().take(MAX_NODES).collect();
+    let root = raw_nodes.first().ok_or("that window is no longer open")?;
+    let root_win = desk.window_of(&root.handle).ok_or("that window is no longer open")?;
+    let root_title = clean(&root_win.title);
+    let root_addrs: Vec<String> = root_win.addresses.iter().map(|a| clean(a)).collect();
+    if own_window(&root_title, &root_addrs) {
         return Err(OWN_PAGE.into());
     }
-    let raw_nodes = desk.tree(pid, win_idx)?;
+    // Bind the walked AX tree to its single stable `CGWindowID` (`window_number`) BEFORE planning masks or capturing.
+    let expected_wid = root_win
+        .number
+        .or_else(|| desk.place(&root.handle).and_then(|p| p.window))
+        .ok_or("this window has no stable window number, so no picture was sent")?;
+    if expected_window_number.is_some_and(|want| want != expected_wid) {
+        return Err("the window changed identity before capturing the picture, so no picture was sent".into());
+    }
+    // Snapshot every privacy-relevant pre-capture AX attribute (role, subrole/secure state, label, raw value, address,
+    // window ID, path, and frame) BEFORE mask planning or screenshot capture.
+    let (privacy_before, frames_before) = privacy_snapshot_of(desk, &raw_nodes);
+    if privacy_before.iter().any(|s| s.window.is_some_and(|w| w != expected_wid)) {
+        return Err("the window changed identity while reading its tree, so no picture was sent".into());
+    }
     // Track whether any raw `AXValue` held invisible format chars (`\p{Cf}`) before `Room::tidy` strips them: if so,
     // cleaned UTF-16 offsets would diverge from the live `AXValue`, so promote that node to whole-control painting.
-    let mut raw_val_had_format: Vec<bool> = Vec::with_capacity(raw_nodes.len().min(MAX_NODES));
-    let mut nodes: Vec<Node> = Vec::with_capacity(raw_nodes.len().min(MAX_NODES));
-    for raw in raw_nodes.into_iter().take(MAX_NODES) {
+    let mut raw_val_had_format: Vec<bool> = Vec::with_capacity(raw_nodes.len());
+    let mut nodes: Vec<Node> = Vec::with_capacity(raw_nodes.len());
+    for raw in raw_nodes {
         raw_val_had_format.push(raw.value.as_deref().is_some_and(|v| v.chars().any(format_char)));
         nodes.push(Room::tidy(raw));
     }
     let addresses: Vec<String> = nodes.iter().filter_map(|n| n.address.clone()).collect();
-    if own_window(&raw_title, &addresses) {
+    if own_window(&root_title, &addresses) {
         return Err(OWN_PAGE.into());
     }
     let complete = tree_is_complete(&nodes);
@@ -2245,7 +2307,6 @@ pub(crate) fn capture_masked_window_on(desk: &dyn Desk, pid: i32, win_idx: usize
         out
     };
 
-    let frames_before: Vec<Option<[i64; 4]>> = nodes.iter().map(|n| desk.place(&n.handle).and_then(|p| p.frame)).collect();
     let lines_before = query_link_lines(&nodes, &plan.link_lines);
     if !desk.accessibility() {
         return Err(NO_ACCESSIBILITY.into());
@@ -2253,12 +2314,39 @@ pub(crate) fn capture_masked_window_on(desk: &dyn Desk, pid: i32, win_idx: usize
     if desk.locked() {
         return Err(LOCKED.into());
     }
-    let mut rgba = desk
-        .capture_rgba(pid, win_idx)?
+    // Capture strictly by the bound stable window ID (`expected_wid`) and verify the captured window ID matches.
+    let (mut rgba, captured_wid) = desk
+        .capture_rgba_by_number(pid, expected_wid)?
         .ok_or("the window picture could not be captured for masking.")?;
-    let frames_after: Vec<Option<[i64; 4]>> = nodes.iter().map(|n| desk.place(&n.handle).and_then(|p| p.frame)).collect();
+    if captured_wid != expected_wid {
+        return Err("the captured window did not match the bound window identity, so no picture was sent".into());
+    }
+    // Re-read the bound window's live AX tree and frames AFTER capture to confirm window identity, frames, and every
+    // privacy-relevant AX attribute stayed unchanged across capture.
+    let after_idx = window_index_for_number(desk, pid, Some(expected_wid))
+        .ok_or("the bound window closed or changed identity while capturing the picture, so no picture was sent")?;
+    let raw_after: Vec<Node> = desk.tree(pid, after_idx)?.into_iter().take(MAX_NODES).collect();
+    let root_after = raw_after.first().ok_or("the bound window closed while capturing the picture, so no picture was sent")?;
+    let root_win_after = desk
+        .window_of(&root_after.handle)
+        .ok_or("the bound window closed while capturing the picture, so no picture was sent")?;
+    let root_after_wid = root_win_after
+        .number
+        .or_else(|| desk.place(&root_after.handle).and_then(|p| p.window));
+    if root_after_wid != Some(expected_wid) {
+        return Err("the bound window changed identity while capturing the picture, so no picture was sent".into());
+    }
+    let root_title_after = clean(&root_win_after.title);
+    let root_addrs_after: Vec<String> = root_win_after.addresses.iter().map(|a| clean(a)).collect();
+    if own_window(&root_title_after, &root_addrs_after) {
+        return Err(OWN_PAGE.into());
+    }
+    let (privacy_after, frames_after) = privacy_snapshot_of(desk, &raw_after);
     if frames_after != frames_before {
         return Err("the window moved while capturing the picture, so sensitive fields could not be aligned and no picture was sent".into());
+    }
+    if privacy_after != privacy_before {
+        return Err("the window contents changed while capturing the picture, so sensitive fields could not be verified and no picture was sent".into());
     }
     // Re-query `AXBoundsForRange` after capture so an internal scroll inside a fixed-frame `AXTextArea` mid-capture
     // falls back to painting the whole control instead of painting the wrong scrolled line.

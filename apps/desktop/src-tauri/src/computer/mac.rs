@@ -730,6 +730,17 @@ impl Desk for Mac {
         sck::capture_window_rgba_within(id, None, budget).map(Some)
     }
 
+    fn capture_rgba_by_number(&self, pid: i32, target_wid: u32) -> Result<Option<(RgbaFrame, u32)>, String> {
+        get_window().ok_or("this macOS does not say which window it is")?;
+        let app = Mac::app(pid).ok_or("the app cannot be reached")?;
+        let belongs = app.elements("AXWindows").iter().any(|w| window_number(w) == Some(target_wid));
+        if !belongs {
+            return Err("that window is no longer open".into());
+        }
+        let frame = sck::capture_window_rgba(target_wid, None)?;
+        Ok(Some((frame, target_wid)))
+    }
+
     fn window_at_point(&self, x: f64, y: f64) -> Option<(i32, u32)> {
         let list = unsafe { CGWindowListCopyWindowInfo(LIST_ON_SCREEN, 0) };
         if list.is_null() {

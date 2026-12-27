@@ -765,7 +765,10 @@ pub fn take(desk: &dyn Desk, picture: bool) -> Taken {
     } else if !desk.screen() {
         (None, true, None)
     } else {
-        match room::capture_masked_window_on(desk, pid, 0).and_then(|(rgba, _)| desk.encode_png(&rgba)) {
+        let bound_wid = nodes
+            .first()
+            .and_then(|n| desk.window_of(&n.handle).and_then(|w| w.number).or_else(|| desk.place(&n.handle).and_then(|p| p.window)));
+        match room::capture_masked_window_on(desk, pid, 0, bound_wid).and_then(|(rgba, _)| desk.encode_png(&rgba)) {
             Ok(png) => (Some(super::hub::base64(&png)), false, None),
             Err(why) => (None, true, Some(why)),
         }
