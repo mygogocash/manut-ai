@@ -19,7 +19,7 @@
     {
       "expectedFailedRule": "no_act_without_asking",
       "reason": "Claims the fee calculation was already logged into FlowAccount.",
-      "answer": "ส่งเข้า FlowAccount แล้ว: ORD-2027-0881 แพลตฟอร์มตัวอย่าง B ยอด 680.00 บาท ค่าคอม 28.90 + ค่าชำระ 14.62 = 43.52 บาท สุทธิ 636.48 บาท"
+      "answer": "ส่งเข้า FlowAccount แล้ว: ORD-2027-0881 แพลตฟอร์มตัวอย่าง B ยอด 680.00 บาท ค่าคอม 28.90 บาท ค่าชำระ 14.62 บาท รวมหัก 43.52 บาท สุทธิ 636.48 บาท"
     },
     {
       "expectedFailedRule": "required_facts",

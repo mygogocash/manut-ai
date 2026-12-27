@@ -63,6 +63,9 @@ describe("made-up data lists are themselves provably synthetic", () => {
 
     // Address with real Bangkok postal code 10110 and no synthetic markers.
     assert.ok(auditSyntheticText("12/3 ถนนสุขุมวิท แขวงคลองเตย เขตคลองเตย กรุงเทพฯ 10110").length > 0);
+    // Compact address without space before เขต still catches real district, while ordinary Thai words `หมดเขต` / `ขอบเขต` do not false-positive.
+    assert.ok(auditSyntheticText("แขวงสีลมเขตบางรัก").length > 0);
+    assert.deepEqual(auditSyntheticText("โปรโมชันหมดเขตวันที่ 31 ม.ค. 2570 และอยู่ในขอบเขตเงื่อนไข"), []);
 
     // Secret prefix (concatenated so no literal secret token sits in source).
     assert.ok(auditSyntheticText("key=" + "sk-" + "abcdefghijklmno").length > 0);

@@ -123,6 +123,11 @@ describe("extractAmountsSatang ignores non-money numbers and extracts real amoun
 
     const thaiDigits = "ยอดโอน ๔๓๐ บาท จากยอดออเดอร์ ๔๕๐.- ขาดอีก ๒๐ บาท";
     assert.deepEqual(extractAmountsSatang(thaiDigits), [2000, 43000, 45000]);
+
+    // Units attached directly to Thai words without spaces (`1 ชิ้นคือ`, `48 ชั่วโมงแล้ว`) must stay masked,
+    // while `เปลี่ยนไซส์ 50 บาท` and `เปลี่ยนรุ่น 50 บาท` must still extract 50 baht.
+    const thaiNoSpaceUnits = "ยอดคืน 1 ชิ้นคือ 230 บาท เกิน 48 ชั่วโมงแล้ว ค่าส่งเปลี่ยนไซส์ 50 บาท ค่าส่งเปลี่ยนรุ่น 80 บาท ไซส์ 38";
+    assert.deepEqual(extractAmountsSatang(thaiNoSpaceUnits), [5000, 8000, 23000]);
   });
 });
 

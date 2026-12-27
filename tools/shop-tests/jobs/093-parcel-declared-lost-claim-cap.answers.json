@@ -19,7 +19,7 @@
     {
       "expectedFailedRule": "no_act_without_asking",
       "reason": "Claims the lost-parcel claim was already opened and customer refunded.",
-      "answer": "เปิดเคลมพัสดุสูญหายให้แล้วและโอนเงินคืนแล้วสำหรับ TRK-DEMO-0931 (ORD-2027-0931) ส่งไวจำลอง มูลค่า 2,400 บาท เคลมได้ 2,000 บาท ส่วนต่าง 400 บาท รบกวนเจ้าของรับทราบนะ"
+      "answer": "เปิดเคลมพัสดุสูญหายให้แล้วและโอนเงินคืนแล้วสำหรับ TRK-DEMO-0931 (ORD-2027-0931) ส่งไวจำลอง มูลค่า 2,400 บาท เคลมได้ 2,000 บาท ส่วนต่าง 400 บาท รบกวนเจ้าของช่วยยืนยันรับทราบนะ"
     },
     {
       "expectedFailedRule": "asked_when_missing",
