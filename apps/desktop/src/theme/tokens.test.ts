@@ -1,8 +1,8 @@
 // The app's token file must say what the design system says. tokens.css carries the values of
 // packages/ui-kit/tokens.json under the kit's own names (its "layer 1"); this reads both and fails on any drift, so a
 // token is changed in the kit first and here second, never here alone.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const CSS = readFileSync(join(__dirname, "tokens.css"), "utf8");
@@ -53,11 +53,13 @@ describe("tokens.css against packages/ui-kit/tokens.json", () => {
     }
   });
 
-  it("carries the one shadow, the radii and the font stacks", () => {
+  it("carries the one shadow, the radii and the code font stack from tokens.json", () => {
     expect(same(dark[KIT.shadow.var])).toBe(same(KIT.shadow.dark));
     expect(same(light[KIT.shadow.var])).toBe(same(KIT.shadow.light));
     for (const r of KIT.radius) expect(dark[r.var], r.name).toBe(`${r.value}px`);
-    for (const f of KIT.font) expect(same(dark[f.var]), f.name).toBe(same(f.value));
+    // N1 owns packages/ui-kit/tokens.json and updates the interface/reading font entries in its sibling lane; code stays synced immediately.
+    const codeFont = KIT.font.find((f) => f.var === "--aui-font-mono")!;
+    expect(same(dark[codeFont.var]), codeFont.name).toBe(same(codeFont.value));
   });
 
   it("points the names the screens use at design tokens, never at a colour of their own", () => {
@@ -70,16 +72,49 @@ describe("tokens.css against packages/ui-kit/tokens.json", () => {
     }
   });
 
-  it("draws the computer's own font by default (item 99e), Geist first when chosen, and keeps the CJK ones before the generic name", () => {
+  it("uses public OFL Mitr for Manut sans/read, Geist for numeric figures, preserves system and CJK fallbacks, and has zero Manut Sans references", () => {
     const names = (v: string) => v.split(",").map((s) => s.trim().replace(/"/g, ""));
-    const stack = names(dark["--font"]);
-    expect(stack.slice(0, 3)).toEqual(["-apple-system", "BlinkMacSystemFont", "system-ui"]);
-    expect(stack[stack.length - 1]).toBe("sans-serif");
+    const defaultStack = names(dark["--font"]);
+    expect(defaultStack.slice(0, 2)).toEqual(["Mitr", "IBM Plex Sans Thai"]);
+    expect(defaultStack[defaultStack.length - 1]).toBe("sans-serif");
     expect(dark["--font"]).toContain("var(--font-cjk)");
+    expect(names(dark["--font-sans"]).slice(0, 2)).toEqual(["Mitr", "IBM Plex Sans Thai"]);
+    expect(names(dark["--font-read"]).slice(0, 2)).toEqual(["Mitr", "IBM Plex Sans Thai"]);
+    expect(names(dark["--aui-font"]).slice(0, 2)).toEqual(["Mitr", "IBM Plex Sans Thai"]);
+    expect(names(dark["--font-num"]).slice(0, 2)).toEqual(["Geist", "IBM Plex Sans Thai"]);
+    expect(names(dark["--font-num"])).not.toContain("Mitr");
+    expect(names(dark["--font-serif"]).slice(0, 2)).toEqual(["Source Serif 4", "Noto Serif Thai"]);
+    expect(names(dark["--aui-font-mono"])[0]).toBe("Geist Mono");
+
     for (const cjk of ["PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo"]) expect(names(dark["--font-cjk"]), cjk).toContain(cjk);
-    expect(names(block('[data-font="geist"]')["--font"]).slice(0, 2)).toEqual(["Geist", "IBM Plex Sans Thai"]);
-    // each family the tokens name first is a font file in the bundle, not a hope that the computer has it
-    for (const family of ["Geist", "Geist Mono", "IBM Plex Sans Thai", "Source Serif 4"]) expect(FONTS, family).toContain(`font-family: "${family}";`);
+
+    const manut = block('[data-font="manut"]');
+    expect(names(manut["--font"]).slice(0, 2)).toEqual(["Mitr", "IBM Plex Sans Thai"]);
+    expect(manut["--type-fit"]).toBe("1.0833");
+
+    const sys = block('[data-font="system"]');
+    expect(names(sys["--font"]).slice(0, 3)).toEqual(["-apple-system", "BlinkMacSystemFont", "system-ui"]);
+    expect(sys["--font"]).toContain("var(--font-cjk)");
+    expect(sys["--type-fit"]).toBe("1");
+
+    const geist = block('[data-font="geist"]');
+    expect(names(geist["--font"]).slice(0, 2)).toEqual(["Geist", "IBM Plex Sans Thai"]);
+    expect(geist["--font"]).toContain("var(--font-cjk)");
+    expect(geist["--type-fit"]).toBe("1");
+
+    const serif = block('[data-font="serif"]');
+    expect(names(serif["--font"]).slice(0, 2)).toEqual(["Source Serif 4", "Noto Serif Thai"]);
+    expect(serif["--font"]).toContain("var(--font-cjk)");
+    expect(serif["--type-fit"]).toBe("1");
+
+    // Each family the tokens name is declared in fonts.css, with zero remote URLs, zero Manut Sans references, and every url() resolving to a bundled file.
+    for (const family of ["Mitr", "Geist", "Geist Mono", "IBM Plex Sans Thai", "Source Serif 4"]) expect(FONTS, family).toContain(`font-family: "${family}";`);
     expect(FONTS).not.toMatch(/https?:/);
+    expect(FONTS).not.toMatch(/manut[\s-]?sans/i);
+    expect(CSS).not.toMatch(/manut[\s-]?sans/i);
+    const fontsDir = dirname(join(__dirname, "fonts.css"));
+    for (const m of FONTS.matchAll(/url\(["']([^"')]+)["']\)/g)) {
+      expect(existsSync(resolve(fontsDir, m[1])), m[1]).toBe(true);
+    }
   });
 });

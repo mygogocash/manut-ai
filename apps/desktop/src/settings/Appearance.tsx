@@ -37,6 +37,7 @@ const SIZES: { value: TextSize; label: Key }[] = [
 ];
 const WIDTH_NAME: Record<ChatWidth, Key> = { narrow: "look.narrow", medium: "look.medium", wide: "look.wide" };
 const FONT_NAME: { value: FontChoice; label: Key }[] = [
+  { value: "manut", label: "look.fontManut" },
   { value: "system", label: "look.fontSystem" },
   { value: "geist", label: "look.fontGeist" },
   { value: "serif", label: "look.fontSerif" },
@@ -221,7 +222,7 @@ export function Appearance() {
             testId="width-seg"
           />
         </SavedRow>
-        {/* The interface font (item 99e): the computer's own, or one of two bundled; applied app-wide through <html data-font>. */}
+        {/* The interface font (item 99e, updated for New Look N2): Manut first, then the computer's own, Geist, or Source Serif; applied app-wide through <html data-font>. */}
         <SavedRow title={t("look.font")} hint={t("look.fontHint")}>
           <Modes
             label={t("look.font")}

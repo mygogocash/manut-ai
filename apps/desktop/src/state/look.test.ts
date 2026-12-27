@@ -9,8 +9,8 @@ import { parseCss } from "../theme/cssRules";
 import { CHAT_WIDTHS, DEFAULT_LOOK, FONT_CHOICES, FACES_KEY, LOOK_VERSION, parseFaces, parseLook, savedLook } from "./store";
 
 describe("the saved look", () => {
-  it("defaults to the board: open bubbles, medium text, the brand's colours and the board's column", () => {
-    expect(DEFAULT_LOOK).toEqual({ palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move", font: "system" });
+  it("defaults to the board: open bubbles, medium text, the brand's colours, Manut's font and the board's column", () => {
+    expect(DEFAULT_LOOK).toEqual({ palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move", font: "manut" });
     expect(parseLook(null)).toEqual(DEFAULT_LOOK);
   });
 
@@ -96,30 +96,40 @@ describe("the chat width", () => {
   });
 });
 
-describe("the interface font (item 99e)", () => {
+describe("the interface font (item 99e, New Look N2)", () => {
   const css = parseCss(readFileSync(join(__dirname, "..", "theme", "tokens.css"), "utf8"));
-  const font = (sel: string) => css.rules.find((r) => r.selector === sel)?.decls.find((d) => d.prop === "--font")?.value;
+  const decl = (sel: string, prop: string) => css.rules.find((r) => r.selector === sel)?.decls.find((d) => d.prop === prop)?.value;
+  const font = (sel: string) => decl(sel, "--font");
 
-  it("is the computer's own, Geist or Source Serif 4, and the computer's own is the default", () => {
-    expect(FONT_CHOICES).toEqual(["system", "geist", "serif"]);
-    expect(DEFAULT_LOOK.font).toBe("system");
+  it("offers Manut first as default, then system, Geist and Source Serif 4", () => {
+    expect(FONT_CHOICES).toEqual(["manut", "system", "geist", "serif"]);
+    expect(DEFAULT_LOOK.font).toBe("manut");
   });
 
-  it("reads a look saved before it as the computer's own, and keeps a font chosen since", () => {
-    expect(parseLook(JSON.stringify({ palette: "manut", bubbles: "open", text: "medium", v: 2 })).font).toBe("system");
+  it("defaults looks with no font to Manut while preserving a saved system, Geist or Source Serif choice", () => {
+    expect(parseLook(JSON.stringify({ palette: "manut", bubbles: "open", text: "medium", v: 2 })).font).toBe("manut");
+    expect(parseLook(JSON.stringify({ font: "manut" })).font).toBe("manut");
+    expect(parseLook(JSON.stringify({ font: "system" })).font).toBe("system");
     expect(parseLook(JSON.stringify({ font: "geist" })).font).toBe("geist");
     expect(parseLook(JSON.stringify({ font: "serif" })).font).toBe("serif");
-    expect(parseLook(JSON.stringify({ font: "Papyrus" })).font).toBe("system");
+    expect(parseLook(JSON.stringify({ font: "Papyrus" })).font).toBe("manut");
   });
 
-  it("draws the computer's own font with no bundled one named, and puts each bundled one first in its rule", () => {
-    expect(font(":root")).toContain("system-ui");
-    expect(font(":root")).not.toMatch(/Geist|Source Serif/);
+  it("uses public OFL Mitr by default, restores system-ui with --type-fit: 1 when system is chosen, and keeps CJK families in every rule", () => {
+    expect(font(":root")).toMatch(/^"Mitr"/);
+    expect(font(":root")).toContain("IBM Plex Sans Thai");
+    expect(font('[data-font="manut"]')).toMatch(/^"Mitr"/);
+    expect(decl('[data-font="manut"]', "--type-fit")).toBe("1.0833");
+    expect(font('[data-font="system"]')).toContain("system-ui");
+    expect(font('[data-font="system"]')).not.toMatch(/Mitr|Geist|Source Serif/);
+    expect(decl('[data-font="system"]', "--type-fit")).toBe("1");
     expect(font('[data-font="geist"]')).toMatch(/^"Geist"/);
+    expect(decl('[data-font="geist"]', "--type-fit")).toBe("1");
     expect(font('[data-font="serif"]')).toMatch(/^"Source Serif 4"/);
-    // every choice keeps the CJK families, so the translations still draw
-    for (const sel of [':root', '[data-font="geist"]', '[data-font="serif"]']) expect(font(sel), sel).toContain("var(--font-cjk)");
-    // system needs no rule of its own: it is the default
-    expect(font('[data-font="system"]')).toBeUndefined();
+    expect(decl('[data-font="serif"]', "--type-fit")).toBe("1");
+    // Every choice keeps the CJK families so Chinese, Japanese and Korean still render cleanly.
+    for (const sel of [":root", '[data-font="manut"]', '[data-font="system"]', '[data-font="geist"]', '[data-font="serif"]']) {
+      expect(font(sel), sel).toContain("var(--font-cjk)");
+    }
   });
 });

@@ -88,7 +88,7 @@ describe("Settings > Appearance, used", () => {
     reloadThemes();
     library.refuse = false;
     act(() => {
-      store.actions.setLook({ palette: "manut", width: "medium", text: "medium", bubbles: "soft" });
+      store.actions.setLook({ palette: "manut", width: "medium", text: "medium", bubbles: "soft", font: "manut" });
       store.actions.setTheme("dark");
     });
     host = document.createElement("div");
@@ -165,6 +165,17 @@ describe("Settings > Appearance, used", () => {
     expect(localStorage.getItem("manut.look")).toBe(before);
   });
 
+  it("offers Manut first in Font, saves System/Geist/Source Serif/Manut at once and says Saved", async () => {
+    expect(radios("font-seg").map((r) => r.textContent)).toEqual(["Manut", "System", "Geist", "Source Serif"]);
+    await choose("font-seg", "System");
+    expect(store.getState().ui.look.font).toBe("system");
+    expect(JSON.parse(localStorage.getItem("manut.look")!)).toMatchObject({ font: "system", v: 2 });
+    expect(markOf("font-seg").textContent).toBe("Saved");
+    await choose("font-seg", "Manut");
+    expect(store.getState().ui.look.font).toBe("manut");
+    expect(JSON.parse(localStorage.getItem("manut.look")!)).toMatchObject({ font: "manut", v: 2 });
+  });
+
   it("saves the bubble style, the chat width and the colours the same way", async () => {
     await choose("bubbles-seg", "Solid");
     expect(store.getState().ui.look.bubbles).toBe("solid");
@@ -230,7 +241,7 @@ describe("Settings > Appearance, used", () => {
       { name: "the bubble style", id: "bubbles-seg", pick: "Solid", was: "Soft", key: "manut.look", read: () => store.getState().ui.look.bubbles, before: "soft", after: "solid" },
       { name: "the text size (Largest)", id: "text-seg", pick: "Largest", was: "Medium", key: "manut.look", read: () => store.getState().ui.look.text, before: "medium", after: "largest" },
       { name: "the chat width", id: "width-seg", pick: "Wide", was: "Medium", key: "manut.look", read: () => store.getState().ui.look.width, before: "medium", after: "wide" },
-      { name: "the font", id: "font-seg", pick: "Geist", was: "System", key: "manut.look", read: () => store.getState().ui.look.font, before: "system", after: "geist" },
+      { name: "the font", id: "font-seg", pick: "System", was: "Manut", key: "manut.look", read: () => store.getState().ui.look.font, before: "manut", after: "system" },
     ];
 
     it.each(rows)("$name: not Saved, the control back on the old choice, the stored copy as it was, and the try that goes through says Saved", async ({ id, pick, was, key, read, before, after }) => {
