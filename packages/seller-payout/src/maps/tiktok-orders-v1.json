@@ -51,7 +51,7 @@
     {
       "field": "shipByDate",
       "required": false,
-      "headers": ["RTS Time", "Ship By Date", "กำหนดจัดส่ง"]
+      "headers": ["RTS SLA Time", "Shipped SLA", "Shipping Due Time", "Ship By Date", "กำหนดจัดส่ง"]
     },
     {
       "field": "shippedDate",

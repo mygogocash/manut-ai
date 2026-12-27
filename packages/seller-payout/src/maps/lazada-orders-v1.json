@@ -61,7 +61,7 @@
     {
       "field": "deliveredDate",
       "required": false,
-      "headers": ["deliveredDate", "updateTime", "Delivered Date"]
+      "headers": ["deliveredDate", "Delivered Date", "วันที่ส่งมอบสำเร็จ"]
     },
     {
       "field": "carrier",
