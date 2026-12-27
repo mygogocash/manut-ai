@@ -184,6 +184,10 @@ pub struct SellerPayoutStoreState {
     pub income_files: Vec<StoredIncomeFile>,
     pub order_files: Vec<StoredOrderFile>,
     pub costs: HashMap<String, StoredProductCost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parcel_sent_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parcel_unpaid_days: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -201,6 +205,10 @@ pub struct SavePayoutRequest {
     pub income_files: Vec<StoredIncomeFile>,
     pub order_files: Vec<StoredOrderFile>,
     pub costs: HashMap<String, StoredProductCost>,
+    #[serde(default)]
+    pub parcel_sent_days: Option<u32>,
+    #[serde(default)]
+    pub parcel_unpaid_days: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -568,7 +576,12 @@ pub fn load_with_now(
     state.order_files = pruned_orders;
 
     if changed {
-        if state.income_files.is_empty() && state.order_files.is_empty() && state.costs.is_empty() {
+        if state.income_files.is_empty()
+            && state.order_files.is_empty()
+            && state.costs.is_empty()
+            && state.parcel_sent_days.is_none()
+            && state.parcel_unpaid_days.is_none()
+        {
             let _ = fs::remove_file(&state_path);
             let _ = fs::remove_dir(&dir);
             return Ok(LoadPayoutOutcome::Empty {
@@ -616,20 +629,13 @@ pub fn save_with(
             }
         }
     }
+    for d in [req.parcel_sent_days, req.parcel_unpaid_days].into_iter().flatten() {
+        if !(1..=365).contains(&d) {
+            return Err("bad_input");
+        }
+    }
 
     let (income_files, order_files) = prune_for_retention(req.income_files, req.order_files, now_ms);
-    let state = SellerPayoutStoreState {
-        version: STORE_VERSION,
-        retention_months: RETENTION_MONTHS,
-        updated_at_ms: now_ms,
-        income_files,
-        order_files,
-        costs: req.costs,
-    };
-    let bytes = serde_json::to_vec(&state).map_err(|_| "io_failed")?;
-    if bytes.len() as u64 > MAX_STORE_BYTES {
-        return Err("cap_exceeded");
-    }
 
     let _guard = io_lock().lock().unwrap_or_else(|e| e.into_inner());
     let dir = payouts_dir(home, &req.workspace)?;
@@ -638,6 +644,8 @@ pub fn save_with(
     check_no_symlink_chain(home, &target)?;
 
     // Never silently overwrite an existing damaged or newer-version store file; require explicit delete first.
+    let mut existing_sent_days: Option<u32> = None;
+    let mut existing_unpaid_days: Option<u32> = None;
     if target.exists() {
         let meta = fs::symlink_metadata(&target).map_err(|_| "io_failed")?;
         if meta.file_type().is_symlink() || !meta.is_file() {
@@ -661,9 +669,27 @@ pub fn save_with(
         if existing_file.take(MAX_STORE_BYTES + 1).read_to_end(&mut existing_raw).is_err() {
             return Err("damaged_store");
         }
-        if existing_raw.len() as u64 > MAX_STORE_BYTES || parse_state_checked(&existing_raw).is_err() {
+        if existing_raw.len() as u64 > MAX_STORE_BYTES {
             return Err("damaged_store");
         }
+        let existing = parse_state_checked(&existing_raw).map_err(|_| "damaged_store")?;
+        existing_sent_days = existing.parcel_sent_days;
+        existing_unpaid_days = existing.parcel_unpaid_days;
+    }
+
+    let state = SellerPayoutStoreState {
+        version: STORE_VERSION,
+        retention_months: RETENTION_MONTHS,
+        updated_at_ms: now_ms,
+        income_files,
+        order_files,
+        costs: req.costs,
+        parcel_sent_days: req.parcel_sent_days.or(existing_sent_days),
+        parcel_unpaid_days: req.parcel_unpaid_days.or(existing_unpaid_days),
+    };
+    let bytes = serde_json::to_vec(&state).map_err(|_| "io_failed")?;
+    if bytes.len() as u64 > MAX_STORE_BYTES {
+        return Err("cap_exceeded");
     }
 
     write_atomic_0600(&dir, &target, &bytes)?;
@@ -833,6 +859,8 @@ mod tests {
                         packing_cost_satang: Some(800),
                     },
                 )]),
+                parcel_sent_days: Some(7),
+                parcel_unpaid_days: Some(21),
             },
             now_ms,
         )
@@ -840,6 +868,8 @@ mod tests {
 
         assert_eq!(saved.version, STORE_VERSION);
         assert_eq!(saved.retention_months, RETENTION_MONTHS);
+        assert_eq!(saved.parcel_sent_days, Some(7));
+        assert_eq!(saved.parcel_unpaid_days, Some(21));
         assert_eq!(saved.income_files.len(), 1);
         assert_eq!(saved.income_files[0].file_id, "fresh");
         assert_eq!(saved.income_files[0].file_name, "dec.xlsx");
@@ -1021,6 +1051,8 @@ mod tests {
                     income_files: vec![],
                     order_files: vec![],
                     costs: HashMap::new(),
+                    parcel_sent_days: None,
+                    parcel_unpaid_days: None,
                 },
                 days_from_civil(2026, 12, 27) * 86_400_000,
             ),
@@ -1093,6 +1125,8 @@ mod tests {
                     lines: order_lines,
                 }],
                 costs: HashMap::new(),
+                parcel_sent_days: None,
+                parcel_unpaid_days: None,
             },
             now_ms,
         )

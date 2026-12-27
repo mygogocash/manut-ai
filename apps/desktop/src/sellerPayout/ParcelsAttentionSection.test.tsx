@@ -9,13 +9,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { clearHalfDone } from "../app/signOutClear";
 import { getStore } from "../state/store";
-import { MockDisputesHost, resetDisputeSessionForTest, setDisputesHostForTest } from "../disputes/host";
+import {
+  MockDisputesHost,
+  resetDisputeSessionForTest,
+  setDisputesHostForTest,
+  syncDisputeRoles,
+} from "../disputes/host";
 import {
   MockSellerFilesHost,
   setSellerFilesHostForTests,
   type SellerReadOk,
 } from "../sellerFiles/host";
 import {
+  emitSellerPayoutDataChanged,
   MockSellerPayoutHost,
   SELLER_PAYOUT_RETENTION_MONTHS,
   SELLER_PAYOUT_STORE_VERSION,
@@ -301,16 +307,170 @@ describe("ParcelsAttentionSection", () => {
       expect(container.querySelector('[data-testid="parcels-appeal-photos-count"]')?.textContent).toContain("1");
     });
 
-    // Thai statement comes from item 391 builder with zero polite particles and mentions the attached photo.
+    // Thai statement comes from item 391 builder: includes validated pickup time, NO false photo claim before photo,
+    // and neutral Thai slot label once photo is attached, with zero polite particles.
     const stmt = container.querySelector('[data-testid="parcels-appeal-statement"]')?.textContent ?? "";
     expect(stmt).toContain("พัสดุแพ็กพร้อมส่งมอบ");
-    expect(stmt).toContain("ขนส่งไม่ได้เข้ารับพัสดุ");
-    expect(stmt).toContain("แนบหลักฐานที่ 1");
+    expect(stmt).toContain("2026-12-27 16:30 น.");
+    expect(stmt).not.toContain("บันทึกภาพพร้อมเวลาไว้เป็นหลักฐาน");
+    expect(stmt).toContain("แนบหลักฐานที่ 1: ภาพพัสดุที่แพ็กรอรับตามเวลานัดรับสินค้า");
     expect(stmt).not.toMatch(/ค่ะ|คะ|ครับ/);
+
+    // Reopening the appeal panel restores the pickup time and re-saving preserves it.
+    await click(container.querySelector('[data-testid="parcels-appeal-close"]'));
+    await click(container.querySelector('[data-testid="parcels-appeal-btn-to_send_24h-SHP-SEND-1"]'));
+    expect((container.querySelector('[data-testid="parcels-appeal-time"]') as HTMLInputElement).value).toBe(
+      "2026-12-27 16:30",
+    );
+    await setInput(container.querySelector('[data-testid="parcels-appeal-deadline"]'), "2026-12-30 18:00");
+    await click(container.querySelector('[data-testid="parcels-appeal-save"]'));
+    const updated = await disputesHost.list("ws-own", "owner");
+    expect(updated.cases[0]?.requestAt).toBe("2026-12-27T16:30");
+    expect(updated.cases[0]?.notes).toContain("2026-12-27 16:30");
 
     // Open folder invokes DisputesHost.openCaseFolder.
     await click(container.querySelector('[data-testid="parcels-appeal-open-folder"]'));
     expect(disputesHost.control.calls.some((c) => c.op === "openCaseFolder")).toBe(true);
+  });
+
+  it("handles damaged store fail-closed, resets cleanly on workspace switch after reloadTick, persists thresholds, and shows < 1h due label", async () => {
+    // 1. Damaged store disables reads and shows localized damaged banner.
+    payoutHost.setDamaged("ws-own", "unsupported_version");
+    await mount();
+    expect(container.querySelector('[data-testid="parcels-damaged"]')?.textContent).toContain("newer version");
+    expect((container.querySelector('[data-testid="parcels-read-orders"]') as HTMLButtonElement).disabled).toBe(true);
+
+    // 2. Switch to fresh workspace with an order due in 30 minutes -> "< 1h", NOT "0h".
+    await act(async () => {
+      getStore().dispatch({
+        type: "shops",
+        list: [
+          { id: "ws-own", name: "Nora Goods", role: "owner", owner: "Nora" },
+          { id: "ws-two", name: "Second Goods", role: "owner", owner: "Nora" },
+        ],
+        current: "ws-two",
+        left: [],
+      });
+      await flush();
+    });
+    filesHost.enqueue(
+      makeOrdersOutcome({
+        presentColumns: ["orderStatus", "shipByDate", "shippedDate", "deliveredDate", "carrier", "trackingNumber"],
+        orderLines: [
+          {
+            marketplace: "shopee",
+            orderId: "SHP-SOON",
+            sku: "SKU-1",
+            productName: "Mug",
+            quantity: 1,
+            grossSatang: 29_000,
+            sellerDiscountSatang: 0,
+            orderStatus: "To Ship",
+            shipByAt: NOW + 30 * 60_000,
+          },
+        ],
+      }),
+    );
+    await click(container.querySelector('[data-testid="parcels-read-orders"]'));
+    expect(container.querySelector('[data-testid="parcels-item-to_send_24h-SHP-SOON"]')?.textContent).toContain(
+      "Due in < 1h",
+    );
+    expect(container.querySelector('[data-testid="parcels-missing-cols"]')).toBeNull();
+
+    // Persist edited thresholds (7 / 21) and verify remounting reloads them.
+    await setInput(container.querySelector('[data-testid="parcels-input-sent-days"]'), "7");
+    await setInput(container.querySelector('[data-testid="parcels-input-unpaid-days"]'), "21");
+    expect(payoutHost.peekState("ws-two")?.parcelSentDays).toBe(7);
+    expect(payoutHost.peekState("ws-two")?.parcelUnpaidDays).toBe(21);
+
+    // Emit reloadTick (simulating Money Received save), then switch to ws-three -> ws-two data MUST NOT leak.
+    await act(async () => {
+      emitSellerPayoutDataChanged("payout");
+      await flush();
+    });
+    await act(async () => {
+      getStore().dispatch({
+        type: "shops",
+        list: [
+          { id: "ws-two", name: "Second Goods", role: "owner", owner: "Nora" },
+          { id: "ws-three", name: "Third Goods", role: "owner", owner: "Nora" },
+        ],
+        current: "ws-three",
+        left: [],
+      });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="parcels-item-to_send_24h-SHP-SOON"]')).toBeNull();
+    expect(container.querySelector('[data-testid="parcels-empty"]')).not.toBeNull();
+  });
+
+  it("avoids cross-marketplace appeal collision and merges latest on-disk income files before saving", async () => {
+    // Seed a Shopee appeal for order ID "10001", then open Lazada order "10001" -> must NOT reuse Shopee's case.
+    await syncDisputeRoles(disputesHost, getStore().getState().shops, false);
+    await disputesHost.save("ws-own", "owner", {
+      marketplace: "shopee",
+      step: "shopee_answer_request",
+      orderNumber: "10001",
+      reason: "carrier_no_pickup",
+      requestAt: "2026-12-26T10:00",
+      noticeAt: null,
+      refundAt: null,
+      returnSentAt: null,
+      returnArrivedAt: null,
+      staffAskedAt: null,
+      manualDeadline: "2026-12-28T18:00",
+      outcome: "open",
+      amountSatang: null,
+      notes: "Shopee appeal",
+      tickedFacts: ["parcels_ready_at_pickup_time", "carrier_did_not_arrive_pickup"],
+    });
+
+    filesHost.enqueue(
+      makeOrdersOutcome({
+        marketplace: "lazada",
+        mapId: "lazada-orders-v1",
+        orderLines: [
+          {
+            marketplace: "lazada",
+            orderId: "10001",
+            sku: "SKU-L",
+            productName: "Cup",
+            quantity: 1,
+            grossSatang: 20_000,
+            sellerDiscountSatang: 0,
+            orderStatus: "To Ship",
+            shipByAt: NOW + 4 * HOUR_MS,
+          },
+        ],
+      }),
+    );
+    await mount();
+
+    // Simulate Money Received saving an income file directly to store while ParcelsAttentionSection is already mounted.
+    payoutHost.seedState("ws-own", {
+      version: SELLER_PAYOUT_STORE_VERSION,
+      retentionMonths: SELLER_PAYOUT_RETENTION_MONTHS,
+      updatedAtMs: NOW,
+      incomeFiles: [SEEDED_INCOME],
+      orderFiles: [],
+      costs: {},
+    });
+
+    await click(container.querySelector('[data-testid="parcels-read-orders"]'));
+    // Saving order file must preserve SEEDED_INCOME written concurrently on disk.
+    expect(payoutHost.peekState("ws-own")?.incomeFiles).toHaveLength(1);
+
+    // Open Lazada 10001 appeal -> must start blank (not load Shopee 10001's deadline) and save as Lazada cleanly.
+    await click(container.querySelector('[data-testid="parcels-appeal-btn-to_send_24h-10001"]'));
+    expect((container.querySelector('[data-testid="parcels-appeal-deadline"]') as HTMLInputElement).value).toBe("");
+    await setInput(container.querySelector('[data-testid="parcels-appeal-time"]'), "2026-12-27 15:00");
+    await setInput(container.querySelector('[data-testid="parcels-appeal-deadline"]'), "2026-12-29 18:00");
+    await click(container.querySelector('[data-testid="parcels-appeal-save"]'));
+
+    const allCases = (await disputesHost.list("ws-own", "owner")).cases;
+    expect(allCases).toHaveLength(2);
+    expect(allCases.some((c) => c.marketplace === "lazada" && c.orderNumber === "10001")).toBe(true);
+    expect(allCases.some((c) => c.marketplace === "shopee" && c.orderNumber === "10001")).toBe(true);
   });
 
   it("refuses helper sessions and clears rendered state on sign-out without writing page storage", async () => {

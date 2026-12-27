@@ -5,15 +5,15 @@
 //   never touch page storage or any AI model.
 // - Four independent lists (an order can sit in more than one list):
 //   1. To send within 24 hours
-//   2. Sent, not delivered after N days (default 5, user-editable)
-//   3. Delivered, not in income file after N days (default 14, user-editable)
+//   2. Sent, not delivered after N days (default 5, user-editable and persisted locally)
+//   3. Delivered, not in income file after N days (default 14, user-editable and persisted locally)
 //   4. Returns on their way back
 // - Every list shows how old the file is; after 24 hours it asks for a fresh file and stops calling
-//   anything late.
+//   anything late (checked per record so one fresh file never hides an older stale file).
 // - Drafts a plain factual message to the carrier to copy.
 // - When a carrier did not come, notes the time and a photo, types the appeal deadline from the
 //   seller centre, and saves directly into the dispute evidence pack's folder and Thai statement
-//   (item 391, merged from `feat/dispute-evidence`).
+//   (item 391).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
@@ -26,15 +26,22 @@ import {
   DEFAULT_DELIVERED_UNPAID_DAYS,
   DEFAULT_SENT_NOT_DELIVERED_DAYS,
   HOUR_MS,
+  PARCEL_COLUMNS,
+  PARCEL_FILE_STALE_MS,
   type Marketplace,
   type ParcelColumn,
+  type ParcelHeaderColumn,
   type ParcelListId,
   type ParcelListResult,
   type ParcelOrderRecord,
-  type ProductCost,
 } from "../../../../packages/seller-payout/src/index";
 import { defaultStepForMarketplace, normalizeBangkokInput } from "../disputes/deadlines";
-import { getDisputesHost, syncDisputeRoles } from "../disputes/host";
+import {
+  disputeSessionEpoch,
+  getDisputesHost,
+  isDisputeSessionShut,
+  syncDisputeRoles,
+} from "../disputes/host";
 import { emitDisputeDataChanged, triggerDisputeReminderCheck } from "../disputes/reminders";
 import { buildThaiStatement } from "../disputes/statement";
 import type { DisputeCase, Marketplace as DisputeMarketplace } from "../disputes/types";
@@ -49,6 +56,14 @@ import {
   type StoredOrderFile,
 } from "./host";
 import "./moneyReceived.css";
+
+const PARCEL_HEADER_COL_SET: ReadonlySet<string> = new Set<string>([...PARCEL_COLUMNS, "returnStatus"]);
+
+function toParcelHeaderColumns(raw: readonly string[] | undefined): ParcelHeaderColumn[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const matched = raw.filter((c): c is ParcelHeaderColumn => PARCEL_HEADER_COL_SET.has(c));
+  return matched.length > 0 ? matched : undefined;
+}
 
 function formatFileAge(ms: number): string {
   const clamped = Math.max(0, ms);
@@ -81,10 +96,31 @@ function toDisputeMarketplace(m: Marketplace): DisputeMarketplace {
   return m === "tiktok" ? "tiktok_shop" : m;
 }
 
+function parsePositiveDaysStrict(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n) || n < 1 || n > 365) return null;
+  return n;
+}
+
 function parsePositiveDays(raw: string, fallback: number): number {
   const n = Number(raw.trim());
   if (!Number.isFinite(n) || n < 1) return fallback;
   return Math.min(365, Math.floor(n));
+}
+
+function damagedReason(code: string): string {
+  switch (code) {
+    case "unsupported_version":
+      return t("payout.damaged.unsupportedVersion");
+    case "corrupt_json":
+      return t("payout.damaged.corruptJson");
+    case "too_large":
+      return t("payout.damaged.tooLarge");
+    default:
+      return code;
+  }
 }
 
 function refusalSummary(reason: RefusalDetail): string {
@@ -97,14 +133,69 @@ function refusalSummary(reason: RefusalDetail): string {
         detectedKind: reason.detectedKind ? t(`payout.kind.${reason.detectedKind}` as Key) : "",
         expectedKind: reason.expectedKind ? t(`payout.kind.${reason.expectedKind}` as Key) : "",
       });
+    case "wrong_marketplace":
+      return t("payout.refused.wrongMarketplace", {
+        file,
+        detectedMarketplace: reason.detectedMarketplace ? t(`payout.mkt.${reason.detectedMarketplace}` as Key) : "",
+        expectedMarketplace: reason.expectedMarketplace ? t(`payout.mkt.${reason.expectedMarketplace}` as Key) : "",
+      });
     case "missing_required_headers":
       return t("payout.refused.missingHeaders", {
         file,
         headers: (reason.missingHeaders ?? []).join(", "),
       });
+    case "macro_workbook_refused":
+      return t("payout.refused.macro", { file });
+    case "legacy_xls_refused":
+      return t("payout.refused.legacyXls", { file });
+    case "password_protected":
+      return t("payout.refused.password", { file });
+    case "file_too_large":
+    case "unpacked_too_large":
+      return t("payout.refused.tooLarge", { file });
+    case "too_many_rows":
+      return t("payout.refused.tooManyRows", { file, cap: reason.cap ?? 100_000 });
+    case "too_many_columns":
+      return t("payout.refused.tooManyCols", { file, cap: reason.cap ?? 200 });
+    case "too_many_archive_entries":
+      return t("payout.refused.tooManyEntries", { file, cap: reason.cap ?? 100 });
+    case "xml_entity_refused":
+      return t("payout.refused.xmlEntity", { file });
+    case "external_link_refused":
+      return t("payout.refused.externalLink", { file });
+    case "broken_archive":
+    case "broken_csv":
+      return t("payout.refused.broken", { file });
+    case "unsupported_extension":
+      return t("payout.refused.unsupported", { file });
+    case "unrecognized_file":
+      return t("payout.refused.unrecognized", { file });
+    case "invalid_money_value":
+      return t("payout.refused.invalidMoney", { file });
+    case "formula_value_refused":
+      return t("payout.refused.formula", { file });
+    case "symlink_refused":
+      return t("payout.refused.symlink", { file });
+    case "missing_order_id":
+      return t("payout.refused.missingOrderId", { file });
+    case "duplicate_header":
+      return t("payout.refused.duplicateHeader", {
+        file,
+        headers: (reason.missingHeaders ?? []).join(", "),
+      });
+    case "cell_too_large":
+      return t("payout.refused.cellTooLarge", { file });
     default:
       return t("payout.refused.generic", { file, code: reason.code });
   }
+}
+
+function extractPickupTimeFromCase(existing: DisputeCase): string {
+  if (existing.requestAt) {
+    return existing.requestAt.replace("T", " ");
+  }
+  const m = /\b(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?)\b/.exec(existing.notes ?? "");
+  return m ? m[1]!.replace("T", " ") : "";
 }
 
 let nextParcelFileSeq = 0;
@@ -126,13 +217,15 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
 
   const [incomeFiles, setIncomeFiles] = useState<readonly StoredIncomeFile[]>([]);
   const [orderFiles, setOrderFiles] = useState<readonly StoredOrderFile[]>([]);
-  const [costs, setCosts] = useState<Readonly<Record<string, ProductCost>>>({});
   const [reloadTick, setReloadTick] = useState(0);
 
   const [sentDaysInput, setSentDaysInput] = useState(String(DEFAULT_SENT_NOT_DELIVERED_DAYS));
   const [unpaidDaysInput, setUnpaidDaysInput] = useState(String(DEFAULT_DELIVERED_UNPAID_DAYS));
 
-  const [phase, setPhase] = useState<"loading" | "ready" | "reading" | "saving" | "error">("loading");
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  const [phase, setPhase] = useState<"loading" | "ready" | "reading" | "saving" | "damaged" | "error">("loading");
+  const [damagedCode, setDamagedCode] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [refusal, setRefusal] = useState<RefusalDetail | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -153,16 +246,24 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
   const [appealError, setAppealError] = useState<string | null>(null);
   const [appealNotice, setAppealNotice] = useState<string | null>(null);
 
-  const genRef = useRef(0);
+  // Separate generation counters so background reloads from Money Received never abort user actions or appeal ops.
+  const loadGenRef = useRef(0);
+  const actionGenRef = useRef(0);
+  const appealGenRef = useRef(0);
   const workspaceRef = useRef(scope.workspace);
+  const prevScopeRef = useRef<{ workspace: string; owner: boolean } | null>(null);
   const panelOpenerRef = useRef<HTMLElement | null>(null);
   const msgCloseRef = useRef<HTMLButtonElement | null>(null);
   const appealCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const resetLocal = useCallback(() => {
+    appealGenRef.current += 1;
     setIncomeFiles([]);
     setOrderFiles([]);
-    setCosts({});
+    setSentDaysInput(String(DEFAULT_SENT_NOT_DELIVERED_DAYS));
+    setUnpaidDaysInput(String(DEFAULT_DELIVERED_UNPAID_DAYS));
+    setDamagedCode(null);
+    setLoadFailed(false);
     setRefusal(null);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -172,28 +273,58 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
     setAppealCase(null);
     setPickupTimeInput("");
     setDeadlineInput("");
+    setAppealBusy(false);
     setAppealError(null);
     setAppealNotice(null);
   }, []);
 
-  useEffect(() => onSellerPayoutDataChanged((src) => {
-    if (src !== "parcels") setReloadTick((n) => n + 1);
-  }), []);
+  // Tick file-age / 24h staleness clock every 60s and on tab visibility return when running on live clock.
+  useEffect(() => {
+    if (nowMs !== undefined) return;
+    const tick = () => setClockMs(Date.now());
+    const id = window.setInterval(tick, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [nowMs]);
+
+  useEffect(
+    () =>
+      onSellerPayoutDataChanged((src) => {
+        if (src !== "parcels") setReloadTick((n) => n + 1);
+      }),
+    [],
+  );
 
   useEffect(() => {
     return onSellerPayoutSignOut(() => {
-      genRef.current += 1;
+      loadGenRef.current += 1;
+      actionGenRef.current += 1;
       resetLocal();
       setPhase("ready");
     });
   }, [resetLocal]);
 
   useEffect(() => {
+    const scopeChanged =
+      prevScopeRef.current === null ||
+      prevScopeRef.current.workspace !== scope.workspace ||
+      prevScopeRef.current.owner !== scope.owner;
+    prevScopeRef.current = { workspace: scope.workspace, owner: scope.owner };
+
     workspaceRef.current = scope.workspace;
-    genRef.current += 1;
-    const myGen = genRef.current;
+    loadGenRef.current += 1;
+    if (scopeChanged) {
+      actionGenRef.current += 1;
+      resetLocal();
+    }
+    const myLoadGen = loadGenRef.current;
     const myWs = scope.workspace;
-    if (reloadTick === 0) resetLocal();
 
     if (scope.pending) {
       setPhase("loading");
@@ -206,25 +337,43 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
       return;
     }
 
-    setPhase("loading");
+    if (scopeChanged) setPhase("loading");
     void (async () => {
       try {
         await syncSellerRoles(payoutHost, shopsRef.current, connected);
-        if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
+        if (loadGenRef.current !== myLoadGen || workspaceRef.current !== myWs) return;
         const loaded = await payoutHost.load(myWs, "owner");
-        if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
-        if (loaded.status === "loaded") {
-          setIncomeFiles(loaded.state.incomeFiles);
-          setOrderFiles(loaded.state.orderFiles);
-          setCosts(loaded.state.costs);
-        } else {
+        if (loadGenRef.current !== myLoadGen || workspaceRef.current !== myWs) return;
+        setLoadFailed(false);
+        if (loaded.status === "damaged") {
           setIncomeFiles([]);
           setOrderFiles([]);
-          setCosts({});
+          setDamagedCode(loaded.code);
+          setPhase("damaged");
+        } else if (loaded.status === "loaded") {
+          setDamagedCode(null);
+          setIncomeFiles(loaded.state.incomeFiles);
+          setOrderFiles(loaded.state.orderFiles);
+          if (typeof loaded.state.parcelSentDays === "number") {
+            setSentDaysInput(String(loaded.state.parcelSentDays));
+          }
+          if (typeof loaded.state.parcelUnpaidDays === "number") {
+            setUnpaidDaysInput(String(loaded.state.parcelUnpaidDays));
+          }
+          setPhase("ready");
+        } else {
+          setDamagedCode(null);
+          setIncomeFiles([]);
+          setOrderFiles([]);
+          setSentDaysInput(String(DEFAULT_SENT_NOT_DELIVERED_DAYS));
+          setUnpaidDaysInput(String(DEFAULT_DELIVERED_UNPAID_DAYS));
+          setMsgTarget(null);
+          setAppealTarget(null);
+          setPhase("ready");
         }
-        setPhase("ready");
       } catch {
-        if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
+        if (loadGenRef.current !== myLoadGen || workspaceRef.current !== myWs) return;
+        setLoadFailed(true);
         setErrorMsg(t("parcels.loadFailed"));
         setPhase("error");
       }
@@ -239,6 +388,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
+      appealGenRef.current += 1;
       setMsgTarget(null);
       setMsgNotice(null);
       setAppealTarget(null);
@@ -250,25 +400,32 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
     return () => window.removeEventListener("keydown", onKey);
   }, [msgTarget, appealTarget]);
 
-  const effectiveNowMs = nowMs ?? Date.now();
+  const effectiveNowMs = nowMs ?? clockMs;
   const sentNotDeliveredDays = parsePositiveDays(sentDaysInput, DEFAULT_SENT_NOT_DELIVERED_DAYS);
   const deliveredUnpaidDays = parsePositiveDays(unpaidDaysInput, DEFAULT_DELIVERED_UNPAID_DAYS);
+  const thresholdsRef = useRef({ sent: sentNotDeliveredDays, unpaid: deliveredUnpaidDays });
+  thresholdsRef.current = { sent: sentNotDeliveredDays, unpaid: deliveredUnpaidDays };
 
   const attention = useMemo(() => {
     return buildParcelsAttention({
-      orderFiles: orderFiles.map((f) => ({
-        fileId: f.fileId,
-        fileName: f.fileName,
-        importedAt: f.importedAt,
-        ...(f.exportedAt !== undefined ? { exportedAt: f.exportedAt } : {}),
-        marketplace: f.marketplace,
-        lines: f.lines,
-      })),
+      orderFiles: orderFiles.map((f) => {
+        const cols = toParcelHeaderColumns(f.presentColumns);
+        return {
+          fileId: f.fileId,
+          fileName: f.fileName,
+          importedAt: f.importedAt,
+          ...(f.exportedAt !== undefined ? { exportedAt: f.exportedAt } : {}),
+          marketplace: f.marketplace,
+          lines: f.lines,
+          ...(cols ? { presentColumns: cols } : {}),
+        };
+      }),
       incomeFiles: incomeFiles.map((f) => ({
         fileId: f.fileId,
         fileName: f.fileName,
         importedAt: f.importedAt,
         ...(f.statementAt !== undefined ? { statementAt: f.statementAt } : {}),
+        marketplace: f.marketplace,
         orders: f.orders,
       })),
       nowMs: effectiveNowMs,
@@ -283,84 +440,179 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
     return [...names];
   }, [orderFiles]);
 
-  const handleReadOrderFile = useCallback(async () => {
-    if (!scope.owner || scope.pending) return;
-    genRef.current += 1;
-    const myGen = genRef.current;
+  const persistThresholds = useCallback(async () => {
+    if (!scope.owner || scope.pending || phase === "damaged" || loadFailed) return;
     const myWs = scope.workspace;
-    const prevOrders = orderFiles;
+    const myActionGen = actionGenRef.current;
+    try {
+      const payoutHost = getSellerPayoutHost();
+      await syncSellerRoles(payoutHost, shopsRef.current, connected);
+      if (actionGenRef.current !== myActionGen || workspaceRef.current !== myWs) return;
+      const latest = await payoutHost.load(myWs, "owner");
+      if (actionGenRef.current !== myActionGen || workspaceRef.current !== myWs) return;
+      if (latest.status === "damaged") {
+        setDamagedCode(latest.code);
+        setPhase("damaged");
+        return;
+      }
+      const base = latest.status === "loaded" ? latest.state : null;
+      await payoutHost.save({
+        workspace: myWs,
+        role: "owner",
+        incomeFiles: base ? base.incomeFiles : [],
+        orderFiles: base ? base.orderFiles : [],
+        costs: base ? base.costs : {},
+        parcelSentDays: thresholdsRef.current.sent,
+        parcelUnpaidDays: thresholdsRef.current.unpaid,
+      });
+    } catch {
+      // Keep the typed threshold active in the current session even if saving fails.
+    }
+  }, [scope.owner, scope.pending, scope.workspace, phase, loadFailed, connected]);
+
+  const handleSentDaysChange = useCallback(
+    (val: string) => {
+      setSentDaysInput(val);
+      const parsed = parsePositiveDaysStrict(val);
+      if (parsed !== null) {
+        thresholdsRef.current = { ...thresholdsRef.current, sent: parsed };
+        void persistThresholds();
+      }
+    },
+    [persistThresholds],
+  );
+
+  const handleUnpaidDaysChange = useCallback(
+    (val: string) => {
+      setUnpaidDaysInput(val);
+      const parsed = parsePositiveDaysStrict(val);
+      if (parsed !== null) {
+        thresholdsRef.current = { ...thresholdsRef.current, unpaid: parsed };
+        void persistThresholds();
+      }
+    },
+    [persistThresholds],
+  );
+
+  const handleReadOrderFile = useCallback(async () => {
+    if (!scope.owner || scope.pending || phase === "damaged" || loadFailed) return;
+    actionGenRef.current += 1;
+    const myActionGen = actionGenRef.current;
+    const myWs = scope.workspace;
+    const prevPhase = phase === "error" ? "ready" : phase;
 
     setPhase("reading");
     setRefusal(null);
     setErrorMsg(null);
     setStatusMsg(t("parcels.reading"));
 
+    let outcome;
     try {
       const payoutHost = getSellerPayoutHost();
-      await syncSellerRoles(payoutHost, shops, connected);
-      if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
+      await syncSellerRoles(payoutHost, shopsRef.current, connected);
+      if (actionGenRef.current !== myActionGen || workspaceRef.current !== myWs) return;
 
-      const outcome = await getSellerFilesHost().readFile({
+      outcome = await getSellerFilesHost().readFile({
         workspace: myWs,
         role: "owner",
         expectedKind: "orders",
       });
-      if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
+    } catch {
+      if (actionGenRef.current !== myActionGen || workspaceRef.current !== myWs) return;
+      setErrorMsg(t("payout.readFailed"));
+      setStatusMsg(null);
+      setPhase(prevPhase);
+      return;
+    }
+    if (actionGenRef.current !== myActionGen || workspaceRef.current !== myWs) return;
 
-      if (outcome.status === "cancelled") {
+    if (outcome.status === "cancelled") {
+      setStatusMsg(null);
+      setPhase(prevPhase);
+      return;
+    }
+    if (outcome.status === "refused") {
+      setRefusal(outcome.reason);
+      setStatusMsg(null);
+      setPhase(prevPhase);
+      return;
+    }
+
+    const ok: SellerReadOk = outcome;
+    nextParcelFileSeq += 1;
+    const importedAt = nowMs ?? Date.now();
+    const entry: StoredOrderFile = {
+      fileId: `orders-${importedAt}-${nextParcelFileSeq}`,
+      fileName: ok.fileName,
+      importedAt,
+      ...(ok.fileModifiedAtMs !== null ? { exportedAt: ok.fileModifiedAtMs } : {}),
+      mapId: ok.mapId,
+      marketplace: ok.marketplace,
+      checked: ok.checked,
+      source: ok.source,
+      ...(ok.presentColumns ? { presentColumns: [...ok.presentColumns] } : {}),
+      unmappedHeaders: [...ok.unmappedHeaders],
+      lines: [...ok.orderLines],
+    };
+
+    setPhase("saving");
+    try {
+      const payoutHost = getSellerPayoutHost();
+      await syncSellerRoles(payoutHost, shopsRef.current, connected);
+      if (actionGenRef.current !== myActionGen || workspaceRef.current !== myWs) return;
+
+      // Reload latest on-disk state before saving so concurrent Money Received edits are never clobbered
+      // and a damaged/newer-version file is never overwritten.
+      const latest = await payoutHost.load(myWs, "owner");
+      if (actionGenRef.current !== myActionGen || workspaceRef.current !== myWs) return;
+      if (latest.status === "damaged") {
+        setIncomeFiles([]);
+        setOrderFiles([]);
+        setDamagedCode(latest.code);
         setStatusMsg(null);
-        setPhase("ready");
+        setPhase("damaged");
         return;
       }
-      if (outcome.status === "refused") {
-        setRefusal(outcome.reason);
-        setStatusMsg(null);
-        setPhase("ready");
-        return;
-      }
 
-      const ok: SellerReadOk = outcome;
-      nextParcelFileSeq += 1;
-      const importedAt = nowMs ?? Date.now();
-      const entry: StoredOrderFile = {
-        fileId: `orders-${importedAt}-${nextParcelFileSeq}`,
-        fileName: ok.fileName,
-        importedAt,
-        ...(ok.fileModifiedAtMs !== null ? { exportedAt: ok.fileModifiedAtMs } : {}),
-        mapId: ok.mapId,
-        marketplace: ok.marketplace,
-        checked: ok.checked,
-        source: ok.source,
-        unmappedHeaders: [...ok.unmappedHeaders],
-        lines: [...ok.orderLines],
-      };
-
-      setPhase("saving");
+      const base = latest.status === "loaded" ? latest.state : null;
       const saved = await payoutHost.save({
         workspace: myWs,
         role: "owner",
-        incomeFiles,
-        orderFiles: [...prevOrders, entry],
-        costs,
+        incomeFiles: base ? base.incomeFiles : [],
+        orderFiles: [...(base ? base.orderFiles : []), entry],
+        costs: base ? base.costs : {},
+        parcelSentDays: sentNotDeliveredDays,
+        parcelUnpaidDays: deliveredUnpaidDays,
       });
-      if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
+      if (actionGenRef.current !== myActionGen || workspaceRef.current !== myWs) return;
       setOrderFiles(saved.orderFiles);
       setIncomeFiles(saved.incomeFiles);
-      setCosts(saved.costs);
+      setDamagedCode(null);
       setStatusMsg(null);
       setPhase("ready");
       emitSellerPayoutDataChanged("parcels");
     } catch {
-      if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
+      if (actionGenRef.current !== myActionGen || workspaceRef.current !== myWs) return;
       setErrorMsg(t("parcels.saveFailed"));
       setStatusMsg(null);
-      setPhase("ready");
+      setPhase(prevPhase);
     }
-  }, [scope.owner, scope.pending, scope.workspace, orderFiles, incomeFiles, costs, shops, connected, nowMs]);
+  }, [
+    scope.owner,
+    scope.pending,
+    scope.workspace,
+    phase,
+    loadFailed,
+    connected,
+    nowMs,
+    sentNotDeliveredDays,
+    deliveredUnpaidDays,
+  ]);
 
   const openMessagePanel = useCallback(
     (parcel: ParcelOrderRecord, kind: "follow_up" | "pickup_no_show", opener: HTMLElement | null) => {
       panelOpenerRef.current = opener;
+      appealGenRef.current += 1;
       setAppealTarget(null);
       setMsgNotice(null);
       setMsgTarget({ parcel, kind });
@@ -371,6 +623,9 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
   const openAppealPanel = useCallback(
     async (parcel: ParcelOrderRecord, opener: HTMLElement | null) => {
       panelOpenerRef.current = opener;
+      appealGenRef.current += 1;
+      const myAppealGen = appealGenRef.current;
+      const myEpoch = disputeSessionEpoch();
       setMsgTarget(null);
       setAppealTarget(parcel);
       setAppealError(null);
@@ -379,32 +634,59 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
       setPickupTimeInput("");
       setDeadlineInput("");
 
-      if (!scope.owner) return;
+      if (!scope.owner || isDisputeSessionShut()) return;
       const myWs = scope.workspace;
+      const expectedMkt = toDisputeMarketplace(parcel.marketplace);
       try {
         const dHost = getDisputesHost();
-        await syncDisputeRoles(dHost, shops, connected);
+        await syncDisputeRoles(dHost, shopsRef.current, connected);
+        if (
+          appealGenRef.current !== myAppealGen ||
+          workspaceRef.current !== myWs ||
+          isDisputeSessionShut() ||
+          disputeSessionEpoch() !== myEpoch
+        ) {
+          return;
+        }
         const listed = await dHost.list(myWs, "owner");
-        if (workspaceRef.current !== myWs) return;
+        if (
+          appealGenRef.current !== myAppealGen ||
+          workspaceRef.current !== myWs ||
+          isDisputeSessionShut() ||
+          disputeSessionEpoch() !== myEpoch
+        ) {
+          return;
+        }
         const existing = listed.cases.find(
-          (c) => c.reason === "carrier_no_pickup" && c.orderNumber === parcel.orderId,
+          (c) =>
+            c.reason === "carrier_no_pickup" &&
+            c.marketplace === expectedMkt &&
+            c.orderNumber === parcel.orderId,
         );
         if (existing) {
           setAppealCase(existing);
+          setPickupTimeInput(extractPickupTimeFromCase(existing));
           setDeadlineInput(existing.manualDeadline ?? "");
         }
       } catch {
         // Keep panel open so owner can still create a new appeal case.
       }
     },
-    [scope.owner, scope.workspace, shops, connected],
+    [scope.owner, scope.workspace, connected],
   );
 
   const handleSaveAppeal = useCallback(async () => {
-    if (!appealTarget || !scope.owner) return;
+    if (!appealTarget || !scope.owner || isDisputeSessionShut()) return;
     const trimmedTime = pickupTimeInput.trim();
-    if (!trimmedTime && !appealCase) {
+    const normalizedPickup = trimmedTime
+      ? normalizeBangkokInput(trimmedTime)
+      : (appealCase?.requestAt ?? null);
+    if (!trimmedTime && !normalizedPickup) {
       setAppealError(t("parcels.appeal.errTimeRequired"));
+      return;
+    }
+    if (trimmedTime && !normalizedPickup) {
+      setAppealError(t("parcels.appeal.errTimeInvalid"));
       return;
     }
     const normalizedDeadline = normalizeBangkokInput(deadlineInput);
@@ -414,17 +696,30 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
     }
 
     const myWs = scope.workspace;
+    const myAppealGen = appealGenRef.current;
+    const myEpoch = disputeSessionEpoch();
     setAppealBusy(true);
     setAppealError(null);
     setAppealNotice(null);
     try {
       const dHost = getDisputesHost();
-      await syncDisputeRoles(dHost, shops, connected);
+      await syncDisputeRoles(dHost, shopsRef.current, connected);
+      if (
+        appealGenRef.current !== myAppealGen ||
+        workspaceRef.current !== myWs ||
+        isDisputeSessionShut() ||
+        disputeSessionEpoch() !== myEpoch
+      ) {
+        return;
+      }
       const mkt = toDisputeMarketplace(appealTarget.marketplace);
+      const displayPickup = (normalizedPickup ?? "").replace("T", " ");
       const noteParts: string[] = [];
-      if (trimmedTime) noteParts.push(`Pickup missed: ${trimmedTime}`);
-      if (appealTarget.carrier) noteParts.push(`Carrier: ${appealTarget.carrier}`);
-      if (appealTarget.trackingNumber) noteParts.push(`Tracking: ${appealTarget.trackingNumber}`);
+      if (displayPickup) noteParts.push(t("parcels.appeal.notePickup", { time: displayPickup }));
+      if (appealTarget.carrier) noteParts.push(t("parcels.appeal.noteCarrier", { carrier: appealTarget.carrier }));
+      if (appealTarget.trackingNumber) {
+        noteParts.push(t("parcels.appeal.noteTracking", { tracking: appealTarget.trackingNumber }));
+      }
 
       const saved = await dHost.save(myWs, "owner", {
         ...(appealCase ? { id: appealCase.id } : {}),
@@ -432,7 +727,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
         step: appealCase?.step ?? defaultStepForMarketplace(mkt),
         orderNumber: appealTarget.orderId,
         reason: "carrier_no_pickup",
-        requestAt: appealCase?.requestAt ?? null,
+        requestAt: normalizedPickup,
         noticeAt: appealCase?.noticeAt ?? null,
         refundAt: appealCase?.refundAt ?? null,
         returnSentAt: appealCase?.returnSentAt ?? null,
@@ -444,64 +739,138 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
         notes: noteParts.join(" | ").slice(0, 1000) || appealCase?.notes || "",
         tickedFacts: ["parcels_ready_at_pickup_time", "carrier_did_not_arrive_pickup"],
       });
-      if (workspaceRef.current !== myWs) return;
+      if (
+        appealGenRef.current !== myAppealGen ||
+        workspaceRef.current !== myWs ||
+        isDisputeSessionShut() ||
+        disputeSessionEpoch() !== myEpoch
+      ) {
+        return;
+      }
       setAppealCase(saved);
+      if (saved.requestAt) setPickupTimeInput(saved.requestAt.replace("T", " "));
       setAppealNotice(t("parcels.appeal.saved"));
       emitDisputeDataChanged();
       triggerDisputeReminderCheck();
     } catch (e) {
+      if (
+        appealGenRef.current !== myAppealGen ||
+        workspaceRef.current !== myWs ||
+        isDisputeSessionShut() ||
+        disputeSessionEpoch() !== myEpoch
+      ) {
+        return;
+      }
       const code = e instanceof Error ? e.message : "failed";
       setAppealError(t("parcels.appeal.errFailed", { code }));
     } finally {
-      setAppealBusy(false);
+      if (appealGenRef.current === myAppealGen && !isDisputeSessionShut() && disputeSessionEpoch() === myEpoch) {
+        setAppealBusy(false);
+      }
     }
-  }, [appealTarget, appealCase, pickupTimeInput, deadlineInput, scope.owner, scope.workspace, shops, connected]);
+  }, [appealTarget, appealCase, pickupTimeInput, deadlineInput, scope.owner, scope.workspace, connected]);
 
   const handleAddAppealPhoto = useCallback(async () => {
-    if (!appealCase || !scope.owner) return;
+    if (!appealCase || !scope.owner || isDisputeSessionShut()) return;
     const myWs = scope.workspace;
+    const myAppealGen = appealGenRef.current;
+    const myEpoch = disputeSessionEpoch();
     setAppealBusy(true);
     setAppealError(null);
     setAppealNotice(null);
     try {
       const dHost = getDisputesHost();
-      await syncDisputeRoles(dHost, shops, connected);
+      await syncDisputeRoles(dHost, shopsRef.current, connected);
+      if (
+        appealGenRef.current !== myAppealGen ||
+        workspaceRef.current !== myWs ||
+        isDisputeSessionShut() ||
+        disputeSessionEpoch() !== myEpoch
+      ) {
+        return;
+      }
       const res = await dHost.pickEvidence(myWs, "owner", appealCase.id, "pickup_wait_photo");
-      if (workspaceRef.current !== myWs) return;
+      if (
+        appealGenRef.current !== myAppealGen ||
+        workspaceRef.current !== myWs ||
+        isDisputeSessionShut() ||
+        disputeSessionEpoch() !== myEpoch
+      ) {
+        return;
+      }
       if (res.status === "added") {
         setAppealCase(res.case);
         setAppealNotice(t("parcels.appeal.photoAdded"));
         emitDisputeDataChanged();
       }
     } catch (e) {
+      if (
+        appealGenRef.current !== myAppealGen ||
+        workspaceRef.current !== myWs ||
+        isDisputeSessionShut() ||
+        disputeSessionEpoch() !== myEpoch
+      ) {
+        return;
+      }
       const code = e instanceof Error ? e.message : "failed";
       setAppealError(t("parcels.appeal.errFailed", { code }));
     } finally {
-      setAppealBusy(false);
+      if (appealGenRef.current === myAppealGen && !isDisputeSessionShut() && disputeSessionEpoch() === myEpoch) {
+        setAppealBusy(false);
+      }
     }
-  }, [appealCase, scope.owner, scope.workspace, shops, connected]);
+  }, [appealCase, scope.owner, scope.workspace, connected]);
 
   const handleOpenAppealFolder = useCallback(async () => {
-    if (!appealCase || !scope.owner) return;
+    if (!appealCase || !scope.owner || isDisputeSessionShut()) return;
+    const myWs = scope.workspace;
+    const myAppealGen = appealGenRef.current;
+    const myEpoch = disputeSessionEpoch();
     setAppealError(null);
     try {
       const dHost = getDisputesHost();
-      await syncDisputeRoles(dHost, shops, connected);
-      await dHost.openCaseFolder(scope.workspace, "owner", appealCase.id);
+      await syncDisputeRoles(dHost, shopsRef.current, connected);
+      if (
+        appealGenRef.current !== myAppealGen ||
+        workspaceRef.current !== myWs ||
+        isDisputeSessionShut() ||
+        disputeSessionEpoch() !== myEpoch
+      ) {
+        return;
+      }
+      await dHost.openCaseFolder(myWs, "owner", appealCase.id);
+      if (
+        appealGenRef.current !== myAppealGen ||
+        workspaceRef.current !== myWs ||
+        isDisputeSessionShut() ||
+        disputeSessionEpoch() !== myEpoch
+      ) {
+        return;
+      }
       setAppealNotice(t("parcels.appeal.folderOpened"));
     } catch (e) {
+      if (
+        appealGenRef.current !== myAppealGen ||
+        workspaceRef.current !== myWs ||
+        isDisputeSessionShut() ||
+        disputeSessionEpoch() !== myEpoch
+      ) {
+        return;
+      }
       const code = e instanceof Error ? e.message : "failed";
       setAppealError(t("parcels.appeal.errFailed", { code }));
     }
-  }, [appealCase, scope.owner, scope.workspace, shops, connected]);
+  }, [appealCase, scope.owner, scope.workspace, connected]);
 
   const draftedMessage = useMemo(() => {
     if (!msgTarget) return "";
     const lang = ui?.lang === "th" ? "th" : "en";
+    const parcelStale = Math.max(0, effectiveNowMs - msgTarget.parcel.fileTimestampMs) > PARCEL_FILE_STALE_MS;
     return buildCarrierMessage(msgTarget.parcel, {
       lang,
       kind: msgTarget.kind,
       nowMs: effectiveNowMs,
+      isStale: parcelStale,
     });
   }, [msgTarget, effectiveNowMs, ui?.lang]);
 
@@ -524,6 +893,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
 
   const busy = phase === "loading" || phase === "reading" || phase === "saving";
   const fileAgeLabel = attention.fileAgeMs !== null ? formatFileAge(attention.fileAgeMs) : null;
+  const oldestAgeLabel = attention.oldestFileAgeMs !== null ? formatFileAge(attention.oldestFileAgeMs) : null;
 
   const orderedLists: readonly ParcelListResult[] = [
     attention.lists.toSend24h,
@@ -538,6 +908,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
       aria-labelledby="mp-parcels-heading"
       data-testid="parcels-attention-section"
       data-stale={attention.isStale ? "1" : "0"}
+      data-phase={phase}
       data-owner={scope.owner ? "1" : "0"}
     >
       <div className="mp-head">
@@ -568,7 +939,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
             <button
               type="button"
               className="btn dark"
-              disabled={busy}
+              disabled={busy || phase === "damaged" || loadFailed}
               onClick={() => void handleReadOrderFile()}
               data-testid="parcels-read-orders"
             >
@@ -592,6 +963,12 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
             </div>
           )}
 
+          {phase === "damaged" && damagedCode && (
+            <div className="mp-banner mp-banner-err" role="alert" data-testid="parcels-damaged">
+              <p>{t("payout.damaged", { reason: damagedReason(damagedCode) })}</p>
+            </div>
+          )}
+
           {refusal && (
             <div className="mp-banner mp-banner-err" role="alert" data-testid="parcels-refusal">
               <p className="mp-banner-title">{t("payout.refused.title")}</p>
@@ -599,14 +976,14 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
             </div>
           )}
 
-          {!busy && !attention.hasOrderFiles && !refusal && (
+          {!busy && !attention.hasOrderFiles && !refusal && phase === "ready" && (
             <div className="mp-empty-box" data-testid="parcels-empty">
               <p className="mp-banner-title">{t("parcels.emptyTitle")}</p>
               <p className="mp-note">{t("parcels.emptyBody")}</p>
             </div>
           )}
 
-          {attention.hasOrderFiles && (
+          {attention.hasOrderFiles && phase !== "damaged" && (
             <>
               {uncheckedMaps.length > 0 && (
                 <div className="mp-banner mp-banner-warn" role="note" data-testid="parcels-unchecked">
@@ -619,6 +996,12 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
                 <div className="mp-banner mp-banner-warn" role="alert" data-testid="parcels-stale-banner">
                   <p className="mp-banner-title">{t("parcels.staleBannerTitle")}</p>
                   <p>{t("parcels.staleBannerBody", { age: fileAgeLabel })}</p>
+                </div>
+              )}
+
+              {!attention.isStale && attention.hasStaleFiles && oldestAgeLabel && (
+                <div className="mp-banner mp-banner-warn" role="note" data-testid="parcels-partial-stale-banner">
+                  <p>{t("parcels.partialStaleBanner", { age: oldestAgeLabel })}</p>
                 </div>
               )}
 
@@ -640,7 +1023,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
                     min={1}
                     max={365}
                     value={sentDaysInput}
-                    onChange={(e) => setSentDaysInput(e.target.value)}
+                    onChange={(e) => handleSentDaysChange(e.target.value)}
                     data-testid="parcels-input-sent-days"
                   />
                 </label>
@@ -651,7 +1034,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
                     min={1}
                     max={365}
                     value={unpaidDaysInput}
-                    onChange={(e) => setUnpaidDaysInput(e.target.value)}
+                    onChange={(e) => handleUnpaidDaysChange(e.target.value)}
                     data-testid="parcels-input-unpaid-days"
                   />
                 </label>
@@ -702,6 +1085,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
                           const alsoNames = item.alsoInLists.map((otherId) =>
                             listTitle(otherId, attention.sentNotDeliveredDays, attention.deliveredUnpaidDays),
                           );
+                          const remainingMs = r.shipByAt !== null ? r.shipByAt - effectiveNowMs : null;
                           return (
                             <li
                               key={`${list.id}-${r.key}`}
@@ -714,13 +1098,15 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
                               </div>
 
                               <div className="mp-parcel-meta">
-                                {item.hoursUntilShipBy !== null && (
+                                {item.hoursUntilShipBy !== null && remainingMs !== null && (
                                   <span className={item.overdue ? "mp-loss" : undefined}>
                                     {item.overdue
                                       ? t("parcels.meta.overdue", {
-                                          hours: Math.max(1, Math.ceil(Math.abs((r.shipByAt! - effectiveNowMs) / HOUR_MS))),
+                                          hours: Math.max(1, Math.ceil(Math.abs(remainingMs / HOUR_MS))),
                                         })
-                                      : t("parcels.meta.dueIn", { hours: Math.max(0, item.hoursUntilShipBy) })}
+                                      : remainingMs < HOUR_MS
+                                        ? t("parcels.meta.dueUnder1h")
+                                        : t("parcels.meta.dueIn", { hours: item.hoursUntilShipBy })}
                                   </span>
                                 )}
                                 {item.daysElapsed !== null && (
@@ -837,6 +1223,7 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
                       type="button"
                       className="btn ghost"
                       onClick={() => {
+                        appealGenRef.current += 1;
                         setAppealTarget(null);
                         setAppealError(null);
                         setAppealNotice(null);

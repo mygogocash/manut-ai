@@ -185,7 +185,7 @@ export const dispute: Record<keyof typeof en, string> = {
   "dispute.fact.return_parcel_not_delivered": "物流状态显示退货包裹尚未送达。",
   "dispute.fact.tracking_status_captured": "已附上最新的退货物流追踪截图。",
   "dispute.fact.parcels_ready_at_pickup_time": "包裹已按约定揽收时间完成打包并做好交接准备。",
-  "dispute.fact.carrier_did_not_arrive_pickup": "物流未按约定时间上门揽收，已记录时间并拍照留存。",
+  "dispute.fact.carrier_did_not_arrive_pickup": "物流未按约定时间上门揽收。",
   "dispute.factNum.sentWeightGrams": "发出重量（克）",
   "dispute.factNum.receivedWeightGrams": "退回重量（克）",
   "dispute.factNum.expectedQty": "发出数量（件）",

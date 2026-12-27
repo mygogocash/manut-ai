@@ -109,6 +109,8 @@ export {
   type CarrierMessageOptions,
   type ParcelAttentionItem,
   type ParcelColumn,
+  type ParcelHeaderColumn,
+  type ParcelIncomeFile,
   type ParcelListId,
   type ParcelListResult,
   type ParcelOrderFile,

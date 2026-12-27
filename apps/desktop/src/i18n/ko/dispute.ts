@@ -185,7 +185,7 @@ export const dispute: Record<keyof typeof en, string> = {
   "dispute.fact.return_parcel_not_delivered": "배송 추적상 반품 택배가 아직 도착하지 않았습니다.",
   "dispute.fact.tracking_status_captured": "최신 반품 배송 추적 상태를 첨부했습니다.",
   "dispute.fact.parcels_ready_at_pickup_time": "예정된 수거 시각에 맞춰 택배 포장과 인계 준비가 완료되어 있었습니다.",
-  "dispute.fact.carrier_did_not_arrive_pickup": "택배사가 예정 시각에 수거하러 오지 않았으며 시각과 사진을 기록했습니다.",
+  "dispute.fact.carrier_did_not_arrive_pickup": "택배사가 예정 시각에 수거하러 오지 않았습니다.",
   "dispute.factNum.sentWeightGrams": "발송 시 무게 (g)",
   "dispute.factNum.receivedWeightGrams": "반품 수령 무게 (g)",
   "dispute.factNum.expectedQty": "발송 수량",

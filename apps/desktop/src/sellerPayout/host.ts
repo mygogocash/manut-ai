@@ -49,6 +49,8 @@ export interface SellerPayoutStoreState {
   readonly incomeFiles: readonly StoredIncomeFile[];
   readonly orderFiles: readonly StoredOrderFile[];
   readonly costs: Readonly<Record<string, ProductCost>>;
+  readonly parcelSentDays?: number;
+  readonly parcelUnpaidDays?: number;
 }
 
 export type LoadPayoutOutcome =
@@ -62,6 +64,8 @@ export interface SavePayoutPayload {
   readonly incomeFiles: readonly StoredIncomeFile[];
   readonly orderFiles: readonly StoredOrderFile[];
   readonly costs: Readonly<Record<string, ProductCost>>;
+  readonly parcelSentDays?: number;
+  readonly parcelUnpaidDays?: number;
 }
 
 export interface SellerPayoutHost {
@@ -215,6 +219,8 @@ function createTauriSellerPayoutHost(): SellerPayoutHost {
           incomeFiles: payload.incomeFiles,
           orderFiles: payload.orderFiles,
           costs: payload.costs,
+          ...(payload.parcelSentDays !== undefined ? { parcelSentDays: payload.parcelSentDays } : {}),
+          ...(payload.parcelUnpaidDays !== undefined ? { parcelUnpaidDays: payload.parcelUnpaidDays } : {}),
         },
       });
     },
@@ -320,6 +326,9 @@ export class MockSellerPayoutHost implements SellerPayoutHost {
     if (this.damaged.has(payload.workspace) || hook?.damaged?.[payload.workspace]) {
       throw new Error("damaged_store");
     }
+    const existing = this.states.get(payload.workspace) ?? hook?.byWorkspace?.[payload.workspace];
+    const parcelSentDays = payload.parcelSentDays ?? existing?.parcelSentDays;
+    const parcelUnpaidDays = payload.parcelUnpaidDays ?? existing?.parcelUnpaidDays;
     const next: SellerPayoutStoreState = {
       version: SELLER_PAYOUT_STORE_VERSION,
       retentionMonths: SELLER_PAYOUT_RETENTION_MONTHS,
@@ -327,6 +336,8 @@ export class MockSellerPayoutHost implements SellerPayoutHost {
       incomeFiles: payload.incomeFiles.map((f) => ({ ...f })),
       orderFiles: payload.orderFiles.map((f) => ({ ...f })),
       costs: { ...payload.costs },
+      ...(parcelSentDays !== undefined ? { parcelSentDays } : {}),
+      ...(parcelUnpaidDays !== undefined ? { parcelUnpaidDays } : {}),
     };
     this.states.set(payload.workspace, next);
     if (hook?.byWorkspace) hook.byWorkspace[payload.workspace] = next;

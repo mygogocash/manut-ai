@@ -8,19 +8,21 @@ import {
   HOUR_MS,
   buildCarrierMessage,
   buildParcelsAttention,
+  type Marketplace,
+  type ParcelIncomeFile,
   type ParcelOrderFile,
-  type PayoutFile,
 } from "../src/index";
 
 const NOW = Date.UTC(2026, 11, 27, 5, 0, 0); // 2026-12-27 12:00 Asia/Bangkok
 
-function makeIncome(orderIds: string[]): PayoutFile {
+function makeIncome(orderIds: string[], marketplace: Marketplace = "shopee"): ParcelIncomeFile {
   return {
-    fileId: "inc-1",
-    fileName: "shopee-income.xlsx",
+    fileId: `inc-${marketplace}`,
+    fileName: `${marketplace}-income.xlsx`,
     importedAt: NOW - 2 * HOUR_MS,
+    marketplace,
     orders: orderIds.map((orderId) => ({
-      marketplace: "shopee",
+      marketplace,
       orderId,
       paidAt: NOW - DAY_MS,
       grossSatang: 29_000,
@@ -252,8 +254,9 @@ describe("buildParcelsAttention", () => {
     expect(res.lists.sentNotDelivered.items).toEqual([]);
     expect(res.lists.deliveredNotInIncome.suppressedBecauseStale).toBe(true);
     expect(res.lists.deliveredNotInIncome.items).toEqual([]);
-    // Returns list still surfaces stale flag and calls nothing late.
+    // Returns list still surfaces Thai return status, carries stale flag, and calls nothing late.
     expect(res.lists.returnsInTransit.isStale).toBe(true);
+    expect(res.lists.returnsInTransit.items.map((i) => i.record.orderId)).toEqual(["SHP-RET-OLD"]);
     expect(res.lists.returnsInTransit.items.every((i) => i.isLate === false)).toBe(true);
   });
 
@@ -342,7 +345,7 @@ describe("buildParcelsAttention", () => {
 
     const res = buildParcelsAttention({
       orderFiles: [orderFile],
-      incomeFiles: [makeIncome([])],
+      incomeFiles: [makeIncome([], "tiktok")],
       nowMs: NOW,
     });
 
@@ -356,6 +359,227 @@ describe("buildParcelsAttention", () => {
     expect(res.lists.returnsInTransit.items[0]?.alsoInLists).toEqual(["sent_not_delivered"]);
     expect(res.lists.returnsInTransit.items[1]?.alsoInLists).toEqual(["delivered_not_in_income"]);
     expect(res.multiListOrderKeys).toEqual(["tiktok:TTK-BOTH-1", "tiktok:TTK-BOTH-2"]);
+  });
+
+  it("enforces staleness per record so one fresh file never marks a 72h-old file's orders late", () => {
+    const staleLazada: ParcelOrderFile = {
+      fileId: "lzd-old",
+      fileName: "lazada-orders-old.csv",
+      importedAt: NOW - 72 * HOUR_MS,
+      exportedAt: NOW - 72 * HOUR_MS,
+      marketplace: "lazada",
+      presentColumns: ["orderStatus", "shipByDate", "shippedDate", "deliveredDate", "carrier", "trackingNumber"],
+      lines: [
+        {
+          marketplace: "lazada",
+          orderId: "LZD-OLD-SHIP",
+          sku: "SKU-L1",
+          productName: "Jar",
+          quantity: 1,
+          grossSatang: 20_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "To Ship",
+          shipByAt: NOW - 48 * HOUR_MS,
+        },
+        {
+          marketplace: "lazada",
+          orderId: "LZD-OLD-SENT",
+          sku: "SKU-L2",
+          productName: "Jar",
+          quantity: 1,
+          grossSatang: 20_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "Shipped",
+          shippedAt: NOW - 8 * DAY_MS,
+        },
+      ],
+    };
+    const freshShopee: ParcelOrderFile = {
+      fileId: "shp-fresh",
+      fileName: "shopee-orders-fresh.xlsx",
+      importedAt: NOW - HOUR_MS,
+      exportedAt: NOW - HOUR_MS,
+      marketplace: "shopee",
+      presentColumns: ["orderStatus", "shipByDate", "shippedDate", "deliveredDate", "carrier", "trackingNumber"],
+      lines: [
+        {
+          marketplace: "shopee",
+          orderId: "SHP-FRESH-1",
+          sku: "SKU-SHP-1",
+          productName: "Mug",
+          quantity: 1,
+          grossSatang: 29_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "To Ship",
+          shipByAt: NOW + 4 * HOUR_MS,
+        },
+      ],
+    };
+
+    const res = buildParcelsAttention({
+      orderFiles: [staleLazada, freshShopee],
+      incomeFiles: [makeIncome([], "shopee"), makeIncome([], "lazada")],
+      nowMs: NOW,
+    });
+
+    expect(res.isStale).toBe(false);
+    expect(res.hasStaleFiles).toBe(true);
+    expect(res.oldestFileAgeMs).toBe(72 * HOUR_MS);
+    expect(res.lists.toSend24h.items.map((i) => i.record.orderId)).toEqual(["SHP-FRESH-1"]);
+    expect(res.lists.sentNotDelivered.items).toEqual([]);
+  });
+
+  it("checks income presence per marketplace and never classifies unshipped/in-transit statuses as delivered unpaid", () => {
+    const lazadaOrders: ParcelOrderFile = {
+      fileId: "lzd-1",
+      fileName: "lazada-orders.csv",
+      importedAt: NOW - HOUR_MS,
+      marketplace: "lazada",
+      presentColumns: ["orderStatus", "deliveredDate"],
+      lines: [
+        {
+          marketplace: "lazada",
+          orderId: "LZD-DEL-20D",
+          sku: "SKU-1",
+          productName: "Kettle",
+          quantity: 1,
+          grossSatang: 30_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "Delivered",
+          deliveredAt: NOW - 20 * DAY_MS,
+        },
+        {
+          marketplace: "lazada",
+          orderId: "LZD-PENDING-WITH-TS",
+          sku: "SKU-2",
+          productName: "Kettle",
+          quantity: 1,
+          grossSatang: 30_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "pending",
+          deliveredAt: NOW - 20 * DAY_MS,
+        },
+      ],
+    };
+
+    // Only Shopee income loaded -> Lazada delivered order must NOT be flagged unpaid.
+    const shopeeOnly = buildParcelsAttention({
+      orderFiles: [lazadaOrders],
+      incomeFiles: [makeIncome(["SHP-1"], "shopee")],
+      nowMs: NOW,
+    });
+    expect(shopeeOnly.lists.deliveredNotInIncome.items).toEqual([]);
+    expect(shopeeOnly.lists.deliveredNotInIncome.needsIncomeFile).toBe(true);
+    expect(shopeeOnly.lists.deliveredNotInIncome.missingIncomeMarketplaces).toEqual(["lazada"]);
+
+    // Once Lazada income is loaded, LZD-DEL-20D is flagged while LZD-PENDING-WITH-TS is NOT.
+    const withLazada = buildParcelsAttention({
+      orderFiles: [lazadaOrders],
+      incomeFiles: [makeIncome([], "lazada")],
+      nowMs: NOW,
+    });
+    expect(withLazada.lists.deliveredNotInIncome.items.map((i) => i.record.orderId)).toEqual(["LZD-DEL-20D"]);
+    expect(withLazada.lists.deliveredNotInIncome.needsIncomeFile).toBe(false);
+  });
+
+  it("handles closed/rejected/TikTok-completed returns, Lazada shipped_back, multi-line orders, and header-level presentColumns", () => {
+    const mixed: ParcelOrderFile = {
+      fileId: "mix-1",
+      fileName: "mixed-orders.xlsx",
+      importedAt: NOW - HOUR_MS,
+      marketplace: "shopee",
+      // Present header list includes all columns even when values are blank -> no false missing columns.
+      presentColumns: ["orderStatus", "shipByDate", "shippedDate", "deliveredDate", "carrier", "trackingNumber", "returnStatus"],
+      lines: [
+        // Closed / rejected returns must NOT be flagged in transit.
+        {
+          marketplace: "shopee",
+          orderId: "SHP-REJ",
+          sku: "SKU-1",
+          productName: "Cup",
+          quantity: 1,
+          grossSatang: 10_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "Delivered",
+          returnStatus: "Return/Refund Rejected",
+        },
+        {
+          marketplace: "shopee",
+          orderId: "SHP-PAID-RET",
+          sku: "SKU-1",
+          productName: "Cup",
+          quantity: 1,
+          grossSatang: 10_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "Completed",
+          returnStatus: "Return/Refund Paid",
+        },
+        // TikTok Cancelation/Return Type = "Return/Refund" with terminal Completed orderStatus -> NOT in transit.
+        {
+          marketplace: "tiktok",
+          orderId: "TTK-DONE",
+          sku: "SKU-2",
+          productName: "Cup",
+          quantity: 1,
+          grossSatang: 10_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "Completed",
+          returnStatus: "Return/Refund",
+        },
+        // Lazada shipped_back status without returnStatus column -> IS in transit.
+        {
+          marketplace: "lazada",
+          orderId: "LZD-BACK",
+          sku: "SKU-3",
+          productName: "Cup",
+          quantity: 1,
+          grossSatang: 10_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "shipped_back",
+        },
+        // Multi-line order: line 1 cancelled, line 2 active To Ship -> must still surface in to_send_24h.
+        {
+          marketplace: "shopee",
+          orderId: "SHP-MULTI",
+          sku: "SKU-A",
+          productName: "Cup A",
+          quantity: 1,
+          grossSatang: 10_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "Cancelled",
+          returnStatus: "None",
+        },
+        {
+          marketplace: "shopee",
+          orderId: "SHP-MULTI",
+          sku: "SKU-B",
+          productName: "Cup B",
+          quantity: 1,
+          grossSatang: 15_000,
+          sellerDiscountSatang: 0,
+          orderStatus: "To Ship",
+          shipByAt: NOW + 3 * HOUR_MS,
+          returnStatus: "Return in transit",
+        },
+      ],
+    };
+
+    const res = buildParcelsAttention({ orderFiles: [mixed], incomeFiles: [], nowMs: NOW });
+    expect(res.missingColumns).toEqual([]);
+    expect(res.lists.toSend24h.items.map((i) => i.record.orderId)).toEqual(["SHP-MULTI"]);
+    expect(res.lists.returnsInTransit.items.map((i) => i.record.orderId)).toEqual(["LZD-BACK", "SHP-MULTI"]);
+
+    // Combining a full-header Shopee file with a bare Lazada file MUST still report missing columns via intersection.
+    const bareLazada: ParcelOrderFile = {
+      fileId: "lzd-bare",
+      fileName: "lazada-bare.csv",
+      importedAt: NOW - HOUR_MS,
+      marketplace: "lazada",
+      presentColumns: ["orderStatus"],
+      lines: [],
+    };
+    const combined = buildParcelsAttention({ orderFiles: [mixed, bareLazada], incomeFiles: [], nowMs: NOW });
+    expect(combined.lists.toSend24h.missingColumns).toEqual(["shipByDate"]);
   });
 });
 
@@ -400,5 +624,22 @@ describe("buildCarrierMessage", () => {
     });
     expect(enNoShow).toContain("2026-12-27 16:30");
     expect(enNoShow.toLowerCase()).not.toContain("shop");
+
+    // Delivered parcel states delivered date and asks for POD rather than claiming no delivery confirmation.
+    const deliveredParcel = {
+      ...parcel,
+      deliveredAt: NOW - 15 * DAY_MS,
+    };
+    const enDelivered = buildCarrierMessage(deliveredParcel, { lang: "en", kind: "follow_up", nowMs: NOW });
+    expect(enDelivered).toContain("Delivered date in order file:");
+    expect(enDelivered).not.toContain("without delivery confirmation");
+    const thDelivered = buildCarrierMessage(deliveredParcel, { lang: "th", kind: "follow_up", nowMs: NOW });
+    expect(thDelivered).toContain("วันที่ส่งมอบตามระบบ:");
+    expect(thDelivered).not.toContain("ยังไม่พบสถานะนำส่งสำเร็จ");
+    expect(thDelivered).not.toMatch(/ค่ะ|คะ|ครับ/);
+
+    // Stale file omits elapsed-days late wording.
+    const enStale = buildCarrierMessage(parcel, { lang: "en", kind: "follow_up", nowMs: NOW, isStale: true });
+    expect(enStale).not.toContain("elapsed without delivery confirmation");
   });
 });

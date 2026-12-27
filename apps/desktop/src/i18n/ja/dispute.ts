@@ -185,7 +185,7 @@ export const dispute: Record<keyof typeof en, string> = {
   "dispute.fact.return_parcel_not_delivered": "配送追跡上、返送荷物はまだ届いていない。",
   "dispute.fact.tracking_status_captured": "最新の返送追跡ステータス画面を添付している。",
   "dispute.fact.parcels_ready_at_pickup_time": "集荷予定時刻までに荷物の梱包と引き渡し準備が完了していた。",
-  "dispute.fact.carrier_did_not_arrive_pickup": "配送業者が予定時刻に集荷へ来ず、時刻と写真を記録した。",
+  "dispute.fact.carrier_did_not_arrive_pickup": "配送業者が予定時刻に集荷に来なかった。",
   "dispute.factNum.sentWeightGrams": "発送時重量 (g)",
   "dispute.factNum.receivedWeightGrams": "返送時重量 (g)",
   "dispute.factNum.expectedQty": "発送点数",

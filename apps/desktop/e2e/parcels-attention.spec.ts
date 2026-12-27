@@ -182,9 +182,12 @@ test("displays all four lists, editable thresholds, overlapping order, carrier d
   await page.getByTestId("parcels-appeal-deadline").fill("2026-12-29 18:00");
   await page.getByTestId("parcels-appeal-save").click();
   await expect(page.getByTestId("parcels-appeal-statement")).toContainText("ขนส่งไม่ได้เข้ารับพัสดุ");
+  await expect(page.getByTestId("parcels-appeal-statement")).toContainText("2026-12-27 16:30 น.");
+  await expect(page.getByTestId("parcels-appeal-statement")).not.toContainText("บันทึกภาพพร้อมเวลาไว้เป็นหลักฐาน");
 
   await page.getByTestId("parcels-appeal-add-photo").click();
   await expect(page.getByTestId("parcels-appeal-photos-count")).toContainText("1");
+  await expect(page.getByTestId("parcels-appeal-statement")).toContainText("ภาพพัสดุที่แพ็กรอรับตามเวลานัดรับสินค้า");
   await page.getByTestId("parcels-appeal-open-folder").click();
   await expect(page.getByTestId("parcels-appeal-notice")).toBeVisible();
 

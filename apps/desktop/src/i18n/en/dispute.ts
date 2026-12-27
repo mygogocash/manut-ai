@@ -185,7 +185,7 @@ export const dispute = {
   "dispute.fact.return_parcel_not_delivered": "Carrier tracking shows the return parcel has not been delivered.",
   "dispute.fact.tracking_status_captured": "Latest carrier tracking status for the return parcel is attached.",
   "dispute.fact.parcels_ready_at_pickup_time": "Parcels were packed and ready for handover at the scheduled pickup time.",
-  "dispute.fact.carrier_did_not_arrive_pickup": "Carrier did not arrive for pickup at the scheduled time, with time and photo recorded.",
+  "dispute.fact.carrier_did_not_arrive_pickup": "Carrier did not arrive for pickup at the scheduled time.",
   "dispute.factNum.sentWeightGrams": "Weight when sent (grams)",
   "dispute.factNum.receivedWeightGrams": "Weight on return (grams)",
   "dispute.factNum.expectedQty": "Items sent (count)",
