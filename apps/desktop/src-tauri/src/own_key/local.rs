@@ -111,17 +111,40 @@ enum LocalHttpOutcome {
     Error,
 }
 
+/// Validates a SemVer 2.0 dot-separated prerelease or build-metadata identifier list (`[0-9A-Za-z-]+`).
+fn valid_semver_ident_list(s: &str) -> bool {
+    !s.is_empty()
+        && s.split('.').all(|ident| {
+            !ident.is_empty() && ident.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
 /// Parses a semver version string (such as `"0.17.1"`, `"v0.17.2"`, or `"0.17.1-rc1"`), returning
-/// `(major, minor, patch, is_prerelease)`. Returns `None` on malformed input so callers fail closed.
+/// `(major, minor, patch, is_prerelease)`. Returns `None` on malformed input (including empty prerelease suffixes
+/// such as `"0.17.1-"` or empty/invalid build metadata such as `"0.17.1+"`) so callers fail closed.
 pub fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64, bool)> {
-    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let trimmed = raw.trim();
+    let trimmed = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')).unwrap_or(trimmed);
     if trimmed.is_empty() {
         return None;
     }
-    let without_build = trimmed.split('+').next()?;
-    let (core, is_pre) = match without_build.split_once('-') {
-        Some((c, pre)) => (c, !pre.is_empty()),
-        None => (without_build, false),
+    let (before_build, build) = match trimmed.split_once('+') {
+        Some((left, right)) => (left, Some(right)),
+        None => (trimmed, None),
+    };
+    if let Some(meta) = build {
+        if !valid_semver_ident_list(meta) {
+            return None;
+        }
+    }
+    let (core, is_pre) = match before_build.split_once('-') {
+        Some((c, pre)) => {
+            if !valid_semver_ident_list(pre) {
+                return None;
+            }
+            (c, true)
+        }
+        None => (before_build, false),
     };
     let mut parts = core.split('.');
     let major = parts.next()?.parse::<u64>().ok()?;
@@ -992,4 +1015,47 @@ pub fn save_local_connection(
         consent_words,
         None,
     )
+}
+
+#[cfg(test)]
+mod semver_tests {
+    use super::{is_ollama_version_safe, parse_semver_triple, sanitize_version_display};
+
+    #[test]
+    fn rejects_empty_prerelease_and_invalid_build_metadata_fail_closed() {
+        for bad in [
+            "",
+            "   ",
+            "0.17.1-",
+            "0.17.1+",
+            "0.17.1-+build.1",
+            "0.17.1-rc1+",
+            "0.17.1+a+b",
+            "0.17.1+a..b",
+            "0.17.1+.a",
+            "0.17.1+a.",
+            "0.17.1+bad!meta",
+            "0.17.1+bad meta",
+            "0.17.1-rc..1",
+            "0.17.1-.rc1",
+            "0.17.1-rc1.",
+            "0.17.1-rc!",
+            "vv0.17.1",
+        ] {
+            assert_eq!(parse_semver_triple(bad), None, "expected parse_semver_triple({bad:?}) to fail closed");
+            assert!(!is_ollama_version_safe(bad), "expected is_ollama_version_safe({bad:?}) to be false");
+            assert_eq!(sanitize_version_display(bad), None, "expected sanitize_version_display({bad:?}) to be None");
+        }
+    }
+
+    #[test]
+    fn accepts_valid_semver_with_prerelease_and_build_metadata() {
+        assert_eq!(parse_semver_triple("0.17.1"), Some((0, 17, 1, false)));
+        assert_eq!(parse_semver_triple("v0.17.1+build.42"), Some((0, 17, 1, false)));
+        assert!(is_ollama_version_safe("0.17.1+build.42"));
+        assert_eq!(parse_semver_triple("0.17.1-rc.1+sha.abc123"), Some((0, 17, 1, true)));
+        assert!(!is_ollama_version_safe("0.17.1-rc.1+sha.abc123"));
+        assert_eq!(parse_semver_triple("0.17.2-rc.1+sha.abc123"), Some((0, 17, 2, true)));
+        assert!(is_ollama_version_safe("0.17.2-rc.1+sha.abc123"));
+    }
 }
