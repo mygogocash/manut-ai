@@ -832,6 +832,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 386b. Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 383b, 386a | Opus |
 | next | 387a. Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
 | next | 387b. Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | 387a, a reader for each language | |
+| started `feat/seller-payout` | 403. Pure integer-satang marketplace payout reconciliation in `packages/seller-payout` (`docs/decisions/403-seller-payout.md`): satang-exact verification, cross-file deduplication with conflict retention, unknown fees under file labels, largest-remainder per-line fee allocation, explicit unset-cost handling, trailing 30-day suggested-price estimate (10+ orders, rounded up to whole baht), and formula-safe CSV export. Size M | | Gemini 4 Neon |
 
 ## Queue for cloud routines
 
