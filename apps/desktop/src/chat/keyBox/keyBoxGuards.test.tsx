@@ -384,6 +384,7 @@ describe("K4 Neon review regressions (a-f)", () => {
     const bp = buddyPrompt({
       shop: { name: "Nok Bakery", sells: "cakes" },
       team: [],
+      practice: true,
       memory: {
         facts: [
           {
@@ -429,16 +430,23 @@ describe("K4 Neon review regressions (a-f)", () => {
         forgotten: [],
         nextId: 2,
       },
-      turns: [{ from: "owner", text: "Hello", file: { name: "orders.csv", text: "secret-csv-row" } }],
+      history: [],
+      newest: "Hello",
+      file: { name: "orders.csv", text: "secret-csv-row" },
+      model: "gemini-4-hydrogen",
+      maxOutputTokens: 1024,
       mask: (s) => s,
     });
-    expect(chat.system).toContain(FACTS_OPEN);
-    expect(chat.system).toContain(FACTS_CLOSE);
-    const strippedSys = stripWorkspaceMemoryForFreeTier(chat.system);
+    expect(chat.ok).toBe(true);
+    if (!chat.ok) return;
+    const system = chat.request.system ?? "";
+    expect(system).toContain(FACTS_OPEN);
+    expect(system).toContain(FACTS_CLOSE);
+    const strippedSys = stripWorkspaceMemoryForFreeTier(system);
     expect(strippedSys).not.toContain("Customer secret preference");
     expect(strippedSys).not.toContain(FACTS_OPEN);
 
-    const userMsg = chat.messages[0]?.content ?? "";
+    const userMsg = chat.request.messages[0]?.content ?? "";
     expect(userMsg).toContain(FILE_OPEN);
     expect(userMsg).toContain(FILE_CLOSE);
     const strippedUser = stripWorkspaceMemoryForFreeTier(userMsg);

@@ -969,7 +969,7 @@ pub fn consents_with(home: &Path, _catalog: &Catalog, _keys: &dyn KeyStore) -> R
 }
 
 pub fn consents(home: &Path) -> Result<Vec<CompanyConsent>, String> {
-    list_consents(home)
+    consents_with(home, Catalog::builtin(), &OsKeyStore)
 }
 
 /// K4 one-box save-and-test flow (item 396):
