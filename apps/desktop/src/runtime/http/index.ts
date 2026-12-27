@@ -191,6 +191,25 @@ function signedOutOnPurpose(): void {
   }
 }
 
+const signInListeners = new Set<() => void>();
+
+/** Registers a synchronous callback that runs when a fresh authenticated sign-in succeeds and is saved in the keychain
+ *  (`ApiSession.keep`). Used to lift sign-out suspension only once a new session has truly begun. */
+export function onSignedIn(fn: () => void): () => void {
+  signInListeners.add(fn);
+  return () => signInListeners.delete(fn);
+}
+
+function signedInSession(): void {
+  for (const fn of [...signInListeners]) {
+    try {
+      fn();
+    } catch {
+      /* one listener's failure never blocks sign-in */
+    }
+  }
+}
+
 /** Whether the choice saved on this computer is still Connected to `origin`. */
 function stillConnectedTo(origin: string): boolean {
   const choice = readRuntimeSetting();
@@ -205,7 +224,17 @@ function stillConnectedTo(origin: string): boolean {
 export function sessionFor(origin: string): ApiSession {
   let session = sessions.get(origin);
   if (!session) {
-    sessions.set(origin, (session = new ApiSession({ origin, fetch: shellFetch(), vault: shellVault(), onEnd: forgetShop, onSignOut: signedOutOnPurpose })));
+    sessions.set(
+      origin,
+      (session = new ApiSession({
+        origin,
+        fetch: shellFetch(),
+        vault: shellVault(),
+        onEnd: forgetShop,
+        onSignOut: signedOutOnPurpose,
+        onSignIn: signedInSession,
+      })),
+    );
     followSignIn(session, shellOutpost(), () => t("outpost.windowTitle"));
   }
   return session;

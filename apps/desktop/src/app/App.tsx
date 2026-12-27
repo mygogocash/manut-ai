@@ -50,6 +50,7 @@ import { useShortcuts } from "./shortcuts";
 import { useAsksBadge } from "./badge";
 import { startPower } from "../lib/power";
 import { startWorkflows } from "../workflows/runner";
+import { startDisputeReminders } from "../disputes/reminders";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
 
 // The terminal view (and xterm with it) loads when a session is first opened.
@@ -95,6 +96,8 @@ export function App() {
     void startPower();
     // Settings › Workflows' clock: it runs while the app is open, and starts nothing while Workflows is off
     startWorkflows();
+    // Seller dispute deadline reminders (item 390, S4): runs only while the app is open, owner-only
+    startDisputeReminders();
     // other programs' calls (item 103): the shell hands the page nothing until it listens, and nothing while it is off
     void startMcp();
     // init is idempotent in the store; run once on mount
