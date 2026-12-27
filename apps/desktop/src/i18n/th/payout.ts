@@ -135,6 +135,7 @@ export const payout = {
   "payout.mismatch.reasonMismatch": "ยอดไม่ลงตัว",
   "payout.mismatch.reasonInvalid": "ข้อมูลไม่ถูกต้อง",
   "payout.mismatch.reasonDuplicate": "มีหลายแถวที่ยอดขัดแย้งในไฟล์เดียว",
+  "payout.mismatch.reasonInferredConflict": "ไฟล์สองชุดขัดแย้งกันและไม่มีคอลัมน์ยอดโอนรวม",
   "payout.drill.title": "คำสั่งซื้อในกลุ่ม {label}",
   "payout.drill.close": "ปิด",
   "payout.drill.empty": "ไม่มีคำสั่งซื้อในกลุ่มนี้",

@@ -135,6 +135,7 @@ export const payout = {
   "payout.mismatch.reasonMismatch": "金額が一致しません",
   "payout.mismatch.reasonInvalid": "不正な項目",
   "payout.mismatch.reasonDuplicate": "同一ファイル内に矛盾する行があります",
+  "payout.mismatch.reasonInferredConflict": "明細の入金額列がないファイル間で矛盾",
   "payout.drill.title": "{label} の対象注文",
   "payout.drill.close": "閉じる",
   "payout.drill.empty": "このグループに注文はありません。",

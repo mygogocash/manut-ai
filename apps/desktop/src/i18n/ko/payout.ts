@@ -135,6 +135,7 @@ export const payout = {
   "payout.mismatch.reasonMismatch": "합계가 맞지 않음",
   "payout.mismatch.reasonInvalid": "잘못된 항목",
   "payout.mismatch.reasonDuplicate": "한 파일 내 상충하는 행",
+  "payout.mismatch.reasonInferredConflict": "정산 합계 열이 없는 파일 간 상충",
   "payout.drill.title": "{label} 관련 주문",
   "payout.drill.close": "닫기",
   "payout.drill.empty": "이 그룹에 주문이 없습니다.",

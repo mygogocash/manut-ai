@@ -569,18 +569,18 @@ pub fn load_with_now(
 
     if changed {
         if state.income_files.is_empty() && state.order_files.is_empty() && state.costs.is_empty() {
-            let _ = fs::remove_file(&state_path);
+            fs::remove_file(&state_path).map_err(|_| "io_failed")?;
             let _ = fs::remove_dir(&dir);
             return Ok(LoadPayoutOutcome::Empty {
                 retention_months: RETENTION_MONTHS,
             });
         }
         state.updated_at_ms = now_ms;
-        if let Ok(bytes) = serde_json::to_vec(&state) {
-            if bytes.len() as u64 <= MAX_STORE_BYTES {
-                let _ = write_atomic_0600(&dir, &state_path, &bytes);
-            }
+        let bytes = serde_json::to_vec(&state).map_err(|_| "io_failed")?;
+        if bytes.len() as u64 > MAX_STORE_BYTES {
+            return Err("cap_exceeded");
         }
+        write_atomic_0600(&dir, &state_path, &bytes)?;
     }
 
     Ok(LoadPayoutOutcome::Loaded { state })
@@ -1178,6 +1178,109 @@ mod tests {
             .expect("missing seller_read_file");
         let body = &files_src[start..];
         let body = &body[..body.find("\n}\n").unwrap()];
-        assert!(body.contains("crate::main_window_only(webview.label())?;"));
+        assert!(
+            body.contains("crate::main_window_only(webview.label())?;")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn surfaces_retention_pruning_persistence_failure_instead_of_ignoring_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Root bypasses directory write permission bits on Unix.
+        if my_uid() == 0 {
+            return;
+        }
+
+        let now_ms = days_from_civil(2026, 12, 27) * 86_400_000;
+        let fresh_ms = days_from_civil(2026, 12, 20) * 86_400_000;
+        let future_ms = days_from_civil(2028, 3, 27) * 86_400_000;
+
+        let make_income = || StoredIncomeFile {
+            file_id: "f1".to_string(),
+            file_name: "dec.xlsx".to_string(),
+            imported_at: fresh_ms,
+            statement_at: Some(fresh_ms),
+            map_id: "shopee-income-v1".to_string(),
+            marketplace: Marketplace::Shopee,
+            checked: false,
+            source: "https://example.invalid".to_string(),
+            present_columns: vec![],
+            unmapped_headers: vec![],
+            has_explicit_payout_total: true,
+            orders: vec![],
+        };
+
+        // Case 1: pruning empties the store -> remove_file failure must surface Err("io_failed")
+        // rather than reporting Empty while expired records stay on disk.
+        let home_empty = scratch_home("prune-fail-empty");
+        let gate_empty = owner_gate("ws-prune-empty");
+        save_with(
+            &home_empty,
+            &gate_empty,
+            SavePayoutRequest {
+                workspace: "ws-prune-empty".to_string(),
+                role: "owner".to_string(),
+                income_files: vec![make_income()],
+                order_files: vec![],
+                costs: HashMap::new(),
+            },
+            now_ms,
+        )
+        .unwrap();
+        let dir_empty = payouts_dir(&home_empty, "ws-prune-empty").unwrap();
+        fs::set_permissions(&dir_empty, fs::Permissions::from_mode(0o500)).unwrap();
+        let res_empty = load_with_now(
+            &home_empty,
+            &gate_empty,
+            LoadPayoutRequest {
+                workspace: "ws-prune-empty".to_string(),
+                role: "owner".to_string(),
+            },
+            future_ms,
+        );
+        fs::set_permissions(&dir_empty, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(res_empty, Err("io_failed"));
+        assert!(dir_empty.join("state.json").exists());
+        let _ = fs::remove_dir_all(&home_empty);
+
+        // Case 2: pruning leaves costs on disk -> atomic rewrite failure must surface Err("io_failed")
+        // rather than returning a pruned view while expired records stay on disk.
+        let home_rewrite = scratch_home("prune-fail-rewrite");
+        let gate_rewrite = owner_gate("ws-prune-rewrite");
+        save_with(
+            &home_rewrite,
+            &gate_rewrite,
+            SavePayoutRequest {
+                workspace: "ws-prune-rewrite".to_string(),
+                role: "owner".to_string(),
+                income_files: vec![make_income()],
+                order_files: vec![],
+                costs: HashMap::from([(
+                    "SKU-1".to_string(),
+                    StoredProductCost {
+                        product_cost_satang: Some(15_000),
+                        packing_cost_satang: Some(800),
+                    },
+                )]),
+            },
+            now_ms,
+        )
+        .unwrap();
+        let dir_rewrite = payouts_dir(&home_rewrite, "ws-prune-rewrite").unwrap();
+        fs::set_permissions(&dir_rewrite, fs::Permissions::from_mode(0o500)).unwrap();
+        let res_rewrite = load_with_now(
+            &home_rewrite,
+            &gate_rewrite,
+            LoadPayoutRequest {
+                workspace: "ws-prune-rewrite".to_string(),
+                role: "owner".to_string(),
+            },
+            future_ms,
+        );
+        fs::set_permissions(&dir_rewrite, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(res_rewrite, Err("io_failed"));
+        let _ = fs::remove_dir_all(&home_rewrite);
     }
 }

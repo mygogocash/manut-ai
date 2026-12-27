@@ -577,7 +577,7 @@ describe("MoneyReceivedSection", () => {
         marketplace: "tiktok",
         mapId: "tiktok-income-v1",
         presentColumns: ["orderId", "gross", "buyerShipping", "paidOut"],
-        hasExplicitPayoutTotal: false,
+        hasExplicitPayoutTotal: true,
         paidOrders: [
           {
             marketplace: "tiktok",
@@ -613,7 +613,7 @@ describe("MoneyReceivedSection", () => {
         marketplace: "tiktok",
         mapId: "tiktok-income-v1",
         presentColumns: ["orderId", "gross", "buyerShipping", "paidOut"],
-        hasExplicitPayoutTotal: false,
+        hasExplicitPayoutTotal: true,
         paidOrders: [
           {
             marketplace: "tiktok",
@@ -659,9 +659,6 @@ describe("MoneyReceivedSection", () => {
     expect(container.querySelector('[data-testid="mp-metric-sellerDiscount"]')?.textContent).toContain("Not in file");
     expect(container.querySelector('[data-testid="mp-metric-refunds"]')?.textContent).toContain("Not in file");
     expect(container.querySelector('[data-testid="mp-metric-platformSupport"]')?.textContent).toContain("Not in file");
-    // Missing explicit payout total shows warning banner and does NOT claim "Every order added up to the satang".
-    expect(container.querySelector('[data-testid="mp-no-explicit-total"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="mp-no-mismatch"]')?.textContent).not.toContain("added up to the satang");
     // Unattributed verified order TT-UNMATCHED surfaces banner and qualifies "no losing products".
     expect(container.querySelector('[data-testid="mp-unattributed-banner"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="mp-no-losing"]')?.textContent).toContain("could not be attributed");
@@ -669,6 +666,84 @@ describe("MoneyReceivedSection", () => {
     await click(container.querySelector('[data-testid="mp-repeats-open"]'));
     expect(container.querySelector('[data-testid="mp-drill"]')?.textContent).toContain("orders with differing copies");
     expect(container.querySelector('[data-testid="mp-drill"]')?.textContent).not.toContain("behind Show both versions");
+  });
+
+  it("warns on inferred payout totals and blocks a later fee-only Lazada statement from replacing an earlier complete sale", async () => {
+    filesHost.enqueue(
+      makeIncomeOutcome({
+        fileName: "lazada-nov.csv",
+        marketplace: "lazada",
+        mapId: "lazada-income-v1",
+        presentColumns: ["orderId", "feeName", "amount"],
+        hasExplicitPayoutTotal: false,
+        paidOrders: [
+          {
+            marketplace: "lazada",
+            orderId: "LZD-SPLIT-1",
+            paidAt: AS_OF - 10 * 86_400_000,
+            grossSatang: 29_000,
+            sellerDiscountSatang: 0,
+            refundSatang: 0,
+            platformSupportSatang: 0,
+            buyerShippingSatang: 0,
+            fees: [{ kind: "commission", label: "Commission", satang: 2_160, credit: false }],
+            paidOutSatang: 26_840,
+            hasExplicitPayoutTotal: false,
+          },
+          {
+            marketplace: "lazada",
+            orderId: "LZD-CLEAN-2",
+            paidAt: AS_OF - 5 * 86_400_000,
+            grossSatang: 10_000,
+            sellerDiscountSatang: 0,
+            refundSatang: 0,
+            platformSupportSatang: 0,
+            buyerShippingSatang: 0,
+            fees: [{ kind: "commission", label: "Commission", satang: 500, credit: false }],
+            paidOutSatang: 9_500,
+            hasExplicitPayoutTotal: false,
+          },
+        ],
+      }),
+    );
+    filesHost.enqueue(
+      makeIncomeOutcome({
+        fileName: "lazada-dec-fee-only.csv",
+        marketplace: "lazada",
+        mapId: "lazada-income-v1",
+        presentColumns: ["orderId", "feeName", "amount"],
+        hasExplicitPayoutTotal: false,
+        paidOrders: [
+          {
+            marketplace: "lazada",
+            orderId: "LZD-SPLIT-1",
+            paidAt: AS_OF - 2 * 86_400_000,
+            grossSatang: 0,
+            sellerDiscountSatang: 0,
+            refundSatang: 0,
+            platformSupportSatang: 0,
+            buyerShippingSatang: 0,
+            fees: [{ kind: "return_shipping", label: "Return Shipping Fee", satang: 3_500, credit: false }],
+            paidOutSatang: -3_500,
+            hasExplicitPayoutTotal: false,
+          },
+        ],
+      }),
+    );
+
+    await mount();
+    await click(container.querySelector('[data-testid="mp-read-income"]'));
+    // Missing explicit payout total shows warning banner and does NOT claim "Every order added up to the satang".
+    expect(container.querySelector('[data-testid="mp-no-explicit-total"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="mp-no-mismatch"]')?.textContent).not.toContain("added up to the satang");
+
+    // Importing a later fee-only statement for LZD-SPLIT-1 must exclude it fail-closed (never overwrite to -฿35.00).
+    await click(container.querySelector('[data-testid="mp-read-income"]'));
+    expect(container.querySelector('[data-testid="mp-metric-paidOut"]')?.textContent).toContain("฿95.00");
+    expect(container.querySelector('[data-testid="mp-repeats-banner"]')).toBeNull();
+    const mismatchRows = container.querySelectorAll('[data-testid="mp-mismatch-row-LZD-SPLIT-1"]');
+    expect(mismatchRows).toHaveLength(2);
+    expect(mismatchRows[0]?.textContent).toContain("Conflicting files without statement total");
   });
 
   it("localizes unknown blank fee names and damaged reasons in Thai, clears on forgetShop, and enforces scope/seq invariants", async () => {
