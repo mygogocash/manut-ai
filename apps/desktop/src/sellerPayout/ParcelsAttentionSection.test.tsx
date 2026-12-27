@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { clearHalfDone } from "../app/signOutClear";
 import { getStore } from "../state/store";
-import { MockDisputesHost, setDisputesHostForTest } from "../disputes/host";
+import { MockDisputesHost, resetDisputeSessionForTest, setDisputesHostForTest } from "../disputes/host";
 import {
   MockSellerFilesHost,
   setSellerFilesHostForTests,
@@ -145,6 +145,7 @@ beforeEach(() => {
   setLang("en");
   localStorage.clear();
   sessionStorage.clear();
+  resetDisputeSessionForTest();
   filesHost = new MockSellerFilesHost();
   payoutHost = new MockSellerPayoutHost();
   disputesHost = new MockDisputesHost({});
@@ -293,7 +294,12 @@ describe("ParcelsAttentionSection", () => {
       },
     ];
     await click(container.querySelector('[data-testid="parcels-appeal-add-photo"]'));
-    expect(container.querySelector('[data-testid="parcels-appeal-photos-count"]')?.textContent).toContain("1");
+    await vi.waitFor(async () => {
+      await act(async () => {
+        await flush();
+      });
+      expect(container.querySelector('[data-testid="parcels-appeal-photos-count"]')?.textContent).toContain("1");
+    });
 
     // Thai statement comes from item 391 builder with zero polite particles and mentions the attached photo.
     const stmt = container.querySelector('[data-testid="parcels-appeal-statement"]')?.textContent ?? "";
