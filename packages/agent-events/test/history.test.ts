@@ -150,4 +150,36 @@ describe("HistoryEntryV1 decoder and encoder (item 400)", () => {
     const encoded = encodeHistoryEntry(baseMember as HistoryEntryV1);
     expect(decodeHistoryEntry(encoded)).toEqual(baseMember);
   });
+
+  it("decodes and encodes omit entries with ids only, and refuses malformed omit payloads", () => {
+    const omitEntry = {
+      ...baseOwner,
+      id: "o-1",
+      seq: 3,
+      what: { type: "omit", ids: ["e-1", "e-2"] },
+    };
+    const decoded = decodeHistoryEntry(omitEntry);
+    expect(decoded).toBeDefined();
+    expect(isHistoryMessage(decoded!)).toBe(false);
+    expect(isHistoryUnknownWhat(decoded!.what)).toBe(false);
+    expect(decoded!.what).toEqual({ type: "omit", ids: ["e-1", "e-2"] });
+    expect(encodeHistoryEntry(decoded!)).toEqual(omitEntry);
+
+    // Extra keys on omit are stripped (ids only, no text) and invalid ids fail decoding.
+    const withExtra = decodeHistoryEntry({
+      ...omitEntry,
+      what: { type: "omit", ids: ["e-1"], text: "should not survive" },
+    });
+    expect(withExtra?.what).toEqual({ type: "omit", ids: ["e-1"] });
+
+    for (const badWhat of [
+      { type: "omit" },
+      { type: "omit", ids: [] },
+      { type: "omit", ids: [""] },
+      { type: "omit", ids: [123] },
+      { type: "omit", ids: "e-1" },
+    ]) {
+      expect(decodeHistoryEntry({ ...omitEntry, what: badWhat })).toBeUndefined();
+    }
+  });
 });

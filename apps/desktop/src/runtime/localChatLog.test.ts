@@ -14,6 +14,7 @@ import {
   createMemoryChatLogHost,
   deleteAllLocalChats,
   getLocalChatUiState,
+  LocalChatStore,
   MAIN_BUDDY_CHAT_ID,
   resetLocalChatUiState,
   type ChatLogHost,
@@ -381,5 +382,224 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
       clearErrors();
       for (const spy of spies) spy.mockRestore();
     }
+  });
+
+  it("persists omitted turns across restarts for cancel and refusal, across pages, on failed write, and across two chats", async () => {
+    // 1. Cancel / omit persists across restart, omits the paired answer too, and keeps messages visible in the chat.
+    const mem = createMemoryChatLogHost();
+    const store1 = new LocalChatStore(() => mem);
+    await store1.appendUser(MAIN_BUDDY_CHAT_ID, "u-ok", "Normal question", T0 * 1000);
+    await store1.appendAnswer(MAIN_BUDDY_CHAT_ID, "a-ok", "Normal answer", "whole", undefined, (T0 + 1) * 1000);
+    await store1.appendUser(MAIN_BUDDY_CHAT_ID, "u-cancel", "My Thai ID is 1100700123456", (T0 + 2) * 1000);
+    await store1.appendAnswer(MAIN_BUDDY_CHAT_ID, "a-cancel", "Cancelled at privacy card", "whole", undefined, (T0 + 3) * 1000);
+    await store1.omitFromContext(MAIN_BUDDY_CHAT_ID, "u-cancel", (T0 + 4) * 1000);
+
+    // Simulate app restart: brand new LocalChatStore reading the same persisted log.
+    const store2 = new LocalChatStore(() => mem);
+    await store2.appendUser(MAIN_BUDDY_CHAT_ID, "u-next", "What is today's plan?", (T0 + 5) * 1000);
+    const priorAfterRestart = await store2.beforeLines(MAIN_BUDDY_CHAT_ID, "What is today's plan?", "u-next");
+    expect(priorAfterRestart).toEqual([
+      { role: "user", text: "Normal question" },
+      { role: "assistant", text: "Normal answer" },
+    ]);
+    // The person still sees the omitted turn in the chat timeline, and omit itself draws no bubble.
+    const visible = await store2.open(MAIN_BUDDY_CHAT_ID, false);
+    expect(visible.unreadable).toBeUndefined();
+    expect(visible.messages.map((m) => m.id)).toEqual(["u-ok", "a-ok", "u-cancel", "a-cancel", "u-next"]);
+
+    // 2. Provider refusal via MockHost (`out.say(..., { omitFromHistory: true })`) persists across restart.
+    const refusalMem = createMemoryChatLogHost();
+    const seenBefores: Array<readonly { role: string; text: string }[]> = [];
+    const makeRefusingMind = (refuseFirst: boolean): BuddyMind => {
+      let count = 0;
+      return {
+        who: () => ({ model: "gpt-4.1-mini", provider: "openai" }),
+        onWho: () => () => {},
+        ready: async () => {},
+        describeRoad: async () => ({ real: true, model: { road: "own_key", maker: "openai", name: "gpt-4.1-mini" } }),
+        send: (turn: BuddyTurn, out: BuddyOut) => {
+          seenBefores.push(turn.before);
+          count += 1;
+          if (refuseFirst && count === 1) {
+            out.say("Refused by provider", { omitFromHistory: true });
+            out.end("done");
+          } else {
+            out.say(`Reply ${count}`);
+            out.end("done");
+          }
+        },
+        interrupt: () => {},
+        approve: () => {},
+        answer: () => {},
+        close: () => {},
+        closeAll: () => {},
+        box: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+        set: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+        onBox: () => () => {},
+        commands: () => [],
+        saveFile: async () => "",
+      };
+    };
+    const hostA = new MockHost({ now: () => T0, pace: 0, buddy: makeRefusingMind(true), chatLog: refusalMem });
+    await hostA.handle("chat.send", { bot: "buddy", text: "Forbidden prompt text" });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Restart MockHost on the same log and send a follow-up: neither the refused prompt nor refusal notice is sent.
+    const hostB = new MockHost({ now: () => T0 + 10, pace: 0, buddy: makeRefusingMind(false), chatLog: refusalMem });
+    await hostB.handle("chat.send", { bot: "buddy", text: "Safe follow-up" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seenBefores[1]).toEqual([]);
+    const reopenedRefusal = (await hostB.handle("chat.open", { bot: "buddy" })) as ChatOpenResult;
+    expect(reopenedRefusal.messages.map((m) => m.text)).toContain("Forbidden prompt text");
+    expect(reopenedRefusal.messages.map((m) => m.text)).toContain("Refused by provider");
+
+    // 3. Omission entry sits on a DIFFERENT page (>200 entries away) from the message and its paired answer.
+    const pagedMem = createMemoryChatLogHost();
+    const paged1 = new LocalChatStore(() => pagedMem);
+    await paged1.appendUser(MAIN_BUDDY_CHAT_ID, "u-old-secret", "Old private passport 998877", T0 * 1000);
+    await paged1.appendAnswer(MAIN_BUDDY_CHAT_ID, "a-old-secret", "Old answer touching 998877", "whole", undefined, (T0 + 1) * 1000);
+    await paged1.appendUser(MAIN_BUDDY_CHAT_ID, "u-old-page-omit", "Early secret omitted on older page 112233", (T0 + 2) * 1000);
+    await paged1.appendAnswer(MAIN_BUDDY_CHAT_ID, "a-old-page-omit", "Early reply touching 112233", "whole", undefined, (T0 + 3) * 1000);
+    await paged1.omitFromContext(MAIN_BUDDY_CHAT_ID, "u-old-page-omit", (T0 + 4) * 1000);
+    for (let i = 1; i <= 110; i += 1) {
+      await paged1.appendUser(MAIN_BUDDY_CHAT_ID, `u-fill-${i}`, `Fill Q ${i}`, (T0 + 10 + i * 2) * 1000);
+      await paged1.appendAnswer(MAIN_BUDDY_CHAT_ID, `a-fill-${i}`, `Fill A ${i}`, "whole", undefined, (T0 + 10 + i * 2 + 1) * 1000);
+    }
+    // Append omit >220 entries later (on the newest page, while u-old-secret/a-old-secret are on page 2).
+    await paged1.omitFromContext(MAIN_BUDDY_CHAT_ID, "u-old-secret", (T0 + 500) * 1000);
+    const paged2 = new LocalChatStore(() => pagedMem);
+    await paged2.appendUser(MAIN_BUDDY_CHAT_ID, "u-after-pages", "Final question", (T0 + 501) * 1000);
+    const pagedBefore = await paged2.beforeLines(MAIN_BUDDY_CHAT_ID, "Final question", "u-after-pages");
+    expect(pagedBefore.some((l) => l.text.includes("998877"))).toBe(false);
+    expect(pagedBefore.some((l) => l.text.includes("112233"))).toBe(false);
+    expect(pagedBefore.some((l) => l.text === "Fill Q 1")).toBe(true);
+    expect(pagedBefore.some((l) => l.text === "Fill Q 110")).toBe(true);
+
+    // 4. Failed write of the omission: stays out of context in this session AND fails closed after restart.
+    const failBase = createMemoryChatLogHost();
+    let failOmits = true;
+    const failLog: ChatLogHost = {
+      ...failBase,
+      async chatLogAppend(input) {
+        if (failOmits && (input.what as { type?: string }).type === "omit") {
+          throw new Error("chat_full");
+        }
+        return failBase.chatLogAppend(input);
+      },
+    };
+    const fail1 = new LocalChatStore(() => failLog);
+    await fail1.appendUser(MAIN_BUDDY_CHAT_ID, "u-good", "Safe earlier", T0 * 1000);
+    await fail1.appendAnswer(MAIN_BUDDY_CHAT_ID, "a-good", "Safe reply", "whole", undefined, (T0 + 1) * 1000);
+    await fail1.appendUser(MAIN_BUDDY_CHAT_ID, "u-fail-omit", "Cancelled personal tax id 554433", (T0 + 2) * 1000);
+    await fail1.omitFromContext(MAIN_BUDDY_CHAT_ID, "u-fail-omit", (T0 + 3) * 1000);
+    // Same session: omitted even though disk write failed.
+    await fail1.appendUser(MAIN_BUDDY_CHAT_ID, "u-same-sess", "Next in same session", (T0 + 4) * 1000);
+    const sameSessBefore = await fail1.beforeLines(MAIN_BUDDY_CHAT_ID, "Next in same session", "u-same-sess");
+    expect(sameSessBefore.some((l) => l.text.includes("554433"))).toBe(false);
+    // Restart on the same log (disk has u-fail-omit with no answer and no omit line): still omitted!
+    failOmits = false;
+    const fail2 = new LocalChatStore(() => failLog);
+    await fail2.appendUser(MAIN_BUDDY_CHAT_ID, "u-after-restart", "Next after restart", (T0 + 5) * 1000);
+    const restartFailBefore = await fail2.beforeLines(MAIN_BUDDY_CHAT_ID, "Next after restart", "u-after-restart");
+    expect(restartFailBefore.some((l) => l.text.includes("554433"))).toBe(false);
+    expect(restartFailBefore).toEqual([
+      { role: "user", text: "Safe earlier" },
+      { role: "assistant", text: "Safe reply" },
+    ]);
+
+    // 5. Two chats stay isolated across restart.
+    const twoMem = createMemoryChatLogHost();
+    const two1 = new LocalChatStore(() => twoMem);
+    await two1.appendUser("lcht-chat-a", "u-1", "Secret in chat A", T0 * 1000);
+    await two1.appendAnswer("lcht-chat-a", "a-1", "Reply A", "whole", undefined, (T0 + 1) * 1000);
+    await two1.omitFromContext("lcht-chat-a", "u-1", (T0 + 2) * 1000);
+    await two1.appendUser("lcht-chat-b", "u-1", "Normal in chat B", T0 * 1000);
+    await two1.appendAnswer("lcht-chat-b", "a-1", "Reply B", "whole", undefined, (T0 + 1) * 1000);
+
+    const two2 = new LocalChatStore(() => twoMem);
+    await two2.appendUser("lcht-chat-a", "u-2", "Follow-up A", (T0 + 3) * 1000);
+    await two2.appendUser("lcht-chat-b", "u-2", "Follow-up B", (T0 + 3) * 1000);
+    expect(await two2.beforeLines("lcht-chat-a", "Follow-up A", "u-2")).toEqual([]);
+    expect(await two2.beforeLines("lcht-chat-b", "Follow-up B", "u-2")).toEqual([
+      { role: "user", text: "Normal in chat B" },
+      { role: "assistant", text: "Reply B" },
+    ]);
+
+    // 6. Refusal via MockHost whose omit write FAILS: stays out in this session and fails closed after restart.
+    const failRefusalBase = createMemoryChatLogHost();
+    let failRefusalOmits = true;
+    const failRefusalLog: ChatLogHost = {
+      ...failRefusalBase,
+      async chatLogAppend(input) {
+        if (failRefusalOmits && (input.what as { type?: string }).type === "omit") {
+          throw new Error("chat_full");
+        }
+        return failRefusalBase.chatLogAppend(input);
+      },
+    };
+    const seenAfterFailRefusal: Array<readonly { role: string; text: string }[]> = [];
+    const makeFailRefusalMind = (refuseFirst: boolean): BuddyMind => {
+      let n = 0;
+      return {
+        who: () => ({ model: "gpt-4.1-mini", provider: "openai" }),
+        onWho: () => () => {},
+        ready: async () => {},
+        describeRoad: async () => ({ real: true, model: { road: "own_key", maker: "openai", name: "gpt-4.1-mini" } }),
+        send: (turn: BuddyTurn, out: BuddyOut) => {
+          seenAfterFailRefusal.push(turn.before);
+          n += 1;
+          if (refuseFirst && n === 1) {
+            out.say("Refused despite full log", { omitFromHistory: true });
+            out.end("done");
+          } else {
+            out.say("Clean reply");
+            out.end("done");
+          }
+        },
+        interrupt: () => {},
+        approve: () => {},
+        answer: () => {},
+        close: () => {},
+        closeAll: () => {},
+        box: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+        set: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+        onBox: () => () => {},
+        commands: () => [],
+        saveFile: async () => "",
+      };
+    };
+    const frHost1 = new MockHost({ now: () => T0, pace: 0, buddy: makeFailRefusalMind(true), chatLog: failRefusalLog });
+    await frHost1.handle("chat.send", { bot: "buddy", text: "Blocked secret prompt 667788" });
+    await new Promise((r) => setTimeout(r, 20));
+    failRefusalOmits = false;
+    const frHost2 = new MockHost({ now: () => T0 + 10, pace: 0, buddy: makeFailRefusalMind(false), chatLog: failRefusalLog });
+    await frHost2.handle("chat.send", { bot: "buddy", text: "Normal next turn" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seenAfterFailRefusal[1]).toEqual([]);
+
+    // 7. Older-build unknown `what.type` tolerance: an unknown-what omit entry draws nothing and never marks unreadable.
+    const olderMsgs = historyEntriesToMsgs([
+      {
+        v: 1,
+        id: "u-older",
+        chat: MAIN_BUDDY_CHAT_ID,
+        seq: 1,
+        at: T0 * 1000,
+        place: "computer",
+        by: { kind: "owner" },
+        what: { type: "message", text: "Visible message" },
+      },
+      {
+        v: 1,
+        id: "o-older",
+        chat: MAIN_BUDDY_CHAT_ID,
+        seq: 2,
+        at: (T0 + 1) * 1000,
+        place: "computer",
+        by: { kind: "owner" },
+        what: { type: "omit", unknown: true, raw: { type: "omit", ids: ["u-older"] } },
+      },
+    ]);
+    expect(olderMsgs.map((m) => m.id)).toEqual(["u-older"]);
   });
 });

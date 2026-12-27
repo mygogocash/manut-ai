@@ -16,12 +16,18 @@ import type { HistoryEnded, HistoryModel, HistoryPlace } from "@manut/agent-even
 import { maskSecrets } from "@manut/mask-secrets";
 import type { Msg } from "../lib/protocol";
 import { t } from "../i18n";
-import { decodeHistoryEntries, historyEntriesToMsgs, isHistoryMessage } from "./historyReader";
+import { decodeHistoryEntries, historyEntriesToMsgs, isHistoryMessage, isHistoryOmit, type HistoryEntryV1 } from "./historyReader";
 import { OpError } from "./opError";
 import type { BuddyLine } from "./mock/buddy";
 
 export const MAIN_BUDDY_CHAT_ID = "main-buddy";
 export const LOCAL_THREAD_PREFIX = "lcht-";
+/** Entries per page when loading full chat history for model context (matches `chat_log.rs` MAX_PAGE). */
+const CONTEXT_PAGE_SIZE = 200;
+/** Hard bound on pages walked when building model context (40,000 entries covers every 32 MiB chat). */
+const MAX_CONTEXT_PAGES = 200;
+/** Maximum entry ids stored in a single `omit` line (matches `chat_log.rs`). */
+const MAX_OMIT_IDS_PER_ENTRY = 64;
 
 export type LocalChatStorageStatus = "ready" | "unavailable" | "locked";
 
@@ -122,6 +128,7 @@ export function createMemoryChatLogHost(): ChatLogHost {
           typeof (first.what as { text?: unknown } | undefined)?.text === "string"
             ? String((first.what as { text: string }).text).slice(0, 80)
             : "";
+        const lastType = (last.what as { type?: unknown } | undefined)?.type;
         const lastBy = (last.by as { kind?: unknown } | undefined)?.kind;
         const lastEnded = (last.what as { ended?: unknown } | undefined)?.ended;
         chats.push({
@@ -131,7 +138,7 @@ export function createMemoryChatLogHost(): ChatLogHost {
           message_count: list.length,
           preview,
           unreadable: false,
-          cut_short: lastBy === "owner" || lastEnded === "cut",
+          cut_short: lastType === "message" && (lastBy === "owner" || lastEnded === "cut"),
         });
       }
       chats.sort((a, b) => b.updated_at - a.updated_at || a.chat.localeCompare(b.chat));
@@ -160,7 +167,7 @@ export function makeLocalThreadId(nowMs = Date.now()): string {
   return `${LOCAL_THREAD_PREFIX}${ts}-${rand}`;
 }
 
-export function makeEntryId(prefix: "u" | "a" = "u"): string {
+export function makeEntryId(prefix: "u" | "a" | "o" = "u"): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `${prefix}-${crypto.randomUUID()}`;
   }
@@ -256,13 +263,70 @@ export interface LocalOpenPage {
   hadDiskEntries: boolean;
 }
 
+/** Pure filter converting chronological message rows into safe model context lines:
+ *  - Drops an entire turn (user prompt AND every assistant answer belonging to it) if any id in the turn is omitted.
+ *  - Fails closed on unanswered prior user turns (no assistant answer on disk) and failed/refused turns
+ *    (`ended === "failed"`), so a cancelled or refused prompt is never resent after a restart even if writing
+ *    its `omit` entry failed. */
+interface ContextRow {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  ended?: HistoryEnded;
+}
+
+function buildContextLines(rows: readonly ContextRow[], omitted: ReadonlySet<string>): BuddyLine[] {
+  const out: BuddyLine[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const row = rows[i];
+    if (row.id.startsWith("seed-") || row.role !== "user") {
+      i += 1;
+      continue;
+    }
+    const answers: ContextRow[] = [];
+    let j = i + 1;
+    while (j < rows.length && rows[j].role === "assistant") {
+      if (!rows[j].id.startsWith("seed-")) answers.push(rows[j]);
+      j += 1;
+    }
+    const turnOmitted = omitted.has(row.id) || answers.some((a) => omitted.has(a.id));
+    const hasFailedAnswer = answers.some((a) => a.ended === "failed");
+    // Fail closed: omit explicitly omitted turns, unanswered turns (no answer on disk), and failed/refused turns.
+    if (!turnOmitted && answers.length > 0 && !hasFailedAnswer) {
+      out.push({ role: "user", text: row.text });
+      for (const a of answers) {
+        out.push({ role: "assistant", text: a.text });
+      }
+    }
+    i = j;
+  }
+  return out;
+}
+
+function cleanOmitIds(ids: string | readonly (string | undefined)[]): string[] {
+  const list = typeof ids === "string" ? [ids] : ids;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of list) {
+    if (typeof id === "string" && id.length > 0 && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
 /** Persistence controller for Buddy's local chats on this computer.
  *  Replaces the in-memory `history.buddy` / `threadHistory` map for real-AI chats: persisted chats read from and append
  *  directly to `ChatLogHost`. Ephemeral memory is used ONLY for scripted sample turns or when the OS has no keychain. */
 export class LocalChatStore {
   private readonly ephemeral = new Map<string, Msg[]>();
-  /** Message ids kept visible in a chat but omitted from future model context (e.g. a refused turn). */
-  private readonly omitted = new Set<string>();
+  /** Per-chat message ids kept visible in the chat but omitted from future model context in this session
+   *  (backed on disk by sealed `{ type: "omit", ids }` entries so privacy choices outlive restarts). */
+  private readonly omittedByChat = new Map<string, Set<string>>();
+  /** Serializes disk appends per chat so omit + answer writes finish in order before reads or restarts observe them. */
+  private readonly writeTailByChat = new Map<string, Promise<unknown>>();
 
   constructor(private readonly host: () => Partial<ChatLogHost>) {}
 
@@ -272,6 +336,24 @@ export class LocalChatStore {
       return h as ChatLogHost;
     }
     return null;
+  }
+
+  private enqueue<T>(chatId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.writeTailByChat.get(chatId) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(fn);
+    const settled = next.catch(() => undefined);
+    this.writeTailByChat.set(chatId, settled);
+    void settled.finally(() => {
+      if (this.writeTailByChat.get(chatId) === settled) {
+        this.writeTailByChat.delete(chatId);
+      }
+    });
+    return next;
+  }
+
+  private async flushChat(chatId: string): Promise<void> {
+    const pending = this.writeTailByChat.get(chatId);
+    if (pending) await pending;
   }
 
   /** Appends an unpersisted ephemeral row (scripted demo turns, SampleBuddy, or non-keychain OS fallback). */
@@ -285,16 +367,102 @@ export class LocalChatStore {
     return [...(this.ephemeral.get(chatId) ?? [])];
   }
 
-  omitFromContext(id: string): void {
-    this.omitted.add(id);
+  /** Synchronously records omitted message ids in memory for `chatId` so no concurrent turn can send them
+   *  even before the sealed on-disk `omit` entry finishes writing (or if writing fails). */
+  markOmittedInMemory(chatId: string, ids: string | readonly (string | undefined)[]): void {
+    const clean = cleanOmitIds(ids);
+    if (clean.length === 0) return;
+    let set = this.omittedByChat.get(chatId);
+    if (!set) {
+      set = new Set<string>();
+      this.omittedByChat.set(chatId, set);
+    }
+    for (const id of clean) set.add(id);
+  }
+
+  /** Marks `ids` omitted from future model context for `chatId` both immediately in memory and durably on disk
+   *  via an append-only sealed `{ type: "omit", ids }` entry (ids only, never message text).
+   *  If writing fails (for example 32 MiB cap, locked keychain, or unavailable), the ids stay omitted in memory
+   *  for this session and the fail-closed reader refuses unanswered/failed turns after restart. */
+  omitFromContext(
+    chatId: string,
+    ids: string | readonly (string | undefined)[],
+    atMs = Date.now(),
+  ): Promise<{ persisted: boolean }> {
+    const clean = cleanOmitIds(ids);
+    if (clean.length === 0) return Promise.resolve({ persisted: true });
+    this.markOmittedInMemory(chatId, clean);
+    return this.enqueue(chatId, () => this.appendOmitRaw(chatId, clean, atMs));
+  }
+
+  private async appendOmitRaw(chatId: string, ids: readonly string[], atMs: number): Promise<{ persisted: boolean }> {
+    const b = this.bridge();
+    if (!b) return { persisted: false };
+    try {
+      for (let i = 0; i < ids.length; i += MAX_OMIT_IDS_PER_ENTRY) {
+        const chunk = ids.slice(i, i + MAX_OMIT_IDS_PER_ENTRY);
+        await b.chatLogAppend({
+          chat: chatId,
+          id: makeEntryId("o"),
+          at: Math.max(0, Math.floor(atMs)),
+          place: "computer",
+          by: { kind: "owner" },
+          what: { type: "omit", ids: chunk },
+        });
+      }
+      return { persisted: true };
+    } catch (err) {
+      const code = errorCodeOf(err);
+      if (code === "chat_full") {
+        markLocalChatFull(chatId);
+      } else if (code === "unavailable") {
+        setLocalChatStorageStatus("unavailable");
+      } else if (code === "keychain") {
+        setLocalChatStorageStatus("locked");
+      }
+      return { persisted: false };
+    }
+  }
+
+  /** Finalizes a persisted turn cleanly in order: for an omitted turn (e.g. provider refusal), writes the sealed
+   *  `omit` entry BEFORE the refusal answer; if writing `omit` fails, does not write the answer so the user prompt
+   *  remains unanswered on disk and fails closed on restart. */
+  finishTurn(
+    chatId: string,
+    opts: {
+      userEntryId?: string;
+      answerEntryId: string;
+      text: string;
+      ended: HistoryEnded;
+      model?: HistoryModel;
+      omit: boolean;
+      atMs: number;
+    },
+  ): Promise<{ persisted: boolean }> {
+    if (opts.omit) {
+      this.markOmittedInMemory(chatId, [opts.userEntryId, opts.answerEntryId]);
+    }
+    return this.enqueue(chatId, async () => {
+      if (opts.omit) {
+        const ids = cleanOmitIds([opts.userEntryId, opts.answerEntryId]);
+        const omitted = ids.length > 0 ? await this.appendOmitRaw(chatId, ids, opts.atMs) : { persisted: true };
+        if (!omitted.persisted) {
+          // Fail closed: leave the user message unanswered on disk so restart never sends it as model context.
+          return { persisted: false };
+        }
+        if (!opts.text) return { persisted: true };
+      }
+      return this.appendAnswerRaw(chatId, opts.answerEntryId, opts.text, opts.ended, opts.model, opts.atMs);
+    });
   }
 
   clearEphemeral(chatId?: string): void {
     if (chatId === undefined) {
       this.ephemeral.clear();
-      this.omitted.clear();
+      this.omittedByChat.clear();
     } else {
       this.ephemeral.delete(chatId);
+      this.omittedByChat.delete(chatId);
     }
   }
 
@@ -315,6 +483,7 @@ export class LocalChatStore {
   }
 
   async open(chatId: string, running: boolean): Promise<LocalOpenPage> {
+    await this.flushChat(chatId);
     const b = this.bridge();
     if (!b) {
       setLocalChatStorageStatus("unavailable");
@@ -344,7 +513,7 @@ export class LocalChatStore {
       // Refuses newer versions (v > 1) or malformed entries rather than guessing.
       return { messages: [], unreadable: true, hadDiskEntries: false };
     }
-    const msgs = historyEntriesToMsgs(entries, { running });
+    const msgs = historyEntriesToMsgs(entries, { running, omittedIds: this.omittedByChat.get(chatId) });
     const eph = this.ephemeralRows(chatId);
     // When disk has no entries yet (for example a brand-new sample/demo chat), show ephemeral turns.
     if (res.total === 0) {
@@ -358,6 +527,7 @@ export class LocalChatStore {
   }
 
   async older(chatId: string, beforeCursor: string): Promise<{ messages: Msg[]; older: string | null }> {
+    await this.flushChat(chatId);
     const b = this.bridge();
     const beforeSeq = Number(beforeCursor);
     if (!b || !Number.isSafeInteger(beforeSeq) || beforeSeq < 2) {
@@ -370,7 +540,7 @@ export class LocalChatStore {
     }
     const entries = decodeHistoryEntries(res.entries);
     if (!entries) throw new OpError("unreadable", t("chat.localUnreadable"));
-    const messages = historyEntriesToMsgs(entries, { running: true });
+    const messages = historyEntriesToMsgs(entries, { running: true, omittedIds: this.omittedByChat.get(chatId) });
     return { messages, older: res.older !== null ? String(res.older) : null };
   }
 
@@ -394,95 +564,150 @@ export class LocalChatStore {
     }
   }
 
-  /** Reads recent conversation lines for model context before sending `currentText` (excluding the newest entry itself). */
+  /** Reads conversation lines for model context before sending `currentText` (excluding the newest entry itself).
+   *  Walks across pages from newest to oldest so every sealed `omit` entry anywhere in the chat is applied before
+   *  any message can reach a model, omits both the user prompt and paired answer of an omitted turn, and fails closed
+   *  on unreadable logs, unanswered user turns, and failed/refused answers. */
   async beforeLines(chatId: string, currentText: string, currentEntryId?: string): Promise<BuddyLine[]> {
+    await this.flushChat(chatId);
+    const omitted = new Set<string>(this.omittedByChat.get(chatId) ?? []);
     const b = this.bridge();
-    let rows: Msg[] = this.ephemeralRows(chatId);
+    let rows: ContextRow[] | null = null;
     if (b) {
       try {
-        const res = await b.chatLogRead(chatId);
-        if (res.status === "ok" && res.total > 0) {
-          const entries = decodeHistoryEntries(res.entries);
-          if (entries) {
-            rows = entries
-              .filter(isHistoryMessage)
-              .map((e) => ({
-                id: e.id,
-                role: e.by.kind === "member" ? ("assistant" as const) : ("user" as const),
-                text: e.what.text,
-                ts: e.at / 1000,
-              }));
+        const pagesNewestFirst: HistoryEntryV1[][] = [];
+        let beforeSeq: number | undefined;
+        let useEphemeral = false;
+        let failedClosed = false;
+        for (let p = 0; p < MAX_CONTEXT_PAGES; p += 1) {
+          const res = await b.chatLogRead(chatId, beforeSeq, CONTEXT_PAGE_SIZE);
+          if (res.status === "unavailable") {
+            useEphemeral = true;
+            break;
           }
+          if (res.status !== "ok") {
+            // Locked or unreadable log: fail closed and send no prior context.
+            failedClosed = true;
+            break;
+          }
+          if (p === 0 && res.total === 0) {
+            useEphemeral = true;
+            break;
+          }
+          const entries = decodeHistoryEntries(res.entries);
+          if (!entries) {
+            // Newer version or corrupt payload: fail closed.
+            failedClosed = true;
+            break;
+          }
+          pagesNewestFirst.push(entries);
+          if (res.older === null || (beforeSeq !== undefined && res.older >= beforeSeq)) {
+            break;
+          }
+          beforeSeq = res.older;
+        }
+        if (failedClosed) return [];
+        if (!useEphemeral) {
+          const chronological: HistoryEntryV1[] = [];
+          for (let p = pagesNewestFirst.length - 1; p >= 0; p -= 1) {
+            for (const e of pagesNewestFirst[p]) chronological.push(e);
+          }
+          for (const e of chronological) {
+            if (isHistoryOmit(e)) {
+              for (const id of e.what.ids) omitted.add(id);
+            }
+          }
+          rows = chronological.filter(isHistoryMessage).map((e) => ({
+            id: e.id,
+            role: e.by.kind === "member" ? ("assistant" as const) : ("user" as const),
+            text: e.what.text,
+            ended: e.what.ended,
+          }));
         }
       } catch {
-        // Keep ephemeral fallback on unexpected bridge errors.
+        // Fail closed on unexpected bridge read errors instead of leaking unfiltered context.
+        return [];
       }
+    }
+    if (rows === null) {
+      rows = this.ephemeralRows(chatId).flatMap((m) =>
+        m.role === "user" || m.role === "assistant" ? [{ id: m.id, role: m.role, text: m.text }] : [],
+      );
     }
     let last = rows.length - 1;
     if (currentEntryId) {
       while (last >= 0 && rows[last].id !== currentEntryId) last -= 1;
     } else {
-      while (last >= 0 && !(rows[last].role === "user" && rows[last].text === currentText && !this.omitted.has(rows[last].id))) {
+      while (last >= 0 && !(rows[last].role === "user" && rows[last].text === currentText && !omitted.has(rows[last].id))) {
         last -= 1;
       }
     }
     const slice = last >= 0 ? rows.slice(0, last) : rows;
-    return slice.flatMap((m) =>
-      (m.role === "user" || m.role === "assistant") && !m.id.startsWith("seed-") && !this.omitted.has(m.id)
-        ? [{ role: m.role, text: m.text }]
-        : [],
-    );
+    return buildContextLines(slice, omitted);
   }
 
   /** Appends the owner's message BEFORE calling the model.
    *  Throws `OpError("chat_full", ...)` when the 32 MiB cap is reached (never trims).
    *  Falls back to ephemeral memory with zero disk writes when keychain is unavailable. */
-  async appendUser(chatId: string, id: string, text: string, atMs: number): Promise<{ persisted: boolean }> {
-    const b = this.bridge();
-    if (!b) {
-      setLocalChatStorageStatus("unavailable");
-      this.pushEphemeral(chatId, { id, role: "user", text, ts: atMs / 1000 });
-      return { persisted: false };
-    }
-    try {
-      await b.chatLogAppend({
-        chat: chatId,
-        id,
-        at: Math.max(0, Math.floor(atMs)),
-        place: "computer",
-        by: { kind: "owner" },
-        what: { type: "message", text },
-      });
-      setLocalChatStorageStatus("ready");
-      clearLocalChatFull(chatId);
-      return { persisted: true };
-    } catch (err) {
-      const code = errorCodeOf(err);
-      if (code === "chat_full") {
-        markLocalChatFull(chatId);
-        throw new OpError("chat_full", t("chat.localFull"));
-      }
-      if (code === "chats_full") {
-        throw new OpError("chats_full", t("chat.localChatsFull"));
-      }
-      if (code === "unavailable") {
+  appendUser(chatId: string, id: string, text: string, atMs: number): Promise<{ persisted: boolean }> {
+    return this.enqueue(chatId, async () => {
+      const b = this.bridge();
+      if (!b) {
         setLocalChatStorageStatus("unavailable");
         this.pushEphemeral(chatId, { id, role: "user", text, ts: atMs / 1000 });
         return { persisted: false };
       }
-      if (code === "keychain") {
-        setLocalChatStorageStatus("locked");
-        throw new OpError("keychain", t("bai.err.keychainLocked"));
+      try {
+        await b.chatLogAppend({
+          chat: chatId,
+          id,
+          at: Math.max(0, Math.floor(atMs)),
+          place: "computer",
+          by: { kind: "owner" },
+          what: { type: "message", text },
+        });
+        setLocalChatStorageStatus("ready");
+        clearLocalChatFull(chatId);
+        return { persisted: true };
+      } catch (err) {
+        const code = errorCodeOf(err);
+        if (code === "chat_full") {
+          markLocalChatFull(chatId);
+          throw new OpError("chat_full", t("chat.localFull"));
+        }
+        if (code === "chats_full") {
+          throw new OpError("chats_full", t("chat.localChatsFull"));
+        }
+        if (code === "unavailable") {
+          setLocalChatStorageStatus("unavailable");
+          this.pushEphemeral(chatId, { id, role: "user", text, ts: atMs / 1000 });
+          return { persisted: false };
+        }
+        if (code === "keychain") {
+          setLocalChatStorageStatus("locked");
+          throw new OpError("keychain", t("bai.err.keychainLocked"));
+        }
+        if (code === "corrupt" || code === "unsupported_version" || code === "unreadable") {
+          throw new OpError("unreadable", t("chat.localUnreadable"));
+        }
+        throw new OpError("unavailable", t("chat.localWriteFailed"));
       }
-      if (code === "corrupt" || code === "unsupported_version" || code === "unreadable") {
-        throw new OpError("unreadable", t("chat.localUnreadable"));
-      }
-      throw new OpError("unavailable", t("chat.localWriteFailed"));
-    }
+    });
   }
 
   /** Appends the assistant's answer ONCE when the turn ends. */
-  async appendAnswer(
+  appendAnswer(
+    chatId: string,
+    id: string,
+    text: string,
+    ended: HistoryEnded,
+    model: HistoryModel | undefined,
+    atMs: number,
+  ): Promise<{ persisted: boolean }> {
+    return this.enqueue(chatId, () => this.appendAnswerRaw(chatId, id, text, ended, model, atMs));
+  }
+
+  private async appendAnswerRaw(
     chatId: string,
     id: string,
     text: string,
@@ -521,12 +746,15 @@ export class LocalChatStore {
     }
   }
 
-  async deleteChat(chatId: string): Promise<void> {
-    this.ephemeral.delete(chatId);
-    clearLocalChatFull(chatId);
-    const b = this.bridge();
-    if (b) {
-      await b.chatLogDelete(chatId);
-    }
+  deleteChat(chatId: string): Promise<void> {
+    return this.enqueue(chatId, async () => {
+      this.ephemeral.delete(chatId);
+      this.omittedByChat.delete(chatId);
+      clearLocalChatFull(chatId);
+      const b = this.bridge();
+      if (b) {
+        await b.chatLogDelete(chatId);
+      }
+    });
   }
 }

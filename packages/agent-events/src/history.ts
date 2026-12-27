@@ -36,6 +36,13 @@ export interface HistoryMessageWhat {
   readonly ended?: HistoryEnded;
 }
 
+/// Persisted omission marker: names entry ids that remain visible in the chat for the person
+/// but must never be sent to a model as context (ids only, never message text).
+export interface HistoryOmitWhat {
+  readonly type: "omit";
+  readonly ids: readonly string[];
+}
+
 /// An entry payload whose `type` this build does not know (for example a job or approval from a
 /// later slice). Kept verbatim in `raw` so a reader preserves it and draws nothing for it.
 export interface HistoryUnknownWhat {
@@ -44,7 +51,7 @@ export interface HistoryUnknownWhat {
   readonly raw: Fields;
 }
 
-export type HistoryWhat = HistoryMessageWhat | HistoryUnknownWhat;
+export type HistoryWhat = HistoryMessageWhat | HistoryOmitWhat | HistoryUnknownWhat;
 
 export interface HistoryEntryV1 {
   readonly v: 1;
@@ -63,9 +70,14 @@ export interface HistoryEntryV1 {
 }
 
 export type HistoryMessageEntryV1 = HistoryEntryV1 & { readonly what: HistoryMessageWhat };
+export type HistoryOmitEntryV1 = HistoryEntryV1 & { readonly what: HistoryOmitWhat };
 
 export function isHistoryMessage(entry: HistoryEntryV1): entry is HistoryMessageEntryV1 {
   return entry.what.type === "message" && !("unknown" in entry.what);
+}
+
+export function isHistoryOmit(entry: HistoryEntryV1): entry is HistoryOmitEntryV1 {
+  return entry.what.type === "omit" && !("unknown" in entry.what);
 }
 
 export function isHistoryUnknownWhat(what: HistoryWhat): what is HistoryUnknownWhat {
@@ -116,6 +128,16 @@ function decodeWhat(value: unknown): HistoryWhat | undefined {
     // Unknown optional `ended` values are dropped tolerantly so a newer ending label never hides text.
     const ended = readCase(value, "ended", HISTORY_ENDED);
     return compact({ type: "message" as const, text, ended });
+  }
+  if (type === "omit") {
+    const rawIds = readValue(value, "ids");
+    if (!Array.isArray(rawIds) || rawIds.length === 0) return undefined;
+    const ids: string[] = [];
+    for (const item of rawIds as unknown[]) {
+      if (typeof item !== "string" || item.length === 0) return undefined;
+      ids.push(item);
+    }
+    return { type: "omit" as const, ids };
   }
   return { type, unknown: true, raw: value };
 }

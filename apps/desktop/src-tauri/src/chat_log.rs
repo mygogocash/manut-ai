@@ -424,6 +424,28 @@ fn mask_what(what: Value) -> Result<Value, String> {
         }
         return Ok(Value::Object(out));
     }
+    if kind == "omit" {
+        let Some(arr) = obj.get("ids").and_then(Value::as_array) else {
+            return Err("invalid_what".into());
+        };
+        if arr.is_empty() || arr.len() > 64 {
+            return Err("invalid_what".into());
+        }
+        let mut clean_ids = Vec::with_capacity(arr.len());
+        for item in arr {
+            let Some(id) = item.as_str() else {
+                return Err("invalid_what".into());
+            };
+            if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err("invalid_what".into());
+            }
+            clean_ids.push(Value::String(id.to_string()));
+        }
+        let mut out = Map::new();
+        out.insert("type".into(), Value::String("omit".into()));
+        out.insert("ids".into(), Value::Array(clean_ids));
+        return Ok(Value::Object(out));
+    }
     Ok(mask_value_preserving_type(what, true))
 }
 
@@ -941,9 +963,10 @@ fn summarize_file(path: &Path, chat_id: &str, key: &[u8; KEY_BYTES]) -> ChatSumm
         .chars()
         .take(80)
         .collect::<String>();
+    let last_type = last_entry.pointer("/what/type").and_then(Value::as_str);
     let last_by = last_entry.pointer("/by/kind").and_then(Value::as_str);
     let last_ended = last_entry.pointer("/what/ended").and_then(Value::as_str);
-    let cut_short = last_by == Some("owner") || last_ended == Some("cut");
+    let cut_short = last_type == Some("message") && (last_by == Some("owner") || last_ended == Some("cut"));
 
     ChatSummary {
         chat: chat_id.to_string(),
@@ -1611,6 +1634,105 @@ mod tests {
         for err in &errors {
             assert!(!err.contains(sentinel), "chat text leaked into error: {err}");
         }
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn omit_entry_is_sealed_read_back_validated_and_refused_when_moved() {
+        let h = temp_home("omit-kind");
+        let keys = MemKeys::new();
+        let chat = "omit-chat";
+
+        append(&h, &keys, owner_input(chat, "u-1", 1000, "Private prompt")).unwrap();
+        append(&h, &keys, member_input(chat, "a-1", 1001, "Refusal notice", "whole")).unwrap();
+
+        // Append omit entry with an extra field; only `type` and `ids` are kept and sealed.
+        let saved = append(
+            &h,
+            &keys,
+            AppendInput {
+                chat: chat.into(),
+                id: "o-1".into(),
+                at: 1002,
+                place: "computer".into(),
+                by: json!({ "kind": "owner" }),
+                what: json!({ "type": "omit", "ids": ["u-1", "a-1"], "text": "must not be stored" }),
+                model: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(saved["seq"], 3);
+        assert_eq!(saved["what"], json!({ "type": "omit", "ids": ["u-1", "a-1"] }));
+
+        // On disk the omit line is AES-256-GCM sealed (no plaintext "omit" or "u-1").
+        let path = root(&h).join(format!("{chat}.jsonl"));
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("omit"));
+        assert!(!raw.contains("u-1"));
+        assert!(!raw.contains("must not be stored"));
+
+        // Reads back cleanly, and list_chats does not mark a chat ending in an omit entry as cut_short.
+        match read_page(&h, &keys, chat, None, None).unwrap() {
+            ReadResult::Ok { entries, total, .. } => {
+                assert_eq!(total, 3);
+                assert_eq!(entries[2]["what"], json!({ "type": "omit", "ids": ["u-1", "a-1"] }));
+            }
+            other => panic!("unexpected read: {other:?}"),
+        }
+        match list_chats(&h, &keys).unwrap() {
+            ListResult::Ok { chats } => {
+                assert_eq!(chats.len(), 1);
+                assert!(!chats[0].cut_short);
+            }
+            other => panic!("unexpected list: {other:?}"),
+        }
+
+        // Invalid omit payloads are rejected with `invalid_what`.
+        for bad_what in [
+            json!({ "type": "omit" }),
+            json!({ "type": "omit", "ids": [] }),
+            json!({ "type": "omit", "ids": [""] }),
+            json!({ "type": "omit", "ids": [123] }),
+            json!({ "type": "omit", "ids": ["bad\nid"] }),
+            json!({ "type": "omit", "ids": ["a".repeat(65)] }),
+            json!({ "type": "omit", "ids": (0..65).map(|i| format!("id-{i}")).collect::<Vec<_>>() }),
+        ] {
+            let err = append(
+                &h,
+                &keys,
+                AppendInput {
+                    chat: chat.into(),
+                    id: "o-bad".into(),
+                    at: 1003,
+                    place: "computer".into(),
+                    by: json!({ "kind": "owner" }),
+                    what: bad_what,
+                    model: None,
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err, "invalid_what");
+        }
+
+        // Moving the sealed omit line to another line (swapping lines 2 and 3) fails AAD check -> unreadable.
+        let lines: Vec<&str> = raw.lines().collect();
+        assert_eq!(lines.len(), 3);
+        let moved = format!("{}\n{}\n{}\n", lines[0], lines[2], lines[1]);
+        fs::write(&path, moved).unwrap();
+        assert_eq!(
+            read_page(&h, &keys, chat, None, None).unwrap(),
+            ReadResult::Unreadable { reason: "corrupt".into() }
+        );
+
+        // Moving the file to another chat id also fails AAD check -> unreadable.
+        fs::write(&path, &raw).unwrap();
+        let renamed = root(&h).join("other-chat.jsonl");
+        fs::copy(&path, &renamed).unwrap();
+        assert_eq!(
+            read_page(&h, &keys, "other-chat", None, None).unwrap(),
+            ReadResult::Unreadable { reason: "corrupt".into() }
+        );
+
         let _ = fs::remove_dir_all(&h);
     }
 

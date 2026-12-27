@@ -1543,6 +1543,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost, ChatLogHost
       const first = list[0];
       const last = list[list.length - 1];
       const firstText = typeof (first.what as { text?: unknown } | undefined)?.text === "string" ? String((first.what as { text: string }).text) : "";
+      const lastType = (last.what as { type?: unknown } | undefined)?.type;
       const lastBy = (last.by as { kind?: unknown } | undefined)?.kind;
       const lastEnded = (last.what as { ended?: unknown } | undefined)?.ended;
       chats.push({
@@ -1552,7 +1553,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost, ChatLogHost
         message_count: list.length,
         preview: firstText.slice(0, 80),
         unreadable: false,
-        cut_short: lastBy === "owner" || lastEnded === "cut",
+        cut_short: lastType === "message" && (lastBy === "owner" || lastEnded === "cut"),
       });
     }
     for (const chat of unreadableSet) {

@@ -191,7 +191,7 @@ const STEPS: ReadonlySet<string> = new Set<BuddyStep>(["delta", "thinking", "sta
 /** What one answer tells the runtime, for its own turn. */
 export interface BuddyOut {
   step(event: BuddyStep, fields: Record<string, unknown>): void;
-  say(text: string): void;
+  say(text: string, options?: { omitFromHistory?: boolean }): void;
   ask(ask: BuddyAsk): void;
   question(q: BuddyQuestion): void;
   /** The agent took back an ask or a question it had asked. */

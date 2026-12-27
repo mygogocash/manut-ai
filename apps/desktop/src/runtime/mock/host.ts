@@ -1572,11 +1572,13 @@ export class MockHost {
     }
   }
 
-  private say(key: string, text: string, recordLocal = true): void {
+  private say(key: string, text: string, recordLocal = true, omit = false): void {
     const id = this.nextId("a");
     const [bot, session] = splitKey(key);
     if (bot === "buddy") {
-      if (recordLocal) this.localChats.pushEphemeral(this.buddyChatId(session), { id, role: "assistant", text, ts: this.now() });
+      const chatId = this.buddyChatId(session);
+      if (recordLocal) this.localChats.pushEphemeral(chatId, { id, role: "assistant", text, ts: this.now() });
+      if (omit) this.localChats.markOmittedInMemory(chatId, id);
     } else {
       const rows = session === undefined ? this.history[bot] : this.threadHistory.get(session);
       rows?.push({ id, role: "assistant", text, ts: this.now() });
@@ -1656,13 +1658,19 @@ export class MockHost {
     let answerText = "";
     const answerEntryId = makeEntryId("a");
     let answerSaved = false;
+    let turnOmitted = false;
     const out: BuddyOut = {
       step: (event, fields) => live() && this.ev(key, event, fields),
-      say: (said) => {
+      say: (said, options) => {
         if (!live()) return;
+        const omit = options?.omitFromHistory === true;
+        if (omit) {
+          turnOmitted = true;
+          this.localChats.markOmittedInMemory(chatId, [local?.userEntryId, answerEntryId]);
+        }
         answerText = answerText ? `${answerText}\n\n${said}` : said;
         // Persisted chats write the answer ONCE when the turn ends (`out.end`); ephemeral chats keep it in memory now.
-        this.say(key, said, !persist);
+        this.say(key, said, !persist, omit);
       },
       ask: (a) => {
         if (!live()) return;
@@ -1689,10 +1697,18 @@ export class MockHost {
       },
       end: (outcome, usage) => {
         if (!live()) return;
-        if (persist && !answerSaved && (answerText || outcome === "error")) {
+        if (persist && !answerSaved && (turnOmitted || answerText || outcome === "error")) {
           answerSaved = true;
           const ended = outcome === "done" ? "whole" : outcome === "interrupted" ? "cut" : "failed";
-          void this.localChats.appendAnswer(chatId, answerEntryId, answerText, ended, local?.model, this.nowMs());
+          void this.localChats.finishTurn(chatId, {
+            userEntryId: local?.userEntryId,
+            answerEntryId,
+            text: answerText,
+            ended,
+            model: local?.model,
+            omit: turnOmitted,
+            atMs: this.nowMs(),
+          });
         }
         this.endTurn(key, outcome, { usage });
       },

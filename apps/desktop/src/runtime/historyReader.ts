@@ -12,11 +12,12 @@ import {
   decodeHistoryEntries,
   decodeHistoryEntry,
   isHistoryMessage,
+  isHistoryOmit,
   type HistoryEntryV1,
 } from "@manut/agent-events";
 import type { Msg, MsgGiven, MsgJob } from "../lib/protocol";
 
-export { decodeHistoryEntries, decodeHistoryEntry, isHistoryMessage, type HistoryEntryV1 };
+export { decodeHistoryEntries, decodeHistoryEntry, isHistoryMessage, isHistoryOmit, type HistoryEntryV1 };
 
 /** Optional extra display metadata carried beside a `HistoryEntryV1` (used by server chats for reach/file/job notes). */
 export interface HistoryOverlay {
@@ -36,9 +37,15 @@ export interface HistoryOverlay {
  *    shows "This answer was cut short" and Try again without auto-resending. */
 export function historyEntriesToMsgs(
   entries: readonly HistoryEntryV1[],
-  opts: { running?: boolean; overlay?: ReadonlyMap<string, HistoryOverlay> } = {},
+  opts: { running?: boolean; overlay?: ReadonlyMap<string, HistoryOverlay>; omittedIds?: ReadonlySet<string> } = {},
 ): Msg[] {
-  const { running = false, overlay } = opts;
+  const { running = false, overlay, omittedIds } = opts;
+  const omitted = new Set<string>(omittedIds ?? []);
+  for (const e of entries) {
+    if (isHistoryOmit(e)) {
+      for (const id of e.what.ids) omitted.add(id);
+    }
+  }
   const out: Msg[] = [];
   // Find the index of the last entry that represents a visible message or job line.
   let lastMeaningful = -1;
@@ -74,8 +81,9 @@ export function historyEntriesToMsgs(
     const text = ov?.text !== undefined ? ov.text : e.what.text;
 
     if (role === "user") {
-      // A person's message at the end of a stopped/reopened chat with no answer after it was cut short.
-      const cutShort = !running && i === lastMeaningful;
+      // A person's message at the end of a stopped/reopened chat with no answer after it was cut short,
+      // unless it was explicitly omitted (for example cancelled at a privacy confirmation card).
+      const cutShort = !running && i === lastMeaningful && !omitted.has(e.id);
       out.push({
         id: e.id,
         role: "user",
