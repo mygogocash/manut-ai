@@ -2232,8 +2232,17 @@ type ReplyDetail = {
   recipient: string;          // the LINE user id of the customer who wrote
   text: string;               // exactly what will be sent
   payloadHash: string;
+  batchId?: string;           // optional grouping id (1 to 64 [A-Za-z0-9_-]) for up to 3 replies prepared together by one member for different customers (item 383d)
 };
 ```
+
+- **Grouped replies (item 383d).** Up to three LINE replies prepared together by one team member for different
+  customers may carry the same `batchId` on propose (`POST /v1/admin/pilot/replies` or `POST /actions` on a task for
+  `line.message.push` only). The task object refuses `batchId` on any non-reply operation (`400 invalid_request`),
+  refuses a fourth reply in the same batch (`409 batch_full`), refuses two replies to the same customer in one batch
+  (`409 duplicate_batch_recipient`), and refuses mixing members in one batch (`409 batch_member_mismatch`). Each reply
+  still opens its own approval-core request of kind `reply` and settles independently through
+  `POST /v1/approvals/{requestId}/decision`; there is no batch-decision endpoint.
 
 ## Deciding from a session
 

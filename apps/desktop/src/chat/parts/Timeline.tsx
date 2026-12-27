@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
-import { answerSlot, answerSoFar, askOpen, getStore, liveLabel, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
+import { answerSlot, answerSoFar, askOpen, getStore, liveLabel, selectTimeline, turnHasActivity, useStore, type ApprovalItem, type TimelineItem } from "../../state/store";
 import { getDraft } from "../../app/drafts";
 import { editBack } from "../../state/queue";
 import { slots } from "../../features";
@@ -34,6 +34,8 @@ import { liveFaceRow, turnWaits } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
+import { GroupedReplyCard } from "../cards/GroupedReplyCard";
+import { useReplyGroups } from "../cards/useReplyGroups";
 import { HelpersAskCard } from "../../jobs/HelpersCard";
 import { HelpersRestartCard } from "../../jobs/HelpersRestartCard";
 import { ReachAskCard } from "../../jobs/ReachCards";
@@ -235,6 +237,24 @@ export function Timeline({
   const drawn = useMemo(() => drawnItems(items, versions.hidden), [items, versions.hidden]);
   const nav = useTimelineNav(ref, drawn, bot.name, pinned);
   const { measure } = nav;
+  // Up to three replies prepared together by one member for different customers share one approval card (item 383d).
+  const replyPlan = useReplyGroups(`${bot.name}\0${s.shops.current ?? ""}`, items, (it) =>
+    !hideOpenAsks && it.kind === "approval"
+      ? { key: it.id, bot: bot.name, item: it, open: askOpen(chat?.items ?? [], it) }
+      : null,
+  );
+  const { groupByFirst, groupedRest, dividerHidden } = useMemo(() => {
+    const firstMap = new Map<string, { batchKey: string; items: ApprovalItem[] }>();
+    const rest = new Set<string>();
+    for (const slot of replyPlan.slots) {
+      if (slot.kind !== "group") continue;
+      const list = slot.entries as ApprovalItem[];
+      firstMap.set(list[0].id, { batchKey: slot.batchKey, items: list });
+      for (let j = 1; j < list.length; j += 1) rest.add(list[j].id);
+    }
+    const hidden = rest.size ? new Set([...versions.hidden, ...rest]) : versions.hidden;
+    return { groupByFirst: firstMap, groupedRest: rest, dividerHidden: hidden };
+  }, [replyPlan.slots, versions.hidden]);
   const keptFiles =
     lastUserAt >= 0 && items.slice(lastUserAt + 1).some((i) => i.kind === "activity" && i.turn.steps.some((st) => st.diff?.length));
 
@@ -527,26 +547,30 @@ export function Timeline({
         );
         // a replaced answer and the message sent again for it are not drawn: the answer that replaced it carries both (answerVersions.ts)
         if (versions.hidden.has(it.id)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
+        // subsequent replies in a grouped reply card are drawn inside the first reply's card (item 383d)
+        if (groupedRest.has(it.id)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
         if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         if (hideOpenAsks && (it.kind === "approval" || it.kind === "clarify") && askOpen(chat?.items ?? [], it)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
-        const label = divider(previousShown(items, i, versions.hidden), it);
+        const grouped = groupByFirst.get(it.id);
+        const label = divider(previousShown(items, i, dividerHidden), it);
         // the live activity line holds the face between the typing bubble and the answer, and keeps the typing
         // bubble's height until the turn ends, so neither hand-over moves it
         const liveLine = it.kind === "activity" && chat?.turn?.id === it.turn.id && (faceRow === "activity" || faceRow === "streaming");
         const liveFace = liveLine && faceRow === "activity";
+        const isFresh = grouped ? grouped.items.some((g) => fresh.has(g.id)) : fresh.has(it.id);
         return (
-          <Fragment key={it.id}>
+          <Fragment key={grouped ? grouped.batchKey : it.id}>
             {it.id === slotId && writingRow}
             {it.id === slotId && !aboveLine && typingRow}
             {label && <div className="day">{label}</div>}
             {aboveLine && it.id === liveId && typingRow}
             <div
-              className={`row row-${it.kind}${liveLine ? " live-line" : ""}${fresh.has(it.id) && !liveLine ? (it.kind === "approval" || it.kind === "clarify" ? " arrived-ask" : " mo-rise") : ""}`} data-kind={it.kind} data-row={it.id} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+              className={`row row-${it.kind}${liveLine ? " live-line" : ""}${isFresh && !liveLine ? (it.kind === "approval" || it.kind === "clarify" ? " arrived-ask" : " mo-rise") : ""}`} data-kind={it.kind} data-row={it.id} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
               {liveFace && <LiveFace bot={bot.name} face={face} waiting={waits} />}
               {/* one row that cannot be drawn says so in its place; the rest of the chat, and the app, stay */}
               <ErrorBoundary source="chat" fallback={(_e, retry) => <RowFailed retry={retry} />}>
-                {render(it, label ? undefined : items[i - 1], i)}
+                {grouped ? <GroupedReplyCard bot={bot.name} items={grouped.items} /> : render(it, label ? undefined : items[i - 1], i)}
               </ErrorBoundary>
             </div>
             {endLine}

@@ -95,9 +95,9 @@ export type Settlement =
   /** the runtime took this caller's choice */
   | { readonly kind: "accepted"; readonly choice: ApprovalChoice }
   /** The ask is over and this caller's answer did not make it so: someone else settled it (`how` "decided", with their `choice` and,
-   *  for a paired phone, its `by`), it ended with no answer ("ended": timed out, withdrawn, revised, its turn over), or it is no
-   *  longer here ("gone"). `words` are the card's own for it. */
-  | { readonly kind: "elsewhere"; readonly how: "decided" | "ended" | "gone"; readonly words: string; readonly choice?: ApprovalChoice; readonly by?: string }
+   *  for a paired phone, its `by`), it ended with no answer ("ended": timed out, withdrawn, revised, its turn over, with optional `code`),
+   *  or it is no longer here ("gone"). `words` are the card's own for it. */
+  | { readonly kind: "elsewhere"; readonly how: "decided" | "ended" | "gone"; readonly words: string; readonly choice?: ApprovalChoice; readonly by?: string; readonly code?: string }
   /** nothing was taken, and the ask still waits (or never could be answered here) */
   | { readonly kind: "refused"; readonly why: Refused; readonly words: string }
   /** An answer went out and none came back, or the call failed after it began: it may have been taken. Never read as taken, never as
@@ -162,16 +162,17 @@ function countAnswer(began: { readonly workspace: string; readonly ticket: numbe
   }
 }
 
-const elsewhere = (how: "decided" | "ended" | "gone", words: string, who: { choice?: ApprovalChoice; by?: string } = {}): Settlement => ({
+const elsewhere = (how: "decided" | "ended" | "gone", words: string, who: { choice?: ApprovalChoice; by?: string; code?: string } = {}): Settlement => ({
   kind: "elsewhere",
   how,
   words,
   ...(who.choice ? { choice: who.choice } : {}),
   ...(who.by ? { by: who.by } : {}),
+  ...(who.code ? { code: who.code } : {}),
 });
 
 /** What an ask that is no longer open reads as: who settled it and how, or that it ended, in the words its closed card says. */
-function closed(item: ApprovalItem): Settlement {
+function closed(item: ApprovalItem, code?: string): Settlement {
   if (item.resolved) {
     const words =
       item.decidedVia === "phone"
@@ -179,10 +180,10 @@ function closed(item: ApprovalItem): Settlement {
         : item.decidedVia === "link"
           ? t("card.answeredFromLink")
           : t(ALLOW_LABEL[item.resolved]);
-    return elsewhere("decided", words, { choice: item.resolved, ...(item.decidedBy ? { by: item.decidedBy } : {}) });
+    return elsewhere("decided", words, { choice: item.resolved, ...(item.decidedBy ? { by: item.decidedBy } : {}), ...(code ? { code } : {}) });
   }
-  if (item.expired) return elsewhere(item.expired === "resolved" ? "decided" : "ended", expiredLabel(item));
-  return elsewhere("ended", t("card.notAnswered"));
+  if (item.expired) return elsewhere(item.expired === "resolved" ? "decided" : "ended", expiredLabel(item), ...(code ? [{ code }] : []));
+  return elsewhere("ended", t("card.notAnswered"), ...(code ? [{ code }] : []));
 }
 
 type Store2 = Pick<Store, "getState" | "actions">;
@@ -229,12 +230,12 @@ function after(store: Store2, bot: string, id: string, choice: ApprovalChoice, r
   const said = store.getState().lastError;
   // the core's own word comes first: the agent's `prompt.expired` that says the same may already have closed the card
   if (run && !run.ok && run.code === UNDELIVERED) return { kind: "unknown", words: said || t("card.notDelivered") };
-  if (!now) return elsewhere("gone", said || t("card.notAnswered"));
-  if (now.resolved || now.expired) return closed(now);
   const code = run && !run.ok ? run.code : undefined;
+  if (!now) return elsewhere("gone", said || t("card.notAnswered"), ...(code ? [{ code }] : []));
+  if (now.resolved || now.expired) return closed(now, code);
   const words = said || t("card.notTaken");
-  if (code && DECIDED.has(code)) return elsewhere("decided", words);
-  if (code && ENDED.has(code)) return elsewhere("ended", words);
+  if (code && DECIDED.has(code)) return elsewhere("decided", words, { code });
+  if (code && ENDED.has(code)) return elsewhere("ended", words, { code });
   if (code === NO_REPLY) return { kind: "unknown", words };
   return { kind: "refused", why: "not_taken", words };
 }

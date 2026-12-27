@@ -39,6 +39,8 @@ export interface AskDetail {
   recipient?: string;
   /** exactly what would be sent */
   text?: string;
+  /** Optional grouping id for up to three LINE replies prepared together by one member for different customers (item 383d). */
+  batchId?: string;
   /** Ton's append of a month of the books to the owner's Google Sheet, read whole: the sheet, the month, how many rows, the totals
    *  as the API words them and a month sent before (books.ts). Absent for any other request, and for an append this build cannot
    *  read whole, which `view.ts` then shows as one that needs an update to answer. */
@@ -77,7 +79,7 @@ const ms = (v: unknown): number | null => {
   return Number.isNaN(t) ? null : t;
 };
 
-const DETAIL_FIELDS = ["actionId", "operationType", "targetResourceId", "recipient", "text"] as const;
+const DETAIL_FIELDS = ["actionId", "operationType", "targetResourceId", "recipient", "text", "batchId"] as const;
 
 /** The words a request shows, and nothing else; undefined when it shows none this app reads. A books append's detail is kept as far
  *  as its words use it (never its rows), in the API's own shape, so this reads it again from what was kept. */

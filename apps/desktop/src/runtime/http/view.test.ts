@@ -201,6 +201,27 @@ describe("what waits for the owner", () => {
     expect("how" in pendingAsks(snap({ tasks: [], approvals: [issue] }))[0]).toBe(false);
   });
 
+  it("carries batch_id only on reply asks, never on money, public posts or commands (item 383d)", () => {
+    const batchedReply = approval({ id: "r-1", createdAt: T0 + 1_000, kind: "reply", detail: { operationType: "line.message.push", recipient: "Khun Anong", text: "Yes!", batchId: "batch-nam-1" } });
+    const money = approval({ id: "m-1", createdAt: T0 + 2_000, kind: "money", detail: { operationType: "shop.pay", text: "Pay", batchId: "batch-nam-1" } });
+    const post = approval({ id: "p-1", createdAt: T0 + 3_000, kind: "public_post", detail: { operationType: "fb.post", text: "Post", batchId: "batch-nam-1" } });
+    const cmd = approval({ id: "c-1", createdAt: T0 + 4_000, kind: "command", detail: { operationType: "linear.issue.create", batchId: "batch-nam-1" } });
+    const asks = pendingAsks(snap({ tasks: [], approvals: [batchedReply, money, post, cmd] }));
+    expect(asks.map((a) => [a.kind, a.batch_id])).toEqual([
+      ["reply", "batch-nam-1"],
+      ["money", undefined],
+      ["public_post", undefined],
+      ["command", undefined],
+    ]);
+    // Multi-shop path follows the same reply-only rule.
+    const shop = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "owner" as const };
+    const multi = pendingAsks(snap({ shops: [{ shop, approvals: [batchedReply, money] }], viewing: shop.id }));
+    expect(multi.map((a) => [a.kind, a.batch_id])).toEqual([
+      ["reply", "batch-nam-1"],
+      ["money", undefined],
+    ]);
+  });
+
   it("names a worker's command by its action's words, which its request does not carry", () => {
     const issue = action({ id: "req-7", operationType: "linear.issue.create", targetResourceId: "project-1", payload: { title: "Restock jasmine gift sets" } });
     const asked = approval({ id: "req-7", kind: "command", attemptId: "attempt-2", detail: { actionId: "req-7", operationType: "linear.issue.create", targetResourceId: "project-1", payloadHash: "h" } });
