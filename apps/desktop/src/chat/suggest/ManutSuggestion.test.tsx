@@ -5,7 +5,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../../i18n";
 import type { JobSuggestion } from "../../lib/protocol";
-import { OpError } from "../../runtime/opError";
 import { getStore } from "../../state/store";
 import { ManutSuggestion, type SuggestionCalls } from "./ManutSuggestion";
 
@@ -20,6 +19,13 @@ const SEASON: JobSuggestion = {
   event: "new_year",
   daysUntil: 12,
   job: { kind: "post", member: "pim" },
+};
+
+const SALES: JobSuggestion = {
+  key: "daily_summary:2026-12-19",
+  reason: "yesterday_sales",
+  day: "2026-12-19",
+  job: { kind: "daily_summary", member: "ton" },
 };
 
 const WAITING: JobSuggestion = {
@@ -82,7 +88,7 @@ afterEach(() => {
 });
 
 describe("ManutSuggestion", () => {
-  it("renders one suggestion using the member's display name, uses a black button (never Mangosteen), and hides when running, cached offline, or for helpers", async () => {
+  it("renders one suggestion using the member's display name, formats dates cleanly, uses a black button, and hides when running, cached offline, or for helpers", async () => {
     setupStore({ pimName: "Pim Studio" });
     const calls: SuggestionCalls = {
       read: vi.fn(async (shop) => ({ shop, suggestion: SEASON })),
@@ -102,6 +108,13 @@ describe("ManutSuggestion", () => {
     expect(yes.classList.contains("yes")).toBe(false);
     expect(yes.classList.contains("suggest-yes")).toBe(true);
     expect(byId("manut-suggestion-not-yet")?.textContent).toBe("Not yet");
+
+    // Yesterday's sales formats the ISO date rather than showing raw "2026-12-19".
+    act(() => root.render(<div />));
+    act(() => root.render(<ManutSuggestion running={false} calls={{ ...calls, read: vi.fn(async (shop) => ({ shop, suggestion: SALES })) }} />));
+    await flush();
+    expect(byId("manut-suggestion-text")?.textContent).not.toContain("2026-12-19");
+    expect(byId("manut-suggestion-text")?.textContent).toContain("Dec 19, 2026");
 
     // Hides while Manut is actively answering a turn.
     act(() => root.render(<ManutSuggestion running={true} calls={calls} />));
@@ -123,9 +136,10 @@ describe("ManutSuggestion", () => {
     expect(byId("manut-suggestion")).toBeNull();
   });
 
-  it("persists Not yet, hides immediately, and returns focus to the chat composer", async () => {
+  it("persists Not yet, hands focus to the composer only if focus stayed in the card, and never steals focus moved elsewhere", async () => {
     setupStore();
-    const dismiss = vi.fn(async (_shop: string, key: string) => ({ ok: true as const, key }));
+    let resolveDismiss!: (v: { ok: true; key: string }) => void;
+    const dismiss = vi.fn(() => new Promise<{ ok: true; key: string }>((r) => { resolveDismiss = r; }));
     const calls: SuggestionCalls = {
       read: vi.fn(async (shop) => ({ shop, suggestion: WAITING })),
       dismiss,
@@ -135,6 +149,7 @@ describe("ManutSuggestion", () => {
     act(() =>
       root.render(
         <div className="pane" data-pane="buddy">
+          <button type="button" data-testid="other-control">Other</button>
           <ManutSuggestion running={false} calls={calls} />
           <textarea aria-label="Reply to Manut" />
         </div>,
@@ -143,32 +158,72 @@ describe("ManutSuggestion", () => {
     await flush();
     expect(byId("manut-suggestion-text")?.textContent).toContain("2 customers are waiting, starting with Khun Ploy.");
 
+    // Clicking Not yet keeps focus on the button via aria-disabled (never drops to <body>), and hands to composer on resolve.
+    const notYet = byId("manut-suggestion-not-yet")!;
+    notYet.focus();
     await act(async () => {
-      byId("manut-suggestion-not-yet")!.click();
+      notYet.click();
+    });
+    expect(notYet.getAttribute("aria-disabled")).toBe("true");
+    expect(notYet.hasAttribute("disabled")).toBe(false);
+    expect(document.activeElement).toBe(notYet);
+
+    await act(async () => {
+      resolveDismiss({ ok: true, key: "reply:msg-1" });
     });
     await flush();
 
     expect(byId("manut-suggestion")).toBeNull();
     expect(dismiss).toHaveBeenCalledWith("pilot:northlight", "reply:msg-1");
     expect(document.activeElement).toBe(host.querySelector("textarea"));
+
+    // If focus moved outside the suggestion block before dismiss resolves, do NOT steal focus!
+    act(() => root.render(<div />));
+    let resolveLate!: (v: { ok: true; key: string }) => void;
+    const lateDismiss = vi.fn(() => new Promise<{ ok: true; key: string }>((r) => { resolveLate = r; }));
+    act(() =>
+      root.render(
+        <div className="pane" data-pane="buddy">
+          <button type="button" data-testid="other-control">Other</button>
+          <ManutSuggestion running={false} calls={{ ...calls, dismiss: lateDismiss }} />
+          <textarea aria-label="Reply to Manut" />
+        </div>,
+      ),
+    );
+    await flush();
+    byId("manut-suggestion-not-yet")!.focus();
+    await act(async () => {
+      byId("manut-suggestion-not-yet")!.click();
+    });
+    const other = byId("other-control")!;
+    other.focus();
+    await act(async () => {
+      resolveLate({ ok: true, key: "reply:msg-1" });
+    });
+    await flush();
+    expect(byId("manut-suggestion")).toBeNull();
+    expect(document.activeElement).toBe(other);
   });
 
-  it("accepts once, appends the kept given-work row into Manut's main chat, and reuses the same requestId on retry after refusal", async () => {
+  it("handles plain HttpRuntime { code, message } refusals without dropping focus, reuses requestId on retry, and opens the created thread on accept", async () => {
     const store = setupStore();
+    const openSpy = vi.spyOn(store.actions, "openThread").mockResolvedValue(true);
     let attempt = 0;
     const seenReqIds: string[] = [];
     const accept = vi.fn(async (shop: string, _key: string, requestId: string) => {
       seenReqIds.push(requestId);
       attempt += 1;
-      if (attempt === 1) throw new OpError("team_paused", "The team is paused.");
+      // Plain { code, message } object as real HttpRuntime throws (NOT OpError instance!).
+      if (attempt === 1) throw { code: "team_paused", message: "The team is paused." };
       return {
         shop,
         job: { kind: "post", member: "pim" },
         task_id: "worker-task-9",
-        user: { id: "t-comp/m-1", text: "Prepare a New Year 2027 post", ts: 1_766_200_000 },
+        thread_id: "t-sug-9",
+        user: { id: "t-sug-9/m-1", text: "New Year 2027 post", ts: 1_766_200_000 },
         given: {
           line: {
-            id: "t-comp/m-2",
+            id: "t-sug-9/m-2",
             role: "assistant" as const,
             text: "",
             ts: 1_766_200_001,
@@ -194,30 +249,28 @@ describe("ManutSuggestion", () => {
     );
     await flush();
 
-    // First click hits team_paused -> shows alert and keeps buttons usable.
+    // First click hits plain { code: "team_paused", message } -> shows exact error and keeps focus on Yes (not <body>!).
+    const yesBtn = byId("manut-suggestion-yes")!;
+    yesBtn.focus();
     await act(async () => {
-      byId("manut-suggestion-yes")!.click();
+      yesBtn.click();
     });
     await flush();
     expect(byId("manut-suggestion-error")?.textContent).toBe("The team is paused.");
+    expect(document.activeElement).toBe(yesBtn);
 
-    // Second click reuses the exact same request_id and succeeds.
+    // Second click reuses the exact same request_id and opens the new thread.
     await act(async () => {
-      byId("manut-suggestion-yes")!.click();
+      yesBtn.click();
     });
     await flush();
     expect(byId("manut-suggestion")).toBeNull();
     expect(seenReqIds).toHaveLength(2);
     expect(seenReqIds[0]).toBe(seenReqIds[1]);
-
-    // Kept owner message + given-work row are appended to Manut's main chat.
-    const items = store.getState().chats.buddy?.items ?? [];
-    expect(items.some((i) => i.kind === "user" && i.id === "t-comp/m-1")).toBe(true);
-    expect(items.some((i) => i.kind === "given" && i.id === "t-comp/m-2" && i.job.id === "worker-task-9")).toBe(true);
-    expect(document.activeElement).toBe(host.querySelector("textarea"));
+    expect(openSpy).toHaveBeenCalledWith("buddy", "t-sug-9");
   });
 
-  it("drops a late read response after switching workspaces and hides stale accept locally", async () => {
+  it("drops a late read response after switching workspaces and hides stale plain-object refusal locally", async () => {
     const store = setupStore({ shop: "pilot:shop-a" });
     let resolveA!: (v: { shop: string | null; suggestion: JobSuggestion | null }) => void;
     const read = vi.fn((shop: string) => {
@@ -254,14 +307,14 @@ describe("ManutSuggestion", () => {
     await flush();
     expect(byId("manut-suggestion")).toBeNull();
 
-    // Stale refusal disables Yes and lets Not yet hide locally without a server call.
+    // Plain { code: "suggestion_stale", message } disables Yes and lets Not yet hide locally without a server call.
     act(() => root.render(<div />));
     setupStore();
     const staleCalls: SuggestionCalls = {
       read: vi.fn(async (shop) => ({ shop, suggestion: SEASON })),
       dismiss,
       accept: vi.fn(async () => {
-        throw new OpError("suggestion_stale", "This suggestion is no longer current.");
+        throw { code: "suggestion_stale", message: "This suggestion is no longer current." };
       }),
     };
     act(() => root.render(<ManutSuggestion running={false} calls={staleCalls} />));

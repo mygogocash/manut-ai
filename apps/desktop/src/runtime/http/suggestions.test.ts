@@ -23,8 +23,9 @@ function harness(role: "owner" | "helper" = "owner", shop = "pilot:northlight") 
   const forgets: (() => void)[] = [];
   const reads: { shop: string | null; path: string }[] = [];
   const writes: { shop: string | null; path: string; body: unknown }[] = [];
-  let nextRead: ShopAnswer = ok({ suggestion: null });
-  let nextWrite: ShopAnswer = ok({ ok: true });
+  const remembered: { shop: string; thread: unknown }[] = [];
+  let nextRead: ShopAnswer | (() => Promise<ShopAnswer>) = ok({ suggestion: null });
+  let nextWrite: ShopAnswer | (() => Promise<ShopAnswer>) = ok({ ok: true });
   let acceptedCount = 0;
 
   const link: OwnerLink = {
@@ -36,11 +37,11 @@ function harness(role: "owner" | "helper" = "owner", shop = "pilot:northlight") 
     inShops: () => true,
     read: async (s, path) => {
       reads.push({ shop: s, path });
-      return nextRead;
+      return typeof nextRead === "function" ? nextRead() : nextRead;
     },
     write: async (s, path, body) => {
       writes.push({ shop: s, path, body });
-      return nextWrite;
+      return typeof nextWrite === "function" ? nextWrite() : nextWrite;
     },
     put: async () => ok({}),
     writeOnce: async () => ok({}),
@@ -56,6 +57,11 @@ function harness(role: "owner" | "helper" = "owner", shop = "pilot:northlight") 
     accepted: () => {
       acceptedCount += 1;
     },
+    rememberThread: (s, thread) => {
+      remembered.push({ shop: s, thread });
+      const id = thread && typeof thread === "object" && "id" in thread ? String(thread.id) : null;
+      return id;
+    },
     onForget: (fn) => forgets.push(fn),
   });
 
@@ -63,10 +69,11 @@ function harness(role: "owner" | "helper" = "owner", shop = "pilot:northlight") 
     ops,
     reads,
     writes,
-    setRead: (a: ShopAnswer) => {
+    remembered,
+    setRead: (a: ShopAnswer | (() => Promise<ShopAnswer>)) => {
       nextRead = a;
     },
-    setWrite: (a: ShopAnswer) => {
+    setWrite: (a: ShopAnswer | (() => Promise<ShopAnswer>)) => {
       nextWrite = a;
     },
     setLive: (isLive: boolean) => {
@@ -174,7 +181,7 @@ describe("decodeSuggestion", () => {
 });
 
 describe("suggestionHandlers (Connected runtime)", () => {
-  it("never calls the API for helpers, backs off when chatJobs is off, and resets backoff on sign-out", async () => {
+  it("never calls the API for helpers, backs off when chatJobs is off, resets on sign-out, and ignores a late 403 from a prior session", async () => {
     const helper = harness("helper");
     expect(await helper.ops["chat.suggestion"]({})).toEqual({ shop: "pilot:northlight", suggestion: null });
     expect(helper.reads).toEqual([]);
@@ -192,6 +199,24 @@ describe("suggestionHandlers (Connected runtime)", () => {
 
     // Sign-out clears backoff immediately.
     owner.forget();
+    // Late 403 from a read started BEFORE sign-out must NOT silence the next session.
+    let resolveLate!: (a: ShopAnswer) => void;
+    owner.setRead(() => new Promise<ShopAnswer>((r) => { resolveLate = r; }));
+    const inFlight = owner.ops["chat.suggestion"]({ shop: "pilot:northlight" });
+    await Promise.resolve();
+    owner.forget();
+    resolveLate({ kind: "refused", status: 403, code: "feature_disabled", json: { error: "feature_disabled", feature: "chatJobs" } });
+    await inFlight;
+
+    // Late 403 from a write started BEFORE sign-out must NOT silence the next session either.
+    let resolveLateWrite!: (a: ShopAnswer) => void;
+    owner.setWrite(() => new Promise<ShopAnswer>((r) => { resolveLateWrite = r; }));
+    const inFlightWrite = owner.ops["chat.suggestion.dismiss"]({ shop: "pilot:northlight", key: "reply:m1" });
+    await Promise.resolve();
+    owner.forget();
+    resolveLateWrite({ kind: "refused", status: 403, code: "feature_disabled", json: { error: "feature_disabled", feature: "chatJobs" } });
+    await expect(inFlightWrite).rejects.toMatchObject({ code: "feature_disabled" });
+
     owner.setRead(
       ok({
         suggestion: {
@@ -204,18 +229,18 @@ describe("suggestionHandlers (Connected runtime)", () => {
       }),
     );
     const res = await owner.ops["chat.suggestion"]({ shop: "pilot:northlight" });
-    expect(owner.reads).toHaveLength(2);
     expect(res.suggestion?.key).toBe("season:new_year:2027");
 
     // Advance past OFF_MS also re-reads after another backoff.
     owner.setRead({ kind: "refused", status: 404, code: "not_found", json: { error: "not_found" } });
     await owner.ops["chat.suggestion"]({ shop: "pilot:northlight" });
+    const countBefore = owner.reads.length;
     owner.advance(OFF_MS + 1);
     await owner.ops["chat.suggestion"]({ shop: "pilot:northlight" });
-    expect(owner.reads).toHaveLength(4);
+    expect(owner.reads.length).toBe(countBefore + 1);
   });
 
-  it("dismisses with exact { key, expectedShop } and accepts with ONLY { key, requestId, expectedShop }", async () => {
+  it("dismisses with exact { key, expectedShop }, accepts with ONLY { key, requestId, expectedShop }, and registers the created task chat", async () => {
     const owner = harness("owner");
     owner.setWrite(ok({ ok: true, key: "reply:m1" }));
     expect(await owner.ops["chat.suggestion.dismiss"]({ shop: "pilot:northlight", key: "reply:m1" })).toEqual({ ok: true, key: "reply:m1" });
@@ -229,8 +254,8 @@ describe("suggestionHandlers (Connected runtime)", () => {
       ok({
         job: { kind: "post", member: "pim" },
         taskId: "worker-task-1",
-        thread: { id: "t-comp-1" },
-        message: { id: "m-1", text: "Prepare a New Year 2027 post", at: "2026-12-20T03:00:00.000Z" },
+        thread: { id: "t-sug-1", title: "New Year 2027 post", messageCount: 2, createdAt: "2026-12-20T03:00:00.000Z", updatedAt: "2026-12-20T03:00:01.000Z" },
+        message: { id: "m-1", text: "New Year 2027 post", at: "2026-12-20T03:00:00.000Z" },
         answer: { id: "m-2", text: "", at: "2026-12-20T03:00:01.000Z" },
       }),
     );
@@ -245,17 +270,19 @@ describe("suggestionHandlers (Connected runtime)", () => {
       body: { key: "season:new_year:2027", requestId: "sug-req-1", expectedShop: "pilot:northlight" },
     });
     expect(owner.acceptedCount()).toBe(1);
+    expect(owner.remembered).toHaveLength(1);
     expect(acc.task_id).toBe("worker-task-1");
-    expect(acc.user?.id).toBe("t-comp-1/m-1");
-    expect(acc.given?.line.id).toBe("t-comp-1/m-2");
+    expect(acc.thread_id).toBe("t-sug-1");
+    expect(acc.user?.id).toBe("t-sug-1/m-1");
+    expect(acc.given?.line.id).toBe("t-sug-1/m-2");
     expect(acc.given?.line.given).toEqual({ kind: "post", member: "pim" });
 
-    // Unkept fallback still reports the started task honestly with askNotKept note.
+    // Unkept fallback still reports the started task honestly with askNotKept note and no thread_id.
     owner.setWrite(
       ok({
         job: { kind: "daily_summary", member: "ton" },
         taskId: "worker-task-2",
-        notKept: "companion_full",
+        notKept: "threads_full",
       }),
     );
     const unkept = await owner.ops["chat.suggestion.accept"]({
@@ -263,11 +290,12 @@ describe("suggestionHandlers (Connected runtime)", () => {
       key: "daily_summary:2026-12-19",
       request_id: "sug-req-2",
     });
+    expect(unkept.thread_id).toBeUndefined();
     expect(unkept.given?.line.id).toBe(`${UNKEPT_LINE}worker-task-2`);
     expect(unkept.given?.note).toBeTruthy();
   });
 
-  it("maps accept refusals honestly and reports UNCONFIRMED when the reply was lost after leaving", async () => {
+  it("distinguishes definite pre-start 503 refusals from UNCONFIRMED and maps accept refusals honestly", async () => {
     const owner = harness("owner");
     owner.setWrite({ kind: "refused", status: 409, code: "team_paused", json: { error: "team_paused", job: { kind: "post", member: "pim" } } });
     await expect(
@@ -283,6 +311,12 @@ describe("suggestionHandlers (Connected runtime)", () => {
     await expect(
       owner.ops["chat.suggestion.accept"]({ shop: "pilot:northlight", key: "season:new_year:2027", request_id: "sug-req-1" }),
     ).rejects.toMatchObject({ code: "suggestion_stale" });
+
+    // Definite pre-start 503 (`suggestions_unavailable`) must NOT report UNCONFIRMED!
+    owner.setWrite({ kind: "unavailable", status: 503, code: "suggestions_unavailable" });
+    await expect(
+      owner.ops["chat.suggestion.accept"]({ shop: "pilot:northlight", key: "season:new_year:2027", request_id: "sug-req-1" }),
+    ).rejects.toMatchObject({ code: "suggestions_unavailable" });
 
     // Lost reply after leaving -> UNCONFIRMED so UI never pretends nothing started.
     owner.setWrite({ kind: "offline" });

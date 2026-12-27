@@ -5,14 +5,17 @@
 //   never while showing a cached offline read, and never while Manut is actively answering a turn.
 // - At most one suggestion at a time, waiting for the owner's explicit press.
 // - Pressing "Yes, ..." sends ONLY `{ shop, key, request_id }` (stable per suggestion key for retry safety), starts
-//   the job through the API, appends the kept given-work line into Manut's main chat when still on the same workspace,
-//   and moves focus cleanly to the composer.
-// - Pressing "Not yet" persists dismissal via `chat.suggestion.dismiss` so reloads do not repeat it, hides the block
-//   immediately for the rest of this visit, and moves focus cleanly to the composer.
+//   the job through the API, and opens the new chat of its own (listed in Recents and kept across reloads) when still
+//   on the same workspace — or appends the unkept fallback line when the chat could not be written.
+// - Pressing "Not yet" persists dismissal via `chat.suggestion.dismiss` so reloads do not repeat it and hides the block
+//   immediately for the rest of this visit.
+// - Uses `aria-disabled` (never HTML `disabled`) so focus is never dropped to `<body>` on refusal, and hands focus to
+//   the composer on hide only when focus was still inside this suggestion block.
 import { useEffect, useRef, useState } from "react";
 import { Spinner } from "@manut/ui-kit";
 import "./suggest.css";
-import { t, type Key } from "../../i18n";
+import { lang, LANG_TAG, t, type Key } from "../../i18n";
+import { isObj } from "../../lib/guards";
 import { BUDDY } from "../../lib/lead";
 import type { JobSuggestion, Op, OpParams, OpResult } from "../../lib/protocol";
 import { helpedShop } from "../../lib/shops";
@@ -53,6 +56,31 @@ function focusComposer(): void {
   box?.focus();
 }
 
+/** Reads `{ code, message }` from either a plain `BridgeError` thrown by `HttpRuntime` or an `Error` / `OpError`. */
+function errorOf(err: unknown): { code: string; message: string } {
+  if (err instanceof OpError) return { code: err.code, message: err.message };
+  if (isObj(err)) {
+    const code = typeof err.code === "string" ? err.code : "";
+    const message = typeof err.message === "string" ? err.message : "";
+    return { code, message };
+  }
+  if (err instanceof Error) return { code: "", message: err.message };
+  return { code: "", message: "" };
+}
+
+/** Formats an ISO calendar day (`YYYY-MM-DD`) in the active app language rather than showing a raw ISO string. */
+export function formatSuggestionDay(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return iso;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (!Number.isFinite(dt.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat(LANG_TAG[lang()], { dateStyle: "medium", timeZone: "UTC" }).format(dt);
+  } catch {
+    return iso;
+  }
+}
+
 export function suggestionSentence(s: JobSuggestion, member: string): string {
   if (s.reason === "upcoming_date") {
     const event = t(`chat.suggest.event.${s.event}` as Key);
@@ -61,7 +89,7 @@ export function suggestionSentence(s: JobSuggestion, member: string): string {
       : t("chat.suggest.seasonDays", { event, days: s.daysUntil, member });
   }
   if (s.reason === "yesterday_sales") {
-    return t("chat.suggest.yesterdaySales", { day: s.day, member });
+    return t("chat.suggest.yesterdaySales", { day: formatSuggestionDay(s.day), member });
   }
   if (s.waitingCount === 1) {
     return s.customerName
@@ -94,6 +122,7 @@ export function ManutSuggestion({ running, calls }: { running: boolean; calls?: 
   // Monotonic fence so late reads/writes after unmount or workspace switch change nothing.
   const genRef = useRef(0);
   const mountedRef = useRef(true);
+  const rowRef = useRef<HTMLElement | null>(null);
   const reqIdsRef = useRef(new Map<string, string>());
   const clientRef = useRef<RuntimeAdapter | null>(null);
   const callsRef = useRef(calls);
@@ -171,31 +200,37 @@ export function ManutSuggestion({ running, calls }: { running: boolean; calls?: 
         ? await callsRef.current.accept(shop, suggestion.key, reqId)
         : await ask("chat.suggestion.accept", { shop, key: suggestion.key, request_id: reqId });
       reqIdsRef.current.delete(keyScope);
-      // Append the kept given-work line into Manut's main chat when still on the same workspace.
+      const hadFocus = rowRef.current?.contains(document.activeElement) ?? false;
       const store = getStore();
       const cur = store.getState();
-      if (cur.shops.current === shop && res.given) {
-        const items = cur.chats[BUDDY]?.items ?? [];
-        if (!items.some((i) => i.id === res.given!.line.id)) {
-          const userId = res.user?.id ?? `${UNKEPT_LINE}req:${res.task_id}`;
-          const userText = res.user?.text ?? yesText;
-          const nowMs = (res.user?.ts ?? Date.now() / 1000) * 1000;
-          store.dispatch({ type: "local.user", bot: BUDDY, id: userId, text: userText, now: nowMs });
-          store.dispatch({ type: "send.ok", bot: BUDDY, id: userId, now: nowMs, given: res.given });
+      if (cur.shops.current === shop) {
+        if (res.thread_id) {
+          // Open the new chat of its own created for this suggestion so the given-work line persists across reloads.
+          void store.actions.openThread(BUDDY, res.thread_id);
+        } else if (res.given) {
+          // Unkept fallback (e.g. threads_full): show the given-work line and honest note in Manut's main chat.
+          const items = cur.chats[BUDDY]?.items ?? [];
+          if (!items.some((i) => i.id === res.given!.line.id)) {
+            const userId = res.user?.id ?? `${UNKEPT_LINE}req:${res.task_id}`;
+            const userText = res.user?.text ?? yesText;
+            const nowMs = (res.user?.ts ?? Date.now() / 1000) * 1000;
+            store.dispatch({ type: "local.user", bot: BUDDY, id: userId, text: userText, now: nowMs });
+            store.dispatch({ type: "send.ok", bot: BUDDY, id: userId, now: nowMs, given: res.given });
+          }
         }
       }
       if (!mountedRef.current || genRef.current !== myGen) return;
       setSuggestion(null);
       setBusy(null);
-      focusComposer();
+      if (hadFocus && !res.thread_id) focusComposer();
     } catch (err) {
       if (!mountedRef.current || genRef.current !== myGen) return;
       setBusy(null);
-      const code = err instanceof OpError ? err.code : "";
+      const { code, message } = errorOf(err);
       if (code === "suggestion_stale" || code === "feature_disabled") {
         setStale(true);
       }
-      setError(err instanceof Error && err.message ? err.message : t("rt.unavailable"));
+      setError(message || t("rt.unavailable"));
     }
   }
 
@@ -203,9 +238,10 @@ export function ManutSuggestion({ running, calls }: { running: boolean; calls?: 
     if (busy || !shop || !suggestion) return;
     // If the suggestion already went stale on the server, hide locally without sending another write.
     if (stale) {
+      const hadFocus = rowRef.current?.contains(document.activeElement) ?? false;
       setSuggestion(null);
       setError(null);
-      focusComposer();
+      if (hadFocus) focusComposer();
       return;
     }
     const myGen = genRef.current;
@@ -218,18 +254,21 @@ export function ManutSuggestion({ running, calls }: { running: boolean; calls?: 
         await ask("chat.suggestion.dismiss", { shop, key: suggestion.key });
       }
       if (!mountedRef.current || genRef.current !== myGen) return;
+      const hadFocus = rowRef.current?.contains(document.activeElement) ?? false;
       setSuggestion(null);
       setBusy(null);
-      focusComposer();
+      if (hadFocus) focusComposer();
     } catch (err) {
       if (!mountedRef.current || genRef.current !== myGen) return;
       setBusy(null);
-      setError(err instanceof Error && err.message ? err.message : t("chat.suggest.dismissFailed"));
+      const { message } = errorOf(err);
+      setError(message || t("chat.suggest.dismissFailed"));
     }
   }
 
   return (
     <section
+      ref={rowRef}
       className="suggest-row"
       aria-label={t("chat.suggest.label")}
       data-testid="manut-suggestion"
@@ -247,7 +286,8 @@ export function ManutSuggestion({ running, calls }: { running: boolean; calls?: 
           <button
             type="button"
             className="suggest-btn suggest-yes"
-            disabled={busy !== null}
+            aria-disabled={busy !== null || undefined}
+            aria-busy={busy === "accept" || undefined}
             onClick={() => void onAccept()}
             data-testid="manut-suggestion-yes"
           >
@@ -264,7 +304,8 @@ export function ManutSuggestion({ running, calls }: { running: boolean; calls?: 
         <button
           type="button"
           className="suggest-btn suggest-not-yet"
-          disabled={busy !== null}
+          aria-disabled={busy !== null || undefined}
+          aria-busy={busy === "dismiss" || undefined}
           onClick={() => void onDismiss()}
           data-testid="manut-suggestion-not-yet"
         >

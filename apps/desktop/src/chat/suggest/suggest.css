@@ -70,12 +70,13 @@
   outline-offset: 2px;
 }
 
-.suggest-btn:disabled {
+.suggest-btn:disabled,
+.suggest-btn[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }
 
-.suggest-btn:not(:disabled):hover {
+.suggest-btn:not(:disabled):not([aria-disabled="true"]):hover {
   background: var(--hov);
 }
 
@@ -85,7 +86,7 @@
   color: var(--aui-on-primary);
 }
 
-.suggest-yes:not(:disabled):hover {
+.suggest-yes:not(:disabled):not([aria-disabled="true"]):hover {
   background: var(--aui-primary);
   opacity: 0.9;
 }

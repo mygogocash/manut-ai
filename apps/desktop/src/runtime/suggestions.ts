@@ -35,7 +35,9 @@ export interface SuggestionAcceptResult {
   job: { kind: string; member: string };
   task_id: string;
   already?: boolean;
-  /** The kept owner message and given-work line in Manut's main chat, when written (or unkept fallback). */
+  /** The chat of its own created for the accepted suggestion, listed in Recents and kept across reloads. */
+  thread_id?: string;
+  /** The kept owner message and given-work line, used when opening or falling back to an unkept chat line. */
   user?: { id: string; text: string; ts: number };
   given?: SentGiven;
 }
