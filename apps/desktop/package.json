@@ -28,6 +28,7 @@
     "@manut/people-rules": "workspace:*",
     "@manut/preview-command": "workspace:*",
     "@manut/remote-channel": "workspace:*",
+    "@manut/report-rules": "workspace:*",
     "@manut/routine-rules": "workspace:*",
     "@manut/shop-memory": "workspace:*",
     "@manut/ui-kit": "workspace:*",

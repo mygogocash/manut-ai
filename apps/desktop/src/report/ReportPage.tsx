@@ -114,6 +114,7 @@ export function ReportView(p: ReportViewProps) {
     <div className="st-page rp" data-testid="report-page">
       <div className="st-gh st-gh0 st-gh-title">{t("set.report")}</div>
       <p className="rp-lead">{t("rp.lead")}</p>
+      <div className="st-note" data-testid="report-hood-note">{t("trp.hoodNote")}</div>
       <div className="st-gh">
         <span>{t("rp.what")}</span>
         <button type="button" className="rp-link" onClick={p.onRefresh} data-testid="report-refresh">

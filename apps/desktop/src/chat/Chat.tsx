@@ -18,6 +18,7 @@ import { canPickTeamModel, helpedShop } from "../lib/shops";
 import { BUDDY } from "../lib/lead";
 import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
+import { TeamReportOffer } from "../report/TeamReportOffer";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
@@ -103,6 +104,12 @@ export function Chat() {
                 />
               )}
               <ChatgptInlineOffer chatKey={bot.name} items={chat?.items} running={!!chat?.turn} />
+              <TeamReportOffer
+                chatKey={bot.name}
+                items={chat?.items}
+                running={!!chat?.turn}
+                model={chat?.model || bot.model || null}
+              />
             </>
           }
         />

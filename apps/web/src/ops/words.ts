@@ -62,3 +62,4 @@ export {
 } from "./words/routines";
 export { shopsWords } from "./words/shops";
 export { lineConnectErrorText, lineConnectWords } from "./words/lineConnect";
+export { reportsWords } from "./words/reports";

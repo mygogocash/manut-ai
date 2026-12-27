@@ -1,5 +1,6 @@
 import {
   ApiError,
+  type AdminReportsPage,
   type ApprovalView,
   type AuditPage,
   type AwayView,
@@ -432,6 +433,22 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
           ...(query.limit !== undefined ? { limit: String(query.limit) } : {}),
         },
         admin: true,
+      }),
+
+    listReports: (query = {}) =>
+      request<AdminReportsPage>({
+        method: "GET",
+        path: "/v1/admin/reports",
+        ...(query.before !== undefined || query.limit !== undefined
+          ? {
+              query: {
+                ...(query.before !== undefined ? { before: query.before } : {}),
+                ...(query.limit !== undefined ? { limit: String(query.limit) } : {}),
+              },
+            }
+          : {}),
+        admin: true,
+        noStore: true,
       }),
 
     // What the team knows about a shop. A change sends the tenant and exactly what its route takes, and answers the

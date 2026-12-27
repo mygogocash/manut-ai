@@ -83,6 +83,7 @@ export default defineConfig({
       "@manut/promptpay": workspace("../../packages/promptpay/src/index.ts"),
       // The channel to the person's Mac (src/app/mac/, docs/remote-access.md), shared with the desktop's side.
       "@manut/remote-channel": workspace("../../packages/remote-channel/src/index.ts"),
+      "@manut/report-rules": workspace("../../packages/report-rules/src/index.ts"),
       "@manut/routine-rules": workspace("../../packages/routine-rules/src/index.ts"),
       "@manut/ui-kit": workspace("../../packages/ui-kit"),
       // Voice's rules and engines, shared with the desktop and the phone (item 346a).

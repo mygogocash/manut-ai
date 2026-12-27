@@ -11,7 +11,8 @@ import {
 } from "./email-code";
 import { deliver } from "./email-sender";
 import { modelAlertsRoute } from "./model-alerts";
-import { forgetOwnerLinkCode, ownerLineAuthRoute } from "./owner-line-store";
+import { ownerLineAuthRoute, forgetOwnerLinkCode } from "./owner-line-store";
+import { reportsAuthRoute } from "./reports-store";
 import { timingSafeEqual } from "./timing-safe";
 import { pilotDeletionRoute, pilotRegistryKey, pilotRegistryRoute } from "./pilot-store";
 import {
@@ -251,6 +252,11 @@ export class AuthObject extends DurableObject {
     if (url.pathname.startsWith("/owner-line/")) {
       return ownerLineAuthRoute(this.ctx.storage, request);
     }
+    // Anonymous problem reports to the Manut team (reports-store.ts, item 402): kept here with no IP, workspace id,
+    // or device id; texts expire after 90 days while aggregate counts remain.
+    if (url.pathname.startsWith("/reports/")) {
+      return reportsAuthRoute(this.ctx.storage, request, url);
+    }
     if (url.pathname === "/flags") {
       if (request.method === "GET") {
         const flags = (await this.ctx.storage.get<Record<string, boolean>>("flags")) ?? {};
@@ -265,7 +271,7 @@ export class AuthObject extends DurableObject {
         }
         const next = (await this.ctx.storage.get<Record<string, boolean>>("flags")) ?? {};
         for (const key of ["officeCloud", "officeRoutines", "officeExternalWrites", "officeInbound", "officeSharing", "shopFeed",
-          "artifactLinks", "skillLinks", "chatLinks", "buddyChat", "ownerLine", "stripePayments"]) {
+          "artifactLinks", "skillLinks", "chatLinks", "buddyChat", "ownerLine", "stripePayments", "reports"]) {
           if (body[key] === undefined) continue;
           if (typeof body[key] !== "boolean") {
             return Response.json({ error: "invalid_request" }, { status: 400 });

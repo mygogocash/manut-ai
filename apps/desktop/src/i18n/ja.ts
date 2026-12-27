@@ -194,6 +194,7 @@ import { tlink } from "./ja/tlink";
 import { tm } from "./ja/tm";
 import { tmenu } from "./ja/tmenu";
 import { tray } from "./ja/tray";
+import { trp } from "./ja/trp";
 import { tshare } from "./ja/tshare";
 import { ty } from "./ja/ty";
 import { ui } from "./ja/ui";
@@ -407,6 +408,7 @@ export const ja: Record<Key, string> = {
   ...tm,
   ...tmenu,
   ...tray,
+  ...trp,
   ...tshare,
   ...ty,
   ...ui,

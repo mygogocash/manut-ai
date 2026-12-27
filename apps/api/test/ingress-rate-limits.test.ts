@@ -13,6 +13,7 @@ type LimitedEnv = Env & {
   SELF_SERVE_SHOP_LIMITER?: RateLimit;
   CHAT_LIMITER?: RateLimit;
   STRIPE_INBOUND_LIMITER?: RateLimit;
+  REPORT_LIMITER?: RateLimit;
 };
 const bindings = env as unknown as LimitedEnv;
 const routes = [
@@ -45,6 +46,9 @@ const routes = [
   // Stripe's webhook (stripe-payments.ts) reads the stripePayments switch, which wakes AUTH, before it checks a signature,
   // so it is limited first, in a bucket of its own.
   ["/v1/inbound/stripe", "POST", "STRIPE_INBOUND_LIMITER"],
+  // Problem reports (reports.ts, item 402): unauthenticated intake, limited per source group before the switch, the
+  // body, or AUTH is read.
+  ["/v1/reports", "POST", "REPORT_LIMITER"],
 ] as const;
 
 function fixture(limit: (key: string) => Promise<boolean> = async () => true) {
@@ -57,7 +61,7 @@ function fixture(limit: (key: string) => Promise<boolean> = async () => true) {
   const target: LimitedEnv = { ...bindings,
     AUTH_EXCHANGE_LIMITER: limiter, AUTH_CODE_LIMITER: limiter, AUTH_SESSION_LIMITER: limiter, LINEAR_INBOUND_LIMITER: limiter,
     HOOK_INBOUND_LIMITER: limiter, LINE_INBOUND_LIMITER: limiter, OUTPOST_LIMITER: limiter, SELF_SERVE_SHOP_LIMITER: limiter,
-    CHAT_LIMITER: limiter, STRIPE_INBOUND_LIMITER: limiter,
+    CHAT_LIMITER: limiter, STRIPE_INBOUND_LIMITER: limiter, REPORT_LIMITER: limiter,
     AUTH: { idFromName: (name: string) => bindings.AUTH.idFromName(name),
       get: () => ({ fetch: async () => { calls++; return Response.json({ fixture: true }); } }),
     } as unknown as DurableObjectNamespace,
@@ -157,7 +161,7 @@ describe("public ingress rate limits", () => {
   it.each([
     ["AUTH_EXCHANGE_LIMITER", 10], ["AUTH_CODE_LIMITER", 10], ["AUTH_SESSION_LIMITER", 60], ["LINEAR_INBOUND_LIMITER", 300],
     ["HOOK_INBOUND_LIMITER", 300], ["OUTPOST_LIMITER", 300], ["SELF_SERVE_SHOP_LIMITER", 10], ["CHAT_LIMITER", 60],
-    ["STRIPE_INBOUND_LIMITER", 300],
+    ["STRIPE_INBOUND_LIMITER", 300], ["REPORT_LIMITER", 20],
   ] as const)("uses the real workerd %s binding at its configured boundary", async (binding, limit) => {
     const actual = bindings[binding];
     expect(actual).toBeDefined();
@@ -168,7 +172,7 @@ describe("public ingress rate limits", () => {
       LINEAR_INBOUND_LIMITER: "/v1/inbound/linear", HOOK_INBOUND_LIMITER: `/v1/inbound/hook/${"A".repeat(43)}`,
       OUTPOST_LIMITER: "/v1/outposts/heartbeat",
       SELF_SERVE_SHOP_LIMITER: "/v1/shops/new", CHAT_LIMITER: "/v1/chat/messages",
-      STRIPE_INBOUND_LIMITER: "/v1/inbound/stripe" } as const)[binding];
+      STRIPE_INBOUND_LIMITER: "/v1/inbound/stripe", REPORT_LIMITER: "/v1/reports" } as const)[binding];
     // Fills one /64's real bucket to the limit, each request from another address inside it, and sends one more from
     // yet another: a whole IPv6 /64 is one source, so rotating addresses inside it gains nothing. The real limiter
     // counts in 60-second windows, so on a loaded machine the loop can cross into a new window and the extra request is
