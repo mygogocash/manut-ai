@@ -1925,8 +1925,10 @@ fn privacy_split_link_handles_axlink_duplicates_non_inline_newlines_differing_la
     let mk = |role: &str, label: &str, value: Option<&str>, depth: usize| Node {
         handle: Arc::new(depth) as Handle,
         role: role.into(),
+        subrole: String::new(),
         label: label.into(),
         value: value.map(str::to_string),
+        enabled: true,
         depth,
         address: None,
     };
