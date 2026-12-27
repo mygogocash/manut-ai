@@ -141,8 +141,6 @@ pub enum UserEventKind {
     MouseUp,
     MouseMove,
     Scroll,
-    /// An application became frontmost (e.g. Manut bringing a target app forward to press a key).
-    AppActivated,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -239,8 +237,14 @@ impl InputArbiter {
                     Decision::Ignore
                 }
             }
-            UserEventKind::KeyUp | UserEventKind::MouseUp | UserEventKind::FlagsChanged { .. } | UserEventKind::AppActivated => Decision::Ignore,
+            UserEventKind::KeyUp | UserEventKind::MouseUp | UserEventKind::FlagsChanged { .. } => Decision::Ignore,
         }
+    }
+
+    /// Synchronizes `last_flags` when a modifier-flag event is ignored outside `observe` (e.g. during Manut's own
+    /// activation) so subsequent modifier presses/releases never desynchronize.
+    pub fn note_flags(&mut self, flags: u64) {
+        self.last_flags = flags;
     }
 
     pub fn reset(&mut self) {
@@ -371,13 +375,25 @@ impl Default for ControlState {
     }
 }
 
-/// Guard keeping `ControlState::self_activating` active while Manut brings a target app to the front for a key press,
-/// then holding a short grace window so AppKit activation/flags transitions do not false-trigger take over.
+/// Guard keeping `ControlState::self_activating` active ONLY while Manut is actively bringing a target app to the
+/// front for a key press. On success (`mark_succeeded`), dropping sets a short 250 ms post-activation grace window; on
+/// failure or abort, dropping clears `self_activating` immediately.
 pub struct SelfActivateGuard {
     #[cfg(any(target_os = "macos", test))]
     ctrl: Arc<Control>,
     #[cfg(any(target_os = "macos", test))]
     pid: i32,
+    #[cfg(any(target_os = "macos", test))]
+    succeeded: bool,
+}
+
+impl SelfActivateGuard {
+    pub fn mark_succeeded(&mut self) {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            self.succeeded = true;
+        }
+    }
 }
 
 impl Drop for SelfActivateGuard {
@@ -385,8 +401,12 @@ impl Drop for SelfActivateGuard {
         #[cfg(any(target_os = "macos", test))]
         {
             let mut st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
-            if st.self_activating.is_some_and(|(p, _)| p == self.pid) {
-                st.self_activating = Some((self.pid, Some(std::time::Instant::now() + std::time::Duration::from_millis(600))));
+            if st.self_activating.is_some_and(|(p, until)| p == self.pid && until.is_none()) {
+                if self.succeeded {
+                    st.self_activating = Some((self.pid, Some(std::time::Instant::now() + std::time::Duration::from_millis(250))));
+                } else {
+                    st.self_activating = None;
+                }
             }
         }
     }
@@ -478,7 +498,7 @@ impl MutationGate {
         {
             let mut st = self.ctrl.state.lock().unwrap_or_else(|e| e.into_inner());
             st.self_activating = Some((pid, None));
-            SelfActivateGuard { ctrl: Arc::clone(&self.ctrl), pid }
+            SelfActivateGuard { ctrl: Arc::clone(&self.ctrl), pid, succeeded: false }
         }
         #[cfg(not(any(target_os = "macos", test)))]
         {
@@ -592,7 +612,7 @@ impl Control {
     }
 
     /// True while Manut is actively bringing `pid` to the front (or within the short grace window right after), so
-    /// synthetic activation/flags events for `pid` do not trigger C4 take over.
+    /// synthetic AppKit modifier-flag events for `pid` do not trigger C4 take over. Never fails open on `pid == None`.
     #[cfg(any(target_os = "macos", test))]
     pub fn is_self_activating(&self, pid: Option<i32>) -> bool {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -605,7 +625,7 @@ impl Control {
                 return false;
             }
         }
-        pid.is_none_or(|p| p == target_pid)
+        pid == Some(target_pid)
     }
 
     /// Current snapshot for the running bar UI, or `None` when idle.
@@ -1016,6 +1036,7 @@ impl Control {
             #[cfg(any(target_os = "macos", test))]
             {
                 st.last_abort_was_pause = false;
+                st.self_activating = None;
             }
             st.phase = Phase::Stopped;
             st.needs_look = true;
@@ -1049,6 +1070,7 @@ impl Control {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             self.stop_or_pause_gen.fetch_add(1, Ordering::SeqCst);
             st.last_abort_was_pause = true;
+            st.self_activating = None;
             st.phase = Phase::Paused;
             st.needs_look = true;
             st.redirect_notice = false;
@@ -1110,6 +1132,10 @@ impl Control {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.worked = None;
             st.redirect_notice = false;
+            #[cfg(any(target_os = "macos", test))]
+            {
+                st.self_activating = None;
+            }
             if !st.active_action && st.active_reads == 0 && matches!(st.phase, Phase::Running | Phase::Redirected) {
                 st.phase = Phase::Idle;
                 st.doing = None;

@@ -494,12 +494,15 @@ impl Hub {
         }
         let in_worked_window = !matched_rooms.is_empty();
         // Coming to the front by Manut's own hand (and any AppKit modifier-flag transition it triggers on that app)
-        // is not the person taking over (C4); genuine key/mouse/scroll and Esc-Esc still apply unchanged.
-        if matches!(kind, UserEventKind::AppActivated | UserEventKind::FlagsChanged { .. })
-            && matched_rooms.iter().all(|r| r.is_self_activating(event_pid))
-            && !matched_rooms.is_empty()
-        {
-            return stop::Decision::Ignore;
+        // is not the person taking over (C4); sync `last_flags` so later modifier changes stay accurate, while genuine
+        // key/mouse/scroll and Esc-Esc always apply unchanged.
+        if let UserEventKind::FlagsChanged { flags } = kind {
+            if !matched_rooms.is_empty() && matched_rooms.iter().all(|r| r.is_self_activating(event_pid)) {
+                if let Some(f) = flags {
+                    self.arbiter.lock().unwrap_or_else(|e| e.into_inner()).note_flags(f);
+                }
+                return stop::Decision::Ignore;
+            }
         }
         let ev = UserEvent { kind, tag, t, in_worked_window };
         let decision = self.arbiter.lock().unwrap_or_else(|e| e.into_inner()).observe(ev, any_busy, holds_pointer);
@@ -1286,22 +1289,28 @@ mod tests {
         assert!(a.room.answered(LOOK, &look, &ask_look));
         assert!(!a.room.run(LOOK, &look).error);
 
-        // Simulate clicking Allow once in Manut AI: Manut AI (`OWN`) is frontmost right before `press_key` runs.
+        // 1. Before self-activation, a real FlagsChanged in the worked window DOES pause (non-vacuous baseline!).
+        assert_eq!(
+            hub.on_user_event(UserEventKind::FlagsChanged { flags: Some(0x02_0000) }, 0, 9.0, Some(TEXTEDIT), Some(window_number(TEXTEDIT, 0))),
+            InputDecision::Pause,
+            "normal FlagsChanged must pause when Manut is not self-activating"
+        );
+        // Look again to clear pause.
+        assert!(!a.room.run(LOOK, &look).error);
+
+        // 2. Simulate clicking Allow once in Manut AI: Manut AI (`OWN`) is frontmost right before `press_key` runs.
         stand.front_app(Some(OWN));
         let key_args = json!({"app": "TextEdit", "key": "Return"});
         let RoomDecision::Card(ask_key) = a.room.ask(KEY, &key_args) else { panic!("key card") };
         assert!(a.room.answered(KEY, &key_args, &ask_key));
 
-        // During `Desk::activate(TEXTEDIT)`, fire AppActivated + FlagsChanged on TextEdit through the Hub monitor.
+        // During `Desk::activate(TEXTEDIT)`, fire FlagsChanged on TextEdit: ignored during Manut's own activation AND
+        // syncs `last_flags` so subsequent identical FlagsChanged does not false-pause, while `event_pid = None` never
+        // bypasses take over.
         let hub_cb = Arc::clone(&hub);
         let stand_cb = Arc::clone(&stand);
         stand.on_activate(Some(Arc::new(move |pid| {
             stand_cb.front_app(Some(pid));
-            assert_eq!(
-                hub_cb.on_user_event(UserEventKind::AppActivated, 0, 10.0, Some(pid), Some(window_number(pid, 0))),
-                InputDecision::Ignore,
-                "Manut's own app activation must not pause the job"
-            );
             assert_eq!(
                 hub_cb.on_user_event(UserEventKind::FlagsChanged { flags: Some(0x10_0000) }, 0, 10.01, Some(pid), Some(window_number(pid, 0))),
                 InputDecision::Ignore,
@@ -1320,12 +1329,32 @@ mod tests {
         assert!(!rep.error && rep.text.starts_with("Pressed Return in TextEdit."), "{}", rep.text);
         assert_eq!(a.room.run_number(), run_before, "self-activation must not bump run number");
 
-        // A genuine user KeyDown in the worked window STILL pauses even right after self-activation!
+        // 3. A genuine user KeyDown in the worked window STILL pauses immediately!
         assert_eq!(
             hub.on_user_event(UserEventKind::KeyDown { escape: false }, 0, 10.05, Some(TEXTEDIT), Some(window_number(TEXTEDIT, 0))),
             InputDecision::Pause,
             "real user typing must still trigger take over"
         );
+        // Take over must also have cleared `self_activating` immediately.
+        assert!(!a.room.is_self_activating(Some(TEXTEDIT)));
+
+        // 4. Stop firing during activation aborts WITHOUT calling `desk.key` and clears `self_activating`.
+        assert!(!a.room.run(LOOK, &look).error);
+        stand.front_app(Some(OWN));
+        let RoomDecision::Card(ask_stop) = a.room.ask(KEY, &key_args) else { panic!("key card") };
+        assert!(a.room.answered(KEY, &key_args, &ask_stop));
+        let room_stop = Arc::clone(&a.room);
+        let stand_stop = Arc::clone(&stand);
+        stand.on_activate(Some(Arc::new(move |pid| {
+            stand_stop.front_app(Some(pid));
+            room_stop.stop();
+            Ok(())
+        })));
+        let before_keys = stand.key_posted_fronts().len();
+        let rep_stop = a.room.run(KEY, &key_args);
+        assert!(rep_stop.error && rep_stop.text.contains("stopped by the person"), "{}", rep_stop.text);
+        assert_eq!(stand.key_posted_fronts().len(), before_keys, "Stop during activation must never call desk.key");
+        assert!(!a.room.is_self_activating(Some(TEXTEDIT)), "Stop during activation must clear self_activating");
 
         hub.detach(&a.token);
         let _ = std::fs::remove_dir_all(d);

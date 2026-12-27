@@ -39,9 +39,9 @@ use super::keys::{self, Chord, Keyboard};
 use super::outcome::{self, ActionKind, Observation};
 use super::privacy;
 use super::settle::{self, SettleOutcome};
-use super::stop::{ComputerJob, Control, JobObserver, WorkedTarget, UNCLEAR_GUIDANCE};
+use super::stop::{self, ComputerJob, Control, JobObserver, WorkedTarget, UNCLEAR_GUIDANCE};
 #[cfg(test)]
-use super::stop::{self, InputArbiter, UserEvent};
+use super::stop::{InputArbiter, UserEvent};
 
 /// A control on the Mac, as the desk holds it (an accessibility element there, a number in a test).
 pub type Handle = Arc<dyn Any + Send + Sync>;
@@ -252,9 +252,17 @@ pub trait Desk: Send + Sync {
     fn activate(&self, _pid: i32) -> Result<(), String> {
         Err("Activating an app is not available on this desk.".into())
     }
-    /// Leaf menu items from app `pid`'s menu bar (`AXMenuBar`) with their AX shortcut attributes.
-    fn menu_shortcuts(&self, _pid: i32) -> Vec<MenuShortcut> {
-        Vec::new()
+    /// Leaf menu items from app `pid`'s menu bar (`AXMenuBar`) with their AX shortcut attributes, plus a `truncated`
+    /// flag set when the menu bar exceeded the item cap.
+    fn menu_shortcuts(&self, _pid: i32) -> (Vec<MenuShortcut>, bool) {
+        (Vec::new(), false)
+    }
+    /// Direct O(depth) lookup of a single menu item's AX shortcut attributes at `path` (immune to full-walk truncation).
+    fn menu_item_shortcut(&self, pid: i32, path: &[String]) -> Option<MenuShortcut> {
+        let (items, _) = self.menu_shortcuts(pid);
+        items
+            .into_iter()
+            .find(|m| m.path.len() == path.len() && m.path.iter().zip(path).all(|(a, b)| clean(a).trim() == clean(b).trim()))
     }
     fn press(&self, handle: &Handle) -> Result<(), String>;
     fn set_value(&self, handle: &Handle, text: &str) -> Result<(), String>;
@@ -918,17 +926,14 @@ pub(crate) fn apple_menu(item: &str) -> bool {
     t == "\u{F8FF}" || t.eq_ignore_ascii_case("apple")
 }
 
-/// Checks whether choosing menu item `path` in `pid` is blocked either by its own AX shortcut (`BLOCKED`) or by its
-/// localized title (quit, log out, lock the screen, force quit, or empty the Trash in the five languages).
+/// Checks whether choosing menu item `path` in `pid` is blocked either by its own AX shortcut (`BLOCKED`, looked up
+/// directly at O(depth) so large menu bars never hide it behind a truncation cap) or by its localized title (quit, log
+/// out, lock the screen, force quit, or empty the Trash in the five languages).
 fn blocked_menu_item_on(desk: &dyn Desk, pid: i32, path: &[String]) -> Option<&'static str> {
     let want: Vec<String> = path.iter().map(|p| clean(p).trim().to_string()).collect();
-    for item in desk.menu_shortcuts(pid) {
-        let same_path = item.path.len() == want.len()
-            && item.path.iter().zip(&want).all(|(a, b)| clean(a).trim() == b.as_str());
-        if same_path {
-            if let Some(effect) = item.to_chord().and_then(|c| c.blocked()) {
-                return Some(effect);
-            }
+    if let Some(item) = desk.menu_item_shortcut(pid, &want) {
+        if let Some(effect) = item.to_chord().and_then(|c| c.blocked()) {
+            return Some(effect);
         }
     }
     keys::blocked_menu_name(&want)
@@ -1224,24 +1229,35 @@ impl Room {
                 if let Some(effect) = chord.blocked() {
                     return Err(format!("{} would {effect}, so computer use never sends it. The person can do it themselves.", chord.shown()));
                 }
-                // A key with Cmd, Control or Option is looked up in the app's own menu bar first; one enabled match
-                // turns the ask into a menu choice (no key event sent) so background apps and every layout work cleanly.
+                // A key with Cmd, Control or Option is looked up in the app's own menu bar first:
+                // 1. If ANY enabled menu item bound to this chord is blocked (Apple menu or blocked effect), refuse
+                //    immediately with no card so duplicates or unusual paths never fall through to `Target::Key`.
+                // 2. Otherwise, when the full menu bar was read cleanly (`!truncated`) and exactly one enabled menu
+                //    item matches, convert the ask into a menu choice (no key event sent).
                 if chord.cmd || chord.ctrl || chord.alt {
-                    let matches: Vec<MenuShortcut> = self
-                        .desk
-                        .menu_shortcuts(app.pid)
+                    let (all_items, truncated) = self.desk.menu_shortcuts(app.pid);
+                    let enabled_for_chord: Vec<MenuShortcut> = all_items
+                        .into_iter()
+                        .filter(|m| m.enabled && m.to_chord().as_ref() == Some(&chord))
+                        .collect();
+                    for m in &enabled_for_chord {
+                        if m.path.first().is_some_and(|p| apple_menu(p)) {
+                            return Err("Computer use never triggers items from the Apple menu. The person can do it themselves.".into());
+                        }
+                        if let Some(effect) = keys::blocked_menu_name(&m.path) {
+                            return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
+                        }
+                    }
+                    let valid_matches: Vec<MenuShortcut> = enabled_for_chord
                         .into_iter()
                         .filter(|m| {
-                            m.enabled
-                                && m.path.len() >= 2
+                            m.path.len() >= 2
                                 && m.path.len() <= MENU_DEPTH
-                                && !apple_menu(&m.path[0])
                                 && m.path.iter().all(|p| !p.is_empty() && p.chars().count() <= MENU_ITEM_CHARS && !p.chars().any(char::is_control) && !p.chars().any(format_char))
-                                && m.to_chord().as_ref() == Some(&chord)
                         })
                         .collect();
-                    if matches.len() == 1 {
-                        let m = matches.into_iter().next().unwrap();
+                    if !truncated && valid_matches.len() == 1 {
+                        let m = valid_matches.into_iter().next().unwrap();
                         if let Some(effect) = blocked_menu_item_on(self.desk.as_ref(), app.pid, &m.path) {
                             return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
                         }
@@ -1971,32 +1987,45 @@ impl Room {
                 let text = self
                     .control
                     .run_desk_checked(ticket, move |gate| {
-                        let app = still_app_on(desk.as_ref(), pid)?;
-                        if chord.blocked().is_some() {
-                            return Err("Computer use never sends that shortcut. The person can do it themselves.".into());
+                        let check_key_bounds = |desk: &dyn Desk| -> Result<App, String> {
+                            let app = still_app_on(desk, pid)?;
+                            if chord.blocked().is_some() {
+                                return Err("Computer use never sends that shortcut. The person can do it themselves.".into());
+                            }
+                            if !desk.accessibility() {
+                                return Err(NO_ACCESSIBILITY.into());
+                            }
+                            if desk.locked() {
+                                return Err(LOCKED.into());
+                            }
+                            // the layout read again: the same key must still type what the card named, and no layout turned on
+                            // since may read it as a shortcut that is never sent
+                            if chord.code(&desk.keyboard()?)? != code {
+                                return Err("The keyboard layout changed after this card was shown, so the key was not pressed. Look again and ask again.".into());
+                            }
+                            let now = focus_on(desk, pid).ok_or(NO_FOCUS)?;
+                            if own_window(&now.window.title, &now.window.addresses) {
+                                return Err(OWN_PAGE.into());
+                            }
+                            if now.control.as_ref().is_some_and(|(n, _)| n.secure()) {
+                                return Err("The keyboard is in a password field, and computer use never types into one.".into());
+                            }
+                            if Aim::of(&now) != aim {
+                                return Err(format!("A different window or control of {} has the keyboard now, so the key was not pressed. Look again and ask again.", app.name));
+                            }
+                            Ok(app)
+                        };
+                        // Verify every bound BEFORE activating so a stopped, locked, password, or moved-window call
+                        // never steals focus to `pid`.
+                        if gate.is_aborted() {
+                            return Err(gate.abort_reason());
                         }
+                        let app_before = check_key_bounds(desk.as_ref())?;
                         // Bring the target app forward ONLY from Manut AI (refuse if the person moved on to a third
-                        // app), wait at most half a second, and re-verify every bound after it is active.
-                        let _self_act = ensure_target_active_for_key_on(desk.as_ref(), gate, pid, &app.name)?;
-                        let app = still_app_on(desk.as_ref(), pid)?;
-                        if chord.blocked().is_some() {
-                            return Err("Computer use never sends that shortcut. The person can do it themselves.".into());
-                        }
-                        // the layout read again: the same key must still type what the card named, and no layout turned on
-                        // since may read it as a shortcut that is never sent
-                        if chord.code(&desk.keyboard()?)? != code {
-                            return Err("The keyboard layout changed after this card was shown, so the key was not pressed. Look again and ask again.".into());
-                        }
-                        let now = focus_on(desk.as_ref(), pid).ok_or(NO_FOCUS)?;
-                        if own_window(&now.window.title, &now.window.addresses) {
-                            return Err(OWN_PAGE.into());
-                        }
-                        if now.control.as_ref().is_some_and(|(n, _)| n.secure()) {
-                            return Err("The keyboard is in a password field, and computer use never types into one.".into());
-                        }
-                        if Aim::of(&now) != aim {
-                            return Err(format!("A different window or control of {} has the keyboard now, so the key was not pressed. Look again and ask again.", app.name));
-                        }
+                        // app), wait at most half a second, drop the activation guard immediately (before `desk.key`
+                        // and the 1s watch), then re-verify every bound after activation.
+                        ensure_target_active_for_key_on(desk.as_ref(), gate, pid, &app_before.name)?;
+                        let app = check_key_bounds(desk.as_ref())?;
                         // Only read window trees/pictures if the person already let this chat look at this app.
                         let obs_win = can_observe.then(|| window_index_for_number(desk.as_ref(), pid, aim.window)).flatten();
                         let before = obs_win.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
@@ -2016,8 +2045,7 @@ impl Room {
                             return Ok(format!("Sent {} in {} (no after-action observation because this chat has not been allowed to look at {}). Treat it as not done until checked.", chord.shown(), app.name, app.name));
                         }
                         let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, || {
-                            let obs_after = window_index_for_number(desk.as_ref(), pid, aim.window);
-                            let after = obs_after.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
+                            let after = observe_after_window_on(desk.as_ref(), pid, aim.window, obs_win.is_some(), desk.screen());
                             outcome::evaluate_outcome(&ActionKind::Key, &before, &after)
                         });
                         if outcome.changed {
@@ -2063,8 +2091,7 @@ impl Room {
                             return Ok(format!("Chose {} in {}. (No after-action observation because this chat has not been allowed to look at {}.)", path.join(" › "), app.name, app.name));
                         }
                         let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, || {
-                            let obs_after = focused_num.and_then(|num| window_index_for_number(desk.as_ref(), pid, Some(num)));
-                            let after = obs_after.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
+                            let after = observe_after_window_on(desk.as_ref(), pid, focused_num, obs_win.is_some(), desk.screen());
                             outcome::evaluate_outcome(&ActionKind::Menu, &before, &after)
                         });
                         Ok(format!("Chose {} in {}. {}", path.join(" › "), app.name, outcome.summary))
@@ -2438,25 +2465,36 @@ const ACTIVATE_POLL: Duration = Duration::from_millis(20);
 const ACTIVATE_FAST_TICKS: usize = 25;
 
 /// Brings `pid` to the front ONLY from Manut AI (`front == Some(own_pid)`), refusing immediately if the person has
-/// moved on to a third app, and waiting at most half a second for `pid` to become active.
+/// moved on to a third app, and waiting at most half a second for `pid` to become active. Drops its `SelfActivateGuard`
+/// before returning (setting a short grace window only on `Ok`, clearing immediately on error/abort).
 fn ensure_target_active_for_key_on(
     desk: &dyn Desk,
     gate: &stop::MutationGate,
     pid: i32,
     app_name: &str,
-) -> Result<Option<stop::SelfActivateGuard>, String> {
+) -> Result<(), String> {
+    if gate.is_aborted() {
+        return Err(gate.abort_reason());
+    }
     let own = desk.own_pid();
     let front = desk.front();
     if front == Some(pid) {
-        return Ok(None);
+        return Ok(());
     }
     if front != Some(own) {
         return Err("Another app is in front now, so the key was not pressed. Look again and ask again.".into());
     }
-    let guard = gate.begin_self_activate(pid);
+    let mut guard = gate.begin_self_activate(pid);
+    if gate.is_aborted() {
+        return Err(gate.abort_reason());
+    }
     desk.activate(pid)?;
+    if gate.is_aborted() {
+        return Err(gate.abort_reason());
+    }
     if desk.front() == Some(pid) {
-        return Ok(Some(guard));
+        guard.mark_succeeded();
+        return Ok(());
     }
     if desk.fast_clock() {
         for _ in 0..ACTIVATE_FAST_TICKS {
@@ -2465,7 +2503,8 @@ fn ensure_target_active_for_key_on(
             }
             let cur = desk.front();
             if cur == Some(pid) {
-                return Ok(Some(guard));
+                guard.mark_succeeded();
+                return Ok(());
             }
             if cur.is_some_and(|p| p != pid && p != own) {
                 return Err("You switched to another app, so the key was not pressed. Look again and ask again.".into());
@@ -2477,7 +2516,8 @@ fn ensure_target_active_for_key_on(
     while !gate.is_aborted() && start.elapsed() < ACTIVATE_TIMEOUT {
         let cur = desk.front();
         if cur == Some(pid) {
-            return Ok(Some(guard));
+            guard.mark_succeeded();
+            return Ok(());
         }
         if cur.is_some_and(|p| p != pid && p != own) {
             return Err("You switched to another app, so the key was not pressed. Look again and ask again.".into());
@@ -2492,10 +2532,23 @@ fn ensure_target_active_for_key_on(
         return Err(gate.abort_reason());
     }
     if desk.front() == Some(pid) {
-        Ok(Some(guard))
+        guard.mark_succeeded();
+        Ok(())
     } else {
         Err(format!("{app_name} did not come to the front within half a second, so the key was not pressed."))
     }
+}
+
+/// Observes the target window after an action; when the window was open before the action and is confirmed absent from
+/// `desk.window_numbers(pid)` afterwards, reports `window_closed = true` instead of an empty unreadable snapshot.
+fn observe_after_window_on(desk: &dyn Desk, pid: i32, window_number: Option<u32>, had_before: bool, with_frame: bool) -> Observation {
+    if let Some(w) = window_index_for_number(desk, pid, window_number) {
+        return observe_window_on(desk, pid, w, with_frame);
+    }
+    if had_before && window_number.is_some() && desk.window_numbers(pid).is_ok() {
+        return Observation { window_closed: true, ..Default::default() };
+    }
+    Observation::default()
 }
 
 /// Maximum time to watch for a post-action change after any mutating action.
@@ -2736,7 +2789,7 @@ mod tests {
         let (s, r) = room();
         let args = json!({"app": "textedit"});
         let a = card(&r, LOOK, &args);
-        assert_eq!(a.shown, Shown { act: "look", app: "TextEdit".into(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, rich: None, picture: None });
+        assert_eq!(a.shown, Shown { act: "look", app: "TextEdit".into(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, rich: None, brings_front: None, picture: None });
         assert_eq!(a.shown.title(), "Let the agent look at TextEdit in this chat?");
         // run before the person answered: refused, and the window was not read
         let before = r.run(LOOK, &args);
@@ -3234,7 +3287,7 @@ mod tests {
         s.focus_window(TEXTEDIT, Some(0));
         s.focus_control(TEXTEDIT, 0, Some(5));
         let a = card(&r, KEY, &args);
-        assert_eq!(a.shown.lines(), "App: TextEdit\nWindow: Untitled\nControl: text field “Name”\nKeys: Return");
+        assert_eq!(a.shown.lines(), "App: TextEdit\nWindow: Untitled\nControl: text field “Name”\nKeys: Return\nTextEdit will be brought to the front.");
         r.answered(KEY, &args, &a);
         s.focus_control(TEXTEDIT, 0, Some(1));
         assert!(r.run(KEY, &args).text.contains("different window or control"));

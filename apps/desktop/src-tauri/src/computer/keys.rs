@@ -235,27 +235,36 @@ pub fn blocked_menu_name(path: &[String]) -> Option<&'static str> {
         || leaf.contains("휴지통 비우기")
         || leaf.contains("清倒废纸篓")
         || leaf.contains("清空废纸篓")
+        || leaf.contains("清倒廢紙簍")
+        || leaf.contains("清空廢紙簍")
         || leaf.contains("清空垃圾桶")
         || leaf.contains("清除垃圾桶")
     {
         return Some("empty the Trash");
     }
 
-    // 5. Quit the app (never matching full-screen exit commands).
-    let is_fullscreen_exit = leaf.contains("full screen")
+    // 5. Quit the app (never matching full-screen, reader, picture-in-picture, or call-end commands).
+    let is_mode_exit = leaf.contains("full screen")
         || leaf.contains("fullscreen")
         || leaf.contains("เต็มหน้าจอ")
+        || leaf.contains("โหมด")
         || leaf.contains("フルスクリーン")
         || leaf.contains("全画面")
         || leaf.contains("전체 화면")
         || leaf.contains("전체화면")
         || leaf.contains("全屏")
-        || leaf.contains("全螢幕");
-    if !is_fullscreen_exit {
+        || leaf.contains("全螢幕")
+        || leaf.contains("阅读器")
+        || leaf.contains("閱讀器")
+        || leaf.contains("画中画")
+        || leaf.contains("畫中畫")
+        || leaf.contains("通话")
+        || leaf.contains("通話");
+    if !is_mode_exit {
         let quit_en = leaf == "quit" || leaf.starts_with("quit ");
-        let quit_th = leaf == "ออก" || leaf.starts_with("ออก ") || leaf.starts_with("ออกจาก");
-        let quit_ja = leaf == "終了" || leaf == "終了する" || leaf.ends_with("を終了");
-        let quit_ko = leaf == "종료" || leaf.ends_with(" 종료") || leaf.starts_with("종료 ");
+        let quit_th = leaf == "ออก" || leaf.starts_with("ออก ") || leaf.starts_with("ออกและ") || leaf.starts_with("ออกจาก");
+        let quit_ja = leaf == "終了" || leaf == "終了する" || leaf.ends_with("を終了") || leaf.ends_with("を終了する") || leaf.contains("を終了して");
+        let quit_ko = leaf == "종료" || leaf.ends_with("종료") || leaf.contains(" 종료") || leaf.starts_with("종료 ") || leaf == "끝내기" || leaf.ends_with(" 끝내기");
         let quit_zh = leaf == "退出" || leaf.starts_with("退出") || leaf == "結束" || leaf.starts_with("結束");
         if quit_en || quit_th || quit_ja || quit_ko || quit_zh {
             return Some("quit the app");
@@ -574,8 +583,14 @@ mod tests {
             p("File", "Quit"),
             p("TextEdit", "ออก TextEdit"),
             p("TextEdit", "ออกจาก TextEdit"),
+            p("TextEdit", "ออกและเก็บหน้าต่างไว้"),
             p("TextEdit", "TextEdit を終了"),
+            p("TextEdit", "TextEditを終了する"),
+            p("TextEdit", "TextEditを終了してウインドウを保持"),
             p("TextEdit", "TextEdit 종료"),
+            p("TextEdit", "TextEdit 종료 및 윈도우 유지"),
+            p("TextEdit", "TextEdit 종료하기"),
+            p("TextEdit", "Firefox 끝내기"),
             p("TextEdit", "退出 TextEdit"),
             p("TextEdit", "結束 TextEdit"),
         ] {
@@ -622,6 +637,8 @@ mod tests {
             p("Finder", "ゴミ箱を空にする…"),
             p("Finder", "휴지통 비우기…"),
             p("Finder", "清倒废纸篓…"),
+            p("Finder", "清倒廢紙簍…"),
+            p("Finder", "清空廢紙簍…"),
             p("Finder", "清空垃圾桶…"),
         ] {
             assert_eq!(blocked_menu_name(&case), Some("empty the Trash"), "{case:?}");
@@ -638,6 +655,10 @@ mod tests {
             p("表示", "フルスクリーンを終了"),
             p("보기", "전체 화면 종료"),
             p("显示", "退出全屏幕"),
+            p("显示", "退出阅读器"),
+            p("显示", "退出画中画"),
+            p("มุมมอง", "ออกจากโหมดอ่าน"),
+            p("通話", "結束通話"),
             p("File", "Save…"),
         ] {
             assert_eq!(blocked_menu_name(&ok), None, "{ok:?}");

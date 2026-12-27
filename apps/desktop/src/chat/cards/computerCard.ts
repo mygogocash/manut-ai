@@ -28,7 +28,7 @@ export function computerWords(c: ComputerAsk): ComputerWords {
               ? t(c.replaces === 1 ? "computer.ask.replaceOne" : "computer.ask.replace", { control: c.control ?? "", n: String(c.replaces ?? 0), app })
               : c.act === "key"
                 ? t("computer.ask.key", { keys: c.keys ?? "", app })
-                : c.keys !== undefined
+                : c.keys
                   ? t("computer.ask.menuShortcut", { menu, keys: c.keys, app })
                   : t("computer.ask.menu", { menu, app });
   const lines = [t("computer.ask.app", { app })];
@@ -36,7 +36,7 @@ export function computerWords(c: ComputerAsk): ComputerWords {
   if (c.control !== undefined) lines.push(t("computer.ask.control", { control: c.control }));
   // the control's name is the app's own words (a web page names its controls as it likes): the card says so
   if (c.act === "click" || c.act === "set" || c.act === "append" || c.act === "replace") lines.push(t("computer.ask.named", { app }));
-  if (c.keys !== undefined) lines.push(t("computer.ask.keys", { keys: c.keys }));
+  if (c.keys) lines.push(t("computer.ask.keys", { keys: c.keys }));
   if (c.menu !== undefined) lines.push(t("computer.ask.menuPath", { menu }));
   if (c.act === "key" && c.bringsFront) lines.push(t("computer.ask.bringsFront", { app }));
   if (c.act === "replace" && c.rich) lines.push(t("computer.ask.replaceRichNote"));

@@ -1013,39 +1013,98 @@ impl Desk for Mac {
     fn activate(&self, pid: i32) -> Result<(), String> {
         let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
             .ok_or("the app cannot be reached")?;
-        // NSApplicationActivateIgnoringOtherApps (1 << 1) yields focus from Manut AI to `pid` on macOS 11+.
-        let ok: objc2::runtime::Bool = unsafe { objc2::msg_send![&*app, activateWithOptions: 2usize] };
-        if ok.as_bool() {
+        // Cooperative activation only (empty options, NEVER the deprecated ActivateIgnoringOtherApps): on macOS 14+,
+        // `activateFromApplication:options:` explicitly names Manut AI as the yielding app so a third app can never be
+        // stolen on a race; on older macOS, `activateWithOptions(empty)` is strictly cooperative.
+        let opts = objc2_app_kit::NSApplicationActivationOptions::empty();
+        let can_from: objc2::runtime::Bool =
+            unsafe { objc2::msg_send![&*app, respondsToSelector: objc2::sel!(activateFromApplication:options:)] };
+        let ok = if can_from.as_bool() {
+            let current = objc2_app_kit::NSRunningApplication::currentApplication();
+            app.activateFromApplication_options(&current, opts)
+        } else {
+            app.activateWithOptions(opts)
+        };
+        if ok {
             Ok(())
         } else {
             Err("macOS did not bring the app to the front.".into())
         }
     }
 
-    fn menu_shortcuts(&self, pid: i32) -> Vec<MenuShortcut> {
+    fn menu_item_shortcut(&self, pid: i32, path: &[String]) -> Option<MenuShortcut> {
+        if path.len() < 2 {
+            return None;
+        }
+        let app = Mac::app(pid)?;
+        let mut here = app.element("AXMenuBar")?;
+        let mut enabled = true;
+        for (i, title) in path.iter().enumerate() {
+            let item = here
+                .elements("AXChildren")
+                .into_iter()
+                .find(|c| c.string("AXTitle").is_some_and(|t| clean(&t).trim() == title.trim()))?;
+            enabled = enabled && item.boolean("AXEnabled") != Some(false);
+            if i + 1 == path.len() {
+                let cmd_char = item.string("AXMenuItemCmdChar").filter(|s| !s.is_empty());
+                let virtual_key = item
+                    .attr("AXMenuItemCmdVirtualKey")
+                    .and_then(|v| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_i64())
+                    .and_then(|n| u16::try_from(n).ok());
+                let modifiers = item
+                    .attr("AXMenuItemCmdModifiers")
+                    .and_then(|v| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_i64())
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(0);
+                return Some(MenuShortcut {
+                    path: path.iter().map(|s| clean(s).trim().to_string()).collect(),
+                    enabled,
+                    cmd_char,
+                    virtual_key,
+                    modifiers,
+                });
+            }
+            here = item.elements("AXChildren").into_iter().next()?;
+        }
+        None
+    }
+
+    fn menu_shortcuts(&self, pid: i32) -> (Vec<MenuShortcut>, bool) {
         const MAX_MENU_ITEMS: usize = 500;
-        let Some(app) = Mac::app(pid) else { return Vec::new() };
-        let Some(bar) = app.element("AXMenuBar") else { return Vec::new() };
+        let Some(app) = Mac::app(pid) else { return (Vec::new(), false) };
+        let Some(bar) = app.element("AXMenuBar") else { return (Vec::new(), false) };
         let mut out = Vec::new();
         let mut visited = 0usize;
+        let mut truncated = false;
 
-        fn walk(menu: &Ax, prefix: &[String], out: &mut Vec<MenuShortcut>, visited: &mut usize) {
+        fn walk(
+            menu: &Ax,
+            prefix: &[String],
+            parent_enabled: bool,
+            out: &mut Vec<MenuShortcut>,
+            visited: &mut usize,
+            truncated: &mut bool,
+        ) {
             for item in menu.elements("AXChildren") {
-                if *visited >= MAX_MENU_ITEMS {
-                    return;
-                }
-                *visited += 1;
                 let title = item.string("AXTitle").map(|t| clean(&t).trim().to_string()).unwrap_or_default();
+                // Do not count empty separator lines against the item cap.
                 if title.is_empty() {
                     continue;
                 }
+                if *visited >= MAX_MENU_ITEMS {
+                    *truncated = true;
+                    return;
+                }
+                *visited += 1;
+                let item_enabled = parent_enabled && item.boolean("AXEnabled") != Some(false);
                 let mut path = prefix.to_vec();
                 path.push(title);
                 let sub_children = if path.len() < MENU_DEPTH { item.elements("AXChildren") } else { Vec::new() };
                 if let Some(submenu) = sub_children.into_iter().next() {
-                    walk(&submenu, &path, out, visited);
+                    walk(&submenu, &path, item_enabled, out, visited, truncated);
                 } else {
-                    let enabled = item.boolean("AXEnabled") != Some(false);
                     let cmd_char = item.string("AXMenuItemCmdChar").filter(|s| !s.is_empty());
                     let virtual_key = item
                         .attr("AXMenuItemCmdVirtualKey")
@@ -1058,7 +1117,7 @@ impl Desk for Mac {
                         .and_then(|n| n.to_i64())
                         .and_then(|n| u32::try_from(n).ok())
                         .unwrap_or(0);
-                    out.push(MenuShortcut { path, enabled, cmd_char, virtual_key, modifiers });
+                    out.push(MenuShortcut { path, enabled: item_enabled, cmd_char, virtual_key, modifiers });
                 }
             }
         }
@@ -1068,11 +1127,12 @@ impl Desk for Mac {
             if top_title.is_empty() || apple_menu(&top_title) {
                 continue;
             }
+            let top_enabled = bar_item.boolean("AXEnabled") != Some(false);
             if let Some(menu) = bar_item.elements("AXChildren").into_iter().next() {
-                walk(&menu, &[top_title], &mut out, &mut visited);
+                walk(&menu, &[top_title], top_enabled, &mut out, &mut visited, &mut truncated);
             }
         }
-        out
+        (out, truncated)
     }
 
     fn release_held(&self) {

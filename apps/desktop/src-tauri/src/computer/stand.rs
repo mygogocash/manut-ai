@@ -163,15 +163,23 @@ pub struct Stand {
     keyboard: Mutex<Option<Keyboard>>,
     /// The app that has the keyboard on the Mac, by its process; None for none that can be told.
     front: Mutex<Option<i32>>,
-    /// Per-app menu bar items with their AX shortcuts (`Desk::menu_shortcuts`).
+    /// Per-app menu bar items with their AX shortcuts (`Desk::menu_shortcuts`) and optional truncation flag.
     menu_shortcuts: Mutex<HashMap<i32, Vec<MenuShortcut>>>,
+    menu_shortcuts_truncated: Mutex<HashMap<i32, bool>>,
+    /// Direct menu items reachable via `menu_item_shortcut(pid, path)` even when omitted by a truncated full walk.
+    direct_menu_items: Mutex<HashMap<(i32, Vec<String>), MenuShortcut>>,
     /// Optional hook run inside `activate(pid)` so tests can simulate slow activation or a third-app switch.
     activate_hook: Mutex<Option<Arc<dyn Fn(i32) -> Result<(), String> + Send + Sync>>>,
     /// Optional hook run inside `key(pid, chord, code)` so tests can simulate app reactions (sheets, value changes).
     key_hook: Mutex<Option<Arc<dyn Fn(i32, &Chord, u16) -> Result<(), String> + Send + Sync>>>,
     /// Optional hook run inside `menu(pid, path)` so tests can simulate menu actions changing window state.
     menu_hook: Mutex<Option<Arc<dyn Fn(i32, &[String]) -> Result<(), String> + Send + Sync>>>,
-    /// Records `(target_pid, front_pid_at_post)` atomically under `front`'s lock on every `Desk::key` post.
+    /// Records every attempted `Desk::activate(pid)` together with `front` at the moment of the attempt.
+    activate_attempts: Mutex<Vec<(i32, Option<i32>)>>,
+    /// Records every attempted `Desk::key(pid, ...)` BEFORE checking `front == Some(pid)` (proving `room.rs` itself
+    /// never calls `Desk::key` while another app is active).
+    key_attempted_fronts: Mutex<Vec<(i32, Option<i32>)>>,
+    /// Records `(target_pid, front_pid_at_post)` atomically under `front`'s lock on every posted `Desk::key`.
     key_posted_fronts: Mutex<Vec<(i32, Option<i32>)>>,
     calls: Mutex<Vec<String>>,
     /// Optional hook run inside `press` so tests can simulate a slow desk or an unclear failure.
@@ -253,9 +261,13 @@ impl Stand {
             keyboard: Mutex::new(Some(Keyboard { current: layout("U.S.", &US), others: Vec::new() })),
             front: Mutex::new(Some(TEXTEDIT)),
             menu_shortcuts: Mutex::new(HashMap::new()),
+            menu_shortcuts_truncated: Mutex::new(HashMap::new()),
+            direct_menu_items: Mutex::new(HashMap::new()),
             activate_hook: Mutex::new(None),
             key_hook: Mutex::new(None),
             menu_hook: Mutex::new(None),
+            activate_attempts: Mutex::new(Vec::new()),
+            key_attempted_fronts: Mutex::new(Vec::new()),
             key_posted_fronts: Mutex::new(Vec::new()),
             calls: Mutex::new(Vec::new()),
             press_hook: Mutex::new(None),
@@ -422,6 +434,14 @@ impl Stand {
         self.menu_shortcuts.lock_or_recover().insert(pid, items);
     }
 
+    pub fn set_menu_shortcuts_truncated(&self, pid: i32, truncated: bool) {
+        self.menu_shortcuts_truncated.lock_or_recover().insert(pid, truncated);
+    }
+
+    pub fn set_direct_menu_item(&self, pid: i32, item: MenuShortcut) {
+        self.direct_menu_items.lock_or_recover().insert((pid, item.path.clone()), item);
+    }
+
     pub fn on_activate(&self, hook: Option<Arc<dyn Fn(i32) -> Result<(), String> + Send + Sync>>) {
         *self.activate_hook.lock_or_recover() = hook;
     }
@@ -434,8 +454,30 @@ impl Stand {
         *self.menu_hook.lock_or_recover() = hook;
     }
 
+    pub fn activate_attempts(&self) -> Vec<(i32, Option<i32>)> {
+        self.activate_attempts.lock_or_recover().clone()
+    }
+
+    pub fn key_attempted_fronts(&self) -> Vec<(i32, Option<i32>)> {
+        self.key_attempted_fronts.lock_or_recover().clone()
+    }
+
     pub fn key_posted_fronts(&self) -> Vec<(i32, Option<i32>)> {
         self.key_posted_fronts.lock_or_recover().clone()
+    }
+
+    /// Removes window slot `slot` from app `pid` (simulating `Cmd+W` / `Escape` closing a window).
+    pub fn close_window(&self, pid: i32, slot: usize) {
+        if let Some(order) = self.window_order.lock_or_recover().get_mut(&pid) {
+            order.retain(|&s| s != slot);
+        } else {
+            let count = self.windows.lock_or_recover().get(&pid).map_or(0, Vec::len);
+            let remaining: Vec<usize> = (0..count).filter(|&s| s != slot).collect();
+            self.window_order.lock_or_recover().insert(pid, remaining);
+        }
+        if self.focused.lock_or_recover().get(&pid).copied().flatten() == Some(slot) {
+            self.focused.lock_or_recover().insert(pid, None);
+        }
     }
 
     /// The keyboard layouts the Mac says are in use and turned on, or None for none it can read.
@@ -658,6 +700,8 @@ impl Desk for Stand {
         *self.front.lock_or_recover()
     }
     fn activate(&self, pid: i32) -> Result<(), String> {
+        let before_front = *self.front.lock_or_recover();
+        self.activate_attempts.lock_or_recover().push((pid, before_front));
         self.note(format!("activate {pid}"));
         let hook = self.activate_hook.lock_or_recover().clone();
         if let Some(h) = hook {
@@ -666,8 +710,21 @@ impl Desk for Stand {
         *self.front.lock_or_recover() = Some(pid);
         Ok(())
     }
-    fn menu_shortcuts(&self, pid: i32) -> Vec<MenuShortcut> {
-        self.menu_shortcuts.lock_or_recover().get(&pid).cloned().unwrap_or_default()
+    fn menu_shortcuts(&self, pid: i32) -> (Vec<MenuShortcut>, bool) {
+        let items = self.menu_shortcuts.lock_or_recover().get(&pid).cloned().unwrap_or_default();
+        let trunc = self.menu_shortcuts_truncated.lock_or_recover().get(&pid).copied().unwrap_or(false);
+        (items, trunc)
+    }
+    fn menu_item_shortcut(&self, pid: i32, path: &[String]) -> Option<MenuShortcut> {
+        if let Some(found) = self.direct_menu_items.lock_or_recover().get(&(pid, path.to_vec())).cloned() {
+            return Some(found);
+        }
+        self.menu_shortcuts
+            .lock_or_recover()
+            .get(&pid)?
+            .iter()
+            .find(|m| m.path.len() == path.len() && m.path.iter().zip(path).all(|(a, b)| a.trim() == b.trim()))
+            .cloned()
     }
     fn press(&self, handle: &Handle) -> Result<(), String> {
         let (pid, w, i) = Stand::at(handle);
@@ -691,10 +748,11 @@ impl Desk for Stand {
         self.keyboard.lock_or_recover().clone().ok_or_else(|| "macOS did not say which keyboard layout is in use, so no key is pressed.".into())
     }
     fn key(&self, pid: i32, chord: &Chord, code: u16) -> Result<(), String> {
-        // Atomically check & record the active app under `front`'s mutex so concurrent app-switching threads can never
-        // observe a key posted while another app is active.
+        // Atomically record every attempt BEFORE filtering AND record posted keys under `front`'s mutex so tests
+        // prove both `room.rs`'s gating AND atomic non-posting under concurrent races.
         {
             let front = *self.front.lock_or_recover();
+            self.key_attempted_fronts.lock_or_recover().push((pid, front));
             if front != Some(pid) {
                 return Err("Another app is in front now, so the key was not pressed. Look again and ask again.".into());
             }

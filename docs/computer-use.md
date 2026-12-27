@@ -647,7 +647,7 @@ look-again summary, scroll column-matching and toggle verification, adapted from
 - **A Developer ID signature** (item 63's Apple secrets), so both permissions survive updates.
 - **Which agents get it.** Only Claude Code chats (Buddy's and Kit's) have it: their asks are cards the shell sees.
   Codex and the ACP agents' chats, and terminal sessions, have no computer use yet.
-- **Real-Mac verification of ScreenCaptureKit, new tools, and shortcuts.** Checks 24 to 31 below verify live macOS
+- **Real-Mac verification of ScreenCaptureKit, new tools, and shortcuts.** Checks 24 to 28 above and 29 to 31 below verify live macOS
   behavior (tests use the fake desk `stand.rs` and never click or focus the owner's real windows):
   29. Run `tests/fixtures/computer_fixture.swift --shortcut-proof` (inactive vs `--activate`) with `Mac::key` posting
       `Cmd+S` and `Return` to confirm what an inactive vs active macOS app receives.

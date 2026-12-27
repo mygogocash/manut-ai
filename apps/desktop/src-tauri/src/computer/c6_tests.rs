@@ -2302,10 +2302,30 @@ fn thousand_random_app_switching_orders_never_post_a_key_while_another_app_is_ac
         };
 
         let before_n = s.key_posted_fronts().len();
+        let before_attempt = s.key_attempted_fronts().len();
+        let before_act = s.activate_attempts().len();
         let rep = allow_and_run(&r, KEY, &args);
         stop_flip.store(true, Ordering::Relaxed);
         if let Some(h) = flipper {
             let _ = h.join();
+        }
+        // On deterministic single-threaded trials (900 of 1,000), prove `room.rs` itself never even attempts
+        // `Desk::key` while another app is active and never attempts `Desk::activate` from anything other than Manut AI.
+        if trial % 10 != 0 {
+            for &(pid, front_at_attempt) in &s.key_attempted_fronts()[before_attempt..] {
+                assert_eq!(
+                    front_at_attempt,
+                    Some(pid),
+                    "trial {trial}: room.rs attempted Desk::key({pid}) while active app was {front_at_attempt:?}"
+                );
+            }
+            for &(_pid, front_at_act) in &s.activate_attempts()[before_act..] {
+                assert_eq!(
+                    front_at_act,
+                    Some(OWN),
+                    "trial {trial}: room.rs attempted Desk::activate while active app was {front_at_act:?}"
+                );
+            }
         }
         let after_n = s.key_posted_fronts().len();
         if after_n > before_n {
@@ -2511,4 +2531,179 @@ fn moved_window_and_control_refusals_say_after_this_card_was_shown() {
     let rep_ck = r.run(CLICK, &ck);
     assert!(rep_ck.error && rep_ck.text.contains("after this card was shown"), "{}", rep_ck.text);
     assert!(!rep_ck.text.contains("since the person said yes"), "{}", rep_ck.text);
+}
+
+/// Item 414 review regression: a blinking 2x16 px text caret with Screen capture ON must NOT turn a no-op key into
+/// `"Pressed"`, while closing the window or removing focus from a control DOES report a real change (`"Pressed ..."`).
+#[test]
+fn blinking_caret_does_not_turn_noop_key_into_pressed_while_window_close_and_unfocus_do() {
+    // 1. Blinking 2x16 px caret on alternating frames with Screen capture ON -> STILL "Sent, and nothing changed."!
+    let s = Arc::new(Stand::new());
+    let tick = Arc::new(AtomicUsize::new(0));
+    let tick_cb = Arc::clone(&tick);
+    s.on_frame(Some(Arc::new(move |_pid, _win| {
+        let mut frame = RgbaFrame::new_solid(600, 400, [100.0, 80.0, 600.0, 400.0], [248, 248, 248, 255]);
+        if tick_cb.fetch_add(1, Ordering::SeqCst) % 2 == 1 {
+            for y in 150..166usize {
+                for x in 200..202usize {
+                    let idx = (y * 600 + x) * 4;
+                    frame.pixels[idx..idx + 4].copy_from_slice(&[10, 10, 10, 255]);
+                }
+            }
+        }
+        Some(frame)
+    })));
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+    let rep_caret = allow_and_run(&r, KEY, &json!({"app": "TextEdit", "key": "Return"}));
+    s.on_frame(None);
+    assert!(!rep_caret.error, "{}", rep_caret.text);
+    assert_eq!(rep_caret.text, "Sent, and nothing changed. Treat it as not done.");
+
+    // 2. Key closes the window (`Cmd+W` / `Escape`) -> reports `"Pressed ... The window closed."`.
+    let s_close = Arc::new(Stand::new().no_screen());
+    let r_close = room_with(s_close.clone());
+    look(&r_close, "TextEdit");
+    let sc = Arc::clone(&s_close);
+    s_close.on_key(Some(Arc::new(move |pid, _, _| {
+        sc.close_window(pid, 0);
+        Ok(())
+    })));
+    let rep_close = allow_and_run(&r_close, KEY, &json!({"app": "TextEdit", "key": "Escape"}));
+    assert!(!rep_close.error, "{}", rep_close.text);
+    assert!(
+        rep_close.text.starts_with("Pressed Escape in TextEdit.") && rep_close.text.contains("The window closed."),
+        "expected Pressed + window closed, got: {}",
+        rep_close.text
+    );
+
+    // 3. Key moves focus off a focused control to none -> reports `"Pressed ... Focus left the control."`.
+    let s_unfocus = Arc::new(Stand::new().no_screen());
+    s_unfocus.focus_control(TEXTEDIT, 0, Some(2));
+    let r_unfocus = room_with(s_unfocus.clone());
+    look(&r_unfocus, "TextEdit");
+    let su = Arc::clone(&s_unfocus);
+    s_unfocus.on_key(Some(Arc::new(move |pid, _, _| {
+        su.focus_control(pid, 0, None);
+        Ok(())
+    })));
+    let rep_unfocus = allow_and_run(&r_unfocus, KEY, &json!({"app": "TextEdit", "key": "Escape"}));
+    assert!(!rep_unfocus.error, "{}", rep_unfocus.text);
+    assert!(
+        rep_unfocus.text.starts_with("Pressed Escape in TextEdit.") && rep_unfocus.text.contains("Focus left the control."),
+        "expected Pressed + focus left control, got: {}",
+        rep_unfocus.text
+    );
+}
+
+/// Item 414 review regression:
+/// - `Cmd+A` on French+US layout succeeds via menu match (`Edit › Select All`) even though `Target::Key` refuses `A`
+///   when French (AZERTY) and US (QWERTY) disagree on the key position.
+/// - A non-`BLOCKED` shortcut (`Cmd+E`) matching a blocked menu item (`Quit Foo`) alongside a duplicate (`Export`)
+///   refuses immediately with no card instead of falling through to `Target::Key`.
+/// - Truncated `menu_shortcuts` prevents unsafe `KEY->MENU` conversion while `Desk::menu_item_shortcut` still refuses
+///   a shortcut-blocked `choose_menu_item` past the 500-item menu walk cap.
+#[test]
+fn french_plus_us_cmd_a_menu_match_and_blocked_or_truncated_menu_shortcuts_never_bypass() {
+    use super::keys::Keyboard;
+    use super::room::MenuShortcut;
+    use super::stand::{layout, FRENCH, OWN, US};
+
+    // 1. French + US combined layout: `Cmd+A` matches `Edit › Select All` cleanly with zero key events.
+    let s = Arc::new(Stand::new().no_screen());
+    s.set_keyboard(Some(Keyboard { current: layout("French", &FRENCH), others: vec![layout("U.S.", &US)] }));
+    s.front_app(Some(OWN));
+    s.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![MenuShortcut {
+            path: vec!["Edit".into(), "Select All".into()],
+            enabled: true,
+            cmd_char: Some("A".into()),
+            virtual_key: None,
+            modifiers: 0,
+        }],
+    );
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+    let a = card(&r, KEY, &json!({"app": "TextEdit", "key": "Cmd+A"}));
+    assert_eq!(a.shown.act, "menu");
+    assert_eq!(a.shown.title(), "Choose Edit › Select All (Cmd+A) in TextEdit?");
+    assert!(r.answered(KEY, &json!({"app": "TextEdit", "key": "Cmd+A"}), &a));
+    let rep = r.run(KEY, &json!({"app": "TextEdit", "key": "Cmd+A"}));
+    assert!(!rep.error && rep.text.starts_with("Chose Edit › Select All in TextEdit."), "{}", rep.text);
+    assert!(s.key_posted_fronts().is_empty());
+
+    // 2. Non-BLOCKED shortcut (`Cmd+E`) bound to `"Quit Foo"` + duplicate `"Export"` -> refused with NO card!
+    let s_blk = Arc::new(Stand::new().no_screen());
+    s_blk.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![
+            MenuShortcut { path: vec!["App".into(), "Quit Foo".into()], enabled: true, cmd_char: Some("E".into()), virtual_key: None, modifiers: 0 },
+            MenuShortcut { path: vec!["File".into(), "Export".into()], enabled: true, cmd_char: Some("E".into()), virtual_key: None, modifiers: 0 },
+        ],
+    );
+    let r_blk = room_with(s_blk.clone());
+    let why = refused(&r_blk, KEY, &json!({"app": "TextEdit", "key": "Cmd+E"}));
+    assert!(why.contains("person can do it themselves"), "{why}");
+
+    // 3. Truncated `menu_shortcuts` blocks `KEY->MENU` conversion, while direct `menu_item_shortcut` still refuses
+    //    a shortcut-blocked `choose_menu_item` omitted past the 500-item cap.
+    let s_trunc = Arc::new(Stand::new().no_screen());
+    s_trunc.set_menu_shortcuts(
+        TEXTEDIT,
+        vec![MenuShortcut {
+            path: vec!["File".into(), "Save…".into()],
+            enabled: true,
+            cmd_char: Some("S".into()),
+            virtual_key: None,
+            modifiers: 0,
+        }],
+    );
+    s_trunc.set_menu_shortcuts_truncated(TEXTEDIT, true);
+    s_trunc.set_direct_menu_item(
+        TEXTEDIT,
+        MenuShortcut {
+            path: vec!["Extras".into(), "Deep Item".into()],
+            enabled: true,
+            cmd_char: Some("Q".into()),
+            virtual_key: None,
+            modifiers: 0,
+        },
+    );
+    let r_trunc = room_with(s_trunc.clone());
+    let c_trunc = card(&r_trunc, KEY, &json!({"app": "TextEdit", "key": "Cmd+S"}));
+    assert_eq!(c_trunc.shown.act, "key", "truncated menu walk must not assume shortcut uniqueness");
+    assert_eq!(c_trunc.shown.brings_front, Some(true));
+    let why_deep = refused(&r_trunc, MENU, &json!({"app": "TextEdit", "menu": ["Extras", "Deep Item"]}));
+    assert!(why_deep.contains("person can do it themselves"), "{why_deep}");
+}
+
+/// Item 414 review regression: when a bound fails before activation (password field focus or locked screen), `room.rs`
+/// refuses BEFORE calling `Desk::activate` so the target app is never brought to the front unnecessarily.
+#[test]
+fn pre_activation_bounds_refuse_without_activating_target_app() {
+    use super::stand::OWN;
+
+    let s = Arc::new(Stand::new().no_screen());
+    s.front_app(Some(OWN));
+    let r = room_with(s.clone());
+    look(&r, "TextEdit");
+
+    let args = json!({"app": "TextEdit", "key": "Return"});
+    let a = card(&r, KEY, &args);
+    assert!(r.answered(KEY, &args, &a));
+    // Focus lands on the password field (index 3 in `Stand::new()`) before run.
+    s.focus_control(TEXTEDIT, 0, Some(3));
+    let rep_pw = r.run(KEY, &args);
+    assert!(rep_pw.error && rep_pw.text.contains("password"), "{}", rep_pw.text);
+    assert!(s.activate_attempts().is_empty(), "must not activate target app when password-field check already fails");
+
+    // Screen locks before run -> refuses without activating.
+    s.focus_control(TEXTEDIT, 0, Some(2));
+    let a2 = card(&r, KEY, &args);
+    assert!(r.answered(KEY, &args, &a2));
+    s.lock(true);
+    let rep_lock = r.run(KEY, &args);
+    assert!(rep_lock.error, "{}", rep_lock.text);
+    assert!(s.activate_attempts().is_empty(), "must not activate target app while screen is locked");
 }

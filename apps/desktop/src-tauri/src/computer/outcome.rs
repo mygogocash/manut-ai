@@ -61,6 +61,9 @@ pub struct Observation {
     pub focus_window: Option<u32>,
     pub focus_control: Option<String>,
     pub frame: Option<RgbaFrame>,
+    /// True when the observed window was open before the action and confirmed gone from the app's live window list
+    /// afterwards (e.g. `Cmd+W` or `Escape` closed a sheet/dialog/window).
+    pub window_closed: bool,
 }
 
 /// Privacy-masked summary of one accessibility element (never holds password values or unmasked sensitive digits).
@@ -109,7 +112,7 @@ impl Observation {
         } else {
             None
         };
-        Observation { title, nodes: summaries, focus_window, focus_control, frame }
+        Observation { title, nodes: summaries, focus_window, focus_control, frame, window_closed: false }
     }
 }
 
@@ -286,6 +289,12 @@ pub fn evaluate_outcome(kind: &ActionKind, before: &Observation, after: &Observa
     let mut notes: Vec<String> = Vec::new();
     let mut saw_tree_change = false;
 
+    // 0. Target window closed after the action.
+    if after.window_closed {
+        notes.push("The window closed.".into());
+        saw_tree_change = true;
+    }
+
     // 1. Window title change (already sanitized through `hide_links` + numeric masking).
     if before.title != after.title {
         if let (Some(a), Some(b)) = (&before.title, &after.title) {
@@ -309,6 +318,9 @@ pub fn evaluate_outcome(kind: &ActionKind, before: &Observation, after: &Observa
             if let Some(now_c) = &after.focus_control {
                 let safe_c = sanitize_reply_text(now_c);
                 notes.push(format!("Focus moved to {safe_c}."));
+                saw_tree_change = true;
+            } else if before.focus_control.is_some() && !after.window_closed && after.nodes.is_some() {
+                notes.push("Focus left the control.".into());
                 saw_tree_change = true;
             }
             true
@@ -449,7 +461,7 @@ pub fn evaluate_outcome(kind: &ActionKind, before: &Observation, after: &Observa
         ActionKind::Key | ActionKind::Menu => {
             if !saw_tree_change && !focus_moved {
                 if let (Some(bf), Some(af)) = (&before.frame, &after.frame) {
-                    if pixel_diff_rect(bf, af).is_some() {
+                    if pixel_diff_rect(bf, af).is_some_and(|r| !super::settle::is_caret_rect(r)) {
                         return Outcome {
                             changed: true,
                             summary: "The window pixels changed. Call `get_app_state` to inspect what changed.".into(),
@@ -511,7 +523,7 @@ fn classify_click_pixels(before: Option<&RgbaFrame>, after: Option<&RgbaFrame>, 
     let (Some(bf), Some(af)) = (before, after) else {
         return (false, "No visible change in the tree. Do not repeat the click by itself; call `get_app_state` to check.".into());
     };
-    let Some([rx, ry, rw, rh]) = pixel_diff_rect(bf, af) else {
+    let Some([rx, ry, rw, rh]) = pixel_diff_rect(bf, af).filter(|&r| !super::settle::is_caret_rect(r)) else {
         return (false, "No visible change near the click. Do not repeat the click or assume it worked; call `get_app_state` to check.".into());
     };
     if let Some([x, y]) = point_pt {
