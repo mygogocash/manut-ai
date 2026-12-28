@@ -10,7 +10,7 @@
 .mpage[data-testid="page-activity"] .btn {
   min-height: 36px;
   padding: 0 15px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   font-size: var(--fs-14);
   font-weight: 500;
   line-height: var(--lh-cut, 1.5);
@@ -133,7 +133,7 @@
 .mpage[data-testid="page-artifacts"] .made-chips .chip {
   min-height: 32px;
   padding: 0 13px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   border-color: var(--aui-border);
   background: var(--aui-surface);
   color: var(--aui-ink);
@@ -252,13 +252,13 @@
 }
 
 .mpage[data-testid="page-artifacts"] .art-url {
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
 }
 
 /* ---- Customize: Memory, Routines, Business Rules, Connections -------------------------------- */
 .mpage[data-testid="page-customize"] .brain .pane {
-  padding: 20px 24px 36px;
+  padding: 20px 24px 28px;
   gap: 14px;
 }
 
@@ -519,7 +519,7 @@
 .mpage[data-testid="page-activity"] .actv .fchip {
   min-height: 32px;
   padding: 0 13px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   border-color: var(--aui-border);
   background: var(--aui-surface);
   color: var(--aui-ink);
@@ -692,17 +692,17 @@
 }
 
 .imp-n2 {
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
 }
 
 .imp-tag {
   padding: 2px 10px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   border: 0;
   background: var(--aui-subtle);
   color: var(--aui-ink);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   font-weight: 500;
   line-height: var(--lh-cut, 1.5);
 }
@@ -721,7 +721,7 @@
   height: auto;
   min-height: 36px;
   padding: 0 16px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   color: var(--aui-ink);

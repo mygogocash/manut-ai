@@ -509,7 +509,7 @@
   align-items: center;
   gap: 4px; /* GEOMETRY.prIconGap */
   margin-left: auto;
-  padding-left: 10px; /* GEOMETRY.prGap */
+  padding-left: 4px; /* GEOMETRY.prGap */
   color: var(--muted);
 }
 .bx-pr.link {

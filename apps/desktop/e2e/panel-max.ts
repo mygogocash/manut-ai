@@ -38,11 +38,16 @@ export const rects = (page: Page) =>
     return { side: r("sidebar"), panel: r("details"), main: { x: main.x, width: main.width }, vw: window.innerWidth };
   });
 export const panelW = async (page: Page) => Math.round((await rects(page)).panel.width);
-/** Every CSS transition running now has ended. */
+/** Every CSS transition running now (or queued for the next paint after a click/state change) has ended. */
 export const settled = (page: Page) =>
-  page.evaluate(() =>
-    Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => null))).then(() => undefined),
-  );
+  page.evaluate(async () => {
+    for (let pass = 0; pass < 4; pass += 1) {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      const running = document.getAnimations().filter((a) => a instanceof CSSTransition);
+      if (!running.length) return;
+      await Promise.all(running.map((a) => a.finished.catch(() => null)));
+    }
+  });
 
 export async function openPanel(page: Page, tab: "details" | "runs" | "terminal" = "runs") {
   await page.goto("/");
