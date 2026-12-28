@@ -1887,6 +1887,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       const res = await threadReq("thread.open", { bot, thread });
       if (shopChangedSince(movesAtSend, shopAtSend)) return true;
+      if (goneThreads.has(key)) return false;
       missingThreads.delete(key);
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
@@ -1894,6 +1895,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
       if (shopChangedSince(movesAtSend, shopAtSend)) return true;
+      if (goneThreads.has(key)) return false;
       dispatch({ type: "chat.failed", bot: key, message: errText(e) });
       const gone = (e as { code?: unknown }).code === "thread_not_found";
       if (gone) missingThreads.add(key);
@@ -2061,9 +2063,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // first member is then chosen behind that page, and nothing below takes the person away from it. Before this, the
         // start chose the member's chat and then Home, and undid the click.
         const moved = state.ui.view !== "chat" || state.ui.thread !== null || !!state.ui.session || !!lead;
+        // A chat of its own saved before the restart (item 383c4e): wait for `first`'s thread list and the active
+        // workspace before opening it so another workspace's id is never opened and Practice (where own chats are gone
+        // after a restart) lands directly on Home without flashing the main chat.
+        const wantThread =
+          !moved && !pressed && back?.view === "chat" && back.bot && back.bot === first && back.thread ? back.thread : null;
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
-        const loading = first ? selectBot(first, moved && !lead, false) : Promise.resolve();
+        const loading = first ? selectBot(first, (moved && !lead) || wantThread !== null, false) : Promise.resolve();
+        const shopsLoading = loadShops();
         if (moved) {
           // the page the person opened stays; what was saved before the restart is not put back over it
         } else if (back?.bot && back.bot === first) {
@@ -2072,14 +2080,35 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           const session = SESSIONS_ENTRY ? back.session : null;
           dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } }, false);
         } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session }, false);
-        // Home is where the app starts: on a first run, after a restart that left Home open, and when the member saved
-        // before the restart is gone. The first member is still chosen above, so its chat, lists and drafts load behind
-        // Home. A chat or a terminal session the person left open comes back instead (resume.ts).
+        // Home is where the app starts: on a first run, after a restart that left Home open, when the member saved
+        // before the restart is gone, or while checking whether a saved chat of its own still exists in this workspace.
+        // The first member is still chosen above, so its chat, lists and drafts load behind Home. A chat or a terminal
+        // session the person left open comes back instead (resume.ts).
         // A press that waited and found no lead goes to Home, even from a page the person had opened before it (the press was the last thing
         // they did there, and `lead` null is "no team", not "go nowhere").
         if (pressed && !lead) dispatch({ type: "ui.page", page: "home" }, false);
-        else if (!moved && state.ui.view === "chat" && (!back?.bot || back.view === "home")) dispatch({ type: "ui.page", page: "home" }, false);
-        await loading;
+        else if (!moved && state.ui.view === "chat" && (!back?.bot || back.view === "home" || wantThread !== null)) {
+          dispatch({ type: "ui.page", page: "home" }, false);
+        }
+        const bootUi = state.ui;
+        const bootMoves = shopMoves;
+        await Promise.allSettled([loading, shopsLoading]);
+        if (wantThread && first) {
+          const stillWaiting = state.ui === bootUi && shopMoves === bootMoves;
+          const sameShop = state.shops.loaded && (back?.shop ?? null) === state.shops.current;
+          const hasThread = (state.threads[first] ?? []).some((r) => r.thread === wantThread);
+          if (stillWaiting && sameShop && hasThread) {
+            const opened = await loadThread(first, wantThread);
+            const stillListed =
+              !goneThreads.has(threadKey(first, wantThread)) &&
+              (state.threads[first] ?? []).some((r) => r.thread === wantThread);
+            if (!opened) {
+              dispatch({ type: "thread.gone", bot: first, thread: wantThread }, false);
+            } else if (stillListed && state.ui === bootUi && shopMoves === bootMoves) {
+              dispatch({ type: "ui.thread", bot: first, thread: wantThread }, false);
+            }
+          }
+        }
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
         // the list is not opened as a chat (that would make its Bot Chat, and list it): it is only asked for the
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
@@ -2090,7 +2119,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           // has not attached yet, which is every one of these at start; chat.open attaches on demand, and one that
           // cannot start just fails and is skipped
           ...selectUnlisted(state).map((b) => peekAsks(b.name)),
-          loadShops(),
         ]);
       } catch (e) {
         listFailed(e);

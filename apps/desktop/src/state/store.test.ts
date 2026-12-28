@@ -1886,6 +1886,138 @@ describe("store", () => {
     expect(inSession.getState().ui).toMatchObject({ view: "session", session: "s1" });
   });
 
+  it("reopens a chat of its own on restart only when the workspace matches and the runtime still has it; falls back to Home otherwise (item 383c4e)", async () => {
+    const baseResume: ResumeSnap = {
+      v: 1,
+      at: T0,
+      bot: "kami",
+      view: "chat",
+      thread: "cht-1",
+      shop: "shop-a",
+      session: null,
+      panelOpen: false,
+      panelTab: "details",
+      runsFull: false,
+      runId: null,
+      drafts: {},
+      sessions: [],
+    };
+    const makeBridge = (opts: {
+      currentShop: string | null;
+      shopsFail?: boolean;
+      threads: { thread: string; title: string }[];
+      openMissing?: boolean;
+      holdThreads?: Promise<void>;
+      onThreadList?: () => void;
+      holdOpen?: Promise<void>;
+      onThreadOpen?: () => void;
+    }) => {
+      const f = fakeBridge();
+      const inner = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
+      f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+        if (op === "shops.list") {
+          if (opts.shopsFail) throw { code: "offline", message: "offline" };
+          return {
+            shops: opts.currentShop ? [{ id: opts.currentShop, name: "Shop", owner: "Fon", role: "owner" }] : [],
+            current: opts.currentShop,
+            left: [],
+          };
+        }
+        if (op === "thread.list") {
+          opts.onThreadList?.();
+          if (opts.holdThreads) await opts.holdThreads;
+          return {
+            threads: opts.threads.map((t) => ({ thread: t.thread, title: t.title, cwd: "", started_at: T0 / 1000, running: false, needs: false, message_count: 2, kind: "chat" })),
+          };
+        }
+        if (op === "thread.open") {
+          f.calls.push({ op, params });
+          opts.onThreadOpen?.();
+          if (opts.holdOpen) await opts.holdOpen;
+          if (opts.openMissing) throw { code: "thread_not_found", message: "gone" };
+          return { thread: params.thread, session_id: params.thread, title: "Saved chat", cwd: "", messages: [{ id: "m1", role: "user", text: "hello", ts: T0 / 1000 }], running: false, model: "", provider: "", reasoning: "" };
+        }
+        return inner(op, params);
+      }) as unknown as typeof f.bridge.request;
+      return f;
+    };
+
+    // 1. Same workspace + thread exists: reopens the exact chat of its own and loads its messages.
+    const same = makeBridge({ currentShop: "shop-a", threads: [{ thread: "cht-1", title: "Saved chat" }] });
+    const s1 = createStore(same.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    await s1.actions.init();
+    expect(s1.getState()).toMatchObject({ selectedBot: "kami", ui: { view: "chat", thread: "cht-1" } });
+    expect(s1.getState().chats["fold:kami:cht-1"]?.loaded).toBe(true);
+
+    // 2. Different workspace: never opens another workspace's thread; opens Home.
+    const otherShop = makeBridge({ currentShop: "shop-b", threads: [{ thread: "cht-1", title: "Other" }] });
+    const s2 = createStore(otherShop.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    await s2.actions.init();
+    expect(s2.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(otherShop.calls.filter((c) => c.op === "thread.open")).toEqual([]);
+
+    // 3. Practice / deleted chat (not in thread.list after restart): opens Home, never main chat.
+    const gone = makeBridge({ currentShop: "shop-a", threads: [] });
+    const s3 = createStore(gone.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    await s3.actions.init();
+    expect(s3.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(gone.calls.filter((c) => c.op === "thread.open")).toEqual([]);
+
+    // 4. shops.list failed: workspace cannot be verified (even when the snapshot had no shop), so fail safe to Home.
+    const failedShops = makeBridge({ currentShop: "shop-a", shopsFail: true, threads: [{ thread: "cht-1", title: "Saved chat" }] });
+    const { shop: _noShop, ...noShopResume } = baseResume;
+    const s4 = createStore(failedShops.bridge, { now: () => T0, resume: () => noShopResume, hiddenBots: () => [] });
+    await s4.actions.init();
+    expect(s4.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(failedShops.calls.filter((c) => c.op === "thread.open")).toEqual([]);
+
+    // 5. Thread vanished between thread.list and thread.open (thread_not_found): falls back to Home.
+    const vanished = makeBridge({ currentShop: "shop-a", threads: [{ thread: "cht-1", title: "Saved chat" }], openMissing: true });
+    const s5 = createStore(vanished.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    await s5.actions.init();
+    expect(s5.getState().ui).toMatchObject({ view: "home", thread: null });
+
+    // 6. Person clicks another page while boot is waiting on threads: never yanked back into cht-1 and never calls thread.open.
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    let started!: () => void;
+    const threadsStarted = new Promise<void>((r) => (started = r));
+    const navigating = makeBridge({
+      currentShop: "shop-a",
+      threads: [{ thread: "cht-1", title: "Saved chat" }],
+      holdThreads: hold,
+      onThreadList: () => started(),
+    });
+    const s6 = createStore(navigating.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    const booting = s6.actions.init();
+    await threadsStarted;
+    s6.actions.openPage("needs");
+    release();
+    await booting;
+    expect(s6.getState().ui).toMatchObject({ view: "needs", thread: null });
+    expect(navigating.calls.filter((c) => c.op === "thread.open")).toEqual([]);
+
+    // 7. Thread is removed while startup thread.open is in flight: late response neither selects nor caches the removed chat.
+    let releaseOpen!: () => void;
+    const holdOpen = new Promise<void>((r) => (releaseOpen = r));
+    let openStarted!: () => void;
+    const openBegan = new Promise<void>((r) => (openStarted = r));
+    const removedDuringOpen = makeBridge({
+      currentShop: "shop-a",
+      threads: [{ thread: "cht-1", title: "Saved chat" }],
+      holdOpen,
+      onThreadOpen: () => openStarted(),
+    });
+    const s7 = createStore(removedDuringOpen.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    const booting7 = s7.actions.init();
+    await openBegan;
+    removedDuringOpen.emit({ event: "thread.removed", bot: "kami", thread: "cht-1" } as unknown as BridgeEvent);
+    releaseOpen();
+    await booting7;
+    expect(s7.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s7.getState().chats["fold:kami:cht-1"]).toBeUndefined();
+  });
+
   it("Home is a menu page: Settings opened from it returns to it", () => {
     const store = createStore(fakeBridge().bridge);
     store.actions.openPage("home");

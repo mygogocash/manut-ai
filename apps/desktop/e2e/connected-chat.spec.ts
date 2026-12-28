@@ -1117,3 +1117,77 @@ test("when a message with a file is refused by the service, Try again brings bot
   await expect(page.getByTestId("composer")).toHaveValue("Check prices again");
   await expect(page.getByTestId("attach-chip")).toHaveAttribute("data-name", "prices.csv");
 });
+
+test("a restart reopens the chat of its own the person was in (with its draft), and falls back to Home when gone or in another workspace (item 383c4e)", async ({ page }) => {
+  // Seed a persistent chat (`LONG_ID`, 2 exchanges) on the stubbed service so it survives a page reload.
+  await stubShell(page, 2);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+
+  // Open the chat from Recents and type an unsent draft.
+  await page.getByTestId("sidebar").getByTestId("menu-recent").filter({ hasText: "Question 1" }).click();
+  await ownChatOpen(page, "Question 1");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(2);
+  await page.getByTestId("composer").fill("Remember to ask about Friday stock");
+
+  // Wait for the debounced restart snapshot to record the open thread id and draft.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const raw = localStorage.getItem("manut.resume");
+        return raw ? JSON.parse(raw) : null;
+      }),
+    )
+    .toMatchObject({ bot: "buddy", view: "chat", thread: LONG_ID, shop: "pilot:shop-a" });
+
+  // Reload: comes straight back to Long conversation with its messages and unsent draft.
+  await page.reload();
+  await ownChatOpen(page, "Question 1");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(2);
+  await expect(page.getByTestId("composer")).toHaveValue("Remember to ask about Friday stock");
+  await shot(page, "restart-own-chat");
+
+  // If the saved chat belongs to another workspace or no longer exists, restart opens Home instead.
+  // Set via addInitScript so beforeunload from the live page cannot overwrite the simulated restart snapshot.
+  await page.addInitScript(() => {
+    const mode = sessionStorage.getItem("__test_resume_override");
+    if (!mode) return;
+    sessionStorage.removeItem("__test_resume_override");
+    const raw = localStorage.getItem("manut.resume");
+    if (!raw) return;
+    const snap = JSON.parse(raw);
+    if (mode === "other-shop") snap.shop = "pilot:shop-other";
+    if (mode === "gone-thread") {
+      snap.shop = "pilot:shop-a";
+      snap.view = "chat";
+      snap.bot = "buddy";
+      snap.thread = "cht-000000009-abc-99999999";
+    }
+    sessionStorage.setItem("__test_resume_before_at", String(typeof snap.at === "number" ? snap.at : 0));
+    localStorage.setItem("manut.resume", JSON.stringify(snap));
+  });
+  // `resumeBoot` writes a strictly newer `at` only once `init()` finishes the restore decision and calls `markResumed()`.
+  const waitRestoreSettled = () =>
+    expect
+      .poll(() =>
+        page.evaluate(() => {
+          const before = Number(sessionStorage.getItem("__test_resume_before_at") ?? "0");
+          const raw = localStorage.getItem("manut.resume");
+          const snap = raw ? (JSON.parse(raw) as { at?: number }) : null;
+          return typeof snap?.at === "number" && snap.at > before;
+        }),
+      )
+      .toBe(true);
+
+  await page.evaluate(() => sessionStorage.setItem("__test_resume_override", "other-shop"));
+  await page.reload();
+  await waitRestoreSettled();
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await expect(page.getByTestId("thread-chat")).toHaveCount(0);
+
+  await page.evaluate(() => sessionStorage.setItem("__test_resume_override", "gone-thread"));
+  await page.reload();
+  await waitRestoreSettled();
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await expect(page.getByTestId("thread-chat")).toHaveCount(0);
+});
