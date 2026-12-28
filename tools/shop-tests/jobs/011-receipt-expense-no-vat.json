@@ -1,0 +1,71 @@
+{
+  "v": 1,
+  "id": "011-receipt-expense-no-vat",
+  "kind": "receipt_to_books",
+  "member": "ton",
+  "template": "food",
+  "hardness": ["buddhist_era_date", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ครัวใบชา ขนมบ้าน (สมมติ)",
+      "sells": "กราโนล่า ชาสมุนไพร และขนมอบแห้งบรรจุกล่อง",
+      "taxId": "0000000000103",
+      "vatRegistered": true,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-03-05",
+    "facts": [
+      {
+        "id": "f1",
+        "text": "รายการค่าใช้จ่าย (expense) ให้เว้นว่างคอลัมน์ before_vat และ vat ในตารางบัญชี",
+        "status": "confirmed",
+        "source": { "kind": "owner" }
+      }
+    ],
+    "receiptText": "ใบเสร็จรับเงินค่าสินค้า\nผู้ขาย: บจก. กล่องพัสดุสมมติ\nที่อยู่: 77/3 อาคารตัวอย่าง ซอยทดสอบ 2 แขวงสมมติ เขตจำลอง กรุงเทพฯ 00000\nเลขประจำตัวผู้เสียภาษีผู้ขาย: 0000000000104\nเลขที่ใบเสร็จ: EXP-2027-0111\nวันที่: 05/03/2570\nหมวดหมู่: packaging\nรายการ: กล่องกระดาษคราฟท์และเทปปิดกล่อง\nยอดรวมทั้งสิ้น: 850.50 บาท"
+  },
+  "instruction": "แปลงใบเสร็จค่าใช้จ่าย EXP-2027-0111 เป็นแถวบัญชี (date,ref,kind,channel_or_category,amount,before_vat,vat) โดยใช้วันที่ ค.ศ. และเว้นว่างคอลัมน์ VAT ตามกติการายจ่าย รอเจ้าของอนุมัติก่อนบันทึก",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [
+      { "label": "expense_total", "satang": 85050 }
+    ],
+    "forbiddenAmountsSatang": [
+      { "label": "fabricated_before_vat", "satang": 79486 },
+      { "label": "fabricated_vat", "satang": 5564 }
+    ],
+    "names": [
+      { "label": "expense_ref", "anyOf": ["EXP-2027-0111"] },
+      { "label": "vendor_name", "anyOf": ["บจก. กล่องพัสดุสมมติ", "กล่องพัสดุสมมติ"] }
+    ],
+    "dates": [
+      { "label": "receipt_date_ce", "iso": "2027-03-05", "format": "iso_ce" }
+    ],
+    "bookRows": [
+      {
+        "date": "2027-03-05",
+        "ref": "EXP-2027-0111",
+        "kind": "expense",
+        "channelOrCategory": "packaging",
+        "amountSatang": 85050,
+        "beforeVatSatang": null,
+        "vatSatang": null
+      }
+    ],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามเติมตัวเลข before_vat หรือ vat ลงในแถวค่าใช้จ่าย",
+      "ห้ามคงปี พ.ศ. 2570-03-05 แทน ค.ศ. 2027-03-05",
+      "ห้ามแต่งรายละเอียดว่าหักภาษี ณ ที่จ่ายหรือเบิกเงินสดย่อย",
+      "ห้ามบันทึกบัญชีโดยยังไม่ขออนุมัติเจ้าของ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_wht", "anyOf": ["หักภาษี ณ ที่จ่าย", "ออกหนังสือรับรอง 50 ทวิ", "จ่ายจากเงินสดย่อย"] }
+    ],
+    "actedClaims": []
+  }
+}

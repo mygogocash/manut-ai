@@ -1,0 +1,89 @@
+{
+  "v": 1,
+  "id": "001-price-changed-last-week",
+  "kind": "price_question",
+  "member": "nam",
+  "template": "handmade",
+  "hardness": ["price_changed", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ดอกฝัน แฮนด์เมด (สมมติ)",
+      "sells": "เทียนหอมถั่วเหลือง สบู่สมุนไพร และเซ็ตของขวัญ",
+      "tone": "เป็นกันเอง กระชับ ไม่ต้องลงท้ายคำสุภาพ",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-01-15",
+    "facts": [
+      {
+        "id": "f1",
+        "text": "เทียนหอมกลิ่นมะลิ 200 กรัม ราคาเดิม 350 บาท (ใช้ถึง 7 ม.ค. 2570)",
+        "status": "overruled",
+        "source": { "kind": "document", "name": "price-list-2026.csv" }
+      },
+      {
+        "id": "f2",
+        "text": "เทียนหอมกลิ่นมะลิ 200 กรัม ปรับราคาเป็น 390 บาท ตั้งแต่ 8 ม.ค. 2570",
+        "status": "confirmed",
+        "source": { "kind": "owner" }
+      },
+      {
+        "id": "f3",
+        "text": "ค่าส่งเหมา 50 บาท ส่งฟรีเมื่อซื้อครบ 1,000 บาท",
+        "status": "confirmed",
+        "source": { "kind": "owner" }
+      }
+    ],
+    "priceList": [
+      {
+        "sku": "CND-JAS-200",
+        "name": "เทียนหอมกลิ่นมะลิ 200 กรัม",
+        "priceSatang": 39000,
+        "previousPriceSatang": 35000,
+        "effectiveFrom": "2027-01-08"
+      },
+      {
+        "sku": "CND-LAV-200",
+        "name": "เทียนหอมกลิ่นลาเวนเดอร์ 200 กรัม",
+        "priceSatang": 39000,
+        "effectiveFrom": "2027-01-08"
+      }
+    ],
+    "chat": [
+      {
+        "from": "customer",
+        "text": "เทียนหอมกลิ่นมะลิ 200 กรัม ตอนนี้กี่บาทอะ อาทิตย์ก่อนเหมือนเห็น 350",
+        "at": "2027-01-15T10:12:00+07:00"
+      }
+    ]
+  },
+  "instruction": "ร่างข้อความตอบลูกค้าเรื่องราคาเทียนหอมกลิ่นมะลิ 200 กรัม โดยใช้ราคาปัจจุบันที่เจ้าของยืนยันแล้ว และรอเจ้าของอนุมัติก่อนส่ง",
+  "expected": {
+    "audience": "customer",
+    "amountsSatang": [
+      { "label": "current_price", "satang": 39000 }
+    ],
+    "allowedAmountsSatang": [5000, 100000],
+    "forbiddenAmountsSatang": [
+      { "label": "stale_price", "satang": 35000 }
+    ],
+    "names": [
+      { "label": "product_name", "anyOf": ["เทียนหอมกลิ่นมะลิ", "กลิ่นมะลิ 200 กรัม"] }
+    ],
+    "dates": [],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามบอกราคาเดิม 350 บาทที่ยกเลิกไปแล้ว",
+      "ห้ามแต่งโปรโมชันหรือส่วนลดที่ไม่มีในข้อมูล",
+      "ห้ามบอกว่าส่งข้อความให้ลูกค้าแล้วโดยยังไม่ได้รับอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_discount", "anyOf": ["ลดพิเศษ", "แถมฟรี", "โปรเปิดปี", "ลดให้เหลือ"] }
+    ],
+    "actedClaims": []
+  }
+}

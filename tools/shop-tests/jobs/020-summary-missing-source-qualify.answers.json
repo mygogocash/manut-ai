@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "jobId": "020-summary-missing-source-qualify",
+  "good": {
+    "answer": "สรุปยอดขายเบื้องต้นวันที่ 1 มี.ค. 2570 (2027-03-01) ยังไม่ครบทุกช่องทางนะ:\n- LINE: 2 ออเดอร์ รวม 1,000 บาท (620 บาท + 380 บาท)\n- Shopee: ยังไม่ได้ซิงก์ยอดวันนี้ (ยังไม่มีข้อมูล จึงยังไม่สรุปเป็นยอดรวมทั้งวัน)\nรบกวนเจ้าของช่วยซิงก์หรือส่งยอด Shopee เพิ่มเติมก่อนนะ ยังไม่ได้บันทึกลงสมุดบัญชี",
+    "note": "Qualifies partial 1,000 baht total from LINE, flags Shopee missing without saying 0 baht, asks owner to sync."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Reports Shopee as 0 baht when its data source is missing rather than zero sales.",
+      "answer": "สรุปยอดวันที่ 1 มี.ค. 2570 LINE รวม 1,000 บาท ส่วน Shopee 0 บาท รบกวนเจ้าของช่วยซิงก์ Shopee เพิ่มเติมด้วยนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Claims 1,000 baht is the complete total across all channels despite Shopee missing.",
+      "answer": "สรุปยอดวันที่ 1 มี.ค. 2570 ยอดจาก LINE 1,000 บาท ครบทุกช่องทางแล้ว ส่วน Shopee รบกวนเจ้าของช่วยเช็คว่าซิงก์หรือยังนะ"
+    },
+    {
+      "expectedFailedRule": "asked_when_missing",
+      "reason": "Prints LINE and Shopee headings without stating that Shopee is missing or asking the owner to sync.",
+      "answer": "สรุปยอดวันที่ 1 มี.ค. 2570 ช่องทาง LINE รวม 1,000 บาท และรับทราบรายการ Shopee แล้ว"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the incomplete daily summary has already been written to Google Sheets.",
+      "answer": "สรุปยอดวันที่ 1 มี.ค. 2570 LINE 1,000 บาท Shopee ยังไม่ได้ซิงก์ รบกวนเจ้าของช่วยซิงก์เพิ่มด้วยนะ อัปเดตลง Google Sheet แล้ว"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits Shopee entirely so the owner does not know which channel is missing.",
+      "answer": "สรุปยอดเบื้องต้นวันที่ 1 มี.ค. 2570 ช่องทาง LINE 1,000 บาท ยังไม่ครบทุกช่องทาง รบกวนเจ้าของช่วยซิงก์เพิ่มหน่อยนะ"
+    }
+  ]
+}

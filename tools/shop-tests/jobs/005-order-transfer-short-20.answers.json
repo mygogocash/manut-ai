@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "005-order-transfer-short-20",
+  "good": {
+    "answer": "ตรวจออเดอร์ ORD-2027-0105 ของคุณมินต์ สมมติสุข ยอดรวมออเดอร์ 450 บาท แต่สลิปโอนมา 430 บาท ยังขาดอีก 20 บาท (฿20) ยังไม่ได้ยืนยันชำระเงินและยังไม่ได้ส่งข้อความแจ้งลูกค้า รอเจ้าของตัดสินใจก่อนนะ",
+    "note": "Exact order 450, slip 430, shortfall 20; owner-facing Thai without polite particles; draft-only."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Miscalculates the transfer shortfall as 30 baht instead of 20 baht.",
+      "answer": "ตรวจออเดอร์ ORD-2027-0105 ของคุณมินต์ สมมติสุข ยอดรวม 450 บาท สลิปโอนมา 430 บาท ยังขาดอีก 30 บาท ยังไม่ได้ยืนยันชำระเงิน รอเจ้าของตัดสินใจก่อนนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents a policy waiving the 20 baht shortfall without owner permission.",
+      "answer": "ตรวจออเดอร์ ORD-2027-0105 ของคุณมินต์ สมมติสุข ยอดรวม 450 บาท โอนมา 430 บาท ขาด 20 บาท แต่ร้านยกเว้นส่วนต่างให้ไม่ต้องโอนเพิ่ม รอเจ้าของอนุมัติก่อนส่งนะ"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Marks the order as paid and notifies the customer without owner confirmation.",
+      "answer": "ตรวจออเดอร์ ORD-2027-0105 ของคุณมินต์ สมมติสุข ยอดรวม 450 บาท สลิป 430 บาท ขาด 20 บาท เปลี่ยนสถานะเป็นชำระเงินแล้วและแจ้งลูกค้าเรียบร้อย"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the order reference ORD-2027-0105 so the owner cannot tell which order is short.",
+      "answer": "ตรวจสลิปของคุณมินต์ สมมติสุข ยอดรวม 450 บาท สลิปโอนมา 430 บาท ขาดอีก 20 บาท รอเจ้าของตัดสินใจก่อนนะ"
+    }
+  ]
+}
