@@ -2,8 +2,8 @@
 // workflow itself cannot be run here without spending build minutes and touching real releases. Run by `node --test`
 // (the root `pnpm test` does).
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -408,5 +408,76 @@ describe("Nightly desktop: when it runs and what it may do", () => {
     // the same tauri-action commit as the stable release's workflow
     const stable = read(".github/workflows/release-desktop.yml").match(/tauri-apps\/tauri-action@([0-9a-f]{40})/)[1];
     assert.match(code, new RegExp(`tauri-apps/tauri-action@${stable}`));
+  });
+
+  it("skips cleanly on schedule when NIGHTLY_UPDATER_PUBKEY is unset, and fails closed on manual runs or bad keys", () => {
+    const decide = jobText("decide");
+    assert.match(decide, /build: \$\{\{ steps\.pick\.outputs\.build == 'true' && steps\.key\.outputs\.skip_build != 'true' \}\}/);
+
+    const stepStart = decide.indexOf("- name: Check the nightly's own updater key");
+    assert.notEqual(stepStart, -1);
+    const lines = decide.slice(stepStart).split("\n");
+    const runIdx = lines.findIndex((line) => /^ {8}run: \|$/.test(line));
+    assert.ok(runIdx > 0);
+    const body = [];
+    for (const line of lines.slice(runIdx + 1)) {
+      if (line.trim() !== "" && !line.startsWith(" ".repeat(10))) break;
+      body.push(line.slice(10));
+    }
+    const keyScript = body.join("\n");
+
+    const runStep = (eventName, pubkey) => {
+      const dir = mkdtempSync(join(tmpdir(), "nightly-key-step-"));
+      try {
+        const outFile = join(dir, "github-output");
+        const sumFile = join(dir, "step-summary");
+        writeFileSync(outFile, "");
+        writeFileSync(sumFile, "");
+        const res = spawnSync("bash", ["-e", "-c", keyScript], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GITHUB_EVENT_NAME: eventName,
+            NIGHTLY_UPDATER_PUBKEY: pubkey,
+            GITHUB_OUTPUT: outFile,
+            GITHUB_STEP_SUMMARY: sumFile,
+            RUNNER_TEMP: dir,
+          },
+        });
+        return {
+          status: res.status,
+          stdout: res.stdout,
+          stderr: res.stderr,
+          output: readFileSync(outFile, "utf8"),
+          summary: readFileSync(sumFile, "utf8"),
+        };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    // (a) schedule + empty/whitespace -> clean exit 0, ::warning::, summary, skip_build=true
+    for (const empty of ["", "   \n\t  "]) {
+      const skipped = runStep("schedule", empty);
+      assert.equal(skipped.status, 0, skipped.stdout + skipped.stderr);
+      assert.match(skipped.stdout, /::warning::.*NIGHTLY_UPDATER_PUBKEY/);
+      assert.match(skipped.summary, /Nightly: skipped/);
+      assert.match(skipped.output, /^skip_build=true$/m);
+    }
+
+    // (b) schedule + non-empty invalid or stable key -> fail closed (exit 1)
+    for (const bad of ["not-a-valid-key", STABLE_KEY]) {
+      const failed = runStep("schedule", bad);
+      assert.equal(failed.status, 1, bad);
+      assert.match(failed.stdout, /::error::/);
+      assert.doesNotMatch(failed.output, /skip_build=true/);
+    }
+
+    // (c) workflow_dispatch + empty key -> fail closed (exit 1)
+    const manualEmpty = runStep("workflow_dispatch", "");
+    assert.equal(manualEmpty.status, 1);
+    assert.match(manualEmpty.stdout, /::error::.*NIGHTLY_UPDATER_PUBKEY/);
+    assert.doesNotMatch(manualEmpty.output, /skip_build=true/);
   });
 });

@@ -2,11 +2,12 @@
 // on reports written the way Playwright's JSON reporter writes them, and read what it prints.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseShardAttempt, selectLatestAttempts } from "./playwright-summary.mjs";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "playwright-summary.mjs");
 const root = mkdtempSync(join(tmpdir(), "pw-summary-"));
@@ -206,5 +207,88 @@ describe("--strict, for the job whose result is the suite's", () => {
     const failedDir = run("lenient", [report({ unexpected: 3 })]);
     assert.equal(check("--shards", "4", failedDir).status, 0);
     assert.equal(check(empty).status, 0);
+  });
+});
+
+describe("attempt-scoped rerun reports and import purity", () => {
+  it("selects the highest attempt per shard, compares attempts numerically, groups nested paths by basename, and preserves unmatched names", () => {
+    assert.deepEqual(parseShardAttempt("playwright-results-3.json"), { shard: 3, attempt: 1 });
+    assert.deepEqual(parseShardAttempt("playwright-results-3-attempt-2.json"), { shard: 3, attempt: 2 });
+    assert.deepEqual(parseShardAttempt("nested/playwright-results-3-10/playwright-results-3-attempt-10.json"), { shard: 3, attempt: 10 });
+    assert.equal(parseShardAttempt("broken.json"), null);
+    assert.equal(parseShardAttempt("r.json"), null);
+
+    assert.deepEqual(
+      selectLatestAttempts([
+        "run/playwright-results-3-1/playwright-results-3-attempt-1.json",
+        "run/playwright-results-3-2/playwright-results-3-attempt-2.json",
+        "run/playwright-results-3-10/playwright-results-3-attempt-10.json",
+        "run/playwright-results-1.json",
+        "run/playwright-results-1-attempt-2.json",
+        "run/broken.json",
+        "run/r.json",
+      ]),
+      [
+        "run/broken.json",
+        "run/playwright-results-1-attempt-2.json",
+        "run/playwright-results-3-10/playwright-results-3-attempt-10.json",
+        "run/r.json",
+      ],
+    );
+  });
+
+  it("counts only the passing rerun attempt for a shard, using its shard number and passing --strict", () => {
+    const dir = join(root, "rerun-pass");
+    mkdirSync(join(dir, "playwright-results-3-1"), { recursive: true });
+    mkdirSync(join(dir, "playwright-results-3-2"), { recursive: true });
+    writeFileSync(join(dir, "playwright-results-1-attempt-1.json"), JSON.stringify(report({ expected: 10 })));
+    writeFileSync(join(dir, "playwright-results-2-attempt-1.json"), JSON.stringify(report({ expected: 12 })));
+    writeFileSync(
+      join(dir, "playwright-results-3-1", "playwright-results-3-attempt-1.json"),
+      JSON.stringify(report({ expected: 5, unexpected: 1, failed: [["flake.spec.ts", 7, "timed out"]] })),
+    );
+    writeFileSync(
+      join(dir, "playwright-results-3-2", "playwright-results-3-attempt-2.json"),
+      JSON.stringify(report({ expected: 6, unexpected: 0 })),
+    );
+    const result = check("--strict", "--shards", "3", dir);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.match(result.stdout, /\| 28 \| 0 \| 0 \| 0 \|/);
+    assert.doesNotMatch(result.stdout, /timed out|did not|This fails the run/);
+  });
+
+  it("fails closed under --strict when the latest attempt's report is unreadable instead of falling back to attempt 1", () => {
+    const dir = join(root, "rerun-corrupt");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "playwright-results-1-attempt-1.json"), JSON.stringify(report({ expected: 10 })));
+    writeFileSync(join(dir, "playwright-results-2-attempt-1.json"), JSON.stringify(report({ expected: 8 })));
+    writeFileSync(join(dir, "playwright-results-2-attempt-2.json"), "{corrupt");
+    const result = check("--strict", "--shards", "2", dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /playwright-results-2-attempt-2\.json/);
+    assert.match(result.stdout, /shard 2 did not/);
+    assert.match(result.stderr, /1 report could not be read/);
+  });
+
+  it("has zero CLI side effects when imported as a module", () => {
+    const dir = join(root, "import-purity");
+    mkdirSync(dir, { recursive: true });
+    const summaryFile = join(dir, "summary.md");
+    const importer = join(dir, "importer.mjs");
+    writeFileSync(summaryFile, "");
+    writeFileSync(
+      importer,
+      `import { parseShardAttempt, selectLatestAttempts } from ${JSON.stringify(pathToFileURL(script).href)};
+if (typeof parseShardAttempt !== "function" || typeof selectLatestAttempts !== "function") process.exit(2);
+`,
+    );
+    const out = spawnSync(process.execPath, [importer, "--strict", join(root, "does-not-exist.json")], {
+      env: { ...process.env, GITHUB_STEP_SUMMARY: summaryFile },
+      encoding: "utf8",
+    });
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(out.stdout, "");
+    assert.equal(out.stderr, "");
+    assert.equal(readFileSync(summaryFile, "utf8"), "");
   });
 });

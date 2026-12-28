@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { SPEC_DIR, listSpecFiles, median, readTimings } from "./e2e-shards.mjs";
+import { selectLatestAttempts } from "./playwright-summary.mjs";
 
 /** Every .json file under `dir`: `gh run download` puts each artifact in a folder of its own. */
 function reportFiles(dir) {
@@ -88,11 +89,11 @@ export function merge(base, measured, files) {
 
 export const format = (timings) => `${JSON.stringify(timings, null, 2)}\n`;
 
-/** Reads every report under `dir`, and names the ones that could not be read. */
+/** Reads every latest-attempt report under `dir`, and names the ones that could not be read. */
 function loadReports(dir) {
   const reports = [];
   const problems = [];
-  for (const file of reportFiles(dir)) {
+  for (const file of selectLatestAttempts(reportFiles(dir))) {
     try {
       const report = JSON.parse(readFileSync(file, "utf8"));
       if (!report || typeof report !== "object" || !Array.isArray(report.suites)) throw new Error("it is not a Playwright JSON report");
