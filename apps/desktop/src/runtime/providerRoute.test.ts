@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import type { AgentInfo } from "../sessions/agents";
 import { classifyKeyStatusError } from "./ownKey";
-import { resolveRouteStatus, type RouteProbeInput } from "./providerRoute";
+import { boxUsage, resolveRouteStatus, type RouteProbeInput } from "./providerRoute";
 
 afterEach(() => setLang("en"));
 
@@ -243,5 +243,30 @@ describe("pre-send route and readiness status (UX G03, #1112)", () => {
         expect(s.workspaceLabel).not.toBe("Practice");
       }
     }
+  });
+
+  it("formats boxUsage for every catalog provider including Gemini, DeepSeek, OpenRouter, Ollama, and LM Studio", () => {
+    expect(boxUsage({ agent: "openai", label: "OpenAI (your key)" })).toBe("Your OpenAI account · cost unknown before sending");
+    expect(boxUsage({ agent: "anthropic", label: "Anthropic (your key)" })).toBe("Your Anthropic account · cost unknown before sending");
+    expect(boxUsage({ agent: "gemini", label: "Google Gemini (your key)" })).toBe(
+      "Your Google Gemini account · cost unknown before sending",
+    );
+    expect(boxUsage({ agent: "deepseek", label: "DeepSeek (your key)" })).toBe(
+      "Your DeepSeek account · cost unknown before sending",
+    );
+    expect(boxUsage({ agent: "openrouter", label: "OpenRouter (your key)" })).toBe(
+      "Your OpenRouter account · cost unknown before sending",
+    );
+    expect(boxUsage({ agent: "ollama", label: "Ollama (this computer)" })).toBe(
+      "Your Ollama account · cost unknown before sending",
+    );
+    expect(boxUsage({ agent: "lmstudio", label: "LM Studio (this computer)" })).toBe(
+      "Your LM Studio account · cost unknown before sending",
+    );
+    expect(boxUsage({ agent: "claude", label: "Claude Code" })).toBe("Your Claude Code account · cost unknown before sending");
+    expect(boxUsage({ agent: "sample", label: "Practice sample" })).toBe("Sample only · no provider contacted");
+    expect(boxUsage({ agent: "manut", label: "Manut AI" })).toBe("Usage source unknown · cost not assumed free");
+    expect(boxUsage({ agent: "toString", label: "Unknown" })).toBe("Usage source unknown · cost not assumed free");
+    expect(boxUsage({ agent: "", label: "" })).toBeNull();
   });
 });

@@ -22,7 +22,18 @@ import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk,
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
 import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, HeldTaken, JournalRead, OutboxEffect, OutboxKind, OutboxReceipt, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart, QueueChoice, QueueHoldResult, QueuePickOutcome, SteerItem } from "./host";
-import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import type {
+  CompanyConsent,
+  ConnectionLimit,
+  ConnectionUsageView,
+  ConnectionView,
+  KeyEvent,
+  KeyTest,
+  KeyTier,
+  OwnKeyHost,
+  Provider,
+  SaveBoxResult,
+} from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 
 // ---- Tauri ----------------------------------------------------------------------------------
@@ -233,6 +244,28 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const { invoke } = await this.core();
     return invoke<Record<Provider, boolean>>("own_key_status");
   }
+  async ownKeyConnections() {
+    const { invoke } = await this.core();
+    return invoke<ConnectionView[]>("own_key_connections");
+  }
+  async ownKeyConsents() {
+    const { invoke } = await this.core();
+    return invoke<CompanyConsent[]>("own_key_consents");
+  }
+  async ownKeySaveBox(provider: Provider, key: string, freeTier?: boolean, consentWords?: string, keyTier?: KeyTier) {
+    const { invoke } = await this.core();
+    return invoke<SaveBoxResult>("own_key_save_box", {
+      provider,
+      key,
+      ...(freeTier !== undefined ? { freeTier } : {}),
+      ...(keyTier !== undefined ? { keyTier } : {}),
+      ...(consentWords !== undefined ? { consentWords } : {}),
+    });
+  }
+  async ownKeyCancelSave(provider: Provider) {
+    const { invoke } = await this.core();
+    await invoke("own_key_cancel_save", { provider });
+  }
   async ownKeySave(provider: Provider, key: string) {
     const { invoke } = await this.core();
     await invoke("own_key_save", { provider, key });
@@ -245,15 +278,59 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const { invoke } = await this.core();
     return invoke<KeyTest>("own_key_test", { provider });
   }
-  async ownKeyChat(provider: Provider, system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+  async ownKeyChat(provider: Provider, system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void, chatKey?: string) {
     const { invoke, Channel } = await this.core();
     const ch = new Channel<KeyEvent>();
     ch.onmessage = (ev) => onEvent(ev);
-    return invoke<number>("own_key_chat", { provider, system, lines, onEvent: ch });
+    return invoke<number>("own_key_chat", { provider, system, lines, ...(chatKey ? { chatKey } : {}), onEvent: ch });
   }
   async ownKeyStop(id: number) {
     const { invoke } = await this.core();
     await invoke("own_key_stop", { id });
+  }
+  async ownKeyUsage(refresh?: boolean) {
+    const { invoke } = await this.core();
+    return invoke<ConnectionUsageView[]>("own_key_usage", { ...(refresh !== undefined ? { refresh } : {}) });
+  }
+  async ownKeySetLimit(provider: Provider, limit: ConnectionLimit) {
+    const { invoke } = await this.core();
+    await invoke("own_key_set_limit", { provider, limit });
+  }
+  async ownKeyBumpToday(provider: Provider, extraSatang?: number, extraMessages?: number) {
+    const { invoke } = await this.core();
+    await invoke("own_key_bump_today", {
+      provider,
+      ...(extraSatang !== undefined ? { extraSatang } : {}),
+      ...(extraMessages !== undefined ? { extraMessages } : {}),
+    });
+  }
+  async ownKeyLocalScan() {
+    const { invoke } = await this.core();
+    return invoke<import("../runtime/ownKey").LocalScanResult>("own_key_local_scan");
+  }
+  async ownKeyLocalSave(
+    provider: Provider,
+    model: string,
+    contextTokens?: number,
+    cloudBacked?: boolean,
+    consentWords?: string,
+  ) {
+    const { invoke } = await this.core();
+    await invoke("own_key_local_save", {
+      provider,
+      model,
+      ...(contextTokens !== undefined ? { contextTokens } : {}),
+      ...(cloudBacked !== undefined ? { cloudBacked } : {}),
+      ...(consentWords !== undefined ? { consentWords } : {}),
+    });
+  }
+  async ownKeySetLevel(provider: Provider, level: import("@manut/model-catalog").ModelLevel) {
+    const { invoke } = await this.core();
+    await invoke("own_key_set_level", { provider, level });
+  }
+  async ownKeyTryout(provider: Provider) {
+    const { invoke } = await this.core();
+    return invoke<import("../runtime/ownKey").ConnectionTryout>("own_key_tryout", { provider });
   }
   async saveFile(session: string, name: string, data: Uint8Array) {
     const { invoke } = await this.core();

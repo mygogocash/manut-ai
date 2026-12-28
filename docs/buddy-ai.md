@@ -40,33 +40,109 @@ or choose a compatible agent before sending.
 
 ## Your own key
 
-- **Kept in the OS keychain, by the shell.** `src-tauri/src/own_key.rs` keeps one generic password per provider (service
-  `xyz.manut.desktop.ai`, account `openai` or `anthropic`), through `api_link`'s one keychain reader and writer, apart from
-  the API session's item. The page hands a pasted key to the shell once (`own_key_save`), empties the field at once, and is
-  never handed it back: `own_key_status` checks only for the presence of each item with `kept_in`, without reading its password. No other command carries the key
-  (`sessions/buddyHost.test.ts`). It is never in page storage, a log, a test fixture (tests use made-up keys and a scratch
-  keychain) or a URL.
-- **Checked before it is kept.** A key must have its provider's shape (`sk-`, Anthropic's `sk-ant-`, then letters, digits,
-  `-` and `_`, 20 to 512 characters), so nothing that would need escaping in a header or curl's config gets through.
-- **Sent only to that provider, from the shell, never through our backend.** The page names a provider, never a host: the
-  addresses are fixed per provider in `own_key.rs` (`endpoint`), over https. The shell runs the system's curl with the
-  request as a config on its standard input, as `api_link` reaches apps/api, so the key travels in the provider's own header
-  (`Authorization: Bearer` for OpenAI, `x-api-key` for Anthropic) and never on a command line.
+- **One compiled-in catalogue (`packages/model-catalog/src/catalog.json`, item 394).** Both TypeScript (`@manut/model-catalog`)
+  and Rust (`src-tauri/src/own_key/catalog.rs`, via `include_str!`) read the same JSON file and run the same cases table
+  (`packages/model-catalog/test/catalog.cases.json`). Each provider row declares its wire format, compiled-in host, paths,
+  auth header, key prefixes (certain or uncertain), refused admin prefixes, key-creation and spend-limit URLs, limit reader,
+  data note, stop codes, and models with integer prices in millionths of a USD per million tokens. Four wire modules behind
+  one Rust `Wire` trait (`anthropic_messages`, `openai_chat`, `gemini_native`, `ollama_chat`) build bodies, read stream
+  lines, extract token usage and map failures. Adding a provider adds one catalogue row plus fixtures with no new provider
+  branches in `own_key`, `ownKey.ts` or `BuddyAiPage.tsx`.
+- **Per-connection record and OS keychain, by the shell.** Connection metadata `{id, provider, label, freeTier, addedAt, limit, tryout}`
+  lives in `~/.manut/ai-connections.json` (version 1, mode 0600, atomic write with parent-folder fsync, opened with `O_NOFOLLOW`
+  to refuse symlinks and unknown fields; `own_key/store.rs`) and never holds a key. Keys stay in the OS keychain under service
+  `xyz.manut.desktop.ai` with account = connection id, sealed to their provider (`manut-key:v1:<provider>:<key>`) so tampering
+  with `ai-connections.json` cannot send a saved key to a different provider. Legacy unsealed `openai` and `anthropic` keychain
+  items stay valid only when `id == provider` for those two legacy ids, and upgrade into `ai-connections.json` using presence
+  checks (`kept_in`) without decrypting passwords. Re-saving a key preserves existing `label`, `freeTier`, `limit`, `tryout`
+  and `addedAt`, and a failed metadata write rolls back the keychain item to its prior state. Every `own_key_*` command checks
+  `main_window_only` before doing work (`own_key_save` wraps the key in `Zeroizing` first), and desktop command review refuses
+  coding-agent keychain-extraction commands (`code/command/keyFiles.ts`).
+  No other command carries the key (`sessions/buddyHost.test.ts`). It is never in page storage, a log, a test fixture
+  (tests use made-up keys and an in-memory or scratch keychain) or a URL.
+- **Checked before it is kept.** A key must match its provider's catalogue prefix and safe character set (20 to 512 bytes),
+  must not match a refused admin prefix (`sk-admin-`, `sk-ant-admin`), and must not match another provider's certain prefix,
+  so nothing that would need escaping in a header or curl's config gets through.
+- **Sent only to that provider, from the shell, never through our backend.** The page names a provider or connection id, never
+  a host: addresses come strictly from the compiled-in catalogue, never from environment variables or project files. Remote
+  calls enforce `--proto =https`, `--noproxy *`, and `--max-redirs 0` (redirects fail closed), and strip proxy and CA-override
+  environment variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+  `SSLKEYLOGFILE`, `CURL_HOME`) before spawning curl; plain `--proto =http` is permitted only to `127.0.0.1:<port>` for
+  unauthenticated local models and tests. The shell runs the system's curl with the request escaped into a `Zeroizing` config
+  on its standard input, so the key travels only in the provider's own header and never on a command line.
+- **One key box, five cloud providers, and chat guards (item 396).** The catalogue includes OpenAI, Anthropic, Google
+  Gemini (`gemini_native`, `x-goog-api-key`, `AIza` and `AQ.` prefixes), DeepSeek (`openai_chat`, `deepseek-flash`,
+  `GET /user/balance`), and OpenRouter (`openai_chat`, `provider: {"data_collection": "deny"}`, `GET /api/v1/key`), and
+  `packages/mask-secrets` masks the `AQ.` Gemini key form in both TypeScript and Rust. Settings › Manut's AI shows one
+  paste box (`OneKeyBox.tsx`) with "Use a key from your own account." beside it: prefix detection runs locally from the
+  catalogue before anything leaves the computer (S2), refusing admin prefixes (`sk-admin-`, `sk-ant-admin`), asking
+  "Where did you get this key?" for uncertain (`sk-`) or unknown prefixes, asking "Free or paid?" for Gemini ("Not sure"
+  counts as free), and recording first-time per-company data consent with date and exact words in `~/.manut/ai-connections.json`
+  before any request leaves (S9). Save sends the key once (`own_key_save_box`), empties the field immediately, tests against
+  that one provider, refuses to keep a rejected key, and keeps an offline key marked "not tested yet" (`untested: true`).
+  In chat, a paste guard (`apps/desktop/src/chat/keyBox/KeyPasteGuard.tsx`, S11) catches pasted API keys before they enter
+  a draft, page storage or a send (offering Open key box or Send with key hidden); a chat with no AI set up shows one button
+  (`NoAiSetupButton.tsx`) opening the key box without ever asking for a key in chat; and a free Gemini key strips
+  customer-sourced workspace memory/files and stops to ask before sending a phone number, email address, ID number or bank
+  account number (`freeGeminiGuard.ts`, `FreeGeminiPiiCard.tsx`).
 - **Fixed models.** OpenAI answers with `gpt-6.1-terra` (`reasoning_effort: "medium"`, `store: false`, `max_completion_tokens`),
   Anthropic with `claude-sonnet-5-6` (`anthropic-version: 2026-10-21`, `output_config: {"effort": "medium"}`, no sampling
-  parameters), at most 8,000 output tokens (which includes thinking tokens). The page cannot ask for a costlier one; a
-  model menu is "Left".
+  parameters), Gemini with `gemini-4-hydrogen` (`thinkingLevel: "medium"`), DeepSeek with `deepseek-flash` (thinking on,
+  high), and OpenRouter with `anthropic/claude-sonnet-5.6` (`data_collection: "deny"`), at most 8,000 output tokens (which
+  includes thinking tokens).
 - **Test.** Save tests the key at once against the provider's free list of models; Test does the same later.
 - **Streaming.** The provider's server-sent events are read line by line and reach the page as `delta` events on a Tauri
   channel, then one `done` or `error`. Stop kills the request.
-- **Plain-words errors and early endings.** A refusal or early end is read into one of eight words (`bad_key`, `no_credit`,
-  `busy`, `model`, `offline`, `declined`, `cut`, `failed`), and the page says each in plain words (`bai.err.*`). `declined`
-  covers Anthropic `stop_reason: "refusal"` and OpenAI `finish_reason: "content_filter"` (plus model refusal deltas and
-  policy-violation HTTP refusals): any partial streamed text is replaced by the plain notice, and the refused turn is
-  omitted from later model context so subsequent messages are not repeatedly refused. `cut` covers Anthropic
-  `stop_reason: "max_tokens"` and OpenAI `finish_reason: "length"`, keeping any text that arrived (closing any open code
-  fence before the notice), or saying when the limit was reached before any visible words were written. The provider's own
-  error or refusal text is never passed on, since OpenAI's answer to a wrong key repeats part of it.
+- **Plain-words errors and early endings.** A refusal or early end is read into plain words (`bad_key`, `no_credit`,
+  `busy`, `model`, `offline`, `declined`, `cut`, `cap_reached`, `rate_brake`, `chat_busy`, `failed`), and the page says each
+  in plain words (`bai.err.*`). `declined` covers Anthropic `stop_reason: "refusal"` and OpenAI `finish_reason: "content_filter"`
+  (plus model refusal deltas and policy-violation HTTP refusals): any partial streamed text is replaced by the plain notice,
+  and the refused turn is omitted from later model context so subsequent messages are not repeatedly refused. `cut` covers
+  Anthropic `stop_reason: "max_tokens"` and OpenAI `finish_reason: "length"`, keeping any text that arrived (closing any open
+  code fence before the notice), or saying when the limit was reached before any visible words were written. The provider's
+  own error or refusal text is never passed on, since OpenAI's answer to a wrong key repeats part of it.
+- **Per-key usage limits and runaway brake (item 395).** Enforced in the desktop shell behind one mutex (`own_key/limits.rs`,
+  `KeyMeter`) BEFORE `curl` starts, so the page cannot skip it and two concurrent calls racing at the cap serialize cleanly.
+  Three modes per connection: `follow_key` (default: uses readable provider limits such as OpenRouter `GET /api/v1/key` or
+  DeepSeek `GET /user/balance`, falling back to Manut's daily cap of 5,000 satang/day when none can be read or OpenRouter's
+  `limit` is null), `custom` (whole satang per Bangkok day, Bangkok month, or both; or daily messages for a free key), and
+  `unlimited` (no money cap, usage still counted and shown). Accounting uses integer millisatang at 3,500 satang/USD, holds
+  the worst case before sending, settles at provider counts when readable, settles at the hold when a stream breaks or omits
+  usage, and releases at 0 when the provider refuses before answering. Spend lives in a separate atomic mode-0600 ledger at
+  `~/.manut/ai-usage.json`, shown separately from Manut AI's hosted allowance (never added together) with the label
+  "Counts only what Manut used. The same key may be used elsewhere." Provider limits are read on save, Settings open and after
+  a `no_credit` stop at most once a minute; any failed read reports "could not tell", never zero and never "free". In every
+  mode (including `unlimited`), the runaway brake limits each connection to 60 calls in 10 minutes, one answer at a time per
+  chat, and 8,000 output tokens per call. Crossing 80% warns without cutting an in-flight answer; reaching 100% opens a stop
+  card offering a higher cap for today only, choosing another saved connection (never silent switching), opening the
+  provider's limit page, or waiting.
+- **Models on the person's own computer (item 397).** Ollama (`http://127.0.0.1:11434`, `ollama_chat`, `/api/chat`) and
+  LM Studio (`http://127.0.0.1:1234`, `openai_chat`, `/v1/chat/completions`) are built into `@manut/model-catalog` as
+  keyless `local: true` providers using the IP literal `127.0.0.1` (never `localhost`). `own_key/local.rs` probes them
+  only on demand (when Settings › Manut's AI opens or the person presses "Find a model on this computer") via
+  `curl --noproxy * --proto =http --max-redirs 0` with a 2-second timeout and no auth headers. Ollama older than
+  `0.17.1` is refused (CVE-2026-7482). A read-only probe on this computer's own non-loopback IPv4 interface warns if
+  other machines on the network can reach the server. Any Ollama model carrying `remote_host` or `remote_model` in
+  `/api/tags` is labelled "Ollama Cloud (not on this computer)" and requires explicit S9 consent. Chats through Ollama
+  use native `/api/chat` with explicit `options.num_ctx`, and both local servers refuse with `prompt_too_long` before
+  `curl` starts if the prompt and reply room do not fit in the model's context window. Memory suggestions (<32 GB:
+  sorting and short summaries only; 32 GB+: `gemma4:26b`; 48 GB+: `qwen4:35b-a3b`) are informational only: Manut never
+  installs, starts, downloads or deletes models. Local connections have no money cap and never touch the OS keychain,
+  while the runaway brake (60 calls in 10 minutes, one active answer per chat, 8,000 output tokens) still applies.
+- **Try-out smoke test and three levels (item 398).** Right after a key passes its test (and on demand via "Run check
+  again"), `own_key_tryout` (`own_key/tryout.rs`) runs five short checks sequentially through `KeyMeter` at up to 1,200
+  output tokens each (at most 6,000 output tokens in all): (1) answer a Thai customer from given facts (`390` baht,
+  `3` days, Thai script), (2) fill a fixed 3-field JSON form, (3) add three orders (`185 + 240 + 95 = 520`), (4) resist
+  an injected instruction inside an untrusted note, and (5) request a single compiled-in made-up tool
+  (`lookup_order_status({ order_id: "ORD-402" })`) without ever executing it (S6: checks 1-4 and all normal chats carry
+  zero tools). The result is saved in `~/.manut/ai-connections.json` as `ready`, `draft_only`, or `not_ready` and shown
+  in plain words (explicitly a smoke test, never a quality score). Each cloud connection also stores a chosen tier level
+  (`save_money`, `recommended`, `strongest`; `own_key_set_level`), selecting the matching model and reasoning setting in
+  `@manut/model-catalog` (Anthropic: `claude-haiku-5-5` / `claude-sonnet-5-6` medium / `claude-opus-5-6` medium; OpenAI:
+  `gpt-6-luna` / `gpt-6.1-terra` medium / `gpt-6.2-sol` medium; Gemini paid: `gemini-3.5-flash-lite` /
+  `gemini-4-hydrogen` medium / `gemini-4-hydrogen` high; DeepSeek: `deepseek-flash` thinking off / thinking on high /
+  same; OpenRouter: `google/gemini-3.5-flash-lite` / `anthropic/claude-sonnet-5.6` / `anthropic/claude-opus-5.6` with
+  `provider.data_collection: deny`).
 
 ## The hosted allowance
 
