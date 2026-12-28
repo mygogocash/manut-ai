@@ -155,6 +155,9 @@ export interface SessionOptions {
    *  session is ended: what the person left half done on this computer goes with a sign-out they chose, and a session that only ran out
    *  keeps it (item 377). It runs first, before `onEnd` and before anything waits. A failure in it never stops a sign-out. */
   onSignOut?: () => unknown;
+  /** Called once a fresh authenticated sign-in has been stored in the keychain (`keep`). Never runs on sign-out,
+   *  session expiry, or failed exchanges. A failure in it never blocks sign-in. */
+  onSignIn?: () => unknown;
 }
 
 const text = (v: unknown, max = 8192): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
@@ -291,6 +294,7 @@ export class ApiSession {
   private readonly newDeviceId: () => string;
   private readonly onEnd: (() => unknown) | undefined;
   private readonly onSignOut: (() => unknown) | undefined;
+  private readonly onSignIn: (() => unknown) | undefined;
   /** The sign-in this computer holds; its shop sessions are kept apart, in `shops`. */
   private record: StoredSession | null = null;
   /** The shop sessions held with the sign-in, by shop id. Only while signed in: a sign-out or an ended sign-in clears it. */
@@ -326,6 +330,7 @@ export class ApiSession {
     this.newDeviceId = opts.deviceId ?? (() => crypto.randomUUID());
     this.onEnd = opts.onEnd;
     this.onSignOut = opts.onSignOut;
+    this.onSignIn = opts.onSignIn;
   }
 
   subscribe(fn: (s: SignInState) => void): () => void {
@@ -728,7 +733,13 @@ export class ApiSession {
     this.needsWipe = false;
     this.endingHeld = null;
     this.purposeNotified = false;
-    return this.set({ kind: "signed_in", tenant: rec.tenant, signedInAt: rec.signedInAt });
+    const next = this.set({ kind: "signed_in", tenant: rec.tenant, signedInAt: rec.signedInAt });
+    try {
+      this.onSignIn?.();
+    } catch {
+      /* a listener's failure never blocks sign-in */
+    }
+    return next;
   }
 
   /** Ends another origin's session, and each shop session held with it, on that origin's own API (best effort: the item
