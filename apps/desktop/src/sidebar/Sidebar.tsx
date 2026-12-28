@@ -63,6 +63,8 @@ import { MoreMenu } from "./MoreMenu";
 import { AccountMenu } from "./AccountMenu";
 import { useActiveCharacter } from "../runtime/characters";
 import { spentKey, useBudget } from "./budget";
+// Loaded after TeamList and every sidebar sub-module so U1 shell overrides always emit after sidebar.css, menu.css and teamList.css.
+import "./shellU1.css";
 
 export type { RecentItem } from "./ChatList";
 
@@ -191,6 +193,7 @@ export function SideMenu({
   const row = (r: LinkRow) => {
     const words = t(WORDS[r]);
     const key = ROW_KEY[r];
+    const shownKey = key ? keyShown(keys, key, isMacHere()) : null;
     const needsLabel = r === "needs" && needs > 0 ? t(needs === 1 ? "menu.needsAriaOne" : "menu.needsAria", { label: words, n: needs }) : undefined;
     return (
       <button
@@ -199,13 +202,16 @@ export function SideMenu({
         className="nav"
         aria-current={current === r ? "page" : undefined}
         aria-label={needsLabel}
-        {...(key ? keyed(words, key) : {})}
+        {...(key ? keyedProps(words, shownKey) : {})}
         onClick={() => (r === "search" ? onSearch() : onRow(r))}
         data-testid={`menu-${r}`}
       >
         {/* each row's drawing (menuIcons.tsx) */}
         {r === "search" ? <SearchGlyph /> : <MenuIcon row={r} />}
         <span className="nav-t">{words}</span>
+        {r === "search" && shownKey && (
+          <span className="sb-nav-k" aria-hidden="true" data-key={shownKey.text} data-testid="menu-search-key" />
+        )}
         {r === "needs" && needs > 0 && (
           <span className="cnt" data-testid="menu-needs-count">
             {needsCountText(needs)}

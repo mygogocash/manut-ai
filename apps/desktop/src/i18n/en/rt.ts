@@ -163,6 +163,7 @@ export const rt = {
   "rt.chat.oneFile": "Manut can read one file a message. Send the others in messages of their own.",
   "rt.chat.fileGone": "The file was not attached any more, so nothing was sent. Attach it again.",
   "rt.chat.filesFull": "This chat already has {max} files: start a new one.",
+  "rt.chat.chatFilesFull": "The workspace keeps at most {max} files across all its chats with Manut. Remove a chat with files to attach another.",
   "rt.chat.fileRefused": "The API did not take this file, so Manut did not answer.",
   "rt.chat.fileHeic": "{name} could not be turned into a JPEG here, so nothing was sent. Save it as a JPEG or PNG and attach that.",
   "rt.chat.mediaTooBig": "A picture or a PDF can be at most {max} MB, so nothing was sent.",

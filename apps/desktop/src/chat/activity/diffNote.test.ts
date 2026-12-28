@@ -1,8 +1,9 @@
+// @vitest-environment jsdom
 // The file and lines a selection in the pane's Diff covers, for a note (diffNote.ts, item 146). The rule is tested over the cells the
 // page draws; reading them back from the page's attributes is walked in a browser (e2e/lane-review.spec.ts).
 import { describe, expect, it } from "vitest";
 import { rowsOf } from "./diffLayout";
-import { pickedLines, type Cell } from "./diffNote";
+import { pickedFromRange, pickedLines, type Cell } from "./diffNote";
 
 const LINES = ["@@ -12,4 +12,5 @@", "   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(PAYEE_ID, total);", "+  return <PromptPayQR value={qr} />;", " }"];
 const rows = rowsOf(LINES);
@@ -49,5 +50,50 @@ describe("a selection in the split layout", () => {
     const got = pickedLines("src/checkout.tsx", [cell(1, "old"), cell(2, "old"), cell(3, "new")]);
     expect(got?.at.range).toEqual({ from: 12, to: 13, side: "old" });
     expect(got?.quote).toBe(["   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;"].join("\n"));
+  });
+});
+
+describe("pickedFromRange boundary exclusion", () => {
+  const mountFile = () => {
+    const file = document.createElement("div");
+    file.className = "dv-file";
+    file.dataset.path = "src/checkout.tsx";
+    const mk = (row: number, kind: "ctx" | "add", num: number, text: string) => {
+      const line = document.createElement("div");
+      line.className = `dv-l ${kind} n s`;
+      line.dataset.kind = kind;
+      line.dataset.row = String(row);
+      line.dataset.side = "new";
+      line.dataset.new = String(num);
+      const t = document.createElement("span");
+      t.className = "dv-t";
+      t.textContent = text;
+      line.appendChild(t);
+      file.appendChild(line);
+      return t.firstChild!;
+    };
+    const t12 = mk(1, "ctx", 12, "  const total = invoice.items.reduce(sum, 0);");
+    const t13 = mk(3, "add", 13, "  const qr = promptPayQR(PAYEE_ID, total);");
+    const t14 = mk(4, "add", 14, "  return <PromptPayQR value={qr} />;");
+    const t15 = mk(5, "ctx", 15, "}");
+    document.body.appendChild(file);
+    return { file, t12, t13, t14, t15 };
+  };
+
+  it("excludes a trailing line when the selection ends at offset 0 of its text node, and a leading line when it begins at the end", () => {
+    const { file, t12, t14, t15 } = mountFile();
+    try {
+      const rTrail = document.createRange();
+      rTrail.setStart(t12, 0);
+      rTrail.setEnd(t15, 0);
+      expect(pickedFromRange(rTrail)?.at.range).toEqual({ from: 12, to: 14, side: "new" });
+
+      const rLead = document.createRange();
+      rLead.setStart(t12, (t12.textContent ?? "").length);
+      rLead.setEnd(t14, (t14.textContent ?? "").length);
+      expect(pickedFromRange(rLead)?.at.range).toEqual({ from: 13, to: 14, side: "new" });
+    } finally {
+      file.remove();
+    }
   });
 });

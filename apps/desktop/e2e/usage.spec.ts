@@ -109,7 +109,7 @@ test("hover shows the card: plan, then each window with % and reset", async ({ p
   expect(w).toBeGreaterThan(0.7);
   expect(w).toBeLessThan(0.76);
   const radius = await card.evaluate((e) => getComputedStyle(e).borderRadius);
-  expect(radius).toBe("8px");
+  expect(radius).toBe("22px");
   // moving away closes a hover card; a click pins it until outside click / Escape. The side menu's Team row is the place
   // away from the marks (the bot rows the test used to hover left with the sidebar)
   await page.getByTestId("menu-team").hover();

@@ -78,7 +78,7 @@ test("live line slides through steps with a skill chip, then collapses with deta
     return { bg: cs.backgroundImage, size: cs.fontSize, font: cs.fontFamily };
   });
   expect(chipStyle.bg).toContain("linear-gradient");
-  expect(chipStyle.size).toBe("12px");
+  expect(parseFloat(chipStyle.size)).toBeCloseTo(12 * 1.0833, 1);
   expect(chipStyle.font).toMatch(/mono|Menlo/i);
   await page.screenshot({ path: `${SHOTS}/activity-live.png` });
 

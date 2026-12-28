@@ -1,9 +1,11 @@
-// Unit tests for Automations.tsx statusText and Detail honest routine states (item 365).
-import { describe, expect, it } from "vitest";
+// Unit tests for Automations.tsx statusText, Detail honest routine states (item 365), and U7 restyle guards.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import type { Automation, Bot } from "../lib/protocol";
-import { Detail, statusText } from "./Automations";
+import { AutomationsPage, Detail, statusText } from "./Automations";
 
 const BOTS: Bot[] = [
   { name: "ton", display_name: "Ton", description: "Finance", is_default: false, model: "auto", provider: "manut", status: "online", running: false },
@@ -74,5 +76,67 @@ describe("Automations honest routine states (item 365)", () => {
     const line = statusLineText(html);
     expect(line).not.toContain("Paused with everyone");
     expect(line).toContain("3 runs");
+  });
+});
+
+afterEach(() => {
+  setLang("en");
+});
+
+describe("U7 Automations restyle and CSS token guards", () => {
+  it("renders the U7 page scope, header Workflows link in English and Thai, and omits cloud-vs-local choice when cloud work is off", () => {
+    setLang("en");
+    const enHtml = renderToString(<AutomationsPage />);
+    expect(enHtml).toContain('class="pg au-u7"');
+    expect(enHtml).toContain('data-testid="auto-open-workflows"');
+    expect(enHtml).toContain("Workflows");
+    expect(enHtml).not.toMatch(/On the cloud|This computer only/i);
+
+    setLang("th");
+    const thHtml = renderToString(<AutomationsPage />);
+    expect(thHtml).toContain('data-testid="auto-open-workflows"');
+    expect(thHtml).toContain("ขั้นตอนงาน");
+    expect(thHtml).not.toContain("บนคลาวด์");
+  });
+
+  it("keeps a single heading and grouped surface cards in Detail with recent runs styled cleanly", () => {
+    setLang("en");
+    const html = drawDetail(
+      base({
+        recent_runs: [{ at: 1_763_780_400, status: "done", reason: null, job: "j1" }],
+      }),
+    );
+    expect(html.match(/<h[1-6]\b/g)).toHaveLength(1);
+    expect(html).toContain('class="au-d-card"');
+    expect(html).toContain('class="au-runs-list" data-testid="auto-runs-list"');
+  });
+
+  it("uses only semantic radius, type-scale, motion and colour tokens in autoU7.css and routinesU7.css", () => {
+    const sheets = [
+      join(__dirname, "..", "workflows", "autoU7.css"),
+      join(__dirname, "..", "routines", "routinesU7.css"),
+    ];
+    for (const file of sheets) {
+      const css = readFileSync(file, "utf8");
+      const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+      // Every non-zero corner uses a semantic --rad-* token or 50%, with no literal px radius or >3px var() fallback.
+      expect(stripped, file).not.toMatch(/border-radius:\s*[1-9]\d*px/);
+      expect(stripped, file).not.toMatch(/border-radius:[^;]*var\([^)]*,\s*(?!999px\b|[0-3]px\b)\d+(?:\.\d+)?px/);
+      // No raw linear() timing curves or approval-only yes tokens.
+      expect(stripped, file).not.toMatch(/\blinear\(/);
+      expect(stripped, file).not.toMatch(/--aui-(?:on-)?yes\b/);
+      // No literal font sizes in px and no --fs-12 rules that drop below 13px under non-Manut fonts.
+      expect(stripped, file).not.toMatch(/font-size:\s*\d+(?:\.\d+)?px/);
+      expect(stripped, file).not.toMatch(/var\(--fs-12\b\)/);
+    }
+
+    // U7 override stylesheet must import after base pages.css (via ./kit) and workflows.css so cascade wins.
+    const autoSrc = readFileSync(join(__dirname, "Automations.tsx"), "utf8");
+    expect(autoSrc.indexOf('from "./kit"')).toBeLessThan(autoSrc.indexOf('import "../workflows/autoU7.css"'));
+    const wfPageSrc = readFileSync(join(__dirname, "..", "workflows", "WorkflowsPage.tsx"), "utf8");
+    expect(wfPageSrc.indexOf('import "./workflows.css"')).toBeLessThan(wfPageSrc.indexOf('from "./WorkflowForm"'));
+    expect(wfPageSrc.indexOf('from "./WorkflowForm"')).toBeLessThan(wfPageSrc.indexOf('import "./autoU7.css"'));
+    const wfFormSrc = readFileSync(join(__dirname, "..", "workflows", "WorkflowForm.tsx"), "utf8");
+    expect(wfFormSrc.indexOf('import "./workflows.css"')).toBeLessThan(wfFormSrc.indexOf('import "./autoU7.css"'));
   });
 });

@@ -13,6 +13,7 @@
   margin: 0;
   color: var(--mut);
   font-size: var(--fs-14);
+  line-height: 1.5;
 }
 .pf-thread > .pf-line[role="alert"] {
   flex-direction: column;
@@ -23,17 +24,23 @@
 .pf-thread > .pf-line[role="alert"] p {
   margin: 0;
 }
-/* A request in the conversation: a card of its own, its words at the reading size, its answers under them. */
+/* A request in the conversation: an approval card of its own, using the shared large card radius, reading-size question text,
+   and 13.5px notes so nothing falls under the 13px floor. */
 .pf-thread > .pf-ask {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 10px;
   padding: 14px 16px;
+  border-radius: var(--rad-xl);
+}
+.pf-thread > .pf-ask .hint {
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
 }
 .pf-ask-text {
   margin: 0;
-  font-size: var(--fs-16);
+  font-size: var(--fs-17);
   font-weight: 600;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -68,10 +75,13 @@
 .pf-feed-text .pf-card-when {
   color: var(--mut);
   font-size: var(--fs-13);
+  line-height: 1.5;
 }
 .pf-feed-box > .pf-day {
   margin: 0 0 10px;
   padding: 0;
+  font-size: var(--fs-13);
+  line-height: 1.5;
 }
 .pf-feed-box .pf-line[role="alert"] {
   flex-direction: column;
@@ -91,6 +101,7 @@
   min-height: 44px;
   padding: 0;
   border: 0;
+  border-radius: var(--rad);
   background: none;
   color: inherit;
   font: inherit;

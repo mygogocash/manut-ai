@@ -22,6 +22,7 @@ import {
   SignInGroup,
   SignInPanel,
   SignInPanelView,
+  SignOutConfirm,
   keepsOpens,
   signedInTitle,
   signedOutNotice,
@@ -380,5 +381,9 @@ describe("the restart row's wording after a sign-out", () => {
     expect(keepsOpens(true, "signing_in")).toBe(false);
     expect(keepsOpens(true, undefined)).toBe(false);
     expect(keepsOpens(false, "signed_in")).toBe(false);
+  });
+
+  it("draws nothing for SignOutConfirm while closed (open={false})", () => {
+    expect(renderToString(<SignOutConfirm open={false} buildsOnThisMac={false} onStay={noop} onSignOut={noop} />)).toBe("");
   });
 });

@@ -23,13 +23,17 @@ import {
   isStopEpoch,
   isStopInFlight,
   isStopQueued,
+  noteStopObserved,
   queuedStopsForShop,
   queueStop,
+  recordStoppedFence,
   scheduleBackgroundStopTimer,
   setStopSettled,
   setStopStatus,
-  takeQueuedStopAttempt,
+  takeQueuedStopEntry,
+  takeStopObserved,
   useStopQueueVersion,
+  type StoppedJobFence,
 } from "./stopQueue";
 
 /** How long after a failed stop before the app tries once more by itself ("Trying again…", item 325b). */
@@ -49,9 +53,9 @@ export function onStopSettled(fn: (shop: string | null, jobId: string) => void):
 // Keeps a Stop that cannot run now (out of reach, or its workspace is not the open one) for when that workspace is current and
 // connected again, dropping the retry status so no stale banner waits for it.
 // `attempt` is the next send's number, so a Stop that already failed once is not given a fresh retry on return.
-function deferStop(forShop: string | null, jobId: string, attempt: number): void {
+function deferStop(forShop: string | null, jobId: string, attempt: number, observed?: StoppedJobFence): void {
   clearStopStatus(forShop, jobId);
-  queueStop(forShop, jobId, attempt);
+  queueStop(forShop, jobId, attempt, observed);
 }
 
 // The runtime moves to the new workspace in `switchShop` while `shops.current` still names the old one until it is confirmed,
@@ -89,38 +93,51 @@ function sayRefused(forShop: string | null, jobId: string, message: string): voi
 /** The person pressed Stop for `jobId` outside its canvas. It goes now, or is kept while the app cannot reach its runtime. Nothing happens
  *  while the workspace is being switched, for a workspace that is not the one shown, for a person who may not stop its jobs, and while the
  *  same Stop is on its way, waiting for its second try or kept already: a second press is the same Stop. */
-export function askStop(shop: string | null, jobId: string): void {
+export function askStop(shop: string | null, jobId: string, observed?: StoppedJobFence): void {
   if (!canRunStopFor(shop) || !mayStop()) return;
   if (isStopInFlight(shop, jobId) || isStopQueued(shop, jobId) || getStopStatus(shop, jobId)?.kind === "retrying") return;
+  if (observed) noteStopObserved(shop, jobId, observed);
   if (!reachesNow()) {
-    deferStop(shop, jobId, 0);
+    deferStop(shop, jobId, 0, observed);
     return;
   }
   clearStopStatus(shop, jobId);
   withdrawToast(refusedKey(shop, jobId));
-  void sendStop(shop, jobId, 0);
+  void sendStop(shop, jobId, 0, currentStopEpoch(), observed);
 }
 
 /** One send of a Stop, with the one retry that may follow it. `epoch` is the session the Stop began in: once sign-out has reset the queue,
  *  nothing it still holds sets a status, arms a timer or sends a request. */
-async function sendStop(forShop: string | null, jobId: string, attempt: number, epoch: number = currentStopEpoch()): Promise<void> {
+async function sendStop(
+  forShop: string | null,
+  jobId: string,
+  attempt: number,
+  epoch: number = currentStopEpoch(),
+  observed?: StoppedJobFence,
+): Promise<void> {
   if (!isStopEpoch(epoch)) return;
   if (!canRunStopFor(forShop)) {
-    deferStop(forShop, jobId, attempt);
+    deferStop(forShop, jobId, attempt, observed);
     return;
   }
   // A Stop for this job already out (the canvas reopened on it and sent its own) owns the sequence, so this one sends nothing.
   const release = claimStopFlight(forShop, jobId);
   if (!release) return;
+  if (observed) noteStopObserved(forShop, jobId, observed);
   try {
     const r = await getStore().actions.missionStop(jobId);
     if (!isStopEpoch(epoch)) return;
+    // Record the monotonic stop fence directly on settlement so stale cached reads cannot resurrect a confirmed-stopped
+    // job even when no chat or canvas is currently mounted for `forShop`.
+    const fence = takeStopObserved(forShop, jobId) ?? observed;
+    recordStoppedFence(forShop, jobId, fence ? fence.at : Math.floor(Date.now() / 1000), fence ? fence.rev : null);
     // The answer belongs to the workspace the Stop was sent for, so it settles there even if the person has moved on.
     setStopSettled(forShop, jobId, r.already);
     for (const fn of settled) fn(forShop, jobId);
   } catch (e) {
     if (!isStopEpoch(epoch)) return;
     if (attempt >= STOP_MAX_RETRIES) {
+      takeStopObserved(forShop, jobId);
       // The last attempt failed: the error belongs to its own workspace whether or not the link has since dropped, and no
       // further Stop is queued, so reconnecting never sends a third one.
       const message = isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply");
@@ -128,33 +145,33 @@ async function sendStop(forShop: string | null, jobId: string, attempt: number, 
       sayRefused(forShop, jobId, message);
       return;
     }
-    retryLater(forShop, jobId, attempt + 1, epoch);
+    retryLater(forShop, jobId, attempt + 1, epoch, observed);
   } finally {
     release();
   }
 }
 
 /** Waits a moment before attempt `next`, which is kept instead when it cannot go then, or cannot go now. */
-function retryLater(forShop: string | null, jobId: string, next: number, epoch: number): void {
+function retryLater(forShop: string | null, jobId: string, next: number, epoch: number, observed?: StoppedJobFence): void {
   if (!canRunStopFor(forShop) || !reachesNow()) {
-    deferStop(forShop, jobId, next);
+    deferStop(forShop, jobId, next, observed);
     return;
   }
   setStopStatus(forShop, jobId, { kind: "retrying" });
   scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
     if (!isStopEpoch(epoch)) return;
     if (!canRunStopFor(forShop) || !reachesNow()) {
-      deferStop(forShop, jobId, next);
+      deferStop(forShop, jobId, next, observed);
       return;
     }
-    void sendStop(forShop, jobId, next, epoch);
+    void sendStop(forShop, jobId, next, epoch, observed);
   });
 }
 
 /** Takes over the retry that a canvas had waiting when the person switched its tab or closed it. The retry was armed in `epoch`; a
  *  sign-out since then ended that session, so nothing of it is armed again or kept. */
-export function handOnStopRetry(forShop: string | null, jobId: string, epoch: number): void {
-  if (isStopEpoch(epoch)) retryLater(forShop, jobId, STOP_MAX_RETRIES, epoch);
+export function handOnStopRetry(forShop: string | null, jobId: string, epoch: number, observed?: StoppedJobFence): void {
+  if (isStopEpoch(epoch)) retryLater(forShop, jobId, STOP_MAX_RETRIES, epoch, observed);
 }
 
 /** Sends the workspace's kept Stops as soon as they can go: drawn once, by App, for as long as the app is open, and draws nothing. The canvas
@@ -171,8 +188,8 @@ export function StopSender(): null {
     if (!ready) return;
     for (const jobId of queuedStopsForShop(shop)) {
       if (jobId === inCanvas) continue;
-      const attempt = takeQueuedStopAttempt(shop, jobId);
-      if (attempt !== null) void sendStop(shop, jobId, attempt);
+      const entry = takeQueuedStopEntry(shop, jobId);
+      if (entry !== null) void sendStop(shop, jobId, entry.attempt, currentStopEpoch(), entry.observed);
     }
   }, [ready, shop, inCanvas, kept]);
   return null;

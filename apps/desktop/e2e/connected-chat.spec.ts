@@ -72,9 +72,9 @@ async function shot(page: Page, name: string): Promise<void> {
  *  "post" in them are given to Pim, who works on it from then on, and the rest is no request; otherwise the API knows no such route. The
  *  team's AI is the owner's to pick, one of two, and the characters made in the page are kept as the shell keeps them. Every request is kept
  *  on `window.__calls`. */
-async function stubShell(page: Page, long = 0) {
+async function stubShell(page: Page, long = 0, persistThreads = false) {
   await page.addInitScript(
-    ({ owner, chatId, longId, long }) => {
+    ({ owner, chatId, longId, long, persistThreads }) => {
       localStorage.setItem("manut.runtime", JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" }));
       const w = window as unknown as { __calls: Call[] };
       w.__calls = [];
@@ -91,7 +91,12 @@ async function stubShell(page: Page, long = 0) {
         drafts: [],
       };
       type Kept = { id: string; from: string; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true; job?: { kind: string; member: string; taskId: string } };
-      const threads: { id: string; title: string; createdAt: string; updatedAt: string; messages: Kept[] }[] = [];
+      const persistKey = "__test_stub_threads";
+      const storedThreads = persistThreads ? sessionStorage.getItem(persistKey) : null;
+      const threads: { id: string; title: string; createdAt: string; updatedAt: string; messages: Kept[] }[] = storedThreads ? JSON.parse(storedThreads) : [];
+      const saveThreads = () => {
+        if (persistThreads) sessionStorage.setItem(persistKey, JSON.stringify(threads));
+      };
       /** The jobs that requests started, each at work since then. */
       const started: unknown[] = [];
       const characters: unknown[] = [];
@@ -168,6 +173,7 @@ async function stubShell(page: Page, long = 0) {
             const answer = { id: `m${c.messages.length + 2}`, from: "buddy", text: "Sales were ฿4,250 from 12 orders today.", at, stopReason: "end_turn" };
             c.messages.push(message, answer);
             c.updatedAt = at;
+            saveThreads();
             if (lost) throw lost;
             return reply(200, { thread: view(c), message, answer, costSatang: 3 });
           }
@@ -194,6 +200,7 @@ async function stubShell(page: Page, long = 0) {
             const answer = { id: `m${c.messages.length + 2}`, from: "buddy", text: "", at, job: { ...job, taskId: id } };
             c.messages.push(message, answer);
             c.updatedAt = at;
+            saveThreads();
             return reply(200, { job, taskId: id, thread: view(c), message, answer, costSatang: 2 });
           }
           if (key === "GET /v1/chat/model") return reply(200, { model, models });
@@ -264,7 +271,7 @@ async function stubShell(page: Page, long = 0) {
         },
       };
     },
-    { owner: OWNER_MALI, chatId: CHAT_ID, longId: LONG_ID, long },
+    { owner: OWNER_MALI, chatId: CHAT_ID, longId: LONG_ID, long, persistThreads },
   );
 }
 
@@ -1190,4 +1197,43 @@ test("a restart reopens the chat of its own the person was in (with its draft), 
   await waitRestoreSettled();
   await expect(page.getByTestId("page-home")).toBeVisible();
   await expect(page.getByTestId("thread-chat")).toHaveCount(0);
+});
+
+test("a brand-new Home ask canonicalizes its prepared id to the durable server id on restart with its unsent draft intact (item 383c4e)", async ({ page }) => {
+  await stubShell(page, 0, true);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+
+  await homeAsk(page).fill("How were sales today?");
+  await homeAsk(page).press("Enter");
+  await ownChatOpen(page, "How were sales today?");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
+
+  await page.getByTestId("composer").fill("Check afternoon orders");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const raw = localStorage.getItem("manut.resume");
+        return raw ? JSON.parse(raw) : null;
+      }),
+    )
+    .toMatchObject({
+      bot: "buddy",
+      view: "chat",
+      shop: "pilot:shop-a",
+      thread: CHAT_ID,
+      drafts: { [`fold:buddy:${CHAT_ID}`]: "Check afternoon orders" },
+    });
+
+  const savedKeys = await page.evaluate(() => {
+    const raw = localStorage.getItem("manut.resume");
+    const snap = raw ? (JSON.parse(raw) as { drafts?: Record<string, string> }) : null;
+    return Object.keys(snap?.drafts ?? {});
+  });
+  expect(savedKeys.some((k) => k.includes("chat-new-"))).toBe(false);
+
+  await page.reload();
+  await ownChatOpen(page, "How were sales today?");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
+  await expect(page.getByTestId("composer")).toHaveValue("Check afternoon orders");
 });

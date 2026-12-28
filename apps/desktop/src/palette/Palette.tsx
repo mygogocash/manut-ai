@@ -1,5 +1,5 @@
 import { Button } from "@manut/ui-kit";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useConnection } from "../app/connection";
 import { allDrafts, onDraftChange } from "../app/drafts";
 import { enterName, keyShown, useKeys } from "../app/keyHints";
@@ -58,6 +58,7 @@ import {
 } from "./groups";
 import { useKeepFocus } from "./keepFocus";
 import "./palette.css";
+import "./paletteU1.css";
 import { usePlaces } from "./places";
 import { memberRoute, moreRoutes, type PaletteCtx, type Row } from "./registry";
 import {
@@ -76,6 +77,48 @@ import { closePalette, paletteOpen, usePaletteMode, usePaletteOpen } from "./sta
 
 const LIST_ID = "palette-list";
 const optionId = (i: number) => `palette-opt-${i}`;
+
+/** Named cap on distinct query words highlighted in one row so pathological queries stay bounded. */
+const MAX_HIGHLIGHT_TOKENS = 8;
+
+/** Splits `label` into plain text and `<mark className="pal-mark">` runs matching `query` case-insensitively.
+ *  Returns plain `label` untouched when `query` is blank or nothing matches, keeping markup minimal and safe. */
+export function highlightLabel(label: string, query: string): ReactNode {
+  const q = query.trim();
+  if (!q || !label) return label;
+  const tokens = [...new Set(q.toLocaleLowerCase().split(/\s+/).filter(Boolean))]
+    .slice(0, MAX_HIGHLIGHT_TOKENS)
+    .sort((a, b) => b.length - a.length);
+  if (tokens.length === 0) return label;
+
+  const lower = label.toLocaleLowerCase();
+  // Guard against locale case folding changing string length, which would skew slice offsets.
+  if (lower.length !== label.length) return label;
+
+  const parts: ReactNode[] = [];
+  let i = 0;
+  let plainStart = 0;
+  let matched = false;
+  while (i < label.length) {
+    const hit = tokens.find((tok) => lower.startsWith(tok, i));
+    if (hit) {
+      matched = true;
+      if (i > plainStart) parts.push(label.slice(plainStart, i));
+      parts.push(
+        <mark key={i} className="pal-mark">
+          {label.slice(i, i + hit.length)}
+        </mark>,
+      );
+      i += hit.length;
+      plainStart = i;
+    } else {
+      i += 1;
+    }
+  }
+  if (!matched) return label;
+  if (plainStart < label.length) parts.push(label.slice(plainStart));
+  return parts;
+}
 
 export interface PaletteViewProps {
   query: string;
@@ -261,9 +304,9 @@ export function PaletteView(p: PaletteViewProps) {
                           ) : (
                             <Icon name={r.icon ?? g.icon} />
                           )}
-                          <span className="pal-n">{r.label}</span>
+                          <span className="pal-n">{highlightLabel(r.label, p.query)}</span>
                           {r.lane && <span className="vh">{`, ${markWords(r.lane)}`}</span>}
-                          {r.hint && <span className="pal-sub">{r.hint}</span>}
+                          {(r.hint || r.when) && <span className="pal-sub">{[r.hint, r.when].filter(Boolean).join(" · ")}</span>}
                           {shown && <KeyCaps shown={shown} />}
                         </li>
                       );

@@ -18,6 +18,7 @@
 import { Button } from "@manut/ui-kit";
 import { RequestStackChip } from "../tasks/StackChip";
 import "./lanestep.css";
+import "./codeU8.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { draftGen } from "../app/draftScope";

@@ -133,7 +133,7 @@ test.describe("motion in the chat", () => {
     expect(await page.locator(".act-ic.mo-settle").count()).toBe(0);
   });
 
-  test("an ask fades in where it stands, and Allow settles its line", async ({ page }) => {
+  test("an ask fades in where it stands, and Allow folds it to its line when no ask waits below", async ({ page }) => {
     await start(page, "light", false);
     await mock("mock.ask", { bot: "kami", kind: "approval" });
     const card = page.getByTestId("card-approval");
@@ -141,11 +141,79 @@ test.describe("motion in the chat", () => {
     const row = page.locator(".thread .row-approval").last();
     await expect(row).toHaveClass(/arrived-ask/);
     expect(await row.evaluate((e) => getComputedStyle(e).getPropertyValue("--rise-by").trim())).toBe("0px");
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Animation.enable");
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
     await card.getByRole("button").first().click();
+
+    await expect(page.getByTestId("card-line").last()).toBeAttached();
+    const ghost = page.locator('[data-card-fold-ghost="true"]');
+    await expect(ghost).toHaveCount(1);
+    await expect(ghost).toHaveAttribute("aria-hidden", "true");
+    const foldDur = await ghost.evaluate((el) => {
+      const a = el.getAnimations().find((x) => {
+        const eff = x.effect as KeyframeEffect | null;
+        return eff?.getKeyframes().some((k) => "clipPath" in k);
+      });
+      return Number(a?.effect?.getComputedTiming().duration ?? 0);
+    });
+    expect(foldDur).toBe(360);
+
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await expect(ghost).toHaveCount(0);
     await expect(page.getByTestId("card-line").last()).toBeVisible();
   });
 
-  test("with reduced motion an arrival has no frame between", async ({ page }) => {
+  test("two asks waiting in one chat: answering the first goes straight to its line and the second does not slide", async ({ page }) => {
+    await start(page, "light", false);
+    const linesBefore = await page.getByTestId("card-line").count();
+    await mock("mock.ask", { bot: "kami", kind: "approval" });
+    // A shop request stays open independently of the first ask's turn ending, so the second card remains waiting below.
+    await mock("mock.emit", {
+      events: [
+        ev("approval.request", {
+          request_id: "mc-second-waiting",
+          title: "Send second reply",
+          command: 'Reply to Mali: "Second message."',
+          how: "Reply to Mali",
+          words: "Second message.",
+          revision: 1,
+          choices: ["once", "deny"],
+          kind: "reply",
+          shop: { id: "pilot:a", name: "Shop A", owner: "Fon", role: "owner" },
+        }),
+      ],
+    });
+    const cards = page.getByTestId("card-approval");
+    await expect(cards).toHaveCount(2);
+    // Finish arrival animations on both asks first so only post-answer animations could exist.
+    await page.getByTestId("timeline").evaluate((el) => el.getAnimations({ subtree: true }).forEach((a) => a.finish()));
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Animation.enable");
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
+
+    await cards.first().locator('[data-choice="once"]').click();
+    await expect(page.getByTestId("card-line")).toHaveCount(linesBefore + 1);
+    await expect(page.locator('[data-card-fold-ghost="true"]')).toHaveCount(0);
+
+    const remainingRow = page.locator(".thread .row-approval").filter({ has: page.getByTestId("card-approval") });
+    await expect(remainingRow).toHaveCount(1);
+    const secondState = await remainingRow.evaluate((el) => {
+      const transform = getComputedStyle(el).transform;
+      const ty = transform && transform !== "none" ? new DOMMatrix(transform).m42 : 0;
+      return {
+        anims: el.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length,
+        ty,
+      };
+    });
+    expect(secondState.anims).toBe(0);
+    expect(Math.abs(secondState.ty)).toBeLessThan(0.5);
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+  });
+
+  test("with reduced motion an arrival has no frame between and an answered ask goes straight to its line", async ({ page }) => {
     await start(page, "light", true);
     await mock("mock.emit", { events: [ev("message", { id: "mc-r1", text: "Nothing moves here." })] });
     await expect(page.locator(".thread .row-assistant").last()).toContainText("Nothing moves");
@@ -156,5 +224,12 @@ test.describe("motion in the chat", () => {
     const first = await tl.screenshot({ caret: "hide" });
     await page.waitForTimeout(600);
     expect(first.equals(await tl.screenshot({ caret: "hide" }))).toBe(true);
+
+    await mock("mock.ask", { bot: "kami", kind: "approval" });
+    const card = page.getByTestId("card-approval");
+    await expect(card).toBeVisible();
+    await card.getByRole("button").first().click();
+    await expect(page.getByTestId("card-line").last()).toBeVisible();
+    await expect(page.locator('[data-card-fold-ghost="true"]')).toHaveCount(0);
   });
 });

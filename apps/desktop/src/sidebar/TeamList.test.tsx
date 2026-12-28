@@ -147,6 +147,9 @@ describe("the team under its heading", () => {
     expect(nam.textContent).toContain("Waiting for you: Send the reply to Ploy");
     expect(nam.textContent).toContain("14:29");
     expect(nam.querySelector(".sb-mem-dot")?.className).toBe("sb-mem-dot wait");
+    // Status dot sits before the status text inside the second line, matching the U1 team row layout.
+    const secondLine = nam.querySelectorAll(".sb-mem-l")[1];
+    expect(secondLine?.firstElementChild?.className).toBe("sb-mem-dot wait");
     app.jobsRead = "failed";
     await draw();
     expect(at("menu-member-pim")!.textContent).toContain("Couldn't check");
