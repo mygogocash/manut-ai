@@ -134,7 +134,7 @@ test("each member's face is the brand's drawn face, on a team colour no other me
   await page.getByTestId("menu-team").click();
   const av = page.getByTestId("team-kami").locator(".ui-av");
   await expect(av.locator("svg.mf")).toHaveCount(1);
-  await expect(av.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "115.2");
+  await expect(av.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "153.6");
   expect(await av.evaluate((e) => getComputedStyle(e).borderRadius)).toBe("0px");
   // the mock's four members are none of the canvas's team, so each takes one of the team colours, and no two the same
   const fills = await page

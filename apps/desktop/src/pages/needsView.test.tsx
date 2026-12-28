@@ -354,7 +354,7 @@ describe("J and K", () => {
     expect(document.activeElement).toBe(stops()[1]);
   });
 
-  it("counts a card as the one it is on while the focus is on its other button, Look first", async () => {
+  it("counts a card as the one it is on while the focus is on its other button, Look", async () => {
     await draw(<Page rows={[row("a"), row("b"), row("c")]} />);
     const look = all("needs-look")[1];
     look.focus();

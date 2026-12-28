@@ -535,10 +535,10 @@ describe("a lane's ask in its own window", () => {
     expect(w.requests).toEqual([["r1", "deny", "buddy", PHONE]]);
   });
 
-  it("leaves the card, Home and a notification no buttons for the lane while the window holds them, and the phone its own", async () => {
+  it("leaves the card and a notification no buttons for the lane while the window holds them, and the phone its own", async () => {
     const w = world();
     await bind(w);
-    for (const from of ["card", "home", "notification"] as const)
+    for (const from of ["card", "notification"] as const)
       expect(await settleApprovalOutcome(w.store, "buddy", approval(), "once", undefined, { from }), from).toMatchObject({ kind: "refused", why: "held_elsewhere" });
     expect(w.requests).toEqual([]);
   });

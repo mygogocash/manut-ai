@@ -48,6 +48,7 @@ function defaults(): Record<string, () => Response> {
       updatedAt: "2026-12-05T01:00:00.000Z" }),
     "TENANT GET /answer-style": () => Response.json({ tone: "plain", length: "short", instructions: "Keep replies brief.",
       updatedAt: "2026-12-07T02:00:00.000Z" }),
+    "TENANT GET /suggestions/export": () => Response.json({ dismissed: { "reply:m1": { at: 1_766_200_000_000, how: "not_yet" } } }),
     "TENANT POST /pilot/prune": () => Response.json({ messagesPruned: 0 }),
     "TENANT POST /tenant-wipe": () => Response.json({ deletedAt: "2026-09-24T00:00:00.000Z", tasksWiped: 2 }),
     "TASK GET /export": () => Response.json({ task: { id: "unnamed" }, events: [], actions: [], attempts: [] }),
@@ -234,6 +235,7 @@ describe("tenant export fan-out", () => {
       updates?: unknown[];
       dailySummary?: unknown;
       answerStyle?: unknown;
+      suggestions?: unknown;
     };
     expect(body.tenant).toBe(TENANT);
     expect((body.tasks ?? []).map((entry) => entry.task?.id)).toEqual(TASK_IDS);
@@ -276,6 +278,8 @@ describe("tenant export fan-out", () => {
     // The workspace's answer style: tone, length and bounded style instructions.
     expect(body.answerStyle).toEqual({ tone: "plain", length: "short", instructions: "Keep replies brief.",
       updatedAt: "2026-12-07T02:00:00.000Z" });
+    // Manut's proactive job suggestion keys dismissed or started (item 383e).
+    expect(body.suggestions).toEqual({ dismissed: { "reply:m1": { at: 1_766_200_000_000, how: "not_yet" } } });
   });
 
   for (const [route, part] of [
@@ -299,6 +303,7 @@ describe("tenant export fan-out", () => {
     ["TENANT GET /updates/export", "updates"],
     ["TENANT GET /summary", "dailySummary"],
     ["TENANT GET /answer-style", "answerStyle"],
+    ["TENANT GET /suggestions/export", "suggestions"],
     ["TENANT GET /index", "index"],
   ] as const) {
     it(`answers export_incomplete when the ${part} read fails`, async () => {

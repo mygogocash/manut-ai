@@ -32,11 +32,15 @@ interface FetchAnswer {
 /** `fetch`, narrowed to what the runtime uses. A request that gets no answer at all rejects, as `fetch` does. */
 export type FetchLike = (url: string, init: FetchInit) => Promise<FetchAnswer>;
 
-/** Why a request got no answer: the host could not be reached (`offline`), the shell could not make the request (no
- *  `curl`, an address it refuses: `failed`), or there is no desktop shell at all, as in the browser preview
- *  (`unsupported`). */
+/** Why a request got no answer: the host could not be reached or did not answer (`offline`), the shell could not make the
+ *  request (no `curl`, an address it refuses: `failed`), or there is no desktop shell at all, as in the browser preview
+ *  (`unsupported`). `unsent`: the shell says the host was never reached, so nothing of the request left this computer
+ *  (item 383c3b). Without it an `offline` request may have arrived, with only its answer lost. */
 export class LinkDown extends Error {
-  constructor(readonly kind: "offline" | "failed" | "unsupported") {
+  constructor(
+    readonly kind: "offline" | "failed" | "unsupported",
+    readonly unsent = false,
+  ) {
     super(kind);
     this.name = "LinkDown";
   }
@@ -64,6 +68,11 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
   return core.invoke<T>(cmd, args);
 }
 
+/** The end of a request the shell made, from its own word for it (`LinkError` in src-tauri/src/api_link.rs). A word this
+ *  page does not know is `failed`, which claims the least. */
+export const linkDown = (word: unknown): LinkDown =>
+  word === "unsent" ? new LinkDown("offline", true) : new LinkDown(word === "offline" ? "offline" : "failed");
+
 /** The bearer token of an `Authorization` header, which the shell takes apart from the address and the body. */
 function bearerOf(headers: Record<string, string>): string | null {
   const value = headers.authorization ?? headers.Authorization;
@@ -79,7 +88,7 @@ export function shellFetch(): FetchLike {
     try {
       answer = await invoke("api_request", { url, method: init.method, bearer: bearerOf(init.headers), body: init.body ?? null });
     } catch (e) {
-      throw new LinkDown(e === "offline" ? "offline" : "failed");
+      throw linkDown(e);
     }
     return { status: answer.status, text: async () => answer.body };
   };

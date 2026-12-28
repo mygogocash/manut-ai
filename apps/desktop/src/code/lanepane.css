@@ -389,7 +389,7 @@
   border-radius: var(--rad);
   font-size: var(--fs-13);
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.5;
   text-align: left;
   color: var(--ink);
 }
@@ -449,7 +449,7 @@
 }
 /* The desktop's own: side by side needs more width than a diff read down the page, so while it is chosen and the chat has room beside
    the pane the pane takes more of it (the container rule below puts the pane under the chat, full width, when there is none). */
-@container lane (min-width: 820px) {
+@container lane (min-width: 740px) {
   .lpane[data-wide] {
     flex-basis: 520px;
     max-width: 880px;
@@ -482,7 +482,7 @@
 }
 
 /* Last, so it wins over the pane's own rules above it: the same selectors with the same weight go by their order. */
-@container lane (max-width: 819px) {
+@container lane (max-width: 739px) {
   .lp-edge { display: none; }
   .ss-lane-body {
     flex-direction: column;
@@ -490,6 +490,7 @@
   .ss-lane-body > .ss-chat,
   .ss-lane-body > .ss-term-main {
     flex: 1 1 0;
+    overflow: hidden;
   }
   .lpane {
     flex: 0 1 auto;
@@ -569,7 +570,7 @@
 .lf-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .lf-bar input { flex: 1 1 140px; min-width: 0; }
 .lf-list { list-style: none; padding: 0; margin: 12px 0; }
-.lf-hit { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: transparent; color: inherit; border-radius: 6px; overflow-wrap: anywhere; }
+.lf-hit { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: transparent; color: inherit; border-radius: var(--rad-sm); overflow-wrap: anywhere; }
 .lf-hit:hover { background: var(--hov); }
 .lf-hit span { display: block; }
 .lf-hit span + span { opacity: .7; }
@@ -580,8 +581,8 @@
 
 /* Editing remains inside the pane, with the conflict choices beside the draft they affect. */
 .lf-edit { min-width: 0; }
-.lf-cm { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 12px 0; }
-.lf-conflict, .lf-action { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 12px 0; }
+.lf-cm { border: 1px solid var(--line); border-radius: var(--rad-sm); overflow: hidden; margin: 12px 0; }
+.lf-conflict, .lf-action { border: 1px solid var(--line); border-radius: var(--rad-sm); padding: 12px; margin: 12px 0; }
 .lf-action label { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .lf-action p, .lf-conflict p { overflow-wrap: anywhere; }
 .lf-edit .lf-bar { align-items: center; }

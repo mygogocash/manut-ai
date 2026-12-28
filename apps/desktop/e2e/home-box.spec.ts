@@ -1,18 +1,20 @@
 // Home's ask box is the chat's own box (item 248), on Practice, the app's own runtime, whose Buddy answers through the
-// stand-in Claude Code (src/sessions/host.ts), starting on Home as a first open of the day does. Home's modes are Chat, which
-// goes to Buddy's main chat, and Make, which starts a thread with Kit (the owner, 3 Dec 2026).
-// - The + adds a picture, which goes with the words to Buddy's main chat or into Kit's new thread's first message, as a chat's
-//   does; a picture put in Home's box from Drafts comes back as a picture, and Cmd+S keeps it.
-// - The model and the approval level in Chat are Buddy's main chat's own; Make shows none, as Kit's chat shows none.
+// stand-in Claude Code (src/sessions/host.ts), starting on Home as a first open of the day does. What is typed goes to Manut unless
+// someone else is picked: Kit, here (item 382b; home-who.spec.ts has the picking itself). Whoever gets it, it opens a chat of its own
+// (item 383c4b).
+// - The + adds a picture, which goes with the words into the new chat's first message, as a chat's does; a picture put in Home's box
+//   from Drafts comes back as a picture, and Cmd+S keeps it.
+// - The AI picked for Manut is his in the chat he has and in each one made after; how much he asks is picked for the next chat alone.
+//   Kit's box shows neither, as Kit's chat shows none.
 // - Up and down in the empty box walk what the person sent in any chat, newest first, and survive a restart.
-// - A thread that cannot be made sends nothing: the words and the picture stay, with the reason under the box. So does a Chat
-//   send whose picture cannot be attached: no chat opens before the files are attached.
+// - A thread that cannot be made sends nothing: the words and the picture stay, with the reason under the box. So does a send to
+//   Manut whose picture cannot be attached: no chat opens before the files are attached.
 // - A send that takes a while leaves the box open: words typed meanwhile stay when it goes, in the box and, once Home is left,
 //   in its draft, and so do a picture pasted and a note brought in meanwhile.
 // - A suggestion fills the box once: sent, then Home left and shown again, the box is empty.
 // The rules each of these rests on are pinned in src/pages/home.test.ts, src/state/store.test.ts and src/chat/box/promptLog.test.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, homeAsk, homeOpen, homeSend, openChat } from "./start";
+import { homeAsk, homeOpen, homeSend, openChat, ownChatOpen, pickWho } from "./start";
 
 const CMD = "ControlOrMeta+Enter";
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -34,15 +36,8 @@ const box = (page: Page) => page.getByTestId("home-box");
 const pictureUrl = (page: Page) => box(page).getByTestId("attach-chip").locator("img").getAttribute("src");
 const canReadPicture = (page: Page, url: string) => page.evaluate((src) => fetch(src).then((r) => r.ok, () => false), url);
 
-/** Chat or Make with Kit on Home's strip, the radio group over the box (item 324; it replaced the mode menu). */
-async function pickMode(page: Page, mode: "chat" | "make") {
-  const choice = page.getByTestId("nc-strip").getByRole("radio", { name: mode === "chat" ? /^Chat/ : /^Make with / });
-  await choice.click();
-  await expect(choice).toHaveAttribute("aria-checked", "true");
-}
-
-/** A picture in Home's box, through the + as a chat's is added. Buddy's + opens a menu (files, a folder, a teammate); Kit's,
- *  in Make, takes files alone and opens the file picker at once (`menu: false`). */
+/** A picture in Home's box, through the + as a chat's is added. Manut's + opens a menu (files, a folder, a teammate);
+ *  Kit's takes files alone and opens the file picker at once (`menu: false`). */
 async function addPicture(page: Page, name = "shelf.png", { menu = true } = {}) {
   const chooser = page.waitForEvent("filechooser");
   await box(page).getByTestId("attach").click();
@@ -95,12 +90,11 @@ const release = (page: Page, action: "newThread" | "threadSend") =>
 test.describe("Home's box is the chat's own", () => {
   test.beforeEach(async ({ page }) => practice(page));
 
-  test("the + adds a picture, and it goes with the words to Manut's main chat, which keeps it in the message", async ({ page }) => {
+  test("the + adds a picture, and it goes with the words into the chat they open, which keeps it in the message", async ({ page }) => {
     await addPicture(page);
     await homeAsk(page).fill("Which shelf is the jasmine candle on?");
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Manut");
-    const mine = page.getByTestId("bubble-user").last();
+    const mine = (await ownChatOpen(page)).getByTestId("bubble-user");
     await expect(mine).toContainText("Which shelf is the jasmine candle on?");
     // Home's box went before the send ended: the picture is still there to see in the bubble
     const picture = mine.getByTestId("sent-files");
@@ -114,8 +108,8 @@ test.describe("Home's box is the chat's own", () => {
     expect(text).toBe("Attached file (a copy Manut AI saved; open it with your tools): /home/you/.manut/buddy/files/1-shelf.png\n\nWhich shelf is the jasmine candle on?");
   });
 
-  test("with Make's new thread the picture is its first message's, and Cmd+Enter leaves the person on Home with the line that opens it", async ({ page }) => {
-    await pickMode(page, "make");
+  test("with Kit picked the picture is the new chat's first message's, and Cmd+Enter leaves the person on Home with the line that opens it", async ({ page }) => {
+    await pickWho(page, "Kit");
     await addPicture(page, "shelf.png", { menu: false });
     await homeAsk(page).fill("Price this shelf for me");
     await homeAsk(page).press(CMD);
@@ -176,14 +170,14 @@ test.describe("Home's box is the chat's own", () => {
   });
 
   test("a suggestion fills the box once: sent, and Home left and shown again, the box is empty", async ({ page }) => {
-    // the starter cards under the box (item 324) are Home's suggestions
+    // the starters under the box (item 324) are Home's suggestions
     const chip = page.getByTestId("nc-starter").first();
     const words = (await chip.textContent())!.trim();
     await chip.click();
     await expect(homeAsk(page)).toHaveValue(words);
     await expect(homeAsk(page)).toBeFocused();
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Manut");
+    await ownChatOpen(page);
     await page.getByTestId("menu-new").click();
     await homeOpen(page);
     await expect(homeAsk(page)).toHaveValue("");
@@ -192,7 +186,7 @@ test.describe("Home's box is the chat's own", () => {
   });
 
   test("words typed while a send is on its way stay in the box when it goes: only the words that were sent leave", async ({ page }) => {
-    await pickMode(page, "make");
+    await pickWho(page, "Kit");
     await hold(page, "newThread");
     await homeAsk(page).fill("Translate a message");
     await homeAsk(page).press(CMD);
@@ -211,7 +205,7 @@ test.describe("Home's box is the chat's own", () => {
   });
 
   test("a picture pasted and a note brought in while a send is on its way stay in the box when it goes: only what was sent leaves", async ({ page }) => {
-    await pickMode(page, "make");
+    await pickWho(page, "Kit");
     await addPicture(page, "shelf.png", { menu: false });
     await noteInto(page, "the jasmine candle shelf");
     await homeAsk(page).fill("Price this shelf for me");
@@ -239,7 +233,7 @@ test.describe("Home's box is the chat's own", () => {
   });
 
   test("a Home box opened again while the send was on its way lets go of the words that went, and keeps what was typed after them", async ({ page }) => {
-    await pickMode(page, "make");
+    await pickWho(page, "Kit");
     await hold(page, "newThread");
     await homeAsk(page).fill("Translate a message");
     await homeAsk(page).press(CMD);
@@ -265,7 +259,7 @@ test.describe("Home's box is the chat's own", () => {
   });
 
   test("words typed while Enter's send is on its way are in Home's box when the person comes back, not lost with the ones that went", async ({ page }) => {
-    await pickMode(page, "make");
+    await pickWho(page, "Kit");
     await hold(page, "newThread");
     // the send goes on after the chat has opened and Home has gone: its first message waits on the second hold
     await hold(page, "threadSend");
@@ -287,7 +281,7 @@ test.describe("Home's box is the chat's own", () => {
 
   for (const failure of ["refuse", "reject"] as const) {
     test(`leaving Home releases the attachment after a delayed send can ${failure}`, async ({ page }) => {
-      await pickMode(page, "make");
+      await pickWho(page, "Kit");
       await addPicture(page, "shelf.png", { menu: false });
       const url = (await pictureUrl(page))!;
       await hold(page, "newThread", failure);
@@ -399,9 +393,8 @@ test.describe("Home's box is the chat's own", () => {
     await pasteAsFile(page);
     await homeAsk(page).fill("Summarise it");
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Manut");
     // the words went, and the file with them, in the same message
-    const sentMsg = page.getByTestId("bubble-user").last();
+    const sentMsg = (await ownChatOpen(page)).getByTestId("bubble-user");
     await expect(sentMsg).toContainText("Summarise it");
     await expect(sentMsg.getByTestId("sent-files")).toContainText("message.txt");
     // Home shown again: the file and the words went, so the box is empty and Drafts holds nothing
@@ -413,7 +406,7 @@ test.describe("Home's box is the chat's own", () => {
   });
 
   test("the same when the person left Home while the send was on its way and it then went", async ({ page }) => {
-    await pickMode(page, "make");
+    await pickWho(page, "Kit");
     await pasteAsFile(page);
     await homeAsk(page).fill("Summarise it");
     await hold(page, "newThread");
@@ -437,7 +430,7 @@ test.describe("Home's box is the chat's own", () => {
 
   for (const failure of ["refuse", "reject"] as const) {
     test(`the file's words come back as Home's draft, in front of what was typed, when the person left Home and the send then ${failure === "refuse" ? "was refused" : "failed"}`, async ({ page }) => {
-      await pickMode(page, "make");
+      await pickWho(page, "Kit");
       await pasteAsFile(page);
       await homeAsk(page).fill("Summarise it");
       await hold(page, "newThread", failure);
@@ -458,7 +451,7 @@ test.describe("Home's box is the chat's own", () => {
   }
 
   test("a Home box opened again before the send failed is handed the file's words, whole, in front of what it holds, and its next edit keeps them", async ({ page }) => {
-    await pickMode(page, "make");
+    await pickWho(page, "Kit");
     await pasteAsFile(page);
     await homeAsk(page).fill("Summarise it");
     await hold(page, "newThread", "refuse");
@@ -493,7 +486,7 @@ test.describe("Home's box is the chat's own", () => {
   });
 
   test("a paste past the limit that a Home box opened again took while the send was on its way is kept whole when the file's words come to it", async ({ page }) => {
-    await pickMode(page, "make");
+    await pickWho(page, "Kit");
     await pasteAsFile(page);
     await homeAsk(page).fill("Summarise it");
     await hold(page, "newThread", "refuse");
@@ -513,7 +506,7 @@ test.describe("Home's box is the chat's own", () => {
   });
 
   test("a box handed the file's words that holds a file of its own as well keeps what was typed first when it is left", async ({ page }) => {
-    await pickMode(page, "make");
+    await pickWho(page, "Kit");
     await pasteAsFile(page);
     await homeAsk(page).fill("Summarise it");
     await hold(page, "newThread", "refuse");
@@ -578,6 +571,8 @@ test.describe("Home's box is the chat's own", () => {
 
   test("a Chat send whose picture cannot be attached opens no chat: Home keeps the words and the picture with the reason, until the same Send goes", async ({ page }) => {
     await addPicture(page);
+    const chats = page.getByTestId("sidebar").getByTestId("menu-recent");
+    const before = await chats.count();
     await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = "the disk is full"));
     await homeAsk(page).fill("Which shelf is the jasmine candle on?");
     await homeAsk(page).press("Enter");
@@ -589,16 +584,18 @@ test.describe("Home's box is the chat's own", () => {
     await expect(box(page).getByTestId("attach-chip")).toHaveCount(1);
     expect((await sentToBuddy(page)).filter((i) => i?.kind === "send")).toEqual([]);
     expect(await canReadPicture(page, (await pictureUrl(page))!)).toBe(true);
-    // the reason is gone: the same box sends, and the chat opens with the picture in the message
+    await expect(chats).toHaveCount(before);
+    // the reason is gone: the same box sends, and the one chat it makes opens with the picture in the message
     await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = undefined));
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Manut");
-    await expect(page.getByTestId("bubble-user").last()).toContainText("Which shelf is the jasmine candle on?");
-    await expect(page.getByTestId("bubble-user").last().getByTestId("sent-files")).toBeVisible();
+    const mine = (await ownChatOpen(page)).getByTestId("bubble-user");
+    await expect(mine).toContainText("Which shelf is the jasmine candle on?");
+    await expect(mine.getByTestId("sent-files")).toBeVisible();
+    await expect(chats).toHaveCount(before + 1);
   });
 
   test("a thread that cannot be made sends nothing: the words and the picture stay, with the reason under the box, until the same Send goes", async ({ page }) => {
-    await pickMode(page, "make");
+    await pickWho(page, "Kit");
     await page.evaluate(async () => {
       const mod = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { actions: { newThread: unknown }; dispatch(a: unknown): void } };
       const s = mod.getStore();
@@ -662,7 +659,7 @@ test.describe("Home's box carries Manut's model and approval level", () => {
     // the first message starts the person's agent, which lists its models; then Home again
     await homeAsk(page).fill("hi");
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Manut");
+    await ownChatOpen(page);
     await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: hi");
     await page.getByTestId("menu-new").click();
     await homeOpen(page);
@@ -678,18 +675,64 @@ test.describe("Home's box carries Manut's model and approval level", () => {
     await expect(where.getByTestId("model-label")).toHaveText(label);
   }
 
-  test("in Chat a pick is Manut's main chat's own, as in the chat", async ({ page }) => {
-    await expect(box(page).getByTestId("model-label")).toHaveText("Opus 5.5");
+  test("an AI picked for Manut goes on into the chat Home opens and is in his main chat too, and the chat that was there keeps its own (item 383c4b)", async ({ page }) => {
+    // nobody has picked one yet, whatever the agent runs of its own accord (item 382d)
+    await expect(box(page).getByTestId("model-label")).toHaveText("Any AI");
     await pickModel(page, box(page), "Haiku 5.5");
-    expect(await sentToBuddy(page)).toContainEqual({ kind: "model", model: "haiku" });
+    await homeAsk(page).fill("Which candle sells best?");
+    await homeAsk(page).press("Enter");
+    const ai = page.getByTestId("composer-box").getByTestId("model-label");
+    await expect((await ownChatOpen(page)).getByTestId("bubble-bot")).toContainText("You said: Which candle sells best?");
+    await expect(ai).toHaveText("Haiku 5.5");
+    // the agent was told before it was asked
+    const told = await sentToBuddy(page);
+    const asked = told.findIndex((i) => i?.kind === "send" && i.text === "Which candle sells best?");
+    expect(told.slice(0, asked)).toContainEqual({ kind: "model", model: "haiku" });
+
     await openChat(page, "buddy", "Manut");
-    await expect(page.getByTestId("composer-box").getByTestId("model-label")).toHaveText("Haiku 5.5");
+    await expect(ai).toHaveText("Haiku 5.5");
+    await page.getByTestId("sidebar").getByTestId("menu-recent").and(page.getByTitle("hi", { exact: true })).click();
+    await ownChatOpen(page);
+    await expect(ai).toHaveText("Any AI");
   });
 
-  test("Make, whose Kit answers through no agent of the person's, shows no model controls, as Kit's chat shows none", async ({ page }) => {
-    await pickMode(page, "make");
-    // the box names who takes the ask, in the flow's words (item 324)
-    await expect(box(page).getByTestId("composer")).toHaveAttribute("placeholder", "What should Kit make?");
+  test("how much Manut asks is picked on Home for the next chat alone: that chat has it, his main chat and the next ask from Home ask first (item 383c4b)", async ({ page }) => {
+    const asks = page.getByTestId("composer-box").getByTestId("box-approval");
+    const levelsTold = async () => (await sentToBuddy(page)).filter((i) => i?.kind === "mode").map((i) => i?.mode);
+    await expect(asks).toHaveText("Ask");
+    await asks.click();
+    // Bypass is confirmed in the chat it is for, so a chat not made yet cannot have it
+    await expect(page.getByTestId("box-approval-opt")).toHaveText([/^Ask/, /^Plan/, /^Auto/]);
+    await page.locator('[data-testid="box-approval-opt"][data-mode="auto"]').click();
+    await expect(asks).toHaveText("Auto");
+    // it is for the chat to come: the agent of a chat there is has been told nothing
+    expect(await levelsTold()).toEqual([]);
+    await homeAsk(page).fill("Tidy the price list");
+    await homeAsk(page).press(CMD);
+    // it went with that chat, so the box asks first again, with the person still on Home
+    await expect(page.getByTestId("home-started")).toContainText("Tidy the price list");
+    await expect(asks).toHaveText("Ask");
+    await page.getByTestId("home-started-open").click();
+    await expect((await ownChatOpen(page)).getByTestId("bubble-bot")).toContainText("You said: Tidy the price list");
+    await expect(asks).toHaveText("Auto");
+    expect(await levelsTold()).toEqual(["auto"]);
+
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(asks).toHaveText("Ask");
+    await homeAsk(page).fill("Tidy the shelf plan");
+    await homeAsk(page).press("Enter");
+    await expect((await ownChatOpen(page)).getByTestId("bubble-user")).toContainText("Tidy the shelf plan");
+    await expect(asks).toHaveText("Ask");
+    await openChat(page, "buddy", "Manut");
+    await expect(asks).toHaveText("Ask");
+  });
+
+  test("Kit, who answers through no agent of the person's, shows no model controls, as Kit's chat shows none", async ({ page }) => {
+    await pickWho(page, "Kit");
+    // the box asks the same question whoever gets it, and its field's own name says who that is (item 382b)
+    await expect(box(page).getByTestId("composer")).toHaveAttribute("placeholder", "What needs doing?");
+    await expect(box(page).getByRole("textbox", { name: "Message Kit" })).toBeVisible();
     await expect(box(page).getByTestId("model-pill")).toHaveCount(0);
     await expect(box(page).getByTestId("box-approval")).toHaveCount(0);
   });
@@ -700,7 +743,7 @@ test.describe("one prompt history on Home", () => {
     await practice(page);
     await homeAsk(page).fill("first, from Home");
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Manut");
+    await ownChatOpen(page);
     await openChat(page, "nam", "Nam");
     await page.getByTestId("composer").fill("second, in Nam's chat");
     await page.getByTestId("composer").press("Enter");
@@ -744,7 +787,7 @@ test.describe("shots", () => {
       await box(page).getByTestId("attach-remove").click();
       await homeAsk(page).fill("hi");
       await homeAsk(page).press("Enter");
-      await chatOpen(page, "buddy", "Manut");
+      await ownChatOpen(page);
       await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: hi");
       await page.getByTestId("menu-new").click();
       await homeOpen(page);

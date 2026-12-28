@@ -8,6 +8,7 @@
 // hands to the account so it checks the session the way item 341c does, and nothing is read again by itself.
 import type { CloudAnswer, CloudClient, CloudResult } from "./client";
 import { refusalOf, type CompanionApi, type CompanionRefusal, type WebAnswer } from "./companion";
+import { parseMessageJob, type MessageJob } from "./given";
 import { cloudReadsEn } from "../strings/cloudReads";
 
 type Obj = Record<string, unknown>;
@@ -115,6 +116,7 @@ export interface CloudMessage {
   readonly from: "owner" | "buddy";
   readonly text: string;
   readonly at: number;
+  readonly job?: MessageJob;
 }
 
 /** One page of a `GET /v1/web/chat/threads/{id}` answer: its messages, oldest first, and where the page before starts. */
@@ -123,8 +125,11 @@ export interface ThreadPage {
   readonly next: string | null;
 }
 
-const messageOf = (m: unknown): CloudMessage | null =>
-  !isObj(m) || !plainId(m.id) || typeof m.text !== "string" || (m.from !== "owner" && m.from !== "buddy") ? null : { id: m.id, from: m.from, text: m.text, at: msOf(m.at) ?? 0 };
+const messageOf = (m: unknown): CloudMessage | null => {
+  if (!isObj(m) || !plainId(m.id) || typeof m.text !== "string" || (m.from !== "owner" && m.from !== "buddy")) return null;
+  const job = m.from === "buddy" ? parseMessageJob(m.job) : undefined;
+  return { id: m.id, from: m.from, text: m.text, at: msOf(m.at) ?? 0, ...(job ? { job } : {}) };
+};
 
 export function threadPageOf(body: Obj): ThreadPage | null {
   if (!Array.isArray(body.messages)) return null;
@@ -136,8 +141,8 @@ export function threadPageOf(body: Obj): ThreadPage | null {
   return { messages, next: plainId(body.next) ? body.next : null };
 }
 
-/** Why a reply to a task chat was not taken: the lifelong conversation's refusals, and the two a task chat adds. */
-export type TaskReplyRefusal = CompanionRefusal | "thread_full" | "thread_gone";
+/** Why a reply to a task chat was not taken: the lifelong conversation's refusals, and the four a task chat adds. */
+export type TaskReplyRefusal = CompanionRefusal | "thread_full" | "chats_full" | "chat_files_full" | "thread_gone";
 
 /** What a reply came to: written (with the messages the server wrote, the person's and Manut's answer), refused with the
  *  server's word (nothing was written), or unknown (no answer came, so the words may or may not have been written). */
@@ -165,7 +170,9 @@ export async function replyToTask(client: CloudClient, workspace: string, thread
   // does not prove the reply was refused, and the person must read the chat before trying again (CodeRabbit rule 7).
   if (status === 503 && error === "chat_unavailable") return { ok: false, kind: "unknown" };
   if (status === 404 && error === "thread_not_found") return { ok: false, kind: "refused", why: "thread_gone" };
-  if (status === 409 && error === "thread_full") return { ok: false, kind: "refused", why: "thread_full" };
+  if (status === 409 && (error === "thread_full" || error === "chats_full" || error === "chat_files_full")) {
+    return { ok: false, kind: "refused", why: error };
+  }
   return { ok: false, kind: "refused", why: refusalOf({ status, body }) };
 }
 

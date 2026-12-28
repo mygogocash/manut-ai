@@ -45,6 +45,7 @@ skill of anything repetitive). Read the one that fits before doing the work by h
 - `coderabbit-standard`: how CodeRabbit reviews here, and the rules in `.claude/rules/coderabbit-*.md` that answer what
   it flags most. Refresh them from its findings (`cr-pull.py`, `cr-stats.py`), and track the review rounds a pull
   request takes, which was a median of 3 on 6 Dec 2026.
+- `ui-review`: checking a screen before handing it over, and reviewing someone else's.
 
 Which model does what (the owner, 25 Nov): think with the strongest model, execute with a lighter one. The lead and
 any item with unsettled design or a safety rule use Opus or Fable; carrying out a clear plan uses Sonnet;

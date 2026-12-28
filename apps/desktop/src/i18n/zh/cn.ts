@@ -1,7 +1,6 @@
 import type { cn as en } from "../en/cn";
 
 export const cn: Record<keyof typeof en, string> = {
-  "cn.needs": "{bot} 需要一个 AI 账户才能回答。",
   "cn.finish": "请在终端里完成登录。",
   "cn.codex": "ChatGPT / Codex",
   "cn.nous": "Nous Portal",

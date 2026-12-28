@@ -60,4 +60,31 @@ describe("a plan node's pull request", () => {
     expect(one.boxW).toBeGreaterThanOrEqual(none.boxW);
     expect(boxText(one.boxes.length ? r.nodes[0] : r.nodes[0], r, one, one.inner, 0, M)).toMatchObject({ time: "7m", pr });
   });
+
+  it("keeps the PR badge on a 3-box-per-row 560px Plans panel under the 13px floor while omitting it when truly narrow", () => {
+    const wideMeasure: Measure = (text, font) => [...text].length * (font === "title" ? 8.8 : 7.8);
+    const prOpen = { number: 2359, state: "open" as const };
+    const prDraft = { number: 2360, state: "draft" as const };
+    const run = {
+      kind: "dag" as const,
+      nodes: [
+        node("color-tokens", { started: 0, ended: 220, pr: { number: 2353, state: "merged" } }),
+        node("theme-toggle", { started: 0, ended: 270, pr: { number: 2352, state: "merged" } }),
+        node("contrast", { deps: ["color-tokens"], state: "running", model: "deepseek/deepseek-v4.1-flash", started: 230 }),
+        node("page-styles", { deps: ["color-tokens", "theme-toggle"], state: "running", model: "claude-opus-5-5", started: 280, pr: prOpen }),
+        node("code-colors", { deps: ["color-tokens", "theme-toggle"], state: "running", model: "gpt-6.1-sol", started: 285, pr: prDraft }),
+      ],
+    };
+    const lay = layoutBoxes(run, { width: 528, measure: wideMeasure });
+    for (const [id, want] of [
+      ["page-styles", prOpen],
+      ["code-colors", prDraft],
+    ] as const) {
+      const n = run.nodes.find((x) => x.id === id)!;
+      expect(boxText(n, run, lay, lay.inner, 520, wideMeasure).pr).toEqual(want);
+    }
+    // genuinely narrow boxes still drop the PR cleanly rather than overflowing
+    const pageStyles = run.nodes.find((x) => x.id === "page-styles")!;
+    expect(boxText(pageStyles, run, lay, 100, 520, wideMeasure).pr).toBeNull();
+  });
 });

@@ -165,6 +165,9 @@ export interface ResumeSnap {
   bot: string | null;
   /** What filled the main column: the selected member's chat, a terminal session, or Home. */
   view: "chat" | "session" | "home";
+  /** The chat of `bot`'s own that was open (`ui.thread`, item 383c4e) while `view` is `"chat"`. Absent in older
+   *  snapshots and whenever a main chat, Home or a session was open. */
+  thread?: string;
   session: string | null;
   panelOpen: boolean;
   panelTab: PanelTabId;
@@ -251,6 +254,16 @@ function othersOf(v: unknown): Record<string, KeptBoxes> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 const str = (v: unknown, max = 4096): string | undefined => (typeof v === "string" && v && v.length <= max ? v : undefined);
+const THREAD_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+/** A chat thread id kept in the snapshot, or undefined when empty, over-long, unsafe as an object key, or multi-line. */
+const threadIdOf = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length > 0 && v.length <= 200 && isSafeKey(v) && !THREAD_REFUSED.test(v) ? v : undefined;
+/** Whether a draft key is an own-chat key (`fold:<bot>:<thread>`) belonging to a listed member in `bots`. */
+const ownChatDraftFor = (k: string, bots: readonly string[]): boolean => {
+  if (!k.startsWith("fold:")) return false;
+  const colon = k.indexOf(":", 5);
+  return colon > 5 && colon < k.length - 1 && bots.includes(k.slice(5, colon));
+};
 const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s);
 const withoutMessages = ({ messages: _, ...s }: SavedSession): SavedSession => s;
 
@@ -382,11 +395,15 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   // here alone, and the core's list was saved with it in the same write.
   const inCore = v.sessionsIn === SESSIONS_IN_CORE && sessions.length === 0;
   const session = typeof v.session === "string" && (sessions.some((s) => s.id === v.session) || (inCore && SESSION_ID.test(v.session))) ? v.session : null;
+  const bot = v.bot || null;
+  const view = v.view === "session" && session ? "session" : v.view === "home" ? "home" : "chat";
+  const thread = view === "chat" && bot ? threadIdOf(v.thread) : undefined;
   return {
     v: RESUME_VERSION,
     at: v.at,
-    bot: v.bot || null,
-    view: v.view === "session" && session ? "session" : v.view === "home" ? "home" : "chat",
+    bot,
+    view,
+    ...(thread ? { thread } : {}),
     session,
     panelOpen: v.panelOpen === true,
     panelTab: PANEL_TABS.includes(v.panelTab as PanelTabId) ? (v.panelTab as PanelTabId) : "details",
@@ -454,12 +471,14 @@ export const viewOnly = (snap: ResumeSnap): ResumeSnap & { sessionsIn: typeof SE
 export function forBots(snap: ResumeSnap, bots: readonly string[]): ResumeSnap {
   const known = !!snap.bot && bots.includes(snap.bot);
   const sessionKeys = new Set(snap.sessions.map((s) => `agent:${s.id}`));
-  const listed = (k: string) => bots.includes(k) || sessionKeys.has(k);
+  const listed = (k: string) => bots.includes(k) || ownChatDraftFor(k, bots) || sessionKeys.has(k);
   const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => listed(k)));
-  const { leftOut: _, unsent: __, ...rest } = snap;
+  const { leftOut: _, unsent: __, thread: savedThread, ...rest } = snap;
   const short = shortOf(snap.leftOut, drafts);
   const kept = { ...rest, drafts, ...(short.length ? { leftOut: short } : {}), ...withUnsent(wordsOf(snap.unsent, listed)) };
-  return known ? kept : { ...kept, bot: null, panelOpen: false, runsFull: false, runId: null };
+  return known
+    ? { ...kept, ...(savedThread ? { thread: savedThread } : {}) }
+    : { ...kept, bot: null, panelOpen: false, runsFull: false, runId: null };
 }
 
 /** What the snapshot is built from (resumeBoot.ts reads the app store, SESSIONS and the drafts). */
@@ -467,6 +486,7 @@ export interface ResumeInput {
   bot: string | null;
   bots: readonly string[];
   view: Ui["view"];
+  thread?: string | null;
   session: string | null;
   panelOpen: boolean;
   panelTab: PanelTabId;
@@ -499,18 +519,21 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
   });
   const ids = new Set(sessions.map((s) => s.id));
   const session = i.view === "session" && i.session && ids.has(i.session) ? i.session : null;
-  const keep = (k: string) => i.bots.includes(k) || (k.startsWith("agent:") && ids.has(k.slice(6)));
+  const keep = (k: string) => i.bots.includes(k) || ownChatDraftFor(k, i.bots) || (k.startsWith("agent:") && ids.has(k.slice(6)));
   const drafts = Object.fromEntries(Object.entries(i.drafts).filter(([k, d]) => d && keep(k)).map(([k, d]) => [k, cutDraft(d)]));
   const leftOut = shortOf(i.leftOut, drafts);
   const shop = shopIdOf(i.shop);
   const others = othersOf(i.others);
+  // Settings and the other menu pages are places you pass through: a restart opens the chat (or session) behind
+  // them. Home is where the app starts, so a restart that left it open comes back to it.
+  const view = session ? "session" : i.view === "home" ? "home" : "chat";
+  const thread = view === "chat" && i.bot ? threadIdOf(i.thread) : undefined;
   return {
     v: RESUME_VERSION,
     at: now,
     bot: i.bot,
-    // Settings and the other menu pages are places you pass through: a restart opens the chat (or session) behind
-    // them. Home is where the app starts, so a restart that left it open comes back to it.
-    view: session ? "session" : i.view === "home" ? "home" : "chat",
+    view,
+    ...(thread ? { thread } : {}),
     session,
     panelOpen: i.panelOpen,
     panelTab: i.panelTab,

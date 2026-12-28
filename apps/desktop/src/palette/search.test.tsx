@@ -128,6 +128,8 @@ describe("typed", () => {
       ["activity log", "go:activity", "openActivity()"],
       ["automations", "go:automations", "openAutomations()"],
       ["routines", "go:automations", "openAutomations()"],
+      ["memory", "go:customize", "openPage(customize)"],
+      ["connections", "go:customize", "openPage(customize)"],
     ] as const;
     for (const [q, id, call] of cases) {
       calls.length = 0;

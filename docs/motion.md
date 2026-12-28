@@ -24,12 +24,47 @@ Where a choice is left open, restraint decides: slower in, quicker out; small di
 curve's own small overshoot; nothing that moves twice; nothing that moves because the pointer passed over it except
 the Hover fade.
 
-## The curve
+## The curves and springs
 
-| Token | Value | For |
-| --- | --- | --- |
-| `--aui-ease` | `cubic-bezier(.22, 1.25, .36, 1)` | Entrances, presses, the switch, a word rolling. It overshoots by about 2% and comes back |
-| `--ease-plain` | `cubic-bezier(.22, 1, .36, 1)` | Fades, bars, meters, and anything that moves the layout (a panel, a column, a row), so no number, edge or line of text bounces |
+Plain cubic-bezier declarations come first outside `@supports` so engines without CSS `linear()` (Safari before 17.2,
+macOS 11 through 14.1, iOS 17.0) keep a smooth curve; `@supports (transition-timing-function: linear(0, 1))` layers the
+three sampled springs over them.
+
+| Token | Plain fallback | Sampled spring (`@supports`) | Damping ratio, stiffness, damping (mass 1) | Overshoot | For |
+| --- | --- | --- | --- | --- | --- |
+| `--aui-ease` | `cubic-bezier(0.22, 1.25, 0.36, 1)` | n/a | n/a | about 2% | Entrances, the switch, a word rolling |
+| `--ease-plain` | `cubic-bezier(0.22, 1, 0.36, 1)` | n/a | n/a | none | Press down, fades, bars, meters, and plain layout transitions |
+| `--spring-press` | `cubic-bezier(0.22, 1.25, 0.36, 1)` | 22-stop `linear(...)` | 0.5; 576, 24 | 16% of a 3% travel (under half a pixel on a 44 px button) | Press up on every button; never anything not under a finger |
+| `--spring-glide` | `cubic-bezier(0.22, 1, 0.36, 1)` | 18-stop `linear(...)` | 0.86; 400, 34.4 | 0.5% | The mark of what is chosen; a sheet let go; never an approval card |
+| `--spring-move` | `cubic-bezier(0.22, 1, 0.36, 1)` | 18-stop `linear(...)` | 1; 400, 40 | none | Rows, cards and sheets that change place; never a sum or a waiting ask on its own |
+
+## The motion foundation values (M0)
+
+This table sets the foundation values for direct interaction and layout moves. It explicitly replaces two older lines in
+the board table below:
+
+- **Replaces Press "0.2 s"**: a button now presses down in 80 ms on `--ease-plain` (colour changes at once so the
+  answer to a press is never later than before) and springs back in 420 ms on `--spring-press`. The legacy `--move-press`
+  (0.2 s) stays only for the switch track fill and existing panel slides.
+- **Replaces Hover "in only" for single buttons**: a single button's hover colour now fades out in 120 ms
+  (`--tr-hover-out` via `--tr-button`). Rows in a list are not in the button list and still drop their hover fill at once
+  so no trail follows the pointer.
+
+| Name | Value | Tokens | For | Never |
+| --- | --- | --- | --- | --- |
+| Press down | 80 ms, `--ease-plain`, to 97% (round send 94%) | `--move-press-down`, `--tr-press-down`, `--press-by`, `--press-by-round` | Every button | A card, a row |
+| Press up | 420 ms, `--spring-press` | `--move-press-up`, `--tr-press-up`, `--tr-press` | Every button | Anything that is not under a finger |
+| Glide | 320 ms, `--spring-glide` | `--move-glide`, `--tr-glide` | The mark of what is chosen; a sheet let go | An approval card |
+| Move | 360 ms, `--spring-move`, no overshoot | `--move-move`, `--tr-move` | Rows, cards, sheets that change place | A sum, a waiting ask on its own |
+| Fade in | 150 to 180 ms (token 160 ms), `--ease-plain` | `--move-fade-in`, `--tr-fade-in` | Things that appear in place | |
+| Fade out | 120 to 150 ms (token 150 ms; button hover out 120 ms), `--ease-plain` | `--move-fade-out`, `--tr-fade-out`, `--move-hover-out`, `--tr-hover-out` | Things that leave; single-button hover out | List-row hover out (drops at once) |
+
+What stays untouched by these values:
+
+- Approval presses remain held for 0.7 s (`OPENED_HOLD_MS = 700`), and approval settlement stays in `packages/approval-core`.
+- Sums of money change at once and never roll or count up.
+- Only work in progress loops, and a hidden window pauses every loop.
+- Team faces keep their own rules.
 
 ## The moves
 
@@ -38,11 +73,11 @@ the Hover fade.
 | Rise | 0.5 s, each item 50 ms after the last (at most four steps), 8px | `var(--anim-rise)`, `.mo-rise` with `--i` | Something arrives: chips, rows, cards, a toast, a run's boxes | On an ask, an error or a sum of money; on anything already on screen |
 | Settle | 0.45 s | `var(--anim-settle)`, `.mo-settle` | A decision lands in its row; a thread's done mark | On the ask itself before it is decided |
 | Fill | 0.9 s, plain ease | `var(--anim-fill)`, `.mo-fill` | A bar or a meter fills | On anything that is not a measure |
-| Press | 0.2 s, 97% while held (the round send button 94%, as the kit's) | motion.css's Press list | Every button: primary, quiet, icon, send, a close × | Rows, chips, tabs, links: they answer with Hover only |
+| Press | 80 ms down (`--ease-plain`, to 97%; round send 94%, colour at once), 420 ms up (`--spring-press`); replaces older 0.2 s Press | motion.css's Press list (`--tr-press-down`, `--tr-press`, `--tr-button`) | Every button: primary, quiet, icon, send, a close × | Rows, chips, tabs, links: they answer with Hover only |
 | Switch | 0.25 s on the curve; the track's fill fades in 0.2 s | `var(--tr-switch-thumb)`, `var(--tr-switch-track)`; `var(--tr-switch)` for a chevron turning | A switch's thumb; a disclosure chevron (as the kit's accordion) | |
-| Hover | 0.15 s, plain ease, in only | Global `:hover` rule; `var(--tr-hover)`, `var(--tr-control)` | A fill, an edge or a text colour fading in under the pointer | A leaving fade: the fill goes at once when the pointer leaves |
+| Hover | 0.15 s in (`--ease-plain`); single buttons fade out in 120 ms (`--tr-hover-out`), replacing older "in only" for buttons; list rows still drop at once | Global `:hover` rule; `var(--tr-hover)`, `var(--tr-control)`, `var(--tr-button)` | A fill, an edge or a text colour fading in under the pointer | A leaving fade on list rows, which still drop at once so no trail follows the pointer |
 | Shimmer | 2.4 s loop | `var(--anim-shimmer)`, `.mo-shimmer` | The working line, and the status capsule's word | Anything not being worked on now |
-| Pulse | 1.6 s loop | `var(--anim-pulse)`, `.mo-pulse` | The working dot (a run, a session starting, the microphone on, the typing dots in turn, the status capsule's dots in turn) | A dot that waits for the person (Needs you): it stays still |
+| Pulse | 1.6 s loop | `var(--anim-pulse)`, `.mo-pulse` | The working dot (a run, a session starting, work given out in a chat, the microphone on, the typing dots in turn, the status capsule's dots in turn) | A dot that waits for the person (Needs you): it stays still |
 | Roll | 12 s loop, five words | `var(--anim-roll)`, `.mo-roll` | The working words. One step of it (a line up, the old line leaving quicker) is the activity ticker | |
 | Loading | 1.6 s loop | `var(--anim-loading)`, `.mo-loading` | A page, a picture or a list while it loads | |
 | Spin | 0.8 s loop | `var(--anim-spin)`, `.mo-spin` | A busy spinner: the kit's `.spin`, the one loop the board does not draw | Anything that is done or waiting |
@@ -80,17 +115,21 @@ Decided once in `src/lib/firstPaint.ts`; a page only names what it has, with att
 ## Reduced motion
 
 One block in motion.css. Every animation ends at once in its end state (0.01 ms, one iteration, no delay) and no
-transition runs. It ends moves rather than removing them, so a part that waits for a move's end (the ticker's old line,
-a leaving overlay) still hears that it ended, and a loop stands on its still frame. The shimmer becomes plain grey
-text. A stylesheet's own reduced-motion block may only say what that still frame looks like (the typing dots at rest,
-no dash on a run's edges). A held button still shows its 97%, as the kit's does, since that is a state, not a move.
+transition runs. Inside that same block, `:root` also sets `--spring-press`, `--spring-glide` and `--spring-move` to
+`linear` and every new duration token (`--move-press-down`, `--move-press-up`, `--move-glide`, `--move-move`,
+`--move-fade-in`, `--move-fade-out`, `--move-hover-out`) to `0ms` so scripts reading custom properties also see no
+movement and no bounce. It ends moves rather than removing them, so a part that waits for a move's end (the ticker's
+old line, a leaving overlay) still hears that it ended, and a loop stands on its still frame. The shimmer becomes plain
+grey text. A stylesheet's own reduced-motion block may only say what that still frame looks like (the typing dots at
+rest, no dash on a run's edges). A held button still shows its 97%, as the kit's does, since that is a state, not a
+move. Every hold timer (`OPENED_HOLD_MS = 700`) stays as long as before.
 
 ## The rule the tests keep
 
 `src/theme/motionRule.test.ts` reads every stylesheet under `apps/desktop/src` but motion.css, and the kit's controls
 (`packages/ui-kit/controls.css`, item 321), whose buttons `.k-btn` and `.k-send` are in the Press list. It fails on:
 
-- a `cubic-bezier(` or `steps(` typed by hand;
+- a `cubic-bezier(`, `steps(` or `linear(` typed by hand (while `linear-gradient(` remains allowed);
 - a time (`0.2s`, `80ms`) or a timing word (`ease`, `linear`, `ease-out`...) in a transition or an animation;
 - a `@keyframes` or an animation that is not a named move (`rise`, `pop`, `grow`, `shim`, `pulse`, `roll6`, `spin`,
   `leave`);
@@ -113,7 +152,7 @@ and `face.ts`; the redesign's Face component), and it moves by that package's ow
 Only work loops: a member at work types, on a 1 s loop. Done raises both hands once and join waves once, each in 0.6 s
 (the redesign's bundle says 0.9 s; why 0.6 is in `docs/decisions/322-redesign-faces.md`). Ask holds a hand up, still;
 paused closes the eyes and greys the face, still; idle does not move. A face shows a state only where the status word is
-written beside it (Team, the side menu's team, Home's Working now and Needs you, the Needs you page and list), and below
+written beside it (Team, the side menu's team, Home's Needs you and At work now, the Needs you page and list), and below
 24px, or over a member's own picture, the state's dot says it too: amber for ask, blue for work, green for done, each still.
 In the side menu a member at work is said by what they are doing and "Now", with the word Working in the row's name.
 

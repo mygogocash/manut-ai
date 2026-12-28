@@ -252,13 +252,13 @@ GitHub's delivery log shows.
   with only a key's part masked), and a command that already holds the mask's `•` cannot be told from a masked one; when
   either fails the command is shown as it is, and the card says it may hold a key. Such a command never leaves the Mac:
   the phone gets it marked `keyed`, with no command and no folder, offers only No, and says only the Mac can allow it; a
-  notification says only that a command may hold a key; Home offers no Approve beside it. Characters that do not show,
+  notification says only that a command may hold a key. Characters that do not show,
   or that reorder what does (direction embeddings, overrides and isolates, zero-width spaces and joiners, the byte order
   mark, the soft hyphen, tag characters, control characters but a tab and a line break: secrets.json `hidden`), are each
   replaced by a visible mark such as `⟨U+202E⟩` in the command form and its twin, and in every text of an ask (its title,
   folder, plan, question and choices) on the card, the phone, Home, Needs you and a notification (`revealHidden`), so a
   command reads in the order it runs (item 121). The card and the phone (`hidden`) say the command holds hidden
-  characters, a masked value stops at one, and Home offers no Approve beside such a command. The desktop's card draws the
+  characters, and a masked value stops at one. The desktop's card draws the
   message of a reply apart from the command (item 380b), exactly as it would be sent: a key in it is shown, not masked, and
   the card says that the message may hold a key or a password. A token-shaped word is
   masked only when it is a whole word with a key's shape, so a command's own operand (`rm -rf sk-releases-backup`) is

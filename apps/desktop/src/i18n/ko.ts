@@ -60,6 +60,7 @@ import { find } from "./ko/find";
 import { folderPerm } from "./ko/folderPerm";
 import { gate } from "./ko/gate";
 import { gathered } from "./ko/gathered";
+import { given } from "./ko/given";
 import { google } from "./ko/google";
 import { gpt } from "./ko/gpt";
 import { gptoffer } from "./ko/gptoffer";
@@ -107,6 +108,7 @@ import { mp } from "./ko/mp";
 import { nav } from "./ko/nav";
 import { nc } from "./ko/nc";
 import { needs } from "./ko/needs";
+import { news } from "./ko/news";
 import { nextstep } from "./ko/nextstep";
 import { note } from "./ko/note";
 import { older } from "./ko/older";
@@ -274,6 +276,7 @@ export const ko: Record<Key, string> = {
   ...folderPerm,
   ...gate,
   ...gathered,
+  ...given,
   ...google,
   ...gpt,
   ...gptoffer,
@@ -321,6 +324,7 @@ export const ko: Record<Key, string> = {
   ...nav,
   ...nc,
   ...needs,
+  ...news,
   ...nextstep,
   ...note,
   ...older,

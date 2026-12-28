@@ -32,6 +32,10 @@ export const switchesWords = {
         "confirmations are recorded as payments. Set Stripe's two keys first. The slip form works either way." },
     { flag: "shopFeed", name: "Live feed",
       does: "A connected desktop sees a change at a workspace within seconds, instead of at its next read a minute later." },
+    { flag: "chatJobs", name: "Jobs asked for in the chat",
+      does: "What an owner asks for in Manut's chat is read into one job, and the team member whose work it is starts on it. " +
+        "The team only prepares: anything sent or posted still asks first. Each reading is one more small model call billed to " +
+        "the workspace's monthly cap, and so is the job. Needs Manut's chat and Cloud work on too." },
     { flag: "artifactLinks", name: "Artifact links",
       does: "Pages published as links that anyone with the link can open. Needs ARTIFACT_ORIGIN set as well." },
     { flag: "skillLinks", name: "Skill links",

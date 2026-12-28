@@ -91,13 +91,13 @@ export interface AskPlace {
   readonly access?: HelperAccessSnapshot | null;
 }
 
-/** Selector matching any open waiting card in the timeline for post-settlement focus handoff (item 363). */
-const WAITING_CARD_SELECTOR = '[data-testid="card-approval"], [data-testid="card-clarify"], [data-testid="card-interview"]';
+/** Selector matching any open waiting card in the timeline for post-settlement focus handoff (item 363, 383d). */
+const WAITING_CARD_SELECTOR = '[data-testid="card-approval"], [data-testid="card-grouped-reply"], [data-testid="card-clarify"], [data-testid="card-interview"]';
 
 const comesAfter = (anchor: Element, el: Element): boolean => (anchor.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
 /** Finds the next waiting card after `anchor` in DOM order, wrapping to the first remaining waiting card in the same container. */
-function nextWaitingCard(anchor: HTMLElement | null): HTMLElement | null {
+export function nextWaitingCard(anchor: HTMLElement | null): HTMLElement | null {
   if (!anchor) return null;
   // On Needs you it is the next place J stops at below this one, and it never goes round to the top: a number key answers the card that has
   // the focus, and the first card may be out of sight there.
@@ -111,7 +111,7 @@ function nextWaitingCard(anchor: HTMLElement | null): HTMLElement | null {
 }
 
 /** Finds an enabled chat composer in the same pane (or document) as fallback focus target when no waiting card remains. */
-function enabledComposer(anchor: HTMLElement | null): HTMLElement | null {
+export function enabledComposer(anchor: HTMLElement | null): HTMLElement | null {
   const pane = anchor?.closest(".pane");
   const doc = anchor?.ownerDocument ?? document;
   return (
@@ -122,14 +122,14 @@ function enabledComposer(anchor: HTMLElement | null): HTMLElement | null {
 
 /** On Needs you, gives the focus that a card had when it closed to the next card below, else to the card's own line. The next card is brought
  *  into view after the person's own answer (`own`) only: an ask that ended by itself never moves the page under someone who has read on. */
-function focusNextOnPage(line: HTMLElement | null, own: boolean): void {
+export function focusNextOnPage(line: HTMLElement | null, own: boolean): void {
   const next = nextWaitingCard(line);
   if (focusIfLost(next ?? line) && own) next?.scrollIntoView?.({ block: "nearest" });
 }
 
 /** Whether this blur took the focus out of its card: to another control or, on Needs you, to nothing, as a press on blank space does. A window
  *  that is left keeps its focus, and of a control that goes with the card's own change React tells no blur. */
-function focusLeft(e: FocusEvent<HTMLElement>, onPage: boolean): boolean {
+export function focusLeft(e: FocusEvent<HTMLElement>, onPage: boolean): boolean {
   return !e.currentTarget.contains(e.relatedTarget ?? (onPage ? document.activeElement : e.currentTarget));
 }
 
@@ -152,14 +152,14 @@ function CardHead({ title, place, ids }: { title: string; place?: AskPlace; ids:
 }
 
 /** The ids of what a card asks and of the line under it, for what describes the card and its way to the chat. */
-function useHeadIds(): { readonly ask: string; readonly since: string } {
+export function useHeadIds(): { readonly ask: string; readonly since: string } {
   const id = useId();
   return { ask: `${id}-ask`, since: `${id}-since` };
 }
 
 /** The way from a card on Needs you to the chat it was asked in, for what came before it. A card the person may not answer has none: its
  *  chat's card reads no access of its own (item 1134). */
-function OpenChat({ place, askId }: { place?: AskPlace; askId: string }) {
+export function OpenChat({ place, askId }: { place?: AskPlace; askId: string }) {
   if (!place || place.barred !== undefined) return null;
   return (
     <button type="button" className="card-btn soft quiet card-open" onClick={place.open} aria-describedby={askId} data-testid="needs-open">
@@ -170,7 +170,7 @@ function OpenChat({ place, askId }: { place?: AskPlace; askId: string }) {
 }
 
 /** Formats the settled line text for an approval card: optional phone/link origin, honest status ("Sent" only when confirmed), and local time (item 363). */
-function settledText(bot: string, item: ApprovalItem): string {
+export function settledText(bot: string, item: ApprovalItem): string {
   const resolved = item.resolved;
   if (!resolved) return "";
   const kitText = kitDoneText(bot, item.request_id);
@@ -192,7 +192,7 @@ function settledText(bot: string, item: ApprovalItem): string {
 }
 
 /** Masks secret tokens and reveals hidden or bidi control characters before rendering approval metadata (item 363). */
-function shownMeta(text: string): string {
+export function shownMeta(text: string): string {
   return revealHidden(maskSecrets(text));
 }
 
@@ -341,7 +341,7 @@ function ShownCommandBlock({ command }: { command: string }) {
 }
 
 /** The plain notes under a command, or under a message (item 380b): it may hold a key, it holds hidden characters (item 121). */
-function CommandNotes({ unmasked, hidden, message = false }: { unmasked: boolean; hidden: boolean; message?: boolean }) {
+export function CommandNotes({ unmasked, hidden, message = false }: { unmasked: boolean; hidden: boolean; message?: boolean }) {
   return (
     <>
       {unmasked && (
@@ -434,7 +434,7 @@ function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | n
 }
 
 /** What a pressed answer says while it is on its way. */
-function OnItsWay() {
+export function OnItsWay() {
   return (
     <>
       <Spinner size={12} tone="current" />
@@ -447,7 +447,7 @@ function OnItsWay() {
 function Line({ icon, text, detail, testid, landed, ok, lineRef }: { icon: string; text: string; detail?: string; testid: string; landed?: boolean; ok?: boolean; lineRef?: RefObject<HTMLDivElement | null> }) {
   return (
     // `lineRef` makes the line a place focus can be handed to (tabIndex -1: reachable by script, not a tab stop)
-    <div ref={lineRef} tabIndex={lineRef ? -1 : undefined} className={`line card-line${ok ? " ok" : ""}${landed ? " landed" : ""}`} data-testid={testid}>
+    <div ref={lineRef} tabIndex={lineRef ? -1 : undefined} className={`line card-line${ok ? " ok" : ""}${landed ? " landed" : ""}`} data-testid={testid} title={detail ? `${text} · ${detail}` : text}>
       <span className="line-ic">{icon}</span>
       <span className="line-t">
         {text}
@@ -834,8 +834,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
     setErr(null);
     clearAskNote(item.request_id);
     try {
-      // Home's Approve, and Approve on a notification, settle through this same call (respond.ts), so there is one way an
-      // approval is answered.
+      // Approve on a notification settles through this same call (respond.ts), so there is one way an approval is answered.
       const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card", barred: barredNow });
       if (pickGen.current !== mine) return;
       // the rule is kept only once the ask itself was taken: an approval covers this one ask, the rule the next ones

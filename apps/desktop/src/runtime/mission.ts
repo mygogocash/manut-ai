@@ -50,6 +50,12 @@ export interface JobRow {
   /** Show older read it, so it is told as it stood then: only the newest read is read again. It is listed with the others, and no screen
    *  says from it what is so now, who works or who needs a look (docs/runtime-adapter.md, "Older tasks"). Left out for every other job. */
   older?: true;
+  /** how long the work took, not counting waits for the owner, as the job's own page says it. Left out (or null) while the work goes on,
+   *  and wherever the runtime does not know. */
+  tookSeconds?: number | null;
+  /** On a stopped job: none of it went out, and the runtime knows that for certain. Left out when something did, may have or still can,
+   *  and by a runtime that cannot tell, so no screen says "Nothing was sent" on a guess. */
+  unsent?: true;
 }
 
 /** How a message to one customer stands. `waiting` has not gone out yet. */
@@ -100,7 +106,7 @@ export interface Job extends JobRow {
   recipients: JobRecipient[];
   /** integer satang the whole job cost; the sum of its steps' */
   costSatang: number;
-  /** how long the work took, not counting waits for the owner; null while it still runs */
+  /** how long the work took, not counting waits for the owner; null while it still runs or when it is not known */
   tookSeconds: number | null;
   trace: TraceStep[];
   /** who the page's "Ask about this job" goes to, a new conversation with them, when it is not the member who did the job: on

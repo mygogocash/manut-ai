@@ -52,7 +52,7 @@ export function DraftsView({ rows, dropped, onUndo }: { rows: DraftRow[]; droppe
   if (!rows.length && !dropped) return null;
   return (
     // a region, not a section: Home's first section (Needs you) keeps its place under the suggestions (home.css)
-    <div className="wide drafts" role="region" aria-labelledby="home-drafts-h" data-testid="home-drafts">
+    <div className="drafts" role="region" aria-labelledby="home-drafts-h" data-testid="home-drafts">
       <div className="band">
         <h2 id="home-drafts-h">{t("drafts.title")}</h2>
         <span>{t("drafts.count", { n: rows.length, max: STASH_MAX })}</span>

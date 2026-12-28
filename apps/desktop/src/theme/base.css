@@ -75,7 +75,7 @@ a {
 }
 ::-webkit-scrollbar-thumb {
   background: var(--scrollbar);
-  border-radius: 4px;
+  border-radius: var(--rad-pill);
 }
 ::-webkit-scrollbar-track {
   background: transparent;

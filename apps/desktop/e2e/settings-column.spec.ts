@@ -137,7 +137,13 @@ test("the text is on the scale, groups are quiet headings over bordered cards in
     };
   });
   expect(look.small).toEqual([]);
-  expect(look.band).toEqual({ transform: "none", spacing: "normal", weight: "600", size: "12.5px", height: 24 });
+  expect({ transform: look.band.transform, spacing: look.band.spacing, weight: look.band.weight, height: look.band.height }).toEqual({
+    transform: "none",
+    spacing: "normal",
+    weight: "600",
+    height: 24,
+  });
+  expect(parseFloat(look.band.size)).toBeCloseTo(12.5 * 1.0833, 1);
   expect(look.bandBg).toBe("rgba(0, 0, 0, 0)");
   expect(look.grpBorderWidth).toBe("1px");
   expect(Math.min(...look.rows)).toBeGreaterThanOrEqual(44);
@@ -145,7 +151,7 @@ test("the text is on the scale, groups are quiet headings over bordered cards in
   for (const h of look.buttons) expect(h).toBe(34);
   expect(look.fields.length).toBeGreaterThan(0); // the quiet hours' two time fields
   for (const h of look.fields) expect(h).toBe(40);
-  expect(look.body).toBe("14px");
+  expect(parseFloat(look.body)).toBeCloseTo(14 * 1.0833, 1);
   expect(look.page).toBeLessThanOrEqual(696);
 });
 
@@ -158,7 +164,8 @@ test("Settings' segmented switches are the kit's 28px pill", async ({ page }) =>
   };
   await settings(page, "appearance");
   const theme = await page.getByTestId("theme-seg").getByRole("radio", { name: "System" }).evaluate(pill);
-  expect(theme).toEqual({ height: 28, size: "13px", weight: "500", radius: true });
+  expect({ height: theme.height, weight: theme.weight, radius: theme.radius }).toEqual({ height: 28, weight: "500", radius: true });
+  expect(parseFloat(theme.size)).toBeCloseTo(13 * 1.0833, 1);
 });
 
 test("dark: the Appearance preview's chip reads, dark words on the light accent", async ({ page }) => {

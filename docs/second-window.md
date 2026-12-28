@@ -46,7 +46,7 @@ is `73bcecd6` on `docs/second-window-design`.
 | `src/main.tsx`, `src/sessions/sessions.ts:getSessions`, `src/sessions/host.tauri.ts:reset` | Startup resets `session_close_all`, `chat_close_all` and previews, restores sessions, starts terminal links/share, phone access and snapshots. Running this entry normally in a second webview could stop existing work and duplicate services. |
 | `src/state/chatRoutes.ts`, `src/sessions/sessions.ts:registerRoute` | Session routes contain closures leading to the live agent. Moving only AppState would leave these behind or recreate another agent owner. |
 | `src/chat/cards/respond.ts:settleApproval`, `src/state/createStore.ts:respondApproval` | The button calls the store, which uses its current chat route or `approval.respond`; it marks resolved after success. `settleApproval` itself is not a concurrency lock. |
-| `src/pages/NeedsPage.tsx`, `src/pages/HomePage.tsx`, `src/state/store.ts:approveFromNotification`, `src/remote/serve.ts` | Needs you was an index opening the chat's card when this was read; since item 380d it draws the card itself and answers through the same call (`decisions/380d-answer-in-place.md`). Home, allowed system-notification actions and the paired phone already have decision entry points. Multi-window work must preserve one settlement path across all of them. |
+| `src/pages/NeedsPage.tsx`, `src/pages/HomePage.tsx`, `src/state/store.ts:approveFromNotification`, `src/remote/serve.ts` | Needs you was an index opening the chat's card when this was read; since item 380d it draws the card itself and answers through the same call (`decisions/380d-answer-in-place.md`). Allowed system-notification actions and the paired phone already have decision entry points, and so did Home until item 382c. Multi-window work must preserve one settlement path across all of them. |
 | `packages/approval-core/src/in-memory-store.ts`, `transitions.ts`, `standing.ts` (repo root) | Pending records leave that state once, with role, revision, option, expiry and running-attempt checks. A synchronized copy of two approval stores would still violate the invariant. |
 | `src/sessions/terminals.ts`, `src/terminal/terms.ts`, `src/sessions/host.ts`, `src/terminal/host.ts` | Both session terminals and panel shells have page-owned xterms and callbacks. A Tauri Channel carries output to the page that started it; acknowledgements are once per output message. DOM/xterm objects cannot move between webviews. |
 | `src/sessions/term/engine.ts`, `park.ts`, `history.ts` | There is an existing serialize/restore mechanism with cursor, tab-stop and Kitty extras and explicit unsupported states. Saved history alone excludes modes and the alternate screen and cannot reattach a live TUI. |
@@ -121,7 +121,7 @@ main; a view cannot turn a projected filename into an arbitrary filesystem reque
 
 1. A display assignment gives one window the lane's interactive transcript, including its ask cards.
    During transfer the old view loses its buttons before the new view gains them. Main's Needs you
-   still shows the ask once, as a card without buttons; Home's quick Approve must be suppressed for that detached lane.
+   still shows the ask once, as a card without buttons, and Home lists it, as it lists every ask, with nothing to answer it by.
    `jumpToAsk` and the registered chat route focus the assigned window and scroll its card there.
    Questions, helper/reach cards and other action cards follow the same assignment rule.
 2. Main issues an ask render receipt for the exact request and presentation version it published.
@@ -304,12 +304,12 @@ Reloading main, losing a publish's answer after the shell took it, and a changed
 
 ### Asks settled once, implemented in 163e
 
-The one settlement entry is `settleApproval` (`chat/cards/respond.ts`), which the card, Home's Approve, Approve on a notification, the
-paired phone, Kit's dial and a lane's window all reach. `settleApprovalOutcome` is the same call returning what became of the ask:
+The one settlement entry is `settleApproval` (`chat/cards/respond.ts`), which the card, Approve on a notification, the paired
+phone, Kit's dial and a lane's window all reach. `settleApprovalOutcome` is the same call returning what became of the ask:
 `accepted` (the runtime took this caller's choice), `elsewhere` (someone else settled it, it ended, or it is gone), `refused` (nothing
 taken, the ask still waits) or `unknown` (no reply came, or the call failed after it began); `settleApproval` is that as the one line
 every caller read before, null only for `accepted`. Before the first await it judges the ask against the store's own item (open, not
-outdated, the choice offered, the shop the caller saw, what the caller saw, and for the card, Home and a notification that the lane's
+outdated, the choice offered, the shop the caller saw, what the caller saw, and for the card and a notification that the lane's
 asks are not held by another window) and reserves `(chat, request)` in a book kept per store. A second choice waits and hears the
 real outcome; a refused first lets the second's own choice have its turn; a first whose reply never came tells the second it is
 unknown. `respondApproval` answers `{ ok, code }` so the entry can read the runtime's own word. It stays the only caller of the
@@ -318,7 +318,7 @@ store's route to the runtime, and `chat/cards/settleOnce.test.ts` pins that no f
 
 `windows/askDisplay.ts` says which surface holds a lane's live buttons. `bindOwnerLane` takes them from main before the first live
 ask is published (`LaneAccess.hold`) and gives them back after `stop()` has cleared the binding's receipts. The card in main shows
-"Answer this in the other window" in place of its buttons, Home's Approve is not drawn for the lane (its Needs you row stays),
+"Answer this in the other window" in place of its buttons, Home's row for the ask stays and its Look brings that window forward,
 a notification for the lane has Look first and no Approve, and Needs you keeps the ask's card, without its buttons and with the same words in their place (item 380d). Not done: Look first and
 `jumpToAsk` focusing the window that holds the lane (163l). A question's answer from a window is item 265's (below).
 
@@ -660,7 +660,7 @@ often it is asked. Nothing ends: the agent, the terminal, the preview and the la
 shows, unminimizes and focuses the secondary only when the registry holds it for exactly that target, and says whether it did; `windows_focus_main`
 is the tray's Open (it also gives the Dock icon back to an app running as a machine). The page side is `windows/holder.ts`, a leaf the store, the
 notification code and the terminal links ask, with the display installing the one forwarder. It is reached by the store's `jumpToAsk` (Needs you's Open the chat,
-Home's Look first, the ask key, Answer Kit) and `openSession` (a row, the palette, a notification for a session, the lane switcher; main's own change of view after something it did, the next session
+Home's Look, the ask key, Answer Kit) and `openSession` (a row, the palette, a notification for a session, the lane switcher; main's own change of view after something it did, the next session
 once one closes, passes `{ automatic: true }` and moves no window), by a notification's Look first and
 a click (`Handlers.forward`: one click moves one window, and main is not raised first), by the approve fallback, by a terminal link
 (`followTermLink`), by asking to open the lane or terminal that is already in the window ("Asking for the target already there focuses it"), and by

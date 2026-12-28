@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
-import { answerSlot, answerSoFar, askOpen, getStore, liveLabel, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
+import { answerSlot, answerSoFar, askOpen, getStore, liveLabel, selectTimeline, turnHasActivity, useStore, type ApprovalItem, type TimelineItem } from "../../state/store";
 import { getDraft } from "../../app/drafts";
 import { editBack } from "../../state/queue";
 import { slots } from "../../features";
@@ -34,6 +34,9 @@ import { liveFaceRow, turnWaits } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
+import { GroupedReplyCard } from "../cards/GroupedReplyCard";
+import { isEditingAsk, useEditingAsksRev } from "../cards/AskChange";
+import { useReplyGroups } from "../cards/useReplyGroups";
 import { HelpersAskCard } from "../../jobs/HelpersCard";
 import { HelpersRestartCard } from "../../jobs/HelpersRestartCard";
 import { ReachAskCard } from "../../jobs/ReachCards";
@@ -46,6 +49,10 @@ import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
 import { useArrivals } from "./arrival";
 import { ChatFind } from "../find/ChatFind";
+import { GivenLine } from "../given/GivenLine";
+import { useGiven } from "../given/useGiven";
+import { handReturned } from "./boxWords";
+import { retryFilesOf, useRetryFilesRev } from "./retryFiles";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
@@ -103,6 +110,8 @@ export function Timeline({
   after?: ReactNode;
 }) {
   const s = useStore();
+  // Subscribe so Try again updates immediately when kept retry files are stored, dropped or cleared.
+  useRetryFilesRev();
   const items = selectTimeline(s, bot.name);
   const chat = s.chats[bot.name];
   const notReady = useBotReady(bot.name).status === "not";
@@ -180,7 +189,7 @@ export function Timeline({
   const working = !!chat?.turn || typing;
   const sayable = lastAnswerOf(items.filter((i) => !(i.kind === "assistant" && i.partial))).id;
   const watch = useRef(startWatch(bot.name, sayable, working));
-  const [said, setSaid] = useState("");
+  const [said, setSaid] = useState<ReactNode>("");
   useEffect(() => {
     const next = watchAnswers(watch.current, bot.name, sayable, working);
     watch.current = next.watch;
@@ -216,6 +225,8 @@ export function Timeline({
     heard.current = next.heard;
     for (const end of next.say) setSaid(endWords(end, member));
   }, [bot.name, ends, member, loaded]);
+  // the lines where a request was given to a member of the team: one read of the jobs for all of them, and what changes in them is said here
+  const given = useGiven(bot.name, items, setSaid);
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
@@ -227,6 +238,26 @@ export function Timeline({
   const drawn = useMemo(() => drawnItems(items, versions.hidden), [items, versions.hidden]);
   const nav = useTimelineNav(ref, drawn, bot.name, pinned);
   const { measure } = nav;
+  // Subscribe so ChangeEditor mount/unmount updates reply grouping without unmounting an open editor.
+  useEditingAsksRev();
+  // Up to three replies prepared together by one member for different customers share one approval card (item 383d).
+  const replyPlan = useReplyGroups(`${bot.name}\0${s.shops.current ?? ""}`, items, (it) =>
+    !hideOpenAsks && it.kind === "approval"
+      ? { key: it.id, bot: bot.name, item: it, open: askOpen(chat?.items ?? [], it), editing: isEditingAsk(bot.name, it.id) }
+      : null,
+  );
+  const { groupByFirst, groupedRest, dividerHidden } = useMemo(() => {
+    const firstMap = new Map<string, { batchKey: string; items: ApprovalItem[] }>();
+    const rest = new Set<string>();
+    for (const slot of replyPlan.slots) {
+      if (slot.kind !== "group") continue;
+      const list = slot.entries as ApprovalItem[];
+      firstMap.set(list[0].id, { batchKey: slot.batchKey, items: list });
+      for (let j = 1; j < list.length; j += 1) rest.add(list[j].id);
+    }
+    const hidden = rest.size ? new Set([...versions.hidden, ...rest]) : versions.hidden;
+    return { groupByFirst: firstMap, groupedRest: rest, dividerHidden: hidden };
+  }, [replyPlan.slots, versions.hidden]);
   const keptFiles =
     lastUserAt >= 0 && items.slice(lastUserAt + 1).some((i) => i.kind === "activity" && i.turn.steps.some((st) => st.diff?.length));
 
@@ -262,8 +293,9 @@ export function Timeline({
     // or the window does. Its scrollTop stays as it was then, so without this the newest lines of a column at its bottom went
     // under the box, and no scroll event came to say so.
     ro.observe(el);
-    // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back
-    for (const row of el.querySelectorAll(".row-assistant, .row-activity")) ro.observe(row);
+    // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back. A line where a request was given
+    // out grows when its job is read, and as the work goes on.
+    for (const row of el.querySelectorAll(".row-assistant, .row-activity, .row-given")) ro.observe(row);
     return () => ro.disconnect();
   }, [bot.name, items]);
 
@@ -317,6 +349,10 @@ export function Timeline({
     switch (it.kind) {
       case "user": {
         const off = queue ? queue.off(it) : (it.held && !it.autoSteer) || it.steerUnknown ? {} : null;
+        const shop = s.shops.current ?? "";
+        const retryFiles = it.error && !it.unsure ? retryFilesOf(bot.name, it.id, shop) : [];
+        const hasText = !!it.text.trim();
+        const canRetry = !!it.error && (hasText || retryFiles.length > 0);
         return (
           <Bubble
             item={withSentMark(it, sent)}
@@ -327,8 +363,15 @@ export function Timeline({
             queueOff={off ?? undefined}
             queuedFor={bot.display_name}
             last={it.id === lastSent}
-            // Didn't send · Try again (item 324): the words back in this chat's box, in front of anything typed since
-            onRetry={it.error && it.text.trim() ? () => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: editBack(it.text, getDraft(bot.name)) }) : undefined}
+            // Didn't send · Try again (item 324, 383c4a): restore the words and any kept files from a confirmed refusal into this chat's box
+            onRetry={
+              canRetry
+                ? () => {
+                    if (hasText) getStore().dispatch({ type: "ui.draft", bot: bot.name, text: editBack(it.text, getDraft(bot.name)) });
+                    if (retryFiles.length) handReturned(bot.name, retryFiles, shop, !hasText);
+                  }
+                : undefined
+            }
           />
         );
       }
@@ -350,6 +393,8 @@ export function Timeline({
         const flip = chain && chain.length > 1 ? { n: at1 + 1, m: chain.length, onPrev: () => { const cur = recallChat(bot.name); remember({ ...cur, picks: { ...cur.picks, [it.id]: flipTo(chain.length, at1, -1) } }); }, onNext: () => { const cur = recallChat(bot.name); remember({ ...cur, picks: { ...cur.picks, [it.id]: flipTo(chain.length, at1, 1) } }); } } : undefined;
         return <Bubble item={body} flip={flip} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} onRegenerate={regen?.answer === it.id ? () => regenerateAnswer(regen) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
       }
+      case "given":
+        return <GivenLine item={it} chat={bot.name} view={given(it)} />;
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
         return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} waiting={waits && chat?.turn?.id === it.turn.id} />;
@@ -505,26 +550,30 @@ export function Timeline({
         );
         // a replaced answer and the message sent again for it are not drawn: the answer that replaced it carries both (answerVersions.ts)
         if (versions.hidden.has(it.id)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
+        // subsequent replies in a grouped reply card are drawn inside the first reply's card (item 383d)
+        if (groupedRest.has(it.id)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
         if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         if (hideOpenAsks && (it.kind === "approval" || it.kind === "clarify") && askOpen(chat?.items ?? [], it)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
-        const label = divider(previousShown(items, i, versions.hidden), it);
+        const grouped = groupByFirst.get(it.id);
+        const label = divider(previousShown(items, i, dividerHidden), it);
         // the live activity line holds the face between the typing bubble and the answer, and keeps the typing
         // bubble's height until the turn ends, so neither hand-over moves it
         const liveLine = it.kind === "activity" && chat?.turn?.id === it.turn.id && (faceRow === "activity" || faceRow === "streaming");
         const liveFace = liveLine && faceRow === "activity";
+        const isFresh = grouped ? grouped.items.some((g) => fresh.has(g.id)) : fresh.has(it.id);
         return (
-          <Fragment key={it.id}>
+          <Fragment key={grouped ? grouped.batchKey : it.id}>
             {it.id === slotId && writingRow}
             {it.id === slotId && !aboveLine && typingRow}
             {label && <div className="day">{label}</div>}
             {aboveLine && it.id === liveId && typingRow}
             <div
-              className={`row row-${it.kind}${liveLine ? " live-line" : ""}${fresh.has(it.id) && !liveLine ? (it.kind === "approval" || it.kind === "clarify" ? " arrived-ask" : " mo-rise") : ""}`} data-kind={it.kind} data-row={it.id} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+              className={`row row-${it.kind}${liveLine ? " live-line" : ""}${isFresh && !liveLine ? (it.kind === "approval" || it.kind === "clarify" ? " arrived-ask" : " mo-rise") : ""}`} data-kind={it.kind} data-row={it.id} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
               {liveFace && <LiveFace bot={bot.name} face={face} waiting={waits} />}
               {/* one row that cannot be drawn says so in its place; the rest of the chat, and the app, stay */}
               <ErrorBoundary source="chat" fallback={(_e, retry) => <RowFailed retry={retry} />}>
-                {render(it, label ? undefined : items[i - 1], i)}
+                {grouped ? <GroupedReplyCard bot={bot.name} items={grouped.items} /> : render(it, label ? undefined : items[i - 1], i)}
               </ErrorBoundary>
             </div>
             {endLine}

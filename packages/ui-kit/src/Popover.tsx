@@ -33,6 +33,8 @@ export interface PopoverProps {
 export const FIT_MARGIN = 8;
 /** The gap `.ui-pop-top` and `.ui-pop-bottom` leave between the trigger and the popover (controls.css), in CSS px. */
 const FIT_GAP = 6;
+/** Open popovers in the order they opened, so Escape closes only the newest when more than one is open. */
+const openPopovers: symbol[] = [];
 
 export function Popover({ open, onClose, children, align = "right", side: wantSide = "bottom", width = 248, className, label, role = "dialog", onKeyDown, id, testId, fit }: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -43,23 +45,34 @@ export function Popover({ open, onClose, children, align = "right", side: wantSi
   // what it showed while open, so a parent that draws nothing once closed does not empty a popover that is fading
   const shown = useRef(children);
   if (open) shown.current = children;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return;
+    const mine = Symbol("popover");
+    openPopovers.push(mine);
     const onDown = (e: MouseEvent) => {
       const el = ref.current;
       const anchor = el?.parentElement;
-      if (el && anchor && !anchor.contains(e.target as Node)) onClose("outside");
+      if (el && anchor && !anchor.contains(e.target as Node)) onCloseRef.current("outside");
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose("escape");
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      // Only the newest open popover handles Escape so the topmost overlay closes first.
+      if (openPopovers[openPopovers.length - 1] !== mine) return;
+      // Consume Escape before it reaches window shortcuts (such as Stop for a running answer).
+      e.preventDefault();
+      onCloseRef.current("escape");
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
+      const at = openPopovers.lastIndexOf(mine);
+      if (at >= 0) openPopovers.splice(at, 1);
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, onClose]);
+  }, [open]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!fit || !open || !drawn || !el) return;

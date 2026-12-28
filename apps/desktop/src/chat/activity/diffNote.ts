@@ -40,13 +40,16 @@ export function pickedLines(file: string, cells: readonly Cell[]): { quote: stri
 
 const KINDS: readonly RowKind[] = ["add", "del", "ctx"];
 
-/** Whether `range` takes in some of what `node` holds, not only its edge: a drag that ends at the start of the next line, or
- *  begins at the end of one, does not pick that line. */
+/** Whether `range` takes in some of what `node` holds, not only its edge: a drag that ends at the start of the next line
+ *  (including offset 0 of its text node), or begins at the end of one, does not pick that line. */
 function takesIn(range: Range, node: Node): boolean {
   const inside = document.createRange();
   inside.selectNodeContents(node);
   // this range's start is before the node's end, and its end after the node's start
-  return range.compareBoundaryPoints(Range.END_TO_START, inside) < 0 && range.compareBoundaryPoints(Range.START_TO_END, inside) > 0;
+  if (range.compareBoundaryPoints(Range.END_TO_START, inside) >= 0 || range.compareBoundaryPoints(Range.START_TO_END, inside) <= 0) return false;
+  if (range.compareBoundaryPoints(Range.START_TO_START, inside) > 0) inside.setStart(range.startContainer, range.startOffset);
+  if (range.compareBoundaryPoints(Range.END_TO_END, inside) < 0) inside.setEnd(range.endContainer, range.endOffset);
+  return inside.toString().length > 0;
 }
 
 function cellOf(line: HTMLElement, text: Element): Cell | null {

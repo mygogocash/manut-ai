@@ -55,7 +55,7 @@
   min-height: 44px;
   padding: 0 16px;
   border: 1px solid var(--line);
-  border-radius: 22px;
+  border-radius: var(--rad-pill);
   background: var(--soft);
   color: var(--ink);
   font: inherit;
@@ -68,7 +68,7 @@
   gap: 8px;
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--rad-xl);
   background: var(--bg);
   box-shadow: var(--sh);
 }
@@ -98,7 +98,7 @@
   min-height: 48px;
   padding: 0 16px;
   border: 1px solid var(--line);
-  border-radius: 24px;
+  border-radius: var(--rad-pill);
   font: inherit;
   font-size: var(--fs-15);
   font-weight: 600;

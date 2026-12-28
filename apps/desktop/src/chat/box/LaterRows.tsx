@@ -101,7 +101,7 @@ export function WaitingRow({ chatKey }: { chatKey: string }) {
 export function LateOnHome({ items }: { items: { w: Waiting; name: string; open: () => void }[] }) {
   if (!items.length) return null;
   return (
-    <div className="wide later-home" role="region" aria-label={t("later.title")} data-testid="home-later">
+    <div className="later-home" role="region" aria-label={t("later.title")} data-testid="home-later">
       {items.map(({ w, name, open }) => (
         <div key={w.key} className="later-row" role="status" data-testid="later-row" data-late="true">
           <LateQuestion w={w} where={name} onOpen={open} />

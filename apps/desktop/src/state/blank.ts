@@ -8,10 +8,11 @@ import { EMPTY_SHOP, type ShopProfile } from "../onboarding/shop";
 import type { FacePick } from "@manut/faces";
 import type { AppState, Look, Theme } from "./types";
 
-/** The Chat board's look (item 85f): an answer on the page with only the person's message in a bubble ("open"), at
- *  the board's sizes ("medium": a 17px answer, a 15px message), in the brand's colours and the board's 696px column, with
- *  the team's faces moving (item 322) unless the person or the system's reduced motion stills them. */
-export const DEFAULT_LOOK: Look = { palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move", font: "system" };
+/** The Chat board's look (item 85f, updated for New Look N2): an answer on the page with only the person's message in a
+ *  bubble ("open"), at the board's sizes ("medium": a 17px answer, a 15px message), in the brand's colours, Manut's font
+ *  ("manut") and the board's 696px column, with the team's faces moving (item 322) unless the person or the system's
+ *  reduced motion stills them. */
+export const DEFAULT_LOOK: Look = { palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move", font: "manut" };
 
 /** What the main window reads from this computer into its first state. */
 export interface Kept {

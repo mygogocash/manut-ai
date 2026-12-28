@@ -170,6 +170,13 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
     await answerStyleResp.body?.cancel();
   }
   const answerStyle: unknown = answerStyleResp.ok ? await answerStyleResp.json() : null;
+  // Manut's proactive job suggestion keys dismissed or started (item 383e, suggestion-store.ts).
+  const suggestionsResp = await tenantCall(env, tenant, `/suggestions/export?${query}`);
+  if (!suggestionsResp.ok) {
+    failed.push("suggestions");
+    await suggestionsResp.body?.cancel();
+  }
+  const suggestions: unknown = suggestionsResp.ok ? await suggestionsResp.json() : null;
   const schedResp = await scheduleStub(env, tenant).fetch(new Request("https://schedules/schedules", { headers }));
   if (!schedResp.ok) failed.push("schedules");
   const schedules: { schedules?: unknown[] } = schedResp.ok ? await schedResp.json<{ schedules?: unknown[] }>() : {};
@@ -207,6 +214,7 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
     updates: updates.posts ?? [],
     dailySummary,
     answerStyle,
+    suggestions,
     ...(tomb.tombstone ? { deletedAt: tomb.tombstone.deletedAt } : {}),
   });
 }

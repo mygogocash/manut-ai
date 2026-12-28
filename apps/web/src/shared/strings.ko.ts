@@ -12,6 +12,7 @@ export const ko: SharedStrings = {
   cut: "가장 최근 메시지만 보여요.",
   owner: "워크스페이스 주인",
   buddy: "Manut",
+  gaveTo: (who) => `Manut이(가) 이 일을 ${who}에게 맡겼어요`,
   file: (name) => `파일: ${name}`,
   offTitle: "이 링크는 꺼졌어요",
   offBody: "이 채팅을 공유한 사람이 공유를 멈췄어요.",

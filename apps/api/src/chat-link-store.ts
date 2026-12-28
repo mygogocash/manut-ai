@@ -99,8 +99,9 @@ const SHARE_NO = "keep";
 /// What stands in the words for an amount or a person when details are not included: the same mark in every language.
 export const HIDDEN = "•••";
 
-/// One message of a copy. `file` is an attached file's name, kept only when details were included.
-type SnapshotMessage = { from: "owner" | "buddy"; text: string; at: number; file?: string };
+/// One message of a copy. `file` is an attached file's name, kept only when details were included. `job` stands in place of words
+/// in the message that says who was given a request (item 383c1): what the job is and whose, which name nobody but the team.
+type SnapshotMessage = { from: "owner" | "buddy"; text: string; at: number; file?: string; job?: { kind: string; member: string } };
 
 /// Why a link stopped before its time: the owner stopped it, or the conversation was deleted.
 type Ended = "stopped" | "deleted";
@@ -671,7 +672,7 @@ function makeLink(kv: SyncKvStorage, tenant: string, asked: ShareAskDetail, by: 
   snapshot.messages.forEach((message, i) => {
     const text = maskSecrets(message.text);
     const kept: SnapshotMessage = { from: message.from, text: details ? text : hideDetails(text), at: message.at,
-      ...(details && message.file ? { file: maskSecrets(message.file) } : {}) };
+      ...(details && message.file ? { file: maskSecrets(message.file) } : {}), ...(message.job ? { job: message.job } : {}) };
     kv.put(keys.message(tenant, id, i + 1), kept);
   });
   const record: StoredChatLink = { id, thread, title, details, by, createdAt: nowMs, expiresAt: nowMs + CHAT_LINK_MS, opens: 0,

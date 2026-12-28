@@ -1,0 +1,27 @@
+import type { news as en } from "../en/news";
+
+export const news: Record<keyof typeof en, string> = {
+  "news.unseen": "지금은 팀이 무엇을 하고 있는지 볼 수 없어요.",
+  "news.unseenRest": "지금은 다른 팀원들이 무엇을 하고 있는지 볼 수 없어요.",
+  "news.look": "{name}의 작업은 확인이 필요해요.",
+  "news.lookMany": "{names}의 작업은 확인이 필요해요.",
+  "news.working": "{name}이(가) 작업 중이에요.",
+  "news.workingOn": "{name}이(가) {what} 작업을 하고 있어요.",
+  "news.workingMany": "{names}이(가) 작업 중이에요.",
+  "news.others": "다른 {n}명",
+  "news.quoted": "“{what}”",
+  "news.ready": "{name}이(가) {what}을(를) 준비했어요.",
+  "news.readyOne": "확인할 결과가 1개 준비됐어요.",
+  "news.readyMany": "확인할 결과가 {n}개 준비됐어요.",
+  "news.paused": "팀이 일시중지된 상태예요.",
+  "news.free": "모두 대기 중이에요.",
+  "news.still": "지금 작업 중인 팀원이 없어요.",
+  "news.question": "{name}의 질문이 있어요.",
+  "news.yesOne": "허락을 기다리는 일이 1개 있어요.",
+  "news.yes": "허락을 기다리는 일이 {n}개 있어요.",
+  "news.waitingOne": "기다리는 일이 1개 있어요.",
+  "news.waiting": "기다리는 일이 {n}개 있어요.",
+  "news.asksUnseen": "지금은 무엇이 기다리고 있는지 볼 수 없어요.",
+  "news.nothing": "허락을 기다리는 일이 없어요.",
+  "news.count": "2 3 4 5 6 7 8 9",
+};

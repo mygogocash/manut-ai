@@ -322,7 +322,7 @@ test("a thread row is a chat card: bubble with its state badge inside, title and
     return { title: r(".th-title"), sub: r('[data-testid="thread-sub"]'), radius: cs.borderTopLeftRadius, cursor: getComputedStyle(el.querySelector(".th-open")!).cursor };
   });
   expect(geo.sub.top).toBeGreaterThanOrEqual(geo.title.bottom - 0.5);
-  expect(geo.radius).toBe("8px");
+  expect(geo.radius).toBe("16px");
   expect(geo.cursor).toBe("pointer");
   await expect(row(ids.slack).getByTestId("thread-sub")).toHaveText("Kami: 알림 문구를 세 가지로 다듬었어요.");
   await expect(row(ids.og).getByTestId("thread-sub")).toContainText("Kami is working · ");

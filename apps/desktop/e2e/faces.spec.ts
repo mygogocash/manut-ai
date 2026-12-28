@@ -102,23 +102,24 @@ test.describe("in Practice", () => {
     await page.getByTestId("menu-team").click();
     await expect(page.getByTestId("page-team")).toBeVisible();
 
-    // Nam asks, and Pim is at work on one of Practice's sample jobs (item 381a: a member whose job runs is at work, as Home's Working now
-    // says); the others are free
+    // Nam asks, and Pim is at work on one of Practice's sample jobs (item 381a: a member whose job runs is at work, as Home's At work
+    // now says); the others are free
     const now = (m: string) => (m === "nam" ? { s: "ask", word: "Waiting for you" } : m === "pim" ? { s: "work", word: "Working" } : { s: "idle", word: "Free" });
     for (const [m, fill] of Object.entries(TEAM)) {
       const f = face(page, `team-${m}`, m);
       await expect(ground(f)).toHaveAttribute("fill", fill);
       await expect(f.locator("svg.mf")).toHaveAttribute("data-s", now(m).s);
-      // a member is the logo's own rounded square
-      await expect(f.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "115.2");
+      // a member is the portrait rounded square (30% of 512)
+      await expect(f.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "153.6");
       await expect(page.getByTestId(`team-row-${m}`).locator(".k-tag")).toHaveText(now(m).word);
       // the side menu's row says the same of them, with the same face
       await expect(face(page, `menu-member-${m}`, m).locator("svg.mf")).toHaveAttribute("data-s", now(m).s);
     }
-    // Manut is the logo itself
+    // Manut is drawn with the Manut head silhouette in flat ink on the mark ground
     const manut = face(page, "team-buddy", "buddy");
     await expect(ground(manut)).toHaveAttribute("fill", MANUT.ground);
-    await expect(manut.locator(`svg.mf linearGradient stop[stop-color="${MANUT.ink}"]`)).toHaveCount(2);
+    await expect(manut.locator("svg.mf")).toHaveAttribute("data-head", "manut");
+    await expect(manut.locator(`svg.mf .mf-body path[fill="${MANUT.ink}"]`).first()).toBeVisible();
     // Nam's ask is its hand up, held still
     await expect(face(page, "team-nam", "nam").locator("svg.mf .mf-hr")).toHaveCount(1);
 
@@ -163,10 +164,11 @@ test.describe("in Practice", () => {
     };
     // Each size is read until it settles: a page that has just opened may still be playing its entrance.
     await expect.poll(() => fit('[data-testid="who"] .ui-av')).toEqual([26, 26, 26, 26, 0, 0]);
-    // an answer's face is the kit's md, 32 (item 324, the design system's Message), as Home's is
+    // an answer's face is the kit's md, 32 (item 324, the design system's Message)
     await expect.poll(() => fit('[data-testid="bubble-bot"] .msg-face')).toEqual([32, 32, 32, 32, 0, 0]);
     await page.getByTestId("menu-new").click();
-    await expect.poll(() => fit('[data-testid="page-home"] .ui-av[data-face="nam"]')).toEqual([32, 32, 32, 32, 0, 0]);
+    // a row of Home's lists has the canvas's 40 (item 382c)
+    await expect.poll(() => fit('[data-testid="home-needs"] .ui-av[data-face="nam"]')).toEqual([40, 40, 40, 40, 0, 0]);
     await page.getByTestId("menu-team").click();
     // a tile's face is 44, as the team flow draws it (item 327; the row it replaced had 40)
     await expect.poll(() => fit('[data-testid="team-nam"] .ui-av')).toEqual([44, 44, 44, 44, 0, 0]);

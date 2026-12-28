@@ -11,10 +11,13 @@ const f = vi.hoisted(() => ({
   waiting: new Set<string>(),
   /** What the draft store holds now: the open workspace's drafts, and the other workspaces' (item 361). */
   mine: {} as Record<string, string>,
+  leftOut: [] as string[],
+  unsent: {} as Record<string, string>,
   others: {} as Record<string, { drafts: Record<string, string>; leftOut?: string[]; unsent?: Record<string, string> }>,
+  pending: null as { bot: string; shop?: string; thread: string } | null,
 }));
 vi.mock("../state/store", () => ({
-  getStore: () => ({ getState: f.getState, resumed: f.resumed, subscribe: f.storeSubscribe }),
+  getStore: () => ({ getState: f.getState, resumed: f.resumed, subscribe: f.storeSubscribe, pendingThreadRestore: () => f.pending }),
   heldDrafts: (_state: unknown, drafts: Record<string, string>) => drafts,
 }));
 vi.mock("../sessions/sessions", () => ({
@@ -24,14 +27,14 @@ vi.mock("../sessions/sessions", () => ({
   }),
 }));
 vi.mock("./drafts", () => ({
-  allDrafts: () => f.mine, allUnsentWords: () => ({}), leftOutKeys: () => [], loadDrafts: f.loadDrafts, onDraftChange: () => () => {}, otherDrafts: () => f.others,
+  allDrafts: () => f.mine, allUnsentWords: () => f.unsent, leftOutKeys: () => f.leftOut, loadDrafts: f.loadDrafts, onDraftChange: () => () => {}, otherDrafts: () => f.others,
 }));
 
 let values: Map<string, string>;
 let storage: { getItem: ReturnType<typeof vi.fn>; setItem: ReturnType<typeof vi.fn>; removeItem: ReturnType<typeof vi.fn> };
 beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks();
-  f.resumed = Promise.resolve(); f.list = []; f.waiting = new Set(); f.mine = {}; f.others = {};
+  f.resumed = Promise.resolve(); f.list = []; f.waiting = new Set(); f.mine = {}; f.leftOut = []; f.unsent = {}; f.others = {}; f.pending = null;
   values = new Map();
   storage = { getItem: vi.fn((key: string) => values.get(key) ?? null), setItem: vi.fn((key: string, value: string) => { values.set(key, value); }), removeItem: vi.fn((key: string) => { values.delete(key); }) };
   vi.stubGlobal("localStorage", storage);
@@ -416,4 +419,149 @@ it("resolves the place behind the Settings window in snapshot() for a live sessi
 
   // A transient page stored in `under` takes precedence over `back` (matching App.tsx) and collapses to chat.
   expect(boot.snapshot(withUi({ view: "settings", back: "home", under: "updates", session: null }))).toMatchObject({ view: "chat", session: null });
+
+  // Item 383c4e: a chat of its own is saved in snapshot(), including behind Settings, and stays out of Home.
+  expect(boot.snapshot(withUi({ view: "chat", thread: "cht-42", session: null }))).toMatchObject({ view: "chat", thread: "cht-42" });
+  expect(boot.snapshot(withUi({ view: "settings", back: "chat", under: "chat", thread: "cht-42", session: null }))).toMatchObject({ view: "chat", thread: "cht-42" });
+  expect(boot.snapshot(withUi({ view: "home", thread: "cht-42", session: null })).thread).toBeUndefined();
+});
+
+it("keeps the saved own chat while the team list is empty at boot only when the workspace matches (item 383c4e)", async () => {
+  values.set(RESUME_KEY, JSON.stringify({ ...withDrafts({ kami: "a" }, "shop-a"), thread: "cht-99" }));
+  f.getState.mockReturnValue(BEFORE);
+  const scope = await import("./draftScope");
+  const boot = await import("./resumeBoot");
+  scope.setDraftShop("shop-a");
+  void boot.bootResume();
+  await Promise.resolve();
+  expect(parseResume(values.get(RESUME_KEY) ?? null)).toMatchObject({ bot: "kami", view: "chat", shop: "shop-a", thread: "cht-99" });
+});
+
+it.each([
+  ["another workspace is open", "shop-a", ["shop-b"], false],
+  ["no workspace is open yet for a workspace-bound snapshot", "shop-a", [], false],
+  ["an unfiled snapshot is adopted by the first workspace shown", undefined, ["shop-a"], true],
+  ["an unfiled snapshot has already moved past its adopting workspace", undefined, ["shop-a", "shop-b"], false],
+] as const)("with an empty team, saved own chat when %s (item 383c4e)", async (_why, was, hops, kept) => {
+  values.set(RESUME_KEY, JSON.stringify({ ...withDrafts({ kami: "a" }, was), thread: "cht-99" }));
+  f.getState.mockReturnValue(BEFORE);
+  const scope = await import("./draftScope");
+  const boot = await import("./resumeBoot");
+  for (const s of hops) scope.setDraftShop(s);
+  void boot.bootResume();
+  await Promise.resolve();
+  const written = parseResume(values.get(RESUME_KEY) ?? null);
+  expect(written?.thread).toBe(kept ? "cht-99" : undefined);
+});
+
+it("canonicalizes prepared own-chat ids across thread, drafts, leftOut, unsent, and other workspaces, and omits unlinked prepared ids (item 383c4e)", async () => {
+  const scope = await import("./draftScope");
+  const durable = await import("./durableThreads");
+  const boot = await import("./resumeBoot");
+
+  scope.setDraftShop("shop-a");
+  const baseState = {
+    selectedBot: "buddy",
+    bots: [{ name: "buddy" }],
+    chats: {},
+    ui: { view: "chat", back: "chat", thread: "chat-new-abc-1", session: null as string | null, panelOpen: false, panelTab: "details", panelMax: false, runId: null },
+  };
+  const stateOf = (over: Record<string, unknown> = {}) =>
+    ({ ...baseState, ui: { ...baseState.ui, ...over } }) as Parameters<typeof boot.snapshot>[0];
+
+  // Unlinked prepared chat is omitted from `thread` so restart never persists a dead local id.
+  expect(boot.snapshot(stateOf()).thread).toBeUndefined();
+
+  // Once linked to its server id, thread, drafts, leftOut, and unsent all serialize under the durable id.
+  durable.recordDurableThread("shop-a", "buddy", "chat-new-abc-1", "cht-a1");
+  f.mine = { "fold:buddy:chat-new-abc-1": "Follow-up draft" };
+  f.leftOut = ["fold:buddy:chat-new-abc-1"];
+  f.unsent = { "fold:buddy:chat-new-abc-1": "Attached notes" };
+  expect(boot.snapshot(stateOf())).toMatchObject({
+    view: "chat",
+    bot: "buddy",
+    shop: "shop-a",
+    thread: "cht-a1",
+    drafts: { "fold:buddy:cht-a1": "Follow-up draft" },
+    leftOut: ["fold:buddy:cht-a1"],
+    unsent: { "fold:buddy:cht-a1": "Attached notes" },
+  });
+
+  // After switching to shop-b, shop-a's boxes under `others` also canonicalize to the durable id.
+  scope.setDraftShop("shop-b");
+  f.mine = {};
+  f.leftOut = [];
+  f.unsent = {};
+  f.others = {
+    "shop-a": {
+      drafts: { "fold:buddy:chat-new-abc-1": "Follow-up draft" },
+      leftOut: ["fold:buddy:chat-new-abc-1"],
+      unsent: { "fold:buddy:chat-new-abc-1": "Attached notes" },
+    },
+  };
+  const cross = boot.snapshot(stateOf({ view: "home", thread: null }));
+  expect(cross.others?.["shop-a"]).toEqual({
+    drafts: { "fold:buddy:cht-a1": "Follow-up draft" },
+    leftOut: ["fold:buddy:cht-a1"],
+    unsent: { "fold:buddy:cht-a1": "Attached notes" },
+  });
+});
+
+it("schedules a snapshot rewrite when a durable alias arrives after switching workspaces (item 383c4e)", async () => {
+  vi.useFakeTimers();
+  try {
+    const scope = await import("./draftScope");
+    const durable = await import("./durableThreads");
+    const boot = await import("./resumeBoot");
+
+    scope.setDraftShop("shop-b");
+    f.others = { "shop-a": { drafts: { "fold:buddy:chat-new-late-1": "Draft from A" } } };
+    f.getState.mockReturnValue({
+      selectedBot: "buddy",
+      bots: [{ name: "buddy" }],
+      chats: {},
+      ui: { view: "home", back: "home", thread: null, session: null, panelOpen: false, panelTab: "details", panelMax: false, runId: null },
+    });
+    void boot.bootResume();
+    await Promise.resolve();
+    expect(parseResume(values.get(RESUME_KEY) ?? null)?.others?.["shop-a"]?.drafts).toEqual({
+      "fold:buddy:chat-new-late-1": "Draft from A",
+    });
+
+    durable.recordDurableThread("shop-a", "buddy", "chat-new-late-1", "cht-late-a");
+    vi.advanceTimersByTime(500);
+    expect(parseResume(values.get(RESUME_KEY) ?? null)?.others?.["shop-a"]?.drafts).toEqual({
+      "fold:buddy:cht-late-a": "Draft from A",
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("preserves a saved own chat in snapshot() while startup lookup is inconclusive, and drops it once the user navigates (item 383c4e)", async () => {
+  const boot = await import("./resumeBoot");
+  const homeState = {
+    selectedBot: "buddy",
+    bots: [{ name: "buddy" }],
+    chats: {},
+    ui: { view: "home", back: "home", thread: null, session: null, panelOpen: false, panelTab: "details", panelMax: false, runId: null },
+  } as Parameters<typeof boot.snapshot>[0];
+
+  f.pending = { bot: "buddy", shop: "shop-a", thread: "cht-1" };
+  expect(boot.snapshot(homeState)).toMatchObject({
+    view: "chat",
+    bot: "buddy",
+    shop: "shop-a",
+    thread: "cht-1",
+  });
+
+  // Never preserves an unlinked prepared id.
+  f.pending = { bot: "buddy", shop: "shop-a", thread: "chat-new-dead-1" };
+  expect(boot.snapshot(homeState)).toMatchObject({ view: "home" });
+  expect(boot.snapshot(homeState).thread).toBeUndefined();
+
+  // Once navigation clears pendingThreadRestore(), snapshot commits the new view.
+  f.pending = null;
+  expect(boot.snapshot(homeState)).toMatchObject({ view: "home" });
+  expect(boot.snapshot(homeState).thread).toBeUndefined();
 });

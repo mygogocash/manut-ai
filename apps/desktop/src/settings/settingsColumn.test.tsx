@@ -207,7 +207,7 @@ describe("Settings' list", () => {
 });
 
 describe("the one segmented switch", () => {
-  it("draws Settings' choices as Home's pill: radios in a group, the chosen one checked", () => {
+  it("draws Settings' choices as one pill: radios in a group, the chosen one checked", () => {
     const html = renderToString(
       <Modes label="Theme" value="dark" options={[{ value: "system", label: "System" }, { value: "dark", label: "Dark" }]} onChange={noop} testId="theme-seg" />,
     );
@@ -216,13 +216,12 @@ describe("the one segmented switch", () => {
     expect(html).toContain('role="radio" aria-checked="true" class="ui-mode">Dark<');
   });
 
-  it("is the only one Settings uses: no page of Settings imports the old one; Home's mode is the new chat's strip now", () => {
+  it("is the only one Settings uses: no page of Settings imports the old one, and Home, which had it first, has no modes any more", () => {
     for (const f of ["settings/Settings.slot.tsx", "settings/Appearance.tsx", "settings/VoicePage.tsx", "settings/DeveloperPage.tsx", "settings/terminal/TerminalPage.tsx"]) {
       expect(read(f), f).not.toMatch(/chat\/model\/Seg|<Seg\b/);
     }
-    // Home's mode is the strip over the new chat's box (item 324), the kit's Segmented, which is this same switch; it was a
-    // menu at the top left from 27 Nov 2026 until then
-    expect(read("pages/HomePage.tsx")).toContain("<Segmented");
+    // Home's modes were this switch, over the new chat's box, until the box itself said who gets the words (item 382b)
+    expect(read("pages/HomePage.tsx")).not.toMatch(/<Segmented|<Modes/);
     expect(read("pages/home.css")).not.toMatch(/\.mode\b|\.modes\b/);
     // the switch and its look moved into the kit in item 321 (packages/ui-kit/controls.css), unchanged
     const ui = parseCss(read("../../../packages/ui-kit/controls.css")).rules;

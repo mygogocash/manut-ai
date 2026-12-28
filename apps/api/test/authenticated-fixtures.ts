@@ -46,9 +46,9 @@ export async function adminFetch(input: RequestInfo, init?: RequestInit, target:
 
 /// Internal-state fixtures model trusted stored provenance. Public PUTs are tested
 /// separately and cannot supply human/check evidence to this private object path.
-export async function trustedTaskPut(id: string, body: unknown, tenant: string) {
+export async function trustedTaskPut(id: string, body: unknown, tenant: string, headers: Record<string, string> = {}) {
   const task = bindings.TASK.get(bindings.TASK.idFromName(id));
   return task.fetch(new Request("https://task/", { method: "PUT", headers: {
-    "content-type": "application/json", "x-task-id": id, "x-tenant": tenant,
+    "content-type": "application/json", "x-task-id": id, "x-tenant": tenant, ...headers,
   }, body: JSON.stringify(body) }));
 }

@@ -9,3 +9,7 @@ export class OpError extends Error {
     super(message);
   }
 }
+
+/** The code of a write whose answer was lost or cannot be read: it may have been taken, so nobody may say that it was not. The store says
+ *  such a message as one nobody knows of, and never as one that did not go (state/createStore.ts `Refusal`, item 383c3b). */
+export const UNCONFIRMED = "unconfirmed";

@@ -6,7 +6,7 @@
 // through the same start a restart takes: no click, no page in between, and the same bridge calls the specs were
 // written against. A spec that removes `manut.resume` before the page loads starts on Home, as a first run does.
 import { readFileSync } from "node:fs";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { hoodIds } from "./hoodIds";
 
 /** The mock bridge's members and the names their chat headers show (BOT_SEED in e2e/mock-bridge.mjs). */
@@ -24,6 +24,16 @@ export function chatResume(bot = "kami"): string {
 export async function chatOpen(page: Page, bot = "kami", name = MEMBERS[bot] ?? bot): Promise<void> {
   await expect(page.locator(`[data-testid="menu-member-${bot}"][aria-current="page"], [data-testid="menu-team"][aria-current="page"], [data-testid="menu-manut"][aria-current="page"]`)).toHaveCount(1);
   await expect(page.getByTestId("who").locator(".head-title")).toHaveText(name);
+}
+
+/** A chat of its own fills the main column, as each thing asked of Manut on Home opens one (item 383c4b): its row in Recents is the one
+ *  marked as the page, and its header has `title`, when the spec names it. Gives the chat, to look in. */
+export async function ownChatOpen(page: Page, title?: string | RegExp): Promise<Locator> {
+  const chat = page.getByTestId("thread-chat");
+  await expect(chat).toBeVisible();
+  await expect(page.locator('[data-testid="menu-recent"][aria-current="page"]')).toHaveCount(1);
+  if (title !== undefined) await expect(page.getByTestId("thread-title")).toHaveText(title);
+  return chat;
 }
 
 /** The whole start is done: every listed member's chat and threads were read too, not only the open one (the store's
@@ -64,6 +74,14 @@ export async function homeOpen(page: Page): Promise<void> {
  *  `composer` and `send`, found inside Home's box. */
 export const homeAsk = (page: Page) => page.getByTestId("home-box").getByTestId("composer");
 export const homeSend = (page: Page) => page.getByTestId("home-box").getByTestId("send");
+
+/** Picks who gets what is typed in Home's box, as a person does: the first chip in its bar ("To Manut") and its menu (item 382b,
+ *  src/pages/WhoGets.tsx). `name` is the member's, as the menu lists it. */
+export async function pickWho(page: Page, name: string): Promise<void> {
+  await page.getByTestId("nc-to").click();
+  await page.getByTestId("nc-to-menu").getByRole("menuitemradio", { name, exact: true }).click();
+  await expect(page.getByTestId("nc-to")).toHaveText(`To ${name}`);
+}
 
 /** The Code page, where the terminal sessions of the old TERMINALS section and the Tasks row now live. */
 export async function openCode(page: Page): Promise<void> {

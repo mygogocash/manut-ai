@@ -374,7 +374,7 @@
 .kitp .lane-board { display: flex; gap: 12px; overflow-x: auto; align-items: flex-start; padding: 4px 2px 12px; margin-bottom: 10px; }
 .kitp .lane-column { flex: 0 0 280px; min-width: 0; }
 .kitp .lane-column h3 { font-size: var(--fs-12); font-weight: 600; margin: 0; padding: 8px 10px; }
-.kitp .lane-column .lane { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; padding-bottom: 6px; }
+.kitp .lane-column .lane { border: 1px solid var(--line); border-radius: var(--rad); margin-bottom: 8px; padding-bottom: 6px; }
 .kitp .lane-column .rowl { flex-wrap: wrap; gap: 6px; text-align: left; }
 .kitp .lane-column .rowl .l1 { flex: 1 0 100%; white-space: normal; overflow-wrap: anywhere; }
 .kitp .lane-column .who { width: 100%; }
@@ -702,7 +702,7 @@
   background: var(--warnbg);
   color: var(--aui-ink);
   font-size: var(--fs-12);
-  line-height: 1.4;
+  line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

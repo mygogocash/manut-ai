@@ -15,11 +15,11 @@
   min-width: 0;
   vertical-align: middle;
 }
-/* An AI member's face is a rounded square (people are circles). */
+/* An AI member's face is a rounded square (30% portrait geometry; people are circles). */
 .pc-head-face {
   display: inline-flex;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: 30%;
   box-shadow: var(--sh);
 }
 /* A long title, or a larger text size, wraps onto another line rather than being cut: the top's height is measured, so the
@@ -29,7 +29,7 @@
   min-width: 0;
   padding: 2px 12px;
   border: 1px solid var(--glass-border);
-  border-radius: 14px;
+  border-radius: var(--rad-pill);
   background: var(--glass-bg);
   color: var(--ink);
   font-size: var(--fs-13);
@@ -244,7 +244,7 @@
   min-height: 48px;
   padding: 0 0 0 16px;
   border: 1px solid var(--line);
-  border-radius: 24px;
+  border-radius: var(--rad-xl);
   background: var(--bg);
   box-shadow: var(--sh);
 }
@@ -328,7 +328,7 @@
   gap: 8px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--rad-lg);
   background: var(--soft);
 }
 .pc-attach-title {
@@ -351,7 +351,7 @@
   min-height: 48px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--rad);
   background: var(--main);
   color: var(--ink);
   font: inherit;
@@ -366,7 +366,7 @@
   min-height: 48px;
   padding: 0 16px;
   border: 1px solid var(--line);
-  border-radius: 24px;
+  border-radius: var(--rad-pill);
   background: var(--main);
   color: var(--ink);
   font: inherit;
@@ -380,7 +380,7 @@
   gap: 8px;
   padding: 0 0 0 12px;
   border: 1px solid var(--line);
-  border-radius: 24px;
+  border-radius: var(--rad-pill);
   background: var(--soft);
   font-size: var(--fs-12-5);
 }

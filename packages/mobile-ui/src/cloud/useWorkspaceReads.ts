@@ -12,6 +12,7 @@ import { keepRead, offlineErasures, type OfflineFeedItem, type OfflineMessage, t
 import { answerable, detailOf, isAsk, optionFor, readDecision, readListing, type Outcome, type ShopApproval } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
 import { openCompanion, readOlder, sendToCompanion, type CompanionMessage, type CompanionRefusal, type Pager } from "./companion";
+import { givenMemberName, isGivenMessage } from "./given";
 import { companionApi, endsSession, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPresenceOf, type CloudMessage, type CloudThread, type FeedPost, type FeedWords, type ReadOf, type ThreadPresence } from "./reads";
 
 /** One read's state: not asked (a helper is never asked an owner's read), on its way, read, or why it failed. */
@@ -93,6 +94,8 @@ export async function decideInCloud(client: CloudClient, workspace: string, appr
 export interface KeepWords {
   you: string;
   manut: string;
+  /** Formats a given-work line for the offline copy so it stores plain words and never a task id (item 383c5). */
+  gaveTo?: (who: string) => string;
 }
 
 /** What the offline page draws of what was read, and nothing else: titles, words, names and times. An ask is kept as its
@@ -108,16 +111,19 @@ export function offlineReadOf(words: KeepWords, read: {
   const threads: OfflineThread[] = (read.threads ?? []).map((t) => ({ id: t.id, title: t.title, at: t.at }));
   const messages: OfflineMessage[] = [];
   const from = (who: "owner" | "buddy") => (who === "owner" ? words.you : words.manut);
+  const gaveTo = words.gaveTo ?? ((who: string) => `${words.manut} gave this to ${who}`);
+  const textOf = (m: { readonly from: "owner" | "buddy"; readonly text: string; readonly job?: { readonly kind: string; readonly member: string; readonly taskId?: string } }) =>
+    isGivenMessage(m) ? gaveTo(givenMemberName(m.job.member)) : m.text;
   if (read.companion && read.companion.length > 0) {
     const last = read.companion.at(-1)!;
     threads.push({ id: COMPANION_THREAD, title: words.manut, at: last.at });
-    for (const m of read.companion) messages.push({ id: `${COMPANION_THREAD}/${m.key}`, thread: COMPANION_THREAD, from: from(m.from), text: m.text, at: m.at });
+    for (const m of read.companion) messages.push({ id: `${COMPANION_THREAD}/${m.key}`, thread: COMPANION_THREAD, from: from(m.from), text: textOf(m), at: m.at });
   }
   if (read.thread) {
     const t = read.thread;
     const last = t.messages.at(-1);
     if (last) threads.push({ id: t.id, title: t.title, at: last.at });
-    for (const m of t.messages) messages.push({ id: `${t.id}/${m.id}`, thread: t.id, from: from(m.from), text: m.text, at: m.at });
+    for (const m of t.messages) messages.push({ id: `${t.id}/${m.id}`, thread: t.id, from: from(m.from), text: textOf(m), at: m.at });
   }
   const feed: OfflineFeedItem[] = (read.feed?.posts ?? []).map((p) => ({ id: p.id, text: feedSentence(read.feed!.words, p), at: p.at, ask: false }));
   for (const a of read.asks ?? []) {
@@ -295,7 +301,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
    *  publishes nothing and is never returned as current, whichever caller started it. */
   const threadsSeq = useRef(0);
   /** The chats the workspace keeps, read for one workspace; refreshes the drawer list only (never proves a chat is gone, since
-   *  the route is capped at 50 threads). */
+   *  the route is capped at 500 threads). */
   const readThreads = useCallback(async (shop: string, mine: number, since: number = erasedNow()): Promise<boolean> => {
     const seq = ++threadsSeq.current;
     setThreads({ state: "loading" });

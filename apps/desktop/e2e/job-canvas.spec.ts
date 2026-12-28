@@ -194,24 +194,24 @@ test("a narrow window shows the canvas over the chat, full width, closed by its 
   await expect(page.getByTestId("draft-card")).toBeFocused();
 });
 
-// Item 381b: the side menu starts at 260px, the widest that leaves the smallest window (900px, tauri.conf.json) room for the chat and a
-// result at their least, 320px each. A menu dragged wider than that has the result over the chat instead, as any narrow room does.
-test("in the smallest window a result opens beside the chat with the menu as it starts, and over it with a wider one", async ({ page }) => {
+// New Look N3: the side menu starts at 276px; in the smallest 900px window that leaves 624px (< 640px for 320+320), so
+// the result overlays the chat until the menu is narrowed to 260px or less, where chat and result stand side by side.
+test("in the smallest window a result overlays the chat at the 276px default, and opens beside it when narrowed to 260px", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 600 });
   await pimChat(page);
   const wide = (id: string) => page.getByTestId(id).evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  await expect.poll(() => wide("sidebar")).toBe(276);
+  await page.getByTestId("draft-card").click();
+  await expect(page.getByTestId("canvas")).toHaveAttribute("data-over", "true");
+
+  await page.evaluate(() => localStorage.setItem("manut.side.width", "260"));
+  await pimChat(page);
   await expect.poll(() => wide("sidebar")).toBe(260);
   await page.getByTestId("draft-card").click();
   await expect(page.getByTestId("canvas-divider")).toBeVisible();
   await expect(page.getByTestId("canvas")).not.toHaveAttribute("data-over");
   await expect.poll(() => wide("canvas")).toBe(320);
   await expect(page.getByTestId("composer").first()).toBeVisible();
-
-  await page.evaluate(() => localStorage.setItem("manut.side.width", "300"));
-  await pimChat(page);
-  await expect.poll(() => wide("sidebar")).toBe(300);
-  await page.getByTestId("draft-card").click();
-  await expect(page.getByTestId("canvas")).toHaveAttribute("data-over", "true");
 });
 
 /** Opens a job from History without loading the page again, so what Practice changed this session stays. */

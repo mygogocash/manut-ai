@@ -176,6 +176,8 @@ export async function jobsNextRoute(request: Request, url: URL, env: JobsNextEnv
   try {
     run = await runWorker(env, {
       tenant, member: found.entry.member, job, startedBy: ownerActor(caller),
+      // A job the owner asked for in the chat (item 383b) keeps their words, in this run and on a new task.
+      ...(found.asked ? { asked: found.asked } : {}),
       ...(fresh ? { fresh: { taskId: fresh, day: found.day } }
         : { again: { taskId, day: found.day, after: { attemptId, press: pressId } } }),
     }, { flags: options.flags, ...(options.provider ? { provider: options.provider } : {}) });

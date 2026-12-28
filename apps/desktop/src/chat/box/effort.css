@@ -125,7 +125,7 @@
   display: flex;
   align-items: center;
   height: 42px;
-  border-radius: 21px;
+  border-radius: var(--rad-pill);
   cursor: pointer;
   touch-action: none;
   user-select: none;
@@ -139,7 +139,7 @@
   position: relative;
   width: 100%;
   height: var(--ef-h);
-  border-radius: calc(var(--ef-h) / 2);
+  border-radius: var(--rad-pill);
   background: color-mix(in srgb, var(--ink) 10%, transparent);
 }
 /* the filled part runs from the track's start to under the knob's middle, and half a track's height on */

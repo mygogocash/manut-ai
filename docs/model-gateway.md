@@ -264,9 +264,11 @@ const result = await callModel(env, tenant, "manut_chat", {
 - 503 `meter_unavailable`: the ledger could not hold the call, so it was not made.
 - 502 or 503 `provider_error` with `retryable` and `callId`.
 
-One HTTP route makes a model call, and no other may: Buddy's chat, `POST /v1/chat/messages` (item 102l-1;
-`docs/pilot-api.md`, "Chat"). Everything else calls `callModel` in code, as the Phase 4 workers do. The rule was that a
-route would let anyone holding the operator key spend money from outside, and the chat keeps what it protected:
+The HTTP routes that make a model call are few, and each is the shop's owner's alone: Buddy's chat, `POST /v1/chat/messages`
+(item 102l-1; `docs/pilot-api.md`, "Chat"), a chat's title, `POST /v1/chat/threads/title` (item 366), what the owner asks
+for in the chat read into a job and started, `POST /v1/chat/jobs` (items 383a and 383b), and Buddy's hosted allowance (item 304). Everything
+else calls `callModel` in code, as the Phase 4 workers do. The rule was that a route would let anyone holding the
+operator key spend money from outside, and the chat's three keep what it protected:
 
 - It takes the shop's owner's own session and nothing else. The operator key, a helper's session, a link's token and an
   outpost's credential are refused before the gateway is asked, so nothing is held, called or counted for them.
@@ -274,10 +276,13 @@ route would let anyone holding the operator key spend money from outside, and th
   every refusal of the gateway's (`budget_exceeded`, `not_counted_in`, `not_configured`) reaches the owner as it is.
 - It is behind its own switch (`buddyChat`), off unless an environment's `BUDDY_CHAT` var turns it on (only dev's does, since 3
   Dec 2026); it needs the shop's consent to cloud work; and it allows 60
-  messages an hour per shop, so even the owner's session cannot run up calls faster than a person types.
-- It sends, posts, pays, deletes and starts nothing: Buddy only talks.
+  messages an hour per shop, so even the owner's session cannot run up calls faster than a person types. Reading a job has
+  a second switch of its own (`chatJobs`, on nowhere) and an hour of 60 of its own.
+- It sends, posts, pays and deletes nothing. Buddy only talks, and a job asked for starts one of the members' own, whose calls are
+  metered as the team's work under the same cap, and which only prepares.
 
-Each message is one call, held and settled like any other, so the shop's ledger shows one record per message. A new route
+Each message is one call, held and settled like any other, so the shop's ledger shows one record per message, and one more
+for a title and for each press read as a job. A new route
 that calls a model needs the same: the owner's session, the shop's own cap, its own switch and its own tests that every
 other credential is refused first.
 

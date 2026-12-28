@@ -23,7 +23,8 @@
 // - The same keychain item keeps the shop sessions (docs/several-shops.md): one token per shop the person acts for, by
 //   shop id (shops.ts opens and uses them). Every change to the item, a refresh's new tokens or a shop session kept or
 //   dropped, is written in turn and writes everything held at that moment, so no write ever puts back what a later one
-//   replaced. Signing out ends every shop session on the API too, and forgets them here whatever the API said.
+//   replaced. Signing out clears the sign-in and every shop session here first, then ends them on the API using the
+//   in-memory copies.
 // - A sign-in code is never kept, logged or put in an error or an address: it goes once in a request body and nowhere
 //   else, and no answer is read for more than its fields. The address it was asked for is not kept either; the session
 //   keeps only the tenant the API made of it (`email:` and a hash).
@@ -116,20 +117,26 @@ export type CodeTry =
   | { kind: "code_ended" }
   | { kind: "failed"; failure: EmailFailure };
 
-/** What an authorised read came back with. */
+/** What an authorised read came back with. `unsent`, on one that got no answer: the request is known never to have been taken, as the API
+ *  was never reached, or the session it was to go with could not be renewed or opened first (item 383c3b). Without it the request may have
+ *  arrived, so one that writes something is never said to have done nothing. */
 export type Answer =
   | { kind: "ok"; status: number; json: unknown }
   /** a 4xx other than 401, with the API's own `error` code ("" when it sent none) */
   | { kind: "refused"; status: number; code: string; json: unknown }
   | { kind: "signed_out" }
-  | { kind: "offline" }
+  | { kind: "offline"; unsent?: true }
   /** a 5xx, an answer that is not JSON, or a request the shell could not make; `code` is the API's own `error` when a 5xx
    *  carried one (Google's routes answer 503 `google_not_configured` while the owner's OAuth client does not exist), so a
-   *  caller that knows the code can tell that answer from an outage */
-  | { kind: "unavailable"; status?: number; code?: string };
+   *  caller that knows the code can tell that answer from an outage, and `json` is then the whole answer, for one that says more
+   *  than its code (a job that could not be started says whose work it was, item 383c3c) */
+  | { kind: "unavailable"; status?: number; code?: string; json?: unknown; unsent?: true };
 
-type Raw = { kind: "answer"; status: number; text: string } | { kind: "offline" } | { kind: "unavailable" };
+type Raw = { kind: "answer"; status: number; text: string } | { kind: "offline"; unsent?: true } | { kind: "unavailable" };
 type Refreshed = "ok" | "signed_out" | "offline" | "unavailable";
+/** A request whose sign-in could not be renewed for it. It never went, or the API answered it 401, which it does only for a request it did
+ *  not carry out: whatever became of the renewal, the request itself did nothing. */
+const notTaken = (why: Exclude<Refreshed, "ok">): Answer => (why === "signed_out" ? { kind: why } : { kind: why, unsent: true });
 
 export interface SessionOptions {
   origin: string;
@@ -304,6 +311,12 @@ export class ApiSession {
   /** The sign-in by a code that is being tried. Only one sign-in runs at a time, of either kind: a second press of the
    *  same one gets its answer, and the other kind is turned away while it runs. */
   private trying: Promise<CodeTry> | null = null;
+  /** An in-flight sign-out, shared so a second call mid-flight joins it instead of clobbering state or repeating cleanup. */
+  private endingHeld: Promise<{ revoked: boolean }> | null = null;
+  /** Whether `onSignOut` has already run for the current in-flight sign-out. */
+  private purposeNotified = false;
+  /** True when a keychain clear failed, so a later `signOut` retries clearing the stored item even after `record` is null. */
+  private needsWipe = false;
   /** The keychain item's changes, one after another in the order they were asked (`inTurn`). */
   private vaultTail: Promise<unknown> = Promise.resolve();
   private listeners = new Set<(s: SignInState) => void>();
@@ -413,7 +426,10 @@ export class ApiSession {
   /** The person's own Sign out: what they left half done on this computer goes first (`onSignOut`), before anything waits, and then the
    *  session ends as `endHeld` ends it. */
   signOut(): Promise<{ revoked: boolean }> {
-    this.leftOnPurpose();
+    if (!this.purposeNotified) {
+      this.purposeNotified = true;
+      this.leftOnPurpose();
+    }
     return this.endHeld();
   }
 
@@ -426,36 +442,68 @@ export class ApiSession {
     }
   }
 
-  /** Ends the session on the API, with every shop session held with it, then forgets them all here whatever the API
-   *  said. `revoked` is false when the API could not be told of one of them; the tokens are gone from this computer
-   *  either way. A sign-out runs it, and so does a new sign-in over a session this computer held. */
-  private async endHeld(): Promise<{ revoked: boolean }> {
+  /** Clears the locally stored session and shop sessions first, then ends them on the API using the in-memory copies.
+   *  `revoked` is false when the API could not be told of one of them; the tokens are gone from this computer before any
+   *  network request waits. A sign-out runs it, and so does a new sign-in over a session this computer held. */
+  private endHeld(): Promise<{ revoked: boolean }> {
+    if (this.endingHeld && !this.needsWipe) return this.endingHeld;
+    const run = this.runEndHeld().finally(() => {
+      if (this.endingHeld === run) {
+        this.endingHeld = null;
+        this.purposeNotified = false;
+      }
+    });
+    this.endingHeld = run;
+    return run;
+  }
+
+  private async runEndHeld(): Promise<{ revoked: boolean }> {
     await this.load();
     const rec = this.record;
     if (!rec) {
-      if (this.state.kind !== "no_keychain") this.set({ kind: "signed_out" });
+      let cleared = true;
+      const chain = this.chain;
+      if (this.needsWipe) {
+        try {
+          await this.wipe(chain);
+          if (this.chain === chain) this.needsWipe = false;
+        } catch {
+          cleared = false;
+        }
+      }
+      if (this.chain === chain && this.state.kind !== "no_keychain" && this.state.kind !== "signing_in") {
+        this.set(cleared ? { kind: "signed_out" } : { kind: "signed_out", failure: "keychain" });
+      }
       // Nothing is held, but a read kept from an earlier session may be: signing out forgets it all the same.
       await this.ended();
       return { revoked: false };
     }
-    // Nothing uses the session from here on, so a refresh answering late cannot bring it back (see `rotate`), and a shop
-    // opened while this runs is not kept with it (`keepShopSession`).
-    const shops = this.letGo();
-    // What was read with the session goes first, without waiting on the API, which may be slow or out of reach.
+    // Capture the token copies needed for remote revocation, then drop the in-memory session immediately so a refresh
+    // answering late cannot bring it back (see `rotate`), and a shop opened while this runs is not kept (`keepShopSession`).
+    const accessToken = rec.accessToken;
+    const shopTokens = this.letGo().map((s) => s.accessToken);
+    const chain = this.chain;
+    // Clear what was read with the session and the keychain item itself before waiting on the API, which may be slow or
+    // out of reach.
     await this.ended();
+    let cleared = true;
+    try {
+      await this.wipe(chain);
+      if (this.chain === chain) this.needsWipe = false;
+    } catch {
+      cleared = false;
+      if (this.chain === chain) this.needsWipe = true;
+    }
+    if (this.chain === chain && this.state.kind !== "signing_in") {
+      this.set(cleared ? { kind: "signed_out" } : { kind: "signed_out", failure: "keychain" });
+    }
     // The sign-in and each shop session end on the API together (docs/pilot-api.md, "Ending a shop session"): a shop
     // session does not end with the sign-in there, so leaving one out would leave it working for up to 30 days.
     const [res, ...shopsEnded] = await Promise.all([
-      this.send("DELETE", "/v1/auth/session", rec.accessToken),
-      ...shops.map((s) => this.endShopSession(s.accessToken)),
+      this.send("DELETE", "/v1/auth/session", accessToken),
+      ...shopTokens.map((token) => this.endShopSession(token)),
     ]);
     const revoked = res.kind === "answer" && res.status === 200 && shopsEnded.every(Boolean);
-    try {
-      await this.wipe();
-      this.set({ kind: "signed_out" });
-    } catch {
-      this.set({ kind: "signed_out", failure: "keychain" });
-    }
     return { revoked };
   }
 
@@ -480,12 +528,18 @@ export class ApiSession {
     // The person ended the account on purpose: what they left half done on this computer goes, as with Sign out (item 377).
     this.leftOnPurpose();
     this.letGo();
+    const endedChain = this.chain;
     await this.ended();
+    let cleared = true;
     try {
-      await this.wipe();
-      this.set({ kind: "signed_out" });
+      await this.wipe(endedChain);
+      if (this.chain === endedChain) this.needsWipe = false;
     } catch {
-      this.set({ kind: "signed_out", failure: "keychain" });
+      cleared = false;
+      if (this.chain === endedChain) this.needsWipe = true;
+    }
+    if (this.chain === endedChain && this.state.kind !== "signing_in") {
+      this.set(cleared ? { kind: "signed_out" } : { kind: "signed_out", failure: "keychain" });
     }
     return result;
   }
@@ -574,7 +628,7 @@ export class ApiSession {
     if (!rec) return { kind: "signed_out" };
     if (rec.accessExpiresAt - this.now() < REFRESH_EARLY_MS) {
       const refreshed = await this.refreshFor(rec.accessToken);
-      if (refreshed !== "ok") return { kind: refreshed };
+      if (refreshed !== "ok") return notTaken(refreshed);
       rec = this.record;
       if (!rec) return { kind: "signed_out" };
     }
@@ -582,7 +636,7 @@ export class ApiSession {
     let res = await this.send(method, path, used, body, this.origin, through);
     if (again && res.kind === "answer" && res.status === 401 && !removed(res)) {
       const refreshed = await this.refreshFor(used);
-      if (refreshed !== "ok") return { kind: refreshed };
+      if (refreshed !== "ok") return notTaken(refreshed);
       const again = this.record;
       if (!again) return { kind: "signed_out" };
       res = await this.send(method, path, again.accessToken, body, this.origin, through);
@@ -676,6 +730,9 @@ export class ApiSession {
     this.record = rec;
     this.shops = new Map();
     this.chain += 1;
+    this.needsWipe = false;
+    this.endingHeld = null;
+    this.purposeNotified = false;
     const next = this.set({ kind: "signed_in", tenant: rec.tenant, signedInAt: rec.signedInAt });
     try {
       this.onSignIn?.();
@@ -710,6 +767,7 @@ export class ApiSession {
     this.record = null;
     this.shops = new Map();
     this.chain += 1;
+    this.refreshing = null;
     this.shopsChanged();
     return shops;
   }
@@ -740,17 +798,23 @@ export class ApiSession {
     });
   }
 
-  private wipe(): Promise<void> {
-    return this.inTurn(() => this.vault.clear());
+  private wipe(chain?: number): Promise<void> {
+    return this.inTurn(async () => {
+      if (chain !== undefined && this.chain !== chain) return;
+      await this.vault.clear();
+    });
   }
 
   /** Refreshes unless the token a request used was already replaced (another request's refresh got there first). */
   private refreshFor(used: string): Promise<Refreshed> {
     if (!this.record) return Promise.resolve("signed_out");
     if (this.record.accessToken !== used) return Promise.resolve("ok");
-    return (this.refreshing ??= this.rotate().finally(() => {
-      this.refreshing = null;
-    }));
+    if (this.refreshing) return this.refreshing;
+    const run = this.rotate().finally(() => {
+      if (this.refreshing === run) this.refreshing = null;
+    });
+    this.refreshing = run;
+    return run;
   }
 
   private async rotate(): Promise<Refreshed> {
@@ -791,10 +855,18 @@ export class ApiSession {
    *  the API, so they are ended there as a sign-out ends them; nothing waits on that. */
   private async end(): Promise<void> {
     const shops = this.letGo();
+    const chain = this.chain;
     await this.ended();
+    try {
+      await this.wipe(chain);
+      if (this.chain === chain) this.needsWipe = false;
+    } catch {
+      if (this.chain === chain) this.needsWipe = true;
+    }
+    if (this.chain === chain && this.state.kind !== "signing_in") {
+      this.set({ kind: "signed_out", ended: "expired" });
+    }
     for (const s of shops) void this.endShopSession(s.accessToken);
-    await this.wipe().catch(() => undefined);
-    this.set({ kind: "signed_out", ended: "expired" });
   }
 
   /** Tells whoever kept something read with the session that it is over. */
@@ -821,7 +893,8 @@ export class ApiSession {
       const res = await through(`${origin}${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       return { kind: "answer", status: res.status, text: await res.text() };
     } catch (e) {
-      return { kind: e instanceof LinkDown && e.kind === "offline" ? "offline" : "unavailable" };
+      if (!(e instanceof LinkDown) || e.kind !== "offline") return { kind: "unavailable" };
+      return { kind: "offline", ...(e.unsent ? { unsent: true as const } : {}) };
     }
   }
 }
@@ -900,10 +973,10 @@ function removed(res: Raw): boolean {
 
 /** A raw answer as the runtime reads it: JSON on a 2xx, the API's error code on a 4xx, unavailable otherwise. */
 function answerOf(res: Raw): Answer {
-  if (res.kind !== "answer") return res.kind === "offline" ? { kind: "offline" } : { kind: "unavailable" };
+  if (res.kind !== "answer") return res;
   const json = parse(res.text);
   const code = json && typeof json === "object" && typeof (json as { error?: unknown }).error === "string" ? (json as { error: string }).error : "";
   if (res.status >= 200 && res.status < 300) return json === undefined ? { kind: "unavailable", status: res.status } : { kind: "ok", status: res.status, json };
   if (res.status >= 400 && res.status < 500) return { kind: "refused", status: res.status, code, json: json ?? null };
-  return { kind: "unavailable", status: res.status, ...(res.status >= 500 && code ? { code } : {}) };
+  return { kind: "unavailable", status: res.status, ...(res.status >= 500 && code ? { code, json } : {}) };
 }
