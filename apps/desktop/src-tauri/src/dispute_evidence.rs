@@ -45,8 +45,8 @@ pub const MAX_EVIDENCE_ID_LEN: usize = 64;
 /// Sanity cap for video clip duration reporting (12 hours); corrupt/all-ones headers return `None`.
 pub const MAX_CLIP_DURATION_SEC: u64 = 12 * 3600;
 
-/// Closed allowlist of evidence checklist slots covering all six dispute reasons.
-pub const EVIDENCE_SLOTS: [&str; 12] = [
+/// Closed allowlist of evidence checklist slots covering all dispute reasons.
+pub const EVIDENCE_SLOTS: [&str; 13] = [
     "packing_item_label",
     "return_parcel_outside_label",
     "returned_item",
@@ -59,10 +59,11 @@ pub const EVIDENCE_SLOTS: [&str; 12] = [
     "sent_weight",
     "invoice_or_dealer",
     "tracking_status",
+    "pickup_wait_photo",
 ];
 
-/// Closed allowlist of factual, non-accusatory statement checkbox identifiers across all six reasons.
-pub const FACT_IDS: [&str; 18] = [
+/// Closed allowlist of factual, non-accusatory statement checkbox identifiers across all dispute reasons.
+pub const FACT_IDS: [&str; 20] = [
     // wrong_item
     "packed_correct_item_before_ship",
     "label_matches_order_on_pack",
@@ -87,6 +88,9 @@ pub const FACT_IDS: [&str; 18] = [
     // never_arrived
     "return_parcel_not_delivered",
     "tracking_status_captured",
+    // carrier_no_pickup (item 406)
+    "parcels_ready_at_pickup_time",
+    "carrier_did_not_arrive_pickup",
 ];
 
 /// Allowed file extensions (lowercase ASCII) for original evidence files.
@@ -2404,6 +2408,76 @@ mod tests {
         .unwrap();
         assert_eq!(listed2.cases.len(), 1);
         assert!(!active_tmp.exists(), "once no longer active, leftover temp file is swept on next list");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn accepts_carrier_no_pickup_reason_pickup_wait_photo_slot_and_facts() {
+        let home = scratch_home("carrier-no-pickup");
+        let gate = owner_gate(&["local"]);
+        let saved = save_case_in(
+            &home,
+            &gate,
+            SaveRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                item: DisputeCaseInput {
+                    id: None,
+                    marketplace: "shopee".into(),
+                    step: "shopee_answer_request".into(),
+                    order_number: "SHP-PICKUP-01".into(),
+                    reason: "carrier_no_pickup".into(),
+                    request_at: None,
+                    notice_at: None,
+                    refund_at: None,
+                    return_sent_at: None,
+                    return_arrived_at: None,
+                    staff_asked_at: None,
+                    manual_deadline: Some("2026-12-28T17:00".into()),
+                    outcome: "open".into(),
+                    outcome_at: None,
+                    amount_satang: None,
+                    notes: "Pickup no-show at 2026-12-27 16:30".into(),
+                    ticked_facts: Some(vec![
+                        "parcels_ready_at_pickup_time".into(),
+                        "carrier_did_not_arrive_pickup".into(),
+                    ]),
+                    fact_values: None,
+                    retention_dismissed_at: None,
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.reason, "carrier_no_pickup");
+        assert_eq!(
+            saved.ticked_facts,
+            vec!["parcels_ready_at_pickup_time", "carrier_did_not_arrive_pickup"]
+        );
+
+        let src = home.join("waiting-parcels.jpg");
+        fs::write(&src, b"\xFF\xD8\xFF\xE0synthetic-pickup-photo").unwrap();
+        let PickEvidenceResult::Added { case: updated, file } = pick_evidence_with(
+            &home,
+            &gate,
+            PickEvidenceRequest {
+                workspace: "local".into(),
+                role: "owner".into(),
+                case_id: saved.id.clone(),
+                slot: "pickup_wait_photo".into(),
+            },
+            MAX_EVIDENCE_FILE_BYTES,
+            MAX_EVIDENCE_CASE_BYTES,
+            || Some(src.clone()),
+            copy_and_hash_stream,
+            write_case_atomic,
+        )
+        .unwrap()
+        else {
+            panic!("expected Added");
+        };
+        assert_eq!(file.slot, "pickup_wait_photo");
+        assert_eq!(file.stored_name, "SHP-PICKUP-01-pickup_wait_photo-01.jpg");
+        assert_eq!(updated.evidence.len(), 1);
         let _ = fs::remove_dir_all(&home);
     }
 }

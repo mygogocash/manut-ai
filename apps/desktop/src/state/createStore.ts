@@ -46,6 +46,7 @@ import { LANG_KEY, switchLang, t as tr, type Lang } from "../i18n";
 import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
 import { cleanShop, SHOP_KEY, type Channel, type Does, type ShopProfile } from "../onboarding/shop";
 import { helpedShop } from "../lib/shops";
+import { isMarketplaceSpreadsheetFile, isMoneyReceivedChatRequest, signalOpenMoneyReceived } from "../sellerPayout/chatRoute";
 import { firstRunAskFact } from "../pages/firstHello";
 import { isBridgeError } from "../lib/protocol";
 import type {
@@ -1239,6 +1240,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return wrong;
     }
   };
+  /** Route marketplace spreadsheets and Money Received asks in team chat directly to Library instead of sending to the API/model (item 405, S3). */
+  const maybeRouteMoneyReceived = (bot: string | null, text: string, files?: readonly OutFile[]): boolean => {
+    if (!bot || bot.startsWith("agent:")) return false;
+    const blockedSpreadsheet = Boolean(files?.some((f) => isMarketplaceSpreadsheetFile(f.name)));
+    const fromChat = isMoneyReceivedChatRequest(text);
+    if (!blockedSpreadsheet && !fromChat) return false;
+    signalOpenMoneyReceived({ fromChat, blockedSpreadsheet });
+    dispatch({ type: "ui.page", page: "artifacts" });
+    return true;
+  };
   /** A message in `bot`'s main chat, open or not (the open one's Send, and Home's Cmd+Enter, which leaves it closed).
    *  `withChip`: whether the chat box's "Reply there" chip goes along (and is then cleared). Only the chat box's own Send
    *  takes it. A send from elsewhere (Home's ask box, a page's "say it in words" box) cannot show the chip, so it neither
@@ -1246,6 +1257,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const sendIn = async (bot: string | null, text: string, how?: FollowUp, withChip = true, mayGive?: boolean): Promise<Refusal> => {
     const t = text.trim();
     if (!bot || !t) return null;
+    if (maybeRouteMoneyReceived(bot, t)) return null;
     const id = `local-${++localSeq}`;
     const chip = withChip ? (state.replyTo[bot] ?? null) : null;
     const reply = chip ? { source: chip.source, label: chip.place } : undefined;
@@ -1338,6 +1350,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  at again here, as its caller may have waited since it began, and after the last file is attached. */
   const sendFilesIn = async (bot: string, text: string, files: OutFile[], how: FollowUp | undefined, attached: AttachResult[] | undefined, scope: SendScope): Promise<Refusal> => {
     scope.look();
+    if (maybeRouteMoneyReceived(bot, text, files)) return null;
     if (!files.length) return sendIn(bot, text, how);
     if (mustHold(state, bot)) {
       // held with its files: they are attached when it goes out (an attach stages for the very next send), in the workspace it was held in
@@ -2175,6 +2188,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     sendRefusal: (shop) => refusal(shop ?? draftShop()),
     async sendAway(bot, text, files, shop, mayGive) {
       if (!text.trim() && !files?.length) return null;
+      if (maybeRouteMoneyReceived(bot, text, files)) return null;
       // the workspace it is sent in, looked at again after each wait (item 375)
       const scope = scopeOf(files, shop);
       // the chat is read first when it never was, so its answer lands in a chat that knows its history
@@ -2623,6 +2637,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     openPlugins: (bot) => dispatch({ type: "ui.plugins", bot: bot ?? state.ui.pluginsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
     async sendTo(bot, text, files, shop, mayGive) {
       if (!text.trim() && !files?.length) return null;
+      if (maybeRouteMoneyReceived(bot, text, files)) return null;
       // The workspace it is sent in, looked at again after each wait (item 375): a switch while the chat loads, a file is read or the chat
       // opens sends nothing, and opens nothing of the workspace shown by then.
       const scope = scopeOf(files, shop);
@@ -3088,6 +3103,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     newThread: makeThread,
     async newThreadWith(bot, first, away = false, extra) {
       const files = extra?.files ?? [];
+      if (maybeRouteMoneyReceived(bot, first, files)) return null;
       const choice = extra?.choice && Object.keys(extra.choice).length ? extra.choice : null;
       // The workspace the thread and its first message are for (item 375), looked at again after each wait: no thread is made, set or
       // shown, and nothing is sent, in a workspace shown since, and once a file is attached or the thread made, a switch there and back stops
@@ -3149,6 +3165,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return state.chats[threadKey(bot, thread)]?.loaded && !missingThreads.has(threadKey(bot, thread)) ? true : await loadThread(bot, thread);
     },
     async threadSend(bot, thread, text, how, mayGive) {
+      if (maybeRouteMoneyReceived(bot, text)) return null;
       const key = threadRoute(bot, thread);
       const id = `local-${++localSeq}`;
       const t = text.trim();
@@ -3173,6 +3190,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return handOver(key, id, { ...to, text: wire.text, ...(wire.sentOnFrom !== undefined ? { sent_on_from: wire.sentOnFrom } : {}) });
     },
     async threadSendWithFiles(bot, thread, text, files, how, shop) {
+      if (maybeRouteMoneyReceived(bot, text, files)) return;
       // the workspace the thread's box was opened in, looked at before anything goes, and again before and after each file is read and
       // attached (item 375); words alone from a caller that names none go as they always did (`scopeOf`)
       const scope = scopeOf(files, shop);

@@ -75,6 +75,8 @@ mod review;
 mod preview;
 mod preview_secrets;
 mod secret_move;
+mod seller_files;
+mod seller_payout_store;
 mod preview_view;
 mod pulls;
 mod pull_review;
@@ -4368,6 +4370,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         photo_read_grant::photo_read_grant_issue,
         photo_read_grant::photo_read_grant_consume,
         photo_read_grant::photo_read_grant_revoke,
+        seller_files::seller_read_file,
+        seller_payout_store::seller_sync_roles,
+        seller_payout_store::seller_payout_load,
+        seller_payout_store::seller_payout_save,
+        seller_payout_store::seller_payout_delete,
         disputes::dispute_sync_roles,
         disputes::dispute_list,
         disputes::dispute_get,

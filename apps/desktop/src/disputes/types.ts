@@ -12,6 +12,7 @@ export const DISPUTE_REASONS = [
   "missing_item",
   "counterfeit_claim",
   "never_arrived",
+  "carrier_no_pickup",
 ] as const;
 export type DisputeReason = (typeof DISPUTE_REASONS)[number];
 
@@ -48,6 +49,7 @@ export const EVIDENCE_SLOTS = [
   "sent_weight",
   "invoice_or_dealer",
   "tracking_status",
+  "pickup_wait_photo",
 ] as const;
 export type EvidenceSlot = (typeof EVIDENCE_SLOTS)[number];
 
@@ -76,6 +78,9 @@ export const FACT_IDS = [
   // never_arrived
   "return_parcel_not_delivered",
   "tracking_status_captured",
+  // carrier_no_pickup (item 406)
+  "parcels_ready_at_pickup_time",
+  "carrier_did_not_arrive_pickup",
 ] as const;
 export type FactId = (typeof FACT_IDS)[number];
 

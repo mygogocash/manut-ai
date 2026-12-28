@@ -2038,6 +2038,13 @@ describe("a text file to Manut (item 238d)", () => {
     await req("chat.open", { bot: "buddy" });
     expect(await refusal(attach(req, "shop.png", "x", "image"))).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name: "shop.png" }) });
     expect(await refusal(attach(req, "menu.pdf", "x", "file"))).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name: "menu.pdf" }) });
+    expect(await refusal(attach(req, "shopee-income.csv", "Order ID,Amount\n1,100", "file"))).toEqual({ code: "not_text", message: t("payout.chatRedirect") });
+    expect(await refusal(attach(req, "orders.csv", "Order ID,Buyer Name,Phone Number\n1,CANARY,089-555-0199", "file"))).toEqual({ code: "not_text", message: t("payout.chatRedirect") });
+    expect(await refusal(attach(req, "renamed-export.csv", "orderNumber,paidPrice,status,Buyer Name\n1,290,shipped,CANARY", "file"))).toEqual({ code: "not_text", message: t("payout.chatRedirect") });
+    expect(await refusal(attach(req, "contacts.csv", "Ref,Email Address\n1,alice@example.invalid", "file"))).toEqual({ code: "not_text", message: t("payout.chatRedirect") });
+    const preamble = Array.from({ length: 10 }, (_, i) => `Meta ${i + 1},2026-12-27`).join("\n");
+    expect(await refusal(attach(req, "report.csv", `${preamble}\nRef,Buyer Name,Mobile\n1,CANARY,089-555-0199`, "file"))).toEqual({ code: "not_text", message: t("payout.chatRedirect") });
+    expect(await refusal(attach(req, "income.xlsx", "PK", "file"))).toEqual({ code: "not_text", message: t("payout.chatRedirect") });
     expect(await refusal(req("chat.attach", { bot: "buddy", kind: "file", name: "a.bin", data_base64: btoa("\xff\xfe\xfd") }))).toMatchObject({ code: "not_text" });
     expect(await refusal(attach(req, "nul.txt", "a\u0000b"))).toMatchObject({ code: "not_text" });
     expect(await refusal(attach(req, "blank.txt", " \n "))).toEqual({ code: "invalid_file", message: t("rt.chat.fileEmpty", { name: "blank.txt" }) });

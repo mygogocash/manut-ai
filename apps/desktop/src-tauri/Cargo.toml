@@ -77,6 +77,11 @@ unicode-width = "0.2"
 # here. alacritty_terminal and termwiz are larger and bring their own event loops, threads or images
 # (docs/decisions/205d-alt-screen-mask.md). Pinned exactly: the masking reads its cells and its diff.
 vt100 = "=0.18.1"
+# Local seller spreadsheet reader (seller_files.rs, item 404): reads picked .xlsx archives without external links,
+# formulas, or XML entities. Both crates (and flate2/zlib-rs for DEFLATE decompression inside .xlsx) are already in
+# Cargo.lock at these exact versions, so zero new crates enter the tree.
+zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = { version = "=0.42.0", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

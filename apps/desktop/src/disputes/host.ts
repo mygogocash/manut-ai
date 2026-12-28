@@ -74,20 +74,23 @@ export interface DisputesHost {
 
 /** Determine the active workspace id, ownership, and whether ownership is still loading. */
 export function resolveDisputeScope(
-  shops: { list?: readonly ShopRow[]; current: string | null; loaded?: boolean } | undefined,
+  shops: { list?: readonly ShopRow[]; current?: string | null; loaded?: boolean } | undefined,
   connected: boolean,
 ): { workspace: string; role: DisputeCallerRole; owner: boolean; pending: boolean } {
-  const list = Array.isArray(shops?.list) ? shops.list : [];
-  const current = shops?.current ?? null;
-  const pending = connected && shops?.loaded === false;
-  const owner = !pending && isWorkspaceOwner({ list, current }, connected);
-  const workspace = current ?? "local";
+  const safeShops = {
+    list: Array.isArray(shops?.list) ? shops.list : [],
+    current: shops?.current ?? null,
+    loaded: shops?.loaded,
+  };
+  const pending = connected && safeShops.loaded === false;
+  const owner = !pending && isWorkspaceOwner(safeShops, connected);
+  const workspace = safeShops.current ?? "local";
   return { workspace, role: owner ? "owner" : "helper", owner, pending };
 }
 
 /** Build the workspace role entries to synchronize with the shell's fail-closed role gate. */
 export function buildDisputeRoleEntries(
-  shops: { list?: readonly ShopRow[]; current: string | null; loaded?: boolean } | undefined,
+  shops: { list?: readonly ShopRow[]; current?: string | null; loaded?: boolean } | undefined,
   connected: boolean,
 ): { workspace: string; role: DisputeCallerRole }[] | null {
   if (connected && shops?.loaded === false) return null;

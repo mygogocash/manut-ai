@@ -148,6 +148,18 @@ export const REASON_FACTS: Readonly<Record<DisputeReason, readonly FactSpec[]>> 
       thaiSentence: () => "แนบภาพหน้าจอสถานะการติดตามพัสดุส่งคืนล่าสุดจากระบบขนส่ง",
     },
   ],
+  carrier_no_pickup: [
+    {
+      id: "parcels_ready_at_pickup_time",
+      reason: "carrier_no_pickup",
+      thaiSentence: () => "พัสดุแพ็กพร้อมส่งมอบครบตามนัดรับสินค้าในวันและเวลาที่กำหนด",
+    },
+    {
+      id: "carrier_did_not_arrive_pickup",
+      reason: "carrier_no_pickup",
+      thaiSentence: () => "ขนส่งไม่ได้เข้ารับพัสดุตามเวลานัดหมาย",
+    },
+  ],
 };
 
 /** Neutral Thai descriptions of each evidence slot (never asserts unticked facts or claims a file proves anything). */
@@ -164,6 +176,7 @@ export const THAI_SLOT_LABEL: Readonly<Record<EvidenceSlot, string>> = {
   sent_weight: "ข้อมูลน้ำหนักพัสดุตอนจัดส่ง",
   invoice_or_dealer: "ใบกำกับภาษี ใบเสร็จซื้อสินค้า หรือเอกสารตัวแทนจำหน่าย",
   tracking_status: "ภาพสถานะการติดตามพัสดุส่งคืน",
+  pickup_wait_photo: "ภาพพัสดุที่แพ็กรอรับตามเวลานัดรับสินค้า",
 };
 
 /** Facts whose Thai sentence mentions attaching a file, used to show a gentle non-blocking warning when 0 files are attached. */
@@ -196,13 +209,24 @@ export interface BuiltStatement {
   readonly hasContent: boolean;
 }
 
+const SAFE_BANGKOK_TS = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}))?$/;
+
+function formatPickupTimeThai(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const m = SAFE_BANGKOK_TS.exec(raw.trim());
+  if (!m) return null;
+  return m[2] ? `${m[1]} ${m[2]} น.` : m[1];
+}
+
 /**
  * Build the deterministic Thai statement strictly from ticked facts belonging to `item.reason` and attached evidence
  * files. Every sentence maps to a ticked fact or an attached file; unticked facts never appear; `orderNumber` and
  * `notes` are never interpolated so markup/prompt-injection in case fields cannot alter the statement.
  */
 export function buildThaiStatement(
-  item: Pick<DisputeCase, "reason" | "tickedFacts" | "factValues" | "evidence">,
+  item: Pick<DisputeCase, "reason" | "tickedFacts" | "factValues" | "evidence"> & {
+    readonly requestAt?: string | null;
+  },
 ): BuiltStatement {
   const ticked = new Set<FactId>(item.tickedFacts ?? []);
   const values: FactValues = item.factValues ?? {};
@@ -211,6 +235,13 @@ export function buildThaiStatement(
   const factSentences: string[] = [];
   for (const spec of specs) {
     if (!ticked.has(spec.id)) continue;
+    if (spec.id === "carrier_did_not_arrive_pickup") {
+      const when = formatPickupTimeThai(item.requestAt);
+      factSentences.push(
+        when ? `ขนส่งไม่ได้เข้ารับพัสดุตามเวลานัดหมาย (${when})` : spec.thaiSentence(values),
+      );
+      continue;
+    }
     factSentences.push(spec.thaiSentence(values));
   }
 
