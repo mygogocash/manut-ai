@@ -20,6 +20,8 @@ and report. The lead reviews and merges. Work only in your worktree.
 3. Do not guess a CLI flag, a file name, an API, a plist key or a JSON field. Read the tool's own `--help` or
    documentation, the installed types in `node_modules`, or the code that already uses it. Say in your report what you
    could not check.
+4. For a change a person can see, read `.claude/skills/ui-review/SKILL.md` and go through it before you push. Say in
+   your report which lines you did not check.
 
 ## The one promise
 
