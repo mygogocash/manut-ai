@@ -584,8 +584,8 @@ pub mod macos {
     extern "C" {
         fn CGImageRetain(image: CGImageRef) -> CGImageRef;
         fn CGImageRelease(image: CGImageRef);
-        fn CGImageGetWidth(image: CGImageRef) -> usize;
-        fn CGImageGetHeight(image: CGImageRef) -> usize;
+        fn CGImageGetWidth(image: *const c_void) -> usize;
+        fn CGImageGetHeight(image: *const c_void) -> usize;
         fn CGColorSpaceCreateDeviceRGB() -> CGColorSpaceRef;
         fn CGColorSpaceRelease(space: CGColorSpaceRef);
         fn CGBitmapContextCreate(
@@ -787,8 +787,8 @@ pub mod macos {
     }
 
     pub(crate) fn cgimage_to_rgba(img: CGImageRef, region: [f64; 4]) -> Result<RgbaFrame, String> {
-        let w = unsafe { CGImageGetWidth(img) };
-        let h = unsafe { CGImageGetHeight(img) };
+        let w = unsafe { CGImageGetWidth(img.cast()) };
+        let h = unsafe { CGImageGetHeight(img.cast()) };
         if w == 0 || h == 0 || w > 8192 || h > 8192 {
             return Err("captured picture had invalid dimensions".into());
         }
@@ -880,7 +880,6 @@ mod tests {
             fn CGImageCreateWithPNGDataProvider(source: *const c_void, decode: *const f64, should_interpolate: bool, intent: i32) -> *const c_void;
             fn CGImageGetDataProvider(image: *const c_void) -> *const c_void;
             fn CGDataProviderCopyData(provider: *const c_void) -> CFDataRef;
-            fn CGImageRelease(image: *const c_void);
         }
 
         // Two distinct asymmetric RGBA pixels including exact MASK_RGBA `[24, 24, 28, 255]`.
@@ -897,7 +896,7 @@ mod tests {
             CGDataProviderRelease(prov);
             assert!(!img.is_null());
             let decoded_ref = CGDataProviderCopyData(CGImageGetDataProvider(img));
-            CGImageRelease(img);
+            macos::release_cgimage(img.cast());
             assert!(!decoded_ref.is_null());
             let decoded = CFData::wrap_under_create_rule(decoded_ref);
             assert_eq!(decoded.bytes(), &[24, 24, 28, 255, 10, 90, 200, 255]);
