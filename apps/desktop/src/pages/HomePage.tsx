@@ -23,7 +23,7 @@ import { t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
 import { memberName } from "../lib/lead";
-import { getStore, selectSidebarBots, useStore, viewedShopName } from "../state/store";
+import { getStore, selectSidebarBots, useStore, viewedShopName, type Refusal } from "../state/store";
 import { useNow } from "../elsewhere/useNow";
 import { useConnection } from "../app/connection";
 import { rememberHomeFocus } from "./homeFocus";
@@ -65,8 +65,8 @@ export interface HomeViewProps {
   /** The box (HomeBox.tsx): the chat's own box, with who gets it, its words, files, model and Send, and the reason an ask did not go. */
   box: ReactNode;
   /** The last send that left the person here: one quiet line that says it went, and opens it. With `refused`, what went wrong, the line says
-   *  that the words did not go, and opens the chat they stand in. */
-  started?: { name: string; words: string; refused?: string; open: () => void } | null;
+   *  that the words did not go, or, of one whose answer was lost, that nobody knows, and opens the chat they stand in. */
+  started?: { name: string; words: string; refused?: NonNullable<Refusal>; open: () => void } | null;
   /** The starters (StarterCards.tsx): their words, "loading" while they are written, null when there are none. */
   starters: Starters;
   /** a starter was picked: its words go into the box, and nothing is sent until Send */
@@ -136,14 +136,14 @@ export function HomeView(p: HomeViewProps) {
                 {/* The chat's own box (item 248); its first chip says who gets the ask (item 382b). */}
                 {p.box}
                 {/* A send that left the person here says it went, once, and opens what it started (item 95). One that the runtime did not take
-                    says so in the chat's own words for it, with the reason first, since that is what is read. The words stand in the chat that
-                    Open shows, with Try again. */}
+                    says so in the chat's own words for it, with the reason first, since that is what is read. One whose answer was lost may
+                    have gone, so its own words stand alone, as in its chat. The words stand in the chat that Open shows, with Try again. */}
                 {p.started && (
                   <p className={p.started.refused === undefined ? "started mo-rise" : "started err"} role={p.started.refused === undefined ? "status" : "alert"} data-testid="home-started">
                     <span className="grow">
                       {p.started.refused === undefined
                         ? t("home.started", { name: p.started.name, words: p.started.words })
-                        : [t("ans.didntSend"), p.started.refused, p.started.words].join(" · ")}
+                        : [...(p.started.refused.unsure ? [] : [t("ans.didntSend")]), p.started.refused.error, p.started.words].join(" · ")}
                     </span>
                     <button type="button" className="lk" onClick={p.started.open} data-testid="home-started-open">
                       {t("home.open")}

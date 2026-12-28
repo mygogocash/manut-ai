@@ -136,6 +136,10 @@ function decodeOpened(json: unknown): ShopSessionRecord | null {
 }
 
 type Opened = { kind: "open"; held: ShopSessionRecord } | Exclude<ShopAnswer, { kind: "ok" } | { kind: "refused" }>;
+/** A request whose shop could not be opened for it: it never went, or the API answered it 401, which it does only for a request it did not
+ *  carry out. Whatever became of the opening, the request itself did nothing (session.ts `Answer`). */
+const notTaken = (why: Exclude<Opened, { kind: "open" }>): ShopAnswer =>
+  why.kind === "offline" || why.kind === "unavailable" ? { ...why, unsent: true } : why;
 
 /** What making a shop of the person's own came to: the shop, theirs now, with its owner session held; the API's refusal,
  *  with its code; or that the sign-in ended, the API could not be reached, or it could not make the shop. */
@@ -294,7 +298,7 @@ export class ShopSessions {
     let reopened = false;
     if (!held || held.expiresAt - this.now() <= SHOP_EARLY_MS) {
       const opened = await this.open(shop, held?.accessToken ?? null);
-      if (opened.kind !== "open") return opened;
+      if (opened.kind !== "open") return notTaken(opened);
       held = opened.held;
       reopened = true;
     }
@@ -305,7 +309,7 @@ export class ShopSessions {
     if (!ended && !reopened && answer.kind === "refused" && answer.status === 401) {
       // The session ended (its 30 days, or this device signed out of the shop elsewhere): open the shop again once.
       const opened = await this.open(shop, held.accessToken);
-      if (opened.kind !== "open") return opened;
+      if (opened.kind !== "open") return notTaken(opened);
       if (signal?.aborted) return NOT_SENT;
       answer = await this.session.sendAs(opened.held.accessToken, method, path, body, through);
       ended = departureOf(answer);

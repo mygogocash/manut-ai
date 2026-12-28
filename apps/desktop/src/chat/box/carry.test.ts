@@ -276,6 +276,19 @@ describe("kept by chat", () => {
     expect(parseCarry(JSON.stringify({ k: [{ kind: "thread", id: "t", ref: "r", title: "T", text: "x", scope: { through: "a" } }] }))).toEqual({});
   });
 
+  it("keeps no such record of a team chat: its key is the same in every workspace, and it takes in only its own workspace's words", () => {
+    tookIn("buddy", [thread("a1", { shop: "a" })]);
+    tookIn("fold:buddy:t1", [thread("a1", { shop: "a" })]);
+    expect(withThrough("buddy", { shop: "b" })).toEqual({ shop: "b" });
+    expect(mem.getItem(THROUGH_KEY)).toBeNull();
+    // one kept before is left behind, and goes from the disk with the next one written
+    mem.setItem(THROUGH_KEY, JSON.stringify({ buddy: ["a"], "fold:buddy:t1": ["a"], "agent:s1": ["a"] }));
+    setCarryStorage(mem);
+    expect(["buddy", "fold:buddy:t1", "agent:s1"].map(throughOf)).toEqual([[], [], ["a"]]);
+    tookIn("agent:s2", [thread("a1", { shop: "b" })]);
+    expect(JSON.parse(mem.getItem(THROUGH_KEY)!)).toEqual({ "agent:s1": ["a"], "agent:s2": ["b"] });
+  });
+
   it("keeps a chat's notes across a restart, and reads back only what it can", () => {
     expect(carry("agent:s3", noteChip("keep me", "and this", SHOP, "n1")!)).toBeNull();
     // a restart reads storage again
@@ -443,10 +456,9 @@ describe("a note on lines selected in a diff (item 146)", () => {
     expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(false);
 
     const mem = new Mem();
-    mem.setItem(THROUGH_KEY, '{"__proto__":["shop-x"],"prototype":["shop-p"],"buddy":["shop-a"]}');
+    mem.setItem(THROUGH_KEY, '{"__proto__":["shop-x"],"agent:s1":["shop-a"]}');
     setCarryStorage(mem);
-    expect(throughOf("buddy")).toEqual(["shop-a"]);
-    expect(throughOf("prototype")).toEqual(["shop-p"]);
+    expect(throughOf("agent:s1")).toEqual(["shop-a"]);
     expect(throughOf("toString")).toEqual([]);
     expect(throughOf("constructor")).toEqual([]);
     expect(throughOf("__proto__")).toEqual([]);

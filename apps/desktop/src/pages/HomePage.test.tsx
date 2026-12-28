@@ -138,11 +138,17 @@ describe("the new-chat screen (item 324)", () => {
   });
 
   it("says at once, in the chat's own words, that a send which stayed on Home did not go, with the reason, its words and the way to them (item 382b)", () => {
-    const html = draw({ started: { name: "Nam", words: "Tell Ploy her order is on its way", refused: "Nam is paused", open: vi.fn() } });
+    const html = draw({ started: { name: "Nam", words: "Tell Ploy her order is on its way", refused: { error: "Nam is paused" }, open: vi.fn() } });
     // an error moves nothing as it comes (docs/motion.md), and is read out at once
     expect(html).toMatch(/<div data-testid="the-box"><\/div><p class="started err" role="alert" data-testid="home-started">/);
     expect(words(html)).toContain("Didn't send · Nam is paused · Tell Ploy her order is on its way Open");
     expect(words(html)).not.toContain("Sent to");
+  });
+
+  it("says of one whose answer was lost that nobody knows, and neither that it went nor that it did not (item 383c3b)", () => {
+    const html = draw({ started: { name: "Manut", words: "Tell Ploy her order is on its way", refused: { error: "No answer came back.", unsure: true }, open: vi.fn() } });
+    expect(html).toMatch(/<p class="started err" role="alert" data-testid="home-started"><span class="grow">No answer came back\. · Tell Ploy her order is on its way<\/span>/);
+    for (const gone of ["Didn't send", "Sent to"]) expect(words(html), gone).not.toContain(gone);
   });
 
   it("has what waits and who is at work under the starters and the drafts, and what was done lately last (item 382c)", () => {

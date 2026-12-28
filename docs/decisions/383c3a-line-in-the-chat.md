@@ -1,6 +1,6 @@
 # Item 383c3a: the line where a request was given out
 
-The first part of item 383c3 (`docs/design/team-first/README.md`, section 4), after [383c2](383c2-when-nothing-started.md): what the desktop shows where a chat with Manut keeps that a request went to a member of the team. Sending a request from the desktop is the next part (383c3b), so no chat has such a line yet. Paths are under `apps/desktop/src/` unless they name `docs/`.
+The first part of item 383c3 (`docs/design/team-first/README.md`, section 4), after [383c2](383c2-when-nothing-started.md): what the desktop shows where a chat with Manut keeps that a request went to a member of the team. Sending a request from the desktop comes later (383c3c), so no chat has such a line yet. Paths are under `apps/desktop/src/` unless they name `docs/`.
 
 | Date | Decision | Why | By | Undo by |
 | --- | --- | --- | --- | --- |
@@ -21,4 +21,4 @@ The first part of item 383c3 (`docs/design/team-first/README.md`, section 4), af
 
 Not verified: the new words in Thai, Japanese, Korean and Chinese have had no native reader. The Thai ones are on the list for the owner's reader.
 
-Not built here: nothing in the desktop asks for a job in the chat yet, and a line that comes while the chat is open is not drawn until the chat is read again (383c3b). In Practice nobody reads requests, so its chats have no such line. The phone, the web app and a chat link's page do not draw it (383c5). A reply's draft is not yet an ask in Needs you, so "Nam needs your answer" does not come up for these jobs today.
+Not built here: nothing in the desktop asks for a job in the chat yet, and a line that comes while the chat is open is not drawn until the chat is read again (383c3c). In Practice nobody reads requests, so its chats have no such line. The phone, the web app and a chat link's page do not draw it (383c5). A reply's draft is not yet an ask in Needs you, so "Nam needs your answer" does not come up for these jobs today.

@@ -7,7 +7,7 @@ import type { AgentBox, Bot } from "../lib/protocol";
 import type { CharacterProfile } from "../runtime/characters";
 import type { JobRow } from "../runtime/mission";
 import type { AgentId } from "../sessions/agents";
-import { askText, type Actions, type ApprovalItem, type BoxChange, type ClarifyItem, type OutFile } from "../state/store";
+import { askText, type Actions, type ApprovalItem, type BoxChange, type ClarifyItem, type OutFile, type Refusal } from "../state/store";
 import { isTeamAsk, kindText } from "../chat/cards/teamAsk";
 import { parsePhotoReadAsk, PHOTO_READ_OPERATION } from "../computer/photoReadGrant";
 import { maskCommand, maskSecrets, revealHidden } from "../lib/secrets";
@@ -116,10 +116,11 @@ export function startersOf(to: Recipient | null, own: { hello?: readonly string[
   return own.character?.length ? own.character.slice(0, 3) : GENERAL.map((k) => t(k));
 }
 
-/** Where a send from Home went: the member's main chat, the thread it started, or the lane (its session's id). `refused`: what went wrong, in the
- *  runtime's own words, when the chat has the words and the runtime did not take them. It is still a send, since the words stand in that chat with
- *  their own way to go again: a box that kept them too would have them sent twice. */
-export type Sent = { to: "main"; bot: string; refused?: string } | { to: "thread"; bot: string; thread: string; refused?: string } | { to: "lane"; lane: string };
+/** What went wrong with a message the chat has the words of: the runtime did not take it, or nobody knows whether it did (createStore.ts). */
+type Wrong = NonNullable<Refusal>;
+/** Where a send from Home went: the member's main chat, the thread it started, or the lane (its session's id). `refused`: what went wrong with it.
+ *  It is still a send, since the words stand in that chat with their own way to go again: a box that kept them too would have them sent twice. */
+export type Sent = { to: "main"; bot: string; refused?: Wrong } | { to: "thread"; bot: string; thread: string; refused?: Wrong } | { to: "lane"; lane: string };
 
 /** The line Home shows after a send that left the person there (Cmd+Enter, item 95): where it went (and what went wrong, `Sent.refused`), who got
  *  it, as the box named them then, its words, and the workspace shown when it was sent (`shops.current`, null for none). */

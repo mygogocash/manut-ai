@@ -13,7 +13,7 @@
 // API answers a person's own sign-in 404, its tenant being no shop (24 Nov 2026), which reads as `no_shop`.
 import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
-import { LinkDown, type FetchLike } from "./shell";
+import { LinkDown, linkDown, type FetchLike } from "./shell";
 import type { ApiSession } from "./session";
 
 /** Where this Mac's outpost stands for the shop the page asks about (the shell's `View`):
@@ -111,7 +111,7 @@ export function shellOutpost(): OutpostShell {
         answer = await invoke("outpost_register", { url, bearer: bearerOf(init.headers), body: init.body ?? "" });
       } catch (e) {
         if (e === "keychain" || e === "unavailable") refused(e);
-        throw new LinkDown(e === "offline" ? "offline" : "failed");
+        throw linkDown(e);
       }
       return { status: answer.status, text: async () => answer.body };
     },

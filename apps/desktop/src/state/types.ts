@@ -161,6 +161,9 @@ export type MessageItem = {
   partial?: "stopped" | "failed";
   /** user rows only: the send failed (text of the bridge error). */
   error?: string;
+  /** user rows only, with `error`: its answer was lost or could not be read, so nobody knows whether it was taken (item 383c3b). `error` says
+   *  so whole, and it is never said that the message did not go. */
+  unsure?: true;
   /** user rows only: sent while a turn ran, and the agent has not taken it yet (`queued`), or Stop threw it away
    *  before the agent read it (`dropped`). */
   wait?: "queued" | "dropped";
@@ -398,6 +401,8 @@ export type ReachAskItem = {
   lane?: string;
   thread?: string;
   error?: string;
+  /** with `error`: what the yes posted may have been taken, as a message's own mark says (item 383c3b) */
+  unsure?: true;
 };
 /** A share card (item 246, src/jobs/ShareCards.tsx): a coding chat's agent asks the owner to publish one file of its lane as a public
  *  link. It is the ask the Artifacts page opens (src/runtime/artifactAsks.ts), one approval settled once through approval-core, and

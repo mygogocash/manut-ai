@@ -175,7 +175,7 @@ export const rt = {
   "rt.chat.noShop": "Manut's chat is a workspace's: open your workspace, or make one, first.",
   "rt.chat.taskThread": "This is the team's work, kept as Manut's notes. To talk with Manut, start a new chat.",
   "rt.chat.unavailable": "Manut could not answer just now, so nothing was kept. Try again in a moment.",
-  "rt.chat.noReply": "No reply from the API, so it is not known whether Manut got this. It was not sent again: open the chat to see.",
+  "rt.chat.noReply": "No answer came back, so it is not known whether Manut got this. It was not sent again.",
   "rt.chat.refused": "The API did not take this message, so Manut did not answer.",
   "rt.chat.unreadable": "This version of the app cannot read the API's answer. Open the chat again to see it.",
   "rt.chat.answerRefused": "Manut did not answer this one.",

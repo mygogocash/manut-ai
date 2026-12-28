@@ -2065,17 +2065,18 @@ describe("store", () => {
     /** A runtime that makes chats and, while `refuses`, takes no message. */
     async function opened() {
       const f = fakeBridge();
-      const at = { refuses: true };
+      const at: { refuses: boolean; why: unknown } = { refuses: true, why: new Error("Kami is paused") };
       const inner = f.bridge.request as (op: string, params: Record<string, unknown>) => Promise<unknown>;
       f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
         if (op === "thread.create") return { thread: "t1", title: "", last: T0 / 1000 };
-        if (op === "chat.send" && at.refuses) throw new Error("Kami is paused");
+        if (op === "chat.send" && at.refuses) throw at.why;
         return inner(op, params);
       }) as BridgeLike["request"];
       const store = createStore(f.bridge, { now: () => T0 });
       await store.actions.init();
-      /** What the person sent from here to chat `key`, each with why it did not go. */
-      const said = (key: string) => (store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "user" && i.id.startsWith("local-") ? [[i.text, i.error ?? null]] : []));
+      /** What the person sent from here to chat `key`, each with what went wrong and, when nobody knows whether it went, that. */
+      const said = (key: string) =>
+        (store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "user" && i.id.startsWith("local-") ? [[i.text, i.error ?? null, ...(i.unsure ? ["not known"] : [])]] : []));
       return { f, at, store, said };
     }
     const NEW = folderKey("kami", "t1");
@@ -2092,8 +2093,28 @@ describe("store", () => {
 
     it.each(sends)("says why the runtime did not take it, for %s, and keeps the words there marked as not sent", async (_where, key, send, thread) => {
       const { store, said } = await opened();
-      expect(await send(store.actions)).toEqual(thread === null ? "Kami is paused" : { thread, refused: "Kami is paused" });
+      expect(await send(store.actions)).toEqual(thread === null ? { error: "Kami is paused" } : { thread, refused: { error: "Kami is paused" } });
       expect(said(key)).toEqual([["price this shelf", "Kami is paused"]]);
+    });
+
+    it.each(sends)("says that nobody knows, for %s, when its answer was lost, and marks the words so in the chat (item 383c3b)", async (_where, key, send, thread) => {
+      const { at, store, said } = await opened();
+      at.why = { code: "unconfirmed", message: "No answer came back" };
+      const why = { error: "No answer came back", unsure: true };
+      expect(await send(store.actions)).toEqual(thread === null ? why : { thread, refused: why });
+      expect(said(key)).toEqual([["price this shelf", "No answer came back", "not known"]]);
+    });
+
+    it("marks one that waited its turn the same way, and a refusal of one never as not known (item 383c3b)", async () => {
+      const { f, at, store, said } = await opened();
+      at.why = { code: "unconfirmed", message: "No answer came back" };
+      f.emit({ event: "turn.start", bot: "kami" });
+      await store.actions.sendAway("kami", "price this shelf");
+      f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+      await vi.waitFor(() => expect(said("kami")).toEqual([["price this shelf", "No answer came back", "not known"]]));
+      at.why = { code: "rate_limited", message: "Kami takes 60 an hour" };
+      expect(await store.actions.sendAway("kami", "and this one")).toEqual({ error: "Kami takes 60 an hour" });
+      expect(said("kami").at(-1)).toEqual(["and this one", "Kami takes 60 an hour"]);
     });
 
     it.each(sends)("says nothing is wrong when it was taken, for %s", async (_where, key, send, thread) => {

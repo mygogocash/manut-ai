@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
 import type { AgentBox, Bot } from "../lib/protocol";
-import { createStore, selectAsks, type Actions, type ApprovalItem, type ClarifyItem } from "../state/store";
+import { createStore, selectAsks, type Actions, type ApprovalItem, type ClarifyItem, type Refusal } from "../state/store";
 import { threadKey } from "../threads/types";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import {
@@ -271,15 +271,17 @@ describe("sending to Kit on this Mac, as a lane (item 251f)", () => {
 
 describe("a send whose message the runtime does not take (item 382b)", () => {
   /** The store's sends, each with the chat it went to and `refused` as its answer. */
-  const answering = (refused: string | null) => ({ sendTo: async () => refused, sendAway: async () => refused, newThreadWith: async () => ({ thread: "t1", refused }) });
+  const answering = (refused: Refusal) => ({ sendTo: async () => refused, sendAway: async () => refused, newThreadWith: async () => ({ thread: "t1", refused }) });
   const main = { to: "main", bot: "buddy" } as const;
   const thread = { to: "thread", bot: "nam" } as const;
 
-  it("is still a send, since its words stand in the chat it went to, and it says what went wrong", async () => {
-    const a = answering("Nam is paused");
-    for (const stay of [true, false]) {
-      expect(await sendAsk(a, main, "What sold best?", stay), `main ${stay}`).toEqual({ to: "main", bot: "buddy", refused: "Nam is paused" });
-      expect(await sendAsk(a, thread, "Tell Ploy", stay), `thread ${stay}`).toEqual({ to: "thread", bot: "nam", thread: "t1", refused: "Nam is paused" });
+  it("is still a send, since its words stand in the chat it went to, and it says what went wrong, or that nobody knows whether it went (item 383c3b)", async () => {
+    for (const refused of [{ error: "Nam is paused" }, { error: "No answer came back", unsure: true }] as const) {
+      const a = answering(refused);
+      for (const stay of [true, false]) {
+        expect(await sendAsk(a, main, "What sold best?", stay), `main ${stay}`).toEqual({ to: "main", bot: "buddy", refused });
+        expect(await sendAsk(a, thread, "Tell Ploy", stay), `thread ${stay}`).toEqual({ to: "thread", bot: "nam", thread: "t1", refused });
+      }
     }
   });
 

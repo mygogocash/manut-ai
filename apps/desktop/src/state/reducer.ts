@@ -169,7 +169,8 @@ export type Action =
   | { type: "local.handoff"; bot: string; id: string; now?: number; sent?: string }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction
-  | { type: "send.failed"; bot: string; id: string; error: string }
+  /** The runtime did not take the message, or (`unsure`) nobody knows whether it did (the row's `unsure`). */
+  | { type: "send.failed"; bot: string; id: string; error: string; unsure?: true }
   /** chat.send went through: the bot has the message (its "Read" mark). */
   | { type: "send.ok"; bot: string; id: string; now: number }
   | { type: "event"; ev: BridgeEvent; now: number }
@@ -303,7 +304,7 @@ export type Action =
   | { type: "reach.ask"; bot: string; item: ReachAskItem }
   /** What became of a reach card: pressed yes (then the lane it opened, or what went wrong), pressed no, or gone. Only an open card
    *  changes, but for a yes's outcome. */
-  | { type: "reach.done"; bot: string; id: string; done: NonNullable<ReachAskItem["done"]>; lane?: string; thread?: string; error?: string }
+  | { type: "reach.done"; bot: string; id: string; done: NonNullable<ReachAskItem["done"]>; lane?: string; thread?: string; error?: string; unsure?: true }
   /** A share card, at the end of the asking chat (item 246, src/jobs/shareChats.ts). */
   | { type: "share.ask"; bot: string; item: ShareAskItem }
   /** What became of a share card: pressed yes (then the link's address, or what went wrong publishing), pressed no, or taken back
@@ -935,7 +936,7 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
       return touchChat(state, a.bot, (c) => ({
         ...withItems(
           c,
-          c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, leaving: _l, ...m }) => ({ ...m, error: a.error }))(i) : i)),
+          c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, leaving: _l, ...m }) => ({ ...m, error: a.error, ...(a.unsure ? { unsure: a.unsure } : {}) }))(i) : i)),
         ),
         ...(c.pendingTurn === a.id ? { pendingTurn: null } : {}),
       }));
@@ -982,7 +983,13 @@ function reduceCards(state: AppState, a: Action): AppState | undefined {
           // Connected, the conversation it opened, or what went wrong)
           c.items.map((i) =>
             i.kind === "reachAsk" && i.id === a.id && (!i.done || (i.done === "yes" && a.done === "yes"))
-              ? { ...i, done: a.done, ...(a.lane ? { lane: a.lane } : {}), ...(a.thread ? { thread: a.thread } : {}), ...(a.error ? { error: a.error } : {}) }
+              ? {
+                  ...i,
+                  done: a.done,
+                  ...(a.lane ? { lane: a.lane } : {}),
+                  ...(a.thread ? { thread: a.thread } : {}),
+                  ...(a.error ? { error: a.error, ...(a.unsure ? { unsure: a.unsure } : {}) } : {}),
+                }
               : i,
           ),
         ),
