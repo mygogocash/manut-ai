@@ -223,7 +223,7 @@ export interface RouteStatusBarProps {
   chatKey: string;
   /** Target bot for this chat, or null while unresolved on Home. */
   bot: Bot | null;
-  /** On Home, where the ask goes (home.ts `AskRoute`): Manut's main chat, a new chat with a member, or a lane on this Mac. */
+  /** On Home, where the ask goes (home.ts `AskRoute`): a new chat with a member, a member's main chat, or a lane on this Mac. */
   homeRoute?: AskRoute | null;
   /** Optional probe host override for focused tests. */
   host?: RouteProbeHost;
@@ -253,8 +253,9 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
   const [retryTick, setRetryTick] = useState(0);
   const [check, setCheck] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
-  // Home sends to the selected chat. The shell uses that chat's key when it records the responder.
-  const scope = routeScope(s.shops.current, homeRoute ? targetBot ?? chatKey : chatKey);
+  // Who answered last is kept by the chat's key. Home's words go to a main chat, whose key is its member's name, or to one not made yet,
+  // which nobody has answered in: nothing has changed there, so Home's own key finds nothing (item 383c4b).
+  const scope = routeScope(s.shops.current, homeRoute?.to === "main" ? homeRoute.bot : chatKey);
   const used = useSyncExternalStore(onRouteUsed, () => lastRoute(scope), () => undefined);
 
   useEffect(() => {

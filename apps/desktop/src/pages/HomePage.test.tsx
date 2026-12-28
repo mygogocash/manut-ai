@@ -346,16 +346,14 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     expect(HOME_BOX).toBe("home");
   });
 
-  it("carries Manut's model and approval level when the runtime lists them: the main chat as it stands, a new thread as it will start", () => {
+  it("carries Manut's model and approval level when the runtime lists them: the main chat as it stands, a new chat as it will start (item 383c4b)", () => {
     getStore().dispatch({ type: "agentBox", key: "buddy", box: BOX });
     const main = drawBox();
     expect(main).toMatch(/data-testid="model-label"[^>]*>Opus 5.5</);
     expect(tagOf(main, "box-approval")).toContain("Plan");
-    // a new thread starts at the agent's own model and effort and at its first level, not at the main chat's picks: nobody has picked an AI for it
+    // a new chat goes on with the AI picked for Manut, and asks first whatever level his main chat is at
     const fresh = drawBox({ to: { ...MANUT, route: { to: "thread", bot: "buddy" } } });
-    expect(fresh).toMatch(/data-testid="model-label"[^>]*>Any AI</);
-    expect(fresh).not.toContain("Opus 5.5");
-    expect(fresh).not.toContain('data-testid="reasoning-label"');
+    expect(fresh).toMatch(/data-testid="model-label"[^>]*>Opus 5.5</);
     expect(tagOf(fresh, "box-approval")).not.toContain("Plan");
   });
 

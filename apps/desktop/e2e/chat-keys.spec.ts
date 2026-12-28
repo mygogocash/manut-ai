@@ -13,7 +13,7 @@
 // What each key does in each state is pinned in src/chat/box/keys.test.ts, the list in src/app/stash.test.ts and the
 // reset's rules in src/chat/box/later.test.ts; this spec presses them.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, homeAsk, homeOpen, homeSend, openChat, pickWho, settingsFromMenu } from "./start";
+import { chatOpen, homeAsk, homeOpen, homeSend, openChat, ownChatOpen, pickWho, settingsFromMenu } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const CMD = "ControlOrMeta+Enter";
@@ -54,15 +54,16 @@ const box = (page: Page) => page.getByTestId("composer");
 test.describe("Home's box", () => {
   test.beforeEach(async ({ page }) => practice(page));
 
-  test("Enter sends and opens the chat it went to, as it always has", async ({ page }) => {
+  test("Enter sends and opens the chat it went to, with the keyboard in its box", async ({ page }) => {
     await ask(page).fill("Reply to waiting customers");
     await ask(page).press("Enter");
-    await chatOpen(page, "buddy", "Manut");
-    await expect(page.getByTestId("bubble-user").last()).toContainText("Reply to waiting customers");
+    const chat = await ownChatOpen(page);
+    await expect(chat.getByTestId("bubble-user")).toContainText("Reply to waiting customers");
+    await expect(box(page)).toBeFocused();
   });
 
   test("Cmd+Enter sends and stays on Home, with one line that says where it went and opens it", async ({ page }) => {
-    // Manut gets it unless changed, in Manut's main chat, and the box says so before anything is sent (item 382b)
+    // Manut gets it unless changed, and the box says so before anything is sent (item 382b)
     await expect(page.getByTestId("nc-to")).toHaveText("To Manut");
     await ask(page).fill("Translate a message");
     await ask(page).press(CMD);
@@ -71,15 +72,18 @@ test.describe("Home's box", () => {
     await expect(page.getByTestId("page-home")).toBeVisible();
     await expect(ask(page)).toHaveValue("");
     await expect(ask(page)).toBeFocused();
-    // a second one, while the first works: the line says the newest, and Open shows Buddy's main chat holding both
+    // a second one, while the first works: the line says the newest, and Open shows its chat. Each is a chat of its own (item 383c4b)
     await ask(page).fill("Explain yesterday's sales");
     await ask(page).press(CMD);
     await expect(line).toContainText("Sent to Manut: Explain yesterday's sales");
     await page.getByTestId("home-started-open").click();
-    await chatOpen(page, "buddy", "Manut");
-    const said = page.getByTestId("bubble-user");
-    await expect(said.filter({ hasText: "Translate a message" })).toHaveCount(1);
-    await expect(said.last()).toContainText("Explain yesterday's sales");
+    const said = (await ownChatOpen(page)).getByTestId("bubble-user");
+    await expect(said).toHaveCount(1);
+    await expect(said).toContainText("Explain yesterday's sales");
+    const recents = page.getByTestId("sidebar").getByTestId("menu-recent");
+    await recents.and(page.getByTitle("Translate a message", { exact: true })).click();
+    await expect(said).toContainText("Translate a message");
+    await expect(said).toHaveCount(1);
   });
 
   test("Cmd+Enter to Kit starts Kit's thread without opening it, and the line opens that thread", async ({ page }) => {
@@ -107,7 +111,7 @@ test.describe("Home's box", () => {
     await expect(homeSend(page)).toHaveAttribute("title", /^Send and stay here/);
     await ask(page).fill("Send today's sales summary");
     await ask(page).press(CMD);
-    await chatOpen(page, "buddy", "Manut");
+    await expect((await ownChatOpen(page)).getByTestId("bubble-user")).toContainText("Send today's sales summary");
     // the choice is kept on this computer
     await page.reload();
     await settingsFromMenu(page);

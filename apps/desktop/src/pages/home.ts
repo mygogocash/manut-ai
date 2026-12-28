@@ -38,7 +38,7 @@ export interface MacKit {
   account: string;
 }
 
-/** Where an ask goes: a new thread under a member, that member's main chat, or a lane on this Mac. */
+/** Where an ask goes: a chat of its own with a member (`thread`), that member's main chat, or a lane on this Mac. */
 export type AskRoute = { to: "thread" | "main"; bot: string } | { to: "lane"; mac: MacKit };
 
 /** Whose row it is in the chooser: Manut's, a member's, a character's that Manut talks as (as the side menu names its rows,
@@ -62,34 +62,37 @@ export interface Recipient {
 }
 
 /** Everyone who can get what is typed on Home, Manut first, then in the order the side menu lists them. It takes the place of the modes
- *  Chat and Make (the owner, 3 Dec 2026), which it keeps both of: Manut gets it unless changed, in the main chat, the one place where
- *  Manut both answers and hands work to the team; and picking Kit is what Make was, on both of its roads, Kit on the team or, where the
- *  team has none, Kit on this Mac. A team's Kit is never passed over for the Mac's.
+ *  Chat and Make (the owner, 3 Dec 2026), which it keeps both of: Manut gets it unless changed, and both answers and hands work to the
+ *  team; and picking Kit is what Make was, on both of its roads, Kit on the team or, where the team has none, Kit on this Mac. A team's Kit
+ *  is never passed over for the Mac's.
  *
- *  Any other member gets a chat of its own for each thing asked, as Kit does. They are listed only where the runtime takes a message for
- *  them (`memberChats`, runtime/adapter.ts): Connected has a chat with Manut and nobody else, and the app names nobody it cannot ask. A
- *  character is Manut's own chat with Manut talking as that character. Empty while the team is not known (`lead`, the member `homeBot`
- *  names, is null then). */
+ *  Whoever gets it, each thing asked is a chat of its own, which the side menu keeps by its words (item 383c4b). With Manut, or with a
+ *  character, who is Manut talking as them, that is so where such a chat takes a file (`ownChats`; `threadFiles`, runtime/adapter.ts), since
+ *  this box offers to send one with the words. Where it takes none, which is a gateway of one's own, the words go to his main chat.
+ *
+ *  Any other member is listed only where the runtime takes a message for them (`memberChats`): Connected has chats with Manut and nobody
+ *  else, and the app names nobody it cannot ask. Empty while the team is not known (`lead`, the member `homeBot` names, is null then). */
 export function recipients(i: {
   lead: Bot | null;
   listed: readonly Bot[];
   characters: readonly Pick<CharacterProfile, "id" | "name" | "role" | "look">[];
   mac: MacKit | null;
   memberChats: boolean;
+  ownChats: boolean;
 }): Recipient[] {
   const { lead } = i;
   if (!lead) return [];
-  const main: AskRoute = { to: "main", bot: lead.name };
+  const manuts: AskRoute = { to: i.ownChats ? "thread" : "main", bot: lead.name };
   // A chat with a member who runs on another computer would start on this one, so they are not asked from here, as My team's menu has it.
   const members = i.memberChats ? i.listed.filter((b) => b.name !== lead.name && !b.host) : [];
   return [
-    { key: "manut", name: lead.display_name, line: t("nc.who.manut"), face: { bot: lead.name }, route: main },
+    { key: "manut", name: lead.display_name, line: t("nc.who.manut"), face: { bot: lead.name }, route: manuts },
     ...members.map((b): Recipient => {
       const why = b.status === "offline" ? t("bot.offline") : b.paused ? t("team.paused") : undefined;
       return { key: `member:${b.name}`, name: b.display_name, line: why ?? b.description, face: { bot: b.name }, route: { to: "thread", bot: b.name }, ...(why === undefined ? {} : { why }) };
     }),
     ...(i.mac && !members.some((b) => b.name === KIT) ? [{ key: "mac", name: "Kit", line: t("nc.who.mac", { agent: i.mac.agentWord }), face: { bot: KIT }, route: { to: "lane", mac: i.mac } } as const] : []),
-    ...i.characters.map((c): Recipient => ({ key: `character:${c.id}`, name: c.name, line: c.role, face: { look: c.look }, route: main })),
+    ...i.characters.map((c): Recipient => ({ key: `character:${c.id}`, name: c.name, line: c.role, face: { look: c.look }, route: manuts })),
   ];
 }
 
@@ -135,8 +138,8 @@ export const startedHere = (started: Started | null, shown: string | null): Star
  *  nothing was started. */
 export type StartLane = (p: { agent: AgentId; folder: string; text: string; account: string }) => string | null;
 
-/** What goes with the words (item 248): the files attached in the box, and, for a new thread, the model, effort and approval
- *  level picked in the box before the thread existed (a main chat has its own, which the box changes as it is picked). */
+/** What goes with the words (item 248): the files attached in the box, and, for a new chat, the approval level picked in the box before
+ *  that chat existed (`choice`; a main chat has its own, which the box changes as it is picked). */
 export interface AskExtra {
   files?: OutFile[];
   choice?: BoxChange;
@@ -178,24 +181,18 @@ export async function sendAsk(
   return made && { to: "thread", bot: route.bot, thread: made.thread, ...(made.refused === null ? {} : { refused: made.refused }) };
 }
 
-/** The picks the agent still offers (item 248): a model, effort or approval level it no longer lists is left out, as the runtime
- *  would refuse it. Home holds the picks made for a chat it has not made yet and checks them again as the first message goes. */
-export function liveChoice(box: AgentBox, pick: BoxChange): BoxChange {
-  return {
-    ...(pick.model !== undefined && box.models.some((m) => m.id === pick.model) ? { model: pick.model } : {}),
-    ...(pick.effort !== undefined && box.efforts.includes(pick.effort) ? { effort: pick.effort } : {}),
-    ...(pick.approval !== undefined && box.approvals.includes(pick.approval) ? { approval: pick.approval } : {}),
-  };
+/** The approval level picked in Home's box for a chat it has not made yet (`picked`), while the agent still lists it (item 248): the runtime
+ *  would refuse one it does not. Home holds the pick and checks it again as the first message goes. None when none was picked. */
+export function liveLevel(box: AgentBox, picked: string | undefined): string | undefined {
+  return picked !== undefined && box.approvals.includes(picked) ? picked : undefined;
 }
 
-/** The box of a chat Home has not made yet: what the agent lists, with the person's picks for it and nothing of the main
- *  chat's own. A new chat starts at the agent's own model and effort and at the first approval level it lists (Buddy's `default`,
- *  where everything that acts asks first, runtime/mock/buddy.ts), so a model picked here and the one the first message is
- *  answered with are the same. */
-export function newChatBox(box: AgentBox, pick: BoxChange): AgentBox {
-  const keep = liveChoice(box, pick);
-  // the main chat's own pick of an effort is among what the spread copies, so it is written over as the rest is
-  return { ...box, model: keep.model ?? "", running: "", effort: keep.effort ?? "", effortPicked: keep.effort !== undefined, approval: keep.approval ?? box.approvals[0] ?? "" };
+/** The box of a chat Home has not made yet, from the main chat's (`box`) of the one who gets the words. A new chat goes on with the AI picked
+ *  for them there, its model and its effort (item 383c4b, runtime/mock/buddy.ts `begin`), and with nothing that chat only happens to run. How
+ *  much is asked before anything acts does not go on: that is the first level the agent lists (Manut's `default`, where everything that acts
+ *  asks first) unless one is picked here for this very chat (`picked`). So what the box shows is what the first message is answered with. */
+export function newChatBox(box: AgentBox, picked: string | undefined): AgentBox {
+  return { ...box, running: "", effort: box.effortPicked ? box.effort : "", approval: liveLevel(box, picked) ?? box.approvals[0] ?? "" };
 }
 
 /** Whether an approval asks to read photos (computer/photoReadGrant.ts): by what it says it is, so also one whose folder or time cannot be read

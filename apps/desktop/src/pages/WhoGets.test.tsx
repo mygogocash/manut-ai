@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts, getDraft } from "../app/drafts";
 import { LANGS, setLang } from "../i18n";
 import type { AgentBox } from "../lib/protocol";
-import type { Store } from "../state/store";
+import type { BoxChange, Store } from "../state/store";
 import { HOME_BOX, type Recipient, type RecipientKey } from "./home";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -37,6 +37,8 @@ const { HomePage } = await import("./HomePage");
 const { WhoGets } = await import("./WhoGets");
 
 const MANUT: Recipient = { key: "manut", name: "Manut", line: "Ask anything", face: { bot: "buddy" }, route: { to: "main", bot: "buddy" } };
+/** Manut where each thing asked of him is a chat of its own (item 383c4b), as it is here; `MANUT` is he on a gateway of one's own. */
+const MANUT_OWN: Recipient = { ...MANUT, route: { to: "thread", bot: "buddy" } };
 const NAM: Recipient = { key: "member:nam", name: "Nam", line: "Customer messages", face: { bot: "nam" }, route: { to: "thread", bot: "nam" } };
 const TON: Recipient = { key: "member:ton", name: "Ton", line: "Invoices", face: { bot: "ton" }, route: { to: "thread", bot: "ton" } };
 const MAC: Recipient = {
@@ -71,6 +73,12 @@ const settle = () =>
     await new Promise((r) => setTimeout(r, 0));
   });
 const store = () => app.store as Store;
+/** What the person sent to chat `key`, each with why it did not go. */
+const said = (key: string) => (store().getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "user" ? [[i.text, i.error ?? null]] : []));
+/** The chats of their own that `bot` has, by title. */
+const threads = (bot: string) => store().getState().threads[bot] ?? [];
+/** What was sent in the chat of Manut's own that `title` names. */
+const saidIn = (title: string) => said(folderKey("buddy", threads("buddy").find((r) => r.title === title)!.thread));
 
 beforeEach(async () => {
   setLang("en");
@@ -169,16 +177,29 @@ describe("Home's box and who gets it", () => {
     await press(chip());
     await press(item(name));
   };
-  const threads = (bot: string) => store().getState().threads[bot] ?? [];
   const starters = () => [...host.querySelectorAll('[data-testid="nc-starter"]')].map((e) => e.textContent);
 
-  it("is Manut's unless changed: the words go to Manut's own chat and nobody else gets a chat", async () => {
+  it("is Manut's unless changed: the words start a chat of their own with him, open, and nobody else gets one (item 383c4b)", async () => {
     await draw();
     expect(chip().textContent).toBe("To Manut");
     await type("What sold best this week?");
     await press(at("send")!);
     await settle();
-    expect(store().getState().chats.buddy.items.flatMap((i) => (i.kind === "user" ? [i.text] : []))).toEqual(["What sold best this week?"]);
+    expect(threads("buddy").map((r) => r.title)).toEqual(["What sold best this week?"]);
+    expect(saidIn("What sold best this week?")).toEqual([["What sold best this week?", null]]);
+    expect(store().getState()).toMatchObject({ selectedBot: "buddy", ui: { view: "chat", thread: threads("buddy")[0].thread } });
+    // none of it is in his main chat
+    expect(said("buddy")).toEqual([]);
+    for (const bot of ["nam", "pim", "ton", "kit"]) expect(threads(bot), bot).toEqual([]);
+  });
+
+  it("sends Manut's words to his main chat where a chat of its own takes no file: the box offers one with them (item 383c4b)", async () => {
+    app.cannot = ["threadFiles"];
+    await draw();
+    await type("What sold best this week?");
+    await press(at("send")!);
+    await settle();
+    expect(said("buddy")).toEqual([["What sold best this week?", null]]);
     for (const bot of ["buddy", "nam", "pim", "ton", "kit"]) expect(threads(bot), bot).toEqual([]);
   });
 
@@ -223,14 +244,27 @@ describe("Home's box and who gets it", () => {
     return saved;
   };
 
-  it("has a character talk in Manut's chat, and Manut again once Manut is picked", async () => {
+  it("has a character talk in the chat with Manut that the words start (item 383c4b)", async () => {
+    const shop = store().getState().shops.current!;
+    const saved = await luna(shop);
+    await draw();
+    await pick("Luna");
+    await type("Two caption ideas for the studio");
+    await enter();
+    await settle();
+    expect(saidIn("Two caption ideas for the studio")).toEqual([["Two caption ideas for the studio", null]]);
+    expect(said("buddy")).toEqual([]);
+    expect(getActiveCharacterId(shop)).toBe(saved.character.id);
+  });
+
+  it("has a character talk for Manut once they are picked, and Manut again once Manut is", async () => {
     const shop = store().getState().shops.current!;
     const saved = await luna(shop);
     await draw();
     await pick("Luna");
     expect(chip().textContent).toBe("To Luna");
     expect(getActiveCharacterId(shop)).toBe(saved.character.id);
-    // someone else is asked in a chat of their own, and Manut's goes on as it was
+    // someone else is asked instead, and whom Manut talks as stays as it was
     await pick("Ton");
     expect(getActiveCharacterId(shop)).toBe(saved.character.id);
     await pick("Manut");
@@ -302,8 +336,6 @@ describe("a send that stayed on Home and was not taken", () => {
     await settle();
   };
   const words = "Tell Ploy her order is on its way";
-  /** What the person sent to chat `key`, each with why it did not go. */
-  const said = (key: string) => (store().getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "user" ? [[i.text, i.error ?? null]] : []));
 
   it("says so and not that it went to Nam, whose chat was made and who was paused before the words came", async () => {
     await draw();
@@ -329,7 +361,7 @@ describe("a send that stayed on Home and was not taken", () => {
     expect(store().getState()).toMatchObject({ selectedBot: "nam", ui: { view: "chat", thread: made.thread } });
   });
 
-  it("says so of Manut's own chat too, and a send that goes says it went", async () => {
+  it("says so of a chat with Manut too, and a send that goes says it went", async () => {
     const ask = rt.request.bind(rt);
     let refuses = true;
     let why: unknown = new Error("This Mac is signed out");
@@ -339,7 +371,7 @@ describe("a send that stayed on Home and was not taken", () => {
     await enter(true);
     await settle();
     expect(at("home-started")!.textContent).toMatch(/^Didn't send · This Mac is signed out · What sold best this week\?/);
-    expect(said("buddy")).toEqual([["What sold best this week?", "This Mac is signed out"]]);
+    expect(saidIn("What sold best this week?")).toEqual([["What sold best this week?", "This Mac is signed out"]]);
     expect(field().value).toBe("");
     // one whose answer was lost is said as not known (item 383c3b)
     why = { code: "unconfirmed", message: "No answer came back." };
@@ -423,10 +455,31 @@ describe("what the box holds when who gets it changes", () => {
       await settle();
     };
   };
-  /** A runtime whose members each answer through a coding agent of their own, as one on this computer does. */
-  const agents = () => {
+  /** A runtime whose members each answer through a coding agent of their own, as Manut does on this computer: each chat has a box (`first`, as
+   *  it is made), and picks set in it, unless the agent says no (`refuses`). Gives the picks set, each with its chat, in the order made. */
+  const agents = ({ first = BOX, refuses }: { first?: AgentBox; refuses?: string } = {}) => {
     const ask = rt.request.bind(rt);
-    vi.spyOn(rt, "request").mockImplementation(((op: Parameters<typeof ask>[0], p: Parameters<typeof ask>[1]) => (op === "agent.box" ? Promise.resolve({ box: BOX }) : ask(op, p))));
+    const boxes = new Map<string, AgentBox>();
+    const set: Array<BoxChange & { chat: string }> = [];
+    vi.spyOn(rt, "request").mockImplementation(((op: Parameters<typeof ask>[0], p: Parameters<typeof ask>[1]) => {
+      if (op !== "agent.box" && op !== "agent.set") return ask(op, p);
+      const { bot, session, ...change } = p as { bot: string; session?: string } & BoxChange;
+      const chat = session ? folderKey(bot, session) : bot;
+      if (op === "agent.set") {
+        if (refuses) return Promise.reject(new Error(refuses));
+        set.push({ chat, ...change });
+        boxes.set(chat, { ...(boxes.get(chat) ?? first), ...change });
+      }
+      return Promise.resolve({ box: boxes.get(chat) ?? first });
+    }));
+    return set;
+  };
+  /** The level the box shows, and one picked in it. */
+  const level = () => at("box-approval")!.dataset.mode;
+  const pickLevel = async (mode: string) => {
+    await press(at("box-approval")!);
+    await press(host.querySelector<HTMLElement>(`[data-testid="box-approval-opt"][data-mode="${mode}"]`)!);
+    expect(level()).toBe(mode);
   };
   const pickOpus = async () => {
     await press(at("model-pill")!);
@@ -474,41 +527,193 @@ describe("what the box holds when who gets it changes", () => {
     expect(field().value).toBe("Tell Ploy her order is on its way");
   });
 
-  it("lets go of the picks that went with a send, and keeps those made since for the next one", async () => {
-    agents();
-    const answer = making();
-    await draw(NAM);
+  // Item 383c4b: each thing asked is a chat of its own, so an AI picked here is one for the chats to come, and a level a yes to the next one.
+  it("keeps the AI picked here for the chats to come: it is set in the main chat, which a new one goes on from, and a send leaves it", async () => {
+    const set = agents();
+    await draw(MANUT_OWN);
     await settle();
     await pickOpus();
-    await type("Tell Ploy her order is on its way");
+    expect(set).toEqual([{ chat: "buddy", model: "opus" }]);
+    await type("What sold best this week?");
     await enter();
-    // Nam's chat is on its way with them, and Ton gets some too meanwhile
-    await draw(TON);
     await settle();
-    await pickOpus();
-    await answer(null);
     expect(onSent).toHaveBeenCalledTimes(1);
     expect(at("model-label")!.textContent).toBe("Opus 5.5");
-    // the next send takes them along, and then they are gone too
-    await type("Send the invoice for the studio");
-    await enter();
+    // nothing more was set: the runtime gives a new chat what was picked (runtime/mock/buddy.test.ts)
+    expect(set).toHaveLength(1);
+  });
+
+  it("says why in the menu when the AI picked was not taken, and goes on saying the one there was", async () => {
+    agents({ refuses: "not a model the agent offers" });
+    await draw(MANUT_OWN);
     await settle();
-    expect(onSent).toHaveBeenCalledTimes(2);
+    await press(at("model-pill")!);
+    await press(at("effort-title")!);
+    await press([...host.querySelectorAll<HTMLElement>('[data-testid="model-opt"]')].find((e) => e.textContent.includes("Opus 5.5"))!);
+    expect(at("model-note")!.textContent).toContain("not a model the agent offers");
     expect(at("model-label")!.textContent).toBe("Any AI");
   });
 
-  it("gives a member none of the model or approval picks made for another", async () => {
-    agents();
+  it("gives the level picked here to the next chat alone: it goes with that chat's first message, and the box asks first again", async () => {
+    const set = agents();
+    await draw(MANUT_OWN);
+    await settle();
+    expect(level()).toBe("default");
+    await pickLevel("plan");
+    // his main chat is not touched
+    expect(set).toEqual([]);
+    await type("What sold best this week?");
+    await enter();
+    await settle();
+    expect(onSent).toHaveBeenCalledTimes(1);
+    const { thread } = threads("buddy")[0];
+    expect(set).toEqual([{ chat: folderKey("buddy", thread), approval: "plan" }]);
+    expect(level()).toBe("default");
+    // the next one is made with none
+    await type("And last week?");
+    await enter();
+    await settle();
+    expect(onSent).toHaveBeenCalledTimes(2);
+    expect(set).toHaveLength(1);
+  });
+
+  it("keeps a level picked since a send for the chat after it", async () => {
+    const set = agents();
+    const answer = making();
+    await draw(MANUT_OWN);
+    await settle();
+    await pickLevel("plan");
+    await type("What sold best this week?");
+    await enter();
+    // that chat is on its way with it, and it is picked for the next one meanwhile
+    await pickLevel("default");
+    await pickLevel("plan");
+    await answer(null);
+    expect(onSent).toHaveBeenCalledTimes(1);
+    expect(set).toHaveLength(1);
+    expect(level()).toBe("plan");
+    await type("And last week?");
+    await enter();
+    await settle();
+    expect(onSent).toHaveBeenCalledTimes(2);
+    expect(set).toHaveLength(2);
+    expect(level()).toBe("default");
+  });
+
+  it("keeps the level for the chat it was picked for when that one could not be made", async () => {
+    const set = agents();
+    const answer = making();
+    await draw(MANUT_OWN);
+    await settle();
+    await pickLevel("plan");
+    await type("What sold best this week?");
+    await enter();
+    await answer("This Mac is signed out");
+    expect(at("home-send-error")!.textContent).toContain("This Mac is signed out");
+    expect(set).toEqual([]);
+    expect(level()).toBe("plan");
+  });
+
+  it("gives nobody the AI or the level picked for another", async () => {
+    const set = agents();
     await draw(NAM);
     await settle();
     await pickOpus();
+    await pickLevel("plan");
     await draw(TON);
     await settle();
     expect(at("model-label")!.textContent).toBe("Any AI");
-    // nor does Ton's own first pick bring Nam's along
-    await press(at("box-approval")!);
-    await press(host.querySelector<HTMLElement>('[data-testid="box-approval-opt"][data-mode="plan"]')!);
-    expect(at("box-approval")!.dataset.mode).toBe("plan");
-    expect(at("model-label")!.textContent).toBe("Any AI");
+    expect(level()).toBe("default");
+    // and picked again, Nam has them still
+    await draw(NAM);
+    await settle();
+    expect(at("model-label")!.textContent).toBe("Opus 5.5");
+    expect(level()).toBe("plan");
+    // Ton's own first pick does not bring Nam's along, nor does a send to Ton take it
+    await draw(TON);
+    await settle();
+    await pickOpus();
+    expect(set).toEqual([
+      { chat: "nam", model: "opus" },
+      { chat: "ton", model: "opus" },
+    ]);
+    expect(level()).toBe("default");
+    await type("Send the invoice for the studio");
+    await enter();
+    await settle();
+    expect(onSent).toHaveBeenCalledTimes(1);
+    expect(set).toHaveLength(2);
+    await draw(NAM);
+    await settle();
+    expect(level()).toBe("plan");
+  });
+
+  it("gives another workspace's Manut no level picked in this one, keeps each workspace's pick apart, and lets go only of the one sent", async () => {
+    const approvals = ["default", "plan", "auto"];
+    agents({ first: { ...BOX, approvals } });
+    await draw(MANUT_OWN);
+    await settle();
+    const own = store().getState().shops.current!;
+    await pickLevel("plan");
+    await act(async () => {
+      await rt.request("shops.make", { name: "Second studio", ownerName: "Mali", template: null });
+    });
+    await settle();
+    const second = store().getState().shops.current!;
+    expect(second).toBe(`${MADE_SHOP}1`);
+    expect(level()).toBe("default");
+    // Picking a level in the second workspace must not overwrite the first workspace's pending pick.
+    await pickLevel("auto");
+    await act(async () => store().actions.switchShop(own));
+    await settle();
+    expect(level()).toBe("plan");
+    // Sending in the first workspace uses only the first workspace's pick and leaves the second workspace's intact.
+    await type("What sold best this week?");
+    await enter();
+    await settle();
+    expect(level()).toBe("default");
+    await act(async () => store().actions.switchShop(second));
+    await settle();
+    expect(level()).toBe("auto");
+    // Two members in the same workspace keep separate pending picks, and sending to one leaves the other's pick intact.
+    await draw(NAM);
+    await settle();
+    await pickLevel("plan");
+    await draw(TON);
+    await settle();
+    expect(level()).toBe("default");
+    await pickLevel("auto");
+    await draw(NAM);
+    await settle();
+    expect(level()).toBe("plan");
+    // Sending to Ton consumes Ton's pick without clearing Nam's or Manut's.
+    await draw(TON);
+    await settle();
+    await type("Check today's sales");
+    await enter();
+    await settle();
+    expect(level()).toBe("default");
+    await draw(NAM);
+    await settle();
+    expect(level()).toBe("plan");
+    await draw(MANUT_OWN);
+    await settle();
+    expect(level()).toBe("auto");
+  });
+
+  it("offers no Bypass for a chat not made yet, which is confirmed for one chat at a time", async () => {
+    const approvals = ["default", "plan", "bypassPermissions"];
+    agents({ first: { ...BOX, approvals } });
+    const offered = async () => {
+      await press(at("box-approval")!);
+      const all = [...host.querySelectorAll<HTMLElement>('[data-testid="box-approval-opt"]')].map((e) => e.dataset.mode);
+      await press(at("box-approval")!);
+      return all;
+    };
+    await draw(MANUT);
+    await settle();
+    expect(await offered()).toEqual(approvals);
+    await draw(MANUT_OWN);
+    expect(await offered()).toEqual(["default", "plan"]);
   });
 });
