@@ -4,6 +4,33 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (28 Dec 2026): the team-first redesign, steps 3 and 4, merged
+
+Newer than every section below; where they differ, this one holds.
+
+- **Merged into `alpha` by the owner on 28 Dec 2026** (07:21 to 07:29 Bangkok time, head `025ea31af`), each through its
+  own pull request and merge commit, with `chatJobs` still off everywhere:
+  - Step 3: #1312 (`382a`) Home's team-news sentence, #1314 (`382b`) one box with a chip for who gets it, #1317
+    (`382c`) Needs you and At work now under Home's box (Home's own Approve removed), #1318 (`382d`) quiet box parts.
+  - Step 4: #1319 (`383a`) request-reading contract, #1320 (`383b`) job start through `runWorker`, #1321 (`383c1`) kept
+    in its chat and 500-chat cap, #1323 (`383c2`) follow-up when nothing started, #1324 (`383c3a`) given-work line in
+    desktop chat, #1325 (`383c3b`) late and lost answers, #1326 (`383c3c`) typed words read as a request, #1328
+    (`383c4a`) full own chat (attachments, team model picker, character pill), #1329 (`383c4b`) each Home ask is its own
+    chat, #1330 (`383c4c`) Recents holds chats alone, #1336 (`383c4d`) chat header with overlapping faces and row menu,
+    #1337 (`383c4e`) reopen own chat on restart, #1339 (`383c5`) phone and web given-work line and 500-chat lists, #1340
+    (`383d`) grouped approval card for up to three replies, #1342 (`383e`) Manut suggests one job at a time, and #1369
+    pre-merge hardening fixes across #1321, #1323, #1324, #1337 and #1339.
+- **Not verified against live services:** none of steps 3 and 4 has been run against the deployed API, a real LINE
+  account or a live model provider.
+- **Open drafts from this series, waiting for the owner:** #1311 (`385a` one answer goes back), #1322 (two unsteady
+  tests and Retry focus), #1327 (`238j5` room for a picture or PDF in the desktop shell; conflicts with `alpha` and
+  overlaps `own_key.rs` with K1), and #1338 (design for more than 500 chats, `383f`, reconciled onto `alpha`).
+- **Needs the owner:** a look at "Watch them work" on the design canvas before step 5 (`384a`) starts; whether Manut may
+  create the first spreadsheet in Drive without asking (`books_sheet`); whether to build more than 500 chats (`383f`,
+  #1338) before launch (recommended: yes); a Thai speaker to review the 115 new Thai lines (`387b`); a small model
+  budget to test the request-reading instruction before turning `chatJobs` on; and whether to run `github-backlog.py` to
+  open the new public backlog issues.
+
 ## Now (26 Dec 2026): the team-first redesign, steps 1 and 2, merged
 
 Newer than every section below; where they differ, this one holds.
