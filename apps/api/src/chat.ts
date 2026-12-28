@@ -252,7 +252,8 @@ function turnOf(turn: { from: "owner" | "buddy"; text: string; sentOnFrom?: stri
   return isMediaFile(file) ? { ...rest, attached: { kind: file.kind, name: file.name } } : { ...rest, file };
 }
 
-function chatWrite(env: Pick<ChatEnv, "TENANT">, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
+/// A write to the chat's part of the shop's object, with the Worker's header (chat-store.ts).
+export function chatWrite(env: Pick<ChatEnv, "TENANT">, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
   return tenantCall(env, tenant, path, {
     method: "POST",
     headers: { "content-type": "application/json", "x-chat": "1" },
@@ -275,7 +276,8 @@ export async function shopConsented(env: Pick<ChatEnv, "TENANT">, tenant: string
 
 /// Whether a path is the chat's: `/v1/chat` and everything under `/v1/chat/`. The Worker's ingress gate counts every call to
 /// one of these against `CHAT_LIMITER` before the session is read (index.ts, item 143), and `chatRoute` answers exactly these,
-/// so the limit and the route can never disagree about which paths are the chat's.
+/// so the limit and the route can never disagree about which paths are the chat's. One is taken before `chatRoute` sees it,
+/// `/v1/chat/jobs` (chat-jobs.ts).
 export function isChatPath(pathname: string): boolean {
   return pathname === "/v1/chat" || pathname.startsWith("/v1/chat/");
 }
@@ -315,7 +317,7 @@ type Owner = Extract<Caller, { role: "owner" }>;
 
 /// The shop's record, for the routes that need it: null for a person's own sign-in, whose tenant is no shop (404), and a
 /// refusal when the object cannot be read.
-async function shopOf(env: ChatEnv, shop: string): Promise<{ name: string } | null | Response> {
+export async function shopOf(env: ChatEnv, shop: string): Promise<{ name: string } | null | Response> {
   try {
     const record = await readShop(env, shop);
     return record ? { name: record.name } : null;
@@ -516,7 +518,7 @@ async function chatModel(request: Request, url: URL, env: ChatEnv, caller: Owner
 /// (docs/model-gateway.md, "Calling a model from code"): 402 `budget_exceeded` with the month's figures, 403
 /// `not_counted_in`, 503 `not_configured` naming the setting, 503 `meter_unavailable`, and 502 or 503 `provider_error`
 /// with `retryable` and the call's id. A 400 can only be a request this route built wrongly, so it is the chat's failure.
-function gatewayRefusal(result: Exclude<ModelCallResult, { ok: true }>): Response {
+export function gatewayRefusal(result: Exclude<ModelCallResult, { ok: true }>): Response {
   if (result.status === 400) return json({ error: "chat_unavailable" }, 503);
   const { ok: _ok, status, ...answer } = result;
   return json(answer, status);
@@ -625,7 +627,7 @@ async function pinThread(request: Request, url: URL, env: ChatEnv, caller: Owner
 
 /// Checks an optional `expectedShop` field against the session's own workspace: refuses 400 when malformed and 409
 /// `shop_mismatch` when the caller switched workspaces between starting and sending the write.
-function expectedShopRefusal(body: Record<string, unknown>, sessionShop: string): Response | null {
+export function expectedShopRefusal(body: Record<string, unknown>, sessionShop: string): Response | null {
   if (!("expectedShop" in body)) return null;
   if (!isValidTenant(body.expectedShop)) return json({ error: "invalid_request" }, 400);
   if (body.expectedShop !== sessionShop) return json({ error: "shop_mismatch" }, 409);

@@ -35,7 +35,7 @@ import { buildRequest, characterPromptLines, type Job as PromptJob } from "@manu
 import { dailySummary, type DailySummary, type Flag } from "@manut/books";
 import type { CharacterProfile } from "@manut/character-agents";
 import { maskSecrets } from "@manut/mask-secrets";
-import { decide, newConnection, type Connection } from "@manut/member-grants";
+import { decide, DEFAULT_ROSTER, newConnection, ownerOf, type Connection } from "@manut/member-grants";
 import { emptyState } from "@manut/shop-memory";
 import type { AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
@@ -108,8 +108,16 @@ const JOBS: Readonly<Record<WorkerJob["kind"], { capability: string; maxOutputTo
   price_sheet: { capability: "draft_books", maxOutputTokens: 4000 },
 };
 
-/// The longest topic an operator may give Pim, in characters (Thai counted the same as English).
-const MAX_TOPIC = 500;
+/// The member a job belongs to: whoever holds its capability on the roster, which is who `decide` would pass it to. The chat
+/// says who will do a job before it starts (chat-jobs.ts), so both read the one roster.
+export function memberFor(kind: WorkerJob["kind"]): WorkerMember {
+  const owner = ownerOf(DEFAULT_ROSTER, JOBS[kind].capability);
+  if (!owner || !isWorkerMember(owner.id)) throw new Error(`no member of the team does ${kind}`);
+  return owner.id;
+}
+
+/// The longest topic a job may be given, in characters (Thai counted the same as English).
+export const MAX_TOPIC = 500;
 /// The longest message id the shop's object looks up (pilot-store.ts).
 const MAX_MESSAGE_ID = 128;
 const MAX_BODY_BYTES = 16 * 1024;
@@ -131,7 +139,7 @@ function isWorkerMember(value: unknown): value is WorkerMember {
 
 /// The job an operator asked for, or null for anything else: an unknown kind, a field the kind does not have, a
 /// blank or overlong topic, a missing message id.
-function parseJob(value: unknown): WorkerJob | null {
+export function parseJob(value: unknown): WorkerJob | null {
   if (!isRecord(value)) return null;
   const only = (...keys: string[]) => Object.keys(value).every((key) => keys.includes(key));
   switch (value.kind) {

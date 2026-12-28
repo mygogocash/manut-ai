@@ -13,6 +13,8 @@
 /// - `chat-removal:<tenant>:<id>`: the exact removal approval, requesting owner and its single-use marker.
 /// - `chat-hour:<tenant>`: when each of the last hour's messages was let through to the model gateway, at most
 ///   MESSAGES_PER_HOUR times.
+/// - `chat-job-hour:<tenant>`: which presses of the last hour were let through to be read as a job (chat-jobs.ts, item 383a),
+///   each by its id and its time, at most JOB_READS_PER_HOUR of them. Nothing else is kept of a reading.
 ///
 /// Full is refused, never trimmed. A shop with MAX_THREADS threads is refused a new one (409 `threads_full`), and a thread
 /// that cannot take two more messages is refused the next (409 `thread_full`): nothing the owner said is ever dropped to
@@ -60,6 +62,7 @@
 /// `x-memory` and `x-model`.
 
 import { MAX_CHAT_FILE_BYTES } from "./chat-files";
+import { isRequestKey } from "./model-meter";
 import { MAX_IMAGE_EDGE_PX, MAX_PDF_PAGES, priceOf } from "./model-price";
 import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
@@ -88,6 +91,9 @@ export const MAX_COMPANION_SEGMENTS = 10;
 export const COMPANION = "companion";
 /// The most messages a shop may send Buddy in any hour: the abuse limit. The gateway's monthly cap is the money limit.
 export const MESSAGES_PER_HOUR = 60;
+/// The most presses of Send a shop may have read as a job in any hour (chat-jobs.ts): an abuse limit too. It is counted apart
+/// from the messages, since one press can be read as a job first and then go to Manut as a message.
+export const JOB_READS_PER_HOUR = 60;
 export const HOUR_MS = 60 * 60 * 1000;
 /// The longest message the owner may send, in characters (code points, Thai counted as any other).
 export const MAX_TEXT_CHARS = 8_000;
@@ -206,6 +212,7 @@ const enc = encodeURIComponent;
 const keys = {
   threads: (tenant: string) => `chat-threads:${enc(tenant)}`,
   hour: (tenant: string) => `chat-hour:${enc(tenant)}`,
+  jobHour: (tenant: string) => `chat-job-hour:${enc(tenant)}`,
   /// Every message of the shop, for the wipe.
   messages: (tenant: string) => `chat-msg:${enc(tenant)}:`,
   /// One thread's messages. The colon after the id keeps one thread's prefix from matching another's.
@@ -440,6 +447,7 @@ function companionOf(kv: SyncKvStorage, tenant: string): { current: ThreadView |
 /// - `GET /chat/export?tenant=`: every thread with every message, for the tenant export;
 /// - `GET /chat/model?tenant=` and `POST /chat/model` with `{ model }`: the shop's choice of Buddy's model (item 238i);
 /// - `POST /chat/pin` with `{ thread, pinned }`: the owner's pin on a task thread (item 343);
+/// - `POST /chat/jobs/admit` with `{ requestId, nowMs }`: whether one more press may be read as a job (item 383a);
 /// - `POST /chat/admit`, `POST /chat/commit` and the removal steps `/chat/removal`, `/chat/removal/decision`, `/chat/delete`,
 ///   the Worker's writes with its `x-chat` header. The last consumes an exact settled approval; there is no direct delete.
 export async function chatTenantRoute(storage: DurableObjectStorage, request: Request, url: URL): Promise<Response> {
@@ -493,6 +501,16 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       const nowMs = body.nowMs;
       const withFile = body.withFile === true;
       answer = storage.transactionSync(() => admit(storage.kv, tenant, thread, nowMs, withFile));
+      break;
+    }
+    case "/chat/jobs/admit": {
+      // Exactly the tenant, the press and the time: nothing of what was asked is written here.
+      if (!isRequestKey(body.requestId) || !isTime(body.nowMs) ||
+          !Object.keys(body).every((key) => ["tenant", "requestId", "nowMs"].includes(key))) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      const { requestId, nowMs } = body as { requestId: string; nowMs: number };
+      answer = storage.transactionSync(() => admitJobRead(storage.kv, tenant, requestId, nowMs));
       break;
     }
     case "/chat/commit": {
@@ -616,17 +634,29 @@ function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: numb
   const target = targetOf(threads, id, withFile);
   if ("refused" in target) return target.refused;
   const hour = hourOf(kv, tenant, nowMs);
-  if (hour.length >= MESSAGES_PER_HOUR) {
-    // The hour has room again once its oldest message is an hour old.
-    const retryAfter = Math.max(1, Math.ceil((hour[0]! + HOUR_MS - nowMs) / 1000));
-    return { status: 429, body: { error: "rate_limited", retryAfter, perHour: MESSAGES_PER_HOUR },
-      headers: { "retry-after": String(retryAfter) } };
-  }
+  if (hour.length >= MESSAGES_PER_HOUR) return hourFull(hour[0]!, nowMs, MESSAGES_PER_HOUR);
   kv.put(keys.hour(tenant), [...hour, nowMs]);
   const history = historyOf(kv, tenant, threads, target);
   return { status: 200, body: { history: history.map((message) => ({ from: message.from, text: message.text,
     ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
     ...(message.file !== undefined ? { file: message.file } : {}) })) } };
+}
+
+/// Whether one more press of Send may be read as a job, which is then counted in the hour. A press is counted once: its second
+/// delivery is let through here uncounted, and the meter refuses it by the same id before anything is held or sent
+/// (model-meter.ts, `already_sent`). A press refused here never reaches the gateway.
+function admitJobRead(kv: SyncKvStorage, tenant: string, requestId: string, nowMs: number): Answer {
+  const hour = (kv.get<{ id: string; at: number }[]>(keys.jobHour(tenant)) ?? []).filter((one) => one.at > nowMs - HOUR_MS);
+  if (hour.some((one) => one.id === requestId)) return { status: 200, body: { counted: false } };
+  if (hour.length >= JOB_READS_PER_HOUR) return hourFull(hour[0]!.at, nowMs, JOB_READS_PER_HOUR);
+  kv.put(keys.jobHour(tenant), [...hour, { id: requestId, at: nowMs }]);
+  return { status: 200, body: { counted: true } };
+}
+
+/// The refusal of a full hour: it has room again once its oldest entry is an hour old.
+function hourFull(oldest: number, nowMs: number, perHour: number): Answer {
+  const retryAfter = Math.max(1, Math.ceil((oldest + HOUR_MS - nowMs) / 1000));
+  return { status: 429, body: { error: "rate_limited", retryAfter, perHour }, headers: { "retry-after": String(retryAfter) } };
 }
 
 type Exchange = {
@@ -971,9 +1001,9 @@ export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, li
   return { hits, partial: false, keysRead };
 }
 
-/// Part of the TenantObject's tenant wipe: every thread, message, removal approval and the hour's count, a page at a time.
+/// Part of the TenantObject's tenant wipe: every thread, message, removal approval and the hour's two counts, a page at a time.
 export async function wipeChatTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
-  const doomed = [keys.threads(tenant), keys.hour(tenant), keys.model(tenant)];
+  const doomed = [keys.threads(tenant), keys.hour(tenant), keys.jobHour(tenant), keys.model(tenant)];
   for await (const page of keyPages(storage, keys.messages(tenant))) doomed.push(...page);
   for await (const page of keyPages(storage, `chat-removal:${enc(tenant)}:`)) doomed.push(...page);
   for (let i = 0; i < doomed.length; i += STORAGE_BATCH) await storage.delete(doomed.slice(i, i + STORAGE_BATCH));

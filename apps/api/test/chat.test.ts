@@ -490,9 +490,10 @@ describe("R4: chats leave with the shop", () => {
         [`chat-msg:${enc(tenant)}:cht-000000000-000-00000000:000001`]: { id: "m1", from: "owner", text: "Planted", at: 1 },
         [`chat-msg:${enc(tenant)}:cht-000000000-000-00000000:000002`]: { id: "m2", from: "buddy", text: "Planted", at: 1 },
         [`chat-hour:${enc(tenant)}`]: [Date.now()],
+        [`chat-job-hour:${enc(tenant)}`]: [{ id: "press-0000000001", at: Date.now() }],
       });
     });
-    expect(await chatKeys(tenant)).toHaveLength(4);
+    expect(await chatKeys(tenant)).toHaveLength(5);
     expect((await admin("POST", "/v1/admin/pilot/deletions", { tenant, confirmName: "Quiet Corner" })).status).toBe(200);
     expect(await chatKeys(tenant)).toEqual([]);
   });

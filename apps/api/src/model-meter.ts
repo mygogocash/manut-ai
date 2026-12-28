@@ -167,7 +167,7 @@ function bounded(value: unknown, max = 256): value is string {
 }
 
 /// A caller's name for one request (item 304c): 16 to 64 letters, digits, `-` or `_`, as the desktop makes them.
-function isRequestKey(value: unknown): value is string {
+export function isRequestKey(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(value);
 }
 
