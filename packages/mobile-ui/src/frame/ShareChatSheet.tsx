@@ -78,7 +78,13 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
   const titleId = `${base}-title`;
   const detailId = `${base}-detail`;
 
-  const { closing, requestClose } = useSheetExit(box, scrim, { leaving, close, onExited });
+  const { closing, closingRef, requestClose } = useSheetExit(box, scrim, { leaving, close, onExited });
+  const isLeaving = () => closing || closingRef.current;
+  const blockClosingEvent = (e: { preventDefault(): void; stopPropagation(): void }) => {
+    if (!isLeaving()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
   // A late answer after close, unmount, a workspace switch or a new ask changes nothing: every step takes the generation
   // before its first await and drops its result unless that generation is still the latest (rule 1).
@@ -118,7 +124,7 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
   };
 
   const shut = () => {
-    if (busyRef.current !== null || closing) return;
+    if (busyRef.current !== null || isLeaving()) return;
     genRef.current += 1;
     requestClose();
   };
@@ -176,6 +182,7 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
 
   /** Opens a new ask (and reads the chat's open links beside it, for a lost answer to compare with). */
   const askNow = () => {
+    if (isLeaving()) return;
     const mine = ++genRef.current;
     busyRef.current = null;
     setBusy(null);
@@ -226,7 +233,7 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
   };
 
   const decide = async (approve: boolean) => {
-    if (busyRef.current !== null || !onlineRef.current || phase.kind !== "shown") return;
+    if (isLeaving() || busyRef.current !== null || !onlineRef.current || phase.kind !== "shown") return;
     const mine = genRef.current;
     const { ask } = phase;
     const kind: Busy = approve ? "confirm" : "decline";
@@ -294,12 +301,13 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
   };
 
   const checkAgain = () => {
-    if (phase.kind !== "unknown" || phase.checking) return;
+    if (isLeaving() || phase.kind !== "unknown" || phase.checking) return;
     keepFocusInSheet();
     void check(phase.ask, genRef.current);
   };
 
   const copy = async (url: string) => {
+    if (isLeaving()) return;
     const mine = genRef.current;
     let copied = false;
     try {
@@ -326,7 +334,7 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
         className="pf-scrim pf-sheet-scrim mo-fade"
         data-open={!closing || undefined}
         aria-hidden="true"
-        onClick={shut}
+        onClick={closing ? undefined : shut}
         data-testid="phone-share-scrim"
       />
       <section
@@ -343,8 +351,11 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
         data-testid="phone-share-sheet"
         data-chat={chat.id}
         data-phase={phase.kind}
+        onClickCapture={blockClosingEvent}
+        onKeyDownCapture={blockClosingEvent}
+        onPointerDownCapture={blockClosingEvent}
         onKeyDown={(e) => {
-          if (closing) return;
+          if (isLeaving()) return;
           if (e.key === "Escape") {
             e.stopPropagation();
             shut();
@@ -417,9 +428,9 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
             <>
               <Button
                 kind="primary"
-                busy={busy === "confirm"}
+                busy={!closing && busy === "confirm"}
                 busyLabel={w.confirming}
-                disabled={!online || (sending && busy !== "confirm")}
+                disabled={closing || !online || (sending && busy !== "confirm")}
                 onClick={() => void decide(true)}
                 testId="phone-share-confirm"
               >
@@ -427,9 +438,9 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
               </Button>
               <Button
                 kind="secondary"
-                busy={busy === "decline"}
+                busy={!closing && busy === "decline"}
                 busyLabel={w.declining}
-                disabled={!online || (sending && busy !== "decline")}
+                disabled={closing || !online || (sending && busy !== "decline")}
                 onClick={() => void decide(false)}
                 testId="phone-share-decline"
               >
@@ -438,21 +449,21 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
             </>
           )}
           {phase.kind === "made" && (
-            <Button kind="primary" onClick={() => void copy(phase.url)} testId="phone-share-copy">
+            <Button kind="primary" disabled={closing} onClick={() => void copy(phase.url)} testId="phone-share-copy">
               {w.copy}
             </Button>
           )}
           {phase.kind === "unknown" && (
-            <Button kind="secondary" busy={phase.checking} busyLabel={w.checking} onClick={checkAgain} testId="phone-share-check">
+            <Button kind="secondary" disabled={closing} busy={!closing && phase.checking} busyLabel={w.checking} onClick={checkAgain} testId="phone-share-check">
               {w.checkAgain}
             </Button>
           )}
           {(phase.kind === "changed" || (phase.kind === "failed" && phase.askAgain)) && (
-            <Button kind="secondary" disabled={!online} onClick={() => askNow()} testId="phone-share-ask-again">
+            <Button kind="secondary" disabled={closing || !online} onClick={() => askNow()} testId="phone-share-ask-again">
               {w.askAgain}
             </Button>
           )}
-          <Button kind="quiet" disabled={sending} onClick={shut} testId="phone-share-later">
+          <Button kind="quiet" disabled={closing || sending} onClick={shut} testId="phone-share-later">
             {phase.kind === "shown" || phase.kind === "asking" ? w.later : w.close}
           </Button>
         </div>

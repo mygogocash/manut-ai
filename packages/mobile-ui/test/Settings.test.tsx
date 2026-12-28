@@ -452,4 +452,54 @@ describe("the workspace switcher and the budget (item 344a)", () => {
     expect(screen.queryByTestId("settings-budget-used")).toBeNull();
     expect(screen.queryByTestId("settings-budget-limit")).toBeNull();
   });
+
+  it("blocks Sign out, workspace switches, notifications, and preference actions during the 250 ms exit slide", () => {
+    vi.useFakeTimers();
+    const signOutRun = vi.fn();
+    const choose = vi.fn();
+    const openData = vi.fn();
+    const { value: prefValue, set: setPrefs } = prefs();
+    const { machines, notifyOn, notifyOff } = macs();
+    const { close } = draw(
+      {
+        prefs: prefValue,
+        workspaces: { current: "shop_a", options, choose },
+        data: { label: "Data controls", open: openData },
+        signOut: { run: signOutRun },
+      },
+      machines,
+    );
+
+    const outBtn = screen.getByTestId<HTMLButtonElement>("settings-out");
+    const dataBtn = screen.getByTestId<HTMLButtonElement>("settings-data");
+    const notifyBtn = screen.getByTestId<HTMLButtonElement>("settings-notify");
+    const wsRadio = within(screen.getByTestId("settings-workspaces")).getAllByRole<HTMLButtonElement>("radio")[1]!;
+    const darkRadio = within(screen.getByTestId("settings-theme")).getByRole("radio", { name: "Dark" });
+
+    // Initiate the 250 ms exit slide via Close, then dispatch queued clicks/Enter during the slide.
+    fireEvent.click(screen.getByTestId("settings-close"));
+    expect(sheet().getAttribute("data-motion")).toBe("close");
+    expect(outBtn.disabled).toBe(true);
+    expect(dataBtn.disabled).toBe(true);
+    expect(wsRadio.disabled).toBe(true);
+    expect(darkRadio.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(outBtn);
+    fireEvent.keyDown(outBtn, { key: "Enter" });
+    fireEvent.click(dataBtn);
+    fireEvent.click(notifyBtn);
+    fireEvent.click(wsRadio);
+    fireEvent.keyDown(wsRadio, { key: "ArrowDown" });
+    fireEvent.click(darkRadio);
+
+    act(() => {
+      vi.advanceTimersByTime(SHEET_CLOSE_MS);
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(signOutRun).not.toHaveBeenCalled();
+    expect(openData).not.toHaveBeenCalled();
+    expect(notifyOn).not.toHaveBeenCalled();
+    expect(notifyOff).not.toHaveBeenCalled();
+    expect(choose).not.toHaveBeenCalled();
+    expect(setPrefs).not.toHaveBeenCalled();
+  });
 });

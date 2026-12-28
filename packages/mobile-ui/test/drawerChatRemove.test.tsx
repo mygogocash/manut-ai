@@ -1067,6 +1067,64 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   });
 
+  it("blocks destructive Confirm and Keep re-entry during the 250 ms exit slide after cancel or confirmed removal", async () => {
+    const decide = vi.fn(async () => ({ ok: true as const, value: null }));
+    const remove = vi.fn(async () => ({ ok: true as const, value: null }));
+    const api: ChatRemovalApi = {
+      open: async () => ({ ok: true, value: { id: "rem-1", revision: 1, title: chat.title, expiresAt: T0 + REMOVAL_TTL_MS } }),
+      decide,
+      remove,
+    };
+
+    // Case 1: Cancelling starts the 250 ms exit slide; queued clicks or Enter on Confirm/Keep never invoke decide/remove.
+    const close = vi.fn();
+    const first = render(<RemoveChatSheet chat={chat} workspace="t_1" api={api} online onRemoved={vi.fn()} close={close} />);
+    const confirmBtn = await screen.findByTestId<HTMLButtonElement>("phone-remove-confirm");
+    const keepBtn = screen.getByTestId<HTMLButtonElement>("phone-remove-keep");
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    expect(screen.getByTestId("phone-remove-sheet").getAttribute("data-motion")).toBe("close");
+    expect(confirmBtn.disabled).toBe(true);
+    expect(keepBtn.disabled).toBe(true);
+    fireEvent.click(confirmBtn);
+    fireEvent.keyDown(confirmBtn, { key: "Enter" });
+    fireEvent.click(keepBtn);
+    fireEvent.keyDown(keepBtn, { key: "Enter" });
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    expect(decide).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    first.unmount();
+
+    // Case 2: Confirmed step-3 removal enters the host's 250 ms leaving slide; finally never re-enables confirm().
+    const onRemoved = vi.fn();
+    const second = render(
+      <RemoveChatSheet
+        chat={chat}
+        workspace="t_1"
+        api={api}
+        online
+        leaving={false}
+        onRemoved={(id) => {
+          onRemoved(id);
+          second.rerender(
+            <RemoveChatSheet chat={chat} workspace="t_1" api={api} online leaving onRemoved={onRemoved} close={vi.fn()} />,
+          );
+        }}
+        close={vi.fn()}
+      />,
+    );
+    const confirm2 = await screen.findByTestId<HTMLButtonElement>("phone-remove-confirm");
+    fireEvent.click(confirm2);
+    await waitFor(() => expect(onRemoved).toHaveBeenCalledTimes(1));
+    expect(confirm2.disabled).toBe(true);
+    expect(screen.getByTestId("phone-remove-sheet").getAttribute("data-motion")).toBe("close");
+    fireEvent.click(confirm2);
+    fireEvent.keyDown(confirm2, { key: "Enter" });
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(onRemoved).toHaveBeenCalledTimes(1);
+    second.unmount();
+  });
+
   it("supports a full keyboard-only flow from opener through Tab/Escape restoration and keyboard activation", async () => {
     let list: RemovalChat[] = [chat];
     const api = practiceChatRemoval({

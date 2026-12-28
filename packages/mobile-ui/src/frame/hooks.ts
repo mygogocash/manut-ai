@@ -657,7 +657,7 @@ export function useSheetExit(
   surface: RefObject<HTMLElement | null>,
   scrim: RefObject<HTMLElement | null>,
   options: SheetExitOptions,
-): { readonly closing: boolean; readonly requestClose: () => void } {
+): { readonly closing: boolean; readonly closingRef: RefObject<boolean>; readonly requestClose: () => void } {
   const [internalClosing, setInternalClosing] = useState(false);
   const closingRef = useRef(options.leaving === true);
   const leavingPropRef = useRef(options.leaving);
@@ -674,8 +674,8 @@ export function useSheetExit(
 
   const requestClose = useCallback(() => {
     if (closingRef.current) return;
+    closingRef.current = true;
     if (leavingPropRef.current !== undefined) {
-      closingRef.current = true;
       closeRef.current();
       return;
     }
@@ -683,7 +683,6 @@ export function useSheetExit(
       closeRef.current();
       return;
     }
-    closingRef.current = true;
     setInternalClosing(true);
   }, []);
 
@@ -728,7 +727,7 @@ export function useSheetExit(
     };
   }, [closing, surface]);
 
-  return { closing, requestClose };
+  return { closing, closingRef, requestClose };
 }
 
 export interface SheetLeaving<T> {
@@ -744,42 +743,44 @@ export interface SheetLeaving<T> {
  *  releases modal inertness and focus immediately. Drops at once under reduced motion or when `dropNow` is true
  *  (sign-out, workspace switch, or another modal opening). */
 export function useSheetLeaving<T>(current: T | null, dropNow: boolean): SheetLeaving<T> {
-  const latestRef = useRef<T | null>(current);
+  // Refs are updated only in commit-phase layout effects so double-invoked renders under React StrictMode stay pure.
+  const committedRef = useRef<T | null>(current);
+  const isOpenRef = useRef(current !== null);
   const [kept, setKept] = useState<T | null>(null);
   const [wasOpen, setWasOpen] = useState(current !== null);
   const [seq, setSeq] = useState(current !== null ? 1 : 0);
 
   if (current !== null) {
-    latestRef.current = current;
     if (!wasOpen) {
       setWasOpen(true);
       setSeq((n) => n + 1);
     }
     if (kept !== null) setKept(null);
-  } else {
-    if (wasOpen) {
-      setWasOpen(false);
-      if (!dropNow && !prefersReducedMotion() && latestRef.current !== null) {
-        setKept(latestRef.current);
-      } else if (kept !== null) {
-        setKept(null);
-      }
-      latestRef.current = null;
-    } else if (kept !== null && (dropNow || prefersReducedMotion())) {
+  } else if (wasOpen) {
+    setWasOpen(false);
+    const snapshot = committedRef.current;
+    if (!dropNow && !prefersReducedMotion() && snapshot !== null) {
+      setKept(snapshot);
+    } else if (kept !== null) {
       setKept(null);
     }
+  } else if (kept !== null && (dropNow || prefersReducedMotion())) {
+    setKept(null);
   }
 
   const leaving = current === null && kept !== null && !dropNow && !prefersReducedMotion();
+
+  useLayoutEffect(() => {
+    isOpenRef.current = current !== null;
+    if (current !== null) committedRef.current = current;
+    else if (!leaving) committedRef.current = null;
+  }, [current, leaving]);
 
   useEffect(() => {
     if (!leaving) return;
     const timer = setTimeout(() => setKept(null), SHEET_CLOSE_MS);
     return () => clearTimeout(timer);
   }, [leaving]);
-
-  const isOpenRef = useRef(current !== null);
-  isOpenRef.current = current !== null;
 
   const finish = useCallback(() => {
     if (!isOpenRef.current) setKept(null);

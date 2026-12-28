@@ -2,7 +2,7 @@
 // the keyboard covers, whether the screen is a tablet's, one finger's swipe, and the note that a Mac is back.
 import type { MacRemote, Machines, MacView } from "@manut/machine-client";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { useRef } from "react";
+import { StrictMode, useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CLOCK_MS,
@@ -669,5 +669,40 @@ describe("useSheetExit and useSheetLeaving (<= 250 ms close slide)", () => {
     rerender({ current: null, dropNow: true });
     expect(result.current.value).toBeNull();
     expect(result.current.leaving).toBe(false);
+  });
+
+  it("stays pure under React StrictMode double-renders without losing the leaving snapshot or looping on inline objects", () => {
+    vi.useFakeTimers();
+    const initial: { current: { id: string } | null; dropNow: boolean } = { current: { id: "a" }, dropNow: false };
+    const { result, rerender } = renderHook(
+      (props: { current: { id: string } | null; dropNow: boolean }) => useSheetLeaving(props.current, props.dropNow),
+      { initialProps: initial, wrapper: StrictMode },
+    );
+    expect(result.current.value).toEqual({ id: "a" });
+    expect(result.current.leaving).toBe(false);
+
+    // Fresh object reference while open updates the committed snapshot without triggering an extra state transition.
+    rerender({ current: { id: "a-fresh" }, dropNow: false });
+    expect(result.current.value).toEqual({ id: "a-fresh" });
+    expect(result.current.leaving).toBe(false);
+
+    // Closing under StrictMode invokes render twice before commit and must still preserve the snapshot.
+    rerender({ current: null, dropNow: false });
+    expect(result.current.value).toEqual({ id: "a-fresh" });
+    expect(result.current.leaving).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(SHEET_CLOSE_MS);
+    });
+    expect(result.current.value).toBeNull();
+    expect(result.current.leaving).toBe(false);
+
+    // Reopening from closed, then closing again under StrictMode preserves the new snapshot cleanly.
+    rerender({ current: { id: "b" }, dropNow: false });
+    expect(result.current.value).toEqual({ id: "b" });
+    expect(result.current.leaving).toBe(false);
+    rerender({ current: null, dropNow: false });
+    expect(result.current.value).toEqual({ id: "b" });
+    expect(result.current.leaving).toBe(true);
   });
 });

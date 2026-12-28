@@ -102,6 +102,7 @@ export function RemoveChatSheet({
 }: RemoveChatSheetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "opening" });
   const [busy, setBusy] = useState<Busy>(null);
+  const [removed, setRemoved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLElement>(null);
   const scrim = useRef<HTMLDivElement>(null);
@@ -110,11 +111,18 @@ export function RemoveChatSheet({
   const openerRef = useRef<HTMLElement | null>(null);
   const restoredFocusRef = useRef(false);
   const leavingInitRef = useRef(leaving === true);
+  const removedRef = useRef(false);
   const base = useId();
   const titleId = `${base}-title`;
   const detailId = `${base}-detail`;
 
-  const { closing, requestClose } = useSheetExit(box, scrim, { leaving, close, onExited });
+  const { closing, closingRef, requestClose } = useSheetExit(box, scrim, { leaving, close, onExited });
+  const isLeaving = () => closing || closingRef.current;
+  const blockClosingEvent = (e: { preventDefault(): void; stopPropagation(): void }) => {
+    if (!isLeaving()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
   // Generation and mount guards ensure a late answer after close, unmount or workspace switch changes nothing.
   const liveRef = useRef(true);
@@ -155,7 +163,7 @@ export function RemoveChatSheet({
 
   const sending = busy !== null;
   const shut = () => {
-    if (busyRef.current !== null || closing) return;
+    if (busyRef.current !== null || isLeaving()) return;
     genRef.current += 1;
     requestClose();
   };
@@ -232,7 +240,9 @@ export function RemoveChatSheet({
     if (leaving) return;
     const mine = ++genRef.current;
     busyRef.current = null;
+    removedRef.current = false;
     setBusy(null);
+    setRemoved(false);
     setError(null);
     if (!onlineRef.current) {
       keepFocusInSheet();
@@ -268,7 +278,7 @@ export function RemoveChatSheet({
   }, [api, chatId, chatTitle, workspace, w, leaving]);
 
   async function confirm() {
-    if (busyRef.current !== null || !onlineRef.current || phase.kind !== "ready") return;
+    if (isLeaving() || removedRef.current || busyRef.current !== null || !onlineRef.current || phase.kind !== "ready") return;
     const mine = genRef.current;
     const stepWorkspace = workspace;
     const { ask, approved } = phase;
@@ -366,6 +376,8 @@ export function RemoveChatSheet({
         return;
       }
       step3Confirmed = true;
+      removedRef.current = true;
+      setRemoved(true);
     } catch {
       if (!liveRef.current || genRef.current !== mine) {
         if (settledYes) attemptBackgroundUncertain?.(chatId, stepWorkspace);
@@ -380,7 +392,9 @@ export function RemoveChatSheet({
         setPhase({ kind: "failed", message: sayFailure(w, { ok: false, code: "changed" }) });
       }
     } finally {
-      if (liveRef.current && genRef.current === mine) {
+      // Once step 3 is confirmed, keep busy/removed locked through the <= 250 ms post-removal exit slide so no queued
+      // click or key press can re-enter confirm().
+      if (!step3Confirmed && liveRef.current && genRef.current === mine) {
         if (!onlineRef.current) keepFocusInSheet();
         busyRef.current = null;
         setBusy(null);
@@ -392,6 +406,8 @@ export function RemoveChatSheet({
       } catch {
         // Deletion is already confirmed by the server; preserve the confirmed result without offering another delete or calling onUncertain.
         if (liveRef.current && genRef.current === mine) {
+          busyRef.current = null;
+          setBusy(null);
           keepFocusInSheet();
           setPhase({ kind: "done" });
         }
@@ -400,12 +416,13 @@ export function RemoveChatSheet({
   }
 
   async function keep() {
-    if (busyRef.current !== null || !onlineRef.current || phase.kind !== "ready" || phase.approved) return;
+    if (isLeaving() || removedRef.current || busyRef.current !== null || !onlineRef.current || phase.kind !== "ready" || phase.approved) return;
     const mine = genRef.current;
     const { ask } = phase;
     busyRef.current = "keep";
     setBusy("keep");
     setError(null);
+    let closingNow = false;
     try {
       const decided = await api.decide(ask, false);
       if (!liveRef.current || genRef.current !== mine) return;
@@ -421,19 +438,21 @@ export function RemoveChatSheet({
           return;
         }
         if (isTerminalRemovalCode(decided.code)) {
+          closingNow = true;
           requestClose();
           return;
         }
         setError(sayFailure(w, decided));
         return;
       }
+      closingNow = true;
       requestClose();
     } catch {
       if (!liveRef.current || genRef.current !== mine) return;
       keepFocusInSheet();
       setPhase({ kind: "failed", message: sayFailure(w, { ok: false, code: "changed" }) });
     } finally {
-      if (liveRef.current && genRef.current === mine) {
+      if (!closingNow && liveRef.current && genRef.current === mine) {
         if (!onlineRef.current) keepFocusInSheet();
         busyRef.current = null;
         setBusy(null);
@@ -450,7 +469,7 @@ export function RemoveChatSheet({
         className="pf-scrim pf-sheet-scrim mo-fade"
         data-open={!closing || undefined}
         aria-hidden="true"
-        onClick={shut}
+        onClick={closing ? undefined : shut}
         data-testid="phone-remove-scrim"
       />
       <section
@@ -466,8 +485,11 @@ export function RemoveChatSheet({
         tabIndex={-1}
         data-testid="phone-remove-sheet"
         data-chat={chat.id}
+        onClickCapture={blockClosingEvent}
+        onKeyDownCapture={blockClosingEvent}
+        onPointerDownCapture={blockClosingEvent}
         onKeyDown={(e) => {
-          if (closing) return;
+          if (isLeaving()) return;
           if (e.key === "Escape") {
             e.stopPropagation();
             shut();
@@ -524,9 +546,9 @@ export function RemoveChatSheet({
             <>
               <Button
                 kind="danger"
-                busy={busy === "confirm"}
+                busy={!closing && !removed && busy === "confirm"}
                 busyLabel={w.removing}
-                disabled={!online || (sending && busy !== "confirm")}
+                disabled={closing || removed || !online || (sending && busy !== "confirm")}
                 onClick={() => void confirm()}
                 testId="phone-remove-confirm"
               >
@@ -534,9 +556,9 @@ export function RemoveChatSheet({
               </Button>
               <Button
                 kind="secondary"
-                busy={busy === "keep"}
+                busy={!closing && !removed && busy === "keep"}
                 busyLabel={w.keeping}
-                disabled={!online || phase.approved || (sending && busy !== "keep")}
+                disabled={closing || removed || !online || phase.approved || (sending && busy !== "keep")}
                 onClick={() => void keep()}
                 testId="phone-remove-keep"
               >
@@ -544,7 +566,7 @@ export function RemoveChatSheet({
               </Button>
             </>
           )}
-          <Button kind="quiet" disabled={sending} onClick={shut} testId="phone-remove-later">
+          <Button kind="quiet" disabled={closing || sending} onClick={shut} testId="phone-remove-later">
             {phase.kind === "failed" || phase.kind === "done" ? w.close : w.later}
           </Button>
         </div>
