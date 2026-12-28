@@ -708,7 +708,7 @@
 .md pre {
   background: color-mix(in srgb, var(--ink) 5%, var(--page));
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--rad-sm);
   padding: 9px 11px;
   overflow-x: auto;
   font-size: var(--fs-12);
@@ -1091,7 +1091,7 @@
   color: var(--body);
   background: var(--bub-bot);
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--rad);
 }
 .line-src {
   flex: none;
@@ -1157,7 +1157,7 @@
    the text and the bar under it. The edge darkens while the box has the focus. */
 .composer {
   min-height: 48px;
-  border-radius: 20px;
+  border-radius: var(--rad-xl);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
@@ -1404,7 +1404,7 @@
   color: var(--muted);
   font: inherit;
   font-size: var(--fs-12);
-  line-height: 1.45;
+  line-height: 1.5;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1670,15 +1670,20 @@
 }
 
 /* Active character badge & inspector popover in chat header (Wave 8). */
+/* The character's mark gives way in a narrow header as .who-btn does, together with the title of a chat of its own: a short name stays
+   whole, and a long one ends with … on its one line, never below the floor that `width` sets. The card under it has the whole name. */
 .head-char-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: 0 1 max-content;
+  width: 120px;
 }
 .head-char-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   padding: 3px 10px 3px 4px;
   border-radius: 999px;
   border: 1px solid var(--line-soft);
@@ -1691,17 +1696,16 @@
 .head-char-pill:hover {
   border-color: var(--line);
 }
-.head-char-pop {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
+.head-char-n {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-pop.head-char-pop {
   z-index: 40;
-  width: 264px;
   padding: 12px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--bg);
-  box-shadow: var(--aui-shadow-card);
+  border-radius: var(--rad-lg);
   display: grid;
   gap: 8px;
 }

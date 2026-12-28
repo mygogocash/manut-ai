@@ -1,0 +1,25 @@
+/* A line in a chat where Manut handed a request to a team member (item 383c5): plain row with both faces, no bubble or copy
+   control. Shared by ManutThread and CloudPages; held to shellCss.test.ts. */
+.pf-given {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  color: var(--mut);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+.pf-given-faces {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.pf-given-faces > .pf-face + .pf-face {
+  margin-left: -4px;
+  box-shadow: 0 0 0 2px var(--main);
+}
+.pf-given-text {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

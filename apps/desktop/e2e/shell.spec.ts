@@ -81,15 +81,15 @@ test("select Kami shows history as the Chat board draws it; switching bots swaps
   await expect(tl.getByText("Thanks. Ping me when the retry fix is up.")).toBeVisible();
   // markdown: inline code inside the bot bubble
   await expect(tl.getByTestId("bubble-bot").locator("code").first()).toHaveText("/v1/responses");
-  // item 85f: the answer stands on the page (no fill, no border, no corner); only the person's message is a bubble,
-  // filled with the design tokens' quiet fill, no border, the corner --r-bubble (the design kit's 16px)
+  // item 85f / New Look N1: the answer stands on the page (no fill, no border, no corner); only the person's message is a bubble,
+  // filled with the design tokens' quiet fill, no border, the corner --r-bubble (--rad-xl: 28px)
   const look = (id: string) =>
     tl.getByTestId(id).first().locator(".b").evaluate((el) => {
       const cs = getComputedStyle(el);
       return { bg: cs.backgroundColor, border: cs.borderTopWidth, radius: parseFloat(cs.borderTopLeftRadius) };
     });
   expect(await look("bubble-bot")).toEqual({ bg: "rgba(0, 0, 0, 0)", border: "0px", radius: 0 });
-  expect(await look("bubble-user")).toEqual({ bg: await tokenColor(page, "--bub-me"), border: "0px", radius: 16 });
+  expect(await look("bubble-user")).toEqual({ bg: await tokenColor(page, "--bub-me"), border: "0px", radius: 28 });
   await expect(page.getByTestId("header").getByText("Kami", { exact: true })).toBeVisible();
 });
 

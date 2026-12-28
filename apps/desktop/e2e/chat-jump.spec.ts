@@ -58,7 +58,7 @@ test("scrolled up: the pill shows, counts new messages, and a click goes back to
   // quiet: filled, small radius, no border ring
   const st = await pill.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, radius: getComputedStyle(el).borderTopLeftRadius, border: getComputedStyle(el).borderTopWidth }));
   expect(st.bg).not.toBe("rgba(0, 0, 0, 0)");
-  expect(parseFloat(st.radius)).toBeLessThanOrEqual(8);
+  expect(parseFloat(st.radius)).toBe(16);
   expect(st.border).toBe("0px");
   if (SHOTS) {
     mkdirSync(join(SHOTS), { recursive: true });

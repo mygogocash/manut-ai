@@ -1,12 +1,32 @@
-// The colours a face may be drawn in: the redesign's face tokens, each holding the contrast rule in the light theme and the
-// dark one, and a choice read back from storage only when it is one of the set.
+// The colours and cast heads a face may be drawn in: the redesign's face tokens holding contrast in light and dark, the
+// six selectable cast heads with Manut reserved, legacy saved-look carry-over, and strict allow-list parsing.
 import { describe, expect, it } from "vitest";
 import REDESIGN from "../../../docs/design/redesign/design-system/tokens.json?raw";
 import KIT from "../../ui-kit/tokens.json?raw";
-import { ACCESSORIES, FAMILY, MANUT_LOOK, OWNER_LOOK, SWATCHES, contrast, lookOf, parsePick, personLook, swatch } from "../src/index";
+import {
+  ACCESSORIES,
+  ALL_HEADS,
+  CAST_HEADS,
+  FAMILY,
+  HEAD_DEFAULT_ACCESSORY,
+  LEGACY_ACCESSORY_HEAD,
+  MANUT_LOOK,
+  OWNER_LOOK,
+  SWATCHES,
+  contrast,
+  headForLegacyLook,
+  isCastHead,
+  isFaceHead,
+  isHexColor,
+  lookOf,
+  makePick,
+  normalizeHexColor,
+  parsePick,
+  personLook,
+  swatch,
+} from "../src/index";
 
-/** The redesign's fixed colour tokens by name: the faces' and the mark's are the same in both themes, so one value each (a
- *  themed token holds a light and a dark one instead, and is not read here). */
+/** The redesign's fixed colour tokens by name: the faces' and the mark's are the same in both themes, so one value each. */
 const TOKEN: Record<string, string> = Object.fromEntries(
   (JSON.parse(REDESIGN) as { color: { tokens: { name: string; value: unknown }[] } }).color.tokens.flatMap((t) => (typeof t.value === "string" ? [[t.name, t.value.toUpperCase()]] : [])),
 );
@@ -50,14 +70,45 @@ describe("the fixed set of colours", () => {
   });
 });
 
-describe("Manut and people", () => {
-  it("draws Manut as the logo: the mark's ground and figure, wearing nothing, its laptop readable on both", () => {
+describe("strict allow-lists for cast heads and 6-hex colours", () => {
+  it("exposes exactly six selectable cast heads and keeps Manut reserved", () => {
+    expect(CAST_HEADS).toEqual(["mali", "ploy", "arm", "nok", "kit", "guest"]);
+    expect(ALL_HEADS).toEqual(["manut", "mali", "ploy", "arm", "nok", "kit", "guest"]);
+    for (const head of CAST_HEADS) {
+      expect(isCastHead(head)).toBe(true);
+      expect(isFaceHead(head)).toBe(true);
+    }
+    expect(isCastHead("manut")).toBe(false);
+    expect(isFaceHead("manut")).toBe(true);
+    for (const bad of ["", "dragon", "plain", "__proto__", "constructor", "<svg>", null, 42]) {
+      expect(isCastHead(bad), String(bad)).toBe(false);
+      expect(isFaceHead(bad), String(bad)).toBe(false);
+    }
+  });
+
+  it("accepts only exact 6-digit hex colours (#RRGGBB) and refuses every malformed colour", () => {
+    expect(isHexColor("#F6D5CB")).toBe(true);
+    expect(isHexColor("#0a1b2c")).toBe(true);
+    expect(normalizeHexColor("#0a1b2c")).toBe("#0A1B2C");
+    for (const bad of ["#fff", "#12345", "#1234567", "#12345678", "F6D5CB", "#GGGGGG", "red", "rgb(1,2,3)", "url(x)", "#F6D5CB;fill:red", null, undefined, 123]) {
+      expect(isHexColor(bad), String(bad)).toBe(false);
+      expect(normalizeHexColor(bad), String(bad)).toBeNull();
+    }
+  });
+});
+
+describe("Manut, cast family and people", () => {
+  it("draws Manut on the mark's ground and figure with Manut's reserved head, wearing nothing", () => {
     expect(MANUT_LOOK.ground).toBe(TOKEN["mark-ground"]);
     expect(MANUT_LOOK.figure).toBe(TOKEN["mark-figure"]);
     expect(MANUT_LOOK.accessory).toBe("none");
+    expect(MANUT_LOOK.head).toBe("manut");
     expect(contrast(MANUT_LOOK.wear!, MANUT_LOOK.ground)).toBeGreaterThanOrEqual(3);
     expect(contrast(MANUT_LOOK.wear!, MANUT_LOOK.figure)).toBeGreaterThanOrEqual(3);
     expect(FAMILY.manut).toBe(MANUT_LOOK);
+    for (const head of CAST_HEADS) {
+      expect(FAMILY[head]?.head, head).toBe(head);
+    }
   });
 
   it("draws a person round, on the person ground, wearing nothing", () => {
@@ -69,20 +120,107 @@ describe("Manut and people", () => {
   });
 });
 
-describe("a choice", () => {
-  it("draws in its colour's ground, figure and wear, wearing what it chose", () => {
+describe("legacy saved-look carry-over and forward/backward compatibility", () => {
+  it("maps every legacy accessory to its cast head, and none to the colour's head worn plain", () => {
+    expect(LEGACY_ACCESSORY_HEAD).toEqual({
+      headset: "mali",
+      cap: "kit",
+      glasses: "nok",
+      beret: "ploy",
+      coin: "arm",
+      bowtie: "arm",
+      flower: "guest",
+    });
+    expect(headForLegacyLook("peach", "headset")).toEqual({ head: "mali", plain: false });
+    expect(headForLegacyLook("rose", "bowtie")).toEqual({ head: "arm", plain: false });
+    expect(headForLegacyLook("aqua", "flower")).toEqual({ head: "guest", plain: false });
+    expect(headForLegacyLook("mint", "none")).toEqual({ head: "nok", plain: true });
+    expect(headForLegacyLook("sky", "none")).toEqual({ head: "kit", plain: true });
+  });
+
+  it("carries legacy saved looks cleanly through lookOf and falls back safely on unknown heads or colours", () => {
     const mint = swatch("mint");
-    expect(lookOf({ colour: "mint", accessory: "glasses" })).toEqual({ ground: mint.ground, figure: mint.figure, wear: mint.wear, accessory: "glasses" });
+    expect(lookOf({ colour: "mint", accessory: "glasses" })).toEqual({
+      ground: mint.ground,
+      figure: mint.figure,
+      wear: mint.wear,
+      accessory: "glasses",
+      head: "nok",
+    });
+    expect(lookOf({ colour: "mint", accessory: "none" })).toEqual({
+      ground: mint.ground,
+      figure: mint.figure,
+      wear: mint.wear,
+      accessory: "none",
+      head: "nok",
+      plain: true,
+    });
+    // Unknown colour falls back to the first swatch; unknown accessory becomes none (plain).
+    expect(lookOf({ colour: "neon" as never, accessory: "crown" as never })).toEqual({
+      ground: "#F6D5CB",
+      figure: "#3A1D15",
+      wear: "#CE5639",
+      accessory: "none",
+      head: "mali",
+      plain: true,
+    });
+    // Unknown or reserved head in a pick falls back safely to plain member wearing nothing.
+    expect(lookOf({ colour: "sky", accessory: "cap", head: "manut" as never })).toEqual({
+      ground: "#D6E2FA",
+      figure: "#16264A",
+      wear: "#3D6FD8",
+      accessory: "none",
+      plain: true,
+    });
+    expect(lookOf({ colour: "sky", accessory: "cap", head: "dragon" as never })).toEqual({
+      ground: "#D6E2FA",
+      figure: "#16264A",
+      wear: "#3D6FD8",
+      accessory: "none",
+      plain: true,
+    });
   });
 
-  it("reads an unknown colour as the first of the set and an unknown thing worn as none", () => {
-    expect(lookOf({ colour: "neon" as never, accessory: "crown" as never })).toEqual({ ground: "#F6D5CB", figure: "#3A1D15", wear: "#CE5639", accessory: "none" });
+  it("pairs new head picks with compatible accessories so older apps still render them cleanly", () => {
+    for (const head of CAST_HEADS) {
+      const worn = makePick("rose", head);
+      expect(worn).toEqual({ colour: "rose", accessory: HEAD_DEFAULT_ACCESSORY[head], head });
+      const plain = makePick("rose", head, true);
+      expect(plain).toEqual({ colour: "rose", accessory: "none", head, plain: true });
+    }
   });
 
-  it("is read back from storage only when it is a colour of the set and a thing of the list", () => {
+  it("parses legacy picks, extended picks, and head-only picks while rejecting invalid values", () => {
     expect(parsePick({ colour: "sky", accessory: "cap" })).toEqual({ colour: "sky", accessory: "cap" });
     expect(parsePick({ colour: "sky", accessory: "cap", extra: 1 })).toEqual({ colour: "sky", accessory: "cap" });
-    for (const bad of [null, "sky", 3, {}, { colour: "sky" }, { colour: "#fff", accessory: "cap" }, { colour: "sky", accessory: "crown" }, { colour: ["sky"], accessory: "cap" }]) expect(parsePick(bad)).toBeNull();
+    expect(parsePick({ colour: "rose", head: "nok" })).toEqual({ colour: "rose", accessory: "glasses", head: "nok" });
+    expect(parsePick({ colour: "rose", head: "nok", plain: true })).toEqual({ colour: "rose", accessory: "none", head: "nok", plain: true });
+    expect(parsePick({ colour: "rose", accessory: "glasses", head: "nok", plain: true })).toEqual({ colour: "rose", accessory: "none", head: "nok", plain: true });
+    expect(parsePick({ colour: "butter", accessory: "bowtie", head: "arm" })).toEqual({ colour: "butter", accessory: "bowtie", head: "arm" });
+    // Mismatched accessories on head-based looks normalize to the head's default accessory for older builds (bowtie stays only for arm).
+    expect(parsePick({ colour: "peach", accessory: "cap", head: "mali" })).toEqual({ colour: "peach", accessory: "headset", head: "mali" });
+    expect(parsePick({ colour: "sky", accessory: "bowtie", head: "kit" })).toEqual({ colour: "sky", accessory: "cap", head: "kit" });
+    expect(parsePick({ colour: "butter", accessory: "cap", head: "arm" })).toEqual({ colour: "butter", accessory: "coin", head: "arm" });
+    expect(parsePick({ colour: "mint", accessory: "none", head: "nok" })).toEqual({ colour: "mint", accessory: "glasses", head: "nok" });
+    for (const bad of [
+      null,
+      "sky",
+      3,
+      [],
+      {},
+      { colour: "sky" },
+      { colour: "#fff", accessory: "cap" },
+      { colour: "#F6D5CB", accessory: "cap" },
+      { colour: "sky", accessory: "crown" },
+      { colour: ["sky"], accessory: "cap" },
+      { colour: "sky", head: "manut" },
+      { colour: "sky", head: "dragon" },
+      { colour: "sky", accessory: "cap", head: "__proto__" },
+      { colour: "sky", head: "kit", plain: "yes" },
+      { colour: "sky", accessory: "cap", plain: 1 },
+    ]) {
+      expect(parsePick(bad), JSON.stringify(bad)).toBeNull();
+    }
     expect(ACCESSORIES[0]).toBe("none");
   });
 });

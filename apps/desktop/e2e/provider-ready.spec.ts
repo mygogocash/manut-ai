@@ -1,4 +1,6 @@
-// UX G03 (#1112): show who will answer, whether the selected provider is ready, and its known usage source before sending.
+// UX G03 (#1112): show who will answer, whether the selected provider is ready, and its known usage source before sending. Since item 382d
+// that line stands only while something is wrong or worth knowing. While all is well a screen reader still hears it (`route-live`), and the
+// menu of the button beside Send says who answers and on whose account.
 // Covers Practice (sample, own key, coding agent, missing credentials, changed provider, keyboard switch retaining draft,
 // zero provider calls on sample), Connected (workspace badge, known budget, preserved /v1/chat/messages route, disconnected
 // service retaining draft), locales and both light and dark themes.
@@ -148,12 +150,18 @@ test("Practice shows responder, readiness and unknown cost before send, retains 
   await useSample.focus();
   await page.keyboard.press("Enter");
 
-  await expect(page.getByTestId("route-responder")).toContainText("Practice sample");
-  await expect(page.getByTestId("route-readiness")).toHaveText("Ready");
-  await expect(page.getByTestId("route-usage")).toContainText("no provider contacted");
+  // all is well again: the line goes, a screen reader hears who answers, and the button beside Send names it
+  await expect(page.getByTestId("route-live")).toHaveText("Practice sample is selected. Ready.");
+  await expect(page.getByTestId("route-status")).toHaveCount(0);
   await expect(composer).toHaveValue(draft);
   await expect(composer).toBeFocused();
+  await expect(page.getByTestId("model-label")).toHaveText("Practice sample");
+  await page.getByTestId("model-pill").click();
+  await expect(page.getByTestId("model-answers")).toHaveText("Answers via Practice sample");
+  await expect(page.getByTestId("model-usage")).toHaveText("Sample only · no provider contacted");
   await shot(page, "practice-sample-light");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("model-pop")).toHaveCount(0);
 
   // Send the retained draft on Practice sample: answers locally with zero provider/agent session calls.
   const callsBefore = (await sessionCalls(page)).filter((c) => c.op === "buddy.start" || c.op === "buddy.input" || c.op === "own_key_chat").length;
@@ -202,8 +210,9 @@ test("changed provider retains draft without silently switching back to the prev
 
   // Explicitly switch back to saved OpenAI key: draft stays intact.
   await page.getByTestId("route-act-use-openai").click();
-  await expect(page.getByTestId("route-responder")).toContainText("OpenAI (your key)");
-  await expect(page.getByTestId("route-readiness")).toHaveText("Ready");
+  await expect(page.getByTestId("route-live")).toHaveText("OpenAI (your key) is selected. Ready.");
+  await expect(page.getByTestId("route-status")).toHaveCount(0);
+  await expect(page.getByTestId("model-label")).toHaveText("OpenAI (your key)");
   await expect(composer).toHaveValue(draft);
 
   // The last send used OpenAI. Change the setting outside the bar and come back with both keys saved.
@@ -218,7 +227,8 @@ test("changed provider retains draft without silently switching back to the prev
   await expect(composer).toHaveValue(draft);
   await page.getByTestId("send").click();
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "through your Anthropic key" })).toBeVisible();
-  await expect(page.getByTestId("route-detail")).toHaveCount(0);
+  // the change was said once: the next message goes the same way, so the line has nothing left to say
+  await expect(page.getByTestId("route-status")).toHaveCount(0);
 });
 
 test("Connected shows Connected badge, Manut AI service responder and budget, preserves /v1/chat/messages, and keeps draft when disconnected", async ({ page }) => {
@@ -229,13 +239,12 @@ test("Connected shows Connected badge, Manut AI service responder and budget, pr
   await openChat(page, "buddy", "Manut");
 
   await expect(page.getByTestId("head-workspace-mode")).toHaveText("Connected");
-  await expect(page.getByTestId("route-workspace")).toHaveText("Connected");
-  for (const badge of ["head-workspace-mode", "route-workspace"]) {
-    await expect(page.getByTestId(badge)).toHaveAttribute("data-tone", "idle");
-  }
-  await expect(page.getByTestId("route-responder")).toContainText("Manut AI (dev.manut.xyz · claude-haiku-5-5)");
-  await expect(page.getByTestId("route-readiness")).toHaveText("Ready");
-  await expect(page.getByTestId("route-usage")).toContainText("฿186 of ฿300");
+  await expect(page.getByTestId("head-workspace-mode")).toHaveAttribute("data-tone", "idle");
+  // no line while the workspace answers (item 382d): the month's budget is in the side menu, and the model on the button beside Send
+  await expect(page.getByTestId("route-live")).toHaveText("Manut AI (dev.manut.xyz · claude-haiku-5-5) is selected. Ready.");
+  await expect(page.getByTestId("route-status")).toHaveCount(0);
+  await expect(page.getByTestId("menu-budget")).toHaveText("฿186 of ฿300");
+  await expect(page.getByTestId("model-label")).toHaveText("claude-haiku-5-5");
   await shot(page, "connected-ready-light");
 
   // Preserves the Connected history route (/v1/chat/messages).
@@ -251,6 +260,10 @@ test("Connected shows Connected badge, Manut AI service responder and budget, pr
   // Advance the workspace poll without making the test wait a minute.
   await page.clock.fastForward(61_000);
   await expect(page.getByTestId("route-readiness")).toHaveText("Service disconnected");
+  await expect(page.getByTestId("route-workspace")).toHaveText("Connected");
+  await expect(page.getByTestId("route-workspace")).toHaveAttribute("data-tone", "idle");
+  await expect(page.getByTestId("route-responder")).toContainText("Manut AI (dev.manut.xyz · claude-haiku-5-5)");
+  await expect(page.getByTestId("route-usage")).toContainText("฿186 of ฿300");
   await expect(page.getByTestId("composer")).toHaveValue(draft);
   await expect(page.getByTestId("route-live")).toBeEmpty();
   await expect(page.getByTestId("composer-away")).toHaveAttribute("role", "status");

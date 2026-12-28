@@ -4,7 +4,7 @@
 
    Settings is `.pf-modal-sheet`, the one sheet that slides, and it slides by `var(--tr-slide)` and nothing else. The ask sheet
    (`.pf-sheet`) never moves; nothing here is named like it. Every press is at least 44 points tall. Text is on the shared
-   `--fs-*` scale so a larger text size grows every row, and a line height of 1.45 or more keeps Thai's marks whole. */
+   `--fs-*` scale at 13px or larger so a larger text size grows every row, and a line height of 1.5 keeps Thai's marks whole. */
 
 /* ---- the page sheet ------------------------------------------------------------------------------------------------ */
 .pf-modal-scrim {
@@ -54,7 +54,7 @@
   text-align: center;
   font-size: var(--fs-15);
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pm-scroll {
@@ -74,8 +74,8 @@
   background: var(--bg);
   border: 1px solid var(--line);
   color: var(--mut);
-  font-size: var(--fs-13);
-  line-height: 1.45;
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -90,9 +90,9 @@
   margin: 0;
   padding: 0 14px;
   color: var(--mut);
-  font-size: var(--fs-12-5);
+  font-size: var(--fs-13);
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .pm-group {
   margin: 0;
@@ -120,7 +120,7 @@
   text-align: left;
   color: var(--ink);
   font-size: var(--fs-15);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .pm-stack {
   display: flex;
@@ -145,8 +145,8 @@
 .pm-hint,
 .pm-note {
   color: var(--mut);
-  font-size: var(--fs-13);
-  line-height: 1.45;
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pm-note {
@@ -218,7 +218,7 @@
   color: var(--ink);
   font-size: var(--fs-13);
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
   transition: background-color var(--tr-hover);
 }
@@ -260,7 +260,7 @@
   color: var(--ink);
   text-align: center;
   font-size: var(--fs-15);
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pm-empty p {
@@ -281,8 +281,8 @@
 }
 .pm-hit-meta {
   color: var(--mut);
-  font-size: var(--fs-12-5);
-  line-height: 1.45;
+  font-size: var(--fs-13);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pm-status-card {
@@ -295,8 +295,8 @@
   border-radius: var(--rad-lg);
   background: var(--bg);
   color: var(--mut);
-  font-size: var(--fs-13);
-  line-height: 1.45;
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pm-status-card p {
@@ -315,7 +315,7 @@
   color: var(--ink);
   font-size: var(--fs-14);
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
   transition: background-color var(--tr-hover);
 }
@@ -335,8 +335,8 @@
   margin: 0;
   padding: 0 14px;
   color: var(--mut);
-  font-size: var(--fs-12-5);
-  line-height: 1.45;
+  font-size: var(--fs-13);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 /* The pill and its close button sit 10px (model.ts DOCK_GAP_PX) over the keyboard; with none up, over the Home indicator. */
@@ -382,7 +382,7 @@
   color: var(--ink);
   font: inherit;
   font-size: var(--fs-16);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 /* Less motion: the sheet and its scrim are there or not, at once (motion.css ends every move too; this keeps the rule here). */
@@ -409,7 +409,7 @@
   background: var(--bg);
   color: var(--mut);
   font-size: var(--fs-16);
-  line-height: 1.45;
+  line-height: 1.5;
   text-align: left;
 }
 .pm-launch:focus-visible {

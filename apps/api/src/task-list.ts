@@ -15,11 +15,18 @@
 ///   a task of another tenant planted in the index answers 404 and is passed over, as the export passes it over, and so is
 ///   an id the create route indexed for a task that never came to exist. A task that cannot be read fails the page (503)
 ///   rather than leave it out: a task missing from the list would read as gone.
+/// - A member's job that no run has started yet is passed over too, as the operator's jobs list passes it over (workers.ts,
+///   `jobOf`): its start is a moment away, or was refused once its task was made (a pause that landed in between). Listed, it
+///   would read as a job somebody is working on, and a refused one for ever. The log says which jobs those are (`neverStarted`), so
+///   one whose runs the retention sweep has deleted is still listed, with none.
 /// - With a state named, a page holds only the tasks in that state among the ones it looked at, so it can come back short
 ///   or empty while `next` says there is more to look at. Reads stay bounded by `limit` all the same.
+/// - A helper the owner let see the team's work reads a job the owner asked for in the chat with an empty goal: the goal is what
+///   the owner wrote to Manut (workers.ts, `asked`), and that chat is the owner's alone (chat.ts).
 
 import { KNOWN_STATES } from "./task-object";
-import type { ListedTask } from "./task-listing";
+import { JOB_TASK } from "./storage-ids";
+import { neverStarted, type ListedTask } from "./task-listing";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 import { readIndex } from "./workers";
 
@@ -52,8 +59,9 @@ function pageQuery(url: URL): { limit: number; cursor: string | null; state: str
 }
 
 /// One task's listing, read with only `tenant`: null when the task is not one of the tenant's (another's, planted in the
-/// index) or never came to exist, and undefined when it cannot be read.
-async function readListing(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string):
+/// index) or never came to exist, and undefined when it cannot be read. The chat's route finds the job of a press with it
+/// (chat-jobs.ts).
+export async function readListing(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string):
   Promise<ListedTask | null | undefined> {
   try {
     const response = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request("https://task/listing",
@@ -96,7 +104,7 @@ async function deletedAt(env: Pick<TenantDataEnv, "TENANT">, tenant: string): Pr
 /// cannot be read); a deleted tenant's, which holds no task and keeps a tombstone, is 404 `tenant_deleted` with when, as
 /// the export answers it; a cursor that names no task of the index is 400 `invalid_cursor`; then the page's tasks, any of
 /// which failing to read is 503 `tasks_unavailable`.
-export async function listTasks(env: Pick<TenantDataEnv, "TASK" | "TENANT">, tenant: string, url: URL):
+export async function listTasks(env: Pick<TenantDataEnv, "TASK" | "TENANT">, tenant: string, url: URL, reader: "owner" | "helper"):
   Promise<Response> {
   const page = pageQuery(url);
   if ("error" in page) return json({ error: page.error }, 400);
@@ -120,7 +128,9 @@ export async function listTasks(env: Pick<TenantDataEnv, "TASK" | "TENANT">, ten
   const read = await Promise.all(looked.map((taskId) => readListing(env, tenant, taskId)));
   if (read.includes(undefined)) return json({ error: "tasks_unavailable" }, 503);
   const tasks = read.filter((listed): listed is ListedTask => !!listed &&
-    (page.state === null || listed.task.state === page.state));
+    !(JOB_TASK.test(listed.task.id) && neverStarted(listed)) &&
+    (page.state === null || listed.task.state === page.state))
+    .map((listed) => (listed.task.asked && reader !== "owner" ? { ...listed, task: { ...listed.task, objective: "" } } : listed));
   const next = start + looked.length < newestFirst.length ? (looked.at(-1) ?? null) : null;
   return json({ tasks, next } satisfies TaskPage);
 }

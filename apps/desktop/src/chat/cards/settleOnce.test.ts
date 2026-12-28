@@ -94,7 +94,7 @@ describe("two choices raced on one ask", () => {
     vi.useFakeTimers();
     const { store, bot, item, reached } = await waitingApproval();
     const lines = await Promise.all(
-      (["card", "home", "notification", "phone"] as const).map((from) => settleApproval(store, bot, item, "once", from === "phone" ? PHONE : undefined, { from })),
+      (["card", "window", "notification", "phone"] as const).map((from) => settleApproval(store, bot, item, "once", from === "phone" ? PHONE : undefined, { from })),
     );
     expect(lines.filter((l) => l === null)).toHaveLength(1);
     expect(lines.filter((l) => l === "Approved")).toHaveLength(3);
@@ -232,11 +232,11 @@ describe("what is judged before anything is sent", () => {
     expect(await settleApprovalOutcome(owner.store, "buddy", owner.item, "once", undefined, { barred })).toMatchObject({ kind: "refused", why: "not_offered" });
   });
 
-  it("refuses the card, Home and a notification for a lane whose asks another window holds, and still takes the phone, Kit's dial and the window", async () => {
+  it("refuses the card and a notification for a lane whose asks another window holds, and still takes the phone, Kit's dial and the window", async () => {
     const t = standIn();
     const release = holdAsks("buddy");
     expect(askDisplay("buddy")).toBe("elsewhere");
-    for (const from of ["card", "home", "notification"] as const)
+    for (const from of ["card", "notification"] as const)
       expect(await settleApprovalOutcome(t.store, "buddy", t.item, "once", undefined, { from }), from).toMatchObject({ kind: "refused", why: "held_elsewhere", words: "Answer this in the other window" });
     expect(t.calls).toEqual([]);
     const phone = settleApprovalOutcome(t.store, "buddy", t.item, "once", PHONE, { from: "phone" });

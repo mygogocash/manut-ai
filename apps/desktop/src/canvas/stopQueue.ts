@@ -31,10 +31,19 @@ export interface StoppedJobFence {
   readonly rev: number | null;
 }
 
+/** Queued stop entry claimed atomically before sending, carrying the attempt number and any observed job version for the fence. */
+export interface QueuedStopEntry {
+  readonly attempt: number;
+  readonly observed?: StoppedJobFence;
+}
+
 // `attempt` is the next send's attempt number: a Stop deferred mid-retry keeps its place so the retry limit is not restarted.
-const queued = new Map<string, { runtime: string; shop: string; jobId: string; attempt: number }>();
+const queued = new Map<string, { runtime: string; shop: string; jobId: string; attempt: number; observed?: StoppedJobFence }>();
 const statuses = new Map<string, { runtime: string; shop: string; jobId: string; status: BackgroundStopStatus }>();
 const stoppedFences = new Map<string, { runtime: string; shop: string; jobId: string; fence: StoppedJobFence }>();
+// Last observed `{ at, rev }` per queued or in-flight Stop so settlement records an accurate monotonic fence even when no chat
+// or canvas is mounted for that workspace. Bounded at `STOP_QUEUE_MAX` per `(runtime, shop)` and cleared on sign-out/reset.
+const observedByJob = new Map<string, { runtime: string; shop: string; jobId: string; observed: StoppedJobFence }>();
 // Stop requests on their way, one per runtime, workspace and job and holding the session epoch they began in. The canvas and the host
 // both send Stops, and a job reopened while the host's request is out would otherwise start a second one beside it.
 const flights = new Map<string, number>();
@@ -52,7 +61,7 @@ export const currentStopEpoch = (): number => stopEpoch;
 export const isStopEpoch = (epoch: number): boolean => epoch === stopEpoch;
 
 // The attempt number a retry carries: the one automatic retry is attempt 1, so a retry handed back to the queue is sent once and
-// never restarts the sequence (`STOP_MAX_RETRIES` in JobCanvas.tsx is 1; stopQueue.test.ts pins the two together).
+// never restarts the sequence (`STOP_MAX_RETRIES` in stopSender.ts is 1; stopQueue.test.ts pins the two together).
 const RETRY_ATTEMPT = 1;
 
 /**
@@ -65,8 +74,11 @@ export function claimStopFlight(shop: string | null, jobId: string): (() => void
   if (flights.has(key)) return null;
   const epoch = stopEpoch;
   flights.set(key, epoch);
+  notify();
   return () => {
-    if (flights.get(key) === epoch) flights.delete(key);
+    if (flights.get(key) !== epoch) return;
+    flights.delete(key);
+    notify();
   };
 }
 
@@ -96,14 +108,63 @@ function cancelBgTimer(key: string): void {
   }
 }
 
-/** Records a stop to send once this workspace's connection returns. Idempotent so pressing Stop twice queues once. */
-export function queueStop(shop: string | null, jobId: string, attempt = 0): void {
-  queueStopFor(runtimeKind(), shop, jobId, attempt);
+function mergeFence(prev: StoppedJobFence | undefined, next: StoppedJobFence): StoppedJobFence {
+  if (!prev) return next;
+  return {
+    at: Math.max(prev.at, next.at),
+    rev: next.rev !== null && prev.rev !== null ? Math.max(prev.rev, next.rev) : (next.rev ?? prev.rev),
+  };
 }
 
-function queueStopFor(runtime: string, shop: string | null, jobId: string, attempt: number): void {
+function rememberObserved(runtime: string, shop: string | null, jobId: string, observed: StoppedJobFence | undefined): void {
+  if (!observed) return;
+  const target = normShop(shop);
+  const key = keyOf(runtime, target, jobId);
+  const merged = mergeFence(observedByJob.get(key)?.observed, observed);
+  if (observedByJob.has(key)) {
+    observedByJob.delete(key);
+  } else {
+    let scoped = 0;
+    let oldest: string | undefined;
+    for (const [k, entry] of observedByJob) {
+      if (entry.runtime !== runtime || entry.shop !== target) continue;
+      scoped += 1;
+      if (oldest === undefined) oldest = k;
+    }
+    if (scoped >= STOP_QUEUE_MAX && oldest !== undefined) observedByJob.delete(oldest);
+  }
+  observedByJob.set(key, { runtime, shop: target, jobId, observed: merged });
+}
+
+/** Records the observed `{ at, rev }` of a job whose Stop is queued, in flight, or handing off so settlement fences stale reads. */
+export function noteStopObserved(shop: string | null, jobId: string, observed: StoppedJobFence | undefined): void {
+  rememberObserved(runtimeKind(), shop, jobId, observed);
+}
+
+/** Claims and removes any observed `{ at, rev }` stored for an active Stop of `(shop, jobId)`. */
+export function takeStopObserved(shop: string | null, jobId: string): StoppedJobFence | null {
+  const key = keyOf(runtimeKind(), shop, jobId);
+  const entry = observedByJob.get(key);
+  if (!entry) return null;
+  observedByJob.delete(key);
+  return entry.observed;
+}
+
+/** Records a stop to send once this workspace's connection returns. Idempotent so pressing Stop twice queues once. */
+export function queueStop(shop: string | null, jobId: string, attempt = 0, observed?: StoppedJobFence): void {
+  queueStopFor(runtimeKind(), shop, jobId, attempt, observed);
+}
+
+function queueStopFor(runtime: string, shop: string | null, jobId: string, attempt: number, observed?: StoppedJobFence): void {
   const key = keyOf(runtime, shop, jobId);
-  if (queued.has(key)) return;
+  const existing = queued.get(key);
+  if (existing) {
+    if (observed) {
+      existing.observed = mergeFence(existing.observed, observed);
+      rememberObserved(runtime, shop, jobId, observed);
+    }
+    return;
+  }
   const target = normShop(shop);
   let scoped = 0;
   let oldest: string | undefined;
@@ -113,28 +174,36 @@ function queueStopFor(runtime: string, shop: string | null, jobId: string, attem
     if (oldest === undefined) oldest = k;
   }
   if (scoped >= STOP_QUEUE_MAX && oldest !== undefined) queued.delete(oldest);
-  queued.set(key, { runtime, shop: target, jobId, attempt });
+  queued.set(key, { runtime, shop: target, jobId, attempt, ...(observed ? { observed } : {}) });
+  if (observed) rememberObserved(runtime, target, jobId, observed);
   notify();
 }
 
 /** Cancels a queued stop before the connection returns, returning true when one was waiting. */
 export function unqueueStop(shop: string | null, jobId: string): boolean {
-  return takeQueuedStopAttempt(shop, jobId) !== null;
+  const had = takeQueuedStopEntry(shop, jobId) !== null;
+  if (had) observedByJob.delete(keyOf(runtimeKind(), shop, jobId));
+  return had;
 }
 
 /** Claims a queued stop atomically before sending it, so a second reconnect event can never send the stop twice. */
 export function takeQueuedStop(shop: string | null, jobId: string): boolean {
-  return takeQueuedStopAttempt(shop, jobId) !== null;
+  return takeQueuedStopEntry(shop, jobId) !== null;
 }
 
 /** Claims a queued stop like `takeQueuedStop` and returns the attempt it should resume at, or null when none was waiting. */
 export function takeQueuedStopAttempt(shop: string | null, jobId: string): number | null {
+  return takeQueuedStopEntry(shop, jobId)?.attempt ?? null;
+}
+
+/** Claims a queued stop atomically and returns both its attempt number and any observed job version for the stop fence. */
+export function takeQueuedStopEntry(shop: string | null, jobId: string): QueuedStopEntry | null {
   const key = keyOf(runtimeKind(), shop, jobId);
   const entry = queued.get(key);
   if (!entry) return null;
   queued.delete(key);
   notify();
-  return entry.attempt;
+  return { attempt: entry.attempt, ...(entry.observed ? { observed: entry.observed } : {}) };
 }
 
 /** Whether a stop is currently queued for `jobId` in `shop` on the active runtime. */
@@ -175,7 +244,7 @@ function evictOneStatus(): void {
   const armed = entry.status.kind === "retrying" && bgTimers.has(victim);
   cancelBgTimer(victim);
   statuses.delete(victim);
-  if (armed) queueStopFor(entry.runtime, entry.shop, entry.jobId, RETRY_ATTEMPT);
+  if (armed) queueStopFor(entry.runtime, entry.shop, entry.jobId, RETRY_ATTEMPT, observedByJob.get(victim)?.observed);
 }
 
 /** Records a workspace-scoped background stop status (retrying, final error, or settled note) for `(shop, jobId)`. */
@@ -261,15 +330,21 @@ export function getStoppedFence(shop: string | null, jobId: string): StoppedJobF
   return stoppedFences.get(keyOf(runtimeKind(), shop, jobId))?.fence ?? null;
 }
 
+/** Whether `job` was read before the confirmed Stop that `fence` records, so what it says of the work is out of date. Its revision decides,
+ *  which no clock moves; its time does only where one of the two has no revision. */
+export const readBeforeStop = (fence: StoppedJobFence, job: { readonly at: number; readonly rev?: number }): boolean =>
+  fence.rev !== null && job.rev !== undefined ? job.rev <= fence.rev : job.at <= fence.at;
+
 /** Clears every queued stop, held background status, stop fence, and pending background retry timer (sign-out and test teardown). */
 export function resetStopQueue(): void {
   // A Stop request still on its way from the closed session answers nobody: its holder compares this epoch after the await.
   stopEpoch += 1;
-  let changed = queued.size > 0 || statuses.size > 0;
+  const changed = queued.size > 0 || statuses.size > 0 || flights.size > 0;
   for (const timer of bgTimers.values()) clearTimeout(timer);
   bgTimers.clear();
   flights.clear();
   stoppedFences.clear();
+  observedByJob.clear();
   if (queued.size > 0) queued.clear();
   if (statuses.size > 0) statuses.clear();
   if (changed) notify();
@@ -293,7 +368,8 @@ export function useStopStatus(shop: string | null, jobId: string): BackgroundSto
   );
 }
 
-/** Subscribes CanvasHost to changes in background stop statuses for the active runtime. */
+/** Subscribes the sender of kept Stops (stopSender.ts), CanvasHost and the lines of a chat (chat/given/useGiven.tsx) to every change of what is
+ *  kept, on its way or said here. */
 export function useStopQueueVersion(): number {
   return useSyncExternalStore(
     subscribe,

@@ -4,14 +4,14 @@
 import { Icon, type IconName } from "../ui/icons";
 import type { MenuRow } from "./menu";
 
-/** Each row's drawing, named by what it is (the board's rule), as the redesign's SidebarRow draws them (item 323): a pen for
- *  New chat, a tray for Needs you, two people for My team, angle brackets for Code; a folder for Library (item 381b). */
+/** Each row's drawing, named by what it is (the board's rule), as the U1 shell draws them: a speech bubble with plus for
+ *  New chat, a tray for Needs you, two people for My team, angle brackets for Code, and a four-square grid for Library. */
 const ROW_ICON: Record<MenuRow, IconName> = {
-  new: "pencil",
+  new: "message-plus",
   needs: "inbox",
   team: "users",
   code: "code",
-  artifacts: "folder",
+  artifacts: "grid",
   customize: "sliders",
   history: "clock",
 };

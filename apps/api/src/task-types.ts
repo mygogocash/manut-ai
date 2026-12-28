@@ -25,6 +25,11 @@ export type TaskRecordJSON = {
   /// Owning tenant, stamped by the worker from the verified session. Absent
   /// on prototype-era records, which stay readable to preserve upgrades.
   tenantId?: string;
+  /// Set on a job the owner asked for in the chat (item 383b, workers.ts): the objective is then the owner's own words, masked,
+  /// which only the owner is shown (task-list.ts), and a reply keeps here the id of the customer's message it answers, which its
+  /// objective holds otherwise. Never trusted from the client body (see PUT), and kept with the title and the objective by
+  /// every later write of the task.
+  asked?: { messageId?: string };
   /// Owning company, stamped by the worker after it verifies membership and
   /// grants — never trusted from the client body (see PUT). Absent on tasks
   /// outside any company, which keep tenant-only isolation.
@@ -174,6 +179,10 @@ export type ActionProposalJSON = {
   /// approval-core's `allowanceCovers` to read. Only the runner sets it (`x-routines`, `proposeAction`); a reply proposed
   /// any other way has none, so no allowance can ever cover it.
   claim?: ReplyClaim;
+  /// Optional grouping identifier stamped on up to three LINE replies prepared together by one team member for
+  /// different customers (item 383d). Copied into `ReplyDetail` for display grouping only; every reply remains its own
+  /// independent approval-core request and settles individually once.
+  batchId?: string;
   /// The team member who asked this action's request, as the shop's approval lookup named it when the request opened
   /// (item 373, approval-index.ts `POST /approvals/asked`): the asking attempt's executor, or the member whose routine
   /// claimed a night reply, and null when no member asked it. A removal ends the request by it, so a night reply stays

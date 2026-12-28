@@ -67,7 +67,7 @@
   background: var(--aui-surface);
 }
 /* The desktop's own: a row opens its place. Its button holds the head, the line and the action, and reaches over the whole row, so a press
-   anywhere on it opens it; Look first sits above it. The edge darkens under the pointer (the Hover fade), and the focus ring goes round
+   anywhere on it opens it; Look sits above it. The edge darkens under the pointer (the Hover fade), and the focus ring goes round
    the row. */
 @media (hover: hover) {
   .mpage .need:hover {

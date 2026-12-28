@@ -523,14 +523,19 @@ test.describe("connected to an API", () => {
     await drawn("its chat");
   });
 
-  test("Home offers Approve beside the whole text, and a notification-sized summary is no part of it", async ({ page }) => {
+  test("Home says what Ton asks, and leaves the whole text and the yes to its card", async ({ page }) => {
     await stubShell(page, "open", true);
     await page.goto("/");
     await page.getByTestId("menu-new").click();
     const need = page.getByTestId("home-need");
     await expect(need).toHaveCount(1);
-    await expect(need.locator("code.act.whole")).toHaveText(WHOLE, { useInnerText: true });
-    await expect(page.getByTestId("home-approve")).toBeVisible();
+    await expect(need.locator(".hsay")).toHaveText("Ton asks to add the books for October 2026 to Google Sheets");
+    await expect(need.getByRole("button")).toHaveText(["Look"]);
+    // no figure of it stands in the list, where a part could be taken for all of it
+    for (const line of WHOLE.split("\n").filter(Boolean)) await expect(need).not.toContainText(line);
+    await need.getByRole("button").click();
+    await expect(page.getByTestId("page-home")).toHaveCount(0);
+    await expect(page.getByTestId("card-approval").locator("pre.card-cmd.whole")).toHaveText(WHOLE, { useInnerText: true });
   });
 
   // The owner settles Ton's request somewhere else (the web app, the link on LINE, or the team takes it back). The next minute's read finds it

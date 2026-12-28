@@ -69,6 +69,10 @@ function addBoundedSet(set: Set<string>, id: string, limit: number): void {
   }
 }
 
+/** The id that stands for what a job made, in the counts of the Jobs page and in Home's sentence. The Library's items have ids of their own,
+ *  so whatever opens a job, or something it made, marks this one as well (item 382a). */
+export const jobResult = (job: string): string => `job:${job}`;
+
 /** Mark one result id as read for `shopId`. Changes unread state only and never alters job or decision counts. */
 export function markResultRead(shopId: string, resultId: string): boolean {
   syncGen();

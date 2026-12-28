@@ -291,7 +291,7 @@ async function shopDataRoute(request: Request, url: URL, env: PeopleEnv & Tenant
     case "/v1/tenant/export":
       return shopExport(env, caller.shop);
     case "/v1/tasks":
-      return listTasks(env, caller.shop, url);
+      return listTasks(env, caller.shop, url, caller.role);
     case "/v1/schedules":
       return shopSchedules(env, caller.shop);
     case "/v1/inbound/attention":

@@ -246,7 +246,7 @@ describe("authorised reads", () => {
     const { session, api, vault, c } = setup(stored(start));
     api.on("POST", "/v1/auth/refresh", "offline").on("GET", "/v1/schedules", { status: 200, json: {} });
     c.pass(3600_000);
-    expect(await session.read("/v1/schedules")).toEqual({ kind: "offline" });
+    expect(await session.read("/v1/schedules")).toEqual({ kind: "offline", unsent: true });
     expect(api.to("GET", "/v1/schedules")).toEqual([]);
     expect(kept(vault)?.refreshToken).toBe("refresh-1");
     expect(session.state.kind).toBe("signed_in");
@@ -263,11 +263,11 @@ describe("authorised reads", () => {
       .on("GET", "/v1/f", { status: 404, text: "" });
     expect(await session.read("/v1/a")).toEqual({ kind: "offline" });
     expect(await session.read("/v1/b")).toEqual({ kind: "unavailable", status: 502 });
-    // A 5xx that carries the API's own code keeps it, so Google's 503 google_not_configured is no outage; one with no code, or
-    // a code that is not text, says none.
-    api.on("GET", "/v1/g", { status: 503, json: { error: "google_not_configured" } });
+    // A 5xx that carries the API's own code keeps it, so Google's 503 google_not_configured is no outage, and keeps what else it said, since
+    // a job that could not be started says there whose work it was (item 383c3c); one with no code, or a code that is not text, says none.
+    api.on("GET", "/v1/g", { status: 503, json: { error: "google_not_configured", job: { kind: "post", member: "pim" } } });
     api.on("GET", "/v1/h", { status: 500, json: { error: 7 } });
-    expect(await session.read("/v1/g")).toEqual({ kind: "unavailable", status: 503, code: "google_not_configured" });
+    expect(await session.read("/v1/g")).toEqual({ kind: "unavailable", status: 503, code: "google_not_configured", json: { error: "google_not_configured", job: { kind: "post", member: "pim" } } });
     expect(await session.read("/v1/h")).toEqual({ kind: "unavailable", status: 500 });
     expect(await session.read("/v1/c")).toEqual({ kind: "refused", status: 403, code: "feature_disabled", json: { error: "feature_disabled", feature: "officeInbound" } });
     expect(await session.read("/v1/d")).toEqual({ kind: "unavailable", status: 200 });
@@ -279,6 +279,40 @@ describe("authorised reads", () => {
     const { session, api } = setup();
     expect(await session.read("/v1/schedules")).toEqual({ kind: "signed_out" });
     expect(api.calls).toEqual([]);
+  });
+
+  it("says that a request never reached the API only when that is known (item 383c3b)", async () => {
+    const start = clock().now();
+    // the shell never reached the host
+    const never = setup(stored(start));
+    never.api.on("POST", "/v1/a", "unsent");
+    expect(await never.session.write("/v1/a", {})).toEqual({ kind: "offline", unsent: true });
+    // the request went out, and its answer was lost, was no answer or could not be made out
+    for (const [answer, said] of [
+      ["offline", { kind: "offline" }],
+      ["failed", { kind: "unavailable" }],
+      [{ status: 502, text: "bad gateway" }, { kind: "unavailable", status: 502 }],
+    ] as const) {
+      never.api.on("POST", "/v1/a", answer);
+      expect(await never.session.write("/v1/a", {}), JSON.stringify(answer)).toEqual(said);
+    }
+    // the sign-in could not be renewed first, whatever came of that: the request itself was never sent
+    for (const [answer, said] of [
+      ["offline", { kind: "offline", unsent: true }],
+      ["unsent", { kind: "offline", unsent: true }],
+      [{ status: 503, json: { error: "auth_unavailable" } }, { kind: "unavailable", unsent: true }],
+    ] as const) {
+      const { session, api, c } = setup(stored(start));
+      api.on("POST", "/v1/auth/refresh", answer);
+      c.pass(3600_000 - REFRESH_EARLY_MS + 1);
+      expect(await session.write("/v1/a", {}), JSON.stringify(answer)).toEqual(said);
+      expect(api.to("POST", "/v1/a")).toEqual([]);
+      // the same after a 401, which the API answers before it reads what was sent
+      const refused = setup(stored(start));
+      refused.api.on("POST", "/v1/a", { status: 401, json: { error: "unauthorized" } }).on("POST", "/v1/auth/refresh", answer);
+      expect(await refused.session.write("/v1/a", {}), `401, ${JSON.stringify(answer)}`).toEqual(said);
+      expect(refused.api.to("POST", "/v1/a")).toHaveLength(1);
+    }
   });
 
   it("ends the session at once for a helper the owner removed: no refresh can bring that back", async () => {
@@ -347,7 +381,7 @@ describe("authorised writes", () => {
     api.on("POST", PATH, "offline");
     expect(await session.write(PATH, BODY)).toEqual({ kind: "offline" });
     api.on("POST", PATH, { status: 503, json: { error: "approvals_unavailable" } });
-    expect(await session.write(PATH, BODY)).toEqual({ kind: "unavailable", status: 503, code: "approvals_unavailable" });
+    expect(await session.write(PATH, BODY)).toEqual({ kind: "unavailable", status: 503, code: "approvals_unavailable", json: { error: "approvals_unavailable" } });
     expect(api.to("POST", PATH)).toHaveLength(2);
   });
 
@@ -359,7 +393,7 @@ describe("authorised writes", () => {
 });
 
 describe("signing out", () => {
-  it("ends the session on the API, then forgets it here", async () => {
+  it("forgets the session locally first, then ends it on the API", async () => {
     const { session, api, vault } = setup(stored(clock().now()));
     api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } });
     expect(await session.signOut()).toEqual({ revoked: true });
@@ -369,14 +403,265 @@ describe("signing out", () => {
     expect(await session.read("/v1/schedules")).toEqual({ kind: "signed_out" });
   });
 
-  it("forgets the session here even when the API cannot be told", async () => {
-    for (const answer of ["offline", { status: 500, json: {} }, { status: 401, json: { error: "invalid_session" } }] as const) {
+  it("clears the stored session and shop sessions before remote sign-out requests settle", async () => {
+    const now = clock().now();
+    const ownerTok = "mos1.fake-shop-a.not-a-real-secret";
+    const helperTok = "mhs1.fake-shop-b.not-a-real-secret";
+    const initial = stored(now, {
+      v: 2,
+      shops: {
+        "pilot:shop-a": { role: "owner", accessToken: ownerTok, expiresAt: now + 30 * 86_400_000 },
+        "pilot:shop-b": { role: "helper", accessToken: helperTok, expiresAt: now + 30 * 86_400_000 },
+      },
+    });
+    const api = fakeApi();
+    const vault = memoryVault(JSON.stringify(initial));
+    const c = clock();
+    const events: string[] = [];
+    const vaultDuringFetch: (string | null)[] = [];
+    const clear = vault.clear.bind(vault);
+    vault.clear = async () => {
+      events.push("vault.clear:start");
+      await clear();
+      events.push("vault.clear:done");
+    };
+    const session = new ApiSession({
+      origin: ORIGIN,
+      vault,
+      now: c.now,
+      fetch: (url, init) => {
+        events.push(`${init.method} ${new URL(url).pathname}`);
+        vaultDuringFetch.push(vault.value);
+        return api.fetch(url, init);
+      },
+    });
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/shops/session/end", { status: 200, json: { ended: {} } });
+    const revokeGate = api.hold("DELETE", "/v1/auth/session");
+    const shopGateA = api.hold("POST", "/v1/shops/session/end", (r) => r.bearer === ownerTok);
+    const shopGateB = api.hold("POST", "/v1/shops/session/end", (r) => r.bearer === helperTok);
+
+    const signingOut = session.signOut();
+    await vi.waitFor(() => {
+      expect(api.to("DELETE", "/v1/auth/session")).toHaveLength(1);
+      expect(api.to("POST", "/v1/shops/session/end")).toHaveLength(2);
+    });
+
+    // Local cleanup and state transition have already completed while the network requests are still pending.
+    expect(vault.value).toBeNull();
+    expect(session.state).toEqual({ kind: "signed_out" });
+    expect(session.heldShops()).toEqual([]);
+    expect(await session.read("/v1/schedules")).toEqual({ kind: "signed_out" });
+    expect(api.to("GET", "/v1/schedules")).toEqual([]);
+    expect(vaultDuringFetch).toEqual([null, null, null]);
+    expect(events.slice(0, 2)).toEqual(["vault.clear:start", "vault.clear:done"]);
+
+    revokeGate.release();
+    shopGateA.release();
+    shopGateB.release();
+    expect(await signingOut).toEqual({ revoked: true });
+    expect(api.calls.map((r) => [r.method, r.path, r.bearer])).toEqual([
+      ["DELETE", "/v1/auth/session", "access-1"],
+      ["POST", "/v1/shops/session/end", ownerTok],
+      ["POST", "/v1/shops/session/end", helperTok],
+    ]);
+    noTokenInUrls(api);
+  });
+
+  it("forgets the session here even when the API cannot be told or fetch rejects", async () => {
+    for (const answer of ["offline", "failed", { status: 500, json: {} }, { status: 401, json: { error: "invalid_session" } }] as const) {
       const { session, api, vault } = setup(stored(clock().now()));
       api.on("DELETE", "/v1/auth/session", answer);
       expect((await session.signOut()).revoked).toBe(false);
       expect(vault.value).toBeNull();
       expect(session.state).toEqual({ kind: "signed_out" });
     }
+    const vault = memoryVault(JSON.stringify(stored(clock().now())));
+    let vaultAtReject: string | null = "not-called";
+    const session = new ApiSession({
+      origin: ORIGIN,
+      vault,
+      now: clock().now,
+      fetch: async () => {
+        vaultAtReject = vault.value;
+        throw new Error("socket reset");
+      },
+    });
+    expect(await session.signOut()).toEqual({ revoked: false });
+    expect(vaultAtReject).toBeNull();
+    expect(vault.value).toBeNull();
+    expect(session.state).toEqual({ kind: "signed_out" });
+  });
+
+  it("still revokes remotely when local keychain clear fails, reports the keychain failure, and retries clearing on the next signOut", async () => {
+    const now = clock().now();
+    const ownerTok = "mos1.fake-shop-a.not-a-real-secret";
+    const { session, api, vault } = setup(
+      stored(now, {
+        v: 2,
+        shops: { "pilot:shop-a": { role: "owner", accessToken: ownerTok, expiresAt: now + 30 * 86_400_000 } },
+      }),
+    );
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/shops/session/end", { status: 200, json: { ended: {} } });
+    await session.load();
+    vault.refuse = true;
+
+    expect(await session.signOut()).toEqual({ revoked: true });
+    expect(session.state).toEqual({ kind: "signed_out", failure: "keychain" });
+    expect(await session.read("/v1/schedules")).toEqual({ kind: "signed_out" });
+    expect(api.calls.map((r) => [r.method, r.path, r.bearer])).toEqual([
+      ["DELETE", "/v1/auth/session", "access-1"],
+      ["POST", "/v1/shops/session/end", ownerTok],
+    ]);
+    expect(vault.value).not.toBeNull();
+
+    // Once the keychain accepts writes again, another signOut clears the remaining stored item without re-calling the API.
+    vault.refuse = false;
+    expect(await session.signOut()).toEqual({ revoked: false });
+    expect(vault.value).toBeNull();
+    expect(session.state).toEqual({ kind: "signed_out" });
+    expect(api.to("DELETE", "/v1/auth/session")).toHaveLength(1);
+  });
+
+  it("prevents a concurrent network refresh from restoring the cleared session during or after sign-out", async () => {
+    const start = clock().now();
+    const { session, api, vault, c } = setup(stored(start));
+    api
+      .on("POST", "/v1/auth/refresh", { status: 200, json: tokens(2) })
+      .on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } })
+      .on("GET", "/v1/schedules", { status: 200, json: { schedules: [] } });
+    const refreshGate = api.hold("POST", "/v1/auth/refresh");
+    const signOutGate = api.hold("DELETE", "/v1/auth/session", (r) => r.bearer === "access-1");
+
+    await session.load();
+    c.pass(3600_000 - REFRESH_EARLY_MS + 1);
+    const read = session.read("/v1/schedules");
+    await vi.waitFor(() => expect(api.to("POST", "/v1/auth/refresh")).toHaveLength(1));
+
+    const signingOut = session.signOut();
+    await vi.waitFor(() => expect(api.to("DELETE", "/v1/auth/session")).toHaveLength(1));
+    expect(vault.value).toBeNull();
+    expect(session.state).toEqual({ kind: "signed_out" });
+
+    // Resolve the refresh while sign-out revocation is still pending: the rotated token is revoked and never stored.
+    refreshGate.release();
+    expect(await read).toEqual({ kind: "signed_out" });
+    expect(vault.value).toBeNull();
+    expect(session.state).toEqual({ kind: "signed_out" });
+    expect(api.to("DELETE", "/v1/auth/session").map((r) => r.bearer)).toEqual(["access-1", "access-2"]);
+
+    signOutGate.release();
+    expect(await signingOut).toEqual({ revoked: true });
+    expect(vault.value).toBeNull();
+    expect(session.state).toEqual({ kind: "signed_out" });
+    expect(await session.read("/v1/schedules")).toEqual({ kind: "signed_out" });
+    expect(api.to("GET", "/v1/schedules")).toEqual([]);
+  });
+
+  it("clears a refresh write already in flight in the keychain before sending remote sign-out", async () => {
+    const start = clock().now();
+    const { session, api, vault, c } = setup(stored(start));
+    api
+      .on("POST", "/v1/auth/refresh", { status: 200, json: tokens(2) })
+      .on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } })
+      .on("GET", "/v1/schedules", { status: 200, json: { schedules: [] } });
+    let releaseWrite!: () => void;
+    let writeStarted!: () => void;
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const wroteStarted = new Promise<void>((resolve) => {
+      writeStarted = resolve;
+    });
+    const origWrite = vault.write.bind(vault);
+    vault.write = async (v: string) => {
+      writeStarted();
+      await writeGate;
+      await origWrite(v);
+    };
+
+    await session.load();
+    c.pass(3600_000 - REFRESH_EARLY_MS + 1);
+    const read = session.read("/v1/schedules");
+    await wroteStarted;
+
+    // Sign out while rotate()'s vault.write is suspended: clear waits in turn behind write, then wipes before DELETE.
+    const signingOut = session.signOut();
+    await Promise.resolve();
+    expect(api.to("DELETE", "/v1/auth/session")).toEqual([]);
+
+    releaseWrite();
+    expect(await signingOut).toEqual({ revoked: true });
+    expect(await read).toEqual({ kind: "signed_out" });
+    expect(vault.value).toBeNull();
+    expect(session.state).toEqual({ kind: "signed_out" });
+    expect(api.to("DELETE", "/v1/auth/session")).toEqual([expect.objectContaining({ bearer: "access-2" })]);
+  });
+
+  it("deduplicates a second signOut arriving mid-flight without repeating cleanup or remote calls", async () => {
+    const api = fakeApi();
+    const vault = memoryVault(JSON.stringify(stored(clock().now())));
+    let onSignOutCalls = 0;
+    let onEndCalls = 0;
+    let clearCalls = 0;
+    const origClear = vault.clear.bind(vault);
+    vault.clear = async () => {
+      clearCalls += 1;
+      await origClear();
+    };
+    const session = new ApiSession({
+      origin: ORIGIN,
+      fetch: api.fetch,
+      vault,
+      now: clock().now,
+      onSignOut: () => {
+        onSignOutCalls += 1;
+      },
+      onEnd: () => {
+        onEndCalls += 1;
+      },
+    });
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } });
+    const revokeGate = api.hold("DELETE", "/v1/auth/session");
+
+    const first = session.signOut();
+    await vi.waitFor(() => expect(api.to("DELETE", "/v1/auth/session")).toHaveLength(1));
+    const second = session.signOut();
+
+    revokeGate.release();
+    expect(await Promise.all([first, second])).toEqual([{ revoked: true }, { revoked: true }]);
+    expect(onSignOutCalls).toBe(1);
+    expect(onEndCalls).toBe(1);
+    expect(clearCalls).toBe(1);
+    expect(api.to("DELETE", "/v1/auth/session")).toHaveLength(1);
+    expect(vault.value).toBeNull();
+  });
+
+  it("keeps a new sign-in intact when an older sign-out revocation settles later, and lets a later sign-out end it", async () => {
+    const { session, api, vault } = setup(stored(clock().now()));
+    api
+      .on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } })
+      .on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    const oldRevoke = api.hold("DELETE", "/v1/auth/session", (r) => r.bearer === "access-1");
+
+    const firstOut = session.signOut();
+    await vi.waitFor(() => expect(api.to("DELETE", "/v1/auth/session")).toHaveLength(1));
+    expect(vault.value).toBeNull();
+    expect(session.state).toEqual({ kind: "signed_out" });
+
+    // Sign in again while the old session's remote revocation is still pending.
+    expect(await session.signIn(IDENTITY, NONCE)).toMatchObject({ kind: "signed_in", tenant: "apple:owner-2" });
+    expect(kept(vault)).toMatchObject({ accessToken: "access-2", tenant: "apple:owner-2" });
+
+    oldRevoke.release();
+    expect(await firstOut).toEqual({ revoked: true });
+    expect(session.state).toMatchObject({ kind: "signed_in", tenant: "apple:owner-2" });
+    expect(kept(vault)).toMatchObject({ accessToken: "access-2", tenant: "apple:owner-2" });
+
+    // Signing out the new session still revokes and clears it cleanly.
+    expect(await session.signOut()).toEqual({ revoked: true });
+    expect(vault.value).toBeNull();
+    expect(session.state).toEqual({ kind: "signed_out" });
+    expect(api.to("DELETE", "/v1/auth/session").map((r) => r.bearer)).toEqual(["access-1", "access-2"]);
   });
 
   it("asks nothing when there is no session", async () => {
@@ -701,7 +986,7 @@ describe("the shop sessions kept with the sign-in (docs/several-shops.md)", () =
     expect(api.to("POST", "/v1/shops/session/end")).toEqual([expect.objectContaining({ bearer: OWNER_TOKEN, body: {} })]);
   });
 
-  it("signing out ends every shop session with itself as the bearer and exactly {}, then forgets them all", async () => {
+  it("signing out clears the stored shop sessions first, then ends each one with itself as the bearer and exactly {}", async () => {
     const now = clock().now();
     const { session, vault, api } = setup(withShops(now));
     api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/shops/session/end", { status: 200, json: { ended: {} } });

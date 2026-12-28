@@ -55,6 +55,8 @@ interface ModelPickerSlotProps {
   chat: Chat | undefined;
   /** In the chat box (item 85f): a quiet button whose menu opens above the box, as the box's own controls. */
   inBox?: boolean;
+  /** The chat whose box it stands in, by its key, where that is a chat of its own and not the bot's main chat. */
+  chatKey?: string;
 }
 /** Main column when `ui.view === "settings"`, below the "Settings" header. */
 interface SettingsSlotProps {

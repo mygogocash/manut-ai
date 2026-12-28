@@ -222,7 +222,7 @@
   flex-direction: column;
   gap: 10px;
   border: 1px solid var(--line);
-  border-radius: var(--rad-xl, 16px);
+  border-radius: var(--rad-xl);
   background: var(--aui-overlay, var(--aui-surface));
   box-shadow: var(--aui-shadow-card, none);
 }

@@ -1,5 +1,4 @@
 export const cn = {
-  "cn.needs": "{bot} needs an AI account to answer.",
   "cn.finish": "Finish signing in in the terminal window.",
   "cn.codex": "ChatGPT / Codex",
   "cn.nous": "Nous Portal",

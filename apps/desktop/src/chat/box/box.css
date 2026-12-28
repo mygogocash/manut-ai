@@ -1,25 +1,28 @@
-/* The chat box's own controls (item 80): the model with its effort and the approval level, as quiet words in the
-   composer row before Send, as the design canvas's Code board draws "Your Claude Code plan" and Main draws "Careful":
-   no fill at rest, gray text, a fill on hover and while open. Their menus open from their own chip, at its left edge
-   (the Popover's `fit` keeps them inside the window: it flips to the side with room, or scrolls inside). They once opened
-   from the composer's right edge so as not to cover the typed text; that held only in a chat, where they open upward. On Home
-   they open downward and read as detached from their chips (9 Dec 2026, docs/decisions/box-menus.md). */
+/* The chat box's own controls (item 80): the approval level at the start of the composer's row, and which AI answers at its end beside
+   Send (item 382d; in a coding chat the model with its effort is still at the start), as quiet words, as the design canvas's Code board
+   draws "Your Claude Code plan" and Main draws "Careful": no fill at rest, gray text, a fill on hover and while open. Their menus open
+   from their own chip, at its left edge, or at its right edge from the row's end (the Popover's `fit` keeps them inside the window: it
+   flips to the side with room, or scrolls inside). They once opened from the composer's right edge so as not to cover the typed text; that
+   held only in a chat, where they open upward. On Home they open downward and read as detached from their chips (9 Dec 2026,
+   docs/decisions/box-menus.md). */
 .bx-w {
   position: static;
   display: inline-flex;
   min-width: 0;
 }
 /* Only the menus whose Popover has `fit` (this box's model menu and the approval menu) anchor to their own chip. The older picker
-   (`chat/model/ModelPicker.slot.tsx` with `inBox`) also has a `.bx-pick` child but a 320px popover without `fit`, which would run past
-   the window's edge from a chip's right edge, so it keeps the composer as its anchor. */
+   (`chat/model/ModelPicker.slot.tsx` with `inBox`) also has a `.bx-pick` child but a popover without `fit`, which nothing would keep inside
+   the window, so it keeps the composer as its anchor and opens at its right edge, over its button. */
 .bx-w.bx-fit,
 .ss-pick-w:has(> .bx-approval) {
   position: relative;
 }
-/* The bar's chips (item 324, the design system's .m-chip): a 28px pill with a hairline on the surface, 12.5px words; the
-   approval level reads "Asks first" on the amber-tinted ground while it asks first (.ask), and as a plain chip at any level
-   that goes ahead (.set). A fill on hover and while open. */
+/* The bar's chips (item 324, the design system's .m-chip): a 28px pill, 12.5px words in the quiet ink with no ground of its own, and a
+   fill on hover and while open. The approval level is one of them, also while it asks first (item 382d): amber says that something waits
+   for the person, and asking first is how every chat starts. The amber ground and ink are left to Bypass and Full access (.skip, at the
+   end of this file), and the amber ink to an agent whose own settings skip the asks (.own, sessions/sessions.css). */
 .composer-row .mp.bx-pick,
+.composer-row .ss-pick.bx-to,
 .composer-row .ss-pick.bx-approval {
   height: 28px;
   min-height: 28px;
@@ -33,21 +36,27 @@
   flex: 0 1 auto;
   align-self: flex-end;
 }
-.composer-row .ss-pick.bx-approval:not(.set, .own) {
-  background: var(--warnbg);
-  color: var(--aui-ink);
-  border-color: transparent;
-}
 .composer-row .mp.bx-pick:hover,
 .composer-row .mp.bx-pick.on,
+.composer-row .ss-pick.bx-to:not(.ro):hover,
+.composer-row .ss-pick.bx-to[aria-expanded="true"],
 .composer-row .ss-pick.bx-approval:not(:disabled):hover,
 .composer-row .ss-pick.bx-approval[aria-expanded="true"] {
   background: var(--hov);
   color: var(--aui-ink);
 }
-.composer-row .ss-pick.bx-approval:not(.set, .own):not(:disabled):hover,
-.composer-row .ss-pick.bx-approval:not(.set, .own)[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--warnbg) 80%, var(--aui-ink) 8%);
+/* Who gets it, the first chip in Home's box (pages/WhoGets.tsx): a face before the words, so it starts nearer its left edge, and in a box
+   narrower than its chips it keeps its words longer than the model's name does. */
+.composer-row .ss-pick.bx-to {
+  max-width: 240px;
+  padding-left: 4px;
+  font-weight: 500;
+}
+.composer-row .ss-pick.bx-to > svg {
+  flex: none;
+}
+.composer-row .k-menu-wrap:has(> .bx-to) {
+  min-width: 0;
 }
 /* No connection (Composer `away`): typed words are kept, and Send waits; the chip says so in the same pill. */
 .bx-away {
@@ -276,4 +285,11 @@
   border-color: var(--needs);
   color: var(--needs);
   font-weight: 600;
+}
+/* An agent whose own settings skip the asks or open the whole disk (sessions/ownSetting.ts): the chip says so in the warning ink. The quiet
+   ink every chip above has is the more specific rule, and painted this one grey from item 324 to item 382d. */
+.composer-row .ss-pick.bx-approval.own,
+.composer-row .ss-pick.bx-approval.own:not(:disabled):hover,
+.composer-row .ss-pick.bx-approval.own[aria-expanded="true"] {
+  color: var(--needs);
 }

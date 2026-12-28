@@ -340,7 +340,7 @@ describe("a box's lines", () => {
     // c waits on a (two rows up) and on b (the row above); a box is its title, its facts and its status, no more
     const r = dag([node("a", [], { label: "Theme toggle" }), node("b", ["a"]), node("c", ["a", "b"], { state: "waiting" }), node("d", ["c"], { state: "waiting" })]);
     const g = lay(r, 700);
-    for (const n of r.nodes) expect(Object.keys(boxText(n, r, g, g.inner, 0, M)).sort()).toEqual(["extras", "facts", "factsText", "hang", "icon", "mark", "pr", "repair", "time", "title", "titleLines", "tone", "via", "word"]);
+    for (const n of r.nodes) expect(Object.keys(boxText(n, r, g, g.inner, 0, M)).sort()).toEqual(["extras", "facts", "factsText", "hang", "icon", "mark", "pr", "repair", "statusWord", "time", "title", "titleLines", "tone", "via", "word"]);
     // so c, whose line from a passes a row, is no taller than d, whose only parent stands right above it
     expect(g.at.get("c")!.h).toBe(g.at.get("d")!.h);
     // the edge itself is drawn, past b's row
@@ -370,6 +370,23 @@ describe("a box's lines", () => {
     expect(boxText(r.nodes[0], r, g, room(19), 0, M)).toMatchObject({ time: "", extras: ["repaired"] });
     // and with no room for the note either, the duration is back
     expect(boxText(r.nodes[0], r, g, room(16), 0, M)).toMatchObject({ time: "8s", extras: [] });
+  });
+
+  it("shortens 'Waiting on N' to 'Waiting' when narrow, preserving full statusWord for accessibility and leaving other statuses unchanged", () => {
+    const room = (chars: number) => G.icon + G.iconGap + chars * 7 + 0.5;
+    // "Waiting on 3" is 12 characters: stays intact when it fits, falls back to "Waiting" (7 chars) when narrow
+    const fits = text("verify", room(12));
+    expect(fits.word).toBe("Waiting on 3");
+    expect(fits.statusWord).toBe("Waiting on 3");
+
+    const narrow = text("verify", room(11));
+    expect(narrow.word).toBe("Waiting");
+    expect(narrow.statusWord).toBe("Waiting on 3");
+
+    // non-waiting statuses keep their wording even when narrower than the word
+    const handedOut = text("docs", room(8));
+    expect(handedOut.word).toBe("Handed out");
+    expect(handedOut.statusWord).toBe("Handed out");
   });
 
   it("is as tall as its lines: the title's one or two, the facts' none to two, and the status", () => {

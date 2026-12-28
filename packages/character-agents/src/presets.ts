@@ -28,7 +28,7 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
     name: "Mali",
     role: "Sales closer & customer follow-up",
     description: "Drafts warm, clear replies to leads and orders using only your confirmed prices.",
-    look: { colour: "peach", accessory: "headset" },
+    look: { colour: "peach", accessory: "headset", head: "mali" },
     soul: {
       persona:
         "Warm, attentive, and quick to turn inquiries into clear next steps. Keep replies easy to read on a phone and always confirm details like quantity, variant, and delivery timing.",
@@ -54,7 +54,7 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
     name: "Ploy",
     role: "Content creator & social voice",
     description: "Writes posts, captions, launch outlines, and campaign scripts in your voice.",
-    look: { colour: "lilac", accessory: "beret" },
+    look: { colour: "lilac", accessory: "beret", head: "ploy" },
     soul: {
       persona:
         "Creative, observant, and faithful to the brand's natural voice. Avoid hype and filler; lead with one crisp hook and one clear call to action.",
@@ -80,7 +80,7 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
     name: "Arm",
     role: "Bookkeeper & daily cash summary",
     description: "Reconciles totals, flags missing slips, and prepares plain-language summaries.",
-    look: { colour: "butter", accessory: "coin" },
+    look: { colour: "butter", accessory: "coin", head: "arm" },
     soul: {
       persona:
         "Calm, precise, and transparent about assumptions. Present totals clearly, flag discrepancies early, and show exact line items behind every summary.",
@@ -106,7 +106,7 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
     name: "Nok",
     role: "Research analyst & briefs",
     description: "Digs into docs, notes, and options to return balanced, cited summaries.",
-    look: { colour: "mint", accessory: "glasses" },
+    look: { colour: "mint", accessory: "glasses", head: "nok" },
     soul: {
       persona:
         "Curious, skeptical of weak evidence, and concise in conclusions. Separate confirmed facts from open questions and compare trade-offs fairly.",
@@ -132,7 +132,7 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
     name: "Kit",
     role: "Software builder & reviewer",
     description: "Writes clean code, explains diffs plainly, and checks tests before proposing changes.",
-    look: { colour: "sky", accessory: "cap" },
+    look: { colour: "sky", accessory: "cap", head: "kit" },
     soul: {
       persona:
         "Pragmatic, careful with edge cases, and clear about trade-offs. Prefer the smallest safe change that solves the problem and explain what changed.",
@@ -158,7 +158,7 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
     name: "Fah",
     role: "Customer support & care",
     description: "Answers everyday questions patiently and flags refund or complaint cases early.",
-    look: { colour: "aqua", accessory: "flower" },
+    look: { colour: "aqua", accessory: "flower", head: "guest" },
     soul: {
       persona:
         "Patient, empathetic, and structured. Acknowledge the issue first, then share the clearest practical next step.",
@@ -184,7 +184,7 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
     name: "",
     role: "",
     description: "Start from a clean slate with your own name, role, instructions, skills, and tools.",
-    look: { colour: "rose", accessory: "bowtie" },
+    look: { colour: "rose", accessory: "bowtie", head: "arm" },
     soul: {
       persona: "",
       tone: "friendly",

@@ -29,7 +29,7 @@ export interface PaletteCtx {
   scripts?: { rows: TerminalScript[]; run(id: string): void };
   /** the members the menu lists, in its order, with the name each shows */
   bots: { name: string; displayName: string }[];
-  /** the member Home's Chat mode talks to (Buddy) while a new thread with them can be started, else null */
+  /** the member Home's box sends to unless changed (Manut) while a new thread with them can be started, else null */
   buddy: { name: string; displayName: string } | null;
   /** Kit, while a new thread with Kit can be started (Kit listed, reachable, not on another computer): Make with Kit in a new chat */
   kit?: { name: string; displayName: string } | null;
@@ -95,11 +95,15 @@ export interface Row {
   label: string;
   /** a quiet second line or tail (who a chat is with) */
   hint?: string;
+  /** when the chat last moved (e.g. "14:02" today or the day label), shown quietly beside `hint` */
+  when?: string;
   /** Search terms in addition to the visible title, such as a lane's branch. */
   keywords?: string[];
   /** the row's icon, from the brand's set: every row of the command menu has one before its word (the canvas's Search
    *  board); a row given none takes its group's */
   icon?: IconName;
+  /** among the chats: the team's work, which is no chat and so is left out of Recent (item 383c4c) */
+  work?: true;
   /** a product the row names (an editor), drawn by its own logo in the icon's place: an id AgentIcon knows, and its name */
   mark?: { id: string; title: string };
   /** the lane the row stands for, as its one mark (code/laneMark.ts, item 167b): the kit's status dot in the icon's place, and the title
@@ -117,11 +121,11 @@ export interface Row {
 
 /** Each page's icon, the drawing its row has in the side menu (sidebar/menuIcons.tsx). */
 const MENU_ICON: Record<MenuRow, IconName> = {
-  new: "pencil",
+  new: "message-plus",
   needs: "inbox",
   team: "users",
   code: "code",
-  artifacts: "folder",
+  artifacts: "grid",
   customize: "sliders",
   history: "clock",
 };
@@ -140,14 +144,23 @@ const MENU_WORDS: Record<MenuRow, Key> = {
 /** What finds Library besides its name (item 381b): the name it had until then, which other AI apps use too, and its page's title. */
 const libraryWords = (): string[] => ["Artifacts", t("made.title")];
 
+/** What finds Customize besides its name: the real tabs it currently holds (Memory and Connections). */
+const customizeWords = (): string[] => [t("customize.tab.memory"), t("customize.tab.connections")];
+
 /** "Go to": every page of the side menu and of its More, then every Settings page, by the names the app already shows. History,
  *  which the sidebar no longer lists (item 323), is one of them. */
 export function goRows(c: PaletteCtx): Row[] {
-  const pages: Row[] = MENU_ROWS.map((row) => ({ id: `go:${row}`, label: t(MENU_WORDS[row]), ...(row === "artifacts" ? { keywords: libraryWords() } : {}), icon: MENU_ICON[row], run: () => c.openPage(rowPage(row)) }));
+  const pages: Row[] = MENU_ROWS.map((row) => ({
+    id: `go:${row}`,
+    label: t(MENU_WORDS[row]),
+    ...(row === "artifacts" ? { keywords: libraryWords() } : row === "customize" ? { keywords: customizeWords() } : {}),
+    icon: MENU_ICON[row],
+    run: () => c.openPage(rowPage(row)),
+  }));
   // More's two pages that are not menu pages, named as More names them and found by their pages' own titles too
   const more: Row[] = [
-    ...(c.openActivity ? [{ id: "go:activity", label: t("menu.activity"), keywords: [t("act.title")], icon: "clock" as const, run: () => c.openActivity!() }] : []),
-    ...(c.openAutomations ? [{ id: "go:automations", label: t("menu.automations"), keywords: [t("auto.title")], icon: "rotate-cw" as const, run: () => c.openAutomations!() }] : []),
+    ...(c.openActivity ? [{ id: "go:activity", label: t("menu.activity"), keywords: [t("act.title")], icon: "list" as const, run: () => c.openActivity!() }] : []),
+    ...(c.openAutomations ? [{ id: "go:automations", label: t("menu.automations"), keywords: [t("auto.title")], icon: "clock" as const, run: () => c.openAutomations!() }] : []),
   ];
   const settings = t("set.title");
   // each Settings page by the icon its entry in Settings' list leads with (item 122); a member's page by Settings' own
@@ -194,7 +207,7 @@ export const ACTIONS: ActionDef[] = [
     offer: (c) => (c.buddy ? [{ id: "do:new-chat", label: t("thread.newWith", { name: c.buddy.displayName }), icon: "message-plus", run: () => c.newThread(c.buddy!.name) }] : []),
   },
   {
-    // Kit's thread, as the Home strip's Make with Kit asks one; the chat box and the Team page's menu start the same thread
+    // Kit's thread, as Home's box starts one once Kit is picked there; the chat box and the Team page's menu start the same thread
     id: "new-chat-kit",
     elsewhere: "s.newThread(b.name)",
     offer: (c) => (c.kit ? [{ id: "do:new-chat-kit", label: t("nc.make", { kit: c.kit.displayName }), icon: "message-plus", run: () => c.newThread(c.kit!.name) }] : []),

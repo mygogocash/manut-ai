@@ -145,6 +145,16 @@ describe("the chats as drawn", () => {
     expect(html).toContain(`<span class="rec-t">${title}</span>`);
   });
 
+  it("marks the row of the chat that is open, in whichever group it stands, and no other (item 383c4b)", () => {
+    setLang("en");
+    const marked = (html: string) => [...html.matchAll(/<button type="button" class="rec"([^>]*)>/g)].flatMap((m) => (m[1].includes('aria-current="page"') ? [/title="([^"]*)"/.exec(m[1])?.[1]] : []));
+    const rows = (open: string) => [chat("p", at(0), { place: "pinned" }), chat("a", at(0)), chat("b", at(1)), chat("s", at(2), { place: "settled" })].map((r) => ({ ...r, current: r.key === open }));
+    for (const open of ["p", "a", "b", "s"]) expect(marked(renderToString(<ChatList recent={rows(open)} working={[]} now={NOW} />)), open).toEqual([open]);
+    expect(renderToString(<ChatList recent={rows("w").slice(0, 2)} working={[chat("w", at(0), { current: true })]} now={NOW} />)).toMatch(/title="w"[^>]*aria-current="page"|aria-current="page"[^>]*title="w"/);
+    // with none open, nothing says so
+    expect(renderToString(<ChatList recent={rows("")} working={[]} now={NOW} />)).not.toContain("aria-current");
+  });
+
   it("offers the next chats at the end of a long list, and draws the settled ones after the last", () => {
     setLang("en");
     const many = Array.from({ length: CHAT_PAGE + 3 }, (_, i) => chat(`c${i}`, at(0) - i));

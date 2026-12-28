@@ -133,6 +133,28 @@ describe("capability flags and kill switches", () => {
     }
   });
 
+  it("keeps chatJobs off by default, whatever the chat's switch says, and only the operator turns it on (item 383a)", async () => {
+    // wrangler.test.json sets no CHAT_JOBS, and scripts/one-origin-contract.mjs checks that no deployed environment does, so
+    // nothing an owner writes is read into a job until the operator says. The var is read as BUDDY_CHAT is, and first, since the
+    // operator's record wins over it once this test has written one.
+    const flagsWith = async (vars: Partial<Env>) => {
+      const response = await adminFetch("https://test/v1/admin/flags", { headers: OPERATOR }, { ...(env as unknown as Env), ...vars });
+      expect(response.status).toBe(200);
+      return (await response.json()) as { chatJobs?: boolean };
+    };
+    expect((await flagsWith({})).chatJobs).toBe(false);
+    expect((await flagsWith({ BUDDY_CHAT: "1" })).chatJobs).toBe(false);
+    expect((await flagsWith({ CHAT_JOBS: "1" })).chatJobs).toBe(true);
+    for (const wrong of ["on", "true", "0", ""]) {
+      expect((await flagsWith({ CHAT_JOBS: wrong })).chatJobs, `CHAT_JOBS ${JSON.stringify(wrong)}`).toBe(false);
+    }
+    expect((await admin({ chatJobs: "yes" } as unknown as Record<string, unknown>)).status).toBe(400);
+    expect((await admin({ chatJobs: true })).status).toBe(200);
+    expect((await flagsWith({})).chatJobs).toBe(true);
+    expect((await admin({ chatJobs: false })).status).toBe(200);
+    expect((await flagsWith({ CHAT_JOBS: "1" })).chatJobs).toBe(false);
+  });
+
   it("reads back routine and write flags", async () => {
     expect((await admin({ officeRoutines: false, officeExternalWrites: false })).status).toBe(200);
     const view = (await (await adminGet()).json()) as {

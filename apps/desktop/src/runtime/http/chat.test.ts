@@ -6,21 +6,24 @@
 // conversation. Item 172 gates removal on an exact settled approval (`{ id, approval }`, the owner session of the shop it was listed or made
 // for, once, every refusal in words, the team's work never removed) and older messages read a page at a time (`thread.older`).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { durableThreadId, resetDurableThreads } from "../../app/durableThreads";
 import { dayTime } from "../../app/time";
 import { setLang, t } from "../../i18n";
 import type { BridgeError, BridgeEvent } from "../../lib/protocol";
 import type { ThreadRow } from "../../threads/types";
 import { RemoveAsk } from "../../threads/removeAsk";
 import { createStore } from "../../state/store";
+import { pendingMachineInputs } from "../../remote/updateGate";
 import { ShopCache } from "./cache";
-import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH, CHAT_REMOVE_PATH, chatOlderPath, decodeChatMessage, decodeChatPage, decodeChatThreads, decodeExchange, MAX_CHAT_TEXT, removed } from "./chat";
+import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH, CHAT_REMOVE_PATH, CHAT_RENAME_PATH, CHAT_TITLE_PATH, chatOlderPath, decodeChatMessage, decodeChatPage, decodeChatThreads, decodeExchange, MAX_CHAT_TEXT, removed } from "./chat";
+import { CHAT_JOBS_PATH, GIVE_UP_MS, MAX_REQUEST_CHARS, OFF_MS } from "./chatAsk";
 import { BUDDY_GRAMMAR } from "../../jobs/reachBlocks";
 import { buddyNote, fromChatText } from "../../jobs/reachMarks";
 import { HttpHost } from "./host";
-import { HttpRuntime } from "./index";
+import { HTTP_CAPABILITIES, HttpRuntime } from "./index";
 import { ApiSession } from "./session";
 import type { FetchLike } from "./shell";
-import { chatId, fakeApi, keptPlain, memoryCacheStore, memoryVault, ORIGIN, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, useMicrotaskCrypto, workerTaskJson, type FakeAnswer, type FakeApi, type FakeChatThread, type ShopWorkJson } from "./testkit";
+import { chatId, fakeApi, keptPlain, memoryCacheStore, memoryVault, ORIGIN, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, tokens, useMicrotaskCrypto, workerTaskJson, type FakeAnswer, type FakeApi, type FakeChatThread, type FakeJobReading, type ShopWorkJson } from "./testkit";
 
 /** A character outside the basic plane (an ideograph in Japanese names): two UTF-16 units, one character as the API counts them. */
 const ASTRAL = String.fromCodePoint(0x20bb7);
@@ -69,7 +72,12 @@ const turn = (events: BridgeEvent[]) => events.filter((e) => ["turn.start", "mes
 const chatRows = (threads: ThreadRow[]) => threads.filter((r) => r.kind === "chat");
 /** The `thread.removed` events: a thread event is not in the bridge's own union of events, so the comparison is made on the name as text. */
 const goneEvents = (events: BridgeEvent[]) => events.filter((e) => (e.event as string) === "thread.removed");
+/** Everything the screens were told but the workspaces' own list and the team's: what a chat or a list of chats could show. */
+const told = (events: BridgeEvent[]) => events.filter((e) => !["shops.update", "bots.update", "routines.update"].includes(e.event));
 const answerTo = (text: string) => `Manut's answer to: ${text}`;
+type KeptJobView = NonNullable<FakeChatThread["messages"][number]["job"]>;
+/** A job's task, as apps/api names the ones a member's work makes. */
+const taskId = (n: number) => `worker-task-00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -79,6 +87,7 @@ beforeEach(() => {
   useMicrotaskCrypto();
 });
 afterEach(() => {
+  resetDurableThreads();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -205,8 +214,16 @@ describe("a conversation made with New thread", () => {
       { event: "turn.start", bot: "buddy", session: row.thread, since: expect.any(Number) },
       { event: "message", bot: "buddy", session: row.thread, id: `${chatId(1)}/m2`, text: answerTo("Plan next week's posts") },
       { event: "turn.end", bot: "buddy", session: row.thread, outcome: "done", usage: { cost_satang: 3 } },
-      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: expect.any(String) },
+      {
+        event: "thread.added",
+        bot: "buddy",
+        session: row.thread,
+        thread: row.thread,
+        title: expect.any(String),
+        link: { workspace: SHOP_A.id, chat: chatId(1) },
+      },
     ]);
+    expect(durableThreadId(SHOP_A.id, "buddy", row.thread)).toBe(chatId(1));
     expect((await req("thread.list", { bot: "buddy" })).threads.find((r: { thread: string }) => r.thread === row.thread).link)
       .toEqual({ workspace: expect.any(String), chat: chatId(1) });
     events.length = 0;
@@ -286,6 +303,20 @@ describe("a conversation made with New thread", () => {
     ]);
     expect(shops.chat[SHOP_A.id].map((c) => c.messages.length)).toEqual([4, 4]);
   });
+
+  it("records the durable server id alias even if the user switched workspaces before the first send resolved (item 383c4e)", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((done) => (release = done));
+    const { req } = await opened({}, (path) => (path === CHAT_MESSAGES_PATH ? gate : null));
+    const row = await req("thread.create", { bot: "buddy", key: "cross-ws" });
+    const sending = req("chat.send", { bot: "buddy", session: row.thread, text: "First in A" });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    release();
+    await sending;
+    expect(durableThreadId(SHOP_A.id, "buddy", row.thread)).toBe(chatId(1));
+    expect(durableThreadId(SHOP_C.id, "buddy", row.thread)).toBeNull();
+  });
 });
 
 describe("a refused message", () => {
@@ -302,14 +333,25 @@ describe("a refused message", () => {
     [{ status: 403, json: OF("consent_required") }, "consent_required", () => t("rt.chat.consent")],
     [{ status: 429, json: OF("rate_limited", { retryAfter: 1_500, perHour: 60 }) }, "rate_limited", () => t("rt.chat.rateLimited", { perHour: 60, time: dayTime(Date.now() + 1_500_000, Date.now()) })],
     [{ status: 409, json: OF("thread_full", { maxMessages: 1_000 }) }, "thread_full", () => t("rt.chat.threadFull", { max: 1_000 })],
-    [{ status: 409, json: OF("threads_full", { maxThreads: 50 }) }, "threads_full", () => t("rt.chat.threadsFull", { max: 50 })],
+    [{ status: 409, json: OF("threads_full", { maxThreads: 400 }) }, "threads_full", () => t("rt.chat.threadsFull", { max: 400 })],
+    [{ status: 409, json: OF("chats_full", { maxMessages: 40_000 }) }, "chats_full", () => t("rt.chat.chatsFull", { max: 40_000 })],
+    // an answer that does not say how many is said with the API's own numbers (apps/api chat-store.ts)
+    [{ status: 409, json: OF("threads_full") }, "threads_full", () => t("rt.chat.threadsFull", { max: 500 })],
+    [{ status: 409, json: OF("chats_full") }, "chats_full", () => t("rt.chat.chatsFull", { max: 50_000 })],
+    [{ status: 409, json: OF("chat_files_full", { maxFiles: 500, maxFileBytes: 16 * 1024 * 1024 }) }, "chat_files_full", () => t("rt.chat.chatFilesFull", { max: 500 })],
+    [{ status: 409, json: OF("chat_files_full") }, "chat_files_full", () => t("rt.chat.chatFilesFull", { max: 500 })],
     [{ status: 400, json: OF("text_too_long", { maxChars: 8_000 }) }, "text_too_long", () => t("rt.chat.tooLong", { max: 8_000 })],
     [{ status: 404, json: OF("not_found") }, "not_found", () => t("rt.chat.disabled")],
     [{ status: 503, json: OF("provider_error", { retryable: true, callId: "call-1" }) }, "provider_error", () => t("rt.chat.unavailable")],
     [{ status: 503, json: OF("meter_unavailable") }, "meter_unavailable", () => t("rt.chat.unavailable")],
-    [{ status: 502, text: "<html>bad gateway</html>" }, "unavailable", () => t("rt.chat.noReply")],
-    ["failed", "unavailable", () => t("rt.chat.noReply")],
-    ["offline", "offline", () => t("rt.offline")],
+    // the request may have arrived: never said as offline, or as a message that did not go (item 383c3b)
+    [{ status: 502, text: "<html>bad gateway</html>" }, "unconfirmed", () => t("rt.chat.noReply")],
+    ["failed", "unconfirmed", () => t("rt.chat.noReply")],
+    ["offline", "unconfirmed", () => t("rt.chat.noReply")],
+    [{ status: 200, text: "<html>a page</html>" }, "unconfirmed", () => t("rt.chat.noReply")],
+    [{ status: 200, json: { thread: "of another version" } }, "unconfirmed", () => t("rt.chat.unreadable")],
+    // it never left this computer
+    ["unsent", "offline", () => t("rt.offline")],
   ];
 
   it("is said in the person's words, posted once, never retried, and no turn starts", async () => {
@@ -328,10 +370,27 @@ describe("a refused message", () => {
     }
   });
 
+  it("is known not to have gone when the workspace could not be opened for it, whatever became of that request (item 383c3b)", async () => {
+    for (const [answer, code, words] of [
+      ["offline", "offline", () => t("rt.offline")],
+      ["failed", "unavailable", () => t("rt.unavailable")],
+      [{ status: 502, text: "<html>bad gateway</html>" }, "unavailable", () => t("rt.unavailable")],
+      [{ status: 503, json: OF("shops_unavailable") }, "shops_unavailable", () => t("rt.chat.unavailable")],
+    ] as const) {
+      const { api, req } = await opened();
+      await req("chat.open", { bot: "buddy" });
+      // the workspace's own session has ended, and it cannot be opened again
+      api.on("POST", CHAT_MESSAGES_PATH, { status: 401, json: { error: "unauthorized" } }).on("POST", "/v1/shops/session", answer);
+      expect(await refusal(req("chat.send", { bot: "buddy", text: "Hello" })), JSON.stringify(answer)).toEqual({ code, message: words() });
+      expect(posts(api), JSON.stringify(answer)).toHaveLength(1);
+    }
+  });
+
   it("says the words the brief names, in English", () => {
     expect(t("rt.chat.disabled")).toBe("Manut's chat is not on for this workspace yet.");
     expect(t("rt.chat.notConfigured")).toBe("Manut cannot answer yet: the team's model is not set up.");
     expect(t("rt.chat.rateLimited", { perHour: 60, time: "14:25" })).toBe("Manut takes at most 60 messages an hour. Try again at 14:25.");
+    expect(t("rt.chat.noReply")).toBe("No answer came back, so it is not known whether Manut got this. It was not sent again.");
   });
 
   it("is refused here, with nothing sent, when it is blank or over 8,000 characters once trimmed, counted by character", async () => {
@@ -446,6 +505,8 @@ describe("a task and a conversation", () => {
     // a member has no chat on the API
     expect(await refusal(req("chat.send", { bot: "nam", text: "Hello" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
     expect(await refusal(req("thread.create", { bot: "nam" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
+    // which the runtime says of itself, so Home's box names nobody it cannot ask (pages/home.ts `recipients`)
+    expect(HTTP_CAPABILITIES.memberChats).toBe(false);
     expect(chatCalls(api).filter(([method]) => method === "POST")).toEqual([]);
   });
 });
@@ -487,6 +548,841 @@ describe("the shop a chat is of", () => {
     // opening the first reads it with its own shop's session
     await req("thread.open", { bot: "buddy", thread: atA.thread });
     expect(api.calls.filter((c) => c.path.startsWith("/v1/chat/threads/")).map((c) => c.bearer)).toEqual([OWNER_A]);
+  });
+});
+
+describe("an answer that comes late (item 383c3b)", () => {
+  it("shows nothing once another workspace is shown: not in that one's chat with Manut, nor in its list; the message was sent all the same", async () => {
+    const { api, req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sent = req("chat.send", { bot: "buddy", text: "For Northlight Studio" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posts(api)).toHaveLength(1);
+    await req("shops.switch", { shop: SHOP_C.id });
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    expect(await sent).toEqual({ input_id: `${chatId(1)}/m1` });
+    expect(told(events)).toEqual([]);
+    // the chat open there starts a conversation of its own, in its own workspace
+    await req("chat.send", { bot: "buddy", text: "For Baan Suk" });
+    expect(posts(api)[1]).toEqual([OWNER_C, { text: "For Baan Suk" }]);
+    expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.title)).toEqual(["For Baan Suk"]);
+    // and the one the late answer made is found in the workspace it is of
+    await req("shops.switch", { shop: SHOP_A.id });
+    expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.title)).toEqual(["For Northlight Studio"]);
+  });
+
+  it("is not put in the main chat opened again after a switch there and back, which starts empty: its conversation is told, so the list has it", async () => {
+    const { api, req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sent = req("chat.send", { bot: "buddy", text: "How were sales today?" });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    await req("shops.switch", { shop: SHOP_A.id });
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    await sent;
+    // under its own name (`session`): one with none would be read as the conversation of the main chat that is open now
+    expect(told(events)).toEqual([{ event: "thread.added", bot: "buddy", session: chatId(1), thread: chatId(1), title: "How were sales today?" }]);
+    await req("chat.send", { bot: "buddy", text: "New day" });
+    expect(posts(api)[1]).toEqual([OWNER_A, { text: "New day" }]);
+  });
+
+  it("is shown in the main chat opened again in the same workspace, as after a lost connection: it is the same chat", async () => {
+    const { api, req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sent = req("chat.send", { bot: "buddy", text: "How were sales today?" });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    await sent;
+    expect(turn(events).map((e) => [e.event, e.session])).toEqual([["turn.start", undefined], ["message", undefined], ["turn.end", undefined], ["thread.added", undefined]]);
+  });
+
+  it("of a conversation is shown only while its own workspace is, wherever the switcher has been meanwhile", async () => {
+    const { api, req, events } = await opened();
+    const row = await req("thread.create", { bot: "buddy", key: "late" });
+    const first = api.hold("POST", CHAT_MESSAGES_PATH);
+    const one = req("chat.send", { bot: "buddy", session: row.thread, text: "One" });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    events.length = 0;
+    first.release();
+    await one;
+    expect(told(events)).toEqual([]);
+    await req("shops.switch", { shop: SHOP_A.id });
+    const second = api.hold("POST", CHAT_MESSAGES_PATH);
+    const two = req("chat.send", { bot: "buddy", session: row.thread, text: "Two" });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    await req("shops.switch", { shop: SHOP_A.id });
+    events.length = 0;
+    second.release();
+    await two;
+    expect(turn(events)).toEqual([
+      { event: "turn.start", bot: "buddy", session: row.thread, since: expect.any(Number) },
+      { event: "message", bot: "buddy", session: row.thread, id: `${chatId(1)}/m4`, text: answerTo("Two") },
+      { event: "turn.end", bot: "buddy", session: row.thread, outcome: "done", usage: { cost_satang: 3 } },
+    ]);
+  });
+
+  it("is dropped after a sign-out: nothing is shown or remembered, and the message behind it never goes, not even with the next person's sign-in", async () => {
+    const { api, host, req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const first = refusal(req("chat.send", { bot: "buddy", text: "Our supplier Somchai" }));
+    const second = refusal(req("chat.send", { bot: "buddy", text: "And his price" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posts(api)).toHaveLength(1);
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    await host.session.signOut();
+    await host.session.signIn("identity-token", "nonce");
+    for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    // the next person owns the same workspace here, the hardest case: what was asked before they signed in is not theirs
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    expect(await first).toEqual({ code: "signed_out", message: t("rt.signedOut") });
+    expect(await second).toEqual({ code: "signed_out", message: t("rt.signedOut") });
+    expect(posts(api)).toHaveLength(1);
+    expect(told(events)).toEqual([]);
+    expect(await refusal(host.handle("chat.send", { bot: "buddy", session: chatId(1), text: "Hello" }))).toMatchObject({ code: "not_found" });
+  });
+
+  it("is dropped too when the sign-out comes while the name the person gave the chat first is being kept", async () => {
+    const { api, host, req, events } = await opened();
+    const row = await req("thread.create", { bot: "buddy", key: "named" });
+    await req("thread.rename", { bot: "buddy", thread: row.thread, title: "Somchai's prices" });
+    // the answer has come, and the chat's own name is on its way to the conversation the message made
+    const held = api.hold("POST", CHAT_RENAME_PATH);
+    const sent = refusal(req("chat.send", { bot: "buddy", session: row.thread, text: "Our supplier Somchai" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posts(api)).toHaveLength(1);
+    expect(api.to("POST", CHAT_RENAME_PATH)).toHaveLength(1);
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    await host.session.signOut();
+    await host.session.signIn("identity-token", "nonce");
+    for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    events.length = 0;
+    held.release();
+    expect(await sent).toEqual({ code: "signed_out", message: t("rt.signedOut") });
+    expect(told(events)).toEqual([]);
+  });
+
+  it("does not take the message behind it along once the connection is lost, or the workspace is no longer theirs", async () => {
+    const lost: [string, (api: FakeApi) => void, { code: string; message: string }][] = [
+      ["offline", (api) => api.on("GET", "/v1/shops", "offline"), { code: "offline", message: t("rt.offline") }],
+      ["gone", (api) => api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_B, SHOP_C] } }), { code: "not_found", message: t("rt.notFound") }],
+    ];
+    for (const [what, happens, said] of lost) {
+      const { api, req } = await opened();
+      await req("chat.open", { bot: "buddy" });
+      const held = api.hold("POST", CHAT_MESSAGES_PATH);
+      const first = req("chat.send", { bot: "buddy", text: "How were sales today?" });
+      const second = refusal(req("chat.send", { bot: "buddy", text: "And yesterday?" }));
+      await vi.advanceTimersByTimeAsync(0);
+      happens(api);
+      // the next read of the workspaces is a minute away
+      await vi.advanceTimersByTimeAsync(61_000);
+      held.release();
+      expect(await first, what).toEqual({ input_id: `${chatId(1)}/m1` });
+      expect(await second, what).toEqual(said);
+      expect(posts(api), what).toEqual([[OWNER_A, { text: "How were sales today?" }]]);
+    }
+  });
+
+  it("under the app's own store: asked in one workspace, answered in another, and nothing of it is on the other's screen", async () => {
+    const { api, rt } = await opened();
+    const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+    await store.actions.init();
+    const settle = async () => {
+      for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    };
+    await settle();
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sent = store.actions.send("For Northlight Studio");
+    await settle();
+    await store.actions.switchShop(SHOP_C.id);
+    await settle();
+    expect(store.getState().shops.current).toBe(SHOP_C.id);
+    const before = { items: store.getState().chats.buddy.items, unread: store.getState().unread, threads: store.getState().threads };
+    held.release();
+    await sent;
+    await settle();
+    const after = store.getState();
+    expect(after.chats.buddy.items).toEqual(before.items);
+    expect(after.chats.buddy.turn).toBeNull();
+    expect(after.unread).toEqual(before.unread);
+    expect(after.threads).toEqual(before.threads);
+    expect(JSON.stringify(after.chats)).not.toContain("Northlight Studio");
+  });
+
+  it("still gets its conversation a name, as any new one gets, though no turn of it is told; and none is asked for twice", async () => {
+    const { api, shops, rt } = await opened();
+    shops.chatTitle = (c) => `A name for ${c.id}`;
+    const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+    await store.actions.init();
+    const settle = async () => {
+      for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    };
+    await settle();
+    const named = () => api.to("POST", CHAT_TITLE_PATH).map((c) => [c.bearer, c.body]);
+    const titles = () => (store.getState().threads.buddy ?? []).filter((r) => r.kind === "chat").map((r) => r.title);
+    const held = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sent = store.actions.send("How were sales today?");
+    await settle();
+    await store.actions.switchShop(SHOP_C.id);
+    await store.actions.switchShop(SHOP_A.id);
+    await settle();
+    held.release();
+    await sent;
+    await settle();
+    expect(named()).toEqual([[OWNER_A, { id: chatId(1), expectedShop: SHOP_A.id }]]);
+    expect(titles()).toEqual([`A name for ${chatId(1)}`]);
+    // a chat of its own is told to be answered and to be new, one after the other
+    await store.actions.newThreadWith("buddy", "Prices for March", true);
+    await settle();
+    expect(named().slice(1)).toEqual([[OWNER_A, { id: chatId(2), expectedShop: SHOP_A.id }]]);
+    expect(titles().sort()).toEqual([`A name for ${chatId(1)}`, `A name for ${chatId(2)}`]);
+  });
+
+  it("leaves nothing that an update of this computer would wait for, wherever it was asked and whatever was asked and answered since", async () => {
+    const { api, rt } = await opened();
+    const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+    await store.actions.init();
+    const settle = async () => {
+      for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    };
+    await settle();
+    const chat = (await store.actions.newThreadWith("buddy", "Prices for March", true))!.thread;
+    await settle();
+    const waits = () => pendingMachineInputs(store.actions);
+    expect(waits()).toEqual([]);
+    const asks: [string, string, () => Promise<unknown>][] = [
+      ["the main chat", "buddy", () => store.actions.send("For Northlight Studio")],
+      ["a chat of its own", `fold:buddy:${chat}`, () => store.actions.threadSend("buddy", chat, "For Northlight Studio")],
+    ];
+    for (const [where, key, ask] of asks) {
+      for (const shown of [SHOP_C.id, SHOP_A.id]) {
+        const at = `${where}, answered with ${shown} shown`;
+        const held = api.hold("POST", CHAT_MESSAGES_PATH);
+        const sent = ask();
+        await settle();
+        await store.actions.switchShop(SHOP_C.id);
+        if (shown === SHOP_A.id) await store.actions.switchShop(SHOP_A.id);
+        await settle();
+        // still on its way, so a quit now could lose it
+        expect(waits(), at).toEqual([key]);
+        // the main chat of the workspace shown by now is another chat of the same name, and its turn takes the place of nothing asked before it
+        await store.actions.send("And here?");
+        await settle();
+        expect(waits(), at).toEqual([key]);
+        held.release();
+        await sent;
+        await settle();
+        expect(waits(), at).toEqual([]);
+        await store.actions.switchShop(SHOP_A.id);
+        await settle();
+      }
+    }
+  });
+});
+
+describe("words that may be a request for the team (item 383c3c)", () => {
+  const ASK = "Write a post about the rainy day sale";
+  const POST = { kind: "post", member: "pim" };
+  type Press = { requestId: string; expectedShop: string; words: string; thread?: string };
+  /** Every delivery of a press: the session it went with and its body. */
+  const presses = (api: FakeApi) => api.to("POST", CHAT_JOBS_PATH).map((c) => [c.bearer, c.body as Press] as const);
+  const settle = async () => {
+    for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+  };
+  /** The runtime over an API that has this switched on and reads the words as `reads`, with Manut's main chat open. */
+  async function asking(reads: (words: string) => FakeJobReading = () => POST, work: Record<string, Partial<ShopWorkJson>> = {}, hold?: (path: string) => Promise<void> | null) {
+    const run = await opened(work, hold);
+    run.shops.chatJobs = reads;
+    await run.req("chat.open", { bot: "buddy" });
+    run.events.length = 0;
+    return run;
+  }
+  const line = (thread: string, message: string, n = 1) => ({ id: `${thread}/${message}`, role: "assistant", text: "", ts: NOW / 1000, job: { id: taskId(n), draft: false }, given: POST });
+  /** What the screens were told of the chats, and not of the team's work, whose own news a new job is. */
+  const ofChats = (events: BridgeEvent[]) => told(events).filter((e) => !(e as { thread?: string }).thread?.startsWith("worker-task-"));
+
+  it("starts the job they ask for and answers with the very line a read of the chat gives, with no turn and no message posted", async () => {
+    const { api, req, events } = await asking();
+    const sent = await req("chat.send", { bot: "buddy", text: `  ${ASK}  `, may_give: true });
+    expect(presses(api)).toEqual([[OWNER_A, { requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), expectedShop: SHOP_A.id, words: ASK }]]);
+    expect(posts(api)).toEqual([]);
+    expect(sent).toEqual({ input_id: `${chatId(1)}/m1`, given: { line: line(chatId(1), "m2"), cost_satang: 2 } });
+    await settle();
+    // the chat the request made is listed with the others, and nobody is said to answer in it
+    expect(ofChats(events)).toEqual([{ event: "thread.added", bot: "buddy", thread: chatId(1), title: ASK }]);
+    expect((await req("thread.open", { bot: "buddy", thread: chatId(1) })).messages).toEqual([
+      { id: `${chatId(1)}/m1`, role: "user", text: ASK, ts: NOW / 1000 },
+      line(chatId(1), "m2"),
+    ]);
+  });
+
+  it("has the team's work read again at once, so the job is on the list its line is told from", async () => {
+    const { req } = await asking();
+    await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    await settle();
+    expect((await req("jobs.list", {})).jobs.map((j: { id: string; bot: string }) => [j.id, j.bot])).toEqual([[taskId(1), "pim"]]);
+  });
+
+  it("goes on in the conversation the request made: the next message and the next request both name it", async () => {
+    const { api, req } = await asking();
+    await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    await req("chat.send", { bot: "buddy", text: "Thank you!" });
+    expect(posts(api)).toEqual([[OWNER_A, { thread: chatId(1), text: "Thank you!" }]]);
+    const next = await req("chat.send", { bot: "buddy", text: "A post about the new hours too", may_give: true });
+    expect(presses(api)[1][1]).toMatchObject({ words: "A post about the new hours too", thread: chatId(1) });
+    expect(next.given.line).toEqual(line(chatId(1), "m6", 2));
+  });
+
+  it("makes the conversation of a chat of its own that has none yet, which keeps its name on the screens and the one the person gave it", async () => {
+    const { api, req, events } = await asking();
+    const row = await req("thread.create", { bot: "buddy", key: "own" });
+    await req("thread.rename", { bot: "buddy", thread: row.thread, title: "Rainy days" });
+    events.length = 0;
+    const sent = await req("chat.send", { bot: "buddy", session: row.thread, text: ASK, may_give: true });
+    expect(presses(api)[0][1]).not.toHaveProperty("thread");
+    expect(sent.given.line).toEqual(line(chatId(1), "m2"));
+    expect(api.to("POST", CHAT_RENAME_PATH).map((c) => c.body)).toEqual([{ id: chatId(1), title: "Rainy days", expectedShop: SHOP_A.id }]);
+    await settle();
+    expect(ofChats(events)).toEqual([
+      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: "Rainy days", link: { workspace: SHOP_A.id, chat: chatId(1) } },
+    ]);
+    expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => [r.thread, r.title])).toEqual([[row.thread, "Rainy days"]]);
+    await req("chat.send", { bot: "buddy", session: row.thread, text: "Thank you!" });
+    expect(posts(api)).toEqual([[OWNER_A, { thread: chatId(1), text: "Thank you!" }]]);
+  });
+
+  it("says that the name the person gave such a chat could not be kept, beside the chat itself", async () => {
+    const { shops, req, events } = await asking();
+    const row = await req("thread.create", { bot: "buddy", key: "own" });
+    await req("thread.rename", { bot: "buddy", thread: row.thread, title: "Rainy days" });
+    shops.chatRenameRefusal = { status: 503, json: { error: "chat_unavailable" } };
+    events.length = 0;
+    expect((await req("chat.send", { bot: "buddy", session: row.thread, text: ASK, may_give: true })).given.line).toEqual(line(chatId(1), "m2"));
+    await settle();
+    expect(ofChats(events)).toEqual([
+      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: ASK, link: { workspace: SHOP_A.id, chat: chatId(1) } },
+      { event: "thread.renamed", bot: "buddy", thread: row.thread, title: ASK, error: t("rt.chat.renameUnavailable") },
+    ]);
+  });
+
+  it("never has a model name the chat a request made: nobody answered in it, and the person's own words name it", async () => {
+    const { api, shops, req } = await asking();
+    shops.chatTitle = () => "A name the model gave";
+    await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    expect(await req("thread.auto_title", { bot: "buddy", thread: chatId(1) })).toEqual({ thread: chatId(1), title: ASK, generated: false });
+    expect(api.to("POST", "/v1/chat/threads/title")).toEqual([]);
+  });
+
+  it("go on to Manut when they ask for no job, naming the press, and the turn counts what the reading took and cost", async () => {
+    const slow = (path: string) => (path === CHAT_JOBS_PATH ? new Promise<void>((done) => setTimeout(done, 4_000)) : null);
+    const { api, req, events } = await asking(() => ({ unclear: "none" }), {}, slow);
+    const sent = req("chat.send", { bot: "buddy", text: "How were sales today?", may_give: true });
+    await vi.advanceTimersByTimeAsync(3_900);
+    expect(posts(api)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await sent).toEqual({ input_id: `${chatId(1)}/m1` });
+    expect(posts(api)).toEqual([[OWNER_A, { text: "How were sales today?", press: presses(api)[0][1].requestId }]]);
+    expect(turn(events)).toEqual([
+      { event: "turn.start", bot: "buddy", since: NOW },
+      { event: "message", bot: "buddy", id: `${chatId(1)}/m2`, text: answerTo("How were sales today?") },
+      { event: "turn.end", bot: "buddy", outcome: "done", usage: { cost_satang: 5 } },
+      { event: "thread.added", bot: "buddy", thread: chatId(1), title: "How were sales today?" },
+    ]);
+  });
+
+  it("says no cost of a turn whose answer's own cannot be read, rather than the reading's alone", async () => {
+    const { api, req, events } = await asking(() => ({ unclear: "none" }));
+    const at = new Date(NOW).toISOString();
+    const thread = { id: chatId(1), title: "Hello", createdAt: at, updatedAt: at, messageCount: 2 };
+    api.on("POST", CHAT_MESSAGES_PATH, { status: 200, json: { thread, message: { id: "m1", from: "owner", text: "Hello", at }, answer: { id: "m2", from: "buddy", text: "Hello!", at } } });
+    await req("chat.send", { bot: "buddy", text: "Hello", may_give: true });
+    expect(turn(events).filter((e) => e.event === "turn.end")).toEqual([{ event: "turn.end", bot: "buddy", outcome: "done" }]);
+  });
+
+  it("go as they always did where the API has this switched off, which it is asked about again only after a while", async () => {
+    const { api, shops, req } = await asking();
+    shops.chatJobs = null;
+    await req("chat.send", { bot: "buddy", text: "One", may_give: true });
+    await req("chat.send", { bot: "buddy", text: "Two", may_give: true });
+    expect(presses(api)).toHaveLength(1);
+    expect(posts(api)).toEqual([
+      [OWNER_A, { text: "One" }],
+      [OWNER_A, { thread: chatId(1), text: "Two" }],
+    ]);
+    await vi.advanceTimersByTimeAsync(OFF_MS);
+    await req("chat.send", { bot: "buddy", text: "Three", may_give: true });
+    expect(presses(api)).toHaveLength(2);
+  });
+
+  it("are read as a request only when the person typed them for Manut: not unmarked, with a file, sent on from another chat or longer than one", async () => {
+    const { api, req } = await asking();
+    await req("chat.send", { bot: "buddy", text: ASK });
+    await req("chat.send", { bot: "buddy", text: ASK, may_give: "yes" });
+    const file = await req("chat.attach", { bot: "buddy", kind: "file", name: "notes.txt", data_base64: btoa("Rainy day notes") });
+    await req("chat.send", { bot: "buddy", text: ASK, may_give: true, files: [file.id] });
+    await req("chat.send", { bot: "buddy", text: ASK, may_give: true, sent_on_from: "Yesterday" });
+    await req("chat.send", { bot: "buddy", text: "ก".repeat(MAX_REQUEST_CHARS + 1), may_give: true });
+    expect(presses(api)).toEqual([]);
+    expect(posts(api).map(([, body]) => Object.keys(body as object).sort())).toEqual([
+      ["text"],
+      ["text", "thread"],
+      ["file", "text", "thread"],
+      ["sentOnFrom", "text", "thread"],
+      ["text", "thread"],
+    ]);
+    // as many characters as a request may have, however they are written
+    await req("chat.send", { bot: "buddy", text: ASTRAL.repeat(MAX_REQUEST_CHARS), may_give: true });
+    expect(presses(api)).toHaveLength(1);
+  });
+
+  it("are not read as a request while a character answers in Manut's place: they were typed for that character", async () => {
+    const { clearCharactersCache, saveCharacter, setActiveCharacterId } = await import("../characters");
+    clearCharactersCache();
+    try {
+      const { api, req } = await asking();
+      const saved = await saveCharacter(SHOP_A.id, {
+        name: "Mali",
+        role: "Sales closer",
+        look: { colour: "sky", accessory: "glasses" },
+        soul: { persona: "Warm and crisp.", tone: "friendly", length: "short", boundaries: "", starterPrompts: [] },
+        skills: ["sales"],
+        connectors: [],
+        powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
+      });
+      if (!saved.ok) throw new Error("the character was not saved");
+      setActiveCharacterId(SHOP_A.id, saved.character.id);
+      await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+      expect(presses(api)).toEqual([]);
+      expect(posts(api)).toEqual([[OWNER_A, { text: ASK, characterId: saved.character.id }]]);
+    } finally {
+      clearCharactersCache();
+    }
+  });
+
+  it("leave Manut's own note out of the request, and carry it with the message", async () => {
+    const { api, req } = await asking(() => ({ unclear: "none" }));
+    const note = buddyNote([{ n: 1, title: "Yesterday" }], BUDDY_GRAMMAR);
+    await req("chat.send", { bot: "buddy", text: "Hello", may_give: true, note });
+    expect(Object.keys(presses(api)[0][1]).sort()).toEqual(["expectedShop", "requestId", "words"]);
+    expect(posts(api)).toEqual([[OWNER_A, { text: "Hello", note, press: presses(api)[0][1].requestId }]]);
+  });
+
+  it("say why a member did not start, by the name the team gives them, and go no further", async () => {
+    const held = (error: string, status = 409): FakeAnswer => ({ status, json: { error, job: POST, costSatang: 2 } });
+    const cases: [FakeAnswer, string, string][] = [
+      [held("team_paused"), "team_paused", t("rt.chat.askTeamPaused")],
+      [held("member_paused"), "member_paused", t("rt.chat.askMemberPaused", { who: "Ploy" })],
+      [held("member_off"), "member_off", t("rt.chat.askMemberOff", { who: "Ploy" })],
+      [held("consent_required", 403), "consent_required", t("rt.chat.consent")],
+      [held("team_unavailable", 503), "team_unavailable", t("rt.chat.askNotStarted", { who: "Ploy" })],
+      [{ status: 409, json: { error: "shop_mismatch" } }, "shop_mismatch", t("chat.notSentMoved")],
+    ];
+    const team = { paused: false, since: null, members: ["nam", "pim", "ton"], names: { pim: "Ploy" } };
+    for (const [answer, code, message] of cases) {
+      const { api, req, events } = await asking(() => answer, { [SHOP_A.id]: { team } });
+      expect(await refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true })), code).toEqual({ code, message });
+      await vi.advanceTimersByTimeAsync(130_000);
+      expect(presses(api), code).toHaveLength(1);
+      expect(posts(api), code).toEqual([]);
+      expect(turn(events), code).toEqual([]);
+    }
+  });
+
+  it("are told in the chat's own words what keeps a message out, by the message itself", async () => {
+    const full: FakeAnswer = { status: 402, json: { error: "budget_exceeded" } };
+    const { api, shops, req } = await asking(() => full);
+    shops.chatRefusal = full;
+    expect(await refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }))).toEqual({ code: "budget_exceeded", message: t("rt.chat.budget") });
+    expect([presses(api).length, posts(api).length]).toEqual([1, 1]);
+  });
+
+  it("start one job when the answer to the press is lost: the same press is sent again, and says so", async () => {
+    const { api, shops, req } = await asking();
+    api.lose("POST", CHAT_JOBS_PATH);
+    const sent = req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // what the reading cost was in the answer that was lost
+    expect(await sent).toEqual({ input_id: `${chatId(1)}/m1`, given: { line: line(chatId(1), "m2") } });
+    expect(presses(api)).toHaveLength(2);
+    expect(presses(api)[1]).toEqual(presses(api)[0]);
+    expect(shops.work[SHOP_A.id].tasks).toHaveLength(1);
+    expect(posts(api)).toEqual([]);
+  });
+
+  it("are said to be neither taken nor not when no answer comes, and sent again they are the same press", async () => {
+    const { api, shops, req, events } = await asking();
+    api.lose("POST", CHAT_JOBS_PATH, 99);
+    const sent = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    expect(await sent).toEqual({ code: "unconfirmed", message: t("rt.chat.askUnknown") });
+    expect(posts(api)).toEqual([]);
+    expect(ofChats(events)).toEqual([]);
+    const before = presses(api).length;
+    api.lose("POST", CHAT_JOBS_PATH, 0);
+    const again = await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    expect(again.given.line).toEqual(line(chatId(1), "m2"));
+    expect(presses(api)).toHaveLength(before + 1);
+    expect(new Set(presses(api).map(([, body]) => body.requestId)).size).toBe(1);
+    expect(shops.work[SHOP_A.id].tasks).toHaveLength(1);
+  });
+
+  it("are given out all the same when the chat could not keep them, which is said, and a chat that is gone is not gone on with", async () => {
+    for (const [notKept, next] of [["thread_full", { thread: chatId(1), text: "Thank you!" }], ["thread_not_found", { text: "Thank you!" }]] as const) {
+      vi.setSystemTime(NOW);
+      const { api, req, events } = await asking(() => ({ ...POST, notKept }));
+      await req("chat.send", { bot: "buddy", text: "Good morning" });
+      events.length = 0;
+      expect(await req("chat.send", { bot: "buddy", text: ASK, may_give: true }), notKept).toEqual({
+        input_id: `given-${taskId(1)}`,
+        given: { line: { ...line("", ""), id: `given-${taskId(1)}` }, note: t("rt.chat.askNotKept"), cost_satang: 2 },
+      });
+      await settle();
+      expect(ofChats(events), notKept).toEqual([]);
+      await req("chat.send", { bot: "buddy", text: "Thank you!" });
+      expect(posts(api)[1], notKept).toEqual([OWNER_A, next]);
+    }
+  });
+
+  it("are given out all the same when this build cannot read which chat they were kept in", async () => {
+    const { req } = await asking(() => ({ status: 200, json: { job: POST, taskId: taskId(7), thread: "of another version" } }));
+    expect(await req("chat.send", { bot: "buddy", text: ASK, may_give: true })).toEqual({
+      input_id: `given-${taskId(7)}`,
+      given: { line: { ...line("", "", 7), id: `given-${taskId(7)}` }, note: t("rt.chat.askNotKept") },
+    });
+  });
+
+  it("make one conversation on the list, though the list was read while the answer that names it was lost", async () => {
+    const { api, req } = await asking();
+    const row = await req("thread.create", { bot: "buddy", key: "own" });
+    api.lose("POST", CHAT_JOBS_PATH);
+    const sent = req("chat.send", { bot: "buddy", session: row.thread, text: ASK, may_give: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const listed = async () => chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.thread).sort();
+    // the API has the conversation by now, and nothing here says yet that it is this chat's
+    expect(await listed()).toEqual([row.thread, chatId(1)].sort());
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((await sent).given.line).toEqual(line(chatId(1), "m2"));
+    expect(await listed()).toEqual([row.thread]);
+    await req("chat.send", { bot: "buddy", session: row.thread, text: "Thank you!" });
+    expect(posts(api)).toEqual([[OWNER_A, { thread: chatId(1), text: "Thank you!" }]]);
+  });
+
+  it("sent again in another chat are the same press, and that chat does not take over the conversation that has them", async () => {
+    const { api, shops, req, events } = await asking();
+    await req("chat.send", { bot: "buddy", text: "Good morning" });
+    api.lose("POST", CHAT_JOBS_PATH, 99);
+    const first = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    expect(await first).toMatchObject({ code: "unconfirmed" });
+    api.lose("POST", CHAT_JOBS_PATH, 0);
+    const row = await req("thread.create", { bot: "buddy", key: "own" });
+    events.length = 0;
+    const again = await req("chat.send", { bot: "buddy", session: row.thread, text: ASK, may_give: true });
+    // the line is this chat's own, which no read of it brings back: the rows the API keeps are the other's
+    expect(again).toEqual({ input_id: `${chatId(1)}/m3`, given: { line: { ...line("", ""), id: `given-${taskId(1)}`, ts: expect.any(Number) }, note: t("rt.chat.askNotKept") } });
+    expect(shops.work[SHOP_A.id].tasks).toHaveLength(1);
+    await settle();
+    // the conversation is known, and nothing is new in the list
+    expect(ofChats(events)).toEqual([]);
+    expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.thread).sort()).toEqual([row.thread, chatId(1)].sort());
+    // each goes on where it was: the chat with nothing in it on the API makes a conversation of its own
+    await req("chat.send", { bot: "buddy", session: row.thread, text: "Thank you!" });
+    await req("chat.send", { bot: "buddy", text: "And good night" });
+    expect(posts(api).slice(1).map(([, body]) => body)).toEqual([{ text: "Thank you!" }, { thread: chatId(1), text: "And good night" }]);
+  });
+
+  it("tell of the conversation they were first kept in when nothing here knew of it, under its own name", async () => {
+    const { api, shops, req, events } = await asking();
+    shops.chatTitle = () => "A name the model gave";
+    api.lose("POST", CHAT_JOBS_PATH, 99);
+    const first = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    await first;
+    api.lose("POST", CHAT_JOBS_PATH, 0);
+    // the chat goes on with a conversation of its own
+    await req("chat.send", { bot: "buddy", text: "Good morning" });
+    await settle();
+    events.length = 0;
+    const again = await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    expect(again.given).toMatchObject({ line: { id: `given-${taskId(1)}` }, note: t("rt.chat.askNotKept") });
+    expect(ofChats(events)).toEqual([{ event: "thread.added", bot: "buddy", session: chatId(1), thread: chatId(1), title: ASK }]);
+    // nobody answered in it, so no model is asked for a name there either
+    expect(await req("thread.auto_title", { bot: "buddy", thread: chatId(1) })).toEqual({ thread: chatId(1), title: ASK, generated: false });
+    expect(api.to("POST", CHAT_TITLE_PATH)).toEqual([]);
+    await req("chat.send", { bot: "buddy", text: "Good night" });
+    expect(posts(api)[1]).toEqual([OWNER_A, { thread: chatId(2), text: "Good night" }]);
+  });
+
+  it("tell nothing of that conversation in another workspace shown by the time it is known", async () => {
+    const { api, req, events } = await asking();
+    api.lose("POST", CHAT_JOBS_PATH, 99);
+    const first = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    await first;
+    api.lose("POST", CHAT_JOBS_PATH, 0);
+    await req("chat.send", { bot: "buddy", text: "Good morning" });
+    const held = api.hold("POST", CHAT_JOBS_PATH);
+    const again = req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    await again;
+    await settle();
+    expect(told(events)).toEqual([]);
+  });
+
+  it("do not bring back a conversation the person removed while the answer that names it was on its way", async () => {
+    const { api, req, events } = await asking();
+    api.lose("POST", CHAT_JOBS_PATH, 99);
+    const first = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    await first;
+    api.lose("POST", CHAT_JOBS_PATH, 0);
+    await req("chat.send", { bot: "buddy", text: "Good morning" });
+    await req("thread.list", { bot: "buddy" });
+    const held = api.hold("POST", CHAT_JOBS_PATH);
+    const again = req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const { approval } = await req("thread.removal.ask", { bot: "buddy", thread: chatId(1), title: ASK });
+    await req("thread.removal.decide", { bot: "buddy", thread: chatId(1), approval, approve: true });
+    await req("thread.remove", { bot: "buddy", thread: chatId(1), approval: approval.id });
+    events.length = 0;
+    held.release();
+    expect((await again).given).toMatchObject({ line: { id: `given-${taskId(1)}` }, note: t("rt.chat.askNotKept") });
+    expect(ofChats(events)).toEqual([]);
+    expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.thread)).toEqual([chatId(2)]);
+  });
+
+  it("hold back the message behind them until they are read, which then goes to the conversation the request made", async () => {
+    const { api, req } = await asking();
+    const held = api.hold("POST", CHAT_JOBS_PATH);
+    const first = req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    const second = req("chat.send", { bot: "buddy", text: "Thank you!" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(posts(api)).toEqual([]);
+    held.release();
+    await Promise.all([first, second]);
+    expect(posts(api)).toEqual([[OWNER_A, { thread: chatId(1), text: "Thank you!" }]]);
+  });
+
+  it("say nothing in another workspace shown by the time they are read, though the job goes on and other words still go to Manut there", async () => {
+    for (const [reads, sentOn] of [[() => POST, []], [() => ({ unclear: "none" }), [OWNER_A]]] as const) {
+      const { api, req, events } = await asking(reads);
+      const held = api.hold("POST", CHAT_JOBS_PATH);
+      const sent = req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+      await vi.advanceTimersByTimeAsync(0);
+      await req("shops.switch", { shop: SHOP_C.id });
+      await req("chat.open", { bot: "buddy" });
+      events.length = 0;
+      held.release();
+      await sent;
+      await settle();
+      expect(told(events)).toEqual([]);
+      expect(posts(api).map(([bearer]) => bearer)).toEqual(sentOn);
+      expect(chatRows((await req("thread.list", { bot: "buddy" })).threads)).toEqual([]);
+      await req("shops.switch", { shop: SHOP_A.id });
+      expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.title)).toEqual([ASK]);
+    }
+  });
+
+  it("are told under the name of the conversation they made when the main chat was left and opened again meanwhile", async () => {
+    const { api, req, events } = await asking();
+    const held = api.hold("POST", CHAT_JOBS_PATH);
+    const sent = req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    await req("shops.switch", { shop: SHOP_A.id });
+    await req("chat.open", { bot: "buddy" });
+    events.length = 0;
+    held.release();
+    await sent;
+    expect(ofChats(events)).toEqual([{ event: "thread.added", bot: "buddy", session: chatId(1), thread: chatId(1), title: ASK }]);
+    await req("chat.send", { bot: "buddy", text: "New day" });
+    expect(posts(api)).toEqual([[OWNER_A, { text: "New day" }]]);
+  });
+
+  it("are dropped after a sign-out, however they are read: nothing is sent on or shown, and the same words of the next person are a press of theirs", async () => {
+    for (const reads of [() => POST, () => ({ unclear: "none" })]) {
+      const { api, host, req, events } = await asking(reads);
+      const held = api.hold("POST", CHAT_JOBS_PATH);
+      const sent = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+      await vi.advanceTimersByTimeAsync(0);
+      api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+      await host.session.signOut();
+      await host.session.signIn("identity-token", "nonce");
+      await settle();
+      await req("chat.open", { bot: "buddy" });
+      events.length = 0;
+      held.release();
+      expect(await sent).toEqual({ code: "signed_out", message: t("rt.signedOut") });
+      await settle();
+      expect(posts(api)).toEqual([]);
+      expect(ofChats(events)).toEqual([]);
+      await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+      expect(new Set(presses(api).map(([, body]) => body.requestId)).size).toBe(2);
+    }
+  });
+
+  it("are not asked about again once the connection is lost, or the workspace is no longer the person's: what became of them is not known", async () => {
+    const lost: [string, (api: FakeApi) => void][] = [
+      ["offline", (api) => api.on("GET", "/v1/shops", "offline")],
+      ["gone", (api) => api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_B, SHOP_C] } })],
+    ];
+    for (const [what, happens] of lost) {
+      const { api, shops, req } = await asking();
+      // the workspaces are read once a minute, and the press goes again one second after the first answer that was lost, then after three
+      await vi.advanceTimersByTimeAsync(58_000);
+      happens(api);
+      api.lose("POST", CHAT_JOBS_PATH, 2);
+      const sent = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+      await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+      expect(await sent, what).toEqual({ code: "unconfirmed", message: t("rt.chat.askUnknown") });
+      expect(presses(api), what).toHaveLength(2);
+      expect(posts(api), what).toEqual([]);
+      expect(shops.work[SHOP_A.id].tasks, what).toHaveLength(1);
+    }
+  });
+
+  it("whose end is not known are forgotten with a sign-out, so the same words of the next person are a press of theirs", async () => {
+    const { api, host, req } = await asking();
+    api.lose("POST", CHAT_JOBS_PATH, 99);
+    const first = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    expect((await first)?.code).toBe("unconfirmed");
+    api.lose("POST", CHAT_JOBS_PATH, 0);
+    const ids = () => new Set(presses(api).map(([, body]) => body.requestId)).size;
+    expect(ids()).toBe(1);
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    await host.session.signOut();
+    await host.session.signIn("identity-token", "nonce");
+    await settle();
+    await req("chat.open", { bot: "buddy" });
+    await req("chat.send", { bot: "buddy", text: ASK, may_give: true });
+    expect(ids()).toBe(2);
+  });
+
+  it("do not go on as a message once the workspace is no longer the person's", async () => {
+    const { api, req } = await asking(() => ({ unclear: "none" }));
+    const held = api.hold("POST", CHAT_JOBS_PATH);
+    const sent = refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_B, SHOP_C] } });
+    await vi.advanceTimersByTimeAsync(61_000);
+    held.release();
+    expect(await sent).toEqual({ code: "not_found", message: t("rt.notFound") });
+    expect(posts(api)).toEqual([]);
+  });
+
+  it("that this computer could not send at all are said as any message that never left it", async () => {
+    const { api, req } = await asking();
+    api.on("POST", CHAT_JOBS_PATH, "unsent");
+    expect(await refusal(req("chat.send", { bot: "buddy", text: ASK, may_give: true }))).toEqual({ code: "offline", message: t("rt.offline") });
+    expect(presses(api)).toHaveLength(1);
+    expect(posts(api)).toEqual([]);
+  });
+
+  describe("under the app's own store", () => {
+    /** The app's store over the runtime, with what each chat says as the person reads it, top to bottom: its words and lines, and not how long
+     *  an answer took. */
+    async function shown(reads: (words: string) => FakeJobReading = () => POST) {
+      const { api, shops, rt, req } = await opened();
+      shops.chatJobs = reads;
+      const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+      await store.actions.init();
+      await settle();
+      const rows = (key = "buddy") =>
+        (store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "activity" ? [] : [i.kind === "given" ? [i.kind, i.member, i.job.id] : [i.kind, "text" in i ? i.text : ""]]));
+      return { api, shops, store, req, rows };
+    }
+    const GIVEN = ["given", POST.member, taskId(1)];
+
+    it("the line stands under the message that asked, and a message typed behind it is answered under that", async () => {
+      const { api, store, rows } = await shown((words) => (words === ASK ? POST : { unclear: "none" }));
+      const held = api.hold("POST", CHAT_JOBS_PATH);
+      const both = Promise.all([store.actions.send(ASK, undefined, true), store.actions.send("Thank you!", undefined, true)]);
+      await settle();
+      expect(rows()).toEqual([["user", ASK], ["user", "Thank you!"]]);
+      held.release();
+      await both;
+      await settle();
+      expect(rows()).toEqual([["user", ASK], GIVEN, ["user", "Thank you!"], ["assistant", answerTo("Thank you!")]]);
+      // the second was read as a request for the conversation the first one made, and went on to Manut there
+      expect(presses(api).map(([, body]) => [body.words, body.thread])).toEqual([[ASK, undefined], ["Thank you!", chatId(1)]]);
+      expect(posts(api).map(([, body]) => body)).toEqual([{ thread: chatId(1), text: "Thank you!", press: presses(api)[1][1].requestId }]);
+      // the reading of each is counted with the chat: 2 satang for the first, 2 and the answer's 3 for the second
+      expect(store.getState().chats.buddy.spent).toEqual({ turns: 2, costSatang: 7 });
+    });
+
+    it("a chat of its own says the same when it is read again, each row once and by the chat's own ids", async () => {
+      const { store, req, rows } = await shown();
+      const { thread } = (await store.actions.newThreadWith("buddy", ASK, false, { mayGive: true }))!;
+      await settle();
+      const key = `fold:buddy:${thread}`;
+      expect(rows(key)).toEqual([["user", ASK], GIVEN]);
+      const ids = () => store.getState().chats[key].items.map((i) => i.id);
+      expect(ids()).toEqual([expect.stringMatching(/^local-/), `${chatId(1)}/m2`]);
+      store.dispatch({ type: "chat.opened", bot: key, res: await req("thread.open", { bot: "buddy", thread }), now: NOW });
+      expect(rows(key)).toEqual([["user", ASK], GIVEN]);
+      expect(ids()).toEqual([`${chatId(1)}/m1`, `${chatId(1)}/m2`]);
+    });
+
+    it("nothing of it shows in the workspace opened meanwhile, and in its own the conversation that has it does", async () => {
+      const { api, store, rows } = await shown();
+      const held = api.hold("POST", CHAT_JOBS_PATH);
+      const sent = store.actions.send(ASK, undefined, true);
+      await settle();
+      await store.actions.switchShop(SHOP_C.id);
+      await settle();
+      const { unread, threads } = store.getState();
+      held.release();
+      await sent;
+      await settle();
+      expect(rows()).toEqual([]);
+      expect(JSON.stringify(store.getState().chats)).not.toContain(ASK);
+      expect(store.getState().unread).toEqual(unread);
+      expect(store.getState().threads).toEqual(threads);
+      await store.actions.switchShop(SHOP_A.id);
+      await settle();
+      await store.actions.loadThreads("buddy");
+      expect(await store.actions.openThread("buddy", chatId(1))).toBe(true);
+      expect(rows(`fold:buddy:${chatId(1)}`)).toEqual([["user", ASK], GIVEN]);
+    });
+
+    it("the words stay with the reason when nobody could start, and with what is not known when no answer came", async () => {
+      const { api, shops, store } = await shown(() => ({ status: 409, json: { error: "team_paused", job: POST, costSatang: 2 } }));
+      await store.actions.send(ASK, undefined, true);
+      const last = () => store.getState().chats.buddy.items.at(-1);
+      expect(last()).toMatchObject({ kind: "user", text: ASK, error: t("rt.chat.askTeamPaused") });
+      expect(last()).not.toHaveProperty("unsure");
+      shops.chatJobs = () => POST;
+      api.lose("POST", CHAT_JOBS_PATH, 99);
+      const sent = store.actions.send(ASK, undefined, true);
+      await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+      await sent;
+      expect(last()).toMatchObject({ kind: "user", text: ASK, error: t("rt.chat.askUnknown"), unsure: true });
+      // written again in the box, they are the same request: the line comes under them, and one job was ever started
+      api.lose("POST", CHAT_JOBS_PATH, 0);
+      await store.actions.send(ASK, undefined, true);
+      expect(last()).toMatchObject({ kind: "given", member: "pim", job: { id: taskId(1) } });
+      expect(shops.work[SHOP_A.id].tasks).toHaveLength(1);
+      expect(posts(api)).toEqual([]);
+    });
   });
 });
 
@@ -738,6 +1634,23 @@ describe("older messages (item 102l-6)", () => {
     ]);
   });
 
+  it("gives the line where a request went to a member as a row with no words and its job, in the newest page and in an older one (item 383c3a)", async () => {
+    const jobs: Record<number, KeptJobView> = {
+      20: { kind: "post", member: "pim", taskId: taskId(20) },
+      120: { kind: "reply", member: "nam", taskId: taskId(120) },
+    };
+    const { req } = await withLong(60, (n) => (jobs[n] ? { text: "", job: jobs[n] } : {}));
+    const open = await req("thread.open", { bot: "buddy", thread: LONG });
+    expect(open.messages.map((m: { id: string }) => m.id)).toEqual(range(LONG, 71, 120));
+    expect(open.messages.at(-1)).toEqual({
+      id: `${LONG}/m120`, role: "assistant", text: "", ts: expect.any(Number), job: { id: taskId(120), draft: false }, given: { kind: "reply", member: "nam" },
+    });
+    // every other row is what it was: only the line says it was given to anybody
+    expect(open.messages.filter((m: { given?: unknown; job?: unknown }) => m.given || m.job)).toHaveLength(1);
+    const page = await req("thread.older", { bot: "buddy", thread: LONG, before: "m21" });
+    expect(page.messages.at(-1)).toMatchObject({ id: `${LONG}/m20`, text: "", job: { id: taskId(20), draft: false }, given: { kind: "post", member: "pim" } });
+  });
+
   it("refuses a cursor that is not a message id, a conversation it does not know and one the API no longer has, and changes nothing", async () => {
     const { api, shops, req } = await withLong();
     await req("thread.open", { bot: "buddy", thread: LONG });
@@ -860,6 +1773,22 @@ describe("reading the API's answers", () => {
     }
     // Buddy's own message carries none, whatever the API said
     expect(decodeChatMessage({ ...buddy, file: { name: "a.txt", chars: 3 } })).not.toHaveProperty("file");
+  });
+
+  it("reads the job a request was given to a member as strictly, on Manut's message alone, and leaves out what it cannot read (item 383c3a)", () => {
+    const job = { kind: "reply", member: "nam", taskId: taskId(2) };
+    const line = { id: "m2", from: "buddy", text: "", at: buddy.at };
+    const plain = { ...line, at: Date.parse(buddy.at) };
+    expect(decodeChatMessage({ ...line, job })).toEqual({ ...plain, job });
+    // a field that a later API adds to it is no reason to lose the line, and is not taken along
+    expect(decodeChatMessage({ ...line, job: { ...job, customer: "Mali" } })).toEqual({ ...plain, job });
+    for (const wrong of [null, "reply", 7, {}, [], { kind: "reply", member: "nam" }, { kind: "reply", taskId: taskId(2) }, { member: "nam", taskId: taskId(2) },
+      { ...job, kind: "" }, { ...job, kind: 7 }, { ...job, kind: "a reply" }, { ...job, member: "Nam and Pim" }, { ...job, member: null }, { ...job, taskId: "" },
+      { ...job, taskId: "../../v1/tasks" }, { ...job, taskId: 7 }, { ...job, taskId: "t".repeat(65) }, { ...job, kind: "k".repeat(65) }]) {
+      expect(decodeChatMessage({ ...line, job: wrong }), JSON.stringify(wrong)).toEqual(plain);
+    }
+    // the person's own message has none, whatever the API said
+    expect(decodeChatMessage({ ...owner, job })).toEqual({ id: "m1", from: "owner", text: "Hi", at: Date.parse(owner.at) });
   });
 
   it("takes an exchange only whole, the owner's message then Manut's", () => {
@@ -1011,6 +1940,39 @@ describe("Manut's note and a message sent on (items 102l-3 and 102l-5)", () => {
     const { threads } = await req("thread.list", { bot: "buddy" });
     expect(chatRows(threads).map((r) => r.title)).toEqual(["What about prices?"]);
     expect(open.title).toBe("What about prices?");
+  });
+
+  it("reads a conversation back with the line where a request went to a member, and never loses words that Manut did write (item 383c3a)", async () => {
+    const { shops, req } = await opened();
+    const at = new Date(NOW).toISOString();
+    const job = { kind: "post", member: "pim", taskId: taskId(1) };
+    shops.seedChat(SHOP_A.id, {
+      id: chatId(9), title: "Write a post", createdAt: at, updatedAt: at,
+      messages: [
+        // the note's reach block is hidden in the answer to the message that carried it, and a line in between is no such answer
+        { id: "m1", from: "owner", text: "Write a post", at, noted: true },
+        { id: "m2", from: "buddy", text: "", at, job },
+        { id: "m3", from: "owner", text: "And the prices?", at },
+        { id: "m4", from: "buddy", text: asked, at, stopReason: "end_turn" },
+        // words that Manut wrote are an answer, even beside a job this build has no line for
+        { id: "m5", from: "owner", text: "Thanks", at },
+        { id: "m6", from: "buddy", text: "Pim has it.", at, job },
+        // a line whose job cannot be read has nothing to say, and an empty answer leaves no bubble, as before
+        { id: "m7", from: "owner", text: "One more", at },
+        { id: "m8", from: "buddy", text: "", at, job: { ...job, taskId: "" } },
+      ],
+    });
+    await req("thread.list", { bot: "buddy" });
+    const open = await req("thread.open", { bot: "buddy", thread: chatId(9) });
+    expect(open.messages.map((m: { role: string; text: string; given?: unknown; job?: unknown }) => [m.role, m.text, m.given ?? null, m.job ?? null])).toEqual([
+      ["user", "Write a post", null, null],
+      ["assistant", "", { kind: "post", member: "pim" }, { id: taskId(1), draft: false }],
+      ["user", "And the prices?", null, null],
+      ["assistant", asked, null, null],
+      ["user", "Thanks", null, null],
+      ["assistant", "Pim has it.", null, null],
+      ["user", "One more", null, null],
+    ]);
   });
 
   it("hides a reach block because the message was `noted`, never because of what its words say", async () => {

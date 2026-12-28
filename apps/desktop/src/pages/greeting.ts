@@ -1,5 +1,6 @@
 // The new-chat screen's greeting (docs/design/redesign/flows/chat.md, "Start a new chat", item 324): the part of the day and
-// the person's name, as the page's heading. Pure, so a test reads every rule without a page.
+// the person's name, as the page's heading. The team's news runs on after it (HomeNews.tsx, item 382a), so it asks nothing. Pure, so a
+// test reads every rule without a page.
 import { t, type Key } from "../i18n";
 
 export type DayPart = "morning" | "afternoon" | "evening";
@@ -12,8 +13,7 @@ export function dayPart(hour: number): DayPart {
   return "evening";
 }
 
-/** The longest name the greeting holds whole. A longer one is cut to its first word, so the greeting never needs a third line;
- *  one word that is longer still is held to two lines by the page (home.css). */
+/** The longest name the greeting holds whole. A longer one is cut to its first word, so that the news after it starts on the first line. */
 export const NAME_MAX = 24;
 
 /** How many characters `s` is as a person sees it written: grapheme clusters, so a Thai letter with its vowel and tone marks
@@ -39,7 +39,7 @@ const LINES: Record<DayPart, { named: Key; plain: Key }> = {
   evening: { named: "nc.hi.evening", plain: "nc.hi.evening0" },
 };
 
-/** The greeting for `hour` and `person`: "Afternoon, Fronk. What can I help with?" It is worked out when the screen opens, not
+/** The greeting for `hour` and `person`: "Afternoon, Fronk." It is worked out when the screen opens, not
  *  as the clock moves, so the heading never changes under the person's eyes. */
 export function greeting(hour: number, person: string): string {
   const name = greetName(person);

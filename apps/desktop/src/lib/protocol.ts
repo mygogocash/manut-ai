@@ -21,8 +21,11 @@ import type { MakeShopOps } from "../runtime/makeShop";
 import type { OwnerCodeOps } from "../runtime/ownerCode";
 import type { PeopleOps } from "../runtime/people";
 import type { RoutineLastRun, RoutineOps, RoutinePausedReason, RunProgress } from "../runtime/routines";
+import type { JobSuggestion, SuggestionEvent, SuggestionOps } from "../runtime/suggestions";
 import type { UpdateOps } from "../runtime/updates";
 import type { AgentRunSummary, CliAgent, CliAgentStatus, NodePr, RunDetail } from "./runs";
+
+export type { JobSuggestion, SuggestionEvent };
 
 export type BotStatus = "online" | "offline" | "starting";
 
@@ -133,6 +136,25 @@ export interface Msg {
   /** assistant rows about one of the team's jobs (item 325): the job (a `jobs.list` id), and whether the row is the draft that
    *  job wrote. The answer then carries a card that opens the draft, or the job's steps, in the canvas beside the chat. */
   job?: MsgJob;
+  /** assistant rows that are no answer (item 383c3a): the message before this one was given to a member of the team as a job. The row
+   *  has no words of its own and `job` says which job it is; the chat draws it as one quiet line that shows the member at work. */
+  given?: MsgGiven;
+}
+
+/** What a request was given out as: the kind of work and the member who has it, by the codes the API knows them by. */
+export interface MsgGiven {
+  kind: string;
+  member: string;
+}
+
+/** What a message of the person's came to when a member of the team has the work now (`chat.send`'s `given`, item 383c3c). */
+export interface SentGiven {
+  /** The line that stands where the message was given out, as a read of the chat gives it: no words, with its `job` and `given`. */
+  line: Msg;
+  /** What else the person should know, in words, when there is something. */
+  note?: string;
+  /** What reading the request cost, in whole satang, when that is known. */
+  cost_satang?: number;
 }
 
 export interface MsgJob {
@@ -379,6 +401,9 @@ export interface AgentBox {
   /** its effort levels, and this chat's ("" for the agent's own) */
   efforts: string[];
   effort: string;
+  /** `effort` is this chat's own pick: absent or false, it is what the agent runs at of its own accord, which the box's button does not say
+   *  (item 382d) */
+  effortPicked?: boolean;
   /** the approval levels it may run at (its own permission modes), and this chat's */
   approvals: string[];
   approval: string;
@@ -436,7 +461,7 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
  *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
  *  owner's link code, in `src/runtime/ownerCode.ts`; the side menu's budget pill, in `src/runtime/budget.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, AnswerStyleOps, MakeShopOps, OwnerCodeOps, ArtifactOps, MadeOps, ChatLinkOps, UpdateOps, BudgetOps, WorkspaceOps {
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, AnswerStyleOps, MakeShopOps, OwnerCodeOps, ArtifactOps, MadeOps, ChatLinkOps, UpdateOps, BudgetOps, WorkspaceOps, SuggestionOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
@@ -450,8 +475,14 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
    *  for the API to give the model as the mark, now and in every later turn; every other runtime has no reach cards on Connected's
    *  conversations, and nothing sends it there. `files`: on the Connected runtime, the ids `chat.attach` answered for the text files
    *  this message carries (at most one), posted as the message's `file`, never inside `text` (item 238d); other runtimes stage their
-   *  files and ignore it. */
-  "chat.send": { params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[] }; result: { input_id: string } };
+   *  files and ignore it. `may_give`: on the Connected runtime, the person typed these words for Manut themselves, so Manut may give what
+   *  they ask for to a member of the team, whose work then starts (item 383c3c). The store sets it only on words a person sent from a box,
+   *  and only for a runtime that has `chatJobs`: never on a message an app's button writes, an answer asked for again, or another chat's
+   *  words. `given`: a member has the work, and no answer in words follows, so no turn starts. */
+  "chat.send": {
+    params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[]; may_give?: true };
+    result: { input_id: string; given?: SentGiven };
+  };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Steer the main chat's running turn (Hermes' `session.steer`): `queued` = taken, `rejected` = not (no turn runs,
    *  or Hermes refused). The bridge never sends a refused steer another way. */
@@ -583,7 +614,9 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
   "panel.diff": { params: { bot: string; path: string }; result: WorktreeDiff };
   /** A file the bot named in a `MEDIA:` line of its own answers (read-only). `info` skips the bytes. */
   "media.read": { params: { bot: string; path: string; info?: boolean }; result: MediaFile };
-  /** Stage one file the person picked for the next `chat.send`, in the bot's main chat only. */
+  /** One file the person picked, for the next `chat.send`. It names no chat. A gateway stages it for the bot's main chat, so the message of
+   *  a chat of its own takes none there. Practice answers a line about the file for the message to carry, and Connected an id for it to
+   *  name in `files`, so with those it goes with whichever chat's message says it (`threadFiles`, runtime/adapter.ts, item 383c4a). */
   "chat.attach": { params: { bot: string; kind: AttachKind; name: string; data_base64: string }; result: AttachResult };
   /** Runs tab, read-only: the bot's agent runs (OMH dag runs today) and one run with its handoffs. */
   "runs.list": { params: { bot: string }; result: { runs: AgentRunSummary[] } };
@@ -928,6 +961,8 @@ export type BridgeEvent =
       /** The shop it comes from, when the runtime is one person's view of several shops: the card names it, and what the
        *  card offers follows the person's role there. */
       shop?: AskShop;
+      /** Optional grouping id for up to three LINE replies prepared together by one member for different customers (item 383d). */
+      batch_id?: string;
       /** Seconds, when it was asked, when the runtime knows: the card keeps it, so asks from several shops sort by it. */
       asked_at?: number;
       /** The person may not decide it at that shop (a helper, and money, a public post, a payment or a command), but may

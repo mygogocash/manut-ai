@@ -60,6 +60,7 @@ import { find } from "./ja/find";
 import { folderPerm } from "./ja/folderPerm";
 import { gate } from "./ja/gate";
 import { gathered } from "./ja/gathered";
+import { given } from "./ja/given";
 import { google } from "./ja/google";
 import { gpt } from "./ja/gpt";
 import { gptoffer } from "./ja/gptoffer";
@@ -107,6 +108,7 @@ import { mp } from "./ja/mp";
 import { nav } from "./ja/nav";
 import { nc } from "./ja/nc";
 import { needs } from "./ja/needs";
+import { news } from "./ja/news";
 import { nextstep } from "./ja/nextstep";
 import { note } from "./ja/note";
 import { older } from "./ja/older";
@@ -274,6 +276,7 @@ export const ja: Record<Key, string> = {
   ...folderPerm,
   ...gate,
   ...gathered,
+  ...given,
   ...google,
   ...gpt,
   ...gptoffer,
@@ -321,6 +324,7 @@ export const ja: Record<Key, string> = {
   ...nav,
   ...nc,
   ...needs,
+  ...news,
   ...nextstep,
   ...note,
   ...older,

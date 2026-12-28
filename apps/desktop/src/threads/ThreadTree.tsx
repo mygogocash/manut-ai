@@ -9,7 +9,7 @@
 
 import { asksIn, type AppState } from "../state/store";
 
-import { threadStatus, type ThreadStatus } from "./status";
+import { threadStatus, turnRuns, type ThreadStatus } from "./status";
 import { threadKey, type ThreadRow } from "./types";
 
 import "./threads.css";
@@ -20,7 +20,7 @@ export function rowStatus(state: AppState, bot: string, row: ThreadRow): ThreadS
   const chat = state.chats[key];
   const asks = asksIn(state, key).length;
   return threadStatus({
-    running: chat ? !!chat.turn : row.running,
+    running: turnRuns(chat, row.running),
     asks: chat ? asks : row.needs ? 1 : 0,
     lastOutcome: chat?.lastTurn?.outcome ?? null,
   });

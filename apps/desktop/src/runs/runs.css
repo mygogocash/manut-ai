@@ -400,7 +400,7 @@
   align-items: stretch;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--line) 60%, var(--bv-surface));
-  border-radius: 6px;
+  border-radius: var(--rad-sm);
   background-color: var(--bv-surface);
   background-image: none;
   box-shadow: none;
@@ -507,9 +507,9 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px; /* GEOMETRY.prIconGap */
+  gap: 3px; /* GEOMETRY.prIconGap */
   margin-left: auto;
-  padding-left: 10px; /* GEOMETRY.prGap */
+  padding-left: 6px; /* GEOMETRY.prGap */
   color: var(--muted);
 }
 .bx-pr.link {

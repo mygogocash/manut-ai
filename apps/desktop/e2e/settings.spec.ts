@@ -51,8 +51,8 @@ test("model pill: in the chat box, popover lists providers and models with the c
   await expect(right.locator(":scope > *")).toHaveCount(1);
   expect(await right.locator("button, a, [role=button], input, select").count()).toBe(1);
   const pill = page.locator(".cw").getByTestId("model-pill");
-  // the model's company mark sits before the name (Opus -> Claude)
-  await expect(pill.locator('svg.model-ic[data-mark="claude"]')).toBeVisible();
+  // it names the model with no maker's mark (item 382d); the list of the person's own gateway keeps the marks
+  await expect(pill.locator("svg.model-ic")).toHaveCount(0);
   await expect(pill).toContainText("Opus 5.5");
   await expect(pill).toContainText("high");
 

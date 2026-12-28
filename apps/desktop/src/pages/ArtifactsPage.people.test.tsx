@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Library's filter by person on the page itself (item 381b): the chips and the list are MadeList.test.tsx's, and here is what the page does
-// with a choice. The team is Practice's, on the app's own store; what they made is this file's.
+// with a choice, and with an item that is opened (item 382a). The team is Practice's, on the app's own store; what they made is this file's.
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -24,11 +24,16 @@ const { createStore } = await import("../state/store");
 const { MockHost } = await import("../runtime/mock/host");
 const { MockRuntime } = await import("../runtime/mock");
 const { ArtifactsPage } = await import("./ArtifactsPage");
+const { clearUnreadResults, isResultUnread, jobResult } = await import("./unreadResults");
 
-const made = (id: string, who: string, kind: MadeItem["kind"], at: number): MadeItem => ({ id, who, kind, title: id, at, status: "done", body: { format: "text", text: `The words of ${id}` }, chat: null });
+const made = (id: string, who: string, kind: MadeItem["kind"], at: number, over: Partial<MadeItem> = {}): MadeItem => ({ id, who, kind, title: id, at, status: "done", body: { format: "text", text: `The words of ${id}` }, chat: null, ...over });
 /** What each workspace holds, newest first: in the first, Ton's work is newer than Nam's, though Nam comes first in the team. */
 const HELD: Record<string, MadeItem[]> = {
-  a: [made("prices", "ton", "sheet", 300), made("replies", "nam", "file", 200), made("spring post", "pim", "post", 100)],
+  a: [
+    made("prices", "ton", "sheet", 300, { status: "draft", chat: { bot: "ton", job: "price-list" } }),
+    made("replies", "nam", "file", 200, { status: "making", body: null, chat: { bot: "nam", job: "late-replies" } }),
+    made("spring post", "pim", "post", 100),
+  ],
   b: [made("other prices", "ton", "sheet", 300), made("other post", "pim", "post", 100)],
 };
 
@@ -45,6 +50,7 @@ const show = (shop: string) =>
 
 beforeEach(async () => {
   setLang("en");
+  clearUnreadResults();
   const s = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
   await s.actions.init();
   s.actions.madeList = async () => {
@@ -102,4 +108,14 @@ it("does not say Copied for a copy that ended after another person was chosen, a
     expect(button().textContent, other).not.toBe(words);
     await press('[data-who=""]');
   }
+});
+
+it("counts the job as opened with what it made, in this workspace, and not while the thing is still being made", async () => {
+  const jobs = () => ["price-list", "late-replies"].filter((job) => isResultUnread("a", jobResult(job)));
+  expect(jobs()).toEqual(["price-list", "late-replies"]);
+  await press('[data-testid="made-item"]');
+  expect(jobs()).toEqual(["late-replies"]);
+  expect(isResultUnread("b", jobResult("price-list"))).toBe(true);
+  await act(async () => all("made-item")[1].click());
+  expect(jobs()).toEqual(["late-replies"]);
 });

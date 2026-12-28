@@ -7,16 +7,27 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { OFFLINE_AFTER_MS } from "../app/connection";
+import * as link from "../runtime/link";
 import type { Job } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
+import { clearUnreadResults, isResultUnread, jobResult } from "../pages/unreadResults";
 import { getStore } from "../state/store";
-import { CanvasHost } from "./CanvasHost";
-import { ESC_STOP_MS, JobCanvas, STOP_RETRY_MS } from "./JobCanvas";
-import { currentStopEpoch, getStopStatus, isStopQueued, queueStop, resetStopQueue, takeQueuedStopAttempt } from "./stopQueue";
+import { CanvasHost as CanvasHostAlone } from "./CanvasHost";
+import { ESC_STOP_MS, JobCanvas } from "./JobCanvas";
+import { currentStopEpoch, getStopStatus, getStoppedFence, isStopQueued, queueStop, resetStopQueue, takeQueuedStopAttempt } from "./stopQueue";
+import { STOP_RETRY_MS, StopSender } from "./stopSender";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
+
+/** The canvas as App draws it: beside the sender of the Stops that no open canvas sends (stopSender.ts). */
+const CanvasHost = () => (
+  <>
+    <StopSender />
+    <CanvasHostAlone />
+  </>
+);
 
 async function demoJob(id: string): Promise<Job> {
   const rt = new MockRuntime(new MockHost({ now: () => BOOT }));
@@ -64,6 +75,27 @@ describe("the job canvas, mounted", () => {
     act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} />));
     await settle();
   }
+
+  it("counts a job as opened once its work is done and it is on screen, also when it finishes there", async () => {
+    vi.useFakeTimers();
+    clearUnreadResults();
+    const unread = (job: string) => isResultUnread(getStore().getState().shops.current ?? "local", jobResult(job));
+    await mount(await demoJob("late-parcels"));
+    expect([unread("late-parcels"), unread("weekend-replies")]).toEqual([false, true]);
+    act(() => root.unmount());
+    root = createRoot(host);
+
+    const working = await demoJob("weekend-replies");
+    vi.spyOn(getStore().actions, "missionJob")
+      .mockResolvedValueOnce(working)
+      .mockResolvedValue({ ...working, stage: "drafted" });
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+    expect(q("canvas-tag")!.textContent).toBe("Working");
+    expect(unread("weekend-replies")).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(unread("weekend-replies")).toBe(false);
+  });
 
   it("gives the focus back to Something was wrong when its form closes with Esc, so the next Esc still reaches the canvas", async () => {
     await mount(await demoJob("late-parcels"));
@@ -199,7 +231,7 @@ describe("the job canvas, mounted", () => {
   const refresh = () => act(() => getStore().dispatch({ type: "error", message: null }));
   /** Something was wrong, written and sent, so the offer to remember is open. */
   async function sentWrong(job: Job) {
-    vi.spyOn(getStore().actions, "newThreadWith").mockResolvedValue("t1");
+    vi.spyOn(getStore().actions, "newThreadWith").mockResolvedValue({ thread: "t1", refused: null });
     refresh();
     await mount(job);
     act(() => q("job-wrong")!.click());
@@ -251,7 +283,7 @@ describe("the job canvas, mounted", () => {
     vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
     const thread = vi.spyOn(getStore().actions, "newThreadWith");
     for (const [covers, made, closes] of [[true, "t1", true], [false, "t1", false], [true, null, false]] as const) {
-      thread.mockResolvedValue(made);
+      thread.mockResolvedValue(made && { thread: made, refused: null });
       refresh();
       getStore().actions.openCanvas({ kind: "job", job: job.id });
       act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} covers={covers} />));
@@ -269,6 +301,23 @@ describe("the job canvas, mounted", () => {
     }
   });
 
+  // Item 383c3c: the words name a job already done. Read as a request, "write it again" could start that job a second time.
+  it("sends a question about a job as it is, never as a request that Manut may give to a member", async () => {
+    const job = await demoJob("late-parcels");
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
+    const thread = vi.spyOn(getStore().actions, "newThreadWith").mockResolvedValue({ thread: "t1", refused: null });
+    refresh();
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} />));
+    await settle();
+    const box = host.querySelector("textarea")!;
+    type(box, "Write it again");
+    await act(async () => {
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    expect(thread.mock.calls).toEqual([["nam", `About “${job.title}”: Write it again`, false, {}]]);
+  });
+
   it("gives the focus back to the canvas when Do this whenever closes with Esc", async () => {
     await mount(await demoJob("late-parcels"));
     act(() => q("job-again")!.click());
@@ -284,7 +333,7 @@ describe("the job canvas, mounted", () => {
     vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
     const thread = vi.spyOn(getStore().actions, "newThreadWith");
     for (const [before, after] of [[false, true], [true, false]] as const) {
-      let open: (id: string | null) => void = () => {};
+      let open: (made: { thread: string; refused: null }) => void = () => {};
       thread.mockImplementation(() => new Promise((yes) => (open = yes)));
       refresh();
       getStore().actions.openCanvas({ kind: "job", job: job.id });
@@ -297,7 +346,7 @@ describe("the job canvas, mounted", () => {
       // the layout moves while the question is on its way
       act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} covers={after} />));
       await act(async () => {
-        open("t1");
+        open({ thread: "t1", refused: null });
         for (let i = 0; i < 5; i++) await Promise.resolve();
       });
       expect(getStore().getSnapshot().ui.canvas === null, String([before, after])).toBe(after);
@@ -310,7 +359,7 @@ describe("the job canvas, mounted", () => {
     const job = await demoJob("late-parcels");
     vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
     const thread = vi.spyOn(getStore().actions, "newThreadWith");
-    let open: (id: string | null) => void = () => {};
+    let open: (made: { thread: string; refused: null }) => void = () => {};
     thread.mockImplementation(() => new Promise((yes) => (open = yes)));
     refresh();
     getStore().actions.openCanvas({ kind: "job", job: job.id });
@@ -324,7 +373,7 @@ describe("the job canvas, mounted", () => {
     act(() => root.render(null));
     getStore().actions.openCanvas({ kind: "job", job: job.id });
     await act(async () => {
-      open("t1");
+      open({ thread: "t1", refused: null });
       for (let i = 0; i < 5; i++) await Promise.resolve();
     });
     expect(getStore().getSnapshot().ui.canvas).not.toBeNull();
@@ -1775,5 +1824,88 @@ describe("the job canvas, mounted", () => {
     expect(q("job-unavailable")).not.toBeNull();
     expect(q("canvas-draftbox")).toBeNull();
     act(() => getStore().dispatch({ type: "shops", list: [], current: null, left: [] }));
+  });
+
+  it("holds queued Stops and queues new/retry Stops while conn.trouble is true, then flushes once server trouble clears", async () => {
+    vi.useFakeTimers();
+    const working = await demoJob("weekend-replies");
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(working);
+    const stop = vi.spyOn(getStore().actions, "missionStop").mockResolvedValue({ job: working.id, already: false });
+
+    // Simulate server trouble showing cached data (`conn.open === true`, `conn.offline === false`, `conn.trouble === true`).
+    const showing = vi.spyOn(link, "showingCacheNow").mockReturnValue(true);
+    const useShowing = vi.spyOn(link, "useShowingCache").mockReturnValue(true);
+    const linkNow = vi.spyOn(link, "linkNow").mockReturnValue("unavailable");
+    const useLink = vi.spyOn(link, "useLinkState").mockReturnValue("unavailable");
+
+    // 1. A Stop already queued (e.g. from GivenLine) must NOT be prematurely flushed when JobCanvas opens during conn.trouble.
+    act(() => queueStop(null, working.id, 0, { at: working.at, rev: working.rev ?? null }));
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+    expect(stop).not.toHaveBeenCalled();
+    expect(isStopQueued(null, working.id)).toBe(true);
+
+    // Once server trouble clears, JobCanvas flushes the queued Stop once.
+    showing.mockReturnValue(false);
+    useShowing.mockReturnValue(false);
+    linkNow.mockReturnValue("open");
+    useLink.mockReturnValue("open");
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(isStopQueued(null, working.id)).toBe(false);
+
+    // 2. Pressing Stop inside JobCanvas while conn.trouble is true queues attempt 0 instead of sending against cache.
+    resetStopQueue();
+    stop.mockClear();
+    showing.mockReturnValue(true);
+    useShowing.mockReturnValue(true);
+    linkNow.mockReturnValue("unavailable");
+    useLink.mockReturnValue("unavailable");
+    act(() => root.render(null));
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+    act(() => q("job-stop")!.click());
+    await settle();
+    expect(stop).not.toHaveBeenCalled();
+    expect(takeQueuedStopAttempt(null, working.id)).toBe(0);
+
+    // 3. When attempt 0 fails and conn.trouble starts before the retry timer fires, attempt 1 moves to the queue.
+    showing.mockReturnValue(false);
+    useShowing.mockReturnValue(false);
+    linkNow.mockReturnValue("open");
+    useLink.mockReturnValue("open");
+    stop.mockRejectedValue(new Error("blip"));
+    act(() => root.render(null));
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+    act(() => q("job-stop")!.click());
+    await settle();
+    expect(stop).toHaveBeenCalledTimes(1);
+    showing.mockReturnValue(true);
+    useShowing.mockReturnValue(true);
+    linkNow.mockReturnValue("unavailable");
+    useLink.mockReturnValue("unavailable");
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await act(async () => {
+      vi.advanceTimersByTime(STOP_RETRY_MS);
+    });
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(takeQueuedStopAttempt(null, working.id)).toBe(1);
+  });
+
+  it("records a monotonic stop fence and settled status when a foreground Stop settles after JobCanvas unmounts", async () => {
+    const working = await demoJob("weekend-replies");
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(working);
+    let resolveStop!: (r: { job: string; already: boolean }) => void;
+    vi.spyOn(getStore().actions, "missionStop").mockImplementation(() => new Promise((yes) => (resolveStop = yes)));
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+    act(() => q("job-stop")!.click());
+    act(() => root.render(null));
+    resolveStop({ job: working.id, already: false });
+    await settle();
+    expect(getStoppedFence(null, working.id)).toEqual({ at: working.at, rev: working.rev ?? null });
+    expect(getStopStatus(null, working.id)).toEqual({ kind: "note", note: "stopped" });
   });
 });

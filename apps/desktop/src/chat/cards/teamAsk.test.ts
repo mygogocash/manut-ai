@@ -3,7 +3,7 @@ import { APPROVAL_KINDS } from "@manut/approval-core";
 import { afterEach, describe, expect, it } from "vitest";
 import { LANGS, setLang, type Lang } from "../../i18n";
 import type { ApprovalItem } from "../../state/store";
-import { actText, goesOut, isTeamAsk, langOf, messageOf, shownMessage } from "./teamAsk";
+import { actText, goesOut, isTeamAsk, kindText, langOf, messageOf, shownMessage } from "./teamAsk";
 
 const ask = (over: Partial<ApprovalItem> = {}): ApprovalItem => ({
   kind: "approval",
@@ -91,6 +91,20 @@ describe("goesOut", () => {
     expect(goesOut(ask({ command: "git push" }))).toBe(false);
     expect(goesOut(ask({ approvalKind: "public_post", tool: { kind: "other", name: "post" } }))).toBe(false);
     expect(goesOut(ask({ approvalKind: "refund_partial" }))).toBe(false);
+  });
+});
+
+// What the review calls the ask, and Home's list one with no title of its own (item 382c).
+describe("kindText", () => {
+  it("is a customer's reply, a payment or a public post, for every kind approval-core names but a command", () => {
+    const says = Object.fromEntries(APPROVAL_KINDS.map((approvalKind) => [approvalKind, kindText(ask({ approvalKind }))]));
+    expect(says).toEqual({ reply: "Customer reply", message: "Customer reply", money: "Payment", payment_confirmation: "Payment", public_post: "Public post", command: null });
+  });
+
+  it("is a reply for words of no kind, and nothing where the ask does not say", () => {
+    expect(kindText(ask({ words: "Yes, we do." }))).toBe("Customer reply");
+    expect(kindText(ask())).toBeNull();
+    expect(kindText(ask({ approvalKind: "refund_partial" }))).toBeNull();
   });
 });
 

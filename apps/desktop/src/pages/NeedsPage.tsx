@@ -18,11 +18,14 @@ import { Banner, Button, Skeleton } from "@manut/ui-kit";
 import { draftGen } from "../app/draftScope";
 import { t } from "../i18n";
 import { focusIfLost } from "../lib/focusLost";
-import { maskSecrets, revealHidden } from "../lib/secrets";
 import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
 import type { HelperPlace } from "../runtime/people";
-import { askFrom, askText, isSessionChat, selectAsks, shopName, useStore, type Actions, type AppState, type Ask } from "../state/store";
+import { askText, isSessionChat, selectAsks, shopName, useStore, type Actions, type ApprovalItem, type AppState, type Ask } from "../state/store";
 import Cards from "../chat/cards/Cards.slot";
+import { isEditingAsk, useEditingAsksRev } from "../chat/cards/AskChange";
+import { GroupedReplyCard } from "../chat/cards/GroupedReplyCard";
+import { planReplyGroups, type KeptBatches, type ReplyCandidate } from "../chat/cards/replyGroup";
+import { useReplyGroups } from "../chat/cards/useReplyGroups";
 import { useNow } from "../elsewhere/useNow";
 import { AskLine, age } from "../sidebar/Needs";
 import { MenuIcon } from "../sidebar/menuIcons";
@@ -34,10 +37,9 @@ import { agentDef, isTerminalRec, termFallbackName, type AgentInfo, type Session
 import { pickTitle } from "../sessions/titles";
 import { terminalMark } from "../sessions/terminalState";
 import { TermRowMark } from "../sessions/TermRowMark";
-import { Avatar, DrawnFace } from "../ui";
-import { memberLook } from "../ui/face";
 import { Icon } from "../ui/icons";
 import { AccessChangedNotice, type AccessChangedNoticeProps } from "./AccessChangedNotice";
+import { askedIn, askerFace } from "./asker";
 import {
   accessFor,
   barredWords,
@@ -107,15 +109,6 @@ export interface NeedRow {
 const CARD_FACE = 44;
 const ROW_FACE = 32;
 
-/** The face of who asks. An ask of another workspace is of that team's member, who may share an id with one here: it is drawn in the member's
- *  own look, asking, and never with the look, the picture or the state of the one here. */
-function askerFace(s: AppState, a: Ask, size: number): ReactNode {
-  if (isSessionChat(a.bot)) return <SessionFace chatKey={a.bot} size={size} />;
-  const about = a.item.kind === "approval" ? a.item.shop?.id : a.item.shopId;
-  if (about !== undefined && about !== s.shops.current) return <DrawnFace look={memberLook(askerOf(a))} state="ask" size={size} />;
-  return <Avatar bot={askerOf(a)} size={size} live />;
-}
-
 /** The rows for the asks in the store, the oldest first: those that wait and, of `ended` (needsHooks.ts `useEnded`), those that were over
  *  before the person left the page. `viewed` is the person's access to the workspace in view as the page read it, given where they help there or
  *  it could not be checked (#1134). An ask of another workspace goes by what is kept of the person's access to that one. */
@@ -123,7 +116,6 @@ export function needRows(s: AppState & Actions, nowMs: number, viewed?: HelperAc
   const inView = viewed?.shop ?? s.shops.current;
   return shownAsks(s, ended).map(({ ask: a, ended: over }) => {
     const asker = askerOf(a);
-    const member = a.item.kind === "approval" ? a.item.member : undefined;
     let access: HelperAccessSnapshot | null = null;
     let restricted: string | null = null;
     if (!over && a.item.kind === "approval") {
@@ -135,7 +127,7 @@ export function needRows(s: AppState & Actions, nowMs: number, viewed?: HelperAc
     return {
       key: askRowKey(a),
       at: a.ts * 1000,
-      who: member ? revealHidden(maskSecrets(member)) : askFrom(s, a.bot),
+      who: askedIn(s, a),
       by: isSessionChat(a.bot) ? a.bot : asker,
       kind: a.item.kind,
       text: askText(a.item),
@@ -227,11 +219,18 @@ export interface NeedsViewProps {
   step?: ReturnType<typeof useArrangement>["step"];
   /** Helper access-change or honest refresh-failure notice (item #1134); omitted for unchanged owner views. */
   access?: AccessChangedNoticeProps;
+  /** Latched reply batches kept mounted across settlement so partial results stay visible (item 383d). */
+  keptBatches?: KeptBatches;
 }
 
 const NONE: ReadonlySet<string> = new Set();
 
-export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0, focus, answered = 0, groups: order, open = NONE, onToggle, listRef, still, step, access }: NeedsViewProps) {
+const needReplyCandidate = (r: NeedRow): ReplyCandidate | null =>
+  r.ask?.item.kind === "approval"
+    ? { key: r.key, bot: r.ask.bot, item: r.ask.item, open: !r.ended, barred: r.restricted !== undefined, editing: isEditingAsk(r.ask.bot, r.ask.item.id) }
+    : null;
+
+export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0, focus, answered = 0, groups: order, open = NONE, onToggle, listRef, still, step, access, keptBatches }: NeedsViewProps) {
   // The cards are drawn by plain functions, not components, so this view stays a function of its props that a test can call and read.
   const place = new Map(rows.map((r, i) => [r, i] as const));
   const card = (r: NeedRow) => {
@@ -293,6 +292,26 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
       </li>
     );
   };
+  const renderList = (list: readonly NeedRow[]) =>
+    planReplyGroups(list, needReplyCandidate, keptBatches).slots.map((slot) => {
+      if (slot.kind === "single") return card(slot.entry);
+      const first = slot.entries[0];
+      const anyOpen = slot.entries.some((r) => !r.ended);
+      const barred = slot.entries.map((r) => r.restricted).find((x) => x !== undefined);
+      const itemAccess = slot.entries.map((r) => r.access).find((x) => x !== undefined);
+      const line = [first.who, first.shop, anyOpen ? waited(first) : ""].filter(Boolean).join(" · ");
+      return (
+        <li key={slot.batchKey} data-ask={slot.batchKey} data-member={memberKey(first)}>
+          <div className="need-ask" data-testid={anyOpen ? "needs-row" : "needs-ended"}>
+            <GroupedReplyCard
+              bot={first.ask!.bot}
+              items={slot.entries.map((r) => r.ask!.item as ApprovalItem)}
+              place={{ face: first.ask!.face, who: first.who, line, open: first.open, barred, access: itemAccess }}
+            />
+          </div>
+        </li>
+      );
+    });
   const failed = read === "failed";
   const count = (list: readonly NeedRow[]) => list.filter((r) => !r.ended).length;
   const waiting = count(rows);
@@ -358,7 +377,7 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
                     </button>
                     {shown && (
                       <ul className="needs" id={list} aria-label={g.who}>
-                        {g.rows.map(card)}
+                        {renderList(g.rows)}
                       </ul>
                     )}
                   </li>
@@ -367,7 +386,7 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
             </ul>
           ) : (
             <ul className="needs" aria-label={waiting ? t("needs.list") : undefined} data-arrive="needs" data-arrive-rows=":scope > li">
-              {rows.map(card)}
+              {renderList(rows)}
             </ul>
           )
         ) : null}
@@ -583,13 +602,26 @@ export function NeedsPage() {
     ...workflowNeedRows(wf.live, wf.runs, now, (id) => s.openSession(id)),
     ...needRows(s, now, helperAccess, ended),
   ].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  useEditingAsksRev();
+  const replyPlan = useReplyGroups(workspace, rows, needReplyCandidate);
   const { groups, step } = useArrangement(workspace, rows, read);
   const answered = useAnsweredToday(s.shops);
   const { open, toggle } = useOpenGroups(workspace);
   const col = useRef<HTMLDivElement>(null);
   useNeedsKeys(col);
   const focus = useNeedsFocus(col, rows, read, toggle);
-  const still = useStillCards(col, new Map(rows.flatMap((r) => (r.ended ? [] : [[r.key, r.ask ? askTurn(r.ask.item) : ""] as const]))));
+  const waitingTurns = new Map<string, string>();
+  for (const slot of replyPlan.slots) {
+    if (slot.kind === "single") {
+      if (!slot.entry.ended) waitingTurns.set(slot.entry.key, slot.entry.ask ? askTurn(slot.entry.ask.item) : "");
+    } else if (slot.entries.some((r) => !r.ended)) {
+      waitingTurns.set(
+        slot.batchKey,
+        slot.entries.map((r) => (r.ended ? "ended" : r.ask ? askTurn(r.ask.item) : "")).join("|"),
+      );
+    }
+  }
+  const still = useStillCards(col, waitingTurns);
 
   const otherShop = s.shops.list.find((r) => r.id !== workspace) ?? null;
   const accessProps: AccessChangedNoticeProps | undefined =
@@ -620,6 +652,6 @@ export function NeedsPage() {
         : undefined;
 
   return (
-    <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} attempt={attempt} answered={answered} groups={groups} open={open} onToggle={toggle} listRef={col} focus={focus} still={still} step={step} access={accessProps} />
+    <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} attempt={attempt} answered={answered} groups={groups} open={open} onToggle={toggle} listRef={col} focus={focus} still={still} step={step} access={accessProps} keptBatches={replyPlan.nextKept} />
   );
 }

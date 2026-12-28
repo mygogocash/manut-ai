@@ -61,6 +61,7 @@ import { find } from "./th/find";
 import { folderPerm } from "./th/folderPerm";
 import { gate } from "./th/gate";
 import { gathered } from "./th/gathered";
+import { given } from "./th/given";
 import { google } from "./th/google";
 import { gpt } from "./th/gpt";
 import { gptoffer } from "./th/gptoffer";
@@ -107,6 +108,7 @@ import { mp } from "./th/mp";
 import { nav } from "./th/nav";
 import { nc } from "./th/nc";
 import { needs } from "./th/needs";
+import { news } from "./th/news";
 import { nextstep } from "./th/nextstep";
 import { note } from "./th/note";
 import { older } from "./th/older";
@@ -275,6 +277,7 @@ export const th: Record<Key, string> = {
   ...folderPerm,
   ...gate,
   ...gathered,
+  ...given,
   ...google,
   ...gpt,
   ...gptoffer,
@@ -321,6 +324,7 @@ export const th: Record<Key, string> = {
   ...nav,
   ...nc,
   ...needs,
+  ...news,
   ...nextstep,
   ...note,
   ...older,

@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { getSessions, useSessions } from "../sessions/sessions";
 import { selectSidebarBots, selectAsks, useStore } from "../state/store";
 import { rowStatus } from "../threads/ThreadTree";
+import { isTeamWork } from "../threads/types";
 import { finishRows, isSessionKey, markRow, nextWake, sessionRowKey, settleDue, settleRows, sweepRows, threadRowKey, useRowMarks, wakeRows } from "./rows";
 import { useInbox } from "./inbox";
 
@@ -83,7 +84,8 @@ export function RowsWatcher() {
   }, [open]);
 
   // a chat untouched for the days Settings names settles by itself: counted from the last thing the app knows happened in it (a
-  // runtime that does not say gives no time, and such a chat is left alone until something happens in it)
+  // runtime that does not say gives no time, and such a chat is left alone until something happens in it). The team's work is in no
+  // list that a mark puts it away from (menu.ts `recentParts`), and marks on it would take the room that the chats' have.
   const inbox = useInbox();
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -92,7 +94,7 @@ export function RowsWatcher() {
   }, []);
   const due = settleDue(
     members.flatMap((bot) =>
-      (s.threads[bot] ?? []).map((row) => {
+      (s.threads[bot] ?? []).filter((row) => !isTeamWork(row)).map((row) => {
         const st = rowStatus(s, bot, row);
         return { key: threadRowKey(bot, row.thread), last: row.last ? row.last * 1000 : null, needs: st === "needs_you", working: st === "running" };
       }),

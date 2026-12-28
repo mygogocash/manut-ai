@@ -7,7 +7,7 @@
 .script-sheet { display: flex; flex-direction: column; gap: 9px; padding: 12px; max-height: min(520px, var(--script-space, 75vh)); overflow-y: auto; }
 .script-sheet h3 { margin: 0; font-size: var(--fs-14); }
 .script-sheet label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-12); }
-.script-sheet input, .script-sheet select, .script-sheet textarea { min-width: 0; width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); background: var(--bg); font: inherit; }
+.script-sheet input, .script-sheet select, .script-sheet textarea { min-width: 0; width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid var(--line); border-radius: var(--rad); color: var(--ink); background: var(--bg); font: inherit; }
 .script-sheet textarea { resize: vertical; font-family: monospace; }
 .script-sheet small { color: var(--muted); }
 .script-actions { display: flex; gap: 8px; justify-content: flex-end; }

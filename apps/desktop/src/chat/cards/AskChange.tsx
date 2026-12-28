@@ -8,7 +8,7 @@
 //
 // Ask again sits on the quiet line of an ask that timed out, when its runtime can prepare it again. It never reopens the old ask:
 // the member makes a new one, with a new id, and the line says "Asked again" only once that new card is in the chat.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Spinner } from "@manut/ui-kit";
 import { useNow } from "../../elsewhere/useNow";
 import { t } from "../../i18n";
@@ -32,6 +32,29 @@ import { getStore, useStore, type ApprovalItem } from "../../state/store";
 import { askAgainOutcome, changeAndSettle, type SettleOptions } from "./respond";
 import { useStillSending } from "./stillSending";
 import { goesOut } from "./teamAsk";
+
+// Track asks whose inline ChangeEditor is currently mounted so newly arriving sibling replies never regroup and
+// unmount an open editor while the person is typing a draft (item 383d).
+const activeEdits = new Map<string, number>();
+const editListeners = new Set<() => void>();
+let editVersion = 0;
+const editKey = (bot: string, id: string) => `${bot}\0${id}`;
+const notifyEdit = () => {
+  editVersion += 1;
+  for (const fn of editListeners) fn();
+};
+const subscribeEdits = (fn: () => void) => {
+  editListeners.add(fn);
+  return () => {
+    editListeners.delete(fn);
+  };
+};
+
+/** Whether a ChangeEditor is currently mounted for `(bot, id)` in this window. */
+export const isEditingAsk = (bot: string, id: string): boolean => (activeEdits.get(editKey(bot, id)) ?? 0) > 0;
+
+/** Subscribes a view to inline ChangeEditor mount/unmount transitions so grouping updates immediately. */
+export const useEditingAsksRev = (): number => useSyncExternalStore(subscribeEdits, () => editVersion, () => 0);
 
 function revokedTransition(reason: ActionDenialReason, snapshot: HelperAccessSnapshot | null): AccessTransition {
   const shop = snapshot?.shop ?? "";
@@ -140,6 +163,17 @@ export function ChangeEditor({
   const clearedRef = useRef(false);
   const notifiedRevokedRef = useRef(false);
   const revokedRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const k = editKey(bot, item.id);
+    activeEdits.set(k, (activeEdits.get(k) ?? 0) + 1);
+    notifyEdit();
+    return () => {
+      const n = (activeEdits.get(k) ?? 1) - 1;
+      if (n <= 0) activeEdits.delete(k);
+      else activeEdits.set(k, n);
+      notifyEdit();
+    };
+  }, [bot, item.id]);
   useEffect(() => {
     const g = gen;
     return () => {
@@ -334,6 +368,17 @@ export function AskAgain({ bot, item }: { bot: string; item: ApprovalItem }) {
   const [err, setErr] = useState<string | null>(null);
   const arrived = useStore().chats[bot]?.items.some((i) => i.kind === "approval" && asked !== null && i.request_id === asked) ?? false;
   const gen = useRef(0);
+  useEffect(() => {
+    const k = editKey(bot, item.id);
+    activeEdits.set(k, (activeEdits.get(k) ?? 0) + 1);
+    notifyEdit();
+    return () => {
+      const n = (activeEdits.get(k) ?? 1) - 1;
+      if (n <= 0) activeEdits.delete(k);
+      else activeEdits.set(k, n);
+      notifyEdit();
+    };
+  }, [bot, item.id]);
   useEffect(() => {
     const g = gen;
     return () => {

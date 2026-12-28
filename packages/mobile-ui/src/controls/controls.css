@@ -15,7 +15,7 @@
   margin: 0;
   color: var(--mut);
   font-size: var(--fs-15);
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pc-list {
@@ -42,7 +42,7 @@
   color: var(--ink);
   font-size: var(--fs-15);
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pc-text {
@@ -52,8 +52,8 @@
 .pc-hint {
   margin: 0;
   color: var(--mut);
-  font-size: var(--fs-13);
-  line-height: 1.45;
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pc-actions {
@@ -85,7 +85,7 @@
   min-width: 0;
   color: var(--ink);
   font-size: var(--fs-15);
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pc-ask {
@@ -98,7 +98,7 @@
   background: var(--band);
   color: var(--ink);
   font-size: var(--fs-15);
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pc-ask p {
@@ -107,8 +107,8 @@
 .pc-error {
   margin: 0;
   color: var(--aui-danger);
-  font-size: var(--fs-13);
-  line-height: 1.45;
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -125,7 +125,7 @@
   color: var(--ink);
   font-size: var(--fs-17);
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .pc-fieldset {
@@ -142,12 +142,20 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  border-radius: var(--rad);
+  font-size: var(--fs-14);
+  line-height: 1.5;
 }
-/* Keep shared kit text fields at 44pt touch height and buttons at Thai-safe 1.45 line height even when control pages render standalone. */
+/* Keep shared kit text fields at 44pt touch height, notes at the 13px minimum floor, and buttons at Thai-safe 1.45 line height even when control pages render standalone. */
 .pc-page .k-in {
   min-height: 44px;
 }
 .pc-page .k-btn {
   min-height: 44px;
   line-height: 1.45;
+}
+.pc-page .k-help,
+.pc-page .k-count {
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
 }

@@ -20,7 +20,7 @@
   width: min(560px, calc(100vw - 48px));
   max-height: calc(100vh - 64px);
   padding: 18px;
-  border-radius: 8px;
+  border-radius: var(--rad-xl);
   background: var(--pop);
   border: 1px solid var(--line-strong);
   box-shadow: var(--pop-shadow);
@@ -82,7 +82,7 @@
   max-height: 300px;
   overflow-y: auto;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--rad);
 }
 .imp-list.compact {
   max-height: 180px;

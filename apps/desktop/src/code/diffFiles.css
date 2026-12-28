@@ -58,9 +58,9 @@
   gap: 6px;
   min-width: 0;
   padding: 4px 6px;
-  border-radius: 6px;
+  border-radius: var(--rad-sm);
   font-size: var(--fs-12);
-  line-height: 1.4;
+  line-height: 1.5;
   cursor: pointer;
 }
 :is(.lpane, .prs-pull-diff) .pd-fi:hover,

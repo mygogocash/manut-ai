@@ -32,7 +32,10 @@ const send = (page: Page, id: string, text: string) => page.evaluate(([i, t]) =>
 const pane = (page: Page) => page.getByTestId("lane-pane");
 const chip = (page: Page, view: "diff" | "preview" | "tests") => page.getByTestId(`lane-chip-${view}`);
 type Call = { op: string };
-const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []).map((c) => c.op));
+/** What the shell was asked for, without `power.busy`: the app tells the computer to stay awake on a clock of its own (lib/power.ts), so on
+ *  a slow machine that call can fall between any two of these reads (GitHub's runner, 26 Dec 2026). */
+const calls = (page: Page) =>
+  page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []).map((c) => c.op).filter((op) => op !== "power.busy"));
 /** The turn is over: the header's one mark (item 167b) says what the lane's state is now, and it is not working or asking. A lane that
  *  ran its tests says so in the header, as it does in the band, so Ready is only the lane that has not. */
 const ready = (page: Page) => expect(page.getByTestId("session-status")).toHaveText(/^(Ready|Checked|Tests failed|Not confirmed|Reverted)$/);

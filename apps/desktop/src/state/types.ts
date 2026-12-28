@@ -161,6 +161,9 @@ export type MessageItem = {
   partial?: "stopped" | "failed";
   /** user rows only: the send failed (text of the bridge error). */
   error?: string;
+  /** user rows only, with `error`: its answer was lost or could not be read, so nobody knows whether it was taken (item 383c3b). `error` says
+   *  so whole, and it is never said that the message did not go. */
+  unsure?: true;
   /** user rows only: sent while a turn ran, and the agent has not taken it yet (`queued`), or Stop threw it away
    *  before the agent read it (`dropped`). */
   wait?: "queued" | "dropped";
@@ -228,6 +231,8 @@ export interface OutFile extends SentFile {
   /** When the file was last changed (ms), where the box knows it. Set aside keeps it with the saved copy, so the file comes back from
    *  Drafts as the same file (`fileSig`) and not as one made at the moment it was read back. */
   modified?: number;
+  /** The local File handle the chip was made from, when known: kept in memory only on a confirmed send refusal so Try again can restore it. */
+  file?: File;
 }
 export type ActivityItem = { kind: "activity"; id: string; ts: number; turn: Turn };
 /** Why an ask stopped waiting without an answer from manut: the gateway timed it out, withdrew it, or it was
@@ -300,6 +305,8 @@ export type ApprovalItem = {
   revision?: number;
   /** Once timed out, the member can prepare it again as a new ask (item 237n): the card offers Ask again. */
   askAgain?: boolean;
+  /** Optional grouping id for up to three LINE replies prepared together by one member for different customers (item 383d). */
+  batchId?: string;
 };
 export type ClarifyItem = {
   kind: "clarify";
@@ -353,6 +360,12 @@ export type BriefNoticeItem = { kind: "briefNotice"; id: string; ts: number; bot
 /** One quiet line from manut itself (e.g. "Switched to Claude #2 (limit on #1)"); never sent to the bot. `detail`: a longer text
  *  the line can open, under its own label (the helpers' report the app sent the lead, item 102j: "Show what was sent"). */
 export type SystemItem = { kind: "system"; id: string; ts: number; text: string; detail?: { label: string; text: string } };
+/** The line where a message of the person's was given to a member of the team (item 383c3a, src/chat/given/GivenLine.tsx): `job` is the
+ *  job it became, `work` the kind of work and `member` who has it, by the codes the API knows them by. The API keeps it as a message of
+ *  Manut's with no words, and it holds that message's place, id and time. How the job stands is never kept here: the jobs are read for
+ *  that, so a chat opened a week later says how it ended and not how it began. `fresh`: the message was sent from here and this came of it
+ *  just now, which is said aloud once (src/chat/given/given.ts `hearGiven`); a line that was read with its chat has none. */
+export type GivenItem = { kind: "given"; id: string; ts: number; job: MsgJob; work: string; member: string; fresh?: true };
 /** "→ thread: <title>" under a main-chat answer: the bot opened `thread` (or the person sent a message there). */
 export type ThreadLinkItem = { kind: "threadLink"; id: string; ts: number; bot: string; thread: string; title: string };
 /** "Send this to <title>?" under a main-chat answer whose bot thought the person's message belongs in `thread`.
@@ -393,6 +406,8 @@ export type ReachAskItem = {
   lane?: string;
   thread?: string;
   error?: string;
+  /** with `error`: what the yes posted may have been taken, as a message's own mark says (item 383c3b) */
+  unsure?: true;
 };
 /** A share card (item 246, src/jobs/ShareCards.tsx): a coding chat's agent asks the owner to publish one file of its lane as a public
  *  link. It is the ask the Artifacts page opens (src/runtime/artifactAsks.ts), one approval settled once through approval-core, and
@@ -423,6 +438,7 @@ export type ChatItem =
   | RoutineAddedItem
   | PluginAddedItem
   | SystemItem
+  | GivenItem
   | BriefNoticeItem
   | ThreadLinkItem
   | ThreadRouteItem
@@ -432,7 +448,7 @@ export type ChatItem =
 export type TimelineItem = ChatItem;
 
 export interface Chat {
-  /** user / assistant / activity / approval / clarify / routine rows in arrival order. */
+  /** user / assistant / given / activity / approval / clarify / routine rows in arrival order. */
   items: ChatItem[];
   /** The user/assistant subset of `items`, as plain messages. */
   messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
@@ -441,9 +457,15 @@ export interface Chat {
   /** What this chat's turns used since it was opened in this app, from each turn's reported usage (item 247): the header's cost
    *  line. Absent until a turn reports any. */
   spent?: ChatSpent;
+  /** The messages whose answer said that a member has the work they asked for (item 383c3c), the newest last: told again, that answer puts no
+   *  second line, cost or unread mark, also once the chat was read again and has its own rows in their place (`onGiven`, reducer.ts). */
+  gave?: readonly string[];
   model: string;
   provider: string;
   reasoning: string;
+  /** Which of the three above the person picked in this chat since the app started (chat/model/ModelPicker.slot.tsx, item 382d). The runtime
+   *  answers what is in force and not who chose it, and a demo member's model is nobody's choice. */
+  picked?: { model?: true; reasoning?: true };
   loaded: boolean;
   sessionId: string | null;
   turnSeq: number;
@@ -507,10 +529,11 @@ export const CHAT_WIDTHS: ChatWidth[] = ["narrow", "medium", "wide"];
  *  done or joins play its once-only move; "still" stands every face on its state's still drawing, as the system's reduced
  *  motion does. */
 export type FaceMoves = "move" | "still";
-/** The interface font (item 99e, the owner's choice of 6 Dec 2026): the computer's own ("system", the default), Geist, or
- *  Source Serif 4. Geist and Source Serif are bundled (src/theme/fonts.css), so the choice works offline. */
-export type FontChoice = "system" | "geist" | "serif";
-export const FONT_CHOICES: FontChoice[] = ["system", "geist", "serif"];
+/** The interface font (item 99e, updated for New Look N2): Manut ("manut", the default, using public OFL Mitr with
+ *  IBM Plex Sans Thai and system fallbacks), the computer's own ("system"), Geist, or Source Serif 4. Geist and Source
+ *  Serif are bundled (src/theme/fonts.css), so every choice works offline. */
+export type FontChoice = "manut" | "system" | "geist" | "serif";
+export const FONT_CHOICES: FontChoice[] = ["manut", "system", "geist", "serif"];
 export interface Look {
   palette: Palette;
   bubbles: BubbleStyle;

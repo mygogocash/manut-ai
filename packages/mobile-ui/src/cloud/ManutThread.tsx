@@ -22,6 +22,7 @@ import { AttachedChip, useAttach } from "../chat/Attach";
 import type { Attachment } from "../chat/attachRules";
 import { Composer } from "../chat/Composer";
 import { CopyReplyButton, dayKeyOf, DEFAULT_MD_WORDS, formatDayDivider, hasRichMarkdown, JumpToBottomButton, ThinkingDots } from "../chat/chatHelpers";
+import { MemberFace } from "../frame/Face";
 import type { AppStrings } from "../strings/app";
 import { useCall, type Call } from "../voiceui/useCall";
 import { answeredWords, AskCard, askParts, langOf, NeedsNotices, type Tone } from "./AskCard";
@@ -40,6 +41,8 @@ import {
   type Pager,
   type WebAnswer,
 } from "./companion";
+import { givenMemberName, isGivenMessage } from "./given";
+import "./given.css";
 import "./manut.css";
 import { mayAnswer, readInFull, type Ask, type NeedsRead } from "./needs";
 import { companionApi, endsSession } from "./reads";
@@ -831,7 +834,7 @@ function Thread({
         if (shopIdRef.current !== shopId) return;
         // This send's own answer is announced, never another tab's answer that a reread of the newest page brought in.
         const { answer, ended, ...fresh } = read.value;
-        if (answer) setAnnounce(answer.text);
+        if (answer) setAnnounce(isGivenMessage(answer) ? s.companion.gaveTo(givenMemberName(answer.job.member)) : answer.text);
         const erasureValid = !beforeReadRef.current || since === undefined || beforeReadRef.current() === since;
         // The send committed, but its history reread found the session over (or another read hit session end while this
         // send was in flight, or Clear happened while stale): keep the receipt visible, and keep it out of saves.
@@ -971,7 +974,9 @@ function Thread({
       running: false,
       sending: pending.some((one) => one.state === "sending"),
       asking,
-      answers: (pager?.messages ?? []).filter((one) => one.from !== "owner").map((one) => ({ id: one.key, text: one.text })),
+      answers: (pager?.messages ?? [])
+        .filter((one) => one.from !== "owner")
+        .map((one) => ({ id: one.key, text: isGivenMessage(one) ? s.companion.gaveTo(givenMemberName(one.job.member)) : one.text })),
       // Policy: what is heard after Chat hides is dropped. Hiding turns Call off in the same render but voice mode stops only
       // in a passive effect, so a final result can arrive between the two; it must not post from a view nobody is looking at.
       // Spoken Call turns never silently pick up a file staged in the text composer.
@@ -1082,7 +1087,7 @@ function Thread({
                     when={when(item.at)}
                     seen={item.message.key === seenKey}
                     signed={
-                      item.message.from === "buddy" && onFollowSpecialist && shop
+                      item.message.from === "buddy" && !isGivenMessage(item.message) && onFollowSpecialist && shop
                         ? (() => {
                             const match = extractSignedSpecialist(item.message.text, specialists);
                             if (!match) return null;
@@ -1255,6 +1260,18 @@ function Bubble({
   signed?: { readonly id: string; readonly name: string; readonly onOpen: () => void } | null;
 }) {
   const isOwner = message.from === "owner";
+  if (isGivenMessage(message)) {
+    const line = s.companion.gaveTo(givenMemberName(message.job.member));
+    return (
+      <article className="pf-given" aria-label={`${line}, ${when}`} data-message={message.key} data-testid="companion-given" data-member={message.job.member}>
+        <span className="pf-given-faces" aria-hidden="true">
+          <MemberFace member="manut" size={20} />
+          <MemberFace member={message.job.member} size={20} />
+        </span>
+        <p className="pf-given-text" lang={langOf(line)}>{line}</p>
+      </article>
+    );
+  }
   const text =
     !isOwner && hasRichMarkdown(message.text) ? (
       <ChatMarkdown text={message.text} words={DEFAULT_MD_WORDS} highlight={highlightCode} className="pf-text" />

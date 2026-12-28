@@ -138,7 +138,7 @@
 .hr-act:focus-visible {
   outline: 1px solid var(--line-strong, var(--muted));
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--rad-xs, var(--rad-sm));
 }
 .hr-arrow {
   flex: none;
@@ -153,7 +153,7 @@
   height: 18px;
   padding: 0 6px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--rad-xs, var(--rad-sm));
   background: none;
   font: inherit;
   font-size: var(--fs-12);

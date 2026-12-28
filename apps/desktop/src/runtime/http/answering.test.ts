@@ -1,5 +1,5 @@
 // Answering an ask on the connected runtime, end to end under the app's own store, over a fake API: the answer goes the
-// one way every approval is settled in this app (`settleApproval`, the card's and Home's), and on to the decide route as
+// one way every approval is settled in this app (`settleApproval`), and on to the decide route as
 // exactly `{ optionId, seenRevision }` through the session, never with a role. The card is marked answered only once the
 // API says so; every refusal comes back in plain words; and after any answer the shop is read again, so the card and
 // the task show what the API holds. What this build cannot answer, and an ask from a kept read, are never sent.
@@ -8,7 +8,6 @@ import { dayTime } from "../../app/time";
 import { settleApproval } from "../../chat/cards/respond";
 import { setLang, t } from "../../i18n";
 import type { BridgeError } from "../../lib/protocol";
-import { canApproveHere } from "../../pages/home";
 import { createStore, selectAsks, type ApprovalItem, type Store } from "../../state/store";
 import { createRuntime, PracticeRuntime } from "../index";
 import { HttpHost, POLL_MS } from "./host";
@@ -339,11 +338,10 @@ describe("a refused answer", () => {
 });
 
 describe("an ask this build cannot answer", () => {
-  it("is shown with its exact action and no answer: Home offers no Approve, the runtime sends nothing, and says to update the app", async () => {
+  it("is shown with its exact action and no answer: the runtime sends nothing, and says to update the app", async () => {
     const { api, store } = await opened({ over: { approvals: [approvalJson({ kind: "refund_partial" })] } });
     const [ask] = asks(store);
     expect(ask).toMatchObject({ request_id: "action-1@1", command: "Send on LINE: “Your order ships tomorrow morning.”", choices: [], outdated: true });
-    expect(canApproveHere(ask)).toBe(false);
     expect(await settleApproval(store, "buddy", ask, "once")).toBe("Update the app to answer this");
     expect(t("rt.updateToAnswer")).toBe("Update the app to answer this");
     expect(api.calls.every((c) => c.method === "GET")).toBe(true);
