@@ -132,7 +132,7 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.box.tierPaid": "เสียเงิน",
   "bai.box.tierUnsure": "ไม่แน่ใจ",
   "bai.box.tierFreeNote": "เมื่อใช้คีย์ Gemini แบบฟรี Manut จะไม่ส่งความจำและไฟล์ของพื้นที่ทำงาน และจะถามก่อนส่งข้อมูลส่วนตัว",
-  "bai.box.tierUnsureNote": "เมื่อเลือก \"ไม่แน่ใจ\" Manut จะไม่ส่งความจำและไฟล์ของพื้นที่ทำงาน ถามก่อนส่งข้อมูลส่วนตัว และยังใช้วงเงินรายวันของ Manut ไว้ด้วย",
+  "bai.box.tierUnsureNote": "เมื่อเลือก \"ไม่แน่ใจ\" Manut จะไม่ส่งความจำและไฟล์ของพื้นที่ทำงาน จะถามก่อนส่งข้อมูลส่วนตัว และยังใช้วงเงินรายวันของ Manut ไว้ด้วย",
   "bai.box.consentTitle": "ข้อความของคุณจะถูกส่งไปยัง {provider}",
   "bai.box.consentBody": "เมื่อใช้คีย์นี้ Manut จะส่งข้อความของคุณไปยัง {provider} {note}",
   "bai.box.agreeSave": "ตกลง ส่งให้ {provider} และบันทึก",
