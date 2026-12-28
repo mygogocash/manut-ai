@@ -10,60 +10,66 @@ Today every thread record of a workspace sits inside one Durable Object KV value
 
 ## 1. Per-chat storage layout
 
-Replace the monolithic `chat-threads:<tenant>` array with four small record shapes inside the workspace's `TenantObject` (`t:${tenant}`):
+Replace the monolithic `chat-threads:<tenant>` array with five small record shapes inside the workspace's `TenantObject` (`t:${tenant}`):
 
 | Key | Value | Purpose |
 | --- | --- | --- |
 | `chat-thread:<tenant>:<id>` | `ThreadRecord` (~500–600 B) | One record per chat. `O(1)` lookup on `admit`, `commit`, `readThread`, `pin`, `rename`, auto-title, `remove`, and `threadSnapshot`. |
 | `chat-order:<tenant>:<updatedAt15>:<id>` | `1` (empty marker) | Recency index for task chats, where `<updatedAt15>` is `String(updatedAt).padStart(15, "0")`. Listed with `kv.list({ prefix, reverse: true, limit: pageSize + 1, end })` for newest-first paging without loading older chats. |
+| `chat-pinned:<tenant>` | `string[]` (pinned task thread ids) | Small index of pinned task chats maintained in `pin`, `remove`, and migration so initial sidebar loads include every pinned chat regardless of recency page. |
 | `chat-companion:<tenant>` | `string[]` (at most `MAX_COMPANION_SEGMENTS = 10` ids) | Companion segment ids only, so `companionOf()` and `targetOf(COMPANION)` stay `O(1)` without scanning task chats. |
-| `chat-meta:<tenant>` | `{ version: 2, taskThreads: number, taskMessages: number }` | Atomic workspace counters maintained inside `commit` and `remove` transactions so `admit`/`commit` check `MAX_THREADS` and `MAX_TASK_MESSAGES` in `O(1)` without scanning every chat. |
+| `chat-meta:<tenant>` | `{ version: 2, taskThreads: number, taskMessages: number, taskFiles: number, taskFileBytes: number }` | Atomic workspace counters maintained inside `commit` and `remove` transactions so `admit` and `commit` check `MAX_THREADS`, `MAX_TASK_MESSAGES`, `MAX_TASK_FILES`, and `MAX_TASK_FILE_BYTES` in `O(1)` without scanning every chat. |
 
 ### Index update rules
 
-- **`commit` (new or existing task chat):** inside `transactionSync`, if the thread existed previously, delete `chat-order:<tenant>:<oldUpdatedAt15>:<id>`; put `chat-thread:<tenant>:<id>` and `chat-order:<tenant>:<newUpdatedAt15>:<id>`; increment `taskThreads` (by 1 if new) and `taskMessages` (by 2) in `chat-meta:<tenant>`.
-- **`pin`, `rename`, `admitAutoTitle`, `applyAutoTitle`, `releaseAutoTitle`:** update only `chat-thread:<tenant>:<id>`. Because `updatedAt` does not change, `chat-order:` is untouched (renaming or pinning never pulls an older chat into Today).
-- **`remove`:** inside the existing approval-checked `transactionSync`, delete `chat-thread:<tenant>:<id>`, `chat-order:<tenant>:<updatedAt15>:<id>` (or remove from `chat-companion:<tenant>` if companion), all `chat-msg:<tenant>:<id>:*` keys, and decrement `taskThreads` and `taskMessages` (for task threads) in `chat-meta:<tenant>`.
-- **Cap values:** raise `MAX_THREADS` from `500` to `5_000` (over eight months at 20 asks/day, or `10_000` if desired). Keep `MAX_TASK_MESSAGES = 50_000` until tenant export (`exportChat`) streams one thread at a time rather than assembling every message in Worker memory, so raising the thread cap never causes export OOMs.
+- **`commit` (new or existing task chat):** inside `transactionSync`, if the thread existed previously, delete `chat-order:<tenant>:<oldUpdatedAt15>:<id>`; put `chat-thread:<tenant>:<id>` and `chat-order:<tenant>:<newUpdatedAt15>:<id>`; increment `taskThreads` (by 1 if new), `taskMessages` (by 2), and when a file is attached, `taskFiles` (by 1) and `taskFileBytes` (by `addedBytes`, matching `targetOf`) in `chat-meta:<tenant>`.
+- **`pin`:** update `chat-thread:<tenant>:<id>` and add/remove `id` in `chat-pinned:<tenant>` inside the same `transactionSync`. Because `updatedAt` does not change, `chat-order:` is untouched (pinning never pulls an older chat into Today).
+- **`rename`, `admitAutoTitle`, `applyAutoTitle`, `releaseAutoTitle`:** update only `chat-thread:<tenant>:<id>`. Because `updatedAt` does not change, `chat-order:` is untouched.
+- **`remove`:** inside the existing approval-checked `transactionSync`, delete `chat-thread:<tenant>:<id>`, `chat-order:<tenant>:<updatedAt15>:<id>` (or remove from `chat-companion:<tenant>` if companion), remove `id` from `chat-pinned:<tenant>` if pinned, delete all `chat-msg:<tenant>:<id>:*` keys, and for task threads decrement `taskThreads`, `taskMessages`, `taskFiles` (by `thread.files ?? 0`), and `taskFileBytes` (by `threadFileBytes(thread)`, clamped at `0`) in `chat-meta:<tenant>`.
+- **Cap values and export memory:** raise `MAX_THREADS` from `500` to `5_000` (over eight months at 20 asks/day, or `10_000` if desired) only in rollout Phase 2 below. Keeping `MAX_TASK_MESSAGES = 50_000` unchanged bounds only task-message count, not bytes per message or companion segment size, and loading additional `ThreadRecord` entries still increases `exportChat` memory usage; streaming `exportChat` one thread at a time is still required for memory-bounded exports.
 
 ## 2. Paged listing and bounded search
 
 ### API contract
 
 - `GET /chat/threads?tenant=<t>&before=<cursor>&limit=<n>` (and public `GET /v1/chat/threads` + `GET /v1/web/chat/threads`):
-  - `limit`: default `50`, maximum `200` (while migrating older clients that omit `limit`, default `500` when `before` is omitted or bump clients first in the same release).
+  - `limit`: default `50`, maximum `200` when `before` is provided or explicit `limit` is passed. While `MAX_THREADS` remains `500` in Phase 1, omitting both `before` and `limit` defaults to returning up to `500` task chats so existing non-paging clients see every chat.
   - `before`: opaque cursor `<updatedAt15>:<threadId>` matching the `chat-order:` key suffix of the oldest row on the previous page, validated strictly with `/^\d{15}:cht-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/`.
-  - Response: `{ threads: ThreadView[], next: string | null }`.
-  - First page (`before` absent): reads up to `limit + 1` keys from `chat-order:` in reverse order, batch-gets the corresponding `chat-thread:` records, and includes companion segments (from `chat-companion:`) only when `includeCompanion` is unset so older desktop/web callers stay compatible.
+  - Response: `{ threads: ThreadView[], next: string | null }` (and on page 1, `pinned: ThreadView[]` or pinned rows included alongside the first recency page, deduplicated by `threadId`).
+  - First page (`before` absent): reads up to `limit + 1` keys from `chat-order:` in reverse order, batch-gets the corresponding `chat-thread:` records plus any ids in `chat-pinned:<tenant>` not already in that page (so `ChatList` renders all pinned chats above recency pages regardless of age), and includes companion segments (from `chat-companion:`) only when `includeCompanion` is unset so older desktop/web callers stay compatible.
   - Subsequent pages (`before` set): reads `kv.list({ prefix: "chat-order:<tenant>:", reverse: true, end: "chat-order:<tenant>:" + before, limit: limit + 1 })`.
   - Add `"before"` and `"limit"` to `SHOP_ROUTES["/v1/web/chat/threads"].GET.query` in `apps/api/src/web-session.ts`.
-- **Clients:**
-  - Desktop (`apps/desktop/src/runtime/http/chat.ts`): load the first page on startup/switch so Recents opens fast, and fetch subsequent pages as `ChatList`'s 50-row "Show more" / intersection observer advances (or when History/Search asks for older pages).
-  - Phone and web (`packages/mobile-ui/src/cloud/client.ts`, `reads.ts`, `useWorkspaceReads.ts`): keep first page in memory and load more on scroll.
+- **Two-phase rollout for installed clients beyond 500 chats:**
+  - **Phase 1 (storage and paging live, `MAX_THREADS` stays `500`):** deploy per-chat storage, lazy migration, and paged `GET /v1/chat/threads` (`before`, `limit`, `next`), and ship paging support in desktop (`apps/desktop/src/runtime/http/chat.ts`), web, and phone clients. Because `MAX_THREADS` is still `500`, installed older desktop clients that ignore `next` still receive every task chat when omitting `before` and `limit`.
+  - **Phase 2 (lift `MAX_THREADS` above `500`):** enable `MAX_THREADS = 5_000` only behind a minimum-client-version / capability gate (so workspaces on older desktop builds that ignore `next` stay capped at `500` or are prompted to update before the cap rises), ensuring no installed client silently hides chats past 500.
+- **Clients and cursor reconciliation:**
+  - Desktop (`apps/desktop/src/runtime/http/chat.ts`): load page 1 (which includes all pinned rows via `chat-pinned:<tenant>`) on startup/switch so Recents opens fast with a complete Pinned group, and fetch subsequent pages as `ChatList`'s 50-row "Show more" / intersection observer advances (or when History/Search asks for older pages).
+  - **Cross-page updates (chats moving ahead of the cursor):** cursor paging over `chat-order:` reflects live order rather than a frozen snapshot; if another device updates an older chat `C` after page 1 loaded `[A, B]`, `C` moves ahead of `B` and will not appear in `before=B`. Clients reconcile this by deduplicating merged pages by `threadId` and refreshing page 1 on focus, reconnect, local send, and "Show more" head-check (merging newer rows at the top without discarding already-loaded older pages), so moved chats surface at the top instead of disappearing until a full reload.
+  - Phone and web (`packages/mobile-ui/src/cloud/client.ts`, `reads.ts`, `useWorkspaceReads.ts`): load page 1 (with pinned chats) and fetch more on scroll using the same `threadId` deduplication and head reconciliation.
 - **Search (`searchChat` in `apps/api/src/chat-store.ts`):**
-  - Walk `chat-order:` newest-first in bounded pages instead of loading every thread up front, counting thread-record reads against `SEARCH_MAX_KEYS` / `SEARCH_MAX_CHARS` / `SEARCH_MAX_MS` and returning `partial: true` when any bound is hit.
+  - Load companion segments from `chat-companion:<tenant>` (at most `MAX_COMPANION_SEGMENTS = 10` records) alongside walking `chat-order:` newest-first in bounded pages, so both companion and task titles/messages are searched in unified newest-first order just as `readThreads` does today. Count both companion and task thread-record reads against `SEARCH_MAX_KEYS` / `SEARCH_MAX_CHARS` / `SEARCH_MAX_MS`, returning `partial: true` when any bound is hit.
 
 ## 3. Carrying over the old `chat-threads:<tenant>` record
 
-Every existing workspace has at most 500 task threads plus 10 companion segments (510 records total), which fits comfortably inside one Durable Object `transactionSync`.
+Every existing workspace has at most 500 task threads plus 10 companion segments (510 records total), which fits inside one Durable Object `transactionSync`.
 
 1. **Lazy, atomic, per-tenant migration on first write (`ensureV2(kv, tenant)`):**
    - Read `chat-meta:<tenant>`. If `meta?.version === 2`, return immediately (`O(1)`).
    - Otherwise read legacy `chat-threads:<tenant>` (default `[]`).
-   - For each record: write `chat-thread:<tenant>:<id>`; if `companion`, add `id` to `companions`; else write `chat-order:<tenant>:<updatedAt15>:<id>` and accumulate `taskThreads` and `taskMessages`.
-   - Write `chat-companion:<tenant>` (if non-empty), write `chat-meta:<tenant>` (`{ version: 2, taskThreads, taskMessages }`), and delete `chat-threads:<tenant>`.
+   - For each record: write `chat-thread:<tenant>:<id>`; if `companion`, add `id` to `companions`; else write `chat-order:<tenant>:<updatedAt15>:<id>`, add `id` to `pinned` when `record.pinned === true`, and accumulate `taskThreads`, `taskMessages`, `taskFiles` (`record.files ?? 0`), and `taskFileBytes` (using the existing `threadFileBytes(record)` fallback for legacy threads without `fileBytes`).
+   - Write `chat-companion:<tenant>` (if non-empty), write `chat-pinned:<tenant>` (if non-empty), write `chat-meta:<tenant>` (`{ version: 2, taskThreads, taskMessages, taskFiles, taskFileBytes }`), and delete `chat-threads:<tenant>`.
    - All of the above executes inside the caller's existing `transactionSync`. Any failure rolls back atomically, leaving `chat-threads:<tenant>` untouched.
 2. **Read-only endpoints before first write:**
-   - `GET /chat/threads`, `GET /chat/thread`, `GET /chat/companion`, `GET /chat/export`, `threadSnapshot`, and `searchChat` check `chat-meta:<tenant>` first. If absent, they read legacy `chat-threads:<tenant>` in memory and apply the same `before`/`limit` slicing without requiring a write transaction.
+   - `GET /chat/threads`, `GET /chat/thread`, `GET /chat/companion`, `GET /chat/export`, `threadSnapshot`, and `searchChat` check `chat-meta:<tenant>` first. If absent, they read legacy `chat-threads:<tenant>` in memory and apply the same `before`/`limit` slicing and pinned-row inclusion without requiring a write transaction.
 3. **Tenant wipe (`wipeChatTenant`):**
-   - Delete BOTH new keys (`chat-meta:<tenant>`, `chat-companion:<tenant>`, prefix `chat-thread:<tenant>:`, prefix `chat-order:<tenant>:`) AND legacy `chat-threads:<tenant>` in `STORAGE_BATCH` chunks, so a wipe leaves zero records regardless of whether the workspace migrated.
+   - Delete BOTH new keys (`chat-meta:<tenant>`, `chat-pinned:<tenant>`, `chat-companion:<tenant>`, prefix `chat-thread:<tenant>:`, prefix `chat-order:<tenant>:`) AND legacy `chat-threads:<tenant>` in `STORAGE_BATCH` chunks, so a wipe leaves zero records regardless of whether the workspace migrated.
 4. **Verification plan before implementation ships:**
-   - Workerd tests: lazy migration of 500 legacy threads + companion segments preserves order, pins, custom titles, counts and message reads; repeated writes after migration never touch `chat-threads:<tenant>`; `commit` updates `chat-order:` while `rename`/`pin` do not; `before`/`limit`/`next` paging across ties in `updatedAt`; `remove` decrements counters accurately; `wipeChatTenant` leaves zero keys both before and after migration; `exportChat` and `searchChat` match pre-migration behavior.
+   - Workerd tests: lazy migration of 500 legacy threads + companion segments preserves order, pins (`chat-pinned:`), custom titles, thread/message/file/fileByte counters (including `threadFileBytes` fallback), and message reads; repeated writes after migration never touch `chat-threads:<tenant>`; `commit` updates `chat-order:` and all four `chat-meta:` counters while `rename`/`pin` leave `chat-order:` untouched; `pin` updates `chat-pinned:` so old pinned chats are returned on page 1; `before`/`limit`/`next` paging across ties in `updatedAt` plus head reconciliation for a chat moved ahead of the cursor; `remove` decrements all four `chat-meta:` counters and clears `chat-pinned:`; `admit` and `commit` enforce `MAX_TASK_FILES` and `MAX_TASK_FILE_BYTES` in `O(1)`; `wipeChatTenant` leaves zero keys both before and after migration; `exportChat` and `searchChat` match pre-migration behavior, including a companion-only match after migration.
 
 ## Draft plan row for the marks
 
 For `docs/plan.md` once earlier drafts merge and the owner approves building this before launch:
 
 ```markdown
-| next | 383f. More than 500 chats (`docs/design/team-first/more-than-500-chats.md`): move `chat-threads:<tenant>` to one KV record per chat with a recency index and workspace counters, lazy atomic migration and tenant-wipe coverage, paged `GET /v1/chat/threads` (`before`, `limit`, `next`), bounded `searchChat` over the index, and desktop/phone/web paging (keep `MAX_TASK_MESSAGES` bounded until tenant export streams). Size L | 383c1, 383c5 | Opus |
+| next | 383f. More than 500 chats (`docs/design/team-first/more-than-500-chats.md`): move `chat-threads:<tenant>` to one KV record per chat with a recency index, pinned index and workspace counters (threads, messages, files, file bytes), lazy atomic migration and tenant-wipe coverage, two-phase client-gated rollout past 500, paged `GET /v1/chat/threads` (`before`, `limit`, `next`) with head reconciliation, bounded `searchChat` over companion segments and the index, and desktop/phone/web paging. Size L | 383c1, 383c5, the owner's word on before launch | Opus |
 ```
