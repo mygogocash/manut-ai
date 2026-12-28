@@ -1,5 +1,5 @@
 // What each member's row on the Team page says under their name (teamLine.ts), drawn with react-dom/server from the rows it
-// is given, and the rows built from the app's own store on the demo runtime: a member who waits on the person has Look first
+// is given, and the rows built from the app's own store on the demo runtime: a member who waits on the person has Look
 // beside their status, one who is idle says when their last job was, and so on. The words are the design canvas's member
 // states (StatesTeam.dc.html).
 import { isValidElement, type ReactElement, type ReactNode } from "react";
@@ -9,6 +9,7 @@ import { setLang } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
 import type { JobRow } from "../runtime/mission";
+import { sendAsk } from "./home";
 import { createStore, selectAsks, type Ask, type Chat } from "../state/store";
 import { TeamView, teamRows, type TeamRow } from "./TeamPage";
 import { rowAt } from "./teamRows";
@@ -76,14 +77,14 @@ describe("a member's line on the Team page", () => {
     expect(words(html)).toContain("Engineer");
   });
 
-  it("has Look first only for a member who waits on the person, and it opens that ask", () => {
+  it("has Look only for a member who waits on the person, and it opens that ask", () => {
     setLang("en");
     const look = vi.fn();
     const rows = [member({ name: "ton", status: "needs", line: { kind: "asks", text: "Allow `ls`?", more: 0 }, look }), member({ name: "pim", status: "idle" })];
     const html = renderToString(<TeamView nowMs={NOW} members={rows} />);
     expect(html).toContain('data-testid="team-look-ton"');
     expect(html).not.toContain('data-testid="team-look-pim"');
-    expect(words(html.slice(html.indexOf('data-testid="team-look-ton"')).replace(/^[^>]*>/, ""))).toMatch(/^Look first/);
+    expect(words(html.slice(html.indexOf('data-testid="team-look-ton"')).replace(/^[^>]*>/, ""))).toMatch(/^Look /);
     (byId(TeamView({ nowMs: NOW, members: rows }), "team-look-ton")[0].props.onClick as () => void)();
     expect(look).toHaveBeenCalledTimes(1);
   });
@@ -110,7 +111,7 @@ describe("the rows built from the store", () => {
     expect(rows.every((r) => r.look === undefined)).toBe(true);
   });
 
-  it("give a member whose ask waits the ask's words and a Look first that opens it in their chat", async () => {
+  it("give a member whose ask waits the ask's words and a Look that opens it in their chat", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     await store.actions.selectBot("nam");
@@ -132,6 +133,32 @@ describe("the rows built from the store", () => {
     store.dispatch({ type: "ui.thread", bot: "nam", thread: "t1" });
     nam.look!();
     expect(store.getState().ui).toMatchObject({ view: "chat", thread: null, focusAsk: { bot: "nam", id: ask.item.id } });
+  });
+
+  // Item 382c: what a member at work is on, which is where Watch leads.
+  it("name what a member at work is on: the chat their turn runs in, a chat of its own too, or the job their line names", async () => {
+    vi.useFakeTimers();
+    const store = await demoStore();
+    const row = (name: string, jobs: JobRow[] = []) => teamRows(store.getSnapshot(), { canRestart: false, jobs }).find((r) => r.name === name)!;
+    const { thread } = (await sendAsk(store.actions, { to: "thread", bot: "nam" }, "Draft a reply to Mali")) as { thread: string };
+    await vi.advanceTimersByTimeAsync(100);
+    expect(row("nam")).toMatchObject({ status: "working", line: { kind: "doing", text: "Reading this chat" }, doing: { chat: `fold:nam:${thread}` } });
+    await store.actions.selectBot("pim");
+    const said = store.actions.send("Draft the weekend post");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(row("pim")).toMatchObject({ status: "working", doing: { chat: "pim" } });
+    await said;
+    // a job is what they are on while no turn of theirs says anything
+    expect(row("ton", [job({ id: "books", bot: "ton", title: "The books", stage: "working" })])).toMatchObject({ status: "working", line: { text: "The books" }, doing: { job: "books" } });
+    // one who is free, or waits for the person, is on nothing that could be watched
+    expect(row("ton").doing).toBeUndefined();
+    const s = store.getSnapshot();
+    const only = teamRows({ ...s, bots: s.bots.map((b) => (b.name === "kit" ? { ...b, running: true } : b)) }, { canRestart: false }).find((r) => r.name === "kit")!;
+    expect([only.status, only.doing]).toEqual(["working", undefined]);
+    // nor is Manut on a task that nobody has taken up, though Manut's list holds it
+    const lying = [job({ id: "late", bot: "buddy", title: "Not taken up", stage: "working" })];
+    const manut = teamRows({ ...s, bots: s.bots.map((b) => (b.name === "buddy" ? { ...b, running: true } : b)) }, { canRestart: false, jobs: lying }).find((r) => r.name === "buddy")!;
+    expect([manut.status, manut.line, manut.doing]).toEqual(["working", { kind: "doing", text: "", since: null }, undefined]);
   });
 
   it("are for the members listed, or for the ones given: the side menu draws Manut in any list", async () => {

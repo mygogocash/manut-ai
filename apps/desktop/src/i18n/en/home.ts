@@ -1,34 +1,20 @@
 export const home = {
-  // Home (src/pages/HomePage.tsx), the page New opens: the design canvas's Main.dc.html. The suggestions and the empty
-  // Needs you are the canvas's own (Main.dc.html and HomeEmpty.dc.html). Its three modes are two since the owner's word
-  // of 3 Dec 2026: Chat is the canvas's Chat and Team made one, and Make is its Code (src/pages/home.ts says how).
+  // Home (src/pages/HomePage.tsx), the page New opens. The suggestions are the design canvas's own (Main.dc.html): `chip.chat` are Manut's and
+  // `chip.make` Kit's, since whom the box names decides which are offered (item 382b, src/pages/home.ts `startersOf`). `mode.chat` is
+  // History's word for the chats' tab. `look` opens an ask's card, on every page that lists one, and `watch` what a member is doing.
   "home.title": "Home",
-  "home.where": "Where this goes",
   "home.mode.chat": "Chat",
-  "home.mode.make": "Make",
-  "home.word.chat": "chat",
-  "home.word.make": "make",
-  "home.ph.chat": "Ask anything or give the team a job, in Thai or English",
-  "home.ph.make": "What should Manut make?",
-  "home.sugg.chat": "Ask Manut, or give the team a job",
-  "home.sugg.make": "Ask Manut to make something",
   "home.chip.chat1": "Reply to waiting customers",
   "home.chip.chat2": "Explain yesterday’s sales",
   "home.chip.chat3": "Draft a 12.12 post",
-  "home.chip.chat4": "Set a routine",
   "home.chip.make1": "Build a client portal page",
   "home.chip.make2": "Fix the stock sync",
   "home.chip.make3": "Make a booking form",
-  "home.chip.make4": "Add PromptPay to checkout",
   "home.seeAll": "See all {n}",
-  "home.nothingWaiting": "Nothing waiting",
-  "home.needsEmptyTitle": "Nothing needs you yet",
-  "home.needsEmptyText": "When the team wants to send, post or pay, the request waits here for your approval.",
-  "home.approve": "Approve",
-  "home.look": "Look first",
-  "home.working": "Working now",
+  "home.look": "Look",
+  "home.watch": "Watch",
+  "home.working": "At work now",
   "home.seeTeam": "See the team",
-  "home.idle": "Nothing is running right now.",
   "home.forHelped": "Helping {owner} at {shop}",
   "home.recent": "Recent work",
   "home.seeHistory": "See history",
@@ -38,5 +24,4 @@ export const home = {
   "home.started": "Sent to {name}: {words}",
   "home.open": "Open",
   "home.brand": "Manut AI",
-  "home.modePick": "Mode: {mode}. Change the mode",
 };

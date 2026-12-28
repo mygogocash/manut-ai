@@ -146,7 +146,7 @@ export function buildGroups(c: PaletteCtx, query: string, chats: readonly Row[],
   const groups: Group[] = [
     { key: "lanes", heading: "pal.lanes", rows: lanes, icon: "code" },
     { key: "lane-actions", heading: "pal.laneActions", rows: own, icon: "code" },
-    { key: "recent", heading: "pal.recent", rows: chats.slice(0, RECENT_LIMIT), icon: "clock", ...(chatSource ? { source: chatSource } : {}) },
+    { key: "recent", heading: "pal.recent", rows: chats.filter((r) => !r.work).slice(0, RECENT_LIMIT), icon: "clock", ...(chatSource ? { source: chatSource } : {}) },
     { key: "go", heading: "pal.go", rows: go, icon: "chevron-right" },
     { key: "do", heading: "pal.do", rows: act.filter((r) => !own.includes(r)), icon: "chevron-right" },
   ];

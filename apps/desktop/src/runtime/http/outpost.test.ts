@@ -14,12 +14,14 @@ import {
   ownedTenants,
   registerThisMac,
   REGISTER_PATH,
+  shellOutpost,
   UNAVAILABLE,
   type OutpostShell,
   type OutpostView,
   type RegisterLink,
 } from "./outpost";
 import { ApiSession } from "./session";
+import type { LinkDown } from "./shell";
 import { ShopSessions } from "./shops";
 import {
   clock,
@@ -235,6 +237,21 @@ describe("registering this Mac for the shop the switcher shows", () => {
     const listed = await rt.request("shops.list", {});
     expect(listed.left).toEqual([expect.objectContaining({ id: SHOP_A.id, why: "unlinked", at: (NOW - 60_000) / 1000 })]);
     rt.close();
+  });
+});
+
+describe("the shell's own command for registering", () => {
+  it("passes on what the shell said: the API never reached, no answer, or a refusal of the shell's, which the page is told of (item 383c3b)", async () => {
+    const ended = async (word: string) => {
+      vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: () => Promise.reject(word) } });
+      const refused: string[] = [];
+      const down = await shellOutpost().registerFetch((why) => refused.push(why))(`${ORIGIN}${REGISTER_PATH}`, { method: "POST", headers: {}, body: "{}" }).catch((e: unknown) => e);
+      return { kind: (down as LinkDown).kind, unsent: (down as LinkDown).unsent, refused };
+    };
+    expect(await ended("unsent")).toEqual({ kind: "offline", unsent: true, refused: [] });
+    expect(await ended("offline")).toEqual({ kind: "offline", unsent: false, refused: [] });
+    expect(await ended("failed")).toEqual({ kind: "failed", unsent: false, refused: [] });
+    expect(await ended("keychain")).toEqual({ kind: "failed", unsent: false, refused: ["keychain"] });
   });
 });
 

@@ -156,3 +156,14 @@ export function tx(key: Key, vars: Record<string, ReactNode>, l: Lang = current)
 export function listText(items: string[], l: Lang = current): string {
   return new Intl.ListFormat(l === "en" ? "en-GB" : LANG_TAG[l], { type: "conjunction" }).format(items);
 }
+
+/** `listText` for items that are elements, such as names that open something: the language's own commas and its "and", with each item in its
+ *  place. Thai's "and" gets a space on both sides here: Thai runs its words together, but sets a picture or a name in Latin letters apart. */
+export function listNodes(items: readonly ReactNode[], l: Lang = current): ReactNode {
+  const parts = new Intl.ListFormat(l === "en" ? "en-GB" : LANG_TAG[l], { type: "conjunction" }).formatToParts(items.map((_, i) => String(i)));
+  const between = (words: string) => (l === "th" && words.trim() ? ` ${words.trim()} ` : words);
+  return createElement(Fragment, null, ...parts.map((p, i) => (p.type === "element" ? createElement(Fragment, { key: i }, items[Number(p.value)]) : between(p.value))));
+}
+
+/** What a language puts between two sentences: a space, and nothing in Japanese and Chinese, which run on after their own full stop. */
+export const sentenceGap = (l: Lang = current): string => (l === "ja" || l === "zh" ? "" : " ");

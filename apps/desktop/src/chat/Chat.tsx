@@ -10,13 +10,14 @@ import { t } from "../i18n";
 import { answersOnSend, can, runtimeKind } from "../runtime";
 import { ThreadChat } from "../threads/ThreadChat";
 import { BuddyMayReach } from "../jobs/MayReach";
-import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
+import { AgentBoxAi, AgentBoxLevel, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
 import { chatScope } from "./box/scope";
 import { sendWords } from "./box/sendWords";
-import { canPickTeamModel, helpedShop } from "../lib/shops";
+import { helpedShop } from "../lib/shops";
 import { BUDDY } from "../lib/lead";
 import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
+import { ManutSuggestion } from "./suggest/ManutSuggestion";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
@@ -24,6 +25,7 @@ import { useStuck } from "./useStuck";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 import { RouteStatusBar } from "./RouteStatusBar";
 import { useCharacters } from "../runtime/characters";
+import { picksTeamModel } from "./model/teamModel";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -97,10 +99,13 @@ export function Chat() {
           after={
             <>
               {bot.name === BUDDY && !helped && (
-                <FirstRunAskCard
-                  where="chat"
-                  onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
-                />
+                <>
+                  <FirstRunAskCard
+                    where="chat"
+                    onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
+                  />
+                  <ManutSuggestion running={!!chat?.turn} />
+                </>
               )}
               <ChatgptInlineOffer chatKey={bot.name} items={chat?.items} running={!!chat?.turn} />
             </>
@@ -122,8 +127,9 @@ export function Chat() {
           plugins={can("plugins")}
           history={promptsOf(chat?.items)}
           // words alone go only while the box's own workspace is shown: during a switch, or once another is shown, the box keeps them and
-          // says why (item 375)
-          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.send(text, how))}
+          // says why (item 375). Only what the person typed for whoever the chat is with (`typed`) may be a request that Manut gives to the
+          // team (item 383c3c): not a message the box brought other words into, nor words sent again, nor words the app writes
+          onSend={(text, how, _key, shop, _settle, typed) => sendWords(s, shop, () => void s.send(text, how, typed))}
           // the box's own workspace goes with it: its files are checked after Send, and a switch meanwhile must not send them to the
           // member of the same name in the workspace shown by then (item 375)
           onSendFiles={(text, files, how, _key, _taken, shop) => s.sendWithFiles(text, files, how, bot.name, shop)}
@@ -132,10 +138,11 @@ export function Chat() {
           onStop={() => void s.interrupt()}
           reply={s.replyTo[bot.name] ?? null}
           onClearReply={() => s.setReplyTo(null, bot.name)}
-          onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first)}
+          onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first, false, { mayGive: true })}
           // a member with no box of its own (once the runtime said so, so Buddy's box does not flash a second model first),
           // on a runtime whose models the person picks: Connected answers with the API's, so its box has no model menu
-          tools={box ? <AgentBoxTools bot={bot.name} box={box} /> : Picker && (can("models") || (bot.name === BUDDY && canPickTeamModel(s.shops, runtimeKind() === "http"))) && s.agentBox[bot.name] === null ? <Picker bot={bot} chat={chat} inBox /> : undefined}
+          tools={box ? <AgentBoxLevel bot={bot.name} box={box} /> : undefined}
+          toolsEnd={box ? <AgentBoxAi bot={bot.name} box={box} /> : Picker && (can("models") || picksTeamModel(bot.name, s.shops)) && s.agentBox[bot.name] === null ? <Picker bot={bot} chat={chat} inBox /> : undefined}
           onFolder={box ? pickFolder : undefined}
           mentions={
             box

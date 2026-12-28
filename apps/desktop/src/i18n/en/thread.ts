@@ -40,6 +40,12 @@ export const thread = {
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "Chat",
   "thread.kind.task": "Team's work",
+  // the overlapping faces in a chat's header (item 383c4d)
+  "thread.inChat": "In this chat",
+  "thread.openMain": "Open {name}'s main chat",
+  "thread.openMember": "Open {name}'s page",
+  "thread.moreMember1": "1 more team member in this chat",
+  "thread.moreMembers": "{n} more team members in this chat",
   // the question before a conversation is deleted for good (item 102l-6, item 368)
   "thread.chatRemoveTitle": "Remove this chat?",
   "thread.chatRemoveName": "“{title}”",

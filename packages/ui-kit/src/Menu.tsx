@@ -9,12 +9,25 @@
 // last; in it the arrows move and wrap, Home and End go to the ends, a letter goes to the next item that starts with
 // it, Enter or Space picks, Escape closes it and gives the trigger its focus back, and Tab closes it and moves on. An
 // unavailable item can still be reached, so its reason is read, but it cannot be picked.
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+//
+// A menu may also pick one of several (item 382b: who gets what is typed on Home). Its items then say whether they are the one
+// (`checked`): they are read as a choice of one, the picked one has a tick, and the menu opens on it. An item may have a quiet line
+// under its label, which is read as its description, so its name stays the word it is found by. Such a list can change while it is open (the
+// people of a team): an item with a `key` of its own stays the same control through a new name or place, and the focus of one that goes is
+// given to the one that took its place.
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { CheckIcon } from "./marks";
 import { Popover } from "./Popover";
 
 export interface MenuItem {
-  /** A verb: "Rename", "Move to…". */
+  /** What tells it from the others while the list changes under an open menu. Left out where the list is fixed. */
+  key?: string | undefined;
+  /** A verb: "Rename", "Move to…"; or, in a menu that picks one of several, the name of one of them. */
   label: string;
+  /** A quiet line under the label: what picking it means, or why it cannot be picked now. */
+  line?: string | undefined;
+  /** In a menu that picks one of several: whether this is the one picked now. */
+  checked?: boolean | undefined;
   onSelect: () => void;
   /** Shown at the right in the mono face: "⌘R". */
   shortcut?: string | undefined;
@@ -37,31 +50,49 @@ export interface MenuProps {
   children: ReactNode;
   /** The trigger shows words (a quiet button) rather than an icon (a square named by `label`). */
   words?: boolean | undefined;
+  /** The host's own class for a trigger with words, in place of the kit's quiet button: a chip in a bar of chips. */
+  triggerClass?: string | undefined;
+  /** The tip of a trigger with words, whose name is those words. */
+  hint?: string | undefined;
   side?: "top" | "bottom" | undefined;
   align?: "left" | "right" | undefined;
+  /** px, or any CSS width; as wide as its items when not given */
+  width?: number | string | undefined;
+  /** Keeps the menu inside the window (Popover.tsx `fit`). */
+  fit?: boolean | undefined;
   testId?: string | undefined;
 }
 
 const KEYS_THAT_OPEN = new Set(["Enter", " ", "ArrowDown", "ArrowUp"]);
 
-const itemsIn = (list: HTMLElement | null) => [...(list?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+const itemsIn = (list: HTMLElement | null) => [...(list?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]') ?? [])];
 
 export function Menu(p: MenuProps) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  // which item takes the focus once the menu is drawn: Up on the trigger opens it on the last
+  // which item takes the focus once the menu is drawn: the picked one, or the first where none is, and with Up on the trigger the last
   const land = useRef<"first" | "last">("first");
   const menuId = useId();
   const ordered = [...p.items.filter((i) => !i.danger), ...p.items.filter((i) => i.danger)];
   const lineAt = ordered.findIndex((i) => i.danger);
 
   const items = () => itemsIn(list.current);
+  // where in the list the focus is, for when the item that has it goes; -1 when it is elsewhere
+  const at = useRef(-1);
+  useLayoutEffect(() => {
+    if (!open) at.current = -1;
+    if (at.current < 0) return;
+    const all = itemsIn(list.current);
+    const on = all.indexOf(document.activeElement as HTMLElement);
+    if (on >= 0) at.current = on;
+    else if (document.activeElement === document.body) all[Math.min(at.current, all.length - 1)]?.focus();
+  });
 
   useEffect(() => {
     if (!open) return;
     const all = itemsIn(list.current);
-    (land.current === "last" ? all[all.length - 1] : all[0])?.focus();
+    (land.current === "last" ? all[all.length - 1] : (all.find((i) => i.getAttribute("aria-checked") === "true") ?? all[0]))?.focus();
   }, [open]);
 
   const close = (back: boolean) => {
@@ -111,9 +142,9 @@ export function Menu(p: MenuProps) {
       <button
         ref={trigger}
         type="button"
-        className={p.words ? "k-btn k-quiet" : "ui-ib k-icon"}
+        className={p.words ? (p.triggerClass ?? "k-btn k-quiet") : "ui-ib k-icon"}
         aria-label={p.words ? undefined : p.label}
-        title={p.words ? undefined : p.label}
+        title={p.words ? p.hint : p.label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -134,21 +165,26 @@ export function Menu(p: MenuProps) {
         id={menuId}
         side={p.side ?? "bottom"}
         align={p.align ?? "right"}
-        width="max-content"
+        width={p.width ?? "max-content"}
+        fit={p.fit}
         className="k-menu"
         onKeyDown={onMenuKey}
         testId={p.testId ? `${p.testId}-menu` : undefined}
       >
-        <div ref={list} className="k-menu-list">
-          {ordered.map((i, n) => {
+        <div ref={list} className="k-menu-list" onFocus={(e) => (at.current = items().indexOf(e.target))}>
+          {/* one flat list: a list within it would be told apart by its place, and an item would not keep itself through a new one */}
+          {ordered.flatMap((i, n) => {
             const off = Boolean(i.disabled) || i.why !== undefined;
+            const id = `${menuId}-${n}`;
             return [
               n === lineAt && n > 0 ? <hr key="line" className="k-menu-line" /> : null,
               <button
-                key={`${n}:${i.label}`}
+                key={i.key ?? `${n}:${i.label}`}
                 {...i.data}
                 type="button"
-                role="menuitem"
+                role={i.checked === undefined ? "menuitem" : "menuitemradio"}
+                aria-checked={i.checked}
+                {...(i.line === undefined ? {} : { "aria-labelledby": id, "aria-describedby": `${id}-line` })}
                 tabIndex={-1}
                 className="k-mi"
                 data-danger={i.danger ? "" : undefined}
@@ -159,8 +195,23 @@ export function Menu(p: MenuProps) {
                 data-testid={i.testId}
               >
                 {i.icon}
-                <span>{i.label}</span>
+                {i.line === undefined ? (
+                  <span>{i.label}</span>
+                ) : (
+                  <span className="k-mi-two">
+                    <span id={id}>{i.label}</span>
+                    <span id={`${id}-line`} className="k-mi-line">
+                      {i.line}
+                    </span>
+                  </span>
+                )}
                 {i.shortcut ? <kbd>{i.shortcut}</kbd> : null}
+                {/* the tick keeps its place on every item of a choice, so no name moves as the pick does */}
+                {i.checked === undefined ? null : (
+                  <span className="k-mi-tick" aria-hidden="true">
+                    {i.checked ? <CheckIcon /> : null}
+                  </span>
+                )}
               </button>,
             ];
           })}

@@ -42,6 +42,12 @@ export const thread: Record<keyof typeof en, string> = {
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "聊天",
   "thread.kind.task": "Team's work",
+  // the overlapping faces in a chat's header (item 383c4d)
+  "thread.inChat": "此聊天中的成员",
+  "thread.openMain": "打开 {name} 的主聊天",
+  "thread.openMember": "打开 {name} 的页面",
+  "thread.moreMember1": "此聊天中还有 1 位团队成员",
+  "thread.moreMembers": "此聊天中还有 {n} 位团队成员",
   // the question before a conversation is deleted for good (item 102l-6, item 368)
   "thread.chatRemoveTitle": "要删除这个聊天吗？",
   "thread.chatRemoveName": "“{title}”",

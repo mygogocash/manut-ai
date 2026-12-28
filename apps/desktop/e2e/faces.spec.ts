@@ -102,8 +102,8 @@ test.describe("in Practice", () => {
     await page.getByTestId("menu-team").click();
     await expect(page.getByTestId("page-team")).toBeVisible();
 
-    // Nam asks, and Pim is at work on one of Practice's sample jobs (item 381a: a member whose job runs is at work, as Home's Working now
-    // says); the others are free
+    // Nam asks, and Pim is at work on one of Practice's sample jobs (item 381a: a member whose job runs is at work, as Home's At work
+    // now says); the others are free
     const now = (m: string) => (m === "nam" ? { s: "ask", word: "Waiting for you" } : m === "pim" ? { s: "work", word: "Working" } : { s: "idle", word: "Free" });
     for (const [m, fill] of Object.entries(TEAM)) {
       const f = face(page, `team-${m}`, m);
@@ -163,10 +163,11 @@ test.describe("in Practice", () => {
     };
     // Each size is read until it settles: a page that has just opened may still be playing its entrance.
     await expect.poll(() => fit('[data-testid="who"] .ui-av')).toEqual([26, 26, 26, 26, 0, 0]);
-    // an answer's face is the kit's md, 32 (item 324, the design system's Message), as Home's is
+    // an answer's face is the kit's md, 32 (item 324, the design system's Message)
     await expect.poll(() => fit('[data-testid="bubble-bot"] .msg-face')).toEqual([32, 32, 32, 32, 0, 0]);
     await page.getByTestId("menu-new").click();
-    await expect.poll(() => fit('[data-testid="page-home"] .ui-av[data-face="nam"]')).toEqual([32, 32, 32, 32, 0, 0]);
+    // a row of Home's lists has the canvas's 40 (item 382c)
+    await expect.poll(() => fit('[data-testid="home-needs"] .ui-av[data-face="nam"]')).toEqual([40, 40, 40, 40, 0, 0]);
     await page.getByTestId("menu-team").click();
     // a tile's face is 44, as the team flow draws it (item 327; the row it replaced had 40)
     await expect.poll(() => fit('[data-testid="team-nam"] .ui-av')).toEqual([44, 44, 44, 44, 0, 0]);

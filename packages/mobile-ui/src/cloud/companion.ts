@@ -1,3 +1,5 @@
+import { parseMessageJob, type MessageJob } from "./given";
+
 /// The workspace's lifelong conversation with Manut (item 342, Gate G4; docs/pilot-api.md, "Chat", "The companion"), apart
 /// from how it is drawn, so each rule is tested on its own (apps/web/test/appCompanion.test.ts, test/cloudReads.test.ts).
 /// Lifted from `/app/` (apps/web/src/app/companion.ts, which now hands its `PilotApi` to it) by item 341e, so the phone reads
@@ -41,6 +43,8 @@ export type CompanionMessage = {
   seenAt?: number;
   /// The owner's message only: the text file that went with it, by name and length (the words stay on the server).
   file?: { name: string; chars: number };
+  /// A buddy message with no words of its own that says a request was given to a team member (item 383c5).
+  job?: MessageJob;
 };
 
 export type Segment = { id: string; segment: number };
@@ -81,8 +85,9 @@ function messageOf(segment: string, v: unknown): CompanionMessage | null {
   const seenAt = mine && typeof v.seenAt === "string" ? Date.parse(v.seenAt) : Number.NaN;
   const file = mine && isObj(v.file) && typeof v.file.name === "string" && typeof v.file.chars === "number" && Number.isSafeInteger(v.file.chars)
     ? { name: v.file.name, chars: v.file.chars } : null;
+  const job = !mine ? parseMessageJob(v.job) : undefined;
   return { key: `${segment}/${v.id}`, from: v.from, text: v.text, at: Number.isNaN(at) ? 0 : at,
-    ...(Number.isNaN(seenAt) ? {} : { seenAt }), ...(file ? { file } : {}) };
+    ...(Number.isNaN(seenAt) ? {} : { seenAt }), ...(file ? { file } : {}), ...(job ? { job } : {}) };
 }
 
 /// What a refused answer means, by its status and `error`.

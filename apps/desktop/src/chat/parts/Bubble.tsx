@@ -1,7 +1,7 @@
-import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
 import { getStore, type MessageItem } from "../../state/store";
 import { getDraft } from "../../app/drafts";
-import { openSpecialistPath, resolveSignedSpecialist, takeReturnRestore } from "../../pages/specialistPath";
+import { openSpecialistPath, resolveSignedSpecialist, useReturnFocus } from "../../pages/specialistPath";
 import { Avatar, SourceIcon } from "../../ui";
 import { LiveFace } from "./Typing";
 import { Markdown } from "./Markdown";
@@ -56,7 +56,7 @@ export const Bubble = memo(function Bubble({
   cost,
   queuedFor,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "kept" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "id" | "job">>;
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "kept" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "id" | "job">>;
   streaming?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
@@ -125,17 +125,7 @@ export const Bubble = memo(function Bubble({
   // Restore exact scroll offset and keyboard focus onto the signed-reply link when returning from the specialist panel (UX C03, #1157).
   const msgId = item.id ?? null;
   const hasSignedJob = item.kind === "assistant" && !streaming && Boolean(item.job);
-  useEffect(() => {
-    if (!hasSignedJob || !bot) return;
-    const shop = getStore().getState().shops.current;
-    const restore = takeReturnRestore(shop, bot, msgId);
-    if (!restore) return;
-    if (restore.scrollTop !== null) {
-      const scroller = signedLinkBtn.current?.closest<HTMLElement>(".thread");
-      if (scroller) scroller.scrollTop = restore.scrollTop;
-    }
-    signedLinkBtn.current?.focus();
-  }, [hasSignedJob, bot, msgId]);
+  useReturnFocus(hasSignedJob ? bot : undefined, msgId, signedLinkBtn);
   const step = (dir: -1 | 1) => {
     if (!flip) return;
     const to = flip.n + dir;
@@ -237,10 +227,11 @@ export const Bubble = memo(function Bubble({
           </div>
         )}
         {/* the flow's "Didn't send · Try again" (item 324), with what went wrong between: the words stay in the bubble, and
-            Try again puts them back in the box, so they go again only through the box's own send */}
+            Try again puts them back in the box, so they go again only through the box's own send. One nobody knows of (`unsure`)
+            is never said not to have gone: what is known stands alone. */}
         {item.error && (
           <div className="msg-err" data-testid="bubble-error">
-            <span>{t("ans.didntSend")} · {item.error}</span>
+            <span>{item.unsure ? item.error : `${t("ans.didntSend")} · ${item.error}`}</span>
             {onRetry && (
               <button type="button" className="msg-retry" onClick={onRetry} title={t("ans.tryTip")} data-testid="bubble-retry">
                 {t("ans.tryAgain")}

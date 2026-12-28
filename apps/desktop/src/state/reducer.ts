@@ -6,6 +6,7 @@ import { t as tr, type Lang } from "../i18n";
 import type { FirstHello, FirstRunAskState, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { FacePick } from "@manut/faces";
+import type { SentGiven } from "../lib/protocol";
 import type {
   Away,
   ApprovalChoice,
@@ -17,6 +18,7 @@ import type {
   ModelCurrent,
   ModelOptions,
   AgentBox,
+  Msg,
   PeekMsg,
   Routine,
   Automation,
@@ -24,7 +26,7 @@ import type {
   ShopLeft,
   ShopRow,
 } from "../lib/protocol";
-import { threadKey, type ThreadRow } from "../threads/types";
+import { threadKey, UNKEPT_LINE, type ThreadRow } from "../threads/types";
 import {
   isMenuPage,
   type PanelTabId,
@@ -41,8 +43,10 @@ import {
   type HelpersRestartItem,
   type ReachAskItem,
   type ShareAskItem,
+  type SystemItem,
   type Turn,
   type Chat,
+  type ChatItem,
   type ReplyChip,
   type Theme,
   type Look,
@@ -61,6 +65,8 @@ import {
   askActFields,
   askerFields,
   shopAskFields,
+  givenNoteId,
+  givenRow,
   withItems,
   rewind,
   EARLY_STATUS_MS,
@@ -166,9 +172,11 @@ export type Action =
   | { type: "local.handoff"; bot: string; id: string; now?: number; sent?: string }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction
-  | { type: "send.failed"; bot: string; id: string; error: string }
-  /** chat.send went through: the bot has the message (its "Read" mark). */
-  | { type: "send.ok"; bot: string; id: string; now: number }
+  /** The runtime did not take the message, or (`unsure`) nobody knows whether it did (the row's `unsure`). */
+  | { type: "send.failed"; bot: string; id: string; error: string; unsure?: true }
+  /** chat.send went through: the bot has the message (its "Read" mark). `given`: a member of the team has the work it asked for, and nobody
+   *  answers it in words (item 383c3c). */
+  | { type: "send.ok"; bot: string; id: string; now: number; given?: SentGiven }
   | { type: "event"; ev: BridgeEvent; now: number }
   | {
       type: "approval.resolved";
@@ -223,7 +231,8 @@ export type Action =
   | { type: "ui.firstRunAsk"; ask: FirstRunAskState }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "agentBox"; key: string; box: AgentBox | null }
-  | { type: "model.set"; bot: string; current: ModelCurrent }
+  /** The person's pick of a model or a level was taken: `change` is what they picked, `current` what is in force now. */
+  | { type: "model.set"; bot: string; current: ModelCurrent; change: { model?: string; reasoning?: string } }
   | { type: "ui.panel"; open?: boolean }
   | { type: "ui.panelTab"; tab: PanelTabId }
   | { type: "ui.run"; run: string | null }
@@ -259,7 +268,7 @@ export type Action =
   | { type: "turn.reasonMoved"; bot: string; error: string }
   /** A page of older messages read for a conversation (Show older, item 102l-6): its rows go above everything the chat holds, the
    *  ones it already holds skipped, and `older` is the cursor of the page before them (null: these reach the first message). */
-  | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number; files?: { name: string; chars: number }[] }[]; older: string | null }
+  | { type: "chat.older"; bot: string; messages: Pick<Msg, "id" | "role" | "text" | "ts" | "files" | "job" | "given">[]; older: string | null }
   /** Messages the journal kept after the last one a chat shows, put at its end (only where the chat could not be taken up live). */
   | {
       type: "chat.newer";
@@ -299,7 +308,7 @@ export type Action =
   | { type: "reach.ask"; bot: string; item: ReachAskItem }
   /** What became of a reach card: pressed yes (then the lane it opened, or what went wrong), pressed no, or gone. Only an open card
    *  changes, but for a yes's outcome. */
-  | { type: "reach.done"; bot: string; id: string; done: NonNullable<ReachAskItem["done"]>; lane?: string; thread?: string; error?: string }
+  | { type: "reach.done"; bot: string; id: string; done: NonNullable<ReachAskItem["done"]>; lane?: string; thread?: string; error?: string; unsure?: true }
   /** A share card, at the end of the asking chat (item 246, src/jobs/shareChats.ts). */
   | { type: "share.ask"; bot: string; item: ShareAskItem }
   /** What became of a share card: pressed yes (then the link's address, or what went wrong publishing), pressed no, or taken back
@@ -557,6 +566,38 @@ function onMessage(state: AppState, ev: Ev<"message">, now: number): AppState {
   return existed || onlyBlocks ? next : bumpUnread(next, bot);
 }
 
+/** The most messages of one chat remembered as answered by work given out (`Chat.gave`). The oldest is forgotten first. An answer is told again,
+ *  if ever, soon after it was told, and a person cannot send this many meanwhile. */
+const GAVE_KEPT = 50;
+
+/** Message `id` came to work that a member of the team has now (item 383c3c). The line that says so goes right under the message, where a read of
+ *  the chat has it, and what else there is to know right under the line; what was typed since stays below both. It does what a turn does for a
+ *  message that is answered in words: the chat no longer waits for one, what it cost is counted, and it is unread in a chat that is not open.
+ *  A chat that does not have the message any more gets nothing of it (its workspace is not the one shown, it was closed), and one that was
+ *  read again meanwhile has both rows by now. Told a second time, the same answer changes nothing. */
+function onGiven(state: AppState, bot: string, id: string, { line, note, cost_satang }: SentGiven): AppState {
+  const { items, gave = [] } = state.chats[bot];
+  if (gave.includes(id)) return state;
+  const row = givenRow(line);
+  const has = (of: string) => items.some((i) => i.id === of);
+  const at = items.findIndex((i) => i.kind === "user" && i.id === id);
+  // The same request sent again after its answer was lost is the same line, which the chat may show already: this message has one of its own.
+  const own = row && has(row.id) ? `${UNKEPT_LINE}${row.job.id}` : line.id;
+  const puts = row !== null && at >= 0 && !has(own);
+  const told = puts || (row !== null && has(row.id));
+  const next = touchChat(state, bot, (c) => {
+    const free = c.pendingTurn === id ? { ...c, pendingTurn: null } : c;
+    if (!told) return free;
+    const counted = { ...free, gave: [...gave, id].slice(-GAVE_KEPT), ...(cost_satang === undefined ? {} : { spent: addUsage(free.spent, { cost_satang }) }) };
+    if (!puts) return counted;
+    // two clocks: the message has this computer's time and the line the service's, and a line is never older than its message
+    const ts = Math.max(row.ts, items[at].ts);
+    const said: SystemItem[] = note ? [{ kind: "system", id: givenNoteId(own), ts, text: note }] : [];
+    return withItems(counted, [...items.slice(0, at + 1), { ...row, id: own, ts, fresh: true }, ...said, ...items.slice(at + 1)]);
+  });
+  return puts ? bumpUnread(next, bot) : next;
+}
+
 /** An ask's revision when it can be changed (item 237n): a whole revision of 1 or more together with words that are text. Anything
  *  else is an ask that offers no Change, so a broken event never shows an editor the runtime would refuse. */
 function revisionOf(ev: { words?: unknown; revision?: unknown }): number | undefined {
@@ -600,21 +641,23 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
       const nextAsker = askerFields(ev);
       const nextRecipient = ev.recipient || undefined;
       const nextCopyText = ev.copy_text;
+      const nextBatchId = ev.kind === "reply" && typeof ev.batch_id === "string" && ev.batch_id.trim() ? ev.batch_id.trim() : undefined;
       const nextAct = askActFields(ev);
       const actChanged = nextAct.how !== known.how || nextAct.amountSatang !== known.amountSatang;
-      if (!known.resolved && !known.expired && (actChanged || nextAsker.member !== known.member || nextAsker.memberId !== known.memberId || nextRecipient !== known.recipient || nextCopyText !== known.copyText)) {
+      if (!known.resolved && !known.expired && (actChanged || nextAsker.member !== known.member || nextAsker.memberId !== known.memberId || nextRecipient !== known.recipient || nextCopyText !== known.copyText || nextBatchId !== known.batchId)) {
         return withItems(
           c,
           c.items.map((i) => {
             if (i !== known) return i;
             // Drop prior optional metadata before re-applying present fields so a re-emitted request without them clears stale values.
-            const { member: _member, memberId: _memberId, recipient: _recipient, copyText: _copyText, how: _how, amountSatang: _amount, ...baseKnown } = known;
+            const { member: _member, memberId: _memberId, recipient: _recipient, copyText: _copyText, batchId: _batchId, how: _how, amountSatang: _amount, ...baseKnown } = known;
             return {
               ...baseKnown,
               ...nextAct,
               ...nextAsker,
               ...(nextRecipient ? { recipient: nextRecipient } : {}),
               ...(nextCopyText !== undefined ? { copyText: nextCopyText } : {}),
+              ...(nextBatchId ? { batchId: nextBatchId } : {}),
             };
           }),
         );
@@ -638,6 +681,7 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
         ...askerFields(ev),
         ...(ev.recipient ? { recipient: ev.recipient } : {}),
         ...(ev.copy_text !== undefined ? { copyText: ev.copy_text } : {}),
+        ...(ev.kind === "reply" && typeof ev.batch_id === "string" && ev.batch_id.trim() ? { batchId: ev.batch_id.trim() } : {}),
         ...askActFields(ev),
         ...(ev.cwd ? { cwd: ev.cwd } : {}),
         ...(typeof ev.plan === "string" && ev.plan.trim() ? { plan: ev.plan } : {}),
@@ -925,13 +969,16 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
         : state;
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
-    case "send.ok":
-      return state.chats[a.bot] ? touchChat(state, a.bot, (c) => markRead(c, a.id, a.now)) : state;
+    case "send.ok": {
+      if (!state.chats[a.bot]) return state;
+      const read = touchChat(state, a.bot, (c) => markRead(c, a.id, a.now));
+      return a.given ? onGiven(read, a.bot, a.id, a.given) : read;
+    }
     case "send.failed":
       return touchChat(state, a.bot, (c) => ({
         ...withItems(
           c,
-          c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, leaving: _l, ...m }) => ({ ...m, error: a.error }))(i) : i)),
+          c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, leaving: _l, ...m }) => ({ ...m, error: a.error, ...(a.unsure ? { unsure: a.unsure } : {}) }))(i) : i)),
         ),
         ...(c.pendingTurn === a.id ? { pendingTurn: null } : {}),
       }));
@@ -978,7 +1025,13 @@ function reduceCards(state: AppState, a: Action): AppState | undefined {
           // Connected, the conversation it opened, or what went wrong)
           c.items.map((i) =>
             i.kind === "reachAsk" && i.id === a.id && (!i.done || (i.done === "yes" && a.done === "yes"))
-              ? { ...i, done: a.done, ...(a.lane ? { lane: a.lane } : {}), ...(a.thread ? { thread: a.thread } : {}), ...(a.error ? { error: a.error } : {}) }
+              ? {
+                  ...i,
+                  done: a.done,
+                  ...(a.lane ? { lane: a.lane } : {}),
+                  ...(a.thread ? { thread: a.thread } : {}),
+                  ...(a.error ? { error: a.error, ...(a.unsure ? { unsure: a.unsure } : {}) } : {}),
+                }
               : i,
           ),
         ),
@@ -1181,7 +1234,9 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
       if (!state.chats[a.bot]) return state;
       return touchChat(state, a.bot, (c) => {
         const have = new Set(c.items.map((i) => i.id));
-        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text, ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}) }));
+        const rows: ChatItem[] = a.messages
+          .filter((m) => !have.has(m.id))
+          .map((m) => givenRow(m) ?? { kind: m.role, id: m.id, ts: m.ts, text: m.text, ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}) });
         const { older: _older, ...rest } = withItems(c, [...rows, ...c.items]);
         return a.older === null ? rest : { ...rest, older: a.older };
       });
@@ -1291,7 +1346,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
     case "shops.switching":
       return state.shops.switching === a.to ? state : { ...state, shops: { ...state.shops, switching: a.to } };
     case "shop.switched": {
-      // Every page shows another shop now: what the last one's pages showed goes (its chats, threads, schedules, places),
+      // Every page shows another shop now: what the last one's pages showed goes (its chats, threads, schedules, places, models),
       // and is read again for the new one. Every shop's asks stay, since Needs you is one across the shops.
       const chats = Object.fromEntries(
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
@@ -1313,7 +1368,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         customizeNight: null,
         draft,
       };
-      return { ...state, botsRead: "pending", chats, threads: {}, hiddenThreads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
+      return { ...state, botsRead: "pending", chats, threads: {}, hiddenThreads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, models: {}, unread: {}, replyTo: {}, ui };
     }
     case "drafts.cleared": {
       // A deliberate sign-out (item 377): the messages each chat holds to send after its running answer, and the steers that may not have
@@ -1386,6 +1441,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         model: a.current.model,
         provider: a.current.provider,
         reasoning: a.current.reasoning,
+        picked: { ...c.picked, ...(a.change.model === undefined ? {} : { model: true }), ...(a.change.reasoning === undefined ? {} : { reasoning: true }) },
       }));
       return {
         ...next,

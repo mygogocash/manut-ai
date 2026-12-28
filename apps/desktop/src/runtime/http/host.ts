@@ -79,6 +79,7 @@ import { budgetHandlers } from "./budget";
 import { workspaceHandlers } from "./workspace";
 import { answerStyleHandlers } from "./answerStyle";
 import { consentHandlers } from "./consent";
+import { suggestionHandlers } from "./suggestions";
 import { googleHandlers } from "./google";
 import { lastRunRow, routineWaitingForYou, shopRoutines, teamRoutineRow, type RoutineRowContext } from "./customize";
 import { closingFor, helperNames, RECENT_PATH, recentOf, type AskedOf, type DecidedContext } from "./decided";
@@ -355,7 +356,7 @@ const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pa
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
-const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide", "thread.rename", "thread.auto_title"]);
+const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "chat.suggestion.dismiss", "chat.suggestion.accept", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide", "thread.rename", "thread.auto_title"]);
 
 export class HttpHost {
   readonly session: ApiSession;
@@ -677,7 +678,7 @@ export class HttpHost {
     }
     const was = this.snapshot;
     // when the shop shown is one the person left, another is shown instead, and a file held at it is dropped as at a switch
-    if (left.some((l) => l.shop === (was?.viewing ?? this.viewing))) this.chat.dropFiles();
+    if (left.some((l) => l.shop === (was?.viewing ?? this.viewing))) this.chat.shopMoved();
     for (const { shop, departure } of left) {
       const row = partOf(was, shop)?.shop ?? listed.find((r) => r.id === shop) ?? { id: shop, name: "", owner: "", role: "helper" as const };
       this.departed = [{ shop: row, departure }, ...this.departed.filter((d) => d.shop.id !== shop)];
@@ -1218,7 +1219,7 @@ export class HttpHost {
     if (!snapshot?.shops || !part) throw notFound();
     if (snapshot.viewing === shop) return {};
     // a file held for Manut's next message was attached at the shop shown until now, and never goes to another's chat
-    this.chat.dropFiles();
+    this.chat.shopMoved();
     this.viewing = shop;
     this.snapshot = this.atShops(snapshot.shops, snapshot.unreadable, snapshot.readAt);
     this.emit({ event: "shops.update", bot: TEAM });
@@ -1239,7 +1240,7 @@ export class HttpHost {
     const made = await this.shopSessions.make({ name, ownerName, template: p.template });
     if (made.kind === "made") {
       // the made shop is shown from now on, so a file held at the shop shown until now never goes to its chat
-      this.chat.dropFiles();
+      this.chat.shopMoved();
       this.viewing = made.shop.id;
       await this.refresh().catch(() => undefined);
       return { shop: made.shop, ...(made.teamWaits ? { teamWaits: true as const } : {}) };
@@ -2285,6 +2286,9 @@ export class HttpHost {
       write: (shop, path, body) => this.shopSessions.write(shop, path, body),
       emit: (ev) => this.emit(ev),
       now: () => this.now(),
+      wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+      readAgain: () => void this.refresh().catch(() => undefined),
+      called: (shop, member) => this.nameHeld(shop, member) ?? memberName(member),
     };
   }
 
@@ -2601,6 +2605,14 @@ export class HttpHost {
       }),
       // Settings › Permission: the shop's consent to cloud work, read, given and withdrawn with the owner's session (consent.ts).
       ...consentHandlers(this.ownerLink()),
+      // Manut's proactive job suggestions (item 383e, suggestions.ts): owner-only, behind chatJobs.
+      ...suggestionHandlers(this.ownerLink(), {
+        now: () => this.now(),
+        called: (shop, name) => this.nameHeld(shop, name) ?? memberName(name),
+        accepted: () => void this.refresh().catch(() => undefined),
+        rememberThread: (shop, thread) => this.chat.acceptThread(shop, thread),
+        onForget: (clear) => this.onForget.push(clear),
+      }),
       // Settings › How Manut answers: per-workspace tone, length and bounded instructions (item 237x, answerStyle.ts).
       ...answerStyleHandlers(this.ownerLink()),
       // The owner's link code, asked for with the sign-in and handed to the page that asked: held nowhere here (ownerCode.ts).

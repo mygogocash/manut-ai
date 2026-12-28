@@ -1,5 +1,6 @@
 // The chat box (item 80, the owner's "please make chat feature support model, effort, approval, add context"): the same
-// four in Kit's chat and in Buddy's. The model with its effort beside it, from what the person's own agent listed; the
+// four in Kit's chat and in Buddy's. The model with its effort beside it, from what the person's own agent listed (in Buddy's chat the
+// button beside Send names them once the person has picked, and says "Any AI" until then: item 382d, e2e/quiet-box.spec.ts); the
 // approval level, offering only the agent's own presets (and, in a coding chat, Kit's dial for the project); and a + that
 // opens Add context with Files, Folder, Mention (Buddy's chat only) and Actions. Kit's chat runs on the stand-in coding
 // agent of src/sessions/host.ts, as kit-lanes.spec.ts's do; Buddy's on Practice, the app's own runtime, whose Buddy
@@ -139,13 +140,14 @@ test.describe("Manut's chat in Practice", () => {
 
   test("starts careful, with no model of ours: the agent's own list once it has started, and each choice goes to it", async ({ page }) => {
     await expect(page.getByTestId("head-right").getByTestId("model-pill")).toHaveCount(0);
-    await expect(box(page).getByTestId("model-label")).toHaveText("Claude Code");
+    await expect(box(page).getByTestId("model-label")).toHaveText("Any AI");
     await expect(page.getByTestId("box-approval")).toHaveText("Ask");
     // the chip is a button that reads its value (the flow's keyboard line: "Approval level: asks first"), and says it opens a dialog
     await expect(page.getByTestId("box-approval")).toHaveAttribute("aria-label", "Approval level: Ask");
     await expect(page.getByRole("button", { name: "Approval level: Ask" })).toHaveAttribute("aria-haspopup", "dialog");
     await box(page).getByTestId("model-pill").click();
-    // nothing listed yet: the card says why in the slider's place, and so does the list behind its title
+    // nothing listed yet: the card names who answers and says why in the slider's place, and so does the list behind its title
+    await expect(page.getByTestId("effort-model")).toHaveText("Claude Code");
     await expect(page.getByTestId("effort-none")).toHaveText("Claude Code lists its models once it has started. Send a message, then pick one here.");
     await page.getByTestId("effort-title").click();
     await expect(page.getByTestId("model-empty")).toHaveText("Claude Code lists its models once it has started. Send a message, then pick one here.");
@@ -154,9 +156,12 @@ test.describe("Manut's chat in Practice", () => {
     await page.getByTestId("composer").fill("hi");
     await page.getByTestId("composer").press("Enter");
     await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: hi");
-    await expect(box(page).getByTestId("model-label")).toHaveText("Opus 5.5");
-    await expect(box(page).getByTestId("reasoning-label")).toHaveText("High");
+    // what it runs of its own accord is on the card; the button stays as it is, since the person has picked nothing
     await box(page).getByTestId("model-pill").click();
+    await expect(page.getByTestId("effort-model")).toHaveText("Opus 5.5");
+    await expect(page.getByTestId("effort-level")).toHaveText("High");
+    await expect(box(page).getByTestId("model-label")).toHaveText("Any AI");
+    await expect(box(page).getByTestId("reasoning-label")).toHaveCount(0);
     await page.getByTestId("effort-title").click();
     await expect(page.getByTestId("model-opt")).toHaveText(["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]);
     await page.getByTestId("model-opt").filter({ hasText: "Haiku 5.5" }).click();

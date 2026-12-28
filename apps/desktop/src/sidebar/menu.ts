@@ -9,11 +9,12 @@
 // Which row is lit: Home marks New chat, the lead's own chat marks Manut (it is Manut's place: its first-week questions and
 // its updates arrive there) or the character Manut talks as there, any other member's main chat and their page on My team
 // mark that member, My team itself marks its heading, the Code page and its places mark Code, Library marks its own row, and
-// More's pages mark More. A thread, a job, History and Settings mark none.
+// More's pages mark More. A chat of its own marks its row among the chats (Sidebar.tsx) and none of these. A job, History and
+// Settings mark none.
 import type { Bot } from "../lib/protocol";
 import type { MenuPage, Ui } from "../state/store";
-import type { ThreadRow } from "../threads/types";
-import { arrange, threadRowKey, type RowMarks } from "./rows";
+import { isTeamWork, type ThreadRow } from "../threads/types";
+import { arrange, threadRowKey, type RowMark, type RowMarks } from "./rows";
 
 /** A page of the menu's world. New is the row whose page is Home, so Home itself is not a row's name. The command palette's
  *  Go to rows and the pages' empty states name these. */
@@ -53,7 +54,7 @@ export function moreEntries(helper: boolean): MoreEntry[] {
 /** Whose row a member's is: Manut's for the lead, else their own. */
 const rowOf = (member: string, lead: string | null): TeamSideRow => (member === lead ? "manut" : `member:${member}`);
 
-/** The row lit (`aria-current="page"`) for what the main column shows, or null when none is. `lead` is the member Manut's row
+/** The row lit (`aria-current="page"`) for what the main column shows, or null when none of these is. `lead` is the member Manut's row
  *  opens (`homeBot`). `open` is what the view alone does not say: the member whose page My team has open (pages/memberShown.ts), and the
  *  character Manut talks as in the lead's chat. */
 export function currentRow(
@@ -66,8 +67,8 @@ export function currentRow(
     case "home":
       return "new";
     case "chat":
-      // A thread is a conversation, not a place in the menu. Before any member is open the app is still starting,
-      // and it starts on Home.
+      // A chat of its own is lit among the chats, as a conversation and not a place in the menu. Before any member is open the app
+      // is still starting, and it starts on Home.
       if (ui.thread) return null;
       if (selectedBot === null) return "new";
       return selectedBot === lead && open.character ? `character:${open.character}` : rowOf(selectedBot, lead);
@@ -115,7 +116,7 @@ export function currentMore(ui: Pick<Ui, "view" | "settingsPage">): MoreEntry | 
   }
 }
 
-/** The member Home's Chat and Team modes talk to: the one the runtime marks as its default (Buddy in the demo), else
+/** The member Home's box sends to unless changed: the one the runtime marks as its default (Manut in Practice), else
  *  the first listed member, so the ask box always reaches someone while there is a team. */
 export function homeBot(bots: readonly Pick<Bot, "name" | "is_default">[], listed: readonly string[]): string | null {
   return bots.find((b) => b.is_default)?.name ?? listed[0] ?? null;
@@ -129,8 +130,8 @@ export interface MemberThread {
   ts: number;
 }
 
-/** Every thread of the listed members, newest activity first: what Recent and History both list. A thread counts
- *  from its start until something happens in it; members outside the list are left out, as the menu lists the team. */
+/** Every thread of the listed members, newest activity first: what History lists, and what Recent picks from (`recentParts`). A
+ *  thread counts from its start until something happens in it; members outside the list are left out, as the menu lists the team. */
 export function threadsNewestFirst(threads: Readonly<Record<string, readonly ThreadRow[]>>, members: readonly string[]): MemberThread[] {
   const all: MemberThread[] = [];
   for (const bot of members) for (const row of threads[bot] ?? []) all.push({ bot, row, ts: Math.max(row.last ?? 0, row.started_at ?? 0) });
@@ -161,6 +162,12 @@ export function recentThreads(threads: Readonly<Record<string, readonly ThreadRo
     .map(({ bot, row, ts }) => ({ bot, thread: row.thread, title: row.title, ts }));
 }
 
+/** Whether Recent lists a row: it holds the chats alone (item 383c4c). Beside them the connected runtime gives the team's newest jobs, so
+ *  a request would stand there twice, as the chat it was asked in and as the job, and the jobs of a busy team would bury the chats. A job
+ *  is found where its member is: in the team above the chats, on their page, on Home, in Needs you while it waits, and through Search. One
+ *  that the person pinned stays where they put it. */
+const inRecent = (row: ThreadRow, mark: RowMark | undefined): boolean => !isTeamWork(row) || mark?.pinned !== undefined;
+
 /** What Recent lists, in its three parts (item 76): the pinned chats on top, in the order they were pinned, then the `n` newest
  *  that are not snoozed, settled or archived, then the settled ones, which sit below, small and quiet. A snoozed chat is left out
  *  until its time, and every archived one for good (History's Archive lists it). A chat that needs the person is in the middle part
@@ -185,7 +192,9 @@ export function recentParts(
   opts: { working?: (bot: string, row: ThreadRow) => boolean; group?: boolean } = {},
 ): RecentParts {
   const working = opts.working ?? (() => false);
-  const all = threadsNewestFirst(threads, members).map((e) => ({ key: threadRowKey(e.bot, e.row.thread), needs: needs(e.bot, e.row), working: working(e.bot, e.row), e }));
+  const all = threadsNewestFirst(threads, members)
+    .filter((e) => inRecent(e.row, marks[threadRowKey(e.bot, e.row.thread)]))
+    .map((e) => ({ key: threadRowKey(e.bot, e.row.thread), needs: needs(e.bot, e.row), working: working(e.bot, e.row), e }));
   const places = arrange(all, marks, now);
   const of = (x: (typeof all)[number]): RecentThread => ({ bot: x.e.bot, thread: x.e.row.thread, title: x.e.row.title, ts: x.e.ts, working: x.working, ...(x.needs ? { needs: true } : {}), ...(x.e.row.kind ? { kind: x.e.row.kind } : {}), ...(x.e.row.link ? { link: x.e.row.link } : {}) });
   // a chat that needs the person stays in Recent whatever else it is doing

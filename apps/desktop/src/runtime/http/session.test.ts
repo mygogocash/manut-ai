@@ -246,7 +246,7 @@ describe("authorised reads", () => {
     const { session, api, vault, c } = setup(stored(start));
     api.on("POST", "/v1/auth/refresh", "offline").on("GET", "/v1/schedules", { status: 200, json: {} });
     c.pass(3600_000);
-    expect(await session.read("/v1/schedules")).toEqual({ kind: "offline" });
+    expect(await session.read("/v1/schedules")).toEqual({ kind: "offline", unsent: true });
     expect(api.to("GET", "/v1/schedules")).toEqual([]);
     expect(kept(vault)?.refreshToken).toBe("refresh-1");
     expect(session.state.kind).toBe("signed_in");
@@ -263,11 +263,11 @@ describe("authorised reads", () => {
       .on("GET", "/v1/f", { status: 404, text: "" });
     expect(await session.read("/v1/a")).toEqual({ kind: "offline" });
     expect(await session.read("/v1/b")).toEqual({ kind: "unavailable", status: 502 });
-    // A 5xx that carries the API's own code keeps it, so Google's 503 google_not_configured is no outage; one with no code, or
-    // a code that is not text, says none.
-    api.on("GET", "/v1/g", { status: 503, json: { error: "google_not_configured" } });
+    // A 5xx that carries the API's own code keeps it, so Google's 503 google_not_configured is no outage, and keeps what else it said, since
+    // a job that could not be started says there whose work it was (item 383c3c); one with no code, or a code that is not text, says none.
+    api.on("GET", "/v1/g", { status: 503, json: { error: "google_not_configured", job: { kind: "post", member: "pim" } } });
     api.on("GET", "/v1/h", { status: 500, json: { error: 7 } });
-    expect(await session.read("/v1/g")).toEqual({ kind: "unavailable", status: 503, code: "google_not_configured" });
+    expect(await session.read("/v1/g")).toEqual({ kind: "unavailable", status: 503, code: "google_not_configured", json: { error: "google_not_configured", job: { kind: "post", member: "pim" } } });
     expect(await session.read("/v1/h")).toEqual({ kind: "unavailable", status: 500 });
     expect(await session.read("/v1/c")).toEqual({ kind: "refused", status: 403, code: "feature_disabled", json: { error: "feature_disabled", feature: "officeInbound" } });
     expect(await session.read("/v1/d")).toEqual({ kind: "unavailable", status: 200 });
@@ -279,6 +279,40 @@ describe("authorised reads", () => {
     const { session, api } = setup();
     expect(await session.read("/v1/schedules")).toEqual({ kind: "signed_out" });
     expect(api.calls).toEqual([]);
+  });
+
+  it("says that a request never reached the API only when that is known (item 383c3b)", async () => {
+    const start = clock().now();
+    // the shell never reached the host
+    const never = setup(stored(start));
+    never.api.on("POST", "/v1/a", "unsent");
+    expect(await never.session.write("/v1/a", {})).toEqual({ kind: "offline", unsent: true });
+    // the request went out, and its answer was lost, was no answer or could not be made out
+    for (const [answer, said] of [
+      ["offline", { kind: "offline" }],
+      ["failed", { kind: "unavailable" }],
+      [{ status: 502, text: "bad gateway" }, { kind: "unavailable", status: 502 }],
+    ] as const) {
+      never.api.on("POST", "/v1/a", answer);
+      expect(await never.session.write("/v1/a", {}), JSON.stringify(answer)).toEqual(said);
+    }
+    // the sign-in could not be renewed first, whatever came of that: the request itself was never sent
+    for (const [answer, said] of [
+      ["offline", { kind: "offline", unsent: true }],
+      ["unsent", { kind: "offline", unsent: true }],
+      [{ status: 503, json: { error: "auth_unavailable" } }, { kind: "unavailable", unsent: true }],
+    ] as const) {
+      const { session, api, c } = setup(stored(start));
+      api.on("POST", "/v1/auth/refresh", answer);
+      c.pass(3600_000 - REFRESH_EARLY_MS + 1);
+      expect(await session.write("/v1/a", {}), JSON.stringify(answer)).toEqual(said);
+      expect(api.to("POST", "/v1/a")).toEqual([]);
+      // the same after a 401, which the API answers before it reads what was sent
+      const refused = setup(stored(start));
+      refused.api.on("POST", "/v1/a", { status: 401, json: { error: "unauthorized" } }).on("POST", "/v1/auth/refresh", answer);
+      expect(await refused.session.write("/v1/a", {}), `401, ${JSON.stringify(answer)}`).toEqual(said);
+      expect(refused.api.to("POST", "/v1/a")).toHaveLength(1);
+    }
   });
 
   it("ends the session at once for a helper the owner removed: no refresh can bring that back", async () => {
@@ -347,7 +381,7 @@ describe("authorised writes", () => {
     api.on("POST", PATH, "offline");
     expect(await session.write(PATH, BODY)).toEqual({ kind: "offline" });
     api.on("POST", PATH, { status: 503, json: { error: "approvals_unavailable" } });
-    expect(await session.write(PATH, BODY)).toEqual({ kind: "unavailable", status: 503, code: "approvals_unavailable" });
+    expect(await session.write(PATH, BODY)).toEqual({ kind: "unavailable", status: 503, code: "approvals_unavailable", json: { error: "approvals_unavailable" } });
     expect(api.to("POST", PATH)).toHaveLength(2);
   });
 

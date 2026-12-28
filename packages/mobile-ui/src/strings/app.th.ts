@@ -432,6 +432,7 @@ export const th: AppStrings = {
     passOnBadNote: "เขียนโน้ตได้ไม่เกิน 500 ตัวอักษร",
     passOnFailed: "ส่งต่อตอนนี้ไม่ได้ ลองอีกครั้งในอีกสักครู่",
     seen: "อ่านแล้ว",
+    gaveTo: (who) => `Manut มอบงานนี้ให้ ${who}`,
     attach: attachTh,
   },
 
@@ -568,5 +569,6 @@ export const th: AppStrings = {
     messages: "ข้อความ",
     cut: "คำตอบนี้ถูกตัดให้สั้นลง",
     earlier: "ดูข้อความก่อนหน้า",
+    gaveTo: (who) => `Manut มอบงานนี้ให้ ${who}`,
   },
 };

@@ -60,6 +60,7 @@ import { find } from "./en/find";
 import { folderPerm } from "./en/folderPerm";
 import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
+import { given } from "./en/given";
 import { google } from "./en/google";
 import { gpt } from "./en/gpt";
 import { gptoffer } from "./en/gptoffer";
@@ -107,6 +108,7 @@ import { mp } from "./en/mp";
 import { nav } from "./en/nav";
 import { nc } from "./en/nc";
 import { needs } from "./en/needs";
+import { news } from "./en/news";
 import { nextstep } from "./en/nextstep";
 import { note } from "./en/note";
 import { older } from "./en/older";
@@ -273,6 +275,7 @@ export const en = {
   ...folderPerm,
   ...gate,
   ...gathered,
+  ...given,
   ...google,
   ...gpt,
   ...gptoffer,
@@ -320,6 +323,7 @@ export const en = {
   ...nav,
   ...nc,
   ...needs,
+  ...news,
   ...nextstep,
   ...note,
   ...older,

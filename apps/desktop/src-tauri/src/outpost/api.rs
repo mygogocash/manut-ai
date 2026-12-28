@@ -180,7 +180,7 @@ impl HttpApi {
     fn post(&self, path: &str, body: serde_json::Value) -> Result<String, ApiError> {
         match api_link::request(&format!("{}{path}", self.origin), "POST", Some(&self.credential), Some(&body.to_string())) {
             Ok(answer) => status_of(answer.status).map(|()| answer.body),
-            Err(LinkError::Offline) => Err(ApiError::Offline),
+            Err(LinkError::Unsent | LinkError::Offline) => Err(ApiError::Offline),
             Err(LinkError::Failed(_)) => Err(ApiError::Unavailable),
         }
     }
@@ -289,7 +289,7 @@ impl OutpostApi for HttpApi {
         let (status, answer) = match api_link::request_sealed(&format!("{}/v1/outposts/steps", self.origin), "POST",
             Some(&self.credential), Some(&body)) {
             Ok(answer) => answer,
-            Err(LinkError::Offline) => return Err(ApiError::Offline),
+            Err(LinkError::Unsent | LinkError::Offline) => return Err(ApiError::Offline),
             Err(LinkError::Failed(_)) => return Err(ApiError::Unavailable),
         };
         status_of(status)?;
@@ -301,7 +301,7 @@ impl OutpostApi for HttpApi {
         let (status, answer) = match api_link::request_sealed(&format!("{}/v1/outposts/redeem", self.origin), "POST",
             Some(&self.credential), Some(&body)) {
             Ok(answer) => answer,
-            Err(LinkError::Offline) => return Err(ApiError::Offline),
+            Err(LinkError::Unsent | LinkError::Offline) => return Err(ApiError::Offline),
             Err(LinkError::Failed(_)) => return Err(ApiError::Unavailable),
         };
         status_of(status)?;
@@ -388,6 +388,18 @@ mod tests {
             "\"\\udd11\"", "\"\\ud83d\\u0041\"", "\"line\nbreak\"", "\"trail\\\""] {
             assert!(unescape(bad).is_none(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_host_that_was_never_reached_is_offline_on_every_ask() {
+        // The shell tells the page a request that never left from one whose answer was lost; the outpost waits the same after either.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        drop(listener);
+        let api = HttpApi::new(&origin, "shop-1", "out-1", "mo1_tok");
+        assert_eq!(api.heartbeat(), Err(ApiError::Offline));
+        assert!(matches!(api.steps(), Err(ApiError::Offline)));
+        assert!(matches!(api.redeem("grant-1"), Err(ApiError::Offline)));
     }
 
     #[test]

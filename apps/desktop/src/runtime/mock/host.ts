@@ -1751,8 +1751,8 @@ export class MockHost {
 
   private scriptThread(key: string, text: string): void {
     this.schedule(key, [
-      ...this.tool(key, this.nextId("tool"), "read_notes", "this thread", 80, 300),
-      [360, () => this.say(key, `Here is a sample answer in this thread. You said: ${text}`)],
+      ...this.tool(key, this.nextId("tool"), "read_notes", "this chat", 80, 300),
+      [360, () => this.say(key, `Here is a sample answer in this chat. You said: ${text}`)],
       [460, () => this.endTurn(key, "done")],
     ]);
   }
@@ -2156,6 +2156,8 @@ export class MockHost {
         const title = p.title?.trim() ?? "";
         this.folders.set(thread, { bot: b.name, cwd: p.cwd ?? "", open: true, stored: thread, thread: true, title, ...(title ? { titleCustom: true } : {}), titleGen: 0, started: this.now(), archived: false, key: ownKey });
         this.threadHistory.set(thread, []);
+        // a chat of Manut's own goes on with the AI picked in his main chat (item 383c4b); no other member answers through an agent here
+        if (b.name === "buddy") this.mind.begin?.(turnKey(b.name, thread), b.name);
         this.soon(() => this.broadcast({ event: "thread.added", bot: b.name, thread, title }));
       }
       const f = this.folders.get(thread)!;
@@ -2441,7 +2443,7 @@ export class MockHost {
     "jobs.list": () => ({
       jobs: this.jobs
         .map((j) => this.jobView(j))
-        .map(({ id, title, bot, stage, at, rev }) => ({ id, title, bot, stage, at, ...(rev !== undefined ? { rev } : {}) }))
+        .map(({ id, title, bot, stage, at, rev, tookSeconds }) => ({ id, title, bot, stage, at, ...(rev !== undefined ? { rev } : {}), ...(tookSeconds !== null ? { tookSeconds } : {}) }))
         .sort((x, y) => y.at - x.at),
     }),
     "jobs.get": (p) => {
@@ -2852,6 +2854,10 @@ export class MockHost {
       if (typeof p.cloudWork !== "boolean") throw new OpError("invalid_request", "Say true to allow cloud work or false to take it back.");
       return this.consent.set(p.shop, p.cloudWork, this.now());
     }),
+    // ---- Manut's proactive job suggestions (item 383e): cloud-only behind chatJobs; Practice returns none.
+    "chat.suggestion": () => ({ shop: this.shop, suggestion: null }),
+    "chat.suggestion.dismiss": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "chat.suggestion.accept": () => { throw new OpError("not_yet", t("rt.notYet")); },
 
     // ---- Settings › How Manut answers (item 237x): readable by both owner and helper (read-only on HELPED_SHOP),
     // writable by owner alone with validation and approval-invariance refusal.

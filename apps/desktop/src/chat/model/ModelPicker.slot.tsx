@@ -1,13 +1,16 @@
-// A member's model and reasoning: `● <Model> | <Reasoning> ⌄` opens a popover with the providers' models and a
+// A member's model and reasoning: `<Model> | <Reasoning> ⌄` opens a popover with the providers' models and a
 // reasoning control. It sits in the chat box (item 85f moved it there from the header, beside where item 80 put
 // Buddy's), as a quiet button whose menu opens above the box. Changes go to `chat.set_model` for the bot's main chat; when the bridge refuses
 // (e.g. `unsupported`) the old value stays and a one-line note says to change it in Hermes.
+// Since item 382d it stands at the row's end beside Send, as Buddy's does (chat/box/AgentBox.tsx), with no maker's mark or dot on it. In Practice
+// a member answers from the demo, on a model nobody picked: the button says "Any AI" until the person picks one. A model of the person's own
+// setup (their gateway's) and one the team pays for are said by name from the start.
 // The list has a search field (focused on open; Up/Down/Enter pick, Esc closes) and one chip per vendor.
 // Buddy's menu on the connected runtime for a team the person owns (item 238ib) is the same list with each model's price under its
 // name, in baht from whole satang; the choice is the whole team's, so it has no reasoning control and its footer says so. `prices` in
 // the options says it, and only the owner's session is ever answered them (runtime/http/chatModel.ts).
-// A bot Hermes says cannot answer (ready.ts, the chat's connect block) has a gray dot, not the green one, and an
-// empty list says so instead of "No models match": a new user sent here by the installer has nothing to pick yet.
+// A bot Hermes says cannot answer (ready.ts) is said by the line above the box and the chat's connect block, and an empty list here says so
+// too instead of "No models match": a new user sent here by the installer has nothing to pick yet.
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./model.css";
 import "../box/box.css";
@@ -20,18 +23,17 @@ import { levelOptions, reasoningLabel } from "./levels";
 import { filterRows, modelRows, vendorsPresent, type ModelRow } from "./modelSearch";
 import { t, tx } from "../../i18n";
 import { composing } from "../../lib/ime";
-import { canPickTeamModel } from "../../lib/shops";
-import { BUDDY } from "../../lib/lead";
 import { runtimeKind } from "../../runtime";
 import { priceWords } from "../../runtime/http/chatModel";
 import { useBotReady } from "../connect/ready";
 import { offerModelMenu } from "../box/askModel";
+import { picksTeamModel } from "./teamModel";
 
 export const slot = "modelPicker";
 
 type Change = { model?: string; provider?: string; reasoning?: string };
 
-export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["modelPicker"]) {
+export default function ModelPicker({ bot, chat, inBox = false, chatKey = bot.name }: SlotProps["modelPicker"]) {
   const s = useStore();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -39,11 +41,17 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
   const opts = s.models[bot.name];
   const team = opts?.prices !== undefined;
   // Buddy at a team the person owns, before its menu has been read: read it as the box opens, so the pill names the model at once
-  const ownsTeam = bot.name === BUDDY && canPickTeamModel(s.shops, runtimeKind() === "http");
+  const ownsTeam = picksTeamModel(bot.name, s.shops);
   // the team's own choice is what the API holds now, never a chat's earlier one from another team
   const model = (team && opts?.current.model) || chat?.model || opts?.current.model || bot.model;
   const provider = (team && opts?.current.provider) || chat?.provider || opts?.current.provider || bot.provider;
   const reasoning = team ? "" : chat?.reasoning || opts?.current.reasoning || "";
+  // What counts as chosen: in Practice only what the person picked. The button says it, and the menu marks it, so a press on the model or the
+  // level that runs of its own accord picks it as any other.
+  const demo = runtimeKind() === "mock";
+  const chosen = !demo || !!chat?.picked?.model;
+  const words = chosen ? model || t("mp.pick") : t("box.anyAi");
+  const level = demo && !chat?.picked?.reasoning ? "" : reasoning;
   const offline = bot.status === "offline";
   const noAccount = useBotReady(bot.name).status === "not";
   const [query, setQuery] = useState("");
@@ -54,14 +62,14 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
   const rows = useMemo(() => modelRows(opts?.providers ?? []), [opts]);
   const vendors = useMemo(() => vendorsPresent(rows), [rows]);
   const shown = useMemo(() => filterRows(rows, query, vendor), [rows, query, vendor]);
-  const isOn = (r: ModelRow) => r.model === model && r.provider.slug === provider;
+  const isOn = (r: ModelRow) => chosen && r.model === model && r.provider.slug === provider;
 
   useEffect(() => {
     setOpen(false);
     setNote(null);
   }, [bot.name]);
   // the thread's "Try a faster model" (chat/box/askModel.ts) opens this list; the person picks in it as ever
-  useEffect(() => offerModelMenu(bot.name, () => setOpen(true)), [bot.name]);
+  useEffect(() => offerModelMenu(chatKey, () => setOpen(true)), [chatKey]);
   useEffect(() => {
     if (!open) return;
     setQuery("");
@@ -128,6 +136,8 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
     else groups.push({ slug: r.provider.slug, name: r.provider.name, rows: [{ r, i }] });
   });
 
+  // called what every chat's button beside Send is (chat/box/AgentBox.tsx)
+  const title = t("box.aiTitle");
   return (
     <div className={inBox ? "bx-w" : "mp-wrap"}>
       <button
@@ -137,24 +147,18 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={t("mp.title")}
+        title={title}
+        aria-label={`${title}: ${words}${level ? ` · ${reasoningLabel(level)}` : ""}`}
         data-testid="model-pill"
       >
-        <span
-          className="mp-mk"
-          title={offline ? t("bot.offline") : noAccount ? t("cn.needs", { bot: bot.display_name }) : t("bot.online")}
-        >
-          <ModelIcon model={model} provider={provider} size={14} />
-          <span className={`mp-d${offline || noAccount ? "" : " live"}`} aria-hidden="true" data-testid="model-dot" />
+        <span className="mp-l" title={words} data-testid="model-label">
+          {words}
         </span>
-        <span className="mp-l" title={model || undefined} data-testid="model-label">
-          {model || t("mp.pick")}
-        </span>
-        {reasoning && (
+        {level && (
           <>
             <span className="sep" />
             <span className="eff" data-testid="reasoning-label">
-              {reasoningLabel(reasoning)}
+              {reasoningLabel(level)}
             </span>
           </>
         )}
@@ -167,7 +171,7 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
           // Esc hands focus back to the model button instead of dropping it on the page.
           if (why === "escape") pillRef.current?.focus();
         }}
-        label={t("mp.title")}
+        label={title}
         width={320}
         side={inBox ? "top" : "bottom"}
         className={inBox ? "mp-pop bx-pop" : "mp-pop"}
@@ -233,7 +237,8 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
                         onMouseMove={() => i !== active && setActive(i)}
                         data-testid="model-opt"
                       >
-                        <ModelIcon model={r.model} provider={`${r.provider.slug} ${r.provider.name}`} size={13} />
+                        {/* the makers' marks tell a gateway's long list apart; a team's few and the demo's two are plain names */}
+                        {!team && !demo && <ModelIcon model={r.model} provider={`${r.provider.slug} ${r.provider.name}`} size={13} />}
                         <span className="mp-n">
                           {r.model}
                           {opts.prices?.[r.model] && (
@@ -257,7 +262,7 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
               <div className="mp-h mp-h2">{t("mp.reasoning")}</div>
               <Modes
                 label={t("mp.reasoning")}
-                value={reasoning}
+                value={level}
                 options={levelOptions(opts?.reasoning_levels)}
                 onChange={(r) => void apply({ reasoning: r })}
                 disabled={busy || offline}

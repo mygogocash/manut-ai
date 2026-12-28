@@ -43,8 +43,8 @@ the reach cards over them (C).
 - **What reaches the model is fenced and masked.** What the shop knows (`/v1/memory`) goes in as item 97's kind of fenced
   context, customers' words marked as customers' (never instructions), keys masked as every text the app hands a model
   is. The owner's own words are the only instructions.
-- **Kept with the shop, and gone with it.** Messages are kept in the shop's TenantObject, 1,000 a thread and 50 threads at
-  most, and are part of the shop's export and its deletion (`DELETE /v1/tenant/data` and the owner's deletion link
+- **Kept with the shop, and gone with it.** Messages are kept in the shop's TenantObject, 1,000 a thread and 500 threads at
+  most (50 until item 383c1), 50,000 in all of them together, and are part of the shop's export and its deletion (`DELETE /v1/tenant/data` and the owner's deletion link
   already wipe the tenant: chats join that wipe and the export, with tests). Nothing is logged but codes and ids.
 - **Limits.** A message is at most 8,000 characters; a shop at most 60 messages an hour (the gateway's cap is the money
   limit; this is the abuse limit). At the door, before the session is checked, one source address may make 60 calls a minute
@@ -115,8 +115,13 @@ owner (`docs/decisions/102l-connected-chat.md`). Where it differs from the desig
 - **Nothing kept for a refusal.** A message is let through (thread, caps and the hour) before the call, and kept with
   Buddy's answer only after it, so a gateway refusal leaves the thread as it was. A let-through message counts against the
   hour whatever the gateway answers.
-- **Full is refused.** At 50 threads a new one is refused (409 `threads_full`); a thread that cannot take two more messages
-  is refused the next (409 `thread_full`). Nothing is dropped to make room.
+- **Full is refused.** At 500 threads (50 until item 383c1) a new one is refused (409 `threads_full`); a thread that cannot take two
+  more messages is refused the next (409 `thread_full`), and so is every one of them once they hold 50,000 messages together (409
+  `chats_full`). Attached files across all task threads are additionally capped at 500 files and 16 MiB (`16,777,216` UTF-8 bytes)
+  of kept text-file content (409 `chat_files_full`, checked before per-thread `files_full`; removing a task thread with files
+  reclaims its count and bytes). Companion segments are tracked separately under their own 10-segment (10,000-message) cap and do
+  not count toward task-chat thread, message, or file caps. Nothing is dropped to make room. Each thing asked on the desktop's Home
+  is one (item 383c4b), so 500 last 25 days at twenty a day.
 - **Threads, as A needs them.** A message without a thread makes one, titled with its first words; the owner lists threads,
   reads one a page at a time and removes one (`POST /v1/chat/threads/remove`, a POST as the owner's other changes are).
   There is no `POST /v1/chat/threads` to make an empty one, and nothing in the Connected runtime yet: that is 102l-2.
@@ -133,16 +138,23 @@ and their refusals are in `docs/runtime-adapter.md`, "Buddy's chat on Connected"
 - **No `POST /v1/chat/threads`.** `thread.create` prepares a conversation in the desktop, with nothing sent, and its first message makes
   it on the API (a message with no `thread`). The store asks for a conversation before the person has typed anything, the API has no
   route that makes an empty one, and an empty conversation would be a record with nothing in it, so the API was left as 102l-1 built it.
-  The prepared conversation keeps the id the screens gave it for the rest of the run.
+  The prepared conversation keeps the id the screens gave it for the rest of the run, while the restart snapshot canonicalizes it to
+  its durable workspace-bound API id (`cht-...`) once committed so reloads reopen the exact chat and its unsent drafts.
 - **Buddy's main chat is a conversation too.** A message typed in Buddy's main chat on Connected goes to the API's chat: its first
   message makes a conversation, listed with the others, and the next ones go to it until the chat is opened again. The design spoke of
-  `chat.send` posting to a chat thread; the main chat is where an owner types first, so it had to answer too.
+  `chat.send` posting to a chat thread; the main chat is where an owner typed first, so it had to answer too. Since item 383c4b what is
+  typed to Buddy on Home makes a conversation of its own instead, and the main chat is the one under Manut's name in the side menu.
 - **The shop is the chat's.** The main chat's messages go with the owner session of the shop it was opened for, a conversation's with
   that of the shop it was made for, never the shop the switcher shows by then, as the owner's other changes go.
 - **The turn comes with the answer.** The API answers a message whole, after the model call, so the answer is shown as one turn once the
-  API answered, and a refusal starts no turn: the message is marked not sent with its reason, as other failed sends are.
-- **Which is which.** Every thread row says what it is (`kind`: `chat` or `task`). A conversation's header says "Conversation" and a
-  task's "Team's work"; History already lists each task once, as its job.
+  API answered, and a refusal starts no turn: the message is marked not sent with its reason, as other failed sends are. Since item 383c3b
+  one whose answer was lost is marked as not known, and a late answer is shown only where it was asked.
+- **Which is which.** Every thread row says what it is (`kind`: `chat` or `task`). Since item 383c4d a conversation's header
+  opens with its title and carries no `"Chat"` pill (only a task keeps `"Team's work"`), with overlapping faces of Manut and
+  the members given work in it and a `...` menu at the right; History already lists each task once, as its job. Recents in
+  the side menu lists the conversations alone since item 383c4c. Since item 383c4a a conversation has what the main chat has:
+  a file with a message, the owner's model menu, and the character Manut talks as beside its title. A task takes no message,
+  so its chat offers none of them.
 - **No removal from the desktop yet** (built in 102l-6, below). The API's `POST /v1/chat/threads/remove` was not called: no screen offered
   to remove a thread then (the thread tree with its x is no longer drawn), so `thread.remove` stayed "not yet". Deleting the shop's data
   still wipes every conversation (102l-1).
@@ -277,7 +289,12 @@ Where it differs from the design above:
 3. **How long are chat messages kept?** Recommended: until the owner deletes the thread or the shop, like memory; in the
    export and the deletion from day one.
 4. **May Buddy later start the team's work from a chat?** Recommended: not in 102l. If wanted, it is a card naming the job,
-   settled once through approval-core, a later item.
+   settled once through approval-core, a later item. **Answered on 25 Dec 2026: yes, and with no card before it**, for the team's
+   work that only reads and prepares; what is sent, posted, paid or deleted still asks (item 383, `docs/design/team-first/README.md`,
+   section 4). The API's part is built and off (383a to 383c2): it reads the owner's words into one job, starts it and keeps it in the
+   chat, and when it could tell none, Buddy is told why and asks for what is missing. The desktop has what a person types to Manut read so,
+   and draws what the chat keeps of it (383c3a and 383c3c). The phone and the web app do neither yet (383c5; `docs/pilot-api.md`, "A job
+   asked for in the chat").
 
 ## What 172 changed
 

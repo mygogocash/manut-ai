@@ -12,6 +12,7 @@ export const zh: SharedStrings = {
   cut: "只显示最新的消息。",
   owner: "工作区所有者",
   buddy: "Manut",
+  gaveTo: (who) => `Manut 把这项工作交给了 ${who}`,
   file: (name) => `文件：${name}`,
   offTitle: "此链接已关闭",
   offBody: "分享此聊天的人已停止分享。",

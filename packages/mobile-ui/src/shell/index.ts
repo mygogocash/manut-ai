@@ -57,6 +57,7 @@ export {
   type WorkCounts,
   type WorkspaceSurfaceScope,
 } from "../screens/home";
+export { givenMemberName, isGivenMessage, parseMessageJob, type MessageJob } from "../cloud/given";
 // The shared lifelong Manut thread and inline approval cards (item 342c).
 export {
   COMPANION_MESSAGE_MAX, companionShopOf, ManutThread, manutThreadApi, PASS_ON_MAX_CHARS, passable, timelineOf,

@@ -40,7 +40,7 @@ import { createStore, type Actions, type Store } from "./createStore";
 export { BUBBLE_STYLES, CHAT_WIDTHS, FONT_CHOICES, PALETTES, TEXT_SIZES, MENU_PAGES, isMenuPage } from "./types";
 export type {
   PanelTabId, Step, Turn, SubagentRow, Fanout, MessageItem, SentFile, OutFile, ActivityItem, AskExpiry, ApprovalItem,
-  ClarifyItem, RoutineItem, RoutineAddedItem, PluginAddedItem, BriefNoticeItem, SystemItem, ThreadLinkItem,
+  ClarifyItem, RoutineItem, RoutineAddedItem, PluginAddedItem, BriefNoticeItem, SystemItem, GivenItem, ThreadLinkItem,
   ThreadRouteItem, HelpersAskItem, ReachAskItem, ShareAskItem, ChatItem, TimelineItem, Chat, ReplyChip, Peek, Theme, Palette, BubbleStyle, TextSize, ChatWidth, FontChoice, FaceMoves, Look,
   MenuPage, Ui, FocusAsk, ShopsState, AppState,
 } from "./types";
@@ -59,7 +59,7 @@ export type { Ask } from "./selectors";
 export { briefNoticed, reduce } from "./reducer";
 export type { Action } from "./reducer";
 export { newWatchRows, onBridgeEvent, createStore } from "./createStore";
-export type { Actions, AnswerRun, BoxChange, BridgeLike, FirstRunAskResult, Store, StoreOptions } from "./createStore";
+export type { Actions, AnswerRun, BoxChange, BridgeLike, FirstRunAskResult, PendingThreadRestore, Refusal, Store, StoreOptions } from "./createStore";
 import { notifyEnabledChanged } from "../lib/notifyPermission";
 
 // ---- app singleton + hook -------------------------------------------------------------------

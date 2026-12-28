@@ -73,6 +73,18 @@ describe("a member's face state", () => {
     expect(faceStateIn({ ...same, shops: { ...same.shops, current: "b" } }, "nam")).toBe("idle");
   });
 
+  // Item 382c: a thing asked of a member from Home has a chat of its own, so their face said they were at rest while they worked in it.
+  it("works while a turn runs in a chat of the member's own, or while the runtime lists one that was not read yet", () => {
+    const s = state();
+    expect(faceStateIn(s, "pim")).toBe("ask");
+    const free = { ...s, chats: { ...s.chats, pim: { items: [], turn: null, lastTurn: null } } } as unknown as AppState;
+    expect(faceStateIn(free, "pim")).toBe("idle");
+    expect(faceStateIn({ ...free, chats: { ...free.chats, "fold:pim:t1": { items: [], turn: { id: "t", startedAt: 1 }, lastTurn: null } } } as unknown as AppState, "pim")).toBe("work");
+    // the same team and chats with only the list of chats changed: the state is worked out again
+    expect(faceStateIn(free, "pim")).toBe("idle");
+    expect(faceStateIn({ ...free, threads: { pim: [{ thread: "t1", running: true }] } } as unknown as AppState, "pim")).toBe("work");
+  });
+
   it("puts a dot on a face too small for its drawing to say an ask, work or done", () => {
     expect(DOT_BELOW).toBe(24);
     expect([...DOT_STATES].sort()).toEqual(["ask", "done", "work"]);

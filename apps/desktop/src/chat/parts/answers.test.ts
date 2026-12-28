@@ -28,6 +28,15 @@ describe("quoteFor: what a bot answer replies to", () => {
     expect(quoteFor([u("u1", "one"), u("u2", "two"), act("t1"), a("a1")], 3)).toEqual({ lines: [{ id: "u1", text: "one" }, { id: "u2", text: "two" }], more: 0 });
   });
 
+  it("a message that was given to a member of the team is not one the next answer replies to (item 383c3a)", () => {
+    const given: TimelineItem = { kind: "given", id: "g1", ts: 0, job: { id: "worker-task-1", draft: false }, work: "reply", member: "nam" };
+    const items = [u("u1", "Answer Mali about the refund"), given, u("u2", "What did we sell?"), a("a1")];
+    expect(answered(items, 3).map((m) => m.id)).toEqual(["u2"]);
+    expect(quoteFor(items, 3)).toBeNull();
+    // the answer still being written, with the line as the newest row, replies to nothing yet
+    expect(answered(items.slice(0, 2), 2)).toEqual([]);
+  });
+
   it("a queued or steer-unknown send was not taken by the agent yet, so it does not make a second message", () => {
     expect(quoteFor([u("u1", "one"), u("u2", "two", { wait: "queued" }), a("a1")], 2)).toBeNull();
     expect(quoteFor([u("u1", "one"), u("u2", "two", { steerUnknown: true }), a("a1")], 2)).toBeNull();

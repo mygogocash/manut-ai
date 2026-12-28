@@ -9,7 +9,7 @@ import { getRestarts } from "../sidebar/restart";
 import { selectAsks, selectSidebarBots, type Actions, type AppState, type Ask, type Chat } from "../state/store";
 import type { JobsRead } from "./jobList";
 import { failedJobOf } from "./memberWhy";
-import { asksOf, memberActions, memberStatus, type MemberAction, type MemberMenuItem, type MemberStatus } from "./team";
+import { asksOf, memberActions, statusIn, turnOf, type MemberAction, type MemberMenuItem, type MemberStatus } from "./team";
 import { teamLine, type TeamLine } from "./teamLine";
 
 /** One member as its tile, or its row in the side menu, shows it. */
@@ -30,10 +30,13 @@ export interface TeamRow {
   line?: TeamLine | null;
   /** when what the line says came to be, in seconds (`rowAt`); null where there is no such moment to tell */
   at?: number | null;
-  /** Look first, for a member whose ask waits: opens their chat on that ask */
+  /** Look, for a member whose ask waits: opens their chat on that ask */
   look?: () => void;
   /** the chat that ask waits in, so a row whose chat is on screen already can lead somewhere else (the side menu's) */
   lookIn?: string;
+  /** what a member at work is on: the job their line names, else the chat their turn runs in (teamNow.ts `watchMember`). Neither is known of
+   *  one the runtime only says is working. */
+  doing?: { readonly job: string } | { readonly chat: string };
   /** Persistent sign-in prompt when a connection-backed member has no working sign-in ("line" for Nam, "other" for others). */
   needsSignIn?: "line" | "other";
   /** Opens Customize > Connections from the tile's Connect button. */
@@ -116,9 +119,11 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
     const mine = asksOf(asks, b.name, s.shops.current);
     // What an earlier read left says how the jobs stood then, so once a read has failed it gives a member no status and no words.
     const theirs = read === "ready" ? (opts.jobs ?? []).filter((j) => j.bot === b.name) : [];
-    const status = memberStatus(b, chat, mine.length, theirs, read);
+    const status = statusIn(s, b, theirs, read);
     const newest = [...mine].sort((x, y) => y.ts - x.ts)[0];
-    const line = teamLine({ status, turn: chat?.turn, asks: mine, jobs: theirs, error: chat?.lastTurn?.error, pausedSince: opts.pausedSince ?? null, pausedAlone: opts.pausedMembers?.[b.name] ?? null });
+    const runs = turnOf(s, b.name);
+    const line = teamLine({ status, turn: runs?.turn, asks: mine, jobs: theirs, error: chat?.lastTurn?.error, pausedSince: opts.pausedSince ?? null, pausedAlone: opts.pausedMembers?.[b.name] ?? null, lead: b.is_default });
+    const doing = line?.kind !== "doing" ? undefined : line.job !== undefined ? { job: line.job } : runs ? { chat: runs.chat } : undefined;
     return {
       name: b.name,
       displayName: b.display_name,
@@ -128,6 +133,7 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
       line,
       at: rowAt({ status, line, asks: mine, jobs: theirs, chat }),
       ...(status === "needs" && newest ? { look: () => void s.jumpToAsk(newest.bot, newest.item.id), lookIn: newest.bot } : {}),
+      ...(doing ? { doing } : {}),
       ...(pinned ? { pinned } : {}),
       ...(b.is_default ? { lead: true } : {}),
       menu: memberActions({ pinned, offline: b.status === "offline", remote: !!b.host, canRestart }).map((action) => ({ action, run: run[action] })),

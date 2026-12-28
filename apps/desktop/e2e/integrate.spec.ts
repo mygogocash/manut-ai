@@ -144,10 +144,10 @@ test("the thread chat shows the subagent rows of who works in it", async ({ page
   // History's rows have no marks yet, so only the thread chat's part of this test is left.
   await openThread(page, "OG 대시보드 502 원인 찾기");
   const chat = page.getByTestId("thread-chat");
-  // the header reads "Kami / <title>" as one breadcrumb: no fixed-width gap after the bot's name
-  const name = await page.getByTestId("thread-back").locator(".head-title").boundingBox();
-  const sep = await page.getByTestId("thread-header").locator(".th-head-sep").boundingBox();
-  expect(sep!.x - (name!.x + name!.width)).toBeLessThanOrEqual(16);
+  // the header puts the title first, with no slash, and puts Kami's face button at the right (item 383c4d)
+  await expect(page.getByTestId("thread-title")).toHaveText("OG 대시보드 502 원인 찾기");
+  await expect(page.getByTestId("thread-header").locator(".th-head-sep")).toHaveCount(0);
+  await expect(page.getByTestId("thread-back")).toBeVisible();
   await expect(chat.locator('.sa-mark[data-harness="codex"]')).toHaveCount(1);
   await expect(chat.locator('.sa-mark[data-harness="hermes"]')).toHaveCount(1);
 });

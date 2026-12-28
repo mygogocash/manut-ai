@@ -24,6 +24,7 @@ import {
   noteBlock,
   noteChip,
   NOTES_MAX,
+  onlyTyped,
   parseCarry,
   QUOTE_MAX,
   scopeRefusal,
@@ -181,6 +182,21 @@ describe("a sent message read back", () => {
     expect(splitSent(text)).toEqual({ quotes: [], contexts: [], rest: text });
     expect(splitSent("Plain message").rest).toBe("Plain message");
   });
+
+  // Item 383c3c: only words that are all typed may be read as a request for the team.
+  it("tells a message that is all typed words from one with anything a box brought in, beside them or as text in front of them", () => {
+    const note = noteChip("Line one", "check", SHOP)!;
+    const context = 'Context from the chat "PromptPay":\nThe app copied this.\nEnd of the context from "PromptPay".';
+    for (const typed of ["Write a post", "  Write a post \n", "Write a post\n\n> as he said", "> a quote typed by hand\nand two lines after\nit"]) {
+      expect(onlyTyped(withCarried(typed, [], SHOP), typed), typed).toBe(true);
+    }
+    const went = withCarried("Write a post", [note], SHOP);
+    expect(onlyTyped(went, "Write a post")).toBe(false);
+    expect(onlyTyped(withCarried("", [note], SHOP), "")).toBe(false);
+    for (const back of [went, `\n${went}\n`, withCarried("", [note], SHOP), `${context}\n\nWrite a post`, context]) {
+      expect(onlyTyped(back.trim(), back), back).toBe(false);
+    }
+  });
 });
 
 describe("kept by chat", () => {
@@ -274,6 +290,19 @@ describe("kept by chat", () => {
     setCarryStorage(mem);
     expect(getCarried("agent:s3")[0]?.scope).toEqual({ through: ["a"] });
     expect(parseCarry(JSON.stringify({ k: [{ kind: "thread", id: "t", ref: "r", title: "T", text: "x", scope: { through: "a" } }] }))).toEqual({});
+  });
+
+  it("keeps no such record of a team chat: its key is the same in every workspace, and it takes in only its own workspace's words", () => {
+    tookIn("buddy", [thread("a1", { shop: "a" })]);
+    tookIn("fold:buddy:t1", [thread("a1", { shop: "a" })]);
+    expect(withThrough("buddy", { shop: "b" })).toEqual({ shop: "b" });
+    expect(mem.getItem(THROUGH_KEY)).toBeNull();
+    // one kept before is left behind, and goes from the disk with the next one written
+    mem.setItem(THROUGH_KEY, JSON.stringify({ buddy: ["a"], "fold:buddy:t1": ["a"], "agent:s1": ["a"] }));
+    setCarryStorage(mem);
+    expect(["buddy", "fold:buddy:t1", "agent:s1"].map(throughOf)).toEqual([[], [], ["a"]]);
+    tookIn("agent:s2", [thread("a1", { shop: "b" })]);
+    expect(JSON.parse(mem.getItem(THROUGH_KEY)!)).toEqual({ "agent:s1": ["a"], "agent:s2": ["b"] });
   });
 
   it("keeps a chat's notes across a restart, and reads back only what it can", () => {
@@ -443,10 +472,9 @@ describe("a note on lines selected in a diff (item 146)", () => {
     expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(false);
 
     const mem = new Mem();
-    mem.setItem(THROUGH_KEY, '{"__proto__":["shop-x"],"prototype":["shop-p"],"buddy":["shop-a"]}');
+    mem.setItem(THROUGH_KEY, '{"__proto__":["shop-x"],"agent:s1":["shop-a"]}');
     setCarryStorage(mem);
-    expect(throughOf("buddy")).toEqual(["shop-a"]);
-    expect(throughOf("prototype")).toEqual(["shop-p"]);
+    expect(throughOf("agent:s1")).toEqual(["shop-a"]);
     expect(throughOf("toString")).toEqual([]);
     expect(throughOf("constructor")).toEqual([]);
     expect(throughOf("__proto__")).toEqual([]);

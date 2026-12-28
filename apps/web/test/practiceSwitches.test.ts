@@ -27,7 +27,7 @@ describe("practice mode's switches", () => {
     const api = createFakeApi({ now: () => NOW });
     expect(await api.getFlags()).toEqual({ officeInbound: true, officeCloud: true, officeExternalWrites: true,
       officeRoutines: false, officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false,
-      ownerLine: true, stripePayments: false });
+      chatJobs: false, ownerLine: true, stripePayments: false });
   });
 
   it("stop owner messages on LINE while that switch is off, with the API's answers", async () => {

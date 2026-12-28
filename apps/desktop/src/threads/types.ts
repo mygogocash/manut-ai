@@ -2,6 +2,7 @@
 // merges cleanly beside the others; the shapes are the bridge's (manut_bridge.py op_thread_*).
 
 import { parseFenceLine } from "../lib/linearText";
+import type { MsgGiven, MsgJob } from "../lib/protocol";
 
 /** One thread as `thread.list` / `thread.create` give it. `thread` is Hermes' stored session id (stable across
  *  restarts); its events arrive tagged `session: <thread>` and land in the store under `fold:<bot>:<thread>`. */
@@ -28,6 +29,9 @@ export interface ThreadRow {
   link?: { workspace: string; chat: string };
 }
 
+/** Whether a row is the team's work, which the connected runtime lists beside the chats: nobody types in it, and it is a job as well. */
+export const isTeamWork = (row: Pick<ThreadRow, "kind">): boolean => row.kind === "task";
+
 /** Whether a thread's row offers Remove: a conversation with Buddy, on a runtime that marks its threads (the connected runtime). The
  *  team's work (`task`) is never removed from here, and Practice's threads carry no kind and are archived where a screen offers it. */
 export const canRemove = (row: Pick<ThreadRow, "kind">): boolean => row.kind === "chat";
@@ -37,13 +41,16 @@ export const canRemove = (row: Pick<ThreadRow, "kind">): boolean => row.kind ===
 export const canRename = (row: Pick<ThreadRow, "kind">): boolean => row.kind !== "task";
 
 /** One message of a thread as `thread.open` and `thread.older` give it. `files` (item 238d2) is on a person's message that carried a
- *  kept text file: its name and its length in characters, never its words. */
+ *  kept text file: its name and its length in characters, never its words. `job` and `given` are as on `Msg` (lib/protocol.ts): the team's
+ *  job a message is about, and on a message with no words the member that the one before it was given to. */
 interface ThreadMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
   ts: number;
   files?: { name: string; chars: number }[];
+  job?: MsgJob;
+  given?: MsgGiven;
 }
 
 export interface ThreadOpenResult {
@@ -83,7 +90,16 @@ export interface ThreadOps {
 }
 
 export type ThreadEvent =
-  | { event: "thread.added"; bot: string; thread: string; title: string; /** Set on a prepared conversation's announcement, so the main chat does not take it for its own. */ session?: string }
+  | {
+      event: "thread.added";
+      bot: string;
+      thread: string;
+      title: string;
+      /** Set on a prepared conversation's announcement, so the main chat does not take it for its own. */
+      session?: string;
+      /** Set when a prepared conversation gains its durable workspace-bound API id on first commit (item 383c4e). */
+      link?: { workspace: string; chat: string };
+    }
   | { event: "thread.removed"; bot: string; thread: string }
   | { event: "thread.renamed"; bot: string; thread: string; title: string; /** Set when a deferred rename sync failed and the title reverted to the server's kept title. */ error?: string }
   /** The bot's main-chat answer (`message`) held an ```manut-thread``` block: the bridge opened `thread` for it and
@@ -150,6 +166,10 @@ export function hideSplitBlocks(text: string): string {
 
 /** Store key of a thread's chat: the same `fold:<bot>:<id>` the bridge's `session`-tagged events land under. */
 export const threadKey = (bot: string, thread: string) => `fold:${bot}:${thread}`;
+
+/** How the id of the line begins that says who a request went to (`MsgGiven`), when the chat it stands in does not keep it: no read of the chat
+ *  has it, so it stays where it was put. */
+export const UNKEPT_LINE = "given-";
 
 /** A title for a thread Hermes has not named yet: the first words of the first message (the bridge does the same). */
 export const firstWords = (text: string, n = 40) => {

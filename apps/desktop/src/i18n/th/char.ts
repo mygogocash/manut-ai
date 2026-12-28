@@ -73,7 +73,6 @@ export const char: Record<keyof typeof en, string> = {
   "char.empty": "ยังไม่มีตัวละครที่สร้างเอง ลองสร้างตัวแรกให้ตรงงานของคุณได้เลย",
   "char.loadFailed": "โหลดตัวละครของคุณไม่ได้",
   "char.selector": "ตัวละคร",
-  "char.selectorDefault": "Manut (ค่าเริ่มต้น)",
   "char.inspectorTitle": "ตัวละครที่ใช้อยู่",
   "char.inspectorEdit": "แก้ไขในสตูดิโอ",
   "char.inspectorSkills": "ทักษะ",

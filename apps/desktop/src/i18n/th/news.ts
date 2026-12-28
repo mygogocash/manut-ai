@@ -1,0 +1,27 @@
+import type { news as en } from "../en/news";
+
+export const news: Record<keyof typeof en, string> = {
+  "news.unseen": "ตอนนี้ดูไม่ได้ว่าทีมกำลังทำอะไรอยู่",
+  "news.unseenRest": "ตอนนี้ดูไม่ได้ว่าคนอื่นในทีมกำลังทำอะไรอยู่",
+  "news.look": "งานของ {name} ต้องดูหน่อย",
+  "news.lookMany": "งานของ {names} ต้องดูหน่อย",
+  "news.working": "{name} กำลังทำงานอยู่",
+  "news.workingOn": "{name} กำลังทำงาน {what}",
+  "news.workingMany": "{names} กำลังทำงานอยู่",
+  "news.others": "อีก {n} คน",
+  "news.quoted": "“{what}”",
+  "news.ready": "{name} เตรียม {what} ไว้ให้แล้ว",
+  "news.readyOne": "มีงานเสร็จแล้ว 1 อย่างรอให้คุณดู",
+  "news.readyMany": "มีงานเสร็จแล้ว {n} อย่างรอให้คุณดู",
+  "news.paused": "ตอนนี้หยุดทั้งทีมไว้อยู่",
+  "news.free": "ทุกคนว่างอยู่",
+  "news.still": "ตอนนี้ไม่มีใครทำงานอยู่",
+  "news.question": "{name} มีคำถามถึงคุณ",
+  "news.yesOne": "มี 1 เรื่องรอคุณอนุมัติ",
+  "news.yes": "มี {n} เรื่องรอคุณอนุมัติ",
+  "news.waitingOne": "มี 1 เรื่องรอคุณอยู่",
+  "news.waiting": "มี {n} เรื่องรอคุณอยู่",
+  "news.asksUnseen": "ตอนนี้ดูไม่ได้ว่ามีอะไรรอคุณอยู่",
+  "news.nothing": "ไม่มีอะไรรอคุณอนุมัติ",
+  "news.count": "2 3 4 5 6 7 8 9",
+};

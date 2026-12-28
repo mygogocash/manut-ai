@@ -3,7 +3,7 @@
 // - History shows inline result links with owner, time, status, next action, and read-only Reopen button
 // - Reopening after reload preserves the saved result link without publishing or recreating
 // - Request revision places an editable draft in the originating chat composer without auto-sending
-// - Home returning-shop card links directly to Reopen result
+// - Home's sentence names a finished draft, which is a way to it (home-news.spec.ts presses it)
 // - Keyboard use, light & dark themes, and multiple locales render cleanly without overflow
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -49,10 +49,10 @@ test.describe("UX X01 (#1125): Reopen draft, artifact, or build from conversatio
     await page.setViewportSize({ width: 1280, height: 820 });
     await openPractice(page, { theme: "light", lang: "en" });
 
-    // Home returning card exposes direct read-only Reopen result link when finished/drafted work exists.
-    await expect(page.getByTestId("home-reopen-result")).toBeVisible();
+    // Home names the draft that is ready, and its title opens it.
+    await expect(page.getByTestId("news-job")).toHaveText("A price list");
 
-    // Open History (via Search -> History or Home's งาน pill) and inspect inline result links.
+    // Open History (via Search) and inspect inline result links.
     await openHistory(page);
     const section = page.getByTestId("history-result-links");
     await expect(section).toBeVisible();

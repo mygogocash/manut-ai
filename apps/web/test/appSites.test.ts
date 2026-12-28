@@ -317,3 +317,20 @@ describe("a books run that Pause everyone stopped", () => {
     expect(await sitesApi(api, OWNER).books("2026-01")).toEqual({ ok: true, value: { outcome: "failed", reason: "team_paused" } });
   });
 });
+
+describe("web data controls chat list holds 500 chats (item 383c5)", () => {
+  it("returns all 500 chats from GET /v1/web/chat/threads without truncating", async () => {
+    const threads = Array.from({ length: 500 }, (_, i) => ({
+      id: `cht-${String(i + 1).padStart(4, "0")}`,
+      title: `Chat ${i + 1}`,
+      messageCount: 2,
+    }));
+    const api = { webShop: vi.fn(async () => ({ status: 200, body: { threads } })) } as unknown as PilotApi;
+    const got = await dataApi(api, OWNER, PRACTICE_SHOPS, { onDeleted: () => {} }).chats();
+    expect(got.ok).toBe(true);
+    if (got.ok) {
+      expect(got.value).toHaveLength(500);
+      expect(got.value[499]).toEqual({ id: "cht-0500", title: "Chat 500", messageCount: 2 });
+    }
+  });
+});

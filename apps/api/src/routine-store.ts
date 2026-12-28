@@ -311,9 +311,9 @@ function memberOn(team: Team, member: WorkerMember): boolean {
 
 /// Why the team starts nothing new for `member` now, as the code a skipped run and a refused start both give, or null when
 /// it may start. This is the one rule for every way work starts: a routine's claim (below), the operator's start
-/// (workers.ts), the owner's redo (jobs-redo.ts) and the owner's ask for the books (google-connect.ts). Pause everyone
-/// comes first, then a member not on the team, then a member the owner paused alone, so a member paused alone and then
-/// caught by Pause everyone says the wider pause.
+/// (workers.ts), the owner's redo (jobs-redo.ts), their ask for the books (google-connect.ts) and what they ask Manut for in the
+/// chat (chat-jobs.ts). Pause everyone comes first, then a member not on the team, then a member the owner paused alone, so a
+/// member paused alone and then caught by Pause everyone says the wider pause.
 export function heldFor(team: Team, member: WorkerMember): "team_paused" | "member_off" | "member_paused" | null {
   return pauseHold(team, member);
 }

@@ -42,7 +42,7 @@ the Hover fade.
 | Switch | 0.25 s on the curve; the track's fill fades in 0.2 s | `var(--tr-switch-thumb)`, `var(--tr-switch-track)`; `var(--tr-switch)` for a chevron turning | A switch's thumb; a disclosure chevron (as the kit's accordion) | |
 | Hover | 0.15 s, plain ease, in only | Global `:hover` rule; `var(--tr-hover)`, `var(--tr-control)` | A fill, an edge or a text colour fading in under the pointer | A leaving fade: the fill goes at once when the pointer leaves |
 | Shimmer | 2.4 s loop | `var(--anim-shimmer)`, `.mo-shimmer` | The working line, and the status capsule's word | Anything not being worked on now |
-| Pulse | 1.6 s loop | `var(--anim-pulse)`, `.mo-pulse` | The working dot (a run, a session starting, the microphone on, the typing dots in turn, the status capsule's dots in turn) | A dot that waits for the person (Needs you): it stays still |
+| Pulse | 1.6 s loop | `var(--anim-pulse)`, `.mo-pulse` | The working dot (a run, a session starting, work given out in a chat, the microphone on, the typing dots in turn, the status capsule's dots in turn) | A dot that waits for the person (Needs you): it stays still |
 | Roll | 12 s loop, five words | `var(--anim-roll)`, `.mo-roll` | The working words. One step of it (a line up, the old line leaving quicker) is the activity ticker | |
 | Loading | 1.6 s loop | `var(--anim-loading)`, `.mo-loading` | A page, a picture or a list while it loads | |
 | Spin | 0.8 s loop | `var(--anim-spin)`, `.mo-spin` | A busy spinner: the kit's `.spin`, the one loop the board does not draw | Anything that is done or waiting |
@@ -113,7 +113,7 @@ and `face.ts`; the redesign's Face component), and it moves by that package's ow
 Only work loops: a member at work types, on a 1 s loop. Done raises both hands once and join waves once, each in 0.6 s
 (the redesign's bundle says 0.9 s; why 0.6 is in `docs/decisions/322-redesign-faces.md`). Ask holds a hand up, still;
 paused closes the eyes and greys the face, still; idle does not move. A face shows a state only where the status word is
-written beside it (Team, the side menu's team, Home's Working now and Needs you, the Needs you page and list), and below
+written beside it (Team, the side menu's team, Home's Needs you and At work now, the Needs you page and list), and below
 24px, or over a member's own picture, the state's dot says it too: amber for ask, blue for work, green for done, each still.
 In the side menu a member at work is said by what they are doing and "Now", with the word Working in the row's name.
 

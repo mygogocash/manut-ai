@@ -4,13 +4,15 @@ import { createExecutionContext, runInDurableObject, waitOnExecutionContext } fr
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FACTS_CLOSE, FACTS_OPEN, FILE_CLOSE, FILE_HEAD, FILE_OPEN } from "@manut/agent-prompts";
 import { chatRoute, CHAT_MODEL } from "../src/chat";
-import { HOUR_MS, MAX_ANSWER_CHARS, MAX_FILE_CHARS, MAX_TEXT_CHARS, MAX_THREAD_FILES, MAX_THREADS, MESSAGES_PER_HOUR, type ThreadRecord } from "../src/chat-store";
+import { HOUR_MS, MAX_ANSWER_CHARS, MAX_COMPANION_SEGMENTS, MAX_FILE_CHARS, MAX_TASK_FILES, MAX_TASK_FILE_BYTES, MAX_TEXT_CHARS, MAX_TEXT_FILE_BYTES, MAX_THREAD_FILES, MAX_THREADS, MESSAGES_PER_HOUR, type ThreadRecord } from "../src/chat-store";
 import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
 import { ProviderError, standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import { readShop } from "../src/people";
 import { tenantCall, tenantDelete, tenantExport } from "../src/tenant-data";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
+import { png } from "./chat-file-builders";
+import { plant, plantedId, plantedThread } from "./chat-fixtures";
 import {
   admin,
   asSession,
@@ -490,9 +492,10 @@ describe("R4: chats leave with the shop", () => {
         [`chat-msg:${enc(tenant)}:cht-000000000-000-00000000:000001`]: { id: "m1", from: "owner", text: "Planted", at: 1 },
         [`chat-msg:${enc(tenant)}:cht-000000000-000-00000000:000002`]: { id: "m2", from: "buddy", text: "Planted", at: 1 },
         [`chat-hour:${enc(tenant)}`]: [Date.now()],
+        [`chat-job-hour:${enc(tenant)}`]: [{ id: "press-0000000001", at: Date.now() }],
       });
     });
-    expect(await chatKeys(tenant)).toHaveLength(4);
+    expect(await chatKeys(tenant)).toHaveLength(5);
     expect((await admin("POST", "/v1/admin/pilot/deletions", { tenant, confirmName: "Quiet Corner" })).status).toBe(200);
     expect(await chatKeys(tenant)).toEqual([]);
   });
@@ -596,32 +599,64 @@ describe("the limits", () => {
     expect(await hourCount(shop.tenant)).toBe(hourBefore + 1);
   });
 
-  it("keeps 50 threads and refuses a 51st, and refuses a message a full thread cannot take, dropping nothing", async () => {
+  it("keeps 500 threads and refuses one more, and refuses a message a full thread cannot take, dropping nothing", async () => {
     const { shop, owner } = await chattingShop();
+    // All but two are planted, since the hour lets sixty messages through.
+    await plant(shop.tenant, () => Array.from({ length: MAX_THREADS - 2 }, (_, i) => plantedThread(i + 1)));
     const ids: string[] = [];
-    for (let n = 1; n <= MAX_THREADS; n++) {
-      const made = await message(owner.headers, { text: `Thread ${n}` });
+    for (const text of ["Thread 499", "Thread 500"]) {
+      const made = await message(owner.headers, { text });
       expect(made.status).toBe(200);
       ids.push(made.body.thread.id);
     }
-    expect(await message(owner.headers, { text: "Thread 51" })).toMatchObject({ status: 409,
-      body: { error: "threads_full", maxThreads: 50 } });
-    expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads).toHaveLength(50);
+    expect(await message(owner.headers, { text: "Thread 501" })).toMatchObject({ status: 409,
+      body: { error: "threads_full", maxThreads: 500 } });
+    expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads).toHaveLength(500);
     // A thread with 998 messages takes one more exchange, to 1,000, and then refuses the next. Its messages are planted in
     // its record's count: the hour's limit keeps a real thread from filling in a test.
-    const object = bindings.TENANT.get(bindings.TENANT.idFromName(`t:${shop.tenant}`));
     const full = ids[0]!;
-    await runInDurableObject(object, async (_instance, state) => {
-      const key = `chat-threads:${enc(shop.tenant)}`;
-      const threads = (await state.storage.get<ThreadRecord[]>(key))!;
-      await state.storage.put(key, threads.map((one) => (one.id === full ? { ...one, count: 998 } : one)));
-    });
+    await plant(shop.tenant, (threads) => threads.map((one) => (one.id === full ? { ...one, count: 998 } : one)));
     expect((await message(owner.headers, { thread: full, text: "The last that fits" })).status).toBe(200);
     expect(await message(owner.headers, { thread: full, text: "One too many" })).toMatchObject({ status: 409,
       body: { error: "thread_full", maxMessages: 1_000 } });
     // Deleting a thread makes room for a new one; nothing was dropped to make it.
-    expect((await send(owner.headers, "POST", "/v1/chat/threads/remove", await yesRemoval(owner.headers, { id: ids[1]!, title: "Thread 2" } as Thread))).status).toBe(200);
-    expect((await message(owner.headers, { text: "Thread 51" })).status).toBe(200);
+    expect((await send(owner.headers, "POST", "/v1/chat/threads/remove", await yesRemoval(owner.headers, { id: ids[1]!, title: "Thread 500" } as Thread))).status).toBe(200);
+    expect((await message(owner.headers, { text: "Thread 501" })).status).toBe(200);
+  });
+
+  it("keeps at most 50,000 messages in all the threads together, which is what 50 full ones held before (item 383c1)", async () => {
+    const { shop, owner } = await chattingShop();
+    const full = (n: number, count = 1_000) => plantedThread(n, { count, next: count + 1 });
+    // 49 full ones and one with 996, so two more exchanges fit wherever they go.
+    await plant(shop.tenant, () => [...Array.from({ length: 49 }, (_, i) => full(i + 1)), full(50, 996)]);
+    expect((await message(owner.headers, { thread: plantedId(50), text: "One" })).status).toBe(200);
+    const made = await message(owner.headers, { text: "Two" });
+    expect(made.status).toBe(200);
+    const before = await usage(shop.tenant);
+    for (const body of [{ text: "Three" }, { thread: made.body.thread.id, text: "Three" }]) {
+      expect(await message(owner.headers, body)).toMatchObject({ status: 409, body: { error: "chats_full", maxMessages: 50_000 } });
+    }
+    // A full one says so itself, which is what the person can do something about.
+    expect(await message(owner.headers, { thread: plantedId(1), text: "Three" })).toMatchObject({ status: 409, body: { error: "thread_full" } });
+    // Refused before the model was asked, and nothing was dropped.
+    expect(await usage(shop.tenant)).toEqual(before);
+    expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads).toHaveLength(51);
+  });
+
+  it("holds 500 threads with the longest titles in the one record that lists them (item 383c1)", async () => {
+    const { shop, owner } = await chattingShop();
+    // 80 characters of two UTF-16 units each, and every field a thread can have.
+    const title = ASTRAL.repeat(80);
+    await plant(shop.tenant, () => [
+      ...Array.from({ length: MAX_COMPANION_SEGMENTS }, (_, i) => plantedThread(1_000 + i, { title, companion: true, segment: i + 1,
+        continues: plantedId(999 + i), files: 10 })),
+      ...Array.from({ length: MAX_THREADS - 1 }, (_, i) => plantedThread(i + 1, { title, files: 10, pinned: true, titleCustom: true,
+        titleGenerated: true, titleClaim: { nonce: crypto.randomUUID(), until: Date.now() } })),
+    ]);
+    expect((await message(owner.headers, { text: "The last one" })).status).toBe(200);
+    const listed = (await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads;
+    expect(listed).toHaveLength(MAX_THREADS + MAX_COMPANION_SEGMENTS);
+    expect(listed.filter((one) => one.title === title)).toHaveLength(MAX_THREADS + MAX_COMPANION_SEGMENTS - 1);
   });
 });
 
@@ -1289,6 +1324,159 @@ describe("a text file the owner attached (item 238d)", () => {
     expect(kept.status).toBe(200);
     expect(((await kept.json()) as { message: Kept }).message.file).toEqual({ name: "ก".repeat(120), chars: MAX_FILE_CHARS });
     expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads).toHaveLength(1);
+  });
+
+  it("enforces aggregate task-chat file count and UTF-8 byte caps fail-closed across admit, commit races, legacy records, and removal", async () => {
+    // 1. Aggregate file count cap (MAX_TASK_FILES = 500), checked before per-thread files_full, with zero model spend on refusal.
+    const { shop, owner } = await chattingShop();
+    const model = quiet();
+    const fullThread = plantedThread(1, { files: MAX_THREAD_FILES, fileBytes: 100 });
+    const roomThread = plantedThread(2, { files: MAX_THREAD_FILES - 1, fileBytes: 100 });
+    const fillerThreads = Array.from({ length: MAX_TASK_FILES / MAX_THREAD_FILES - 2 }, (_, i) =>
+      plantedThread(i + 3, { files: MAX_THREAD_FILES, fileBytes: 100 }));
+    await plant(shop.tenant, () => [fullThread, roomThread, ...fillerThreads]);
+
+    // 500th file fits (bringing aggregate count to MAX_TASK_FILES).
+    const accepted = await direct(owner.headers, { text: "Five hundredth", file: { name: "500.txt", text: "ok" } },
+      { provider: model.provider });
+    expect(accepted.status).toBe(200);
+    const createdThread = accepted.body.thread;
+    const callsBefore = model.requests.length;
+    const hourBefore = await hourCount(shop.tenant);
+    const usageBefore = (await usage(shop.tenant)).counts.ok;
+
+    // 501st file is refused with chat_files_full in a new thread, an existing thread with room, and even a full-10 thread.
+    const openThread = plantedThread(999, { files: 0, fileBytes: 0 });
+    await plant(shop.tenant, (threads) => [...threads, openThread]);
+    for (const target of [{}, { thread: openThread.id }, { thread: fullThread.id }]) {
+      const refused = await direct(owner.headers, { ...target, text: "Over cap", file: { name: "over.txt", text: "x" } },
+        { provider: model.provider });
+      expect(refused, JSON.stringify(target)).toMatchObject({
+        status: 409,
+        body: { error: "chat_files_full", maxFiles: MAX_TASK_FILES, maxFileBytes: MAX_TASK_FILE_BYTES },
+      });
+    }
+    expect(model.requests.length).toBe(callsBefore);
+    expect(await hourCount(shop.tenant)).toBe(hourBefore);
+    expect((await usage(shop.tenant)).counts.ok).toBe(usageBefore);
+    // Plain text-only messages are still accepted while the workspace file cap is reached.
+    expect((await direct(owner.headers, { thread: openThread.id, text: "Text only" }, { provider: model.provider })).status).toBe(200);
+    // Removing a thread with files via removal approval immediately reclaims its file slot.
+    expect((await send(owner.headers, "POST", REMOVE, await yesRemoval(owner.headers, createdThread))).status).toBe(200);
+    expect((await direct(owner.headers, { thread: openThread.id, text: "Fits again", file: { name: "ok.txt", text: "yes" } },
+      { provider: model.provider })).status).toBe(200);
+
+    // 2. Aggregate UTF-8 byte cap (MAX_TASK_FILE_BYTES = 16 MiB), including multibyte Thai and media files (0 kept text bytes).
+    const byteShop = await chattingShop("Byte Cap Studio");
+    const byteModel = quiet();
+    const nearFull = plantedThread(10, { files: 1, fileBytes: MAX_TASK_FILE_BYTES - 10 });
+    await plant(byteShop.shop.tenant, () => [nearFull]);
+    // 6 ASCII bytes fit (4 bytes remain).
+    const small = await direct(byteShop.owner.headers, { text: "Small", file: { name: "a.txt", text: "hello!" } },
+      { provider: byteModel.provider });
+    expect(small.status).toBe(200);
+    // 2 Thai code points take 6 UTF-8 bytes (> 4 bytes remaining): refused before model call or hourly quota burn.
+    const callsByteBefore = byteModel.requests.length;
+    const hourByteBefore = await hourCount(byteShop.shop.tenant);
+    const thaiRefused = await direct(byteShop.owner.headers, { text: "Thai", file: { name: "th.txt", text: "กข" } },
+      { provider: byteModel.provider });
+    expect(thaiRefused).toMatchObject({
+      status: 409,
+      body: { error: "chat_files_full", maxFiles: MAX_TASK_FILES, maxFileBytes: MAX_TASK_FILE_BYTES },
+    });
+    expect(byteModel.requests.length).toBe(callsByteBefore);
+    expect(await hourCount(byteShop.shop.tenant)).toBe(hourByteBefore);
+    // Media files store only metadata (0 kept text bytes) and still succeed while under MAX_TASK_FILES.
+    const tinyPng = btoa(String.fromCharCode(...png(4, 4)));
+    const mediaOk = await direct(byteShop.owner.headers, {
+      text: "Photo",
+      file: { name: "p.png", mediaType: "image/png", data: tinyPng },
+    }, { provider: byteModel.provider });
+    expect(mediaOk.status).toBe(200);
+    // Removing the small-file thread reclaims its 6 bytes so the 6-byte Thai file now fits (10 bytes available).
+    expect((await send(byteShop.owner.headers, "POST", REMOVE, await yesRemoval(byteShop.owner.headers, small.body.thread))).status).toBe(200);
+    expect((await direct(byteShop.owner.headers, { text: "Thai fits", file: { name: "th.txt", text: "กข" } },
+      { provider: byteModel.provider })).status).toBe(200);
+
+    // 3. Legacy ThreadRecord without `fileBytes` falls back conservatively (`files * MAX_FILE_CHARS * 4` = `MAX_TEXT_FILE_BYTES`).
+    const legacyShop = await chattingShop("Legacy Studio");
+    const legacyModel = quiet();
+    // 209 files * 80,000 = 16,720,000 bytes (57,216 bytes below 16 MiB).
+    const legacyThreads = [
+      ...Array.from({ length: 20 }, (_, i) => plantedThread(i + 1, { files: 10 })),
+      plantedThread(21, { files: 9 }),
+    ];
+    await plant(legacyShop.shop.tenant, () => legacyThreads);
+    // 14,305 astral code points = 57,220 UTF-8 bytes > 57,216 remaining -> fail-closed 409 chat_files_full.
+    expect(await direct(legacyShop.owner.headers, { text: "Over legacy", file: { name: "big.txt", text: ASTRAL.repeat(14_305) } },
+      { provider: legacyModel.provider })).toMatchObject({
+      status: 409,
+      body: { error: "chat_files_full", maxFiles: MAX_TASK_FILES, maxFileBytes: MAX_TASK_FILE_BYTES },
+    });
+    expect(legacyModel.requests).toEqual([]);
+    // Adding a tiny file to a legacy thread preserves the conservative base instead of resetting its estimate.
+    expect((await direct(legacyShop.owner.headers, { thread: legacyThreads[20]!.id, text: "Tiny", file: { name: "s.txt", text: "a" } },
+      { provider: legacyModel.provider })).status).toBe(200);
+    expect(await direct(legacyShop.owner.headers, { text: "Still over", file: { name: "big2.txt", text: ASTRAL.repeat(14_305) } },
+      { provider: legacyModel.provider })).toMatchObject({ status: 409, body: { error: "chat_files_full" } });
+
+    // 4. Concurrent race at commit: two sends both pass admit for the final slot, but only the first commits.
+    const raceShop = await chattingShop("Race Studio");
+    await plant(raceShop.shop.tenant, () => [
+      plantedThread(1, { files: MAX_TASK_FILES - 1, fileBytes: 100 }),
+    ]);
+    let releaseRace!: () => void;
+    const raceGate = new Promise<void>((resolve) => {
+      releaseRace = resolve;
+    });
+    let arrived = 0;
+    let bothArrived!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      bothArrived = resolve;
+    });
+    const gatedProvider: ModelProvider = {
+      id: "gated",
+      missing: null,
+      async complete() {
+        arrived += 1;
+        if (arrived === 2) bothArrived();
+        await raceGate;
+        return { text: "Done.", stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } };
+      },
+    };
+    const r1 = direct(raceShop.owner.headers, { text: "Race 1", file: { name: "1.txt", text: "a" } }, { provider: gatedProvider });
+    const r2 = direct(raceShop.owner.headers, { text: "Race 2", file: { name: "2.txt", text: "b" } }, { provider: gatedProvider });
+    await ready;
+    releaseRace();
+    const outcomes = await Promise.all([r1, r2]);
+    expect(outcomes.map((o) => o.status).sort()).toEqual([200, 409]);
+    const loser = outcomes.find((o) => o.status === 409)!;
+    expect(loser.body).toMatchObject({
+      error: "chat_files_full",
+      maxFiles: MAX_TASK_FILES,
+      maxFileBytes: MAX_TASK_FILE_BYTES,
+      callId: expect.any(String),
+    });
+
+    // 5. Direct DO /chat/admit rejects invalid `fileBytes` with 400 invalid_request.
+    const admitRaw = async (extra: Record<string, unknown>) => {
+      const res = await tenantCall(bindings, shop.tenant, "/chat/admit", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-chat": "1" },
+        body: JSON.stringify({ tenant: shop.tenant, thread: null, nowMs: Date.now(), ...extra }),
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    for (const bad of [
+      { withFile: true, fileBytes: -1 },
+      { withFile: true, fileBytes: 1.5 },
+      { withFile: true, fileBytes: MAX_TEXT_FILE_BYTES + 1 },
+      { withFile: true, fileBytes: "10" },
+      { withFile: true, fileBytes: null },
+      { fileBytes: 10 },
+    ]) {
+      expect(await admitRaw(bad), JSON.stringify(bad)).toEqual({ status: 400, body: { error: "invalid_request" } });
+    }
   });
 
   it("leaves with the shop: the wipe takes every file", async () => {

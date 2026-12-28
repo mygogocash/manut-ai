@@ -17,6 +17,7 @@ import { peopleTenantRoute, wipePeopleTenant } from "./people-store";
 import { pilotTenantRoute, wipePilotTenant } from "./pilot-store";
 import { askerOn, pausedReminder, type RoutineState, routineStateKey, routineTenantRoute, wipeRoutineTenant } from "./routine-store";
 import { answerStyleTenantRoute, wipeAnswerStyleTenant } from "./answer-style-store";
+import { suggestionTenantRoute, wipeSuggestionsTenant } from "./suggestion-store";
 import { summaryTenantRoute, wipeSummaryTenant } from "./summary-store";
 import { takeUnheard, updatesTenantRoute, wipeUpdatesTenant } from "./update-store";
 import type { TenantDataEnv } from "./tenant-data";
@@ -303,16 +304,21 @@ export class TenantObject extends DurableObject {
     if (url.pathname === "/answer-style") {
       return answerStyleTenantRoute(this.ctx.storage, request, url);
     }
-    // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange and a
-    // removed thread ping the live feed (item 342a), so a phone shows Manut's answer, sent from another device, without
-    // waiting for its minute's read. The chat lives in this object, so the ping is this object's own, costs no call, and
-    // happens only once the write committed: a refusal, an admit or an approval step pings nothing. A pin set or cleared
+    // Manut's proactive job suggestions: dismissed and started keys per workspace (item 383e).
+    if (url.pathname === "/suggestions" || url.pathname.startsWith("/suggestions/")) {
+      return suggestionTenantRoute(this.ctx.storage, request, url);
+    }
+    // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange, a request
+    // given to the team among them (item 383c1), and a removed thread ping the live feed (item 342a), so a phone shows Manut's
+    // answer, sent from another device, without waiting for its minute's read. The chat lives in this object, so the ping is
+    // this object's own, costs no call, and happens only once the write committed: a refusal, an admit or an approval step
+    // pings nothing, nor does a job whose line was there already (200, where one just written is 201). A pin set or cleared
     // pings too (item 343), so the person's other device moves the chat in or out of its Pinned section.
     if (url.pathname.startsWith("/chat/")) {
       const response = await chatTenantRoute(this.ctx.storage, request, url);
-      if (request.method === "POST" && response.ok && ["/chat/commit", "/chat/delete", "/chat/pin"].includes(url.pathname)) {
-        this.feed.touch();
-      }
+      const shown = url.pathname === "/chat/jobs/keep" ? response.status === 201
+        : response.ok && ["/chat/commit", "/chat/delete", "/chat/pin"].includes(url.pathname);
+      if (request.method === "POST" && shown) this.feed.touch();
       return response;
     }
     // The people around the shop: the owner's helpers, invites, cover and notes passed on (people-store.ts). A change to
@@ -640,10 +646,11 @@ export class TenantObject extends DurableObject {
     await wipeSummaryTenant(this.ctx.storage, body.tenant);
     const wipedTenant = body.tenant;
     const tombstone = { deletedAt: new Date().toISOString(), tasksWiped: ids.length };
-    // Persist the tombstone and delete the answer style atomically so no concurrent style PUT can commit after wipe.
+    // Persist the tombstone and delete the answer style and suggestion records atomically so no concurrent write can commit after wipe.
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.kv.put(`tomb:${wipedTenant}`, tombstone);
       wipeAnswerStyleTenant(this.ctx.storage, wipedTenant);
+      wipeSuggestionsTenant(this.ctx.storage, wipedTenant);
     });
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from
     // its next read.

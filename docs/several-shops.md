@@ -226,7 +226,7 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   sidebar marks it "Helper" and Home
   says "Helping Noi at Ran Pa Noi". The Team page lists Buddy, who holds what waits, and says the team and Pause everyone
   are Noi's, with no Pause offered; History, the activity log and Automations say its past work, its log and its routines
-  are Noi's to see; Home says only Noi sees who is working; each with a way to Needs you. Customize and Settings › People
+  are Noi's to see, each with a way to Needs you; Home says nothing of who is at work. Customize and Settings › People
   say whose they are as they already did. The helper approves and declines what their role may decide, through the same
   decide route, and every refusal names the owner ("Only Noi can approve money", "Already decided by Noi at 19:42"). A
   removal closes the shop's asks in the API's words. Offline, its record in the kept read holds its asks and nothing of its

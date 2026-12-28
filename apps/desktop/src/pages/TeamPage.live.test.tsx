@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Live ShopTeam connections.list refresh behavior (item 327b): when a reconnect refresh fails, stale sign-in coverage is cleared
-// back to unknown (null) instead of keeping an outdated "Needs LINE" prompt on the tile.
+// back to unknown (null) instead of keeping an outdated "Needs LINE" prompt on the tile. And the time beside what a member is doing, which
+// moves on by itself (item 382c).
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -136,6 +137,23 @@ describe("TeamPage connections.list refresh failure (item 327b)", () => {
     });
     await vi.waitFor(() => expect(fixture.connHandler).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(host.querySelector('[data-testid="team-needs-signin-nam"]')).toBeNull());
+  });
+
+  it("moves the time on for a member who works in a chat of their own, with nothing else at work (item 382c)", async () => {
+    fixture.connHandler.mockResolvedValue({ shop: "pilot:a", signIns: [] });
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const turn = { status: "Reading the brief", startedAt: Date.now() - 38_000 };
+      fixture.st.chats = { "fold:nam:t1": { items: [], messages: [], turn } };
+      await act(async () => root.render(<TeamPage />));
+      expect(host.textContent).toContain("Reading the brief");
+      expect(host.textContent).toContain("38s");
+      await act(async () => vi.advanceTimersByTime(10_000));
+      expect(host.textContent).toContain("48s");
+    } finally {
+      fixture.st.chats = {};
+      vi.useRealTimers();
+    }
   });
 
   it("says why Add was refused in the polite region when a draft arrives at the member limit (CodeRabbit on #915)", async () => {

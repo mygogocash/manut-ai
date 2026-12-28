@@ -5,6 +5,7 @@ import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KE
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import type { ResumeSnap } from "../app/resume";
+import { durableThreadId, resetDurableThreads } from "../app/durableThreads";
 import { replayTarget } from "../chat/parts/turnEnd";
 import { AddUnsure } from "./teamAdd";
 import { TEAM_WRITE_WAIT_MS } from "./createStore";
@@ -66,6 +67,12 @@ describe("activityText", () => {
     expect(activityText("skill_view", "plan")).toBe("Using skill plan");
     expect(activityText("custom_tool", "x")).toBe("custom_tool x");
     expect(activityText("terminal", "")).toBe("Running");
+  });
+
+  it("has words for the steps of Practice's own samples, which people read in the side menu and on Home (item 382c)", () => {
+    expect(activityText("read_notes", "this chat")).toBe("Reading this chat");
+    expect(activityText("read_invoices", "today's invoices")).toBe("Reading today's invoices");
+    expect(activityText("search_messages", "delivery")).toBe("Searching delivery");
   });
 });
 
@@ -1713,7 +1720,7 @@ describe("store", () => {
       f.emit({ event: "turn.end", bot: "friren", outcome: "done" });
       release();
       // Home, which is gone by now, is not left to fail with no box to show it in: the send is over
-      await expect(sending).resolves.toBeUndefined();
+      await expect(sending).resolves.toBeNull();
       await new Promise((r) => setTimeout(r, 0));
       expect(opsOf(f, before)).toEqual([]);
       expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
@@ -1878,6 +1885,176 @@ describe("store", () => {
     const inSession = createStore(fakeBridge().bridge, { now: () => T0, resume: () => ({ ...resume, view: "session" as const, session: "s1" }), hiddenBots: () => [] });
     await inSession.actions.init();
     expect(inSession.getState().ui).toMatchObject({ view: "session", session: "s1" });
+  });
+
+  it("reopens a chat of its own on restart only when the workspace matches and the runtime still has it; falls back to Home otherwise (item 383c4e)", async () => {
+    const baseResume: ResumeSnap = {
+      v: 1,
+      at: T0,
+      bot: "kami",
+      view: "chat",
+      thread: "cht-1",
+      shop: "shop-a",
+      session: null,
+      panelOpen: false,
+      panelTab: "details",
+      runsFull: false,
+      runId: null,
+      drafts: {},
+      sessions: [],
+    };
+    const makeBridge = (opts: {
+      currentShop: string | null;
+      shopsFail?: boolean;
+      threadsFail?: boolean;
+      threads: { thread: string; title: string }[];
+      openMissing?: boolean;
+      holdThreads?: Promise<void>;
+      onThreadList?: () => void;
+      holdOpen?: Promise<void>;
+      onThreadOpen?: () => void;
+    }) => {
+      const f = fakeBridge();
+      const inner = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
+      f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+        if (op === "shops.list") {
+          if (opts.shopsFail) throw { code: "offline", message: "offline" };
+          return {
+            shops: opts.currentShop ? [{ id: opts.currentShop, name: "Shop", owner: "Fon", role: "owner" }] : [],
+            current: opts.currentShop,
+            left: [],
+          };
+        }
+        if (op === "thread.list") {
+          opts.onThreadList?.();
+          if (opts.holdThreads) await opts.holdThreads;
+          if (opts.threadsFail) throw { code: "offline", message: "offline" };
+          return {
+            threads: opts.threads.map((t) => ({ thread: t.thread, title: t.title, cwd: "", started_at: T0 / 1000, running: false, needs: false, message_count: 2, kind: "chat" })),
+          };
+        }
+        if (op === "thread.open") {
+          f.calls.push({ op, params });
+          opts.onThreadOpen?.();
+          if (opts.holdOpen) await opts.holdOpen;
+          if (opts.openMissing) throw { code: "thread_not_found", message: "gone" };
+          return { thread: params.thread, session_id: params.thread, title: "Saved chat", cwd: "", messages: [{ id: "m1", role: "user", text: "hello", ts: T0 / 1000 }], running: false, model: "", provider: "", reasoning: "" };
+        }
+        return inner(op, params);
+      }) as unknown as typeof f.bridge.request;
+      return f;
+    };
+
+    // 1. Same workspace + thread exists: reopens the exact chat of its own and loads its messages.
+    const same = makeBridge({ currentShop: "shop-a", threads: [{ thread: "cht-1", title: "Saved chat" }] });
+    const s1 = createStore(same.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    await s1.actions.init();
+    expect(s1.getState()).toMatchObject({ selectedBot: "kami", ui: { view: "chat", thread: "cht-1" } });
+    expect(s1.getState().chats["fold:kami:cht-1"]?.loaded).toBe(true);
+
+    // 2. Different workspace: never opens another workspace's thread; opens Home and clears pendingThreadRestore.
+    const otherShop = makeBridge({ currentShop: "shop-b", threads: [{ thread: "cht-1", title: "Other" }] });
+    const s2 = createStore(otherShop.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    await s2.actions.init();
+    expect(s2.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s2.pendingThreadRestore()).toBeNull();
+    expect(otherShop.calls.filter((c) => c.op === "thread.open")).toEqual([]);
+
+    // 3. Practice / deleted chat (not in thread.list after restart): opens Home, never main chat, and clears pendingThreadRestore.
+    const gone = makeBridge({ currentShop: "shop-a", threads: [] });
+    const s3 = createStore(gone.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    await s3.actions.init();
+    expect(s3.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s3.pendingThreadRestore()).toBeNull();
+    expect(gone.calls.filter((c) => c.op === "thread.open")).toEqual([]);
+
+    // 4. shops.list failed transiently: stays on Home in UI, preserves pendingThreadRestore until user navigates or signs out.
+    const failedShops = makeBridge({ currentShop: "shop-a", shopsFail: true, threads: [{ thread: "cht-1", title: "Saved chat" }] });
+    const { shop: _noShop, ...noShopResume } = baseResume;
+    const s4 = createStore(failedShops.bridge, { now: () => T0, resume: () => noShopResume, hiddenBots: () => [] });
+    await s4.actions.init();
+    expect(s4.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(failedShops.calls.filter((c) => c.op === "thread.open")).toEqual([]);
+    expect(s4.pendingThreadRestore()).toEqual({ bot: "kami", thread: "cht-1" });
+    // Navigating away clears pendingThreadRestore immediately.
+    s4.actions.openPage("needs");
+    expect(s4.pendingThreadRestore()).toBeNull();
+
+    // 4b. thread.list failed transiently while workspace matched: stays on Home with pendingThreadRestore active, cleared on sign-out.
+    const failedThreads = makeBridge({ currentShop: "shop-a", threadsFail: true, threads: [] });
+    const s4b = createStore(failedThreads.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    await s4b.actions.init();
+    expect(s4b.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s4b.pendingThreadRestore()).toEqual({ bot: "kami", shop: "shop-a", thread: "cht-1" });
+    s4b.dispatch({ type: "drafts.cleared" });
+    expect(s4b.pendingThreadRestore()).toBeNull();
+
+    // 5. Thread vanished between thread.list and thread.open (thread_not_found): falls back to Home with no pendingThreadRestore.
+    const vanished = makeBridge({ currentShop: "shop-a", threads: [{ thread: "cht-1", title: "Saved chat" }], openMissing: true });
+    const s5 = createStore(vanished.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    await s5.actions.init();
+    expect(s5.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s5.pendingThreadRestore()).toBeNull();
+
+    // 6. Person clicks another page while boot is waiting on threads: never yanked back into cht-1 and never calls thread.open.
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    let started!: () => void;
+    const threadsStarted = new Promise<void>((r) => (started = r));
+    const navigating = makeBridge({
+      currentShop: "shop-a",
+      threads: [{ thread: "cht-1", title: "Saved chat" }],
+      holdThreads: hold,
+      onThreadList: () => started(),
+    });
+    const s6 = createStore(navigating.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    const booting = s6.actions.init();
+    await threadsStarted;
+    s6.actions.openPage("needs");
+    release();
+    await booting;
+    expect(s6.getState().ui).toMatchObject({ view: "needs", thread: null });
+    expect(navigating.calls.filter((c) => c.op === "thread.open")).toEqual([]);
+
+    // 7. Thread is removed while startup thread.open is in flight: late response neither selects nor caches the removed chat.
+    let releaseOpen!: () => void;
+    const holdOpen = new Promise<void>((r) => (releaseOpen = r));
+    let openStarted!: () => void;
+    const openBegan = new Promise<void>((r) => (openStarted = r));
+    const removedDuringOpen = makeBridge({
+      currentShop: "shop-a",
+      threads: [{ thread: "cht-1", title: "Saved chat" }],
+      holdOpen,
+      onThreadOpen: () => openStarted(),
+    });
+    const s7 = createStore(removedDuringOpen.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    const booting7 = s7.actions.init();
+    await openBegan;
+    removedDuringOpen.emit({ event: "thread.removed", bot: "kami", thread: "cht-1" } as unknown as BridgeEvent);
+    releaseOpen();
+    await booting7;
+    expect(s7.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s7.getState().chats["fold:kami:cht-1"]).toBeUndefined();
+
+    // 8. thread.added with link synchronously patches row.link and records durableThreadId before thread.list finishes.
+    resetDurableThreads();
+    const s8Bridge = makeBridge({ currentShop: "shop-a", threads: [{ thread: "chat-new-sync-1", title: "Fresh" }] });
+    const s8 = createStore(s8Bridge.bridge, { now: () => T0, hiddenBots: () => [] });
+    await s8.actions.init();
+    s8Bridge.emit({
+      event: "thread.added",
+      bot: "kami",
+      session: "chat-new-sync-1",
+      thread: "chat-new-sync-1",
+      title: "Fresh",
+      link: { workspace: "shop-a", chat: "cht-sync-1" },
+    } as unknown as BridgeEvent);
+    expect(s8.getState().threads.kami?.find((r) => r.thread === "chat-new-sync-1")?.link).toEqual({
+      workspace: "shop-a",
+      chat: "cht-sync-1",
+    });
+    expect(durableThreadId("shop-a", "kami", "chat-new-sync-1")).toBe("cht-sync-1");
+    resetDurableThreads();
   });
 
   it("Home is a menu page: Settings opened from it returns to it", () => {
@@ -2051,6 +2228,80 @@ describe("store", () => {
     await Promise.all([sending, pressed]);
     expect(f.calls.filter((c) => c.op === "chat.send").map((c) => c.params)).toEqual([{ bot: "friren", text: "for Friren only" }]);
     expect(store.getState().chats.kami?.items.some((i) => i.kind === "user" && i.text === "for Friren only") ?? false).toBe(false);
+  });
+
+  // Item 382b: Home says where a message went, so it has to know when the runtime did not take one. The chat is there all the same, with the
+  // words in it.
+  describe("telling the one who sent a message what became of it", () => {
+    /** A runtime that makes chats and, while `refuses`, takes no message. */
+    async function opened() {
+      const f = fakeBridge();
+      const at: { refuses: boolean; why: unknown } = { refuses: true, why: new Error("Kami is paused") };
+      const inner = f.bridge.request as (op: string, params: Record<string, unknown>) => Promise<unknown>;
+      f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+        if (op === "thread.create") return { thread: "t1", title: "", last: T0 / 1000 };
+        if (op === "chat.send" && at.refuses) throw at.why;
+        return inner(op, params);
+      }) as BridgeLike["request"];
+      const store = createStore(f.bridge, { now: () => T0 });
+      await store.actions.init();
+      /** What the person sent from here to chat `key`, each with what went wrong and, when nobody knows whether it went, that. */
+      const said = (key: string) =>
+        (store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "user" && i.id.startsWith("local-") ? [[i.text, i.error ?? null, ...(i.unsure ? ["not known"] : [])]] : []));
+      return { f, at, store, said };
+    }
+    const NEW = folderKey("kami", "t1");
+    const picture = { name: "a.png", size: 3, kind: "file" as const, url: null, attach: "image" as const, read: async () => "QUJD" };
+    const sends = [
+      ["a new chat, left closed", NEW, (a: Actions) => a.newThreadWith("kami", "price this shelf", true), "t1"],
+      ["a new chat, opened", NEW, (a: Actions) => a.newThreadWith("kami", "price this shelf"), "t1"],
+      ["a new chat, with a file", NEW, (a: Actions) => a.newThreadWith("kami", "price this shelf", true, { files: [picture] }), "t1"],
+      ["a main chat, left closed", "kami", (a: Actions) => a.sendAway("kami", "price this shelf"), null],
+      ["a main chat, left closed, with a file", "kami", (a: Actions) => a.sendAway("kami", "price this shelf", [picture]), null],
+      ["a main chat, opened", "kami", (a: Actions) => a.sendTo("kami", "price this shelf"), null],
+      ["a main chat, opened, with a file", "kami", (a: Actions) => a.sendTo("kami", "price this shelf", [picture]), null],
+    ] as const;
+
+    it.each(sends)("says why the runtime did not take it, for %s, and keeps the words there marked as not sent", async (_where, key, send, thread) => {
+      const { store, said } = await opened();
+      expect(await send(store.actions)).toEqual(thread === null ? { error: "Kami is paused" } : { thread, refused: { error: "Kami is paused" } });
+      expect(said(key)).toEqual([["price this shelf", "Kami is paused"]]);
+    });
+
+    it.each(sends)("says that nobody knows, for %s, when its answer was lost, and marks the words so in the chat (item 383c3b)", async (_where, key, send, thread) => {
+      const { at, store, said } = await opened();
+      at.why = { code: "unconfirmed", message: "No answer came back" };
+      const why = { error: "No answer came back", unsure: true };
+      expect(await send(store.actions)).toEqual(thread === null ? why : { thread, refused: why });
+      expect(said(key)).toEqual([["price this shelf", "No answer came back", "not known"]]);
+    });
+
+    it("marks one that waited its turn the same way, and a refusal of one never as not known (item 383c3b)", async () => {
+      const { f, at, store, said } = await opened();
+      at.why = { code: "unconfirmed", message: "No answer came back" };
+      f.emit({ event: "turn.start", bot: "kami" });
+      await store.actions.sendAway("kami", "price this shelf");
+      f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+      await vi.waitFor(() => expect(said("kami")).toEqual([["price this shelf", "No answer came back", "not known"]]));
+      at.why = { code: "rate_limited", message: "Kami takes 60 an hour" };
+      expect(await store.actions.sendAway("kami", "and this one")).toEqual({ error: "Kami takes 60 an hour" });
+      expect(said("kami").at(-1)).toEqual(["and this one", "Kami takes 60 an hour"]);
+    });
+
+    it.each(sends)("says nothing is wrong when it was taken, for %s", async (_where, key, send, thread) => {
+      const { at, store, said } = await opened();
+      at.refuses = false;
+      expect(await send(store.actions)).toEqual(thread === null ? null : { thread, refused: null });
+      expect(said(key)).toEqual([["price this shelf", null]]);
+    });
+
+    it("says nothing is wrong of one that waits its turn in the chat", async () => {
+      const { f, store, said } = await opened();
+      f.emit({ event: "turn.start", bot: "kami" });
+      expect(await store.actions.sendAway("kami", "price this shelf")).toBeNull();
+      expect(await store.actions.sendTo("kami", "and this one", [picture])).toBeNull();
+      expect(said("kami")).toEqual([["price this shelf", null], ["and this one", null]]);
+    });
   });
 });
 
