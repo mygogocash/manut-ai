@@ -1617,14 +1617,18 @@ fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
 
     let _vision_guard = lock_and_warm_macos_vision();
 
+    const OCR_SAFE_DIGITS: [char; 4] = ['3', '4', '7', '9'];
     let paths = ["/approve/", "/delete/", "/join/"];
     for case in 0..60usize {
         let kind = case / 10; // 0=single, 1=split, 2=half-scrolled, 3=percent-encoded, 4=photo, 5=QR
         let sub = case % 10;
         let path = paths[case % paths.len()];
-        // Use OCR-unambiguous uppercase letters (avoiding Z/2 and Q/0 confusion at 16pt) while keeping the
-        // 10-character mixed alphanumeric token format intact.
-        let token = format!("K{case:02}M9X{sub}H99");
+        // Encode `case` in base-4 using only OCR-unambiguous digits and uppercase letters (avoiding 0/O/Q/D, 1/I/l,
+        // 2/Z, 5/S, 6/G, and 8/B confusion at small point sizes) while keeping 60 unique 10-character tokens.
+        let d2 = OCR_SAFE_DIGITS[(case / 16) % 4];
+        let d1 = OCR_SAFE_DIGITS[(case / 4) % 4];
+        let d0 = OCR_SAFE_DIGITS[case % 4];
+        let token = format!("K{d2}{d1}M9X{d0}H74");
         let full_url = format!("https://app.manut.xyz{path}{token}");
 
         let s = Arc::new(Stand::new());
