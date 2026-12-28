@@ -48,7 +48,7 @@ describe("the one way round approvals (item 302)", () => {
     // and steerQueue.test.ts, a replay with a chip set)
     // The box's words go by `sendWords`, which only asks the store whether the box's workspace is still shown (item 375) and then hands
     // them to that same send: it sends nothing of its own and asks for no approval
-    expect(main).toContain("onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.send(text, how))}");
+    expect(main).toContain("onSend={(text, how, _key, shop, _settle, typed) => sendWords(s, shop, () => void s.send(text, how, typed))}");
     expect(main).toContain("onRegenerate={(text) => void s.sendAway(bot.name, text)}");
     // the answer row's Regenerate and a failed turn's Try again are one handler, so neither can take the chip alone
     expect(timeline).toContain("onRegenerate={regen?.answer === it.id ? () => regenerateAnswer(regen) : undefined}");
@@ -57,13 +57,13 @@ describe("the one way round approvals (item 302)", () => {
     expect(timeline).toContain("onRetry={end.retry !== undefined && onRegenerate ? () => onRegenerate(end.retry as string) : undefined}");
     const store = readFileSync(new URL("../../state/createStore.ts", import.meta.url), "utf8");
     // the typed message's send is that `sendIn` and nothing more; what became of the message is for a sender who is not in the chat (item 382b)
-    expect(store).toMatch(/\n {4}async send\(text, how\) \{\n {6}await sendIn\(state\.selectedBot, text, how\);\n {4}\},\n/);
+    expect(store).toMatch(/\n {4}async send\(text, how, mayGive\) \{\n {6}await sendIn\(state\.selectedBot, text, how, true, mayGive\);\n {4}\},\n/);
     const away = store.slice(store.indexOf("async sendAway("), store.indexOf("setReplyTo(chip, bot) {"));
-    expect(away).toContain("sendIn(bot, text, undefined, false)");
+    expect(away).toContain("sendIn(bot, text, undefined, false, mayGive)");
     expect(away).not.toMatch(/guardedSend|bridge|approv\w*\(/);
     // a thread's box has no Reply there chip, so its replay has nothing to leave alone and goes by the thread's own send
     expect(thread).not.toMatch(/reply=|onClearReply|replyTo/);
-    expect(thread).toContain("onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.threadSend(bot.name, thread, text, how))}");
+    expect(thread).toContain("onSend={(text, how, _key, shop, _settle, typed) => sendWords(s, shop, () => void s.threadSend(bot.name, thread, text, how, typed))}");
     expect(thread).toContain("onRegenerate={(text) => void s.threadSend(bot.name, thread, text)}");
     const mine = readFileSync(new URL("./regenerate.ts", import.meta.url), "utf8");
     expect(mine).not.toMatch(/approv\w*\(|bridge|request\(/);

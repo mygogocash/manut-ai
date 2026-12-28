@@ -115,6 +115,13 @@ describe("the steps, against Practice and a runtime that refuses", () => {
     expect(await tellStep(refused, { bot: "nam", title: "x" }, "y", () => "")).toEqual({ type: "failed", message: t("card.notTaken") });
   });
 
+  // Item 383c3c: the words are half the app's own, about a job already done. Read as a request, they could start that job a second time.
+  it("sends the correction as it is, never as a request that Manut may give to a member", async () => {
+    const newThreadWith = vi.fn(async (..._call: unknown[]) => ({ thread: "thread-1", refused: null }));
+    await tellStep({ sendTo: vi.fn(), sendAway: vi.fn(), newThreadWith }, { bot: "buddy", title: "Replies about overdue invoices" }, "Write them again", () => "");
+    expect(newThreadWith.mock.calls).toEqual([["buddy", "Something was wrong with “Replies about overdue invoices”: Write them again", true, {}]]);
+  });
+
   // Over the app's own store, which is what says that a message was not taken: nothing else does, and a stand-in could say it another way.
   it("does not call a correction sent when the thread was made but the message was refused", async () => {
     const rt = new MockRuntime(new MockHost({ now: () => BOOT }));

@@ -146,6 +146,19 @@ describe("Manut's list on Connected (item 102l-3)", () => {
     expect(r.reach.rows(key, "").map((x) => x.title)).toEqual([]);
   });
 
+  // Item 383c3c: a request given to a member starts a job from this very chat, and the runtime announces every new job as it announces the
+  // conversation the main chat's first message makes. The list must still know which conversation the main chat is.
+  it("still refuses the main chat's own conversation after a job of the team was announced", async () => {
+    const r = await rig();
+    await r.say("What sold best in March?");
+    const main = r.posts().length === 1 ? r.store.getState().threads.buddy?.map((x) => x.thread).find((id) => id.startsWith("cht-")) : undefined;
+    expect(main).toMatch(/^cht-/);
+    expect(r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: main! })).toBe(t("reach.add.self"));
+    r.reach.incoming({ event: "thread.added", bot: "buddy", thread: "worker-task-6b1f0a52-1f1e-4a53-9f64-0b8f4d5a2c11", title: "Replies to Mali" } as never);
+    expect(r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: main! })).toBe(t("reach.add.self"));
+    expect(r.reach.listOf("buddy")).toEqual([]);
+  });
+
   it("tells Manut its list with each message as a note of its own beside the owner's words, and nothing of it is kept in the words or the name", async () => {
     const r = await rig();
     const prices = await r.conversation("Price list for March");

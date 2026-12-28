@@ -46,6 +46,10 @@ export interface RuntimeCapabilities {
   /** A message for any member of the team, in a new chat of its own (`thread.create` and `chat.send` with the member's id): whom Home's box
    *  may name beside Manut (item 382b, pages/home.ts `recipients`). Off for Connected, whose API has a chat with Manut and nobody else. */
   memberChats: boolean;
+  /** Manut may give what a person asks for in a chat to a member of the team, whose work starts at once (`chat.send`'s `may_give`, item
+   *  383c3c). On for Connected alone, whose API reads the request; the store never asks another runtime for it. The API has a switch of its
+   *  own, and with it off every message is answered as it always was. */
+  chatJobs: boolean;
 }
 
 /** A capability by name, for `can()`. */
@@ -68,8 +72,8 @@ export interface RuntimeAdapter {
   onStatus(handler: (s: RuntimeStatus) => void): () => void;
 }
 
-export const ALL_CAPABILITIES: RuntimeCapabilities = { elsewhere: true, automations: true, plugins: true, restart: true, accounts: true, models: true, rename: true, memberChats: true };
-export const NO_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: false, rename: false, memberChats: false };
+export const ALL_CAPABILITIES: RuntimeCapabilities = { elsewhere: true, automations: true, plugins: true, restart: true, accounts: true, models: true, rename: true, memberChats: true, chatJobs: false };
+export const NO_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: false, rename: false, memberChats: false, chatJobs: false };
 /** What the Practice runtime can do beyond chat: none of the optional feature groups (it answers their reads empty),
  *  but it names models for its members, renames them and answers in a chat with each, as a runtime on this computer does. Kept here so
  *  `runtime/index.ts` can read capabilities without statically pulling `runtime/mock/*` into the first-load bundle. */

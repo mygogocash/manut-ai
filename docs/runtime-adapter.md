@@ -174,7 +174,7 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `thread.removal.ask` (Buddy) | `{ bot, thread, title }` opens the exact server approval for the conversation and displayed title, with its shop's owner session; answers `{ approval: { id, revision } }`, or `{ approval: null }` for an unsent conversation, with nothing sent |
 | `thread.removal.decide` (Buddy) | `{ bot, thread, approval: { id, revision }, approve }` settles the same owner's yes/no through approval-core; called by the confirmation's press, never by opening the ask; answers `{ settled: true }` |
 | `thread.remove` (Buddy) | removes one of Buddy's conversations (item 102l-6): `POST /v1/chat/threads/remove` with exactly `{ id, approval }` after `thread.removal.ask` and `thread.removal.decide`, and the owner session of the shop the conversation was listed or made for, once, after the conversation's own messages already on their way; answers `{ thread, archived: false }` and tells the screens (`thread.removed`). One made here and not sent to yet is just dropped, with nothing sent. A task and a member are refused `not_yet`, and a conversation this run no longer knows (removed already, or the sign-in ended) `not_found` ("That is not in this shop any more."), with nothing sent. Refusals are in Buddy's chat on Connected, below |
-| `chat.send` (Buddy) | for a shop the person owns, one message to `POST /v1/chat/messages`, exactly `{ text }` for a new conversation or `{ thread, text }`, with the owner session of the shop the chat is of: Buddy's main chat is the shop it was opened for, a conversation the shop it was made or listed for, never the one the switcher shows by then. Buddy's answer is the turn's events, `turn.start`, `message`, `turn.end`, once the API answered; `turn.end` carries the answer's `costSatang` as `usage.cost_satang` when it is whole satang (item 247). A refusal is refused in the person's words, so the store marks the message not sent with its reason. One whose answer was lost or cannot be read is refused `unconfirmed`, which the store marks as not known (item 383c3b). Nothing is queued or sent again. A helper's shop is refused `owner_only` and a person in no shop `no_shop`, with nothing sent; a task (`task_thread`) and a member (`not_yet`) are said nothing |
+| `chat.send` (Buddy) | for a shop the person owns, one message to `POST /v1/chat/messages`, exactly `{ text }` for a new conversation or `{ thread, text }`, with the owner session of the shop the chat is of: Buddy's main chat is the shop it was opened for, a conversation the shop it was made or listed for, never the one the switcher shows by then. Buddy's answer is the turn's events, `turn.start`, `message`, `turn.end`, once the API answered; `turn.end` carries the answer's `costSatang` as `usage.cost_satang` when it is whole satang (item 247). A refusal is refused in the person's words, so the store marks the message not sent with its reason. One whose answer was lost or cannot be read is refused `unconfirmed`, which the store marks as not known (item 383c3b). Nothing is queued or sent again. A helper's shop is refused `owner_only` and a person in no shop `no_shop`, with nothing sent; a task (`task_thread`) and a member (`not_yet`) are said nothing. With `may_give: true` (a person typed the words, item 383c3c) they are read as a request for the team first, and when a member has the work the answer has the line that says so (`given`), with no turn and no message posted (Words that may be a request, below) |
 | `thread.create` (Buddy) | a conversation prepared here for the shop the switcher shows, with nothing sent (the API makes one only with its first message); the same `key` gives the same one. Refused as `chat.send` is for a helper's shop and a person in no shop; `not_yet` for a member |
 | `chat.open` (Buddy) | the attention items as notes ("A Linear issue was changed (ISS-9)"), then, as a runtime replays asks, one approval ask per request still open, oldest first, naming the exact action ("Send on LINE: “…”"), and, for each shop the person owns, a question card per first-week question not answered yet (Buddy's first-week questions, below). The answers offered are yes once and no. Needs you and Home show them. |
 | `routines.list`, `automations.list` | the schedules, under Buddy, their days and time as cron and their next run exact; a schedule that is off shows as paused. For a shop the person owns, also each team routine under its member |
@@ -209,8 +209,9 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `chat.attach` | Manut only, for a shop the person owns: a text file (UTF-8, no NUL byte, 1 to 20,000 characters) held in memory for the chat's next message and answered with an `id`; a picture or a PDF is refused `not_text` in words, with nothing held. `chat.send` names the id in `files` (at most one), and the file is posted as the message's `file`, never inside `text`. Every held file is dropped at the next send, at a shop switch and at sign-out (item 238d; `docs/connected-writes.md`, 3) |
 | every other write (`chat.steer`, `automations.add`, `jobs.replay`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Each one an owner needs is designed, in the order an owner meets it, in `docs/connected-writes.md` (item 238) |
 
-The runtime's capabilities are `automations` only, so the Automations page shows and the screens that need a runtime on
-this computer (other places, plugins, restarts, coding-CLI logins) stay hidden. So does the chat box's model menu, and the
+The runtime's capabilities are `automations`, `rename` and `chatJobs`, so the Automations page shows, the owner can rename a member,
+what a person types for Manut may be read as a request for the team (Words that may be a request, below), and the screens that need a
+runtime on this computer (other places, plugins, restarts, coding-CLI logins) stay hidden. So does the chat box's model menu, and the
 line that says a member has no model yet (`models`): the API chooses the model Buddy answers with, so there is none to pick.
 Nor does it take a message for a member other than Buddy (`memberChats`), so Home's box offers nobody else to send to but Kit on
 this Mac, whose work goes to no runtime (item 382b).
@@ -752,8 +753,8 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
   read, refused or held). A refusal ends it with the message marked not sent. The turn says when its work began (`turn.start`'s
   `since`: the moment the message went), so its line reads how long Buddy took, "Worked for 6s", not "0s". An answer the provider refused with nothing said says "Buddy did not answer this one.", and one cut at its length says so
   after it.
-- **Refusals**, each in the person's words, so the store marks the message "Not sent" with the reason, as any failed send; nothing is
-  queued, retried or sent again from here, and the API keeps nothing for any of them. `feature_disabled` (and the 404 of an API from
+- **Refusals**, each in the person's words, so the store marks the message "Not sent" with the reason, as any failed send; no message is
+  queued, retried or sent again from here (a press read as a request is, below), and the API keeps nothing for any of them. `feature_disabled` (and the 404 of an API from
   before the chat): "Buddy's chat is not on for this shop yet." `not_configured`: "Buddy cannot answer yet: the team's model is not set
   up." `budget_exceeded`: the shop's spending limit for the month is reached. `not_counted_in`: the Manut AI team has not added the shop
   to the pilot. `owner_only`: only the owner chats there. `consent_required`: the shop must allow cloud work first. `rate_limited`: at
@@ -770,6 +771,33 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
   came back, so it is not known whether Manut got this. It was not sent again."), the store marks its row `unsure`, and nobody says
   "Didn't send" of it. Its Try again puts the words back in the box, as any failed send's does. A message the shell itself refuses, such
   as one over its limit for a body, is said as not known too, since the shell has one word for all its other failures.
+- **Words that may be a request** (item 383c3c; `src/runtime/http/chatAsk.ts`, and `asked` and `gave` in `chat.ts`). A box where a person
+  writes to Manut says of a message that it is only what they typed or said there: a chat's box, `./chat`, and Home's box with either key.
+  It does not say so of one it brought other words into: the quote of a message that was found, a note, another chat's context or a folder
+  (`onlyTyped` in `src/chat/box/carry.ts`). In a message that is back in its box, sent again or changed, a quote, a note and another
+  chat's context are text in front of the words, and are told by that, the context only in the language the app shows then. The store
+  passes the mark on as `may_give`, to a runtime with the `chatJobs` capability only. Words of the app's own never say so, nor do words asked again (Regenerate),
+  a question about a job, "Something was wrong", words sent on from another chat, or a message with a file. Marked words of at most 500
+  characters go to `POST /v1/chat/jobs` first, unless the person has picked a character to answer them: exactly
+  `{ requestId, expectedShop, words }`, and `thread` once the chat has a conversation, with one `requestId` for each press of Send. The
+  chat shows Manut writing meanwhile, as for any message, and the next message waits behind it. What comes of it is one of these:
+  - **A member has the work.** `chat.send` answers with the line as the chat keeps it (`given`), which the store puts under the message.
+    Manut says nothing, so there is no turn, and nothing is posted to `POST /v1/chat/messages`. The team's work is read again at once, since
+    the line tells how the job stands from there. A line that the chat could not keep, or keeps in another conversation, is shown all the
+    same, under an id of this app's (`given-<task>`), with a note that it may not be there when the chat is opened again.
+  - **No request in the words.** They go to `POST /v1/chat/messages` with `press`, and Manut's turn counts the time and the cost of both.
+  - **Nobody could start** (everyone or the member is paused, the member is not on the team, no consent, or the start failed). The message
+    is refused with the reason and keeps its words. They are not sent on: Manut would answer them as if nobody had been asked.
+  - **No answer that says what became of the press.** The same press is sent again: at most five times, the last at most 32 seconds after
+    the first answer that was lost, and only twice when no answer comes back at all. Each is waited for as any request is, so the last can
+    take the shell's 30 seconds more. The API starts one job of a press at most, however often it comes. After that the message is refused
+    `unconfirmed` ("No answer came back, so it is not known whether the team has this. Look on My team before you send it again."), and the
+    words do not go on as a message. The press is kept in memory for up to an hour, among the newest 20, until the person signs out or the
+    app is closed: the same words sent again in that workspace, in any chat, ask about the same press. What its reading cost, when an
+    answer said it before the end was known (`start_unconfirmed`), is counted with that end, once.
+  - **Not on.** An API that says so, or does not know the route, is asked again after ten minutes, and until then the words go straight to
+    Manut, but for the words of a press whose end is not known, which are still asked about. No environment has `chatJobs` on
+    (`docs/turning-on.md`).
 - **Conversations and tasks.** `thread.list` lists both for the shop the switcher shows, each row marked: `kind: "chat"` for a
   conversation, `kind: "task"` for the team's work. The thread's header says "Conversation" or "Team's work" (`src/threads/kind.ts`).
   History already lists each task once, as its job (Team), so a conversation is the one listed under Chat. A conversation's list is read each

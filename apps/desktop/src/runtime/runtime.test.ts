@@ -40,8 +40,9 @@ describe("the runtime this computer chose", () => {
   });
 
   it("shows the shop's schedules when connected, and none of the groups only a runtime on this computer has", () => {
-    // and it renames a member, since the API keeps a name (item 238h); a message goes to Manut alone (http/chat.test.ts holds it to that)
-    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: true, memberChats: false });
+    // and it renames a member, since the API keeps a name (item 238h); a message goes to Manut alone (http/chat.test.ts holds it to that),
+    // who may give what a person asks for to a member of the team (item 383c3c)
+    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: true, memberChats: false, chatJobs: true });
   });
 
   it("is still the WebSocket adapter when the page names a URL (the e2e suite), whatever was chosen", () => {
@@ -161,10 +162,13 @@ describe("createRuntime", () => {
     expect(can("models")).toBe(true);
     expect(can("rename")).toBe(true);
     expect(can("memberChats")).toBe(true);
+    // the demo starts no work from what is typed to it, and neither does a gateway: only the connected API has that (item 383c3c)
+    expect(can("chatJobs")).toBe(false);
     win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:1/?token=x" };
     expect(runtimeCapabilities()).toEqual(ALL_CAPABILITIES);
     expect(can("plugins")).toBe(true);
     expect(can("memberChats")).toBe(true);
+    expect(can("chatJobs")).toBe(false);
   });
 
   it("takes a message for any member in Practice, as it says it does, so Home's box may name one", async () => {

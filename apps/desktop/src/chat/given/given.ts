@@ -110,35 +110,51 @@ export function stopNow(o: { kept: boolean; going: boolean; status: BackgroundSt
   return o.status?.kind === "error" ? { kind: "failed", error: o.status.message } : null;
 }
 
-/** What there is to hear of one line now. `quiet` is a line whose job is open in the canvas, which tells of its Stop itself. */
+/** What there is to hear of one line now. `fresh` is a line that came as the answer to a message sent since the app was started
+ *  (`GivenItem.fresh`). `quiet` is a line whose job is open in the canvas, which tells of its Stop itself. */
 export interface GivenTold {
   readonly id: string;
+  readonly fresh: boolean;
   readonly mark: GivenNow["mark"];
   readonly stop: StopNow["kind"] | null;
   readonly quiet: boolean;
 }
 
-/** What a chat's lines have told a screen reader: the chat, and for each line the last that was known of its job and of a Stop of it. */
+/** What a chat's lines have told a screen reader: the chat, whether its lines have been looked at yet, and for each line the last that was known
+ *  of its job and of a Stop of it. */
 export interface HeardGiven {
   readonly chat: string;
+  readonly looked: boolean;
   readonly lines: ReadonlyMap<string, Pick<GivenTold, "mark" | "stop">>;
 }
 
-export const startGiven = (chat: string): HeardGiven => ({ chat, lines: new Map() });
+export const startGiven = (chat: string): HeardGiven => ({ chat, looked: false, lines: new Map() });
+
+/** One thing to say of a line: whom the request went to, how its job stands now, or what became of a Stop. */
+export interface GivenSay {
+  readonly id: string;
+  readonly of: "to" | "now" | "stop";
+}
 
 /** Looks at a chat's lines once more: what is to be said now, and what has been heard. How things stood when the chat was opened, or when a line
  *  came, is not said: only what changes while the person is there is, once each time, and all that changed at one moment together. While
- *  nothing is known of a job (`mark` is null) what was known before stays, so losing sight of it and seeing it as it was says nothing. */
-export function hearGiven(was: HeardGiven, chat: string, now: readonly GivenTold[]): { heard: HeardGiven; say: { id: string; of: "now" | "stop" }[] } {
-  const before = was.chat === chat ? was.lines : new Map<string, Pick<GivenTold, "mark" | "stop">>();
+ *  nothing is known of a job (`mark` is null) what was known before stays, so losing sight of it and seeing it as it was says nothing.
+ *
+ *  A line that comes as the answer to what the person sent is such a change, since nobody answers them in words. One that was there at the first
+ *  look came while they were elsewhere, and is there to read. */
+export function hearGiven(was: HeardGiven, chat: string, now: readonly GivenTold[]): { heard: HeardGiven; say: GivenSay[] } {
+  const { looked, lines: before } = was.chat === chat ? was : startGiven(chat);
   const lines = new Map<string, Pick<GivenTold, "mark" | "stop">>();
-  const say: { id: string; of: "now" | "stop" }[] = [];
-  for (const { id, mark, stop, quiet } of now) {
+  const say: GivenSay[] = [];
+  for (const { id, fresh, mark, stop, quiet } of now) {
     const last = before.get(id);
     lines.set(id, { mark: mark ?? last?.mark ?? null, stop });
-    if (!last) continue;
+    if (!last) {
+      if (fresh && looked) say.push({ id, of: "to" });
+      continue;
+    }
     if (mark !== null && last.mark !== null && mark !== last.mark) say.push({ id, of: "now" });
     if (stop !== null && stop !== "going" && stop !== last.stop && !quiet) say.push({ id, of: "stop" });
   }
-  return { heard: { chat, lines }, say };
+  return { heard: { chat, looked: true, lines }, say };
 }

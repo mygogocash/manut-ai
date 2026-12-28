@@ -147,8 +147,10 @@ export interface Actions {
   selectBot(bot: string): Promise<void>;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. While a turn runs, `how`
-   *  says whether it waits for the turn or is steered in (chat/box/keys.ts; absent: Settings' choice). */
-  send(text: string, how?: FollowUp): Promise<void>;
+   *  says whether it waits for the turn or is steered in (chat/box/keys.ts; absent: Settings' choice). `mayGive`: a person typed these words
+   *  for Manut and sent them, so Manut may give what they ask for to a member of the team (`chat.send`'s `may_give`, item 383c3c). A box that
+   *  sends a person's words says so. Words of the app's own, words sent a second time and words with a file never do. */
+  send(text: string, how?: FollowUp, mayGive?: boolean): Promise<void>;
   /** Why words alone from a box opened in workspace `shop` (app/draftScope.ts; absent: the one shown) must not go now, or null when they may
    *  (item 375): a switch is on its way, or another workspace is shown. `chat.send` names no workspace, so the runtime would take them for
    *  the one it shows when they arrive. Sends nothing; a box shows the refusal and keeps its words (chat/box/sendWords.ts). */
@@ -156,8 +158,8 @@ export interface Actions {
   /** Sends to `bot`'s main chat without opening it (Home's Cmd+Enter): the person stays where they are. The chat box's
    *  "Reply there" chip stays where it is, for that box's own next message. With `files`, they are attached first, as
    *  `sendWithFiles` does (a file that cannot be sends nothing and rejects). `shop`: the workspace the box was opened in, as for `sendWithFiles`.
-   *  It answers what became of the message (`Refusal`), which the person, who is not in that chat, cannot see there. */
-  sendAway(bot: string, text: string, files?: OutFile[], shop?: string): Promise<Refusal>;
+   *  It answers what became of the message (`Refusal`), which the person, who is not in that chat, cannot see there. `mayGive` as `send`'s. */
+  sendAway(bot: string, text: string, files?: OutFile[], shop?: string, mayGive?: boolean): Promise<Refusal>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. `shop`: the workspace the box was
@@ -334,8 +336,9 @@ export interface Actions {
   startTaskThread(bot: string, title: string, text: string): Promise<string | null>;
   /** Open `bot`'s main chat and send `text` there (what Home sends to Manut, the pages' "say it in words" box, Run now): to `bot`
    *  even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. With
-   *  `files`, they are attached first, as `sendWithFiles` does (Home's box), and `shop` is as for `sendWithFiles`. It answers as `sendAway` does. */
-  sendTo(bot: string, text: string, files?: OutFile[], shop?: string): Promise<Refusal>;
+   *  `files`, they are attached first, as `sendWithFiles` does (Home's box), and `shop` is as for `sendWithFiles`. It answers as `sendAway` does.
+   *  `mayGive` as `send`'s: Home's box says so, and a page whose button writes the words does not. */
+  sendTo(bot: string, text: string, files?: OutFile[], shop?: string, mayGive?: boolean): Promise<Refusal>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */
   automationDo(bot: string, job: string, action: "pause" | "resume" | "remove", approval?: string): Promise<void>;
@@ -507,15 +510,15 @@ export interface Actions {
    *  been is neither shown, opened nor sent to, and it rejects. Once the first message has gone it resolves to the thread, as the message may
    *  have reached it, and nothing more of it is said in a workspace shown since. A thread whose first message the runtime did not take is still
    *  there, with the words in it, so it resolves to that thread with the reason (`refused`), and never to null, which would have the words sent
-   *  a second time. Null when no thread was made. */
-  newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange; shop?: string }): Promise<{ thread: string; refused: Refusal } | null>;
+   *  a second time. Null when no thread was made. `mayGive`: as `send`'s, for `first`. */
+  newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange; shop?: string; mayGive?: boolean }): Promise<{ thread: string; refused: Refusal } | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
   openThread(bot: string, thread: string | null): Promise<boolean>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
    *  another chat's context brought into a box). */
   readThread(bot: string, thread: string): Promise<{ id?: string; role: "user" | "assistant"; text: string }[]>;
-  /** Send in a thread; the first message names it. `how` as `send`'s. */
-  threadSend(bot: string, thread: string, text: string, how?: FollowUp): Promise<Refusal>;
+  /** Send in a thread; the first message names it. `how` and `mayGive` as `send`'s. */
+  threadSend(bot: string, thread: string, text: string, how?: FollowUp, mayGive?: boolean): Promise<Refusal>;
   /** What one of Buddy's reach cards posts once the person pressed it (item 102l-3, src/jobs/buddyReach.ts): `wire` sent once to chat
    *  `key` (a bot's main chat, or a thread's `fold:` key), its bubble showing `shown`. `wire.text` is the message's words alone and is
    *  what names a conversation it starts; `wire.sentOnFrom`, when the words came from another conversation, is that conversation's
@@ -547,8 +550,9 @@ export interface Actions {
   answerRoute(bot: string, id: string, choice: "send" | "keep"): Promise<void>;
 }
 
-/** What the store needs of a runtime adapter (`src/runtime`); tests hand in a fake with just these. */
-export type BridgeLike = Pick<RuntimeAdapter, "connect" | "request" | "onAny" | "onStatus">;
+/** What the store needs of a runtime adapter (`src/runtime`); tests hand in a fake with just these. One that says nothing of what it can do
+ *  (`capabilities`) is asked for nothing beyond the protocol every runtime speaks. */
+export type BridgeLike = Pick<RuntimeAdapter, "connect" | "request" | "onAny" | "onStatus"> & Partial<Pick<RuntimeAdapter, "capabilities">>;
 
 export interface Store {
   /** Settles once init has put back what was saved before a restart (or found nothing to put back). */
@@ -649,8 +653,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       const sent = await bridge.request("chat.send", params);
       // The turn it starts takes the reservation, which may be a while after this. Once another workspace was shown, its chat has gone from every
-      // page and no turn there takes it (Connected tells none of a late answer, runtime/http/chat.ts `placeOf`), so it ends with the request.
-      if (shopSwitches !== switches) release();
+      // page and no turn there takes it (Connected tells none of a late answer, runtime/http/chat.ts `placeOf`), so it ends with the request. So
+      // does one that a member has the work of now: nobody answers it in words.
+      if (sent.given || shopSwitches !== switches) release();
       return sent;
     } catch (error) { release(); throw error; }
   };
@@ -670,10 +675,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const slashLists = new Map<string, Promise<SlashCommand[]>>();
   const tokenNames = (text: string, bot: string) => [...new Set(findTokens(text, skillNames.get(bot) ?? []).map((k) => k.name))];
 
-  // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state, with the number of
-  // deliberate sign-outs it was held under (app/draftScope.ts `draftGen`), the workspace it was held in (`shopLeft`) and the switches there
-  // had been then (`shopSwitches`), which its send compares after every wait (`sendHeld`)
-  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[]; gen: number; shop: string; sw: number }>();
+  // Steer queue: what each held row sends (the wire text, a Reply there target, its files, whether Manut may give it out), kept out of the
+  // state, with the number of deliberate sign-outs it was held under (app/draftScope.ts `draftGen`), the workspace it was held in (`shopLeft`)
+  // and the switches there had been then (`shopSwitches`), which its send compares after every wait (`sendHeld`)
+  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[]; mayGive?: boolean; gen: number; shop: string; sw: number }>();
   // The drain under way in each chat (`sendHeld`), by its own token, so an older drain's end never releases a newer one's reservation, and
   // whether it has handed its message over yet.
   const flushing = new Map<string, { handed: boolean }>();
@@ -1082,8 +1087,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "local.handoff", bot, id, now: now(), sent: wire });
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
-        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true, ...files } : { ...to, text: wire, queued: true, ...files });
-        dispatch({ type: "send.ok", bot, id, now: now() });
+        const sent = await guardedSend({ ...to, text: wire, ...(p.reply_to ? { reply_to: p.reply_to } : {}), queued: true, ...files, ...giving(p.mayGive) });
+        sentOk(bot, id, sent);
         idleLater(bot, id);
       } catch (e) {
         // A read or an attachment that failed after the sign-out, before the hand-over, leaves no row to send the signed-out person's words
@@ -1125,7 +1130,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  the bridge coming back, a refused steer ahead of it) it is held whatever `how` says. False when nothing runs
    *  there: send it now. `shop`: the workspace it is held in (`sendScope`), the one shown now unless its sender names another. */
   const followUpOf = opts.followUp ?? (() => savedFollowUp("member"));
-  const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>, how?: FollowUp, shop = draftShop()) => {
+  const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[]; mayGive?: boolean }, row: Extract<Action, { type: "local.user" }>, how?: FollowUp, shop = draftShop()) => {
     if (!mustHold(state, key)) return false;
     held.set(id, { bot: key, ...p, gen: draftGen(), shop, sw: shopSwitches });
     const c = state.chats[key];
@@ -1144,12 +1149,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (!head || !c.turn || c.steering) return;
     if (c.items.some((i) => i.kind === "user" && i.id === head && i.autoSteer)) void actions.queueSteer(head, key);
   };
+  /** What a message says when a person typed it for Manut (`mayGive`), on a runtime whose Manut can give work out; nothing on any other. */
+  const giving = (mayGive: boolean | undefined): { may_give?: true } => (mayGive && bridge.capabilities?.chatJobs ? { may_give: true } : {});
+  /** Row `id` of chat `key` was taken. When a member of the team has the work it asked for, no turn follows whose events would move the chat up
+   *  in the list, so that is done here. */
+  const sentOk = (key: string, id: string, { given }: OpMap["chat.send"]["result"]) => {
+    dispatch({ type: "send.ok", bot: key, id, now: now(), ...(given ? { given } : {}) });
+    const { bot, session } = chatTarget(key);
+    const row = given && session ? (state.threads[bot] ?? []).find((r) => r.thread === session) : undefined;
+    if (row) dispatch({ type: "thread.upsert", bot, row: { ...row, last: now() / 1000 } });
+  };
   /** Hands `message`, which row `id` of chat `key` shows already, to the runtime, and marks that row with what became of it. The answer says it
    *  too (`Refusal`), for a sender who is not in that chat. */
   const handOver = async (key: string, id: string, message: OpMap["chat.send"]["params"]): Promise<Refusal> => {
     try {
-      await guardedSend(message);
-      dispatch({ type: "send.ok", bot: key, id, now: now() });
+      sentOk(key, id, await guardedSend(message));
       return null;
     } catch (e) {
       const wrong = wrongWith(e);
@@ -1160,8 +1174,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** A message in `bot`'s main chat, open or not (the open one's Send, and Home's Cmd+Enter, which leaves it closed).
    *  `withChip`: whether the chat box's "Reply there" chip goes along (and is then cleared). Only the chat box's own Send
    *  takes it. A send from elsewhere (Home's ask box, a page's "say it in words" box) cannot show the chip, so it neither
-   *  carries another conversation along unseen nor uses up the chip the person set for their next message there. */
-  const sendIn = async (bot: string | null, text: string, how?: FollowUp, withChip = true): Promise<Refusal> => {
+   *  carries another conversation along unseen nor uses up the chip the person set for their next message there. `mayGive`: `send`'s. */
+  const sendIn = async (bot: string | null, text: string, how?: FollowUp, withChip = true, mayGive?: boolean): Promise<Refusal> => {
     const t = text.trim();
     if (!bot || !t) return null;
     const id = `local-${++localSeq}`;
@@ -1169,13 +1183,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const reply = chip ? { source: chip.source, label: chip.place } : undefined;
     const wire = toWire(t, skillNames.get(bot) ?? []);
     // a turn runs: manut holds it (steer queue) and sends it when the turn ends, or steers it in (`how`)
-    if (holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) }, how)) {
+    if (holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}), mayGive }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) }, how)) {
       if (chip) dispatch({ type: "reply.set", bot, chip: null });
       return null;
     }
     dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
     if (chip) dispatch({ type: "reply.set", bot, chip: null });
-    return handOver(bot, id, chip ? { bot, text: wire, reply_to: chip.session_id } : { bot, text: wire });
+    return handOver(bot, id, { bot, text: wire, ...(chip ? { reply_to: chip.session_id } : {}), ...giving(mayGive) });
   };
   const fail = (e: unknown) => dispatch({ type: "error", message: errText(e) });
   const botArg = (bot?: string) => bot ?? state.selectedBot;
@@ -2024,11 +2038,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const place = navigation.move(step);
       if (place) dispatch({ type: "ui.navigate", place });
     },
-    async send(text, how) {
-      await sendIn(state.selectedBot, text, how);
+    async send(text, how, mayGive) {
+      await sendIn(state.selectedBot, text, how, true, mayGive);
     },
     sendRefusal: (shop) => refusal(shop ?? draftShop()),
-    async sendAway(bot, text, files, shop) {
+    async sendAway(bot, text, files, shop, mayGive) {
       if (!text.trim() && !files?.length) return null;
       // the workspace it is sent in, looked at again after each wait (item 375)
       const scope = scopeOf(files, shop);
@@ -2036,7 +2050,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
       scope.look();
       // without the chat box's chip either way: a message with files never carries one (sendFilesIn)
-      return files?.length ? sendFilesIn(bot, text, files, undefined, undefined, scope) : sendIn(bot, text, undefined, false);
+      return files?.length ? sendFilesIn(bot, text, files, undefined, undefined, scope) : sendIn(bot, text, undefined, false, mayGive);
     },
     setReplyTo(chip, bot) {
       const b = botArg(bot);
@@ -2476,7 +2490,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     },
     openPlugins: (bot) => dispatch({ type: "ui.plugins", bot: bot ?? state.ui.pluginsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
-    async sendTo(bot, text, files, shop) {
+    async sendTo(bot, text, files, shop, mayGive) {
       if (!text.trim() && !files?.length) return null;
       // The workspace it is sent in, looked at again after each wait (item 375): a switch while the chat loads, a file is read or the chat
       // opens sends nothing, and opens nothing of the workspace shown by then.
@@ -2509,7 +2523,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       scope.look();
       // To `bot` itself, not to whoever is selected once the chat has loaded: the person may press another member while
       // it loads, and the words were meant for this one (what Home sends to Manut, a page's box, Run now).
-      return files?.length ? sendFilesIn(bot, text, files, undefined, attached, scope) : sendIn(bot, text, undefined, false);
+      return files?.length ? sendFilesIn(bot, text, files, undefined, attached, scope) : sendIn(bot, text, undefined, false, mayGive);
     },
     async automationDo(bot, job, action, approval) {
       await bridge.request(`automations.${action}` as "automations.remove", approval ? { bot, job, approval } : { bot, job });
@@ -2965,7 +2979,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (files.length) refused = await sendThreadFiles(bot, thread, first, files, attached, scope.look);
       else if (first.trim()) {
         scope.look();
-        refused = await actions.threadSend(bot, thread, first);
+        refused = await actions.threadSend(bot, thread, first, undefined, extra?.mayGive);
       }
       // The first message has gone, so this resolves to the thread whatever happened since: a refusal now would give the words back to be sent
       // twice. A pick the agent refused is said in the thread only while its workspace is the one shown, never in another's chat of that name.
@@ -2998,17 +3012,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.thread", bot, thread });
       return state.chats[threadKey(bot, thread)]?.loaded && !missingThreads.has(threadKey(bot, thread)) ? true : await loadThread(bot, thread);
     },
-    async threadSend(bot, thread, text, how) {
+    async threadSend(bot, thread, text, how, mayGive) {
       const key = threadRoute(bot, thread);
       const id = `local-${++localSeq}`;
       const t = text.trim();
       // typed while the thread's turn runs: the same steer queue as the main chat (held, ↵ ↓ × buttons, sent in order)
-      if (holdIfBusy(key, id, { text: t, wire: t }, { type: "local.user", bot: key, id, text: t, now: now() }, how)) return null;
+      if (holdIfBusy(key, id, { text: t, wire: t, mayGive }, { type: "local.user", bot: key, id, text: t, now: now() }, how)) return null;
       dispatch({ type: "local.user", bot: key, id, text: t, now: now() });
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       // the row reads the first words at once; Hermes' own title replaces them when it lands
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(text)), last: now() / 1000 } });
-      return handOver(key, id, { bot, session: thread, text: text.trim() });
+      return handOver(key, id, { bot, session: thread, text: text.trim(), ...giving(mayGive) });
     },
     async postFromCard(key, shown, wire) {
       const to = chatTarget(key);

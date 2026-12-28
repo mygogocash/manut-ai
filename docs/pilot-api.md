@@ -5234,9 +5234,9 @@ wait for the owner's go.
 The owner's yes of 25 Dec 2026: a request in the chat lets the team read and prepare, and what is sent, posted, paid or deleted still asks
 (`docs/design/team-first/README.md`, section 4; `docs/decisions/383a-read-what-was-asked.md`, `383b-start-what-was-asked.md`,
 `383c1-kept-in-its-chat.md` and `383c2-when-nothing-started.md`; `apps/api/src/chat-jobs.ts`, `job-run-object.ts`, `chat-store.ts`). This
-route reads the owner's words into one job the team can do, starts it and keeps it in the chat it was asked in, or says why it did not. No
-app asks it yet, and only the desktop draws what it keeps in the chat (item 383c3a), so its switch stays off until the apps do both (the
-rest of item 383c).
+route reads the owner's words into one job the team can do, starts it and keeps it in the chat it was asked in, or says why it did not. The
+desktop asks it (item 383c3c; `docs/runtime-adapter.md`, "Words that may be a request") and draws what it keeps in the chat (383c3a). The
+phone and the web app do neither yet, so its switch stays off until they draw it too (383c5).
 
 **`POST /v1/chat/jobs`** with exactly `{ requestId, expectedShop, words }`, and `thread` when the request goes to a chat there is:
 `requestId` one for each press of Send (16 to 64 letters, digits, `-` or `_`, never used again), `expectedShop` the workspace the person
@@ -5384,7 +5384,7 @@ spreadsheet in the owner's Drive before anything is asked, and the owner has not
 Never does not stop a job here, as the live service does not keep the powers yet (`docs/decisions/237m-member-never.md`). The desktop draws a
 message with `job` as a line of its own (item 383c3a). The phone, the web app and a chat link's page do not yet: they would show an answer
 with no words (383c5).
-No app sends `press` yet, and the web app's proxy has no route for this one and refuses a `press`. The instruction, and what Buddy is told
+The desktop sends `press`. The web app's proxy has no route for this one and refuses a `press`. The instruction, and what Buddy is told
 when nothing was started, have been tested with a scripted model only, never on a live one.
 
 ## Search

@@ -252,6 +252,14 @@ export function splitSent(text: string): SentParts {
 /** What the person typed, without the blocks a box put in front: what names a chat or a lane after its first message. */
 export const bareText = (text: string): string => splitSent(text).rest;
 
+/** Whether `body`, the message a box sends, is only `typed`, the words the person had in it: the box brought in nothing beside them, and they are
+ *  not a message that is back in its box (it did not go, or is changed) with what it had brought in as text in front. Only such words may be read
+ *  as a request for the team (item 383c3c). Another chat's context is told as `splitSent` tells it, in the language the app shows now. */
+export function onlyTyped(body: string, typed: string): boolean {
+  const words = body.trim();
+  return words === typed.trim() && bareText(words) === words;
+}
+
 // ---- kept by chat ---------------------------------------------------------------------------------------------------
 
 export const CARRY_KEY = "manut.box.carry";

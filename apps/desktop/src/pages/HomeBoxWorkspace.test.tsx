@@ -17,7 +17,7 @@ import { HOME_BOX } from "./home";
 
 // what the box hands the Composer: the Composer names the workspace its box was opened in, and gives a `settle` that takes what the send took
 type BoxProps = {
-  onSend: (text: string, how: string, key: "enter" | "cmd", shop?: string, settle?: () => void) => Promise<boolean>;
+  onSend: (text: string, how: string, key: "enter" | "cmd", shop?: string, settle?: () => void, typed?: boolean) => Promise<boolean>;
   onSendFiles?: (text: string, files: never[], how: string, key: "enter" | "cmd", taken?: string, shop?: string, settle?: () => void) => Promise<boolean>;
 };
 // the Composer is not under test: it hands the box's send to the test, which presses Send as a person would
@@ -156,6 +156,33 @@ describe("a Home send that ends after another workspace is shown", () => {
       expect(await result).toBe(true);
     });
     expect(order).toEqual(["settle", "opened"]);
+  });
+
+  // Item 383c3c: what a person types on Home may be a request for the team, whichever key sends it, and what the box brought in with it may
+  // not (chat/parts/typedWords.test.tsx says how the box tells them apart). The store says so to the runtime only where the runtime reads
+  // requests, and never of a message with a file (state/sendGiven.test.ts).
+  it("says whether a person typed all of the words, whichever key sends them, and never says it of a message with a file", async () => {
+    setDraftShop("shop-a");
+    await act(async () => root.render(draw()));
+    const props = () => composer.props!;
+    const sends: [string, boolean, () => Promise<boolean>][] = [
+      ["Enter", true, () => props().onSend("Write a post", "send", "enter", "shop-a", settle, true)],
+      ["the other Enter", true, () => props().onSend("Write a post", "send", "cmd", "shop-a", settle, true)],
+      ["with a quote", false, () => props().onSend("> Write a post\n\nWhat is this?", "send", "enter", "shop-a", settle, false)],
+      ["a box that does not say", false, () => props().onSend("Write a post", "send", "enter", "shop-a", settle)],
+      ["with a file", false, () => props().onSendFiles!("Write a post", [], "send", "enter", "Write a post", "shop-a", settle)],
+    ];
+    for (const [what, mayGive, send] of sends) {
+      let result: Promise<boolean> = Promise.resolve(false);
+      await act(async () => {
+        result = send();
+      });
+      expect(asked.sendAsk.mock.lastCall?.[4], what).toEqual({ files: [], choice: undefined, shop: "shop-a", mayGive });
+      await act(async () => {
+        asked.end!(sentTo);
+        expect(await result).toBe(true);
+      });
+    }
   });
 
   // Item 375: the store's actions send only while the workspace the box was opened in is the one shown (state/sendWorkspace.test.tsx), so

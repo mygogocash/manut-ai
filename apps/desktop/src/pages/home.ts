@@ -142,6 +142,10 @@ export interface AskExtra {
   choice?: BoxChange;
   /** The workspace the box was opened in (item 375): what is sent goes there only while it is still the one shown. */
   shop?: string;
+  /** A person typed these words for Manut, who may give what they ask for to a member of the team (the store's `send`, item 383c3c). Home's
+   *  box says so. The question about a job and "Something was wrong" do not: they name a job already done, and read as a request they could
+   *  start it a second time. */
+  mayGive?: boolean;
 }
 
 /** Sends `text` where `route` says, through the store's own actions: `sendTo` opens a member's main chat and sends
@@ -166,7 +170,8 @@ export async function sendAsk(
     return lane === null ? null : { to: "lane", lane };
   }
   if (route.to === "main") {
-    const refused = await (stay ? actions.sendAway(route.bot, text, extra.files, extra.shop) : actions.sendTo(route.bot, text, extra.files, extra.shop));
+    const message = [route.bot, text, extra.files, extra.shop, extra.mayGive] as const;
+    const refused = await (stay ? actions.sendAway(...message) : actions.sendTo(...message));
     return { to: "main", bot: route.bot, ...(refused === null ? {} : { refused }) };
   }
   const made = await actions.newThreadWith(route.bot, text, stay, extra);

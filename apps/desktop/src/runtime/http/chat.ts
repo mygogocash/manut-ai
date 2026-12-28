@@ -25,9 +25,12 @@
 //   in is shown, and in Buddy's main chat only while that is the same chat: the main chat of a workspace shown again after another starts
 //   empty. After a sign-out it is dropped, and so is every message still waiting behind it: whoever signs in next, those words are not
 //   theirs to send.
-// - Buddy only talks: the only writes here are a message to Buddy and the removal of one of Buddy's own conversations. Nothing here
-//   starts, sends, posts, pays or decides anything of the shop's, and nothing else of the shop's is deleted; approvals still settle only
-//   through the decide route (CLAUDE.md).
+// - Words the person typed for Buddy themselves (`may_give`) are read as a request for the team before they go as a message (item 383c3c;
+//   chatAsk.ts has the rules of that). When they ask for a job the team can do, the API starts it and keeps the words in the chat with a
+//   message of Buddy's that has none: `chat.send` answers with that line (`given`), and no turn is told, as nobody answers in words. Any
+//   other words go on as the message they are. While it is not known whether a job was started they go nowhere, and that is what is said.
+// - Such a job only reads and prepares. Nothing here sends, posts, pays or decides anything of the shop's, and nothing of the shop's is
+//   deleted but one of Buddy's own conversations; approvals still settle only through the decide route (CLAUDE.md).
 // - Removal (item 172) uses the conversation's own shop session: opening asks with its id and displayed title, the
 //   confirmation's press settles yes or no, and only the matching settled yes can be consumed. An unsent conversation
 //   is dropped locally with nothing sent. Asking and consumption wait behind its messages. Refusals leave the row until
@@ -44,17 +47,17 @@
 //   words have all of the 8,000 characters. Reading a conversation back draws a message sent on with its mark in front, from its
 //   `sentOnFrom`, and hides the reach block of an answer to a message that carried the note (`noted`), since its card was the place for it.
 import { decodeRequest, toKnownRequest } from "@manut/approval-core";
-import type { RemovalApproval } from "../../threads/types";
 import { dayTime } from "../../app/time";
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
-import type { AttachResult, BridgeEvent, ShopRole, ShopRow } from "../../lib/protocol";
-import type { ThreadEvent, ThreadOpenResult, ThreadRow } from "../../threads/types";
+import type { AttachResult, BridgeEvent, Msg, OpResult, ShopRole, ShopRow } from "../../lib/protocol";
+import { UNKEPT_LINE, type RemovalApproval, type ThreadEvent, type ThreadOpenResult, type ThreadRow } from "../../threads/types";
 import { chatTitleProblemWords, chatTitleToSend, maskChatTitle, MAX_CHAT_TITLE } from "../../threads/title";
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
 import { getActiveCharacterId } from "../characters";
 import { OpError, UNCONFIRMED } from "../opError";
+import { API_ID, characters, ChatPresses, jobGiven, type Asked, type JobGiven, type Refused } from "./chatAsk";
 import type { Departure, ShopAnswer } from "./shops";
 import { TEAM } from "./view";
 
@@ -169,10 +172,6 @@ const PREPARED_ID = /^chat-new-[0-9a-z-]{1,40}$/;
 /** Whether `v` has the shape of a conversation's id, the API's or a prepared one's: a thread of that shape this run does not know is
  *  a conversation that is gone (removed, or the sign-in ended), not the team's work and not something not built yet. */
 export const isConversationId = (v: unknown): v is string => isChatId(v) || (typeof v === "string" && PREPARED_ID.test(v));
-/** An id of the API's, to send back: short and plain. */
-const API_ID = /^[A-Za-z0-9._-]{1,64}$/;
-/** A name the API gives a kind of work or a member of the team, as its own store checks one. */
-const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 /** One conversation, as the API answers it (`Thread`), its times in ms. */
 export interface ChatThreadView {
@@ -245,8 +244,8 @@ export function decodeChatMessage(v: unknown): ChatMessageView | null {
 /** The `job` of a message of Buddy's as `{ kind, member, taskId }`, or null when it is not that: codes and an id of the shapes the API
  *  gives them, since the id is asked for again when the person opens the job. A field this build does not know is not taken along. */
 function keptJob(v: unknown): NonNullable<ChatMessageView["job"]> | null {
-  if (!isObj(v) || typeof v.kind !== "string" || !CODE.test(v.kind) || typeof v.member !== "string" || !CODE.test(v.member)) return null;
-  return typeof v.taskId === "string" && API_ID.test(v.taskId) ? { kind: v.kind, member: v.member, taskId: v.taskId } : null;
+  const job = jobGiven(v);
+  return job && isObj(v) && typeof v.taskId === "string" && API_ID.test(v.taskId) ? { ...job, taskId: v.taskId } : null;
 }
 
 /** The `file` of an owner's message as `{ name, chars }`, or null when it is not exactly that: a name that is not text with something
@@ -321,6 +320,11 @@ export interface ChatLink {
   departed(shop: string, departure: Departure): OpError;
   emit(ev: BridgeEvent | ThreadEvent): void;
   now(): number;
+  wait(ms: number): Promise<void>;
+  /** Reads the team's work again, as something new is in it. Nothing waits for it, and one that fails is made up for by the next. */
+  readAgain(): void;
+  /** What the person reads for a member of `shop`'s team, by the API's id. */
+  called(shop: string, member: string): string;
 }
 
 /** A conversation this run knows: what the screens call it (`id`: the API's own id, or for one `thread.create` prepared, an id of
@@ -355,19 +359,19 @@ interface MainChat {
 
 /** Where a message goes: Buddy's main chat, or one conversation. */
 type Target = { main: MainChat; conv?: undefined } | { conv: Conversation; main?: undefined };
+/** The API's id of the conversation a chat goes on in, or null while no message has made one. */
+const apiOf = (target: Target): string | null => (target.main ? target.main.api : target.conv.api);
 
 /** What a message was sent under, for every wait after that to be compared with: how often this run had forgotten its chats (a sign-out),
  *  and how often another workspace had been shown. */
 type Sent = { forgotten: number; moves: number };
 
-type Refused = Exclude<ShopAnswer, { kind: "ok" }>;
+/** Words that were read as a request first and are Buddy's to answer: the press they were read under, when they were, and what that cost. */
+type ReadFirst = Extract<Asked, { kind: "talk" }>;
+type Given = Extract<Asked, { kind: "given" }>;
+type SendResult = OpResult<"chat.send">;
+
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
-/** How many characters `s` has as the API counts them: by code point, so Thai counts as any other and an emoji as one. */
-function characters(s: string): number {
-  let n = 0;
-  for (const _ of s) n += 1;
-  return n;
-}
 
 /** Buddy's chat over `link`: one per host. */
 export class BuddyChat {
@@ -394,8 +398,12 @@ export class BuddyChat {
   private forgottenGen = 0;
   /** How often the switcher has moved to another workspace: the main chat an answer was asked in is no longer the one shown after it. */
   private moves = 0;
+  /** The presses of Send whose words are read as a request for the team (item 383c3c). */
+  private readonly presses: ChatPresses;
 
-  constructor(private readonly link: ChatLink) {}
+  constructor(private readonly link: ChatLink) {
+    this.presses = new ChatPresses(link);
+  }
 
   /** Whether `id` names a conversation this run knows. */
   knows(id: unknown): id is string {
@@ -431,6 +439,7 @@ export class BuddyChat {
   /** Forgets everything: the person signed out, or the host stopped. */
   forget(): void {
     this.forgottenGen += 1;
+    this.presses.forget();
     this.held.clear();
     this.removals.clear();
     this.main = null;
@@ -443,8 +452,8 @@ export class BuddyChat {
    *  Buddy's note naming the conversations it may reach (item 102l-3), and `sent_on_from`: the title of the conversation the words were
    *  sent on from (item 102l-5). Each is posted as a field of its own, `note` and `sentOnFrom`, and never joined to the words, which have
    *  all 8,000 characters; anything the API would refuse of either (a note that is not whole, a title it would not keep) is refused with
-   *  nothing sent. */
-  async send(p: { text?: unknown; session?: unknown; note?: unknown; sent_on_from?: unknown; files?: unknown }): Promise<{ input_id: string }> {
+   *  nothing sent. `may_give`: the person typed the words for Buddy, so they are read as a request for the team first (`asked`). */
+  async send(p: { text?: unknown; session?: unknown; note?: unknown; sent_on_from?: unknown; files?: unknown; may_give?: unknown }): Promise<SendResult> {
     // Every held file goes with this send, whatever it comes to: posted with the message, or dropped with its refusal, so a file is
     // never posted twice nor waits for a message it was not attached to.
     const file = this.takeFile(p.files);
@@ -459,11 +468,45 @@ export class BuddyChat {
     const text = this.words(p.text);
     if (target.main) this.mainSent += 1;
     const sent: Sent = { forgotten: this.forgottenGen, moves: this.moves };
+    // A request is only ever the person's own words, with nothing of another chat's or of a file's beside them.
+    const mayGive = p.may_give === true && !file && p.sent_on_from === undefined;
     return this.inTurn(target.main ?? target.conv, () => {
       // It may have waited for the answers before it, and the person may have signed out, gone offline or lost the workspace meanwhile.
       this.stillTheirs(sent, shop.id);
-      return this.post(shop, target, text, lines, sent);
+      // Words for a character are answered by that character, and give nobody else work.
+      const asks = mayGive && !getActiveCharacterId(shop.id) && this.presses.takes(shop.id, text);
+      return asks ? this.asked(shop, target, text, lines, sent) : this.post(shop, target, text, lines, sent, this.link.now());
     }).finally(() => spent(file, lines));
+  }
+
+  /** The words read as a request for the team, and what comes of that: a member has the work, or the words go on to Buddy as a message, or
+   *  neither, and the person is told why. */
+  private async asked(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent): Promise<SendResult> {
+    const since = this.link.now();
+    const look = () => {
+      this.notForgotten(sent);
+      try {
+        this.stillTheirs(sent, shop.id);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const end = await this.presses.ask({ shop: shop.id, words: text, thread: apiOf(target), look });
+    switch (end.kind) {
+      case "given":
+        return this.gave(shop, target, end, sent);
+      case "talk":
+        // the reading took a while
+        this.stillTheirs(sent, shop.id);
+        return this.post(shop, target, text, lines, sent, since, end);
+      case "refused":
+        throw this.notStarted(shop, end.code, end.job);
+      case "stopped":
+        throw this.refusal(end.answer, shop, "send");
+      case "unknown":
+        throw new OpError(UNCONFIRMED, t("rt.chat.askUnknown"));
+    }
   }
 
   /** `chat.attach` for Manut on Connected (items 238d and 238j4): a file held in memory for the chat's next message, and its id, which that
@@ -817,16 +860,16 @@ export class BuddyChat {
   }
 
   /** Posts the words once, with `note` and `sentOnFrom` beside them when there are any: the body is `{ text }` or `{ thread, text }`, and
-   *  those two fields only when present, as the API takes them. */
-  private async post(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent):
-    Promise<{ input_id: string }> {
-    const api = target.main ? target.main.api : target.conv.api;
-    const asked = this.link.now();
+   *  those two fields only when present, as the API takes them. `since` is when the person's turn began. `read`: the words were read as a
+   *  request first (item 383c3c), so the message names that press, by which the API tells Buddy why nothing was started. */
+  private async post(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent, since: number, read?: ReadFirst): Promise<SendResult> {
+    const api = apiOf(target);
     const characterId = getActiveCharacterId(shop.id);
     const answer = await this.link.write(shop.id, CHAT_MESSAGES_PATH, {
       ...(api === null ? {} : { thread: api }),
       text,
       ...(characterId ? { characterId } : {}),
+      ...(read?.press ? { press: read.press } : {}),
       ...lines,
     });
     this.notForgotten(sent);
@@ -837,14 +880,87 @@ export class BuddyChat {
     }
     const exchange = decodeExchange(answer.json);
     if (!exchange) throw new OpError(UNCONFIRMED, t("rt.chat.unreadable"));
+    const { conv, renamed } = await this.goOnIn(shop, target, exchange.thread, sent);
+    const input = { input_id: `${exchange.thread.id}/${exchange.message.id}` };
+    const place = this.placeOf(shop.id, target, conv, sent);
+    if (!place) return input;
+    const { at } = place;
+    if (place.turn) {
+      // the turn is said only now, and began when the message went: its line says how long Buddy took (`since`)
+      this.link.emit({ event: "turn.start", ...at, since });
+      this.link.emit({ event: "message", ...at, id: `${exchange.thread.id}/${exchange.answer.id}`, text: answerText(exchange.answer) });
+      // what the answer cost, as the API priced it (item 247), with what reading the words as a request first did; an answer whose cost
+      // cannot be read says none rather than nothing
+      const cost = exchange.costSatang === undefined ? undefined : exchange.costSatang + (read?.costSatang ?? 0);
+      this.link.emit({ event: "turn.end", ...at, outcome: "done", ...(cost === undefined ? {} : { usage: { cost_satang: cost } }) });
+    }
+    if (api === null) this.toldOf(conv, at);
+    if (renamed) this.link.emit(renamed);
+    return input;
+  }
+
+  /** A member of the team has the work the words asked for. The API kept the words in the chat with the line that says so, and that line is the
+   *  answer: nobody answers in words, so no turn is told. What the chat could not keep is said beside it (`note`), and never as a request
+   *  that was not taken: the job has started, whatever is missing here. */
+  private async gave(shop: ShopRow, target: Target, end: Given, sent: Sent): Promise<SendResult> {
+    this.link.readAgain();
+    const cost = end.costSatang === undefined ? {} : { cost_satang: end.costSatang };
+    const line = (id: string, ms: number): Msg => ({ id, role: "assistant", text: "", ts: ms / 1000, job: { id: end.taskId, draft: false }, given: end.job });
+    const unkept = `${UNKEPT_LINE}${end.taskId}`;
+    const exchange = decodeExchange(end.json);
+    if (!exchange || this.gone.has(exchange.thread.id)) {
+      // a conversation removed elsewhere: the next message to the main chat starts a new one
+      if (end.notKept === "thread_not_found" && target.main) target.main.api = null;
+      return { input_id: unkept, given: { line: line(unkept, this.link.now()), note: t("rt.chat.askNotKept"), ...cost } };
+    }
+    const { thread, message, answer } = exchange;
+    const input = { input_id: `${thread.id}/${message.id}` };
+    const api = apiOf(target);
+    // The same words sent again from another chat are the same press, which is kept where it was first sent (chatAsk.ts). A conversation that
+    // holds nothing but this request is the chat it was sent from now; one with more in it is not what this chat shows, and stays its own.
+    if (api === null ? thread.messageCount > 2 : api !== thread.id) {
+      const news = !this.byApi.has(thread.id);
+      const other = this.remember(shop.id, thread);
+      if (news) {
+        other.titleGenerated = true;
+        if (this.link.viewing() === shop.id) this.toldOf(other, { bot: TEAM, session: other.id });
+      }
+      return { ...input, given: { line: line(unkept, answer.at), note: t("rt.chat.askNotKept"), ...cost } };
+    }
+    const { conv, renamed } = await this.goOnIn(shop, target, thread, sent);
+    // nobody has answered in it yet, so there is nothing for a model to name it by but the person's own words, which do
+    if (api === null) conv.titleGenerated = true;
+    const place = this.placeOf(shop.id, target, conv, sent);
+    if (place) {
+      if (api === null) this.toldOf(conv, place.at);
+      if (renamed) this.link.emit(renamed);
+    }
+    return { ...input, given: { line: line(`${thread.id}/${answer.id}`, answer.at), ...cost } };
+  }
+
+  /** Why nobody started on what the words asked for, in the person's words. Nothing was done, and the words are not sent on: Buddy would
+   *  answer them as if nobody had been asked. */
+  private notStarted(shop: ShopRow, code: string, job: JobGiven | null): OpError {
+    if (code === "shop_mismatch") return new OpError(code, t("chat.notSentMoved"));
+    if (code === "team_paused") return new OpError(code, t("rt.chat.askTeamPaused"));
+    if (code === "consent_required") return new OpError(code, t("rt.chat.consent"));
+    const who = this.link.called(shop.id, job?.member ?? TEAM);
+    if (code === "member_paused") return new OpError(code, t("rt.chat.askMemberPaused", { who }));
+    if (code === "member_off") return new OpError(code, t("rt.chat.askMemberOff", { who }));
+    return new OpError(code, t("rt.chat.askNotStarted", { who }));
+  }
+
+  /** The conversation the API keeps what was sent in is the one `target` goes on in from now on. When the person named the chat before its
+   *  first message, `renamed` is what there is to say of that name once the API has it, or has not. */
+  private async goOnIn(shop: ShopRow, target: Target, thread: ChatThreadView, sent: Sent): Promise<{ conv: Conversation; renamed: ThreadEvent | null }> {
     const customTitleBefore = target.conv?.api === null && target.conv.titleCustom ? target.conv.title : null;
-    const conv = this.remember(shop.id, exchange.thread, target.conv?.id);
+    const conv = this.remember(shop.id, thread, target.conv?.id);
     let renameSyncError: string | null = null;
     let emitRenamed = false;
     if (customTitleBefore) {
       // The person renamed a prepared chat before sending its first message: await syncing it to the API thread so
       // `titleCustom` is persisted before any list read or auto-title runs, and revert honestly if the write fails.
-      const synced = await this.link.write(shop.id, CHAT_RENAME_PATH, { id: exchange.thread.id, title: customTitleBefore, expectedShop: shop.id });
+      const synced = await this.link.write(shop.id, CHAT_RENAME_PATH, { id: thread.id, title: customTitleBefore, expectedShop: shop.id });
       this.notForgotten(sent);
       if (this.convs.get(conv.id) === conv) {
         const updated = synced.kind === "ok" && isObj(synced.json) ? decodeChatThread(synced.json.thread) : null;
@@ -854,8 +970,8 @@ export class BuddyChat {
           conv.titleVer = ++this.titleGen;
           if (conv.title !== customTitleBefore) emitRenamed = true;
         } else {
-          conv.title = exchange.thread.title;
-          conv.titleCustom = exchange.thread.titleCustom === true;
+          conv.title = thread.title;
+          conv.titleCustom = thread.titleCustom === true;
           conv.titleGenerated = true;
           conv.titleVer = ++this.titleGen;
           renameSyncError = synced.kind === "ok" ? t("rt.chat.unreadable") : this.refusal(synced, shop, "rename").message;
@@ -863,32 +979,15 @@ export class BuddyChat {
         }
       }
     }
-    if (target.main) target.main.api = exchange.thread.id;
-    const input = { input_id: `${exchange.thread.id}/${exchange.message.id}` };
-    const place = this.placeOf(shop.id, target, conv, sent);
-    if (!place) return input;
-    const { at } = place;
-    if (place.turn) {
-      // the turn is said only now, and began when the message went: its line says how long Buddy took (`since`)
-      this.link.emit({ event: "turn.start", ...at, since: asked });
-      this.link.emit({ event: "message", ...at, id: `${exchange.thread.id}/${exchange.answer.id}`, text: answerText(exchange.answer) });
-      // what the answer cost, as the API priced it (item 247); an answer whose cost cannot be read says none rather than nothing
-      this.link.emit({ event: "turn.end", ...at, outcome: "done", ...(exchange.costSatang === undefined ? {} : { usage: { cost_satang: exchange.costSatang } }) });
-    }
-    // The main chat's first message made a conversation: it is listed with the others from now on. A prepared conversation's first
-    // message gives it its id on the API, so it is announced too: the list re-reads and the row gets its link (Copy link). Its announcement carries the
-    // conversation's `session`, because an unscoped one is read as the main chat's own and would make this conversation the main one.
-    if (api === null) this.link.emit({ event: "thread.added", ...at, thread: conv.id, title: conv.title });
-    if (emitRenamed) {
-      this.link.emit({
-        event: "thread.renamed",
-        bot: TEAM,
-        thread: conv.id,
-        title: conv.title,
-        ...(renameSyncError ? { error: renameSyncError } : {}),
-      });
-    }
-    return input;
+    if (target.main) target.main.api = thread.id;
+    return { conv, renamed: emitRenamed ? { event: "thread.renamed", bot: TEAM, thread: conv.id, title: conv.title, ...(renameSyncError ? { error: renameSyncError } : {}) } : null };
+  }
+
+  /** The main chat's first message made a conversation: it is listed with the others from now on. A prepared conversation's first
+   *  message gives it its id on the API, so it is announced too: the list re-reads and the row gets its link (Copy link). Its announcement
+   *  carries the conversation's `session`, because an unscoped one is read as the main chat's own and would make this conversation the main one. */
+  private toldOf(conv: Conversation, at: { bot: string; session?: string }): void {
+    this.link.emit({ event: "thread.added", ...at, thread: conv.id, title: conv.title });
   }
 
   /** The removal itself, once the conversation's own messages are done: the shop is checked again (the person may have stopped owning it
@@ -920,8 +1019,11 @@ export class BuddyChat {
   /** Keeps what the API said of a conversation of `shop`, under the id the screens already call it (`id`), else the one they called
    *  it by before, else its own. A conversation already known is updated in place: a message waiting behind the one that made it
    *  holds that same record (`inTurn`), and must see the API's id. Its name is the API's, the owner's first words (a started conversation's
-   *  brief), since Manut AI's lines are fields of their own and never part of them (item 102l-5). */
+   *  brief), since Manut AI's lines are fields of their own and never part of them (item 102l-5). A list that was read before the answer
+   *  that names a prepared chat's conversation has it as one of its own by then: it is one conversation, and goes on under the chat's id. */
   private remember(shop: string, view: ChatThreadView, id = this.byApi.get(view.id) ?? view.id): Conversation {
+    const listed = this.byApi.get(view.id);
+    if (listed !== undefined && listed !== id) this.convs.delete(listed);
     const said = {
       shop,
       api: view.id,

@@ -6,11 +6,12 @@ import { useConnection } from "../../app/connection";
 import { getStoppedFence, getStopStatus, isStopInFlight, isStopQueued, readBeforeStop, recordStoppedFence, useStopQueueVersion } from "../../canvas/stopQueue";
 import { onStopSettled } from "../../canvas/stopSender";
 import { t } from "../../i18n";
-import { memberName } from "../../lib/lead";
+import { BUDDY, memberName } from "../../lib/lead";
 import type { Bot } from "../../lib/protocol";
 import { useJobList } from "../../pages/jobList";
 import { MEMBER_TEMPLATES } from "../../runtime/mission";
-import { useStore, type GivenItem, type TimelineItem } from "../../state/store";
+import { givenNoteId } from "../../state/helpers";
+import { useStore, type GivenItem, type SystemItem, type TimelineItem } from "../../state/store";
 import { GIVEN_REREAD_MS, givenNow, hearGiven, startGiven, stopNow, worthReading, type GivenNow, type StopNow } from "./given";
 
 /** What one line shows. */
@@ -27,6 +28,12 @@ const NOTHING: GivenView = { now: null, stop: null };
 export function givenName(bots: readonly Pick<Bot, "name" | "display_name">[], id: string): string {
   const listed = bots.some((b) => b.name === id);
   return !listed && Object.hasOwn(MEMBER_TEMPLATES, id) ? MEMBER_TEMPLATES[id].name : memberName(bots, id);
+}
+
+/** What is said of a line that has just come: whom the request went to, and what the chat could not keep of it, when there is such a note. */
+function toWords(bots: readonly Pick<Bot, "name" | "display_name">[], items: readonly TimelineItem[], line: GivenItem): string[] {
+  const note = items.find((i): i is SystemItem => i.kind === "system" && i.id === givenNoteId(line.id));
+  return [t("given.to", { lead: givenName(bots, BUDDY), who: givenName(bots, line.member) }), ...(note ? [note.text] : [])];
 }
 
 /** The words under a line of a Stop that has not been answered. */
@@ -90,12 +97,13 @@ export function useGiven(chat: string, items: readonly TimelineItem[], say: (wor
   useEffect(() => {
     const now = lines.map((l) => {
       const { now: state, stop } = views.get(l.id) ?? NOTHING;
-      return { id: l.id, mark: state?.mark ?? null, stop: stop?.kind ?? null, quiet: s.ui.canvas?.job === l.job.id };
+      return { id: l.id, fresh: l.fresh === true, mark: state?.mark ?? null, stop: stop?.kind ?? null, quiet: s.ui.canvas?.job === l.job.id };
     });
     const next = hearGiven(heard.current, chat, now);
     heard.current = next.heard;
     const words = next.say.flatMap(({ id, of }) => {
       const { now: state, stop } = views.get(id) ?? NOTHING;
+      if (of === "to") return lines.filter((l) => l.id === id).flatMap((l) => toWords(s.bots, items, l));
       if (of === "stop") return stop ? [stopWords(stop)] : [];
       return state ? [t(state.say, { who: givenName(s.bots, state.who) })] : [];
     });
