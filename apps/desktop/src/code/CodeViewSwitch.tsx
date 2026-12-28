@@ -33,6 +33,7 @@ import { Popover } from "../ui";
 import { Icon } from "../ui/icons";
 import { codeViewUnkept, retrySaveCodeView, setCodeView, useCodeView, useCodeViewUnkept, type CodeView } from "./codeView";
 import { useLaneViewHold } from "./laneViewHold";
+import "./codeU8.css";
 
 const OPTIONS: readonly { view: CodeView; word: Key; tip: Key; laneTip: Key; id: string }[] = [
   { view: "owner", word: "room.view.simple", tip: "room.view.simpleTip", laneTip: "lane.viewSwitch.simpleTip", id: "simple" },

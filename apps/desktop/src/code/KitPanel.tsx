@@ -13,6 +13,7 @@
 // ask, and the Settings switches that work in the background (Automatically pull, removing the folders of merged lanes) keep working in
 // both.
 import "./kit.css";
+import "./codeU8.css";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { KIT_LEVELS, type KitLevel } from "@manut/member-grants";
 import { t } from "../i18n";

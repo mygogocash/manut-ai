@@ -35,6 +35,7 @@ import { SOURCE_NAME } from "./TasksBar";
 import { FILTERS, KINDS, SOURCES, accountId, repoOk, type ChosenAccount, type CliSource, type CliStatus, type TaskItem, type TaskPage as TPage } from "./types";
 import { ago, Drawer, initials, LabelChip, openShellAt, StateMark } from "./taskParts";
 import "./tasks.css";
+import "../code/codeU8.css";
 
 export { ago, Drawer, StateMark } from "./taskParts";
 
