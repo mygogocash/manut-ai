@@ -42,6 +42,14 @@ export const HOOD_PAGES: PageMeta[] = PAGES_META.filter((p) => p.where === "hood
 export const APP_PAGES: PageMeta[] = [...EVERYDAY_PAGES, ...HOOD_PAGES];
 export const inHood = (id: string): boolean => HOOD_PAGES.some((p) => p.id === id);
 
-/** The icons of the entries that are not App pages: the team's list, the shop's people, the shop's permission for
- *  cloud work, the helpers' devices (Security) and "Under the hood". */
-export const LIST_ICON = { bots: "grid", people: "users", consent: "shield-check", security: "lock", hood: "wrench" } as const satisfies Record<string, IconName>;
+/** The icons of the entries that are not App pages: the team's list, the workspace's people, its permission for
+ *  cloud work, the helpers' devices (Security), Plan and usage, Your data, and "Under the hood". */
+export const LIST_ICON = {
+  bots: "grid",
+  people: "users",
+  consent: "shield-check",
+  security: "lock",
+  plan: "receipt",
+  data: "database",
+  hood: "wrench",
+} as const satisfies Record<string, IconName>;

@@ -34,16 +34,16 @@ describe("the groups", () => {
 });
 
 describe("what an owner is shown", () => {
-  it("is You (their details, their keys, their voice), the Shop's team, people and permission, then the App's own pages", () => {
+  it("is You (their details, their keys, their voice), the Workspace's team, people, permission, security, plan and data, then the App's own pages", () => {
     expect(pagesOf("you", owner)).toEqual(["general", "appearance", "shortcuts", "ai", "voice"]);
-    expect(pagesOf("shop", owner)).toEqual(["bots", "people", "consent", "security", "answers", "sharing"]);
+    expect(pagesOf("shop", owner)).toEqual(["bots", "people", "consent", "security", "plan", "data", "answers", "sharing"]);
     expect(pagesOf("app", owner)).toEqual(["updates"]);
   });
 
-  it("leaves out the people and the permission where the runtime has none, and keeps the team", () => {
-    expect(pagesOf("shop", bare)).toEqual(["bots", "answers", "sharing"]);
-    expect(pagesOf("shop", { ...bare, people: true })).toEqual(["bots", "people", "answers", "sharing"]);
-    expect(pagesOf("shop", { ...bare, consent: true })).toEqual(["bots", "consent", "answers", "sharing"]);
+  it("leaves out the people and the permission where the runtime has none, and keeps the team, plan and data", () => {
+    expect(pagesOf("shop", bare)).toEqual(["bots", "plan", "data", "answers", "sharing"]);
+    expect(pagesOf("shop", { ...bare, people: true })).toEqual(["bots", "people", "plan", "data", "answers", "sharing"]);
+    expect(pagesOf("shop", { ...bare, consent: true })).toEqual(["bots", "consent", "plan", "data", "answers", "sharing"]);
   });
 });
 
@@ -53,7 +53,7 @@ describe("what a helper is shown", () => {
   it("is the owner's list without Permission, which is not drawn greyed either", () => {
     expect(pagesOf("you", helper)).toEqual(pagesOf("you", owner));
     expect(pagesOf("app", helper)).toEqual(pagesOf("app", owner));
-    expect(pagesOf("shop", helper)).toEqual(["bots", "people", "answers", "sharing"]);
+    expect(pagesOf("shop", helper)).toEqual(["bots", "people", "plan", "data", "answers", "sharing"]);
     expect(pagesOf("shop", helper)).not.toContain("consent");
     expect(pagesOf("shop", helper)).not.toContain("security");
     expect(mayOpen("security", helper)).toBe(false);
@@ -68,7 +68,7 @@ describe("whether a page may be opened", () => {
   });
 
   it("is the pages an owner is listed, a team member's page and the developer pages", () => {
-    for (const id of ["ai", "voice", "bots", "people", "consent", "remote", "machines", "terminal", "providers", "bot:kami"]) expect(mayOpen(id, owner), id).toBe(true);
+    for (const id of ["ai", "voice", "bots", "people", "consent", "plan", "data", "remote", "machines", "terminal", "providers", "bot:kami"]) expect(mayOpen(id, owner), id).toBe(true);
   });
 
   it("is not Permission or People where the runtime has none, and never a page that does not exist", () => {
