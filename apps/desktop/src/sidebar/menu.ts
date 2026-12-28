@@ -13,8 +13,8 @@
 // Settings mark none.
 import type { Bot } from "../lib/protocol";
 import type { MenuPage, Ui } from "../state/store";
-import type { ThreadRow } from "../threads/types";
-import { arrange, threadRowKey, type RowMarks } from "./rows";
+import { isTeamWork, type ThreadRow } from "../threads/types";
+import { arrange, threadRowKey, type RowMark, type RowMarks } from "./rows";
 
 /** A page of the menu's world. New is the row whose page is Home, so Home itself is not a row's name. The command palette's
  *  Go to rows and the pages' empty states name these. */
@@ -130,8 +130,8 @@ export interface MemberThread {
   ts: number;
 }
 
-/** Every thread of the listed members, newest activity first: what Recent and History both list. A thread counts
- *  from its start until something happens in it; members outside the list are left out, as the menu lists the team. */
+/** Every thread of the listed members, newest activity first: what History lists, and what Recent picks from (`recentParts`). A
+ *  thread counts from its start until something happens in it; members outside the list are left out, as the menu lists the team. */
 export function threadsNewestFirst(threads: Readonly<Record<string, readonly ThreadRow[]>>, members: readonly string[]): MemberThread[] {
   const all: MemberThread[] = [];
   for (const bot of members) for (const row of threads[bot] ?? []) all.push({ bot, row, ts: Math.max(row.last ?? 0, row.started_at ?? 0) });
@@ -162,6 +162,12 @@ export function recentThreads(threads: Readonly<Record<string, readonly ThreadRo
     .map(({ bot, row, ts }) => ({ bot, thread: row.thread, title: row.title, ts }));
 }
 
+/** Whether Recent lists a row: it holds the chats alone (item 383c4c). Beside them the connected runtime gives the team's newest jobs, so
+ *  a request would stand there twice, as the chat it was asked in and as the job, and the jobs of a busy team would bury the chats. A job
+ *  is found where its member is: in the team above the chats, on their page, on Home, in Needs you while it waits, and through Search. One
+ *  that the person pinned stays where they put it. */
+const inRecent = (row: ThreadRow, mark: RowMark | undefined): boolean => !isTeamWork(row) || mark?.pinned !== undefined;
+
 /** What Recent lists, in its three parts (item 76): the pinned chats on top, in the order they were pinned, then the `n` newest
  *  that are not snoozed, settled or archived, then the settled ones, which sit below, small and quiet. A snoozed chat is left out
  *  until its time, and every archived one for good (History's Archive lists it). A chat that needs the person is in the middle part
@@ -186,7 +192,9 @@ export function recentParts(
   opts: { working?: (bot: string, row: ThreadRow) => boolean; group?: boolean } = {},
 ): RecentParts {
   const working = opts.working ?? (() => false);
-  const all = threadsNewestFirst(threads, members).map((e) => ({ key: threadRowKey(e.bot, e.row.thread), needs: needs(e.bot, e.row), working: working(e.bot, e.row), e }));
+  const all = threadsNewestFirst(threads, members)
+    .filter((e) => inRecent(e.row, marks[threadRowKey(e.bot, e.row.thread)]))
+    .map((e) => ({ key: threadRowKey(e.bot, e.row.thread), needs: needs(e.bot, e.row), working: working(e.bot, e.row), e }));
   const places = arrange(all, marks, now);
   const of = (x: (typeof all)[number]): RecentThread => ({ bot: x.e.bot, thread: x.e.row.thread, title: x.e.row.title, ts: x.e.ts, working: x.working, ...(x.needs ? { needs: true } : {}), ...(x.e.row.kind ? { kind: x.e.row.kind } : {}), ...(x.e.row.link ? { link: x.e.row.link } : {}) });
   // a chat that needs the person stays in Recent whatever else it is doing
