@@ -38,16 +38,9 @@ export const rects = (page: Page) =>
     return { side: r("sidebar"), panel: r("details"), main: { x: main.x, width: main.width }, vw: window.innerWidth };
   });
 export const panelW = async (page: Page) => Math.round((await rects(page)).panel.width);
-/** Every CSS transition running now (or queued for the next paint after a click/state change) has ended. */
-export const settled = (page: Page) =>
-  page.evaluate(async () => {
-    for (let pass = 0; pass < 4; pass += 1) {
-      await new Promise<void>((r) => requestAnimationFrame(() => r()));
-      const running = document.getAnimations().filter((a) => a instanceof CSSTransition);
-      if (!running.length) return;
-      await Promise.all(running.map((a) => a.finished.catch(() => null)));
-    }
-  });
+/** Every CSS transition has ended and stayed still across three animation frames (catching next-frame panel-width
+ *  and press-up/hover-out transitions that start right after a click or class flip). */
+export const settled = (page: Page) => motionDone(page);
 
 export async function openPanel(page: Page, tab: "details" | "runs" | "terminal" = "runs") {
   await page.goto("/");
