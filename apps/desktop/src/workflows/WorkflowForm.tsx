@@ -17,6 +17,8 @@ import { getHost } from "../sessions/host";
 import { getWorkflowsHost, type WriteWhy } from "./host";
 import { getWorkflows } from "./runner";
 import { dayName, fileWhyWords } from "./words";
+import "./workflows.css";
+import "./autoU7.css";
 
 const KINDS: ScheduleKind[] = ["none", "daily", "weekly", "monthly"];
 
@@ -228,7 +230,7 @@ export function WorkflowFormView(p: WorkflowFormViewProps) {
         </p>
       )}
       <div className="wf-form-go">
-        <button type="submit" className="st-btn" disabled={!p.checked.ok || p.busy} data-testid="wfform-save">
+        <button type="submit" className="st-btn wf-primary" disabled={!p.checked.ok || p.busy} data-testid="wfform-save">
           {t(p.editing ? "wfform.save.edit" : "wfform.save")}
         </button>
         <button type="button" className="st-btn" onClick={p.onCancel} data-testid="wfform-cancel">

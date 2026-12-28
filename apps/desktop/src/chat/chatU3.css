@@ -1,0 +1,393 @@
+/* U3 Chat and Desk Look (ChatNew, ChatAsk, ChatOne, ChatResult, ChatStop, ChatCut, ChatSplit, DeskOne, DeskBack, DarkDesk).
+   Layered in its own stylesheet imported last in Chat.tsx and ThreadChat.tsx so base chat.css and threads.css remain
+   untouched with deterministic Vite CSS cascade order and zero merge conflicts with sibling waves.
+   Uses only semantic radius, colour, font, motion and type-scale tokens (--rad-*, --fs-*, --lh-*, --tr-*) and gates
+   every :hover rule inside @media (hover: hover). */
+
+/* ---- Chat header (ChatNew, ChatOne, ChatSplit, overlapping thread faces #1336) --------------- */
+.head:has(.who-btn) {
+  min-height: 52px;
+  padding-inline: 20px;
+  gap: 10px;
+}
+
+.head .who-btn {
+  min-height: 36px;
+  padding: 4px 10px 4px 4px;
+  border-radius: var(--rad-pill);
+}
+
+@media (hover: hover) {
+  .head .who-btn:hover {
+    background: var(--hov);
+  }
+}
+
+.head:has(.who-btn) .head-title,
+.th-head .th-head-title {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
+}
+
+.head:has(.who-btn) .head-cost,
+.th-head .head-cost {
+  font-family: var(--font-num);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  font-variant-numeric: tabular-nums;
+  color: var(--aui-muted);
+}
+
+.head .head-updates {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: var(--rad-pill);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+}
+
+@media (hover: hover) {
+  .head .head-updates:hover {
+    background: var(--hov);
+    border-color: var(--aui-border-strong);
+  }
+}
+
+.head .head-char-pill,
+.th-head .head-char-pill {
+  min-height: 30px;
+  padding: 3px 11px 3px 5px;
+  border-radius: var(--rad-pill);
+  border-color: var(--aui-border);
+  background: var(--aui-surface);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  transition: background-color var(--tr-hover), border-color var(--tr-hover);
+}
+
+@media (hover: hover) {
+  .head .head-char-pill:hover,
+  .th-head .head-char-pill:hover {
+    background: var(--hov);
+    border-color: var(--aui-border-strong);
+  }
+}
+
+.th-head .th-head-kind {
+  border-radius: var(--rad-pill);
+  border-color: var(--aui-border);
+  background: var(--aui-subtle);
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  padding: 2px 10px;
+}
+
+/* Keep #1336 overlapping faces in the chat head with N4 30% portrait radius and ground-color ring. */
+.th-head .th-faces {
+  gap: 0;
+}
+
+.th-head .th-faces .th-face {
+  border-radius: 30%;
+  background: var(--main);
+  box-shadow: 0 0 0 2px var(--face-ring, var(--main));
+  transition: transform var(--tr-hover);
+}
+
+.th-head .th-faces .th-faces-more {
+  min-width: 28px;
+  width: auto;
+  padding-inline: 5px;
+  border-radius: 30%;
+  background: var(--soft);
+  color: var(--aui-ink);
+  font-family: var(--font-num);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
+}
+
+@media (hover: hover) {
+  .th-head .th-faces .th-face:hover {
+    z-index: 2;
+  }
+
+  .th-head .th-faces .th-faces-more:hover {
+    background: var(--hov);
+  }
+}
+
+.th-head .th-more {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--rad-pill);
+}
+
+/* ---- Empty chat hero and starters (ChatNew) -------------------------------------------------- */
+.thread > .greet {
+  gap: 10px;
+  padding: 28px 16px;
+}
+
+.thread > .greet .greet-name {
+  margin: 6px 0 0;
+  font-family: var(--font);
+  font-size: var(--fs-section);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+
+.thread > .greet .greet-role {
+  max-width: 440px;
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.thread > .greet .greet-hi {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.thread > .greet .greet-chips {
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.thread > .greet .greet-chip {
+  min-height: 36px;
+  padding: 6px 15px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-pill);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-14);
+  font-weight: 400;
+  line-height: var(--lh-cut, 1.5);
+  transition: background-color var(--tr-hover), border-color var(--tr-hover);
+}
+
+@media (hover: hover) {
+  .thread > .greet .greet-chip:hover {
+    background: var(--hov);
+    border-color: var(--aui-border-strong);
+  }
+}
+
+.thread > .th-empty {
+  margin: auto;
+  padding: 24px 20px;
+  font-size: var(--fs-15);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+/* ---- Timeline bubbles, jump controls, and reading rhythm (ChatOne, ChatResult) --------------- */
+.pane .thread .msg.u .b {
+  padding: 10px 18px;
+  border-radius: var(--rad-xl);
+}
+
+.pane .thread .tl-jump {
+  padding: 6px 14px;
+  border-radius: var(--rad);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+}
+
+.pane .thread .tl-pin-t {
+  padding: 4px 12px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.pane .thread .msg-acts {
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 30px;
+}
+
+.pane .thread .msg-acts .msg-act {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  white-space: nowrap;
+}
+
+.pane .thread .msg-cost {
+  font-family: var(--font-num);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  font-variant-numeric: tabular-nums;
+  color: var(--aui-muted);
+}
+
+.pane .thread .msg-queued {
+  padding: 4px 12px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* ---- Typing, slow notice, stopped, and cut mid-answer states (ChatStop, ChatCut) ------------- */
+.pane .thread .ty-slow {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.pane .thread .ty-way {
+  min-height: 32px;
+  height: auto;
+  padding: 4px 13px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-pill);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+}
+
+@media (hover: hover) {
+  .pane .thread .ty-way:hover {
+    background: var(--hov);
+    border-color: var(--aui-border-strong);
+  }
+}
+
+.pane .thread .msg-stopped {
+  margin-top: 6px;
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.pane .thread .row-turnend .line.sys {
+  padding: 4px 0;
+  font-size: var(--fs-13-5);
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* Cut mid-answer / failed turn banner (ChatCut): quiet danger ground, clear ink, pill Retry button. */
+.pane .thread .turn-failed {
+  gap: 8px 12px;
+  padding: 10px 14px 10px 16px;
+  border-radius: var(--rad-lg);
+  background: var(--errbg);
+  color: var(--aui-ink);
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.pane .thread .turn-failed-ic {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--aui-danger);
+}
+
+.pane .thread .turn-failed-words {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pane .thread .turn-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-pill);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--tr-hover), border-color var(--tr-hover);
+}
+
+@media (hover: hover) {
+  .pane .thread .turn-retry:hover {
+    background: var(--hov);
+    border-color: var(--aui-border-strong);
+    color: var(--aui-ink);
+  }
+}
+
+.pane .thread .turn-retry:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+
+.pane .thread .msg-err {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* ---- Chat composer (ChatNew, ChatAsk, ChatOne, ChatResult, ChatStop, ChatCut) ---------------- */
+.pane .cw .composer {
+  /* Keep 12px inline padding so the + button stays within 14px of the composer's left edge. */
+  padding: 12px 12px 10px;
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+  gap: 10px;
+}
+
+.pane .cw .composer .att-plus {
+  border-color: var(--aui-border);
+  border-radius: var(--rad-pill);
+}
+
+/* ---- Narrow window (390px) and Largest text safety ------------------------------------------- */
+@media (max-width: 600px) {
+  .head:has(.who-btn) {
+    padding-inline: 12px;
+    gap: 6px;
+  }
+
+  .pane .thread > * {
+    width: calc(100% - 24px);
+  }
+
+  .pane .cw {
+    width: calc(100% - 24px);
+    margin-bottom: 14px;
+  }
+
+  .pane .thread .turn-failed {
+    margin-left: 0;
+  }
+
+  .pane .thread .msg.u .b {
+    max-width: 88%;
+  }
+}
+
+[data-text="largest"] .head:has(.who-btn),
+[data-text="largest"] .th-head {
+  min-height: 60px;
+}
+
+[data-text="largest"] .pane .thread .turn-failed {
+  flex-wrap: wrap;
+}

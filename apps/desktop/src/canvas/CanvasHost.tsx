@@ -8,14 +8,28 @@ import type { Job } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
 import { threadKey } from "../threads/types";
 import { CanvasPane } from "./CanvasPane";
+import { DESK_MANY_ENABLED, DeskMany, isDeskManyEnabled } from "./DeskMany";
 import { JobCanvas, type CanvasEscapeControl } from "./JobCanvas";
+import { u3Text } from "../chat/u3Copy";
 import { canvasTag } from "./steps";
 import { currentStopEpoch, isStopEpoch, stopStatusesForShop, useStopQueueVersion } from "./stopQueue";
 import { handOnStopRetry, onStopSettled } from "./stopSender";
 import { chatJobRefs, nextTabIndex, orderCanvasTabs, type CanvasTabMeta } from "./tabs";
 
-export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over: boolean) => void }) {
+export function CanvasHost({
+  inert,
+  onOver,
+  deskManyEnabled = DESK_MANY_ENABLED,
+}: {
+  inert?: boolean;
+  onOver?: (over: boolean) => void;
+  /** Multi-member split desk switch (strictly false by default until item 385d). */
+  deskManyEnabled?: boolean;
+}) {
   const s = useStore();
+  // Multi-member DeskMany overview stays off unless explicitly enabled (385d / explicit test opt-in).
+  const manyAllowed = isDeskManyEnabled(deskManyEnabled);
+  const [manyOpen, setManyOpen] = useState(false);
   // Whether the canvas covers the page, so what it opens (Needs you, Team) is not left hidden beneath it.
   const [over, setOver] = useState(false);
   // Stable, because CanvasPane tells the page it is free again whenever this changes.
@@ -61,12 +75,18 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
   const tabsHadFocus = useRef(false);
   const tabsCanvasRef = useRef<HTMLElement | null>(null);
 
-  // Clear cached tab metadata whenever the workspace changes, even when tabs are currently hidden.
+  // Clear cached tab metadata and close DeskMany whenever the workspace changes, even when tabs are currently hidden.
   useEffect(() => {
     setTabMeta({});
+    setManyOpen(false);
     loadedSeqRef.current = {};
     listAppliedSeq.current = listStartSeq.current;
   }, [shop]);
+
+  // Reset DeskMany whenever the active chat drops below two jobs so reopening tabs later starts on single-job view.
+  useEffect(() => {
+    if (!showTabs) setManyOpen(false);
+  }, [showTabs]);
 
   useEffect(() => {
     if (!showTabs || switchingShop) return;
@@ -85,7 +105,7 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
           for (const row of res.jobs) {
             // Preserve an onJobLoaded observation only when it landed after this missionJobs() request started.
             if ((loadedSeqRef.current[row.id] ?? 0) > startedSeq && prev[row.id]) continue;
-            merged[row.id] = { title: row.title, stage: row.stage };
+            merged[row.id] = { title: row.title, stage: row.stage, bot: row.bot };
           }
           return merged;
         });
@@ -119,8 +139,8 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
     loadedSeqRef.current[job.id] = ++metaSeq.current;
     setTabMeta((prev) => {
       const existing = prev[job.id];
-      if (existing && existing.title === job.title && existing.stage === job.stage) return prev;
-      return { ...prev, [job.id]: { title: job.title, stage: job.stage } };
+      if (existing && existing.title === job.title && existing.stage === job.stage && existing.bot === job.bot) return prev;
+      return { ...prev, [job.id]: { title: job.title, stage: job.stage, bot: job.bot } };
     });
   }, []);
 
@@ -140,7 +160,7 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
           const merged: Record<string, CanvasTabMeta> = { ...prev };
           for (const row of res.jobs) {
             if ((loadedSeqRef.current[row.id] ?? 0) > startedSeq && prev[row.id]) continue;
-            merged[row.id] = { title: row.title, stage: row.stage };
+            merged[row.id] = { title: row.title, stage: row.stage, bot: row.bot };
           }
           return merged;
         });
@@ -203,6 +223,8 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
     ) : null,
   );
 
+  const showMany = manyAllowed && showTabs && manyOpen;
+
   const jobCanvasEl = (
     <JobCanvas
       key={`${shop ?? ""}:${canvas.job}`}
@@ -219,79 +241,109 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
       label={t("canvas.region", { title: t(canvas.kind === "draft" ? "canvas.tag.draft" : "job.title") })}
       onClose={() => s.closeCanvas()}
       inert={inert}
-      shows={`${canvas.kind}:${canvas.job}`}
+      shows={showMany ? `many:${refsKey}` : `${canvas.kind}:${canvas.job}`}
       onOver={report}
       onEscape={onEscape}
       onOtherKey={onOtherKey}
     >
       {showTabs && (
-        <div
-          className="cv-tabs"
-          role="tablist"
-          aria-label={t("canvas.tabs")}
-          data-testid="canvas-tabs"
-          onFocus={(e) => {
-            tabsHadFocus.current = true;
-            tabsCanvasRef.current = e.currentTarget.closest<HTMLElement>('[data-testid="canvas"]');
-          }}
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget)) {
-              tabsHadFocus.current = false;
-              tabsCanvasRef.current = null;
-            }
-          }}
-        >
-          {tabs.map((tab, i) => {
-            const selected = tab.id === canvas.job;
-            const working = tab.stage === "working" || tab.stage === "approved";
-            const tag = tab.stage ? canvasTag(tab.stage) : null;
-            const label = tab.title ?? t("canvas.tabJob", { n: i + 1 });
-            return (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  tabButtons.current[tab.id] = el;
-                }}
-                type="button"
-                role="tab"
-                id={`cv-tab-${tab.id}`}
-                className="cv-tab"
-                aria-selected={selected}
-                aria-controls="cv-tabpanel"
-                aria-label={tag ? t("canvas.tabLabel", { title: label, status: t(tag.word) }) : label}
-                tabIndex={selected ? 0 : -1}
-                data-stage={tab.stage ?? undefined}
-                data-testid={`canvas-tab-${tab.id}`}
-                onClick={() => selectTab(i, false)}
-                onKeyDown={(e) => {
-                  const next = nextTabIndex(i, tabs.length, e.key);
-                  if (next === null) return;
-                  e.preventDefault();
-                  selectTab(next, true);
-                }}
-              >
-                {working && <span className="cv-tab-dot mo-loading" aria-hidden="true" />}
-                <span className="cv-tab-label">{label}</span>
-              </button>
-            );
-          })}
+        <div className="cv-tabs-bar">
+          <div
+            className="cv-tabs"
+            role="tablist"
+            aria-label={t("canvas.tabs")}
+            data-testid="canvas-tabs"
+            onFocus={(e) => {
+              tabsHadFocus.current = true;
+              tabsCanvasRef.current = e.currentTarget.closest<HTMLElement>('[data-testid="canvas"]');
+            }}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) {
+                tabsHadFocus.current = false;
+                tabsCanvasRef.current = null;
+              }
+            }}
+          >
+            {tabs.map((tab, i) => {
+              const selected = !showMany && tab.id === canvas.job;
+              const working = tab.stage === "working" || tab.stage === "approved";
+              const tag = tab.stage ? canvasTag(tab.stage) : null;
+              const label = tab.title ?? t("canvas.tabJob", { n: i + 1 });
+              return (
+                <button
+                  key={tab.id}
+                  ref={(el) => {
+                    tabButtons.current[tab.id] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`cv-tab-${tab.id}`}
+                  className="cv-tab"
+                  aria-selected={selected}
+                  aria-controls={showMany ? undefined : "cv-tabpanel"}
+                  aria-label={tag ? t("canvas.tabLabel", { title: label, status: t(tag.word) }) : label}
+                  tabIndex={selected || (showMany && i === 0) ? 0 : -1}
+                  data-stage={tab.stage ?? undefined}
+                  data-testid={`canvas-tab-${tab.id}`}
+                  onClick={() => {
+                    setManyOpen(false);
+                    selectTab(i, false);
+                  }}
+                  onKeyDown={(e) => {
+                    const next = nextTabIndex(i, tabs.length, e.key);
+                    if (next === null) return;
+                    e.preventDefault();
+                    setManyOpen(false);
+                    selectTab(next, true);
+                  }}
+                >
+                  {working && <span className="cv-tab-dot mo-loading" aria-hidden="true" />}
+                  <span className="cv-tab-label">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {manyAllowed && (
+            <button
+              type="button"
+              className={`dm-toggle${showMany ? " on" : ""}`}
+              aria-pressed={showMany}
+              onClick={() => setManyOpen((v) => !v)}
+              data-testid="desk-many-toggle"
+            >
+              {u3Text("u3.deskMany.allView")}
+            </button>
+          )}
         </div>
       )}
       {/* One polite region always mounted, so every background Stop change is announced once and a second banner never opens a second region. */}
       <div role="status" aria-live="polite" data-testid="canvas-bg-stop-live">
         {bgBanners}
       </div>
-      {/* One wrapper in both cases, so tabs appearing or disappearing never remounts JobCanvas (an open Replay or correction form
-          would be lost); only its tabpanel attributes change, and without tabs it adds no box of its own. */}
-      <div
-        className={showTabs ? "cv-panel" : undefined}
-        style={showTabs ? undefined : { display: "contents" }}
-        role={showTabs ? "tabpanel" : undefined}
-        id={showTabs ? "cv-tabpanel" : undefined}
-        aria-labelledby={showTabs ? activeTabId : undefined}
-      >
-        {jobCanvasEl}
-      </div>
+      {showMany ? (
+        <DeskMany
+          tabs={tabs}
+          bots={s.bots}
+          onSelect={(tab) => {
+            setManyOpen(false);
+            s.openCanvas({ kind: tab.kind, job: tab.id });
+          }}
+          onViewOne={() => setManyOpen(false)}
+          onClose={() => s.closeCanvas()}
+        />
+      ) : (
+        /* One wrapper in both cases, so tabs appearing or disappearing never remounts JobCanvas (an open Replay or correction form
+           would be lost); only its tabpanel attributes change, and without tabs it adds no box of its own. */
+        <div
+          className={showTabs ? "cv-panel" : undefined}
+          style={showTabs ? undefined : { display: "contents" }}
+          role={showTabs ? "tabpanel" : undefined}
+          id={showTabs ? "cv-tabpanel" : undefined}
+          aria-labelledby={showTabs ? activeTabId : undefined}
+        >
+          {jobCanvasEl}
+        </div>
+      )}
     </CanvasPane>
   );
 }

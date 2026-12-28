@@ -96,6 +96,7 @@ import {
   type PromoDraftState,
 } from "./promoPublish";
 import "./artifacts.css";
+import "./libraryU6.css";
 
 /** The ask on screen: to publish a page, or to remove a link. */
 export type ArtifactAsk =

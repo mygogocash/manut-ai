@@ -318,17 +318,20 @@ const sheetNeverMoves: Check = (sheet) =>
     .filter((r) => r.selector.includes(".pf-sheet"))
     .flatMap((r) => decls(r, /^(transform|translate|transition|animation)(-.*)?$/).map((d) => `${sheet.file}: rule 4 (.pf-sheet never moves), ${r.selector} sets ${d.prop}`));
 
-/** Rule 4b: a sheet that slides, `.pf-modal-sheet`, slides by var(--tr-slide) and nothing else. The kit's token is a time and an easing
- *  and names no property, so the bare token would move `all` (a fade too): the property is written beside it. */
-const modalSheetSlidesByTrSlide: Check = (sheet) =>
+/** Rule 4b: sheets that slide and follow the finger (`.pf-modal-sheet` for Settings, `.pf-drag-sheet` for Share and
+ *  Remove chat) only transition `transform` or `translate` with `var(--tr-slide)` (open/close <= 250 ms), `var(--tr-glide)`
+ *  (spring back on release), or `none` (direct 1:1 drag, reduced motion, or clearing an arrival fade). Bare tokens without
+ *  a property name are refused so opacity or layout properties are never animated unintentionally. */
+const SLIDING_SHEET_SEL = /\.pf-(?:modal|drag)-sheet\b/;
+const slidingSheetMovesCleanly: Check = (sheet) =>
   sheet.rules
-    .filter((r) => r.selector.includes(".pf-modal-sheet"))
+    .filter((r) => SLIDING_SHEET_SEL.test(r.selector))
     .flatMap((r) =>
       decls(r, /^(transition|animation)(-.*)?$/)
-        .filter((d) => !/^none$/.test(d.value) && !/^(transform|translate) var\(--tr-slide\)$/.test(d.value))
-        .map((d) => `${sheet.file}: rule 4 (.pf-modal-sheet slides only by var(--tr-slide)), ${r.selector} { ${d.prop}: ${d.value} }`),
+        .filter((d) => !/^none$/.test(d.value) && !/^(transform|translate) var\(--tr-(?:slide|glide)\)$/.test(d.value))
+        .map((d) => `${sheet.file}: rule 4 (sliding sheets move only by var(--tr-slide), var(--tr-glide), or none), ${r.selector} { ${d.prop}: ${d.value} }`),
     );
-const modalSheetUsed = sheets.some((s) => s.rules.some((r) => r.selector.includes(".pf-modal-sheet")));
+const modalSheetUsed = sheets.some((s) => s.rules.some((r) => SLIDING_SHEET_SEL.test(r.selector)));
 
 /** The classes that are a button or a link in the markup, so a rule for them is a touch target as much as `button` is. */
 const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".ps-tab", ".ps-practice-exit", ".pc-composer", ".pc-input", ".pc-send", ".pc-again", ".pc-plus", ".pc-attach-btn", ".pc-field", ".pc-chip-x", ".mh-tile", ".mh-open", ".mh-more", ".mh-item", ".mh-choice", ".mh-search", ".pf-act", ".pf-act-sr", ".pf-new", ".pf-join-btn", ".pf-feed-open"]);
@@ -630,14 +633,26 @@ describe("every stylesheet under src/, as item 336's will be", () => {
   it("rule 4: .pf-sheet (the ask sheet) never moves: no transform, transition, animation or translate on a rule that names it", () => {
     expect(all(sheetNeverMoves)).toEqual([]);
     expect(sheetNeverMoves(sheetOf(".pf-sheet { transform: none } .pf-sheet-buttons .k-btn { transition: x var(--tr-hover) } .pf-sheet.open { translate: 0 }"))).toHaveLength(3);
+    // AskSheet itself stays stationary and never opts into sliding/dragging sheet classes or useSheetDrag.
+    const askSheetSrc = readFileSync(join(PACKAGE, "src/frame/AskSheet.tsx"), "utf8");
+    expect(askSheetSrc).not.toMatch(/pf-drag-sheet|pf-modal-sheet|useSheetDrag|useSheetExit/);
   });
 
-  it(`rule 4: a sheet that slides is .pf-modal-sheet, and only by var(--tr-slide) (${modalSheetUsed ? "a rule uses it" : "no rule uses it yet, so this holds nothing today and holds the rule once one does"})`, () => {
-    expect(all(modalSheetSlidesByTrSlide)).toEqual([]);
+  it(`rule 4: sliding sheets (.pf-modal-sheet, .pf-drag-sheet) move only on transform/translate by var(--tr-slide), var(--tr-glide) or none (${modalSheetUsed ? "rules use them" : "no rule uses them yet"})`, () => {
+    expect(all(slidingSheetMovesCleanly)).toEqual([]);
     // the bare token names no property, so it would fade the sheet as well as slide it
-    expect(modalSheetSlidesByTrSlide(sheetOf(".pf-modal-sheet { transition: var(--tr-slide) }"))).toHaveLength(1);
-    expect(modalSheetSlidesByTrSlide(sheetOf(".pf-modal-sheet { transition: translate var(--tr-slide) }"))).toEqual([]);
-    expect(modalSheetSlidesByTrSlide(sheetOf(".pf-modal-sheet { transition: transform var(--tr-hover) } .pf-modal-sheet.in { transition: transform var(--tr-slide) }"))).toHaveLength(1);
+    expect(slidingSheetMovesCleanly(sheetOf(".pf-modal-sheet { transition: var(--tr-slide) }"))).toHaveLength(1);
+    expect(slidingSheetMovesCleanly(sheetOf(".pf-modal-sheet { transition: var(--tr-glide) }"))).toHaveLength(1);
+    expect(slidingSheetMovesCleanly(sheetOf(".pf-modal-sheet { transition: translate var(--tr-slide) } .pf-modal-sheet[data-motion='return'] { transition: transform var(--tr-glide) }"))).toEqual([]);
+    expect(slidingSheetMovesCleanly(sheetOf(".pf-drag-sheet[data-motion='drag'] { animation: none; transition: none } .pf-drag-sheet[data-motion='return'] { transition: transform var(--tr-glide) } .pf-drag-sheet[data-motion='close'] { transition: transform var(--tr-slide) }"))).toEqual([]);
+    expect(slidingSheetMovesCleanly(sheetOf(".pf-modal-sheet { transition: transform var(--tr-hover) } .pf-drag-sheet { transition: opacity var(--tr-slide) } .pf-modal-sheet.in { transition: transform var(--tr-slide) }"))).toHaveLength(2);
+    // frame.css wires Glide return and Slide close using M0 tokens with zero hand-typed linear() or cubic-bezier().
+    expect(frameCss).not.toMatch(/linear\(|cubic-bezier\(/);
+    expect(rule(frame, '.pf-modal-sheet[data-open][data-motion="return"]').transition).toBe("transform var(--tr-glide)");
+    expect(rule(frame, '.pf-modal-sheet[data-motion="close"]').transition).toBe("transform var(--tr-slide)");
+    expect(rule(frame, '.pf-drag-sheet[data-motion="return"]').transition).toBe("transform var(--tr-glide)");
+    expect(rule(frame, '.pf-drag-sheet[data-motion="close"]').transition).toBe("transform var(--tr-slide)");
+    expect(rule(frame, '.pf-drawer.modal[data-motion="return"]').transition).toBe("transform var(--tr-glide)");
   });
 
   it("rule 5: a button, link, input or [role=button] is at least 44px high, the ask sheet's buttons and the composer's at least 48px", () => {

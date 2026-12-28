@@ -15,6 +15,7 @@
 // `OwnerWorkView` takes everything it shows as props and uses no hooks, so a test can draw it; KitPanel.tsx fills it, and `useCardNews`
 // says aloud a card that turns into one that wants the person.
 import "./room.css";
+import "./codeU8.css";
 import { Button } from "@manut/ui-kit";
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";

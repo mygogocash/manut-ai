@@ -19,10 +19,12 @@ import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type InviteApproval, t
 import { useStore, viewedShopName } from "../state/store";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { PersonFace } from "../ui";
+import { Icon } from "../ui/icons";
 import { contactKind, helperLines, inviteLines, invitePending, inviteReady, isSelfInvite, nameOrHelper, nameTooLong, placesFull, refusalText, whenText } from "./people";
 import { formKeys } from "./formKeys";
 import { useFocusBack } from "./focusBack";
 import { LinkBox, Said, usePeople, type PeopleProps } from "./PeoplePane";
+import "./teamU5.css";
 
 /** How long "Saved" stays beside a switch. */
 const SAVED_MS = 2000;
@@ -265,7 +267,7 @@ export function InviteCard({ ask, p, online }: { ask: { name: string; contact: s
       <div className="upd-veil" data-testid="team-people-veil" onMouseDown={(e) => e.target === e.currentTarget && cancel()}>
         <form
           ref={box}
-          className="upd-dlg am"
+          className="upd-dlg am u5-invite"
           role="dialog"
           aria-modal="true"
           aria-labelledby={`${id}-at`}
@@ -327,7 +329,7 @@ export function InviteCard({ ask, p, online }: { ask: { name: string; contact: s
     <div className="upd-veil" data-testid="team-people-veil" onMouseDown={(e) => e.target === e.currentTarget && cancel()}>
       <form
         ref={box}
-        className="upd-dlg am"
+        className="upd-dlg am u5-invite"
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-t`}
@@ -372,7 +374,10 @@ export function InviteCard({ ask, p, online }: { ask: { name: string; contact: s
               {kind === "line" ? t("people.form.lineNote") : t("people.form.emailNote")}
             </p>
           )}
-          <p>{t("people.form.can", { name: ask.name.trim() || t("people.form.aHelper") })}</p>
+          <div className="u5-invite-safety">
+            <Icon name="shield-check" />
+            <p>{t("people.form.can", { name: ask.name.trim() || t("people.form.aHelper") })}</p>
+          </div>
           <Said ui={ui} at="who" />
         </div>
         <div className="upd-dlg-f am-foot">
@@ -396,7 +401,7 @@ export function PeopleSection({ p, online }: { p: PeopleProps; online: boolean }
   const why = !online ? t("team.why.offline") : full ? t("people.limitFull", { max: MAX_HELPERS }) : undefined;
   const alone = !!people && people.helpers.length === 0 && people.invites.length === 0 && ui.ask?.kind !== "invite";
   return (
-    <section className="ppl" aria-labelledby="team-people-title" aria-busy={state.kind === "loading" || undefined} data-testid="team-people">
+    <section className="ppl u5-ppl" aria-labelledby="team-people-title" aria-busy={state.kind === "loading" || undefined} data-testid="team-people">
       <header className="ppl-head">
         <h2 id="team-people-title" className="ppl-title">
           {t("team.people")}

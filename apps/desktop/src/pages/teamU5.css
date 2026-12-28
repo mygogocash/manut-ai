@@ -1,0 +1,586 @@
+/* U5 App Screens: Team, Member profiles, AddMember, People, Invite, PauseAll.
+   Dedicated stylesheet imported by U5 TSX screens so N1-owned stylesheets (teamTiles.css, people.css, pages.css) stay untouched.
+   Uses only shared semantic tokens (--rad-*, --fs-13+, 30% portrait radius, --tr-hover) and keeps 4.5:1 contrast in light and dark. */
+
+/* ---- Team page summary & tinted member tiles ------------------------------------------------------------------------------- */
+
+.mpage .u5-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 12px;
+  color: var(--aui-muted);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+.mpage .u5-summary-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--aui-border-strong);
+  flex: none;
+}
+.mpage .u5-summary-paused {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--rad-pill);
+  background: var(--warnbg);
+  color: var(--aui-warning);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+/* Soft tinted member tiles using the member's allow-listed face ground (--u5-tint).
+   Light mode blends 34% tint onto the white surface (contrast > 11:1 with --aui-ink);
+   dark mode blends 12% tint onto --aui-surface so tiles stay calm and legible in dark mode. */
+.mpage .tt[data-status] {
+  border-radius: var(--rad-xl);
+  background: color-mix(in srgb, var(--u5-tint, var(--aui-subtle)) 12%, var(--aui-surface));
+  border-color: color-mix(in srgb, var(--u5-tint, var(--aui-border)) 24%, var(--aui-border));
+  transition: border-color var(--tr-hover), background-color var(--tr-hover);
+}
+[data-theme="light"] .mpage .tt[data-status] {
+  background: color-mix(in srgb, var(--u5-tint, var(--soft)) 36%, var(--aui-surface));
+  border-color: color-mix(in srgb, var(--u5-tint, var(--aui-border)) 48%, var(--aui-border));
+}
+.mpage .tt[data-status]:hover {
+  border-color: var(--aui-border-strong);
+}
+.mpage .tt[data-status] .tt-main {
+  padding: 16px;
+  gap: 6px;
+}
+.mpage .tt[data-status] .tt-name {
+  font-size: var(--fs-15);
+  line-height: 1.5;
+  color: var(--aui-ink);
+}
+.mpage .tt[data-status] .tt-role {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  min-height: 3em;
+}
+.mpage .tt[data-status] .tt-line {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+.mpage .tt[data-status] .tt-asof {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+.mpage .tt[data-status] .tt-status .k-tag {
+  padding: 2px 10px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-surface);
+  border: 1px solid var(--aui-border);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+.mpage .tt[data-status] .tt-status .k-tag[data-tone="work"] {
+  background: var(--bluebg);
+  border-color: transparent;
+}
+.mpage .tt[data-status] .tt-status .k-tag[data-tone="wait"] {
+  background: var(--warnbg);
+  border-color: transparent;
+}
+.mpage .tt[data-status] .tt-status .k-tag[data-tone="ok"] {
+  background: var(--okbg);
+  border-color: transparent;
+}
+.mpage .tt[data-status] .tt-status .k-tag[data-tone="bad"] {
+  background: var(--errbg);
+  border-color: transparent;
+}
+.mpage .tt[data-status] .tt-signin,
+.mpage .tt[data-status] .tt-signin-act,
+.mpage .tmenu-why,
+.mpage .tt-why {
+  font-size: var(--fs-13);
+}
+.mpage .tt.tt-addli {
+  border-radius: var(--rad-xl);
+}
+.mpage .tt[data-status] .tt-more {
+  border-radius: var(--rad-pill);
+}
+
+/* ---- PauseAll confirmation card & paused status card ----------------------------------------------------------------------- */
+
+.mpage .u5-pause-dialog {
+  width: 100%;
+  max-width: 100%;
+  padding: 20px 22px;
+  border-radius: var(--rad-xl);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-overlay);
+  box-shadow: var(--aui-shadow-card);
+  gap: 12px;
+}
+.mpage .u5-pause-dialog h3 {
+  font-size: 19px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--aui-ink);
+}
+.mpage .u5-pause-lead {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-14);
+  line-height: 1.55;
+}
+.mpage .u5-pause-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 2px 0;
+  padding: 12px 14px;
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  list-style: none;
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+.mpage .u5-pause-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.mpage .u5-pause-step .ui-ic {
+  flex: none;
+  margin-top: 3px;
+}
+.mpage .u5-pause-step.u5-stop .ui-ic {
+  color: var(--aui-danger);
+}
+.mpage .u5-pause-step.u5-safe {
+  color: var(--aui-muted);
+}
+.mpage .u5-pause-step.u5-safe .ui-ic {
+  color: var(--aui-success);
+}
+.mpage .u5-pause-dialog .chips {
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+.mpage .teamp .tp-paused.u5-pause-card {
+  padding: 18px 20px;
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  border: 1px solid var(--aui-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mpage .teamp .tp-paused.u5-pause-card .h2 {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--aui-muted);
+  margin: 4px 0 0;
+}
+.mpage .u5-remove-dialog {
+  width: 100%;
+  max-width: 100%;
+  padding: 20px 22px;
+  border-radius: var(--rad-xl);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-overlay);
+  box-shadow: var(--aui-shadow-card);
+}
+.mpage .u5-remove-dialog .chips {
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+/* ---- Member profile page: tinted hero, 4-tab bar, and surface cards -------------------------------------------------------- */
+
+.mpage .u5-mem-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 20px;
+  padding: 20px 22px;
+  border-radius: var(--rad-xl);
+  background: color-mix(in srgb, var(--u5-tint, var(--aui-subtle)) 14%, var(--aui-surface));
+  border: 1px solid color-mix(in srgb, var(--u5-tint, var(--aui-border)) 28%, var(--aui-border));
+}
+[data-theme="light"] .mpage .u5-mem-hero {
+  background: color-mix(in srgb, var(--u5-tint, var(--soft)) 46%, var(--aui-surface));
+  border-color: color-mix(in srgb, var(--u5-tint, var(--aui-border)) 56%, var(--aui-border));
+}
+.mpage .u5-mem-hero .ui-av {
+  border-radius: 30%;
+  flex: none;
+}
+.mpage .u5-mem-name {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--aui-ink);
+}
+.mpage .u5-mem-line {
+  line-height: 1.5;
+}
+.mpage .u5-mem-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.mpage .u5-card .mem-list > li {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 0;
+}
+.mpage .u5-card .mem-list > li > .grow {
+  min-width: 140px;
+}
+
+/* Tab bar matching Member / MemberStyle / MemberPowers / MemberCost */
+.mpage .u5-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 20px;
+  margin-top: 6px;
+  border-bottom: 1px solid var(--aui-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mpage .u5-tabs::-webkit-scrollbar {
+  display: none;
+}
+.mpage .u5-tab {
+  position: relative;
+  flex: none;
+  min-height: 40px;
+  padding: 8px 2px 10px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--aui-muted);
+  font-size: var(--fs-15);
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--tr-hover), border-color var(--tr-hover);
+}
+.mpage .u5-tab:hover {
+  color: var(--aui-ink);
+}
+.mpage .u5-tab[aria-selected="true"] {
+  color: var(--aui-ink);
+  font-weight: 500;
+  border-bottom-color: var(--aui-ink);
+}
+.mpage .u5-tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: var(--rad-sm);
+}
+
+/* Surface cards inside Member sections */
+.mpage .u5-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 4px;
+}
+.mpage .u5-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+}
+.mpage .u5-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.mpage .u5-card-title {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--aui-ink);
+}
+.mpage .u5-card-sub {
+  margin: 0;
+  font-size: var(--fs-14);
+  line-height: 1.6;
+  color: var(--aui-ink);
+}
+.mpage .u5-card-note {
+  margin: 0;
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
+  color: var(--aui-muted);
+}
+.mpage .u5-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.mpage .u5-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mpage .u5-stat-label {
+  font-size: var(--fs-13-5);
+  color: var(--aui-muted);
+  line-height: 1.5;
+}
+.mpage .u5-stat-val {
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  color: var(--aui-ink);
+}
+
+/* Read-only segmented standing pills on MemberPowers (no interactive switches or selects) */
+.mpage .u5-power-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  flex: none;
+}
+.mpage .u5-power-opt {
+  padding: 2px 10px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  color: var(--aui-muted);
+  white-space: nowrap;
+}
+.mpage .u5-power-opt.u5-on {
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(17, 17, 16, 0.12);
+}
+.mpage .u5-info-band {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: var(--rad-lg);
+  background: var(--bluebg);
+  color: var(--aui-ink);
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
+}
+.mpage .u5-info-band .ui-ic {
+  flex: none;
+  margin-top: 2px;
+  color: var(--aui-info);
+}
+
+/* ---- AddMember U5 enhancements (sentence box + horizontal pick cards) ------------------------------------------------------ */
+
+.upd-dlg.am.u5-addm {
+  width: min(620px, calc(100vw - 48px));
+  border-radius: var(--rad-xl);
+  padding: 22px 24px;
+}
+.upd-dlg.am.u5-addm .am-step {
+  font-size: var(--fs-13);
+}
+.u5-sentence {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  border: 1px solid var(--aui-border);
+}
+.u5-sentence-lbl {
+  font-size: var(--fs-13-5);
+  font-weight: 500;
+  color: var(--aui-ink);
+  line-height: 1.5;
+}
+.u5-sentence-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.u5-sentence-in {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: var(--rad);
+  border: 1px solid var(--aui-border-strong);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+.u5-sentence-in::placeholder {
+  color: var(--aui-placeholder);
+}
+.u5-sentence-in:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.u5-sentence-note {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  line-height: 1.5;
+}
+.upd-dlg.am.u5-addm .am-roles {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.upd-dlg.am.u5-addm .am-role {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--rad-xl);
+  min-height: 72px;
+}
+.u5-role-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.u5-role-match {
+  border-color: var(--aui-ink);
+  box-shadow: inset 0 0 0 1px var(--aui-ink);
+}
+.u5-match-tag {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border-radius: var(--rad-pill);
+  background: var(--bluebg);
+  color: var(--aui-info);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.5;
+}
+.upd-dlg.am.u5-addm .am-powers {
+  padding: 4px 14px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+.upd-dlg.am.u5-addm .am-why,
+.upd-dlg.am.u5-addm .am-none {
+  font-size: var(--fs-13);
+}
+
+/* ---- People & Invite U5 enhancements --------------------------------------------------------------------------------------- */
+
+.mpage .ppl.u5-ppl {
+  gap: 12px;
+  margin-top: 24px;
+}
+.mpage .ppl.u5-ppl .ppl-title {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--aui-muted);
+}
+.mpage .ppl.u5-ppl .ppl-list {
+  padding: 4px 18px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+}
+.mpage .ppl.u5-ppl .ppl-row:first-child {
+  border-top: 0;
+}
+.mpage .ppl.u5-ppl .ppl-row {
+  padding: 14px 0;
+}
+.mpage .ppl.u5-ppl .ppl-name {
+  font-size: var(--fs-15);
+  line-height: 1.5;
+}
+.mpage .ppl.u5-ppl .ppl-tag,
+.mpage .ppl.u5-ppl .ppl-saved,
+.mpage .ppl.u5-ppl .ppl-why,
+.mpage .ppl.u5-ppl .ppl-time {
+  font-size: var(--fs-13);
+}
+.mpage .ppl.u5-ppl .ppl-hours {
+  padding: 12px 14px;
+  margin-left: 52px;
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+}
+.upd-dlg.am.u5-invite {
+  width: min(560px, calc(100vw - 48px));
+  border-radius: var(--rad-xl);
+  padding: 22px 24px;
+}
+.u5-invite-safety {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--rad-lg);
+  background: var(--bluebg);
+  color: var(--aui-ink);
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
+}
+.u5-invite-safety .ui-ic {
+  flex: none;
+  margin-top: 2px;
+  color: var(--aui-info);
+}
+
+/* ---- Responsive narrow viewport (<= 520px / 390px phone) ------------------------------------------------------------------- */
+
+@media (max-width: 520px) {
+  .mpage .u5-mem-hero {
+    padding: 16px;
+    gap: 12px;
+  }
+  .mpage .u5-stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mpage .u5-tab {
+    min-height: 44px;
+  }
+  .mpage .ppl.u5-ppl .ppl-list {
+    padding: 4px 14px;
+  }
+  .mpage .ppl.u5-ppl .ppl-hours {
+    margin-left: 0;
+  }
+  .upd-dlg.am.u5-addm .am-roles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .upd-dlg.am.u5-addm,
+  .upd-dlg.am.u5-invite {
+    width: 100vw;
+    max-width: 100vw;
+    border-radius: 0;
+    padding: 18px 16px;
+  }
+}

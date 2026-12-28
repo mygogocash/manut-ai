@@ -3,12 +3,16 @@
 .gv {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
 }
 .gv-to {
   margin: 0;
-  color: var(--muted);
+  color: var(--aui-muted);
   font-size: var(--fs-13-5);
   line-height: 26px;
   overflow-wrap: anywhere;
@@ -78,7 +82,8 @@
   margin: 0;
   color: var(--aui-ink);
   font-size: var(--fs-15);
-  line-height: 1.45;
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
   overflow-wrap: anywhere;
 }
 /* It takes the keyboard when a button leaves with it, and is nothing to press. */
@@ -86,8 +91,10 @@
   outline: none;
 }
 .gv-time {
-  color: var(--muted);
+  color: var(--aui-muted);
+  font-family: var(--font-num);
   font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

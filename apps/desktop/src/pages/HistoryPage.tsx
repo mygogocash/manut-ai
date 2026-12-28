@@ -5,9 +5,10 @@
 // with the box focused and the words in it, through the store's `ui.findSeq` and `ui.findQuery`.
 // Item 101e: the Claude Code and Codex conversations of the folders brought over (src/importPast) are Code rows among them, each
 // continuing as the + menu's past conversations do, and Bring over… in the top bar opens the offer again.
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
+import { fadeOutMs, flipOffset } from "../lib/firstPaint";
 import type { ShopRow } from "../lib/protocol";
 import type { JobRow } from "../runtime/mission";
 import { helpedShop } from "../lib/shops";
@@ -307,6 +308,229 @@ function HistoryArchive({
   );
 }
 
+export interface LeavingHistoryRow {
+  id: number;
+  row: HistoryRowView;
+  rect: { top: number; left: number; width: number; height: number };
+}
+
+/** Upper bound on simultaneously fading History rows so a bulk archive never mounts unbounded ghosts. */
+export const MAX_LEAVING_HISTORY_ROWS = 32;
+
+/** Measures `li`'s resting layout geometry relative to `pane` without any running FLIP transform. */
+function measureRowRect(li: HTMLElement, pane: HTMLElement): { top: number; left: number; width: number; height: number } {
+  let top = 0;
+  let left = 0;
+  let cur: HTMLElement | null = li;
+  while (cur && cur !== pane) {
+    top += cur.offsetTop;
+    left += cur.offsetLeft;
+    cur = cur.offsetParent as HTMLElement | null;
+  }
+  if (cur === pane && (li.offsetWidth > 0 || li.offsetHeight > 0)) {
+    return { top, left, width: li.offsetWidth, height: li.offsetHeight };
+  }
+  const pr = pane.getBoundingClientRect();
+  const r = li.getBoundingClientRect();
+  return { top: r.top - pr.top, left: r.left - pr.left, width: r.width, height: r.height };
+}
+
+/** Keeps removed History rows fading in place for `--move-fade-out` (150 ms), out of layout and inert, while the rows below
+ *  close in with Move. Drops ghosts immediately on undo, filter/search/workspace switch, or reduced motion. */
+export function useLeavingHistoryRows(
+  days: readonly HistoryDayView[],
+  scope: string,
+  paneRef: RefObject<HTMLDivElement | null>,
+): readonly LeavingHistoryRow[] {
+  const [leaving, setLeaving] = useState<LeavingHistoryRow[]>([]);
+  const leavingRef = useRef<LeavingHistoryRow[]>([]);
+  const prevRef = useRef<{ scope: string; rows: Map<string, HistoryRowView> } | null>(null);
+  const rectsRef = useRef<Map<string, { top: number; left: number; width: number; height: number }>>(new Map());
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const seqRef = useRef(0);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const h of timers.values()) clearTimeout(h);
+      timers.clear();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const curr = new Map<string, HistoryRowView>();
+    for (const d of days) for (const r of d.rows) curr.set(r.key, r);
+    const prev = prevRef.current;
+    prevRef.current = { scope, rows: curr };
+
+    const clearAllTimers = () => {
+      for (const h of timersRef.current.values()) clearTimeout(h);
+      timersRef.current.clear();
+    };
+
+    const measureCurrent = () => {
+      const pane = paneRef.current;
+      const nextRects = new Map<string, { top: number; left: number; width: number; height: number }>();
+      if (pane) {
+        for (const li of pane.querySelectorAll<HTMLElement>("li[data-flip]")) {
+          const k = li.dataset.flip;
+          if (!k || !curr.has(k)) continue;
+          nextRects.set(k, measureRowRect(li, pane));
+        }
+      }
+      rectsRef.current = nextRects;
+    };
+
+    if (!prev || prev.scope !== scope) {
+      clearAllTimers();
+      if (leavingRef.current.length > 0) {
+        leavingRef.current = [];
+        setLeaving([]);
+      }
+      measureCurrent();
+      return;
+    }
+
+    // Cancel timers for any row that came back (e.g. Undo while its fade was still running).
+    for (const [k, h] of timersRef.current) {
+      if (!curr.has(k)) continue;
+      clearTimeout(h);
+      timersRef.current.delete(k);
+    }
+
+    const removed: HistoryRowView[] = [];
+    for (const [k, row] of prev.rows) {
+      if (!curr.has(k)) removed.push(row);
+    }
+
+    const dur = fadeOutMs();
+    if (dur <= 0) {
+      clearAllTimers();
+      if (leavingRef.current.length > 0) {
+        leavingRef.current = [];
+        setLeaving([]);
+      }
+    } else if (removed.length > 0) {
+      const pane = paneRef.current;
+      const removedKeys = new Set<string>();
+      const added: LeavingHistoryRow[] = [];
+      for (const row of removed) {
+        removedKeys.add(row.key);
+        const base = rectsRef.current.get(row.key) ?? { top: 0, left: 0, width: 0, height: 0 };
+        const dy = flipOffset(pane, row.key);
+        const id = ++seqRef.current;
+        added.push({ id, row, rect: { ...base, top: base.top + dy } });
+      }
+      const kept = leavingRef.current.filter((x) => !curr.has(x.row.key) && !removedKeys.has(x.row.key));
+      const merged = [...kept, ...added];
+      const overflow = merged.length > MAX_LEAVING_HISTORY_ROWS ? merged.slice(0, merged.length - MAX_LEAVING_HISTORY_ROWS) : [];
+      const next = merged.length > MAX_LEAVING_HISTORY_ROWS ? merged.slice(-MAX_LEAVING_HISTORY_ROWS) : merged;
+      const nextIds = new Set(next.map((x) => x.id));
+      for (const item of overflow) {
+        const h = timersRef.current.get(item.row.key);
+        if (h !== undefined) {
+          clearTimeout(h);
+          timersRef.current.delete(item.row.key);
+        }
+      }
+      for (const item of added) {
+        if (!nextIds.has(item.id)) continue;
+        const prior = timersRef.current.get(item.row.key);
+        if (prior !== undefined) clearTimeout(prior);
+        timersRef.current.set(
+          item.row.key,
+          setTimeout(() => {
+            timersRef.current.delete(item.row.key);
+            const remaining = leavingRef.current.filter((x) => x.id !== item.id);
+            leavingRef.current = remaining;
+            setLeaving(remaining);
+          }, dur),
+        );
+      }
+      leavingRef.current = next;
+      setLeaving(next);
+    } else {
+      const next = leavingRef.current.filter((x) => !curr.has(x.row.key));
+      if (next.length !== leavingRef.current.length) {
+        leavingRef.current = next;
+        setLeaving(next);
+      }
+    }
+
+    measureCurrent();
+  }, [days, scope, paneRef]);
+
+  return leaving;
+}
+
+/** Shared visual contents of a History row (live button and inert leaving ghost alike, with no hooks). */
+function HistoryRowBody({
+  row: r,
+  laneVaries,
+  jobVaries,
+  nowMs,
+  selected = false,
+  leaving = false,
+}: {
+  row: HistoryRowView;
+  laneVaries: boolean;
+  jobVaries: boolean;
+  nowMs: number;
+  selected?: boolean;
+  leaving?: boolean;
+}) {
+  const st = r.tag ? { word: r.tag.word, tag: r.tag.cls } : STATUS[r.status];
+  const m = markWord(r, nowMs);
+  return (
+    <>
+      {r.lane && laneVaries && (
+        <span className="tag kind" data-testid={leaving ? undefined : "history-kind"}>
+          {t(LANE_WORD[r.lane])}
+        </span>
+      )}
+      {r.kind === "past" && r.agent ? (
+        <span className="hist-agent" aria-hidden="true">
+          <AgentMark agent={r.agent} size={18} />
+        </span>
+      ) : r.kind === "chatgpt" ? (
+        <span className="hist-gpt" aria-hidden="true">
+          <MenuIcon row="history" />
+        </span>
+      ) : (
+        <Avatar bot={r.bot} size={24} />
+      )}
+      <span className="grow hist-title">
+        {r.title}
+        {r.line && (
+          <span className="hist-line" data-testid={leaving ? undefined : "history-line"}>
+            {r.line}
+          </span>
+        )}
+      </span>
+      {r.kind === "job" && jobVaries && <span className="tag">{t("history.kind.job")}</span>}
+      {r.kind === "past" && r.folder && (
+        <span className="tag" data-testid={leaving ? undefined : "history-folder"}>
+          {r.folder}
+        </span>
+      )}
+      {r.kind === "chatgpt" && (
+        <span className="tag" data-testid={leaving ? undefined : "history-from-chatgpt"}>
+          {t("gpt.from")}
+        </span>
+      )}
+      <span className="when">{r.who}</span>
+      {st && <span className={st.tag}>{t(st.word)}</span>}
+      {m && (
+        <span className="tag" title={m.tip} data-testid={leaving ? undefined : "history-mark"}>
+          {m.text}
+        </span>
+      )}
+      <span className="when">{r.time}</span>
+      {!leaving && selected && <span className="vh">, {t("row.selected")}</span>}
+    </>
+  );
+}
+
 export function HistoryView({
   days,
   query,
@@ -336,7 +560,16 @@ export function HistoryView({
   resultLinks,
   onOpenResult,
   onReviseResult,
+  paneRef,
+  flipScope,
+  leaving,
 }: {
+  /** Ref on the list container so HistoryPage measures resting row geometry relative to `.pane`. */
+  paneRef?: RefObject<HTMLDivElement | null>;
+  /** Scope for FLIP slides (defaults to `${query}|${lane}`; includes workspace id when mounted from HistoryPage). */
+  flipScope?: string;
+  /** Recently removed rows fading out in place, inert and out of layout (held in HistoryPage so HistoryView stays hook-free). */
+  leaving?: readonly LeavingHistoryRow[];
   /** Older chats are still being read for the search: a quiet line says the list may grow (item 302). */
   reading?: boolean;
   /** Showing cached data offline: disables F2 inline rename. */
@@ -451,7 +684,16 @@ export function HistoryView({
     ) : undefined;
   return (
     <MenuPageFrame page="history" title={t("menu.history")} middle={chips} acts={acts}>
-      <div className="pane" data-arrive="history" data-arrive-rows=".hist-li" data-flip-list data-flip-scope={`${query}|${lane}`} data-select-scope="history">
+      <div
+        ref={paneRef}
+        className="pane"
+        style={{ position: "relative" }}
+        data-arrive="history"
+        data-arrive-rows=".hist-li"
+        data-flip-list
+        data-flip-scope={flipScope ?? `${query}|${lane}`}
+        data-select-scope="history"
+      >
         {resultLinks && resultLinks.length > 0 && onOpenResult && (
           <section className="rl-section" aria-labelledby="history-res-h" data-testid="history-result-links">
             <div className="band" id="history-res-h">
@@ -481,7 +723,6 @@ export function HistoryView({
               </div>
               <ul className="rows">
                 {d.rows.map((r) => {
-                  const st = r.tag ? { word: r.tag.word, tag: r.tag.cls } : STATUS[r.status];
                   const isRenaming = renamingKey === r.key && !!r.rename;
                   return (
                     <li key={r.key} className="hist-li" data-flip={r.key} data-place={r.place} data-row-key={r.rowKey} data-sel={select.selected(r.rowKey) || undefined}>
@@ -511,53 +752,13 @@ export function HistoryView({
                             data-testid="history-row"
                             data-kind={r.kind}
                           >
-                            {r.lane && laneVaries && (
-                              <span className="tag kind" data-testid="history-kind">
-                                {t(LANE_WORD[r.lane])}
-                              </span>
-                            )}
-                            {r.kind === "past" && r.agent ? (
-                              <span className="hist-agent" aria-hidden="true">
-                                <AgentMark agent={r.agent} size={18} />
-                              </span>
-                            ) : r.kind === "chatgpt" ? (
-                              <span className="hist-gpt" aria-hidden="true">
-                                <MenuIcon row="history" />
-                              </span>
-                            ) : (
-                              <Avatar bot={r.bot} size={24} />
-                            )}
-                            <span className="grow hist-title">
-                              {r.title}
-                              {r.line && (
-                                <span className="hist-line" data-testid="history-line">
-                                  {r.line}
-                                </span>
-                              )}
-                            </span>
-                            {r.kind === "job" && jobVaries && <span className="tag">{t("history.kind.job")}</span>}
-                            {r.kind === "past" && r.folder && (
-                              <span className="tag" data-testid="history-folder">
-                                {r.folder}
-                              </span>
-                            )}
-                            {r.kind === "chatgpt" && (
-                              <span className="tag" data-testid="history-from-chatgpt">
-                                {t("gpt.from")}
-                              </span>
-                            )}
-                            <span className="when">{r.who}</span>
-                            {st && <span className={st.tag}>{t(st.word)}</span>}
-                            {(() => {
-                              const m = markWord(r, nowMs);
-                              return m && (
-                                <span className="tag" title={m.tip} data-testid="history-mark">
-                                  {m.text}
-                                </span>
-                              );
-                            })()}
-                            <span className="when">{r.time}</span>
-                            {select.selected(r.rowKey) && <span className="vh">, {t("row.selected")}</span>}
+                            <HistoryRowBody
+                              row={r}
+                              laneVaries={laneVaries}
+                              jobVaries={jobVaries}
+                              nowMs={nowMs}
+                              selected={select.selected(r.rowKey)}
+                            />
                           </button>
                           {r.rowKey && <HistoryMore row={r} keys={select.actsOn(r.rowKey)} onRename={r.rename && onRenameStart ? () => onRenameStart(r.key) : undefined} />}
                           {r.gptRemove && (
@@ -631,6 +832,47 @@ export function HistoryView({
           />
         )}
         {older && <ShowOlder view={older} />}
+        {leaving && leaving.length > 0 && (
+          <div
+            className="day"
+            aria-hidden="true"
+            inert={true}
+            style={{ position: "absolute", inset: 0, pointerEvents: "none", margin: 0, gap: 0 }}
+          >
+            {leaving.map((item) => (
+              <div
+                key={item.id}
+                className="hist-leaving"
+                data-leaving=""
+                data-leaving-key={item.row.key}
+                data-place={item.row.place}
+                data-testid="history-row-leaving"
+                inert={true}
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  top: `${item.rect.top}px`,
+                  left: `${item.rect.left}px`,
+                  width: `${item.rect.width}px`,
+                  height: `${item.rect.height}px`,
+                  pointerEvents: "none",
+                  background: "var(--aui-surface)",
+                  animation: "var(--anim-leave)",
+                }}
+              >
+                <div
+                  className="rowl"
+                  style={{
+                    pointerEvents: "none",
+                    opacity: item.row.place === "settled" ? 0.7 : undefined,
+                  }}
+                >
+                  <HistoryRowBody row={item.row} laneVaries={laneVaries} jobVaries={jobVaries} nowMs={nowMs} leaving />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </MenuPageFrame>
   );
@@ -711,6 +953,7 @@ export function HistoryPage() {
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const offline = useShowingCache();
   const box = useRef<HTMLInputElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setRenamingKey(null);
   }, [s.shops.current]);
@@ -750,6 +993,8 @@ export function HistoryPage() {
   const days = historyDays(s, query, Date.now(), jobs, lane, marks, searched, undefined, hits, gpt.hits);
   const currentShopId = s.shops.current ?? "local";
   const helped = helpedShop(s.shops);
+  const flipScope = `${currentShopId}|${helped ? "1" : "0"}|${query}|${lane}`;
+  const leaving = useLeavingHistoryRows(helped ? [] : days, flipScope, paneRef);
   const botNames = useMemo(() => new Map(s.bots.map((b) => [b.name, b.display_name])), [s.bots]);
   const existingChatKeys = useMemo(() => {
     const keys = new Set<string>(Object.keys(s.chats));
@@ -818,6 +1063,9 @@ export function HistoryPage() {
         }
       }}
       resultLinks={resultLinks}
+      paneRef={paneRef}
+      flipScope={flipScope}
+      leaving={leaving}
       onOpenResult={(id) => s.openJob(id)}
       onReviseResult={(resolved) => {
         const draft = buildRevisionDraft(resolved.record);

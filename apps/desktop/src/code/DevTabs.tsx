@@ -6,6 +6,7 @@
 import { useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { t } from "../i18n";
 import "./devtabs.css";
+import "./codeU8.css";
 import { codeTabIn, setCodeTabIn, useWorkspaceSizes, type CodeTab } from "./workspaceSizes";
 
 export interface DevTab {

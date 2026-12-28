@@ -40,6 +40,7 @@ import { reviewBoxKey, reviewLane } from "./pullReview";
 import { PullStack } from "./PullStackPanel";
 import { RequestStackChip } from "./StackChip";
 import "./pulls.css";
+import "../code/codeU8.css";
 
 export const rowKey = (r: Pick<BoardRow, "source" | "repo"> & { pull: Pick<PullRow, "number"> }): string => `${r.source}:${r.repo}:${r.pull.number}`;
 

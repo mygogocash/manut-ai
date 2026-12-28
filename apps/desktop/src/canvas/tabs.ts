@@ -16,11 +16,13 @@ export interface CanvasTabRef {
 export interface CanvasTabMeta {
   title: string;
   stage: JobStage;
+  bot?: string;
 }
 
 export interface CanvasTab extends CanvasTabRef {
   title: string | null;
   stage: JobStage | null;
+  bot?: string;
 }
 
 export type ChatJobLike = { readonly job?: { readonly id: string; readonly draft: boolean; readonly who?: string } } | { readonly kind: string };
@@ -55,7 +57,7 @@ export function orderCanvasTabs(refs: readonly CanvasTabRef[], meta: Readonly<Re
   return refs
     .map((ref, index) => {
       const known = meta[ref.id];
-      return { tab: { ...ref, title: known?.title ?? null, stage: known?.stage ?? null }, index };
+      return { tab: { ...ref, title: known?.title ?? null, stage: known?.stage ?? null, ...(known?.bot ? { bot: known.bot } : {}) }, index };
     })
     .sort((a, b) => stageRank(a.tab.stage) - stageRank(b.tab.stage) || a.index - b.index)
     .map((entry) => entry.tab);

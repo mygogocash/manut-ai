@@ -746,4 +746,14 @@ describe("steps that ask, wait or choose, and a level (item 273)", () => {
     expect(html).toContain("Step 2 is not a message, an ask, a wait of 1 to 1,440 minutes, or an if with yes and no.");
     expect(html).toContain("Its level: asks_every_time, edits_alone or edits_and_safe_commands.");
   });
+
+  it("applies the U7 restyle scope and highlights primary Allow and enabled Run now actions", () => {
+    const offHtml = draw();
+    expect(offHtml).toContain('class="st-page wf-u7"');
+    expect(offHtml).toMatch(/class="st-btn wf-primary"[^>]*data-testid="workflow-allow"/);
+    expect(offHtml).not.toMatch(/class="st-btn wf-primary"[^>]*data-testid="workflow-run-now"/);
+
+    const readyHtml = draw({ settings: { ...WORKFLOW_DEFAULTS, on: true }, allowed });
+    expect(readyHtml).toMatch(/class="st-btn wf-primary"[^>]*data-testid="workflow-run-now"/);
+  });
 });

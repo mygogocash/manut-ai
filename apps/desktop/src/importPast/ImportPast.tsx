@@ -11,10 +11,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "./importPast.css";
+import "../pages/libraryU6.css";
 import { t, type Key } from "../i18n";
 import { errText } from "../lib/errText";
 import { getStore } from "../state/store";
 import { AgentIcon, Spinner } from "../ui";
+import { Icon } from "../ui/icons";
 import { PROVIDER_NAME } from "../sidebar/usageFormat";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { folderName, isTerminalRec, tildePath } from "../sessions/agents";
@@ -154,7 +156,8 @@ export interface ImportViewProps {
 export function importParts({ step, home, nowMs = Date.now(), onEvent, onClose, onBring, onHistory }: ImportViewProps): { title: string; body: ReactNode; foot: ReactNode } {
   const promise = (
     <p className="imp-promise" data-testid="imp-promise">
-      {t("imp.promise")}
+      <Icon name="lock" />
+      <span>{t("imp.promise")}</span>
     </p>
   );
   let title: string = t("imp.title");
