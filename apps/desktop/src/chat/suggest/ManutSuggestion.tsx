@@ -275,7 +275,7 @@ export function ManutSuggestion({ running, calls }: { running: boolean; calls?: 
       data-suggestion-key={suggestion.key}
     >
       <div className="suggest-head">
-        <Avatar bot={BUDDY} size={24} />
+        <Avatar bot={BUDDY} size={34} />
         <span className="suggest-who">{manut}</span>
       </div>
       <p className="suggest-text" data-testid="manut-suggestion-text">

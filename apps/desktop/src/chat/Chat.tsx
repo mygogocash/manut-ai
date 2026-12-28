@@ -26,6 +26,7 @@ import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 import { RouteStatusBar } from "./RouteStatusBar";
 import { useCharacters } from "../runtime/characters";
 import { picksTeamModel } from "./model/teamModel";
+import "./chatU3.css";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
