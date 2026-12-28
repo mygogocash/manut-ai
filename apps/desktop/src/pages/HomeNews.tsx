@@ -21,7 +21,6 @@ import { useAsksRead, useRetry } from "./needsHooks";
 import { openMember, useTeamNow } from "./teamNow";
 import { tileWord } from "./teamTiles";
 import { isResultUnread, jobResult, useUnreadVersion } from "./unreadResults";
-import "./homeU2.css";
 
 const FACE = 30;
 

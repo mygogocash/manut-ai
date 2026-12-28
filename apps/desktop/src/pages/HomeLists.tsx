@@ -24,7 +24,6 @@ import { lineWords } from "./teamLine";
 import { useTeamNow, watchMember, type TeamNow } from "./teamNow";
 import type { TeamRow } from "./teamRows";
 import { sameNames, tileName } from "./teamTiles";
-import "./homeU2.css";
 
 /** The most rows each list has; the rest are a press away, on Needs you and on My team. */
 export const HOME_ASKS = 3;

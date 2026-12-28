@@ -17,7 +17,6 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { FAMILY } from "@manut/faces";
 import { Button, Spinner } from "@manut/ui-kit";
 import "./onboarding.css";
-import "./onboardingU2.css";
 import { LANG_NAMES, LANG_TAG, LANGS, preloadLangs, t, type Lang } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
 import { useOnline } from "../lib/online";
@@ -31,6 +30,7 @@ import { CHANNELS, DOES, initialOf, NAME_LIMIT } from "./shop";
 import { canTryPracticeRehearsal, namePlace, problemsOf, type FlowEvent, type FlowState } from "./flow";
 import { FirstSafeCard } from "./FirstSafe";
 import { PracticeRehearsal } from "./PracticeRehearsal";
+import "./onboardingU2.css";
 
 const WELCOME_CAST = [FAMILY.mali, FAMILY.ploy, FAMILY.manut, FAMILY.arm, FAMILY.nok, FAMILY.kit] as const;
 
@@ -332,20 +332,20 @@ export function OnboardingView({ flow, lang, connected, offline, onEvent, onLang
   return (
     <div className="frun frun-u2" data-testid="first-run" data-screen={screen} lang={lang}>
       <div className="frun-split">
-        <aside className={screen === "about" ? "frun-aside frun-aside-work" : "frun-aside"} aria-hidden="true">
-          <div className="frun-brand-row">
+        <aside className={screen === "about" ? "frun-aside frun-aside-work" : "frun-aside"}>
+          <div className="frun-brand-row" aria-hidden="true">
             <BrandMark size={30} />
             <span>Manut AI</span>
           </div>
           <div className="frun-step-bar" data-testid="frun-step-bar">
             <span className="frun-step-label">{t("onb.step", { n: stepNum, total: 2 })}</span>
-            <span className="frun-step-track">
+            <span className="frun-step-track" aria-hidden="true">
               <i className={screen === "name" ? "frun-step-fill frun-step-half" : "frun-step-fill frun-step-full"} />
             </span>
           </div>
-          <p className="frun-aside-title">{t(screen === "name" ? "onb.name.title" : "onb.safe.title")}</p>
-          <p className="frun-aside-lead">{t(screen === "name" ? "onb.name.help" : "onb.welcome.promise")}</p>
-          <div className="frun-cast">
+          <p className="frun-aside-title" aria-hidden="true">{t(screen === "name" ? "onb.name.title" : "onb.safe.title")}</p>
+          <p className="frun-aside-lead" aria-hidden="true">{t(screen === "name" ? "onb.name.help" : "onb.welcome.promise")}</p>
+          <div className="frun-cast" aria-hidden="true">
             {WELCOME_CAST.map((look, i) => (
               <DrawnFace key={i} look={look} size={50} />
             ))}

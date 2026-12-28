@@ -39,7 +39,6 @@ import { getSessions } from "../sessions/sessions";
 import { startNextLane } from "../code/NextStep";
 import { HOME_BOX, liveLevel, newChatBox, sendAsk, type Recipient, type RecipientKey, type Sent } from "./home";
 import { WhoGets } from "./WhoGets";
-import "./homeU2.css";
 
 export interface HomeBoxProps {
   /** who gets an ask, and so where it goes; null while there is nobody to take it */

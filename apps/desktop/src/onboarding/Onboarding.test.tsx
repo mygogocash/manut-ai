@@ -1,6 +1,7 @@
 // The first run (item 329), drawn with react-dom/server as smoke.test.tsx draws the first screen: Welcome, the name, and the two
 // rows of chips. The view draws whatever flow it is given; the last test walks the setup on the app's own store and demo runtime
 // to Home's hello.
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { DICT, LANGS, setLang, type Lang } from "../i18n";
@@ -203,19 +204,31 @@ describe("the chips' page", () => {
     expect(DICT.ja["onb.makeErr"]).not.toBe(DICT.en["onb.makeErr"]);
   });
 
-  it("shows the split-panel step progress bar and the ask-first safety promise before entering Home (U2)", () => {
+  it("shows the split-panel step progress bar exposed to screen readers and the ask-first safety promise before entering Home (U2)", () => {
     const nameHtml = draw("name");
     expect(nameHtml).toContain('class="frun-split"');
     expect(nameHtml).toContain('data-testid="frun-step-bar"');
+    // Aside itself must not hide the step progress bar from assistive technology; decorative children carry aria-hidden instead.
+    expect(nameHtml).toMatch(/<aside class="frun-aside">/);
+    expect(nameHtml).not.toMatch(/<aside[^>]*aria-hidden="true"/);
+    expect(nameHtml).toContain('<div class="frun-brand-row" aria-hidden="true">');
+    expect(nameHtml).toContain('<p class="frun-aside-title" aria-hidden="true">');
+    expect(nameHtml).toContain('<p class="frun-aside-lead" aria-hidden="true">');
+    expect(nameHtml).toContain('<div class="frun-cast" aria-hidden="true">');
     expect(words(nameHtml)).toContain("Step 1 of 2");
 
     const aboutHtml = draw("about");
+    expect(aboutHtml).toMatch(/<aside class="frun-aside frun-aside-work">/);
     expect(aboutHtml).toContain('data-testid="frun-step-bar"');
     expect(words(aboutHtml)).toContain("Step 2 of 2");
     expect(aboutHtml).toContain('data-testid="frun-safe"');
     for (const id of ["msg", "post", "pay", "del"]) {
       expect(aboutHtml, id).toContain(`data-testid="frun-safe-${id}"`);
     }
+
+    const src = readFileSync(new URL("./Onboarding.tsx", import.meta.url), "utf8");
+    expect(src.indexOf('import "./onboardingU2.css"')).toBeGreaterThan(src.indexOf('import "./onboarding.css"'));
+    expect(src.indexOf('import "./onboardingU2.css"')).toBeGreaterThan(src.indexOf('import { PracticeRehearsal }'));
   });
 });
 

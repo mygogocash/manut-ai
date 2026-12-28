@@ -23,7 +23,7 @@ export const home: Record<keyof typeof en, string> = {
   "home.started": "ส่งถึง {name} แล้ว: {words}",
   "home.open": "เปิด",
   "home.brand": "Manut AI",
-  "home.pausedPh": "พิมพ์เตรียมไว้ได้ ทีมจะเริ่มเมื่อคุณกดทำต่อ",
+  "home.pausedPh": "ทีมพักงานอยู่ พิมพ์ร่างเก็บไว้ตรงนี้ก่อนกดทำต่อได้",
   "home.offlineKeep": "ยังใช้ได้ตอนออฟไลน์",
   "home.offlineChats": "อ่านแชตเดิม",
   "home.offlineChatsSub": "แชตที่เก็บในเครื่องนี้",

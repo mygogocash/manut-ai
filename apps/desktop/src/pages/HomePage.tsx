@@ -10,6 +10,8 @@
 // still reads whose shop they are in, under the greeting.
 import { useEffect, useState, type ReactNode } from "react";
 import { Banner, EmptyState } from "@manut/ui-kit";
+import "./home.css";
+import "./menuPages.css";
 import { firstWords } from "../threads/types";
 import { useAfterSend } from "../chat/box/keys";
 import { bareText } from "../chat/box/carry";
@@ -17,9 +19,6 @@ import { intoChat } from "../app/stash";
 import { HomeDrafts } from "./HomeDrafts";
 import { HomeBox } from "./HomeBox";
 import { HomeNotifyPrompt } from "../settings/NotifyStatus";
-import "./home.css";
-import "./menuPages.css";
-import "./homeU2.css";
 import { t } from "../i18n";
 import type { Bot, ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
@@ -43,6 +42,7 @@ import { helloLine, helloStarters } from "./firstHello";
 import { HOME_BOX, recipientOf, recipients, startedHere, startersOf, type RecipientKey, type Started } from "./home";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
+import "./homeU2.css";
 
 const PEEK_MAX = 6;
 

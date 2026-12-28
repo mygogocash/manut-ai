@@ -252,7 +252,7 @@
 .frun .fchip {
   padding: 6px 14px;
   font-size: var(--fs-14);
-  line-height: var(--lh-thai-wrap, 1.4);
+  line-height: var(--lh-cut, 1.5);
   background: var(--aui-surface);
 }
 

@@ -177,7 +177,7 @@ describe("the new-chat screen (item 324)", () => {
     expect(html.indexOf('data-testid="home-peek"')).toBeGreaterThan(0);
     expect(html.indexOf('data-testid="home-peek"')).toBeLessThan(html.indexOf('data-testid="the-box"'));
     // When chat is switched off, neither the faces nor the box renders.
-    const off = draw({ peek: <div data-testid="home-peek" />, chatOff: { owner: "Fronk" } });
+    const off = draw({ peek: <div data-testid="home-peek" />, chatOff: { owner: "Somchai" } });
     expect(off).not.toContain('data-testid="home-peek"');
   });
 
@@ -189,12 +189,21 @@ describe("the new-chat screen (item 324)", () => {
     expect(peekMembers(team.slice(0, 4), null).map((b) => b.name)).toEqual(["buddy", "nam", "pim", "ton"]);
   });
 
-  it("keeps homeU2.css free of hardcoded corner radii, raw linear(), yes tokens, and restricted font names", () => {
+  it("keeps homeU2.css free of hardcoded corner radii, raw linear(), yes tokens, and restricted font names, and loads it after home.css", () => {
     const css = readFileSync(new URL("./homeU2.css", import.meta.url), "utf8");
     expect(css).not.toMatch(/border-radius:\s*\d+px/i);
     expect(css).not.toMatch(/linear\(/i);
     expect(css).not.toMatch(/--aui-(?:on-)?yes\b/);
     expect(css).not.toMatch(/manut[\s-]?sans/i);
+    const pageSrc = readFileSync(new URL("./HomePage.tsx", import.meta.url), "utf8");
+    expect(pageSrc.indexOf('import "./home.css"')).toBeLessThan(pageSrc.indexOf('import { HomeBox }'));
+    expect(pageSrc.indexOf('import "./home.css"')).toBeLessThan(pageSrc.indexOf('import { HomeLists'));
+    expect(pageSrc.indexOf('import "./home.css"')).toBeLessThan(pageSrc.indexOf('import { HomeNews }'));
+    expect(pageSrc.indexOf('import "./homeU2.css"')).toBeGreaterThan(pageSrc.indexOf('import "./home.css"'));
+    expect(pageSrc.indexOf('import "./homeU2.css"')).toBeGreaterThan(pageSrc.indexOf('import { HomeNews }'));
+    for (const child of ["./HomeBox.tsx", "./HomeLists.tsx", "./HomeNews.tsx"]) {
+      expect(readFileSync(new URL(child, import.meta.url), "utf8"), child).not.toContain('import "./homeU2.css"');
+    }
   });
 });
 
@@ -393,7 +402,7 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
   it("uses the paused placeholder when everyone is paused so the person knows they can draft ahead (U2)", () => {
     getStore().dispatch({ type: "bots", bots: team() });
     const paused = drawBox({ paused: true });
-    expect(tagOf(paused, "composer")).toContain('placeholder="Draft ahead. Your team starts when you resume."');
+    expect(tagOf(paused, "composer")).toContain('placeholder="Team is paused. Type a draft here for when you resume."');
     const active = drawBox({ paused: false });
     expect(tagOf(active, "composer")).toContain('placeholder="What needs doing?"');
   });
