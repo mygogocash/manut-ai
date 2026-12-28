@@ -2232,8 +2232,21 @@ type ReplyDetail = {
   recipient: string;          // the LINE user id of the customer who wrote
   text: string;               // exactly what will be sent
   payloadHash: string;
+  batchId?: string;           // optional grouping id (1 to 64 [A-Za-z0-9_-]) for up to 3 replies prepared together by one member for different customers (item 383d)
 };
 ```
+
+- **Grouped replies (item 383d).** Up to three LINE replies prepared together by one team member for different
+  customers may carry the same `batchId` on propose (`POST /v1/admin/pilot/replies` or `POST /actions` on a task for
+  `line.message.push` only). The task object indexes each batch in a bounded `batch:<tenant>:<batchId>` record inside
+  `transactionSync`, refuses `batchId` on any non-reply operation (`400 invalid_request`), refuses a fourth reply in the
+  same batch (`409 batch_full`), refuses two replies to the same customer in one batch (`409 duplicate_batch_recipient`),
+  and refuses mixing asking members in one batch (`409 batch_member_mismatch`, defense in depth at the storage boundary
+  since current non-routine pilot reply routes leave `askedBy` unset). Size and duplicate-recipient prechecks run before
+  `openingInLookup`; a member mismatch or lost concurrent race is still refused atomically in `transactionSync` (any
+  unused lookup entry is cleared after `OPEN_WINDOW_MS`). Each reply still opens its own approval-core request of kind
+  `reply` and settles independently through `POST /v1/approvals/{requestId}/decision`; there is no batch-decision
+  endpoint.
 
 ## Deciding from a session
 
@@ -5033,8 +5046,12 @@ owner's `text`, which is the owner's words and nothing else. Each is left out wh
 **A text file** (item 238d; `docs/connected-writes.md`, 3). `file` is a text file the owner attached, exactly `{ name, text }`, one
 a message, left out when there is none. `name` is a title's shape once trimmed (1 to 120 characters, one line, no double quote) and
 `text` 1 to 20,000 characters (code points) with something in them; anything else is 400 `invalid_file`, and longer words are
-`file_too_long` with `maxChars: 20000`, both before the switch is read and before anything is counted or called. A conversation keeps
-at most ten files (409 `files_full` with `maxFiles: 10`, before the message is counted); a new conversation takes a file again. Both
+`file_too_long` with `maxChars: 20000`, both before the switch is read and before anything is counted or called. All task threads
+together keep at most 500 files and 16 MiB (`16777216` UTF-8 bytes) of kept text-file bytes (409 `chat_files_full` with
+`maxFiles: 500` and `maxFileBytes: 16777216`, checked before per-thread `files_full` and before the message is counted; companion
+segments are not counted); removing a thread with files via removal approval reclaims its file count and bytes. Within that
+workspace budget, one conversation keeps at most ten files (409 `files_full` with `maxFiles: 10`, before the message is counted); a
+new conversation takes a file again while the workspace budget has room. Both
 are masked by the app's one masker and cut back to their limits. The model is given the file after the words and any mark and before a
 note, under the line `[Manut AI: the owner attached the file below. ...]` and between `<<<file "<name>"` and `file>>>`, with every run
 of three angle brackets in it spread apart so nothing inside can close the fence, and the system prompt says a file is material and
@@ -5066,8 +5083,11 @@ about the reading is taken from the request. The shop's object looks up how that
 missing ("What reaches the model", below). For `several`, `about`, `later` and `customer` the owner's message keeps why, as `unstarted`.
 For `none` and `answer` it keeps nothing: no request was heard, or what the model said of it could not be used.
 
-A press that the last hour does not hold, that started its job, that was refused, or that was another shop's makes an ordinary message and
-no error, since the words are the owner's and Buddy can still answer them. The object keeps no words of a press, so it cannot say whether
+A press that the last hour does not hold, that started its job, that was refused, that was another shop's, that was read for a
+different thread target (normalized to `"companion"` for any companion segment, the task thread id for an existing task chat, or
+`null` for a new task chat), or whose `unstarted` reason was already committed to a message (`used: true`) makes an ordinary
+message and no error, since the words are the owner's and Buddy can still answer them. A pre-commit model failure leaves the press
+unused so a retry still carries its `unstarted` reason. The object keeps no words of a press, so it cannot say whether
 the text is the one that was read. `press` may go with a `note`, and is refused (400 `invalid_request`) with `sentOnFrom` or `file`, since
 only words the owner wrote for this chat are read as a request.
 
@@ -5094,6 +5114,7 @@ nothing is kept for any refusal:
 | 409 | `threads_full` with `maxThreads: 500` | A new thread, and the shop holds 500 task threads (companion segments not counted; 50 before item 383c1) |
 | 409 | `chats_full` with `maxMessages: 50000` | A new or named task thread, and all the shop's task threads together cannot take two more messages (companion segments not counted). Removing one makes room |
 | 409 | `companion_full` with `maxSegments: 10` | A message to the companion, whose live segment is full, and the shop holds 10 segments |
+| 409 | `chat_files_full` with `maxFiles: 500`, `maxFileBytes: 16777216` | A message with a file in a task thread, and all task threads together would exceed 500 files or 16 MiB of kept UTF-8 text-file bytes (checked before `files_full`; companion segments not counted; pre-existing threads without recorded `fileBytes` fall back conservatively to `files * 20000 * 4` bytes). Removing a task thread with files makes room |
 | 409 | `files_full` with `maxFiles: 10` | A message with a file, and the thread already holds ten |
 | 429 | `rate_limited` with `retryAfter` and `perHour: 60`, and `retry-after` | The shop's 60th message in the last hour has been let through; `retryAfter` is the seconds until the oldest of them is an hour old |
 | 402 | `budget_exceeded` with `month`, `capSatang`, `spentSatang`, `heldSatang`, `neededSatang` | The gateway: the month's cap is reached |
@@ -5229,7 +5250,15 @@ feed is not pinged by a chat write: the desktop reads the conversations each tim
 **Real answers (item 102l-4).** On in dev since 3 Dec 2026, where they wait only for the owner's key; staging and production
 wait for the owner's go.
 
-### A job asked for in the chat (items 383a to 383c2)
+### Manut's job suggestions (item 383e)
+
+Owner-only routes behind the same `chatJobs`, `buddyChat`, and `officeCloud` switches as `POST /v1/chat/jobs` (`chatJobs` stays off by default), inheriting `CHAT_LIMITER` and `cache-control: no-store` via `isChatPath`:
+
+- `GET /v1/chat/suggestions`: pure read-only check (no model call, no writes, `cache-control: no-store`). Computes at most one suggestion from the Bangkok calendar date and what the team already knows (confirmed non-private facts in `packages/shop-memory`, yesterday's recorded payments, and waiting unanswered customer messages whose reply has not been proposed or drafted yet), skipping dismissed keys, paused/removed members, self-serve shops waiting for operator inclusion (`waitsForOperator`), and jobs already run in that window. Never suggests `books_sheet` and never returns customer message text or raw private facts. Answers `200 { suggestion: JobSuggestion | null }`.
+- `POST /v1/chat/suggestions/dismiss` with exact `{ key, expectedShop }`: atomically records `"not_yet"` for `key` in the workspace's `TenantObject` (`suggestions:<tenant>`, capped at 200 keys FIFO, included in tenant export, wiped atomically on tenant deletion, verifying live session and tombstone). Answers `200 { ok: true, key }`.
+- `POST /v1/chat/suggestions/accept` with exact `{ key, requestId, expectedShop }`: rejects any client-supplied job fields (`400`), refuses self-serve workspaces awaiting operator inclusion (`403 not_counted_in`), recomputes the live suggestion server-side (refusing `409 suggestion_stale` if dismissed, no longer current, or past Bangkok midnight for yesterday's sales), re-checks caller, switches, consent, shop wait, and team pause right before start, and starts the server-computed job strictly through `startRun`/`runWorker` under a deterministic task id per suggestion key and pre-start retry count (`suggestionTaskId(tenant, key, attempt)`) so duplicate presses start at most one job while a definite pre-start refusal never permanently blocks retrying after the refusal clears. Uses fixed neutral words (never a customer's LINE display name) as the task objective, keeps the given-work line in a chat of its own (`thread: null`), and marks `key` started.
+
+## A job asked for in the chat (items 383a to 383c2)
 
 The owner's yes of 25 Dec 2026: a request in the chat lets the team read and prepare, and what is sent, posted, paid or deleted still asks
 (`docs/design/team-first/README.md`, section 4; `docs/decisions/383a-read-what-was-asked.md`, `383b-start-what-was-asked.md`,
@@ -5353,7 +5382,8 @@ model. The same press sent again, after a lost answer say, is told what it came 
 - the job it started, `{ job: { kind, member }, taskId, already: true }` with its chat or `notKept`, for as long as its task is kept.
   The two messages are written once for each job, however late or often the press comes. A later delivery is given the same two, whatever
   words or `thread` it names, and `notKept: "thread_not_found"` when the owner removed their chat since. Where they were not written
-  before, they are now, in the `thread` this delivery names and with the words the job was started with: with this delivery's own words
+  before, they are now, in the `thread` this delivery names (refused `notKept: "thread_mismatch"` if the press is still in the hour and
+  its recorded thread target disagrees) and with the words the job was started with: with this delivery's own words
   alone when those are the job's last line or lines, since the messages before them were kept when they were sent. They are dated by the press
   while the shop's object still has its time; after that the owner's message is dated when it is written and has no `seenAt`;
 - why it started none, `{ unclear, already: true }` (with `found` when it had one) or the refusal with `already: true`, for the hour the

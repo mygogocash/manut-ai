@@ -10,6 +10,7 @@ import { Button, Pulse, Skeleton, Tag } from "@manut/ui-kit";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Composer } from "../chat/Composer";
 import "./cloud.css";
+import "./given.css";
 import { MemberFace } from "../frame/Face";
 import { keepRead, offlineErasures, type OfflineStore } from "../offline/model";
 import type { MobileStrings } from "../strings/frame";
@@ -17,6 +18,7 @@ import type { CloudReadsWords } from "../strings/cloudReads";
 import { choicesOf, detailOf, type Outcome, type ShopApproval } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
 import { briefsOf, threadWithBriefs, type Brief } from "./brief";
+import { givenMemberName, isGivenMessage, type MessageJob } from "./given";
 import { destinationOf, feedSentence, readAnswer, replyEndsSession, replyToTask, threadPageOf, type CloudMessage, type FeedPlace, type FeedPost, type FeedWords, type TaskReplyRefusal } from "./reads";
 import { askKey, mayAnswerHere, offlineReadOf, passableHere, type KeepWords, type Part, type PassOutcome, type WorkspaceReads } from "./useWorkspaceReads";
 
@@ -41,13 +43,29 @@ export function ReadError({ w, offline, retry, testId }: { w: CloudReadsWords; o
 }
 
 /** A message: the person's on the right; Manut's a bubble in the lifelong conversation and, in a task chat, full width under
- *  Manut's face and name (item 338's rule for the two). */
-function Message({ m, w, message, s, now, flat = false }: { m: MobileStrings["mac"]; w: { manut: string }; message: { key: string; from: "owner" | "buddy"; text: string; at: number }; s: MobileStrings; now: number; flat?: boolean }) {
+ *  Manut's face and name (item 338's rule for the two). A buddy message carrying a job and no words draws as a plain
+ *  given-work line instead of an empty bubble (item 383c5). */
+function Message({ m, w, message, s, now, flat = false }: { m: MobileStrings["mac"]; w: { manut: string; gaveTo: (who: string) => string }; message: { key: string; from: "owner" | "buddy"; text: string; at: number; job?: MessageJob }; s: MobileStrings; now: number; flat?: boolean }) {
   const when = whenText(s, iso(message.at), now);
   if (message.from === "owner") {
     return (
       <article className="pf-you" aria-label={`${m.you}, ${when}`} data-message={message.key}>
         <p className="pf-text">{message.text}</p>
+      </article>
+    );
+  }
+  if (isGivenMessage(message)) {
+    const line = w.gaveTo(givenMemberName(message.job.member));
+    return (
+      <article className="pf-given" aria-label={`${line}, ${when}`} data-message={message.key} data-testid="cloud-given" data-member={message.job.member}>
+        <span className="pf-given-faces" aria-hidden="true">
+          <MemberFace member="manut" size={20} />
+          <MemberFace member={message.job.member} size={20} />
+        </span>
+        <p className="pf-given-text">
+          {line}
+          <span className="pf-when">{`, ${when}`}</span>
+        </p>
       </article>
     );
   }
@@ -297,7 +315,7 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now, briefMark }
             entry.kind === "brief" ? (
               <BriefMessage key={`brief/${entry.brief.id}`} brief={entry.brief} mark={briefMark ?? ""} manut={manut} s={s} now={now} />
             ) : (
-              <Message key={entry.message.key} m={s.mac} w={{ manut }} message={entry.message} s={s} now={now} />
+              <Message key={entry.message.key} m={s.mac} w={{ manut, gaveTo: w.gaveTo }} message={entry.message} s={s} now={now} />
             ),
           )}
       </>
@@ -493,7 +511,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         )}
         {part.value.messages.length === 0 && <p className="hint pf-flat">{w.noChat}</p>}
         {part.value.messages.map((message) => (
-          <Message key={message.id} m={s.mac} w={{ manut }} message={{ ...message, key: message.id }} s={s} now={now} flat />
+          <Message key={message.id} m={s.mac} w={{ manut, gaveTo: w.gaveTo }} message={{ ...message, key: message.id }} s={s} now={now} flat />
         ))}
       </>
     );

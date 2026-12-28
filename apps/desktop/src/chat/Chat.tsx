@@ -17,6 +17,7 @@ import { sendWords } from "./box/sendWords";
 import { helpedShop } from "../lib/shops";
 import { BUDDY } from "../lib/lead";
 import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
+import { ManutSuggestion } from "./suggest/ManutSuggestion";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
@@ -98,10 +99,13 @@ export function Chat() {
           after={
             <>
               {bot.name === BUDDY && !helped && (
-                <FirstRunAskCard
-                  where="chat"
-                  onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
-                />
+                <>
+                  <FirstRunAskCard
+                    where="chat"
+                    onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
+                  />
+                  <ManutSuggestion running={!!chat?.turn} />
+                </>
               )}
               <ChatgptInlineOffer chatKey={bot.name} items={chat?.items} running={!!chat?.turn} />
             </>

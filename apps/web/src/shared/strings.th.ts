@@ -13,6 +13,7 @@ export const th: SharedStrings = {
   cut: "แสดงเฉพาะข้อความล่าสุด",
   owner: "เจ้าของเวิร์กสเปซ",
   buddy: "Manut",
+  gaveTo: (who) => `Manut มอบงานนี้ให้ ${who}`,
   file: (name) => `ไฟล์: ${name}`,
   offTitle: "ลิงก์นี้ถูกปิดแล้ว",
   offBody: "คนที่แชร์แชทนี้หยุดแชร์แล้ว",

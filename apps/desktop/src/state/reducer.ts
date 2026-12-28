@@ -641,21 +641,23 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
       const nextAsker = askerFields(ev);
       const nextRecipient = ev.recipient || undefined;
       const nextCopyText = ev.copy_text;
+      const nextBatchId = ev.kind === "reply" && typeof ev.batch_id === "string" && ev.batch_id.trim() ? ev.batch_id.trim() : undefined;
       const nextAct = askActFields(ev);
       const actChanged = nextAct.how !== known.how || nextAct.amountSatang !== known.amountSatang;
-      if (!known.resolved && !known.expired && (actChanged || nextAsker.member !== known.member || nextAsker.memberId !== known.memberId || nextRecipient !== known.recipient || nextCopyText !== known.copyText)) {
+      if (!known.resolved && !known.expired && (actChanged || nextAsker.member !== known.member || nextAsker.memberId !== known.memberId || nextRecipient !== known.recipient || nextCopyText !== known.copyText || nextBatchId !== known.batchId)) {
         return withItems(
           c,
           c.items.map((i) => {
             if (i !== known) return i;
             // Drop prior optional metadata before re-applying present fields so a re-emitted request without them clears stale values.
-            const { member: _member, memberId: _memberId, recipient: _recipient, copyText: _copyText, how: _how, amountSatang: _amount, ...baseKnown } = known;
+            const { member: _member, memberId: _memberId, recipient: _recipient, copyText: _copyText, batchId: _batchId, how: _how, amountSatang: _amount, ...baseKnown } = known;
             return {
               ...baseKnown,
               ...nextAct,
               ...nextAsker,
               ...(nextRecipient ? { recipient: nextRecipient } : {}),
               ...(nextCopyText !== undefined ? { copyText: nextCopyText } : {}),
+              ...(nextBatchId ? { batchId: nextBatchId } : {}),
             };
           }),
         );
@@ -679,6 +681,7 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
         ...askerFields(ev),
         ...(ev.recipient ? { recipient: ev.recipient } : {}),
         ...(ev.copy_text !== undefined ? { copyText: ev.copy_text } : {}),
+        ...(ev.kind === "reply" && typeof ev.batch_id === "string" && ev.batch_id.trim() ? { batchId: ev.batch_id.trim() } : {}),
         ...askActFields(ev),
         ...(ev.cwd ? { cwd: ev.cwd } : {}),
         ...(typeof ev.plan === "string" && ev.plan.trim() ? { plan: ev.plan } : {}),

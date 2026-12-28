@@ -1,0 +1,100 @@
+/* Manut's proactive job suggestion inside Manut's main chat (item 383e; $HO/drawings/Manut.png).
+   Reads like a warm turn from Manut: Manut's face and name, serif sentence, black primary button (never the
+   Mangosteen send/post/pay approval colour), and a quiet "Not yet" button beside it. */
+.suggest-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 18px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.suggest-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.suggest-who {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggest-text {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: var(--fs-read);
+  line-height: var(--lh-read);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.suggest-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.suggest-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.3;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  cursor: pointer;
+}
+
+.suggest-btn:focus-visible {
+  outline: 2px solid var(--aui-primary);
+  outline-offset: 2px;
+}
+
+.suggest-btn:disabled,
+.suggest-btn[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.suggest-btn:not(:disabled):not([aria-disabled="true"]):hover {
+  background: var(--hov);
+}
+
+.suggest-yes {
+  background: var(--aui-primary);
+  border-color: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+
+.suggest-yes:not(:disabled):not([aria-disabled="true"]):hover {
+  background: var(--aui-primary);
+  opacity: 0.9;
+}
+
+.suggest-err {
+  margin: 2px 0 0;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  color: var(--err);
+  overflow-wrap: anywhere;
+}

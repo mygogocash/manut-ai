@@ -1,4 +1,5 @@
 import "./shared.css";
+import { givenMemberName, isGivenMessage, parseMessageJob } from "@manut/mobile-ui";
 import { useEffect, useState } from "react";
 import { ApiError, useApiSetup, type SharedChatView } from "../api";
 import { ActionButton, LinkActions, LinkCard, LinkPage, LinkSkeleton } from "../ui/link";
@@ -93,13 +94,26 @@ function ChatCard({ s, chat, locale, practice }: { s: SharedStrings; chat: Share
         <p className="sc-meta">{s.until(day.format(new Date(chat.expiresAt)))}</p>
         {chat.cut ? <p className="sc-meta">{s.cut}</p> : null}
         <ol className="sc-list" data-testid="shared-messages">
-          {chat.messages.map((message, i) => (
-            <li className="sc-msg" key={i}>
-              <span className="sc-who">{message.from === "buddy" ? s.buddy : s.owner}</span>
-              <p className="sc-text">{message.text}</p>
-              {message.file ? <span className="sc-file">{s.file(message.file)}</span> : null}
-            </li>
-          ))}
+          {chat.messages.map((message, i) => {
+            const job = parseMessageJob(message.job);
+            const { job: _rawJob, ...rest } = message;
+            const parsed = job ? { ...rest, job } : rest;
+            if (isGivenMessage(parsed)) {
+              return (
+                <li className="sc-msg sc-given" key={i} data-testid="shared-given" data-member={parsed.job.member}>
+                  <span className="sc-who">{s.buddy}</span>
+                  <p className="sc-text">{s.gaveTo(givenMemberName(parsed.job.member))}</p>
+                </li>
+              );
+            }
+            return (
+              <li className="sc-msg" key={i}>
+                <span className="sc-who">{message.from === "buddy" ? s.buddy : s.owner}</span>
+                <p className="sc-text">{message.text}</p>
+                {message.file ? <span className="sc-file">{s.file(message.file)}</span> : null}
+              </li>
+            );
+          })}
         </ol>
       </LinkCard>
     </LinkPage>

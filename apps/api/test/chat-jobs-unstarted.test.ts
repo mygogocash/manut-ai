@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chatRoute, CHAT_MODEL } from "../src/chat";
-import { JOB_GOES_ON, JOB_INSTRUCTION, JOB_MAX_OUTPUT_TOKENS, readJobAnswer } from "../src/chat-jobs";
+import { JOB_GOES_ON, JOB_INSTRUCTION, JOB_MAX_OUTPUT_TOKENS, readJobAnswer, wholeOf } from "../src/chat-jobs";
 import { HOUR_MS, MAX_BEFORE, MAX_THREAD_MESSAGES } from "../src/chat-store";
 import { ProviderError, type ModelProvider } from "../src/model-provider";
 import { tenantCall } from "../src/tenant-data";
@@ -162,9 +162,82 @@ describe("a message the app started nothing for", () => {
     expect((await post(one.headers, sent, scripted({ unclear: "about" }), { now: () => at })).body.unclear).toBe("about");
     const inTime = await say(one, "Write a post", { press: sent.requestId }, { now: () => at + HOUR_MS - 1 });
     expect(inTime.body.message.unstarted).toEqual({ unclear: "about" });
-    const late = await say(one, "Write a post", { press: sent.requestId }, { now: () => at + HOUR_MS });
+    // Test expiry on a fresh unused press so the boundary checks the hour window rather than `used: true`.
+    const expiring = press(one, "Write a page");
+    expect((await post(one.headers, expiring, scripted({ unclear: "about" }), { now: () => at })).body.unclear).toBe("about");
+    const late = await say(one, "Write a page", { press: expiring.requestId }, { now: () => at + HOUR_MS });
     expect(late.system).toContain(OWNER_STARTS);
     expect(late.body.message).not.toHaveProperty("unstarted");
+  });
+
+  it("binds a press to its target thread and marks it used on commit so cross-thread or retried deliveries cannot misattribute or duplicate unstarted", async () => {
+    const one = await askingShop();
+    const threadA = (await say(one, "Hello A")).body.thread;
+    const threadB = (await say(one, "Hello B")).body.thread;
+
+    // 1. Press read in Thread A does not apply to Thread B, a new chat, or companion, and remains available for Thread A.
+    const pressA = press(one, "Write a post", threadA.id);
+    expect((await post(one.headers, pressA, scripted({ unclear: "about" }))).body.unclear).toBe("about");
+    for (const wrong of [{ thread: threadB.id }, {}, { thread: "companion" }]) {
+      const other = await say(one, "Write a post", { press: pressA.requestId, ...wrong });
+      expect(other.status, JSON.stringify(wrong)).toBe(200);
+      expect(other.system, JSON.stringify(wrong)).toContain(OWNER_STARTS);
+      expect(other.body.message, JSON.stringify(wrong)).not.toHaveProperty("unstarted");
+    }
+    // Pre-commit model failure leaves the press unused so a retry in Thread A still carries `unstarted`.
+    const failed = await say(one, "Write a post", { press: pressA.requestId, thread: threadA.id },
+      { provider: scripted("", new ProviderError({ status: 503, retryable: true })) });
+    expect(failed.status).toBe(503);
+    const committed = await say(one, "Write a post", { press: pressA.requestId, thread: threadA.id });
+    expect(committed.status).toBe(200);
+    expect(committed.body.message.unstarted).toEqual({ unclear: "about" });
+
+    // 2. Once committed, a lost-response retry with the same press in Thread A is treated as ordinary (no duplicate unstarted).
+    const retryAfterCommit = await say(one, "Write a post", { press: pressA.requestId, thread: threadA.id });
+    expect(retryAfterCommit.status).toBe(200);
+    expect(retryAfterCommit.system).toContain(OWNER_STARTS);
+    expect(retryAfterCommit.body.message).not.toHaveProperty("unstarted");
+
+    // 3. Companion target normalizes `"companion"` and companion segment ids together, and never matches a task thread.
+    const compFirst = await say(one, "Hi companion", { thread: "companion" });
+    const compSegId = compFirst.body.thread.id;
+    const pressComp = press(one, "Write a post", "companion");
+    expect((await post(one.headers, pressComp, scripted({ unclear: "about" }))).body.unclear).toBe("about");
+    const wrongTask = await say(one, "Write a post", { press: pressComp.requestId, thread: threadB.id });
+    expect(wrongTask.body.message).not.toHaveProperty("unstarted");
+    const compById = await say(one, "Write a post", { press: pressComp.requestId, thread: compSegId });
+    expect(compById.body.message.unstarted).toEqual({ unclear: "about" });
+
+    // 4. Concurrent double-delivery passing admit together only commits `unstarted` once.
+    const pressRace = press(one, "Write a post", threadA.id);
+    expect((await post(one.headers, pressRace, scripted({ unclear: "about" }))).body.unclear).toBe("about");
+    let releaseRace!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseRace = resolve;
+    });
+    let entered = 0;
+    let bothIn!: () => void;
+    const bothReady = new Promise<void>((resolve) => {
+      bothIn = resolve;
+    });
+    const gated: ModelProvider = {
+      id: "gated",
+      missing: null,
+      async complete() {
+        entered += 1;
+        if (entered === 2) bothIn();
+        await gate;
+        return { text: "Which one?", stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } };
+      },
+    };
+    const p1 = say(one, "Write a post", { press: pressRace.requestId, thread: threadA.id }, { provider: gated });
+    const p2 = say(one, "Write a post", { press: pressRace.requestId, thread: threadA.id }, { provider: gated });
+    await bothReady;
+    releaseRace();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect([r1.status, r2.status]).toEqual([200, 200]);
+    const stamped = [r1.body.message.unstarted, r2.body.message.unstarted].filter(Boolean);
+    expect(stamped).toEqual([{ unclear: "about" }]);
   });
 
   it("may go with a note to Manut, which comes last", async () => {
@@ -394,6 +467,41 @@ describe("a request that goes on over more than one message", () => {
     expect(given).not.toContain(KEY);
     const elsewhere = (await kept(one.shop.tenant)).filter(([key]) => !key.startsWith("chat-msg:") && !key.startsWith("chat-threads:"));
     expect(JSON.stringify([elsewhere, await auditEntries(one.shop.tenant)])).not.toContain("midnight");
+  });
+
+  it("re-masks joined messages so secrets split across turns cannot reassemble unmasked, and enforces MAX_TOPIC after masking", async () => {
+    const one = await askingShop();
+    // 1. A token split across two messages passes single-message masking, but joining reassembles it and wholeOf masks it.
+    const splitTok = await asked(one, `Write a post with ${KEY.slice(0, 8)}`, { unclear: "about" });
+    const tokJob = await wrote(one, KEY.slice(8), { job: "post", with_before: true }, splitTok.chat.id);
+    expect(tokJob.goal).toBe("Write a post with ••••");
+    expect(tokJob.goal).not.toContain(KEY.slice(8));
+    expect(tokJob.given).not.toContain(KEY.slice(8));
+
+    // 2. A login/password pair split across two messages is re-masked once joined, and post-mask expansion still honors MAX_TOPIC.
+    const splitCred = await asked(one, "Write a post\nlogin shopbot", { unclear: "about" });
+    const credJob = await wrote(one, "password rainy-secret-99", { job: "post", with_before: true }, splitCred.chat.id);
+    expect(credJob.goal).toBe("Write a post\nlogin shopbot\npassword ••••");
+    expect(credJob.goal).not.toContain("rainy-secret-99");
+    expect(credJob.given).not.toContain("rainy-secret-99");
+
+    // 489 + 1 + 10 = 500 raw chars, but masking expands "b" -> "••••" (+3 chars = 503 > MAX_TOPIC), so thatFit drops the earlier message.
+    const exactRaw = await asked(one, `${"ก".repeat(481)}\nlogin a`, { unclear: "about" });
+    const expanded = await asked(one, "password b", { unclear: "about", with_before: true }, exactRaw.chat.id);
+    expect(expanded.readAs).toEqual(readAlone("password b"));
+    // 486 + 1 + 10 = 497 raw chars -> 500 masked chars === MAX_TOPIC, so it fits and is masked.
+    const fitsMasked = await asked(one, `${"ก".repeat(478)}\nlogin a`, { unclear: "about" });
+    const fitsJob = await wrote(one, "password b", { job: "post", with_before: true }, fitsMasked.chat.id);
+    expect([...fitsJob.goal]).toHaveLength(MAX_TOPIC);
+    expect(fitsJob.goal.endsWith("\nlogin a\npassword ••••")).toBe(true);
+
+    // 3. A private-key header and body split across two messages cannot survive wholeOf unmasked.
+    const pemHeader = `${"-".repeat(5)}BEGIN PRIVATE KEY${"-".repeat(5)}`;
+    const pemFooter = `${"-".repeat(5)}END PRIVATE KEY${"-".repeat(5)}`;
+    const pemBody = "MIIBVQIBADANBgkqhkiG9w0BAQEFAASC";
+    const joinedPem = wholeOf([`Write a post\n${pemHeader}`], `${pemBody}\n${pemFooter}`);
+    expect(joinedPem).toBe("Write a post\n••••");
+    expect(joinedPem).not.toContain(pemBody);
   });
 
   it("costs one reading a message, as before", async () => {

@@ -297,8 +297,8 @@ export async function shopConsented(env: Pick<ChatEnv, "TENANT">, tenant: string
 
 /// Whether a path is the chat's: `/v1/chat` and everything under `/v1/chat/`. The Worker's ingress gate counts every call to
 /// one of these against `CHAT_LIMITER` before the session is read (index.ts, item 143), and `chatRoute` answers exactly these,
-/// so the limit and the route can never disagree about which paths are the chat's. One is taken before `chatRoute` sees it,
-/// `/v1/chat/jobs` (chat-jobs.ts).
+/// so the limit and the route can never disagree about which paths are the chat's. Two are taken before `chatRoute` sees them:
+/// `/v1/chat/jobs` (chat-jobs.ts) and `/v1/chat/suggestions*` (chat-suggestions.ts).
 export function isChatPath(pathname: string): boolean {
   return pathname === "/v1/chat" || pathname.startsWith("/v1/chat/");
 }
@@ -418,8 +418,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
 
   const now = options.now ?? Date.now;
   const sentAtMs = now();
+  const fileBytes = textFile !== undefined ? new TextEncoder().encode(textFile.text).byteLength : 0;
   const admitted = await chatWrite(env, caller.shop, "/chat/admit",
-    { thread, nowMs: sentAtMs, ...(file !== undefined ? { withFile: true } : {}), ...(body.press !== undefined ? { press: body.press } : {}) })
+    { thread, nowMs: sentAtMs, ...(file !== undefined ? { withFile: true, fileBytes } : {}), ...(body.press !== undefined ? { press: body.press } : {}) })
     .catch(() => null);
   const refused = await admitRefusal(admitted);
   if (refused) return refused;
@@ -461,7 +462,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     ...(sentOnFrom !== undefined ? { sentOnFrom } : {}),
     ...(body.note !== undefined ? { noted: true } : {}),
     ...(file !== undefined ? { file } : {}),
-    ...(unstarted !== undefined && hasUnstartedMark(unstarted) ? { unstarted } : {}),
+    ...(unstarted !== undefined && hasUnstartedMark(unstarted)
+      ? { unstarted, ...(body.press !== undefined ? { press: body.press } : {}) }
+      : {}),
     sentAtMs,
     seenAtMs,
     answer: [...maskSecrets(answered.text)].slice(0, MAX_ANSWER_CHARS).join(""),

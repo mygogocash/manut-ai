@@ -9,8 +9,8 @@ import { setLang } from "../i18n";
 import * as link from "../runtime/link";
 import { getStore } from "../state/store";
 import { clearToasts, toastNotes } from "../ui/toasts";
-import { STOP_MAX_RETRIES, STOP_RETRY_MS, StopSender, askStop, onStopSettled } from "./stopSender";
-import { claimStopFlight, getStopStatus, isStopInFlight, isStopQueued, queueStop, resetStopQueue, setStopStatus, useStopQueueVersion } from "./stopQueue";
+import { STOP_MAX_RETRIES, STOP_RETRY_MS, StopSender, askStop, handOnStopRetry, onStopSettled } from "./stopSender";
+import { claimStopFlight, currentStopEpoch, getStopStatus, getStoppedFence, isStopInFlight, isStopQueued, noteStopObserved, queueStop, readBeforeStop, resetStopQueue, setStopStatus, useStopQueueVersion } from "./stopQueue";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -263,4 +263,34 @@ it("takes the news of a refusal back when the person presses Stop again", async 
   expect(toastNotes()).toHaveLength(1);
   act(() => askStop(null, JOB));
   expect(toastNotes()).toEqual([]);
+});
+
+it("records a monotonic stop fence directly on settlement even when no chat or canvas is mounted", async () => {
+  // 1. Observed { at, rev } carried across offline queue and reconnect settlement fences stale polls.
+  const stop = stopWith(stopped());
+  conn("closed");
+  act(() => askStop(null, JOB, { at: 1_700_000_100, rev: 5 }));
+  expect(isStopQueued(null, JOB)).toBe(true);
+  expect(getStoppedFence(null, JOB)).toBeNull();
+  conn("open");
+  await settle();
+  expect(stop).toHaveBeenCalledTimes(1);
+  const fence = getStoppedFence(null, JOB);
+  expect(fence).toEqual({ at: 1_700_000_100, rev: 5 });
+  expect(readBeforeStop(fence!, { at: 1_700_000_100, rev: 5 })).toBe(true);
+  expect(readBeforeStop(fence!, { at: 1_700_000_200, rev: 6 })).toBe(false);
+
+  // 2. Without an observed { at, rev }, falls back to current unix seconds with rev: null.
+  const nowMs = Date.UTC(2026, 11, 27, 13, 0, 0);
+  vi.setSystemTime(nowMs);
+  act(() => askStop(null, "worker-task-unobserved"));
+  await settle();
+  expect(getStoppedFence(null, "worker-task-unobserved")).toEqual({ at: Math.floor(nowMs / 1000), rev: null });
+
+  // 3. Handoff retry from a closed canvas picks up its recorded observation and writes the fence on settlement.
+  noteStopObserved(null, "worker-task-handoff", { at: 1_700_000_300, rev: 9 });
+  act(() => handOnStopRetry(null, "worker-task-handoff", currentStopEpoch()));
+  await act(async () => void vi.advanceTimersByTime(STOP_RETRY_MS));
+  await settle();
+  expect(getStoppedFence(null, "worker-task-handoff")).toEqual({ at: 1_700_000_300, rev: 9 });
 });

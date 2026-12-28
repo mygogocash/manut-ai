@@ -81,9 +81,11 @@ import {
   isReply,
   isRole,
   JOB_REQUEST_OPTIONS,
+  MAX_REPLY_BATCH_SIZE,
   newProposal,
   openReply,
   proposalFields,
+  replyBatchIdOf,
   replyClaimOf,
   REPLY_REVISION,
   REQUEST_KINDS,
@@ -2227,12 +2229,17 @@ export class TaskObject extends DurableObject {
     }
     // A claim comes only from the routine runner, which marks its call `x-routines` (the Worker never passes a client's
     // headers on), and only on a reply. Anything else naming one is refused rather than stored without it, so a claim
-    // never looks as if it were taken.
-    const { claim: claimed, ...fieldsBody } = proposed.value;
+    // never looks as if it were taken. `batchId` is likewise accepted only on a LINE reply (item 383d).
+    const { claim: claimed, batchId: rawBatch, ...fieldsBody } = proposed.value;
     let claim: ReplyClaim | null = null;
     if (claimed !== undefined) {
       claim = request.headers.get("x-routines") === "1" ? replyClaimOf(claimed) : null;
       if (!claim) return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    let batchId: string | null = null;
+    if (rawBatch !== undefined) {
+      batchId = replyBatchIdOf(rawBatch);
+      if (!batchId) return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     const checked = await proposalFields(fieldsBody);
     if (!checked.ok) return Response.json({ error: checked.error }, { status: 400 });
@@ -2243,8 +2250,12 @@ export class TaskObject extends DurableObject {
       checked.fields,
       new Date().toISOString(),
     );
-    if (claim && !isReply(made)) return Response.json({ error: "invalid_request" }, { status: 400 });
-    const proposal: ActionProposalJSON = claim ? { ...made, claim } : made;
+    if ((claim || batchId) && !isReply(made)) return Response.json({ error: "invalid_request" }, { status: 400 });
+    const proposal: ActionProposalJSON = {
+      ...made,
+      ...(claim ? { claim } : {}),
+      ...(batchId ? { batchId } : {}),
+    };
     if (isReply(proposal)) return this.storeReply(request, doc, proposal);
     await this.ctx.storage.put(`action:${proposal.id}`, proposal);
     await this.appendEvent(doc, {
@@ -2256,11 +2267,36 @@ export class TaskObject extends DurableObject {
     return Response.json(proposal);
   }
 
+  /// Validates a grouped reply against its O(1) per-batch index (`batch:<tenant>:<batchId>`, item 383d):
+  /// distinct customers within the batch, at most MAX_REPLY_BATCH_SIZE replies, and one asking member.
+  private batchRefusal(kv: SyncKvStorage, proposal: ActionProposalJSON, asker?: string | null): SyncAnswer | null {
+    if (!proposal.batchId) return null;
+    const recipient = (proposal.recipients?.[0] ?? "").trim().toLowerCase();
+    if (!recipient) return { status: 400, body: { error: "invalid_request" } };
+    const key = `batch:${proposal.tenant}:${proposal.batchId}`;
+    const index = kv.get<{ readonly asker: string | null; readonly recipients: readonly string[] }>(key);
+    if (!index) return null;
+    if (index.recipients.includes(recipient)) {
+      return { status: 409, body: { error: "duplicate_batch_recipient" } };
+    }
+    if (asker !== undefined && index.asker !== asker) {
+      return { status: 409, body: { error: "batch_member_mismatch" } };
+    }
+    if (index.recipients.length >= MAX_REPLY_BATCH_SIZE) {
+      return { status: 409, body: { error: "batch_full" } };
+    }
+    return null;
+  }
+
   /// Stores a reply with its approval-core request (`replyRequest`), opened in the same storage transaction, so no
   /// reply ever waits without the request that alone decides it, whichever route proposed it: the pilot's reply flow
   /// or a session's propose route. The request's entry goes into the shop's approval lookup first
   /// (`openingInLookup`), as a worker's ask's does.
   private async storeReply(request: Request, proposed: TaskDocJSON, proposal: ActionProposalJSON): Promise<Response> {
+    // Run size and duplicate-recipient prechecks before touching the approval lookup; a member mismatch or lost
+    // concurrent race is caught atomically in transactionSync below (any unused lookup entry expires after OPEN_WINDOW_MS).
+    const precheck = this.ctx.storage.transactionSync(() => this.batchRefusal(this.ctx.storage.kv, proposal));
+    if (precheck) return this.respond(precheck);
     // A night reply a routine claimed is the ask of that routine's member (item 373); any other reply is no member's.
     const opening = await this.openingInLookup(request, proposed, proposal.id,
       proposal.claim ? { routineId: proposal.claim.routineId } : {});
@@ -2271,9 +2307,22 @@ export class TaskObject extends DurableObject {
       if (!doc || this.foreign(doc, request)) return { status: 404, body: { error: "not_found" } };
       const refused = opening.refusal(doc);
       if (refused) return refused;
+      // Re-check atomically after awaiting the lookup, including the resolved asking member.
+      const asker = opening.asked.askedBy ?? null;
+      const batchError = this.batchRefusal(kv, proposal, asker);
+      if (batchError) return batchError;
       const reply: ActionProposalJSON = { ...proposal, requestId: proposal.id, ...opening.asked };
       const opened = openReply(kv.get<ApprovalRecord>(`request:${reply.id}`), reply);
       if (!opened.result.ok || !opened.next) return { status: 400, body: { error: "invalid_request" } };
+      if (proposal.batchId) {
+        const key = `batch:${proposal.tenant}:${proposal.batchId}`;
+        const prev = kv.get<{ readonly asker: string | null; readonly recipients: readonly string[] }>(key);
+        const recipient = (proposal.recipients?.[0] ?? "").trim().toLowerCase();
+        kv.put(key, {
+          asker: prev ? prev.asker : asker,
+          recipients: [...(prev?.recipients ?? []), recipient],
+        });
+      }
       kv.put(`action:${reply.id}`, reply);
       kv.put(`request:${reply.id}`, opened.next);
       this.appendEventsSync(kv, doc, [{ kind: "updated", via: `action:propose:${reply.id}` }]);

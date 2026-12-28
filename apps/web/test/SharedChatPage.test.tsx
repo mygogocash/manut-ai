@@ -100,4 +100,32 @@ describe("a shared chat's page", () => {
       if (locale !== "en") expect(s.offTitle, locale).not.toBe(en.offTitle);
     }
   });
+
+  it("draws a given-work line as plain text without exposing any task id, and ignores owner or malformed jobs (item 383c5)", async () => {
+    const withGiven: SharedChatView = {
+      ...CHAT,
+      messages: [
+        { from: "owner", text: "Post about mangoes", at: Date.UTC(2026, 11, 1), job: { kind: "social_post", member: "pim" } } as never,
+        { from: "owner", text: "", at: Date.UTC(2026, 11, 1), job: { kind: "social_post", member: "nam" } } as never,
+        { from: "buddy", text: "", at: Date.UTC(2026, 11, 1), job: { kind: "social_post", member: "pim", taskId: "tsk-hidden" } } as never,
+        { from: "buddy", text: "", at: Date.UTC(2026, 11, 1), job: { kind: "other", member: "constructor" } } as never,
+        { from: "buddy", text: "Real answer.", at: Date.UTC(2026, 11, 1), job: { kind: "social_post", member: "nam" } } as never,
+      ],
+    };
+    const { container } = renderWithApi(<SharedChatPage token={KEY} />, stubApi({ getSharedChat: async () => withGiven }));
+    const givenRows = await screen.findAllByTestId("shared-given");
+    expect(givenRows).toHaveLength(2);
+    expect(givenRows[0]!.textContent).toContain("Manut gave this to Pim");
+    expect(givenRows[1]!.textContent).toContain("Manut gave this to constructor");
+    expect(screen.getByText("Real answer.")).toBeTruthy();
+    expect(container.textContent).not.toContain("tsk-hidden");
+    expect(container.querySelectorAll("a, button, input, textarea, form, img, [contenteditable]")).toHaveLength(0);
+
+    // Every locale formats the given-work line in its own language and keeps the member's name.
+    for (const locale of LINK_LOCALES) {
+      const line = sharedStrings(locale).gaveTo("Pim");
+      expect(line, locale).toContain("Pim");
+      if (locale !== "en") expect(line, locale).not.toBe(sharedStrings("en").gaveTo("Pim"));
+    }
+  });
 });

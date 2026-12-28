@@ -303,3 +303,41 @@ describe("a linked chat that ends the sign-in", () => {
     expect(document.body.textContent).not.toContain(REPLY);
   });
 });
+
+describe("a given-work line in a linked chat (item 383c5)", () => {
+  it("parses valid buddy job messages in chatReadOf and ignores owner or malformed job shapes", () => {
+    const read = chatReadOf({
+      thread: { id: CHAT.chat, title: "Songkran post" },
+      messages: [
+        { id: "m1", from: "owner", text: "Draft a post", at: "2026-12-27T01:00:00Z", job: { kind: "social_post", member: "pim", taskId: "t-o" } },
+        { id: "m2", from: "buddy", text: "", at: "2026-12-27T01:00:05Z", job: { kind: "social_post", member: "pim", taskId: "t-1" } },
+        { id: "m3", from: "buddy", text: "", at: "2026-12-27T01:00:10Z", job: { kind: "", member: "pim" } },
+      ],
+      next: null,
+    });
+    expect(read?.messages).toHaveLength(3);
+    expect(read?.messages[0]).not.toHaveProperty("job");
+    expect(read?.messages[1]).toMatchObject({ id: "m2", job: { kind: "social_post", member: "pim", taskId: "t-1" } });
+    expect(read?.messages[2]).not.toHaveProperty("job");
+  });
+
+  it("draws the given-work line read-only instead of an empty reply bubble, and still draws replies with words normally", async () => {
+    openAt(appPath(CHAT), stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async () => ({ status: 200, body: { requests: [] } }),
+      webChatByLink: async () => chatAnswer(null, [
+        { id: "m1", from: "owner", text: "Post about mangoes", at: "2026-12-27T01:00:00Z" },
+        { id: "m2", from: "buddy", text: "", at: "2026-12-27T01:00:05Z", job: { kind: "social_post", member: "pim", taskId: "tsk-1" } } as never,
+        { id: "m3", from: "buddy", text: "", at: "2026-12-27T01:00:06Z", job: { kind: "other", member: "constructor" } } as never,
+        { id: "m4", from: "buddy", text: "Here is a normal answer.", at: "2026-12-27T01:00:10Z" },
+      ]),
+    }));
+    const rows = await screen.findAllByTestId("one-chat-given");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toContain("Manut gave this to Pim");
+    expect(rows[1]!.textContent).toContain("Manut gave this to constructor");
+    expect(screen.getByText("Here is a normal answer.")).toBeTruthy();
+    // Read-only: Copy link remains the only button on the page.
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([w.copyLink]);
+  });
+});

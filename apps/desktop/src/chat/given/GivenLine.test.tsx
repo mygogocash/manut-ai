@@ -550,6 +550,7 @@ describe("two workspaces", () => {
     await settle();
     expect(words("given-says")).toBe("Nam is working on it");
     expect(getStoppedFence("b", JOB)).toBeNull();
-    expect(getStoppedFence("a", JOB)).toBeNull();
+    // Workspace "a"'s confirmed Stop still records its monotonic stop fence under "a" so returning to "a" cannot resurrect it.
+    expect(getStoppedFence("a", JOB)).toEqual({ at: S - 19, rev: null });
   });
 });

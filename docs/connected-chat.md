@@ -117,8 +117,11 @@ owner (`docs/decisions/102l-connected-chat.md`). Where it differs from the desig
   hour whatever the gateway answers.
 - **Full is refused.** At 500 threads (50 until item 383c1) a new one is refused (409 `threads_full`); a thread that cannot take two
   more messages is refused the next (409 `thread_full`), and so is every one of them once they hold 50,000 messages together (409
-  `chats_full`). Nothing is dropped to make room. Each thing asked on the desktop's Home is one (item 383c4b), so 500 last 25 days at
-  twenty a day.
+  `chats_full`). Attached files across all task threads are additionally capped at 500 files and 16 MiB (`16,777,216` UTF-8 bytes)
+  of kept text-file content (409 `chat_files_full`, checked before per-thread `files_full`; removing a task thread with files
+  reclaims its count and bytes). Companion segments are tracked separately under their own 10-segment (10,000-message) cap and do
+  not count toward task-chat thread, message, or file caps. Nothing is dropped to make room. Each thing asked on the desktop's Home
+  is one (item 383c4b), so 500 last 25 days at twenty a day.
 - **Threads, as A needs them.** A message without a thread makes one, titled with its first words; the owner lists threads,
   reads one a page at a time and removes one (`POST /v1/chat/threads/remove`, a POST as the owner's other changes are).
   There is no `POST /v1/chat/threads` to make an empty one, and nothing in the Connected runtime yet: that is 102l-2.
@@ -135,7 +138,8 @@ and their refusals are in `docs/runtime-adapter.md`, "Buddy's chat on Connected"
 - **No `POST /v1/chat/threads`.** `thread.create` prepares a conversation in the desktop, with nothing sent, and its first message makes
   it on the API (a message with no `thread`). The store asks for a conversation before the person has typed anything, the API has no
   route that makes an empty one, and an empty conversation would be a record with nothing in it, so the API was left as 102l-1 built it.
-  The prepared conversation keeps the id the screens gave it for the rest of the run.
+  The prepared conversation keeps the id the screens gave it for the rest of the run, while the restart snapshot canonicalizes it to
+  its durable workspace-bound API id (`cht-...`) once committed so reloads reopen the exact chat and its unsent drafts.
 - **Buddy's main chat is a conversation too.** A message typed in Buddy's main chat on Connected goes to the API's chat: its first
   message makes a conversation, listed with the others, and the next ones go to it until the chat is opened again. The design spoke of
   `chat.send` posting to a chat thread; the main chat is where an owner typed first, so it had to answer too. Since item 383c4b what is
