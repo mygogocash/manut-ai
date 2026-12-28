@@ -918,9 +918,14 @@ fn effective_caps(
     match conn.limit.mode {
         LimitMode::Unlimited => unreachable!(),
         LimitMode::Custom => {
-            let daily_satang = conn.limit.daily_satang.map(|d| d.saturating_add(extra_satang).min(MAX_CAP_SATANG));
+            let mut daily_satang = conn.limit.daily_satang.map(|d| d.saturating_add(extra_satang).min(MAX_CAP_SATANG));
             // A same-day bump also relaxes a hit monthly cap for today only (next Bangkok day restores the monthly cap).
             let monthly_satang = conn.limit.monthly_satang.map(|m| m.saturating_add(extra_satang).min(MAX_CAP_SATANG));
+            if !is_explicit_free && daily_satang.is_none() && monthly_satang.is_none() {
+                // Fail closed when a non-free (Paid or NotSure) connection holds a Custom limit with no baht cap
+                // (such as a leftover free-tier message-only cap): enforce Manut's default daily cap.
+                daily_satang = Some(DEFAULT_PAID_DAILY_CAP_SATANG.saturating_add(extra_satang).min(MAX_CAP_SATANG));
+            }
             let daily_messages = if is_explicit_free {
                 conn.limit.daily_messages.map(|m| m.saturating_add(extra_msgs).min(MAX_DAILY_MESSAGES))
             } else {

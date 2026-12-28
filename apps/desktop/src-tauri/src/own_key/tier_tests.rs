@@ -1,9 +1,9 @@
 //! Unit tests for Gemini `"not_sure"` vs `"free"` vs `"paid"` key tiers and Unix ELOOP symlink refusal.
-use super::catalog::Catalog;
+use super::catalog::{Catalog, ModelLevel};
 use super::limits::{KeyMeter, ReserveDeny, SettleOutcome, DEFAULT_PAID_DAILY_CAP_SATANG};
 use super::store::{
     connection_tier, consents_path, find_connection, read_consents_store, read_store, seal_key, store_path,
-    upsert_connection_with_untested, KeyStore, KeyTier, LimitConfig, LimitMode, TryoutSummary,
+    upsert_connection_with_untested, ConnectionRecord, KeyStore, KeyTier, LimitConfig, LimitMode, TryoutSummary,
 };
 use super::{clear_with, connections_with, save_box_at_with, save_connection_with, set_limit_with, usage_with, SaveBoxResult};
 use serde::Deserialize;
@@ -397,7 +397,8 @@ fn tier_mark_is_persisted_before_keychain_and_connection_and_rolls_back_on_failu
     let saved = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
     assert_eq!(connection_tier(&home, &saved).unwrap(), KeyTier::NotSure);
 
-    // 2. Replacing `NotSure` -> `Free` switches companion tier mark to `Free` first, then prunes after store write.
+    // 2. Replacing `NotSure` -> `Free` keeps `NotSure` in `ai-consents.json` until AFTER `ai-connections.json` writes
+    // `freeTier: true`, then removes the companion mark in phase 2.
     upsert_connection_with_untested(
         &home,
         cat,
@@ -413,8 +414,8 @@ fn tier_mark_is_persisted_before_keychain_and_connection_and_rolls_back_on_failu
     .unwrap();
     assert_eq!(
         *keys.observed_tier_before_conn.lock().unwrap(),
-        Some((Some(KeyTier::Free), true)),
-        "replacing not_sure with free must mark companion tier Free before writing ai-connections.json"
+        Some((Some(KeyTier::NotSure), true)),
+        "replacing not_sure with free must retain not_sure in ai-consents.json until after ai-connections.json writes"
     );
     let after_free = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
     assert_eq!(connection_tier(&home, &after_free).unwrap(), KeyTier::Free);
@@ -423,7 +424,7 @@ fn tier_mark_is_persisted_before_keychain_and_connection_and_rolls_back_on_failu
         read_consents_store(&home)
             .unwrap()
             .is_none_or(|m| m.tiers.iter().all(|t| t.id != "gemini")),
-        "redundant Free companion tier entry should be pruned once ai-connections.json records freeTier: true"
+        "companion not_sure entry must be cleared once ai-connections.json records freeTier: true"
     );
 
     // 3. When `ai-consents.json` cannot be written, save fails before touching keychain or `ai-connections.json`.
@@ -541,4 +542,260 @@ fn tier_mark_is_persisted_before_keychain_and_connection_and_rolls_back_on_failu
     let _ = std::fs::remove_dir_all(&fail_consents_home);
     let _ = std::fs::remove_dir_all(&fail_key_home);
     let _ = std::fs::remove_dir_all(&fail_store_home);
+}
+
+#[test]
+fn not_sure_relaxing_transitions_preserve_not_sure_before_store_write_and_on_failure() {
+    #[derive(Clone, Copy)]
+    enum Fault {
+        None,
+        FailKeychain,
+        SabotageStore,
+    }
+
+    struct FaultKeyStore {
+        home: PathBuf,
+        inner: MemKeyStore,
+        fault: Mutex<Fault>,
+        observed_tier: Mutex<Option<Option<KeyTier>>>,
+    }
+
+    impl KeyStore for FaultKeyStore {
+        fn kept(&self, account: &str) -> Result<bool, String> {
+            self.inner.kept(account)
+        }
+
+        fn read(&self, account: &str) -> Result<Option<Zeroizing<String>>, String> {
+            self.inner.read(account)
+        }
+
+        fn write(&self, account: &str, value: &str) -> Result<(), String> {
+            let tier_on_disk = read_consents_store(&self.home)
+                .unwrap()
+                .and_then(|m| m.tiers.into_iter().find(|t| t.id == account).map(|t| t.tier));
+            *self.observed_tier.lock().unwrap() = Some(tier_on_disk);
+            match *self.fault.lock().unwrap() {
+                Fault::None => self.inner.write(account, value),
+                Fault::FailKeychain => Err("keychain".into()),
+                Fault::SabotageStore => {
+                    self.inner.write(account, value)?;
+                    let _ = std::fs::remove_file(store_path(&self.home));
+                    let _ = std::fs::create_dir_all(store_path(&self.home));
+                    Ok(())
+                }
+            }
+        }
+
+        fn clear(&self, account: &str) -> Result<(), String> {
+            self.inner.clear(account)
+        }
+    }
+
+    let cat = Catalog::builtin();
+    let other_aq = concat!("AQ.", "Ab8RN6", "SecondKey", "0000000000000000");
+
+    // 1. Keychain failures during `NotSure -> Paid`, `NotSure -> Free`, and `NotSure -> NotSure` never remove `NotSure`.
+    let home = temp_home("relax-keychain-fail");
+    let keys = FaultKeyStore {
+        home: home.clone(),
+        inner: MemKeyStore::default(),
+        fault: Mutex::new(Fault::None),
+        observed_tier: Mutex::new(None),
+    };
+    upsert_connection_with_untested(
+        &home,
+        cat,
+        &keys,
+        "gemini",
+        "gemini",
+        None,
+        Some(KeyTier::NotSure),
+        None,
+        Some(false),
+        Some(GEMINI_AQ),
+    )
+    .unwrap();
+
+    *keys.fault.lock().unwrap() = Fault::FailKeychain;
+    for target_tier in [KeyTier::Paid, KeyTier::Free, KeyTier::NotSure] {
+        let err = upsert_connection_with_untested(
+            &home,
+            cat,
+            &keys,
+            "gemini",
+            "gemini",
+            None,
+            Some(target_tier),
+            None,
+            Some(false),
+            Some(other_aq),
+        )
+        .unwrap_err();
+        assert_eq!(err, "keychain");
+        assert_eq!(
+            *keys.observed_tier.lock().unwrap(),
+            Some(Some(KeyTier::NotSure)),
+            "ai-consents.json must still keep not_sure prior to store write for target {target_tier:?}"
+        );
+        let conn = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
+        assert_eq!(connection_tier(&home, &conn).unwrap(), KeyTier::NotSure);
+        assert_eq!(keys.read("gemini").unwrap().as_deref().map(String::as_str), Some(seal_key("gemini", GEMINI_AQ).as_str()));
+    }
+
+    // Successful `NotSure -> Paid` still holds `NotSure` during `keys.write`, then removes it after `write_store`.
+    *keys.fault.lock().unwrap() = Fault::None;
+    upsert_connection_with_untested(
+        &home,
+        cat,
+        &keys,
+        "gemini",
+        "gemini",
+        None,
+        Some(KeyTier::Paid),
+        None,
+        Some(false),
+        Some(other_aq),
+    )
+    .unwrap();
+    assert_eq!(*keys.observed_tier.lock().unwrap(), Some(Some(KeyTier::NotSure)));
+    let paid_conn = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
+    assert_eq!(connection_tier(&home, &paid_conn).unwrap(), KeyTier::Paid);
+    assert!(read_consents_store(&home).unwrap().is_none_or(|m| m.tiers.iter().all(|t| t.id != "gemini")));
+
+    // 2. Store write failures during `NotSure -> Paid` and `NotSure -> Free` keep `NotSure` intact and restore keychain.
+    for (tag, target_tier) in [("relax-store-paid", KeyTier::Paid), ("relax-store-free", KeyTier::Free)] {
+        let s_home = temp_home(tag);
+        let s_keys = FaultKeyStore {
+            home: s_home.clone(),
+            inner: MemKeyStore::default(),
+            fault: Mutex::new(Fault::None),
+            observed_tier: Mutex::new(None),
+        };
+        upsert_connection_with_untested(
+            &s_home,
+            cat,
+            &s_keys,
+            "gemini",
+            "gemini",
+            None,
+            Some(KeyTier::NotSure),
+            None,
+            Some(false),
+            Some(GEMINI_AQ),
+        )
+        .unwrap();
+
+        *s_keys.fault.lock().unwrap() = Fault::SabotageStore;
+        let err = upsert_connection_with_untested(
+            &s_home,
+            cat,
+            &s_keys,
+            "gemini",
+            "gemini",
+            None,
+            Some(target_tier),
+            None,
+            Some(false),
+            Some(other_aq),
+        )
+        .unwrap_err();
+        assert_eq!(err, "store path refused");
+        assert_eq!(*s_keys.observed_tier.lock().unwrap(), Some(Some(KeyTier::NotSure)));
+        let tier_after = read_consents_store(&s_home)
+            .unwrap()
+            .and_then(|m| m.tiers.into_iter().find(|t| t.id == "gemini").map(|t| t.tier));
+        assert_eq!(tier_after, Some(KeyTier::NotSure), "not_sure must survive failed store write for {target_tier:?}");
+        assert_eq!(
+            s_keys.read("gemini").unwrap().as_deref().map(String::as_str),
+            Some(seal_key("gemini", GEMINI_AQ).as_str()),
+            "keychain must restore previous key on failed store write"
+        );
+        let _ = std::fs::remove_dir_all(&s_home);
+    }
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn free_custom_message_cap_transitioning_to_not_sure_fails_closed_to_daily_baht_cap() {
+    let cat = Catalog::builtin();
+    let home = temp_home("free-custom-to-not-sure");
+    let now: u64 = 1_766_800_000_000;
+    std::fs::create_dir_all(home.join(".manut")).unwrap();
+
+    // Simulate an interrupted `Free (Custom daily_messages) -> NotSure` save: `ai-consents.json` already recorded
+    // `not_sure`, while `ai-connections.json` still has `freeTier: true` and a message-only Custom limit.
+    std::fs::write(
+        store_path(&home),
+        r#"{"version":1,"connections":[{"id":"gemini","provider":"gemini","label":"Google Gemini","freeTier":true,"addedAt":"2026-12-28T00:00:00Z","limit":{"mode":"custom","dailyMessages":15},"tryout":null}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        consents_path(&home),
+        r#"{"version":1,"consents":[],"untestedIds":[],"tiers":[{"id":"gemini","tier":"not_sure"}]}"#,
+    )
+    .unwrap();
+
+    let keys = MemKeyStore::with(&[("gemini", seal_key("gemini", GEMINI_AQ).as_str())]);
+    let hydrated = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
+    assert!(!hydrated.free_tier);
+    assert_eq!(hydrated.limit, LimitConfig::default(), "hydration must normalize free-only Custom cap on not_sure");
+    assert_eq!(connection_tier(&home, &hydrated).unwrap(), KeyTier::NotSure);
+
+    let meter = KeyMeter::new();
+    let usage = usage_with(&home, cat, &keys, &meter, false, now).unwrap();
+    assert_eq!(usage[0].key_tier, KeyTier::NotSure);
+    assert_eq!(usage[0].effective_daily_cap_satang, Some(DEFAULT_PAID_DAILY_CAP_SATANG));
+    assert_eq!(usage[0].effective_daily_messages, None);
+
+    // Direct `limits.rs::effective_caps` defense-in-depth: even if a non-free `ConnectionRecord` still carries
+    // `Custom { daily_satang: None, monthly_satang: None, daily_messages: Some(15) }`, `KeyMeter` fails closed to 50 baht/day.
+    let raw_non_free_custom = ConnectionRecord {
+        id: "gemini".into(),
+        provider: "gemini".into(),
+        label: "Google Gemini".into(),
+        free_tier: false,
+        added_at: "2026-12-28T00:00:00Z".into(),
+        limit: LimitConfig {
+            mode: LimitMode::Custom,
+            daily_satang: None,
+            monthly_satang: None,
+            daily_messages: Some(15),
+        },
+        tryout: None,
+        untested: false,
+        model: None,
+        level: ModelLevel::Recommended,
+        context_tokens: None,
+        cloud_backed: false,
+    };
+    let g = meter
+        .reserve(
+            &home,
+            &raw_non_free_custom,
+            false,
+            "chat-direct-custom",
+            DEFAULT_PAID_DAILY_CAP_SATANG * 1_000,
+            now,
+        )
+        .expect("call within fallback 5,000 satang daily cap succeeds");
+    meter.settle(
+        &home,
+        &raw_non_free_custom,
+        false,
+        g.hold_id,
+        SettleOutcome::Exact {
+            input_tokens: 100,
+            output_tokens: 100,
+            millisatang: DEFAULT_PAID_DAILY_CAP_SATANG * 1_000,
+        },
+        now,
+    );
+    assert_eq!(
+        meter.reserve(&home, &raw_non_free_custom, false, "chat-direct-custom", 1_000, now),
+        Err(ReserveDeny::CapReached),
+        "non-free Custom limit without satang caps must fail closed to Manut's 50 baht daily cap"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
 }

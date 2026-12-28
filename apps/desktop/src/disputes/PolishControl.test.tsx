@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearHalfDone } from "../app/signOutClear";
 import { setLang } from "../i18n";
-import type { KeyEvent, Provider } from "../runtime/ownKey";
+import { failureSaid, type KeyEvent, type Provider } from "../runtime/ownKey";
 import { getStore } from "../state/store";
 import { beginDisputeSession, resetDisputeSessionForTest } from "./host";
 import { PolishControl, type DisputeOwnKeyHost } from "./PolishControl";
@@ -329,5 +329,79 @@ describe("PolishControl", () => {
       await Promise.resolve();
     });
     expect(el.querySelector('[data-testid="dispute-polish-btn"]')).toBeTruthy();
+  });
+
+  it("maps spending-cap, runaway-brake, consent, and reply-limit failure codes through failureSaid", async () => {
+    const fact = "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป";
+    const cases: readonly (
+      | "cap_reached"
+      | "rate_brake"
+      | "chat_busy"
+      | "consent_required"
+      | "declined"
+      | "cut"
+      | "prompt_too_long"
+      | "old_version"
+    )[] = [
+      "cap_reached",
+      "rate_brake",
+      "chat_busy",
+      "consent_required",
+      "declined",
+      "cut",
+      "prompt_too_long",
+      "old_version",
+    ];
+
+    for (const code of cases) {
+      const errHost: DisputeOwnKeyHost = {
+        async ownKeyStatus() {
+          return { openai: false, anthropic: false, gemini: true };
+        },
+        async ownKeyChat(_p, _s, _l, onEvent) {
+          if (code === "consent_required") {
+            throw new Error(code);
+          }
+          queueMicrotask(() => onEvent({ event: "error", kind: code }));
+          return 99;
+        },
+        async ownKeyStop() {},
+      };
+
+      const el = mount(
+        <PolishControl
+          item={sampleCase(`dc-err-${code}`)}
+          baseStatement={fact}
+          factSentences={[fact]}
+          fileSentences={[]}
+          hasContent={true}
+          polishedText={null}
+          onApplyPolished={() => {}}
+          onResetPolished={() => {}}
+          ownKeyHost={errHost}
+        />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      act(() => {
+        el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+      });
+      await act(async () => {
+        el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const shown = el.querySelector('[data-testid="dispute-polish-error"]')?.textContent ?? "";
+      expect(shown).toBe(failureSaid(code, "gemini"));
+      expect(shown).not.toBe(failureSaid("failed", "gemini"));
+
+      act(() => {
+        root?.unmount();
+      });
+      root = null;
+      container?.remove();
+      container = null;
+    }
   });
 });

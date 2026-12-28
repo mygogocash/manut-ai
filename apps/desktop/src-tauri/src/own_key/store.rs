@@ -660,6 +660,13 @@ fn hydrate_from_consents(home: &Path, file: &mut ConnectionsFile) -> Result<(), 
             }
             if let Some(tm) = meta.tiers.iter().find(|t| t.id == conn.id) {
                 conn.free_tier = tm.tier.is_explicit_free();
+                if !conn.free_tier
+                    && super::limits::validate_limit_config_for(&conn.limit, conn.free_tier).is_err()
+                {
+                    // Normalize a free-only Custom cap (such as daily_messages without a baht cap) back to FollowKey
+                    // whenever companion metadata marks the connection non-free (`Paid` or `NotSure`).
+                    conn.limit = LimitConfig::default();
+                }
             }
         }
     }
@@ -820,6 +827,7 @@ pub fn upsert_connection_with_untested(
         }
     }
 
+    let prev_file = file.clone();
     let prev_secret: Option<Zeroizing<String>> = if spec.auth.kind != "none" && existed_idx.is_some() {
         keys.read(id)?
     } else {
@@ -872,12 +880,22 @@ pub fn upsert_connection_with_untested(
         }
     };
 
-    // Persist companion tier and untested metadata (`ai-consents.json`) BEFORE writing the keychain item and
-    // `ai-connections.json` so a `"not_sure"` tier mark is always durable before the connection entry exists or
-    // changes. If a later write fails, restore the prior consents state and keychain item.
+    // Asymmetric two-phase companion persistence (`ai-consents.json`):
+    // 1. Tighten BEFORE writing the keychain and `ai-connections.json`: record `KeyTier::NotSure` and `untested: true`
+    //    first so a new or tightened connection never exists without its protective mark already durable on disk.
+    // 2. Relax ONLY AFTER `ai-connections.json` succeeds: clear `KeyTier::NotSure` (when moving to `Paid` or explicit
+    //    `Free`) and clear `untested: false` afterward so a mid-save interruption never weakens an active `NotSure` key.
     let untested_update = if untested.is_some() || final_untested { Some(final_untested) } else { None };
-    let prev_consents = if untested_update.is_some() || tier_update.is_some() {
-        set_untested_and_tier_in_consents_locked(home, id, untested_update, tier_update)?
+    let pre_tier = (tier_update == Some(KeyTier::NotSure)).then_some(KeyTier::NotSure);
+    let pre_untested = (untested_update == Some(true)).then_some(true);
+    let post_tier = match tier_update {
+        Some(KeyTier::Free) | Some(KeyTier::Paid) => tier_update,
+        _ => None,
+    };
+    let post_untested = (untested_update == Some(false)).then_some(false);
+
+    let prev_consents = if pre_untested.is_some() || pre_tier.is_some() {
+        set_untested_and_tier_in_consents_locked(home, id, pre_untested, pre_tier)?
     } else {
         None
     };
@@ -907,10 +925,22 @@ pub fn upsert_connection_with_untested(
         return Err(e);
     }
 
-    // Once `ai-connections.json` durably records `freeTier: true`, prune any transitional `KeyTier::Free` entry from
-    // `ai-consents.json` so companion metadata stays minimal while both files agree on `KeyTier::Free`.
-    if tier_update == Some(KeyTier::Free) && prev_consents.is_some() {
-        prune_redundant_free_tier_locked(home, id);
+    if post_untested.is_some() || post_tier.is_some() {
+        if let Err(e) = set_untested_and_tier_in_consents_locked(home, id, post_untested, post_tier) {
+            let _ = write_store(home, &prev_file);
+            if spec.auth.kind != "none" {
+                match prev_secret {
+                    Some(prev) => {
+                        let _ = keys.write(id, &prev);
+                    }
+                    None => {
+                        let _ = keys.clear(id);
+                    }
+                }
+            }
+            restore_consents_locked(home, prev_consents);
+            return Err(e);
+        }
     }
     Ok(())
 }
@@ -939,16 +969,6 @@ fn restore_consents_locked(home: &Path, prev: Option<Option<ConsentsFile>>) {
     }
 }
 
-fn prune_redundant_free_tier_locked(home: &Path, id: &str) {
-    if let Ok(Some(mut meta)) = read_consents_store(home) {
-        let before = meta.tiers.len();
-        meta.tiers.retain(|x| !(x.id == id && x.tier == KeyTier::Free));
-        if meta.tiers.len() != before {
-            let _ = write_consents_store(home, &meta);
-        }
-    }
-}
-
 fn set_untested_and_tier_in_consents_locked(
     home: &Path,
     id: &str,
@@ -969,34 +989,21 @@ fn set_untested_and_tier_in_consents_locked(
         }
     }
     if let Some(t) = tier {
-        match t {
-            KeyTier::NotSure => {
-                if let Some(pos) = meta.tiers.iter().position(|x| x.id == id) {
-                    if meta.tiers[pos].tier != t {
-                        meta.tiers[pos].tier = t;
-                        changed = true;
-                    }
-                } else {
-                    meta.tiers.push(ConnectionTierMeta { id: id.to_owned(), tier: t });
+        if t == KeyTier::NotSure {
+            if let Some(pos) = meta.tiers.iter().position(|x| x.id == id) {
+                if meta.tiers[pos].tier != t {
+                    meta.tiers[pos].tier = t;
                     changed = true;
                 }
+            } else {
+                meta.tiers.push(ConnectionTierMeta { id: id.to_owned(), tier: t });
+                changed = true;
             }
-            KeyTier::Free => {
-                // When moving from `NotSure` to `Free` before `ai-connections.json` writes `freeTier: true`, switch
-                // the companion tier entry to `Free` first rather than removing it so intermediate reads never see `Paid`.
-                if let Some(pos) = meta.tiers.iter().position(|x| x.id == id) {
-                    if meta.tiers[pos].tier != KeyTier::Free {
-                        meta.tiers[pos].tier = KeyTier::Free;
-                        changed = true;
-                    }
-                }
-            }
-            KeyTier::Paid => {
-                let before = meta.tiers.len();
-                meta.tiers.retain(|x| x.id != id);
-                if meta.tiers.len() != before {
-                    changed = true;
-                }
+        } else {
+            let before = meta.tiers.len();
+            meta.tiers.retain(|x| x.id != id);
+            if meta.tiers.len() != before {
+                changed = true;
             }
         }
     }

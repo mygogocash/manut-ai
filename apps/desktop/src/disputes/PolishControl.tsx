@@ -17,7 +17,7 @@ import {
   classifyKeyStatusError,
   failureSaid,
   onAiChoice,
-  PROVIDER_NAME,
+  providerName,
   type KeyFailure,
   type OwnKeyHost,
   type Provider,
@@ -44,12 +44,22 @@ export interface PolishControlProps extends PolishSlotArgs {
   ownKeyHost?: DisputeOwnKeyHost;
 }
 
-const KEY_FAILURES: readonly string[] = [
+type KnownKeyError = KeyFailure | "none" | "refused" | "consent_required" | "locked" | "unavailable";
+
+const KEY_FAILURES: readonly KnownKeyError[] = [
   "bad_key",
   "no_credit",
   "busy",
   "model",
   "offline",
+  "declined",
+  "cut",
+  "prompt_too_long",
+  "old_version",
+  "cap_reached",
+  "rate_brake",
+  "chat_busy",
+  "consent_required",
   "failed",
   "none",
   "refused",
@@ -57,13 +67,17 @@ const KEY_FAILURES: readonly string[] = [
   "unavailable",
 ];
 
+function isKnownKeyError(reason: string): reason is KnownKeyError {
+  return KEY_FAILURES.some((code) => code === reason);
+}
+
 function providerErrorWords(reason: string, provider: Provider): string {
   const statusKind = classifyKeyStatusError(reason);
   if (statusKind === "locked" || statusKind === "unavailable") {
     return failureSaid(statusKind, provider);
   }
-  if (KEY_FAILURES.includes(reason)) {
-    return failureSaid(reason as KeyFailure | "none" | "refused" | "locked" | "unavailable", provider);
+  if (isKnownKeyError(reason)) {
+    return failureSaid(reason, provider);
   }
   return failureSaid("failed", provider);
 }
@@ -159,7 +173,7 @@ export function PolishControl({
   // While signed out / suspended, with no own key set, or with no ticked facts to rewrite, show nothing.
   if (sessionPhase !== "active" || provider === null || !hasContent || factSentences.length === 0) return null;
 
-  const company = PROVIDER_NAME[provider];
+  const company = providerName(provider);
 
   const handleConfirmSend = async () => {
     if (running || isDisputeSessionShut()) return;

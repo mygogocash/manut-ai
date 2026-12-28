@@ -201,13 +201,13 @@ export function boxUsage(box: Pick<AgentBox, "agent" | "label">): string | null 
       return null;
     case "claude":
       return usageLabelOf({ kind: "agent_plan_unknown", agent: box.label });
-    case "openai":
-    case "anthropic":
-      return usageLabelOf({ kind: "own_provider_unknown", provider: PROVIDER_NAME[box.agent] });
     case "sample":
       return usageLabelOf({ kind: "sample_none" });
-    default:
+    default: {
+      const own = Object.hasOwn(PROVIDER_NAME, box.agent) ? PROVIDER_NAME[box.agent] : undefined;
+      if (own) return usageLabelOf({ kind: "own_provider_unknown", provider: own });
       return usageLabelOf({ kind: "unknown" });
+    }
   }
 }
 
