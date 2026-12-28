@@ -1,0 +1,534 @@
+/* U10 Shared States Primitives stylesheet (StateEmpty, StateLoad, StateError, StateDown, StateNoRight, UpdateReady,
+   StateCrash). Self-contained in ui/states/ so shared kit tokens and other lanes' CSS remain untouched. Uses only
+   semantic tokens (--rad-*, --fs-*, --lh-*, --font, --aui-*, --tr-*, --anim-*) for light/dark and reduced-motion safety. */
+
+.u10-state {
+  font-family: var(--font);
+  color: var(--aui-ink);
+  font-size: var(--fs-14);
+  line-height: var(--lh-body, 1.5);
+}
+
+/* Action buttons compose @manut/ui-kit's .k-btn so Press motion, 44px touch targets, and focus rings stay unified. */
+.u10-state .k-btn {
+  min-height: 36px;
+  padding: 0 15px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.u10-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.u10-actions-center {
+  justify-content: center;
+}
+
+.u10-actions-end {
+  justify-content: flex-end;
+}
+
+/* Shared rounded surface card used by framed empty states, outage capability checklists, and error panels. */
+.u10-box {
+  background: var(--aui-surface);
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl);
+  padding: 18px 20px;
+  color: var(--aui-ink);
+}
+
+.u10-face {
+  flex: none;
+}
+
+/* ---- StateEmpty & StateNoRight centered layout -------------------------------------------------------------------- */
+.u10-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 36px 20px;
+}
+
+.u10-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--rad-lg);
+  background: var(--aui-subtle);
+  color: var(--aui-muted);
+  flex: none;
+}
+
+.u10-empty-title {
+  margin: 0;
+  font-size: var(--fs-consequence, 18.5px);
+  line-height: var(--lh-thai-wrap, 1.4);
+  font-weight: 500;
+  color: var(--aui-ink);
+}
+
+.u10-empty-line {
+  margin: 0;
+  max-width: 420px;
+  font-size: var(--fs-14);
+  line-height: var(--lh-body, 1.5);
+  color: var(--aui-muted);
+}
+
+.u10-status-note {
+  margin: 0;
+  font-size: var(--fs-13-5);
+  line-height: var(--lh-body, 1.5);
+  color: var(--aui-success);
+}
+
+/* ---- StateLoad: timed skeleton placeholders ----------------------------------------------------------------------- */
+.u10-load {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.u10-load-shapes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.u10-skel {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-height: 14px;
+  border-radius: var(--rad);
+  background: linear-gradient(90deg, var(--soft) 0%, var(--hov) 50%, var(--soft) 100%);
+  background-size: 200% 100%;
+  animation: var(--anim-loading);
+}
+
+.u10-skel-title {
+  width: 46%;
+  height: 34px;
+  border-radius: var(--rad);
+}
+
+.u10-skel-sub {
+  width: 30%;
+  height: 14px;
+  border-radius: var(--rad-pill);
+}
+
+.u10-skel-hero {
+  height: 118px;
+  border-radius: var(--rad-xl);
+}
+
+.u10-skel-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.u10-skel-card {
+  height: 150px;
+  border-radius: var(--rad-xl);
+}
+
+.u10-skel-row {
+  height: 64px;
+  border-radius: var(--rad-lg);
+}
+
+.u10-skel-line {
+  height: 16px;
+  border-radius: var(--rad-pill);
+}
+
+.u10-skel-line-mid {
+  width: 78%;
+}
+
+.u10-skel-line-short {
+  width: 52%;
+}
+
+.u10-load-slow {
+  margin: 4px 0 0;
+  text-align: center;
+  font-size: var(--fs-13-5);
+  line-height: var(--lh-body, 1.5);
+  color: var(--aui-muted);
+}
+
+/* ---- Status banners shared by StateError, StateDown and UpdateReady ----------------------------------------------- */
+.u10-ban {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--rad-lg);
+  background: var(--aui-subtle);
+  color: var(--aui-ink);
+  font-size: var(--fs-14);
+  line-height: var(--lh-body, 1.5);
+}
+
+.u10-ban-bad {
+  background: var(--errbg);
+}
+
+.u10-ban-wait {
+  background: var(--warnbg);
+}
+
+.u10-ban-info {
+  background: var(--bluebg);
+}
+
+.u10-ban-ok {
+  background: var(--okbg);
+}
+
+.u10-ban-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: inherit;
+}
+
+.u10-ban-bad .u10-ban-ic {
+  color: var(--aui-danger);
+}
+
+.u10-ban-wait .u10-ban-ic {
+  color: var(--aui-warning);
+}
+
+.u10-ban-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- StateError: task/read failure card & inline unsent-draft failure --------------------------------------------- */
+.u10-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.u10-error-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.u10-error-who {
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+  font-weight: 600;
+  color: var(--aui-ink);
+}
+
+.u10-error-title {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-body, 1.5);
+  font-weight: 500;
+  color: var(--aui-ink);
+}
+
+.u10-error-msg {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-body, 1.5);
+  color: var(--aui-ink);
+}
+
+.u10-error-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.u10-sys {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13-5);
+  line-height: var(--lh-body, 1.5);
+  color: var(--aui-muted);
+}
+
+.u10-draft-preview {
+  align-self: flex-end;
+  max-width: min(82%, 560px);
+  padding: 10px 16px;
+  border-radius: var(--rad-xl);
+  background: var(--soft);
+  color: var(--aui-muted);
+  font-size: var(--fs-15);
+  line-height: var(--lh-body, 1.5);
+}
+
+.u10-details {
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+}
+
+.u10-details > summary {
+  cursor: pointer;
+  line-height: var(--lh-cut, 1.5);
+  user-select: none;
+}
+
+.u10-details > summary:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+  border-radius: var(--rad-sm);
+}
+
+.u10-details-code {
+  display: block;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--rad);
+  border: 1px solid var(--aui-border);
+  background: var(--soft);
+  color: var(--aui-ink);
+  font-family: var(--mono);
+  font-size: var(--fs-code, var(--fs-13));
+  line-height: var(--lh-code, 1.6);
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: left;
+}
+
+/* ---- StateDown: outage banner, paused portrait, capability checklists --------------------------------------------- */
+.u10-down {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 776px;
+  margin: 0 auto;
+}
+
+.u10-down-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.u10-down-group + .u10-down-group {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--aui-border);
+}
+
+.u10-down-heading {
+  margin: 0;
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+  font-weight: 600;
+  color: var(--aui-ink);
+}
+
+.u10-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-14);
+  line-height: var(--lh-body, 1.5);
+}
+
+.u10-steps-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--aui-ink);
+}
+
+.u10-steps-item[data-state="unavailable"] {
+  color: var(--aui-muted);
+}
+
+.u10-steps-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-top: 3px;
+  color: var(--aui-muted);
+}
+
+.u10-steps-item[data-state="available"] .u10-steps-ic {
+  color: var(--aui-success);
+}
+
+.u10-steps-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- UpdateReady: modal scrim + dialog card (or embedded card) ---------------------------------------------------- */
+.u10-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--glass-scrim);
+}
+
+.u10-dialog {
+  width: 100%;
+  max-width: 480px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl);
+  background: var(--aui-overlay);
+  color: var(--aui-ink);
+  box-shadow: var(--aui-shadow-card);
+  animation: var(--anim-arrive);
+}
+
+.u10-dialog-title {
+  margin: 0;
+  font-size: var(--fs-consequence, 18.5px);
+  line-height: var(--lh-thai-wrap, 1.4);
+  font-weight: 500;
+  color: var(--aui-ink);
+}
+
+.u10-dialog-desc {
+  margin: 0;
+  font-size: var(--fs-14);
+  line-height: var(--lh-body, 1.5);
+  color: var(--aui-muted);
+}
+
+/* ---- StateCrash: full-surface or section recovery view ------------------------------------------------------------ */
+.u10-crash {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 20px;
+  background: var(--main);
+  color: var(--aui-ink);
+}
+
+.u10-crash-full {
+  min-height: 100vh;
+}
+
+.u10-crash-section {
+  min-height: 280px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl);
+}
+
+.u10-crash-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  max-width: 460px;
+  text-align: center;
+}
+
+.u10-crash-title {
+  margin: 0;
+  font-size: var(--fs-sheet-title, 44px);
+  line-height: var(--lh-sheet-title, 1.4);
+  font-weight: 500;
+  color: var(--aui-ink);
+}
+
+.u10-crash-section .u10-crash-title {
+  font-size: var(--fs-section, 21.5px);
+  line-height: var(--lh-section, 1.5);
+}
+
+.u10-crash-body {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-body, 1.5);
+  color: var(--aui-muted);
+}
+
+/* ---- Responsive narrow window (390px phone / narrow desktop pane) ------------------------------------------------- */
+@media (max-width: 760px) {
+  .u10-skel-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .u10-scrim {
+    align-items: flex-end;
+    padding: 12px;
+  }
+
+  .u10-dialog {
+    max-width: 100%;
+    padding: 20px 18px;
+  }
+
+  .u10-crash-title {
+    font-size: var(--fs-figure, 28px);
+    line-height: var(--lh-thai-wrap, 1.4);
+  }
+
+  .u10-actions-end {
+    justify-content: stretch;
+  }
+
+  .u10-actions-end .k-btn {
+    flex: 1 1 auto;
+  }
+}
+
+/* ---- Reduced motion: motion.css stops all animations; define only the still frame here ---------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .u10-skel {
+    background: var(--soft);
+  }
+}
+
+/* ---- High contrast / forced colors -------------------------------------------------------------------------------- */
+@media (forced-colors: active) {
+  .u10-box,
+  .u10-dialog,
+  .u10-ban,
+  .u10-crash-section {
+    border: 1px solid CanvasText;
+  }
+}
