@@ -314,7 +314,7 @@
 /* An approval stays in the page, with its whole message wrapping inside the request's column. */
 .prs-action-editor {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--rad);
   padding: 12px;
   overflow-wrap: anywhere;
 }

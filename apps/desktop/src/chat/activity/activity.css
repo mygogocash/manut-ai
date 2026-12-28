@@ -246,7 +246,7 @@
   /* the approval card's width (cards.css .card): a subagent's ask under its card ends at the same right edge */
   max-width: 76%;
   border: 1px solid var(--line-soft);
-  border-radius: 6px;
+  border-radius: var(--rad-sm);
   padding: 6px 10px 7px;
   font-size: var(--fs-12);
 }
@@ -341,7 +341,7 @@
 .sa-top:focus-visible {
   outline: 1px solid var(--line-strong, var(--muted));
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--rad-xs, var(--rad-sm));
 }
 .sa-det {
   display: flex;
@@ -465,7 +465,7 @@
   overflow: auto;
   padding: 6px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--rad-sm);
   font-family: var(--mono);
   font-size: var(--fs-12);
   line-height: 1.45;

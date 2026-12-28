@@ -14,7 +14,7 @@
   max-height: min(88vh, 860px);
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
+  border-radius: var(--rad-xl);
   border: 1px solid var(--line);
   background: var(--main);
   color: var(--ink);
@@ -47,7 +47,7 @@
 .cs-err {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--rad-lg);
   font-size: var(--fs-13);
   line-height: 1.45;
 }

@@ -684,7 +684,7 @@
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: var(--rad-sm);
+  border-radius: var(--rad-xs, var(--rad-sm));
   border: 1.5px solid var(--aui-border-strong);
   background: var(--aui-surface);
   color: var(--aui-on-primary);

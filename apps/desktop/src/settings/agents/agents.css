@@ -121,7 +121,7 @@
 .ag-card {
   width: min(480px, calc(100vw - 48px));
   padding: 18px 18px 14px;
-  border-radius: var(--r-lg, 12px);
+  border-radius: var(--rad-lg);
   border: 1px solid var(--line-strong);
   background: var(--raise, var(--bg));
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
@@ -230,7 +230,7 @@
   margin: 4px 0 2px 26px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--rad);
 }
 .areg-env-note {
   margin: 0;

@@ -280,7 +280,7 @@
   max-height: 100%;
   overflow-y: auto;
   padding: 16px max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
-  border-radius: 16px 16px 0 0;
+  border-radius: var(--rad-xl) var(--rad-xl) 0 0;
   background: var(--aui-overlay);
   box-shadow: var(--sh);
 }
