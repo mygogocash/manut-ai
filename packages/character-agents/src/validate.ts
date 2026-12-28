@@ -7,7 +7,7 @@ import {
   normalizeAnswerInstructions,
   weakensApprovals,
 } from "@manut/agent-prompts";
-import { isAccessory, isSwatchId, type FacePick } from "@manut/faces";
+import { parsePick, type FacePick } from "@manut/faces";
 import { maskSecrets } from "@manut/mask-secrets";
 import {
   CHARACTER_CONNECTOR_KINDS,
@@ -121,10 +121,14 @@ function checkTextField(
   return { ok: true, value: cleaned };
 }
 
+const ALLOWED_LOOK_KEYS = new Set(["colour", "accessory", "head", "plain"]);
+
 function validateLook(raw: unknown): FacePick | null {
   if (!isRecord(raw)) return null;
-  if (!isSwatchId(raw.colour) || !isAccessory(raw.accessory)) return null;
-  return { colour: raw.colour, accessory: raw.accessory };
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_LOOK_KEYS.has(key)) return null;
+  }
+  return parsePick(raw);
 }
 
 function validateConnector(raw: unknown): { ok: true; value: CharacterConnectorRef } | Extract<CharacterValidation, { ok: false }> {

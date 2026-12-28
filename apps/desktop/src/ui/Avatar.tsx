@@ -16,17 +16,25 @@ const ready = new Map<string, string | null>();
 
 const pictureKey = (shop: string | null, bot: string, rev: number) => `${shop ?? ""}\n${bot}:${rev}`;
 
+const SAFE_PICTURE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+/** Only local raster data URLs are allowed for a member's own picture: never remote URLs or `image/svg+xml`. */
+export function isSafePictureDataUrl(v: unknown): v is string {
+  return typeof v === "string" && SAFE_PICTURE_DATA_URL_RE.test(v);
+}
+
 function pictureOf(shop: string | null, bot: string, rev: number): Promise<string | null> {
   const key = pictureKey(shop, bot, rev);
   let p = cache.get(key);
   if (!p) {
     p = getStore()
       .actions.avatarOf(bot)
-      .then((r) => r.data)
+      .then((r) => (isSafePictureDataUrl(r.data) ? r.data : null))
       .catch(() => null)
       .then((d) => {
-        // Only a picture that was read is kept. A read that failed or answered none for a revision that says there is a picture
-        // (the link was down, the face changed meanwhile) is forgotten, so the next mount or the next revision asks again.
+        // Only a picture that was read and passed raster data-URL validation is kept. A read that failed or answered none
+        // for a revision that says there is a picture (the link was down, the face changed meanwhile) is forgotten, so the
+        // next mount or the next revision asks again.
         if (d === null) cache.delete(key);
         else ready.set(key, d);
         return d;
@@ -83,9 +91,10 @@ function useFaceSvg(look: FaceLook, state: FaceState, size: number): string {
   return useMemo(() => face(look, state, size, { id }), [look, state, size, id]);
 }
 
-/** The classes of a face's box: round for a person, the dot for a state too small for its drawing to say. */
-function boxClass(look: FaceLook, dot: boolean, className: string | undefined): string {
-  return `ui-av${look.round ? " round" : ""}${dot ? " dot" : ""}${className ? ` ${className}` : ""}`;
+/** The classes of a face's box: round for a person, the ground-color ring when overlapping, and the dot for a state too
+ *  small for its drawing to say. */
+function boxClass(look: FaceLook, dot: boolean, className: string | undefined, ring = false): string {
+  return `ui-av${look.round ? " round" : ""}${ring ? " ring" : ""}${dot ? " dot" : ""}${className ? ` ${className}` : ""}`;
 }
 
 /** A team member's face, `size` px square: the member's look (face.ts: the person's choice, the member's own default, or a
@@ -99,14 +108,14 @@ function boxClass(look: FaceLook, dot: boolean, className: string | undefined): 
  *  `state` sets the state outright, for a place that knows it better: the chat's waiting face asks, a member just added to
  *  the team joins, and the side menu's team (sidebar/TeamList.tsx) gives each face the status its row says, which counts the
  *  member's jobs too. Below 24px a state that has one shows its dot too, since the drawing is too small to say it. */
-export function Avatar({ bot: key, size = 32, className, live = false, state }: { bot: string; size?: number; className?: string; live?: boolean; state?: FaceState }) {
+export function Avatar({ bot: key, size = 32, className, live = false, state, ring = false }: { bot: string; size?: number; className?: string; live?: boolean; state?: FaceState; ring?: boolean }) {
   // a thread's or a folder chat's key (`fold:<member>:<id>`, an ask from one) draws its member's face
   const bot = chatTarget(key).bot;
   const own = useOwnPicture(bot);
   const { look, st } = useFace(bot, live);
   const shown = state ?? st;
   const svg = useFaceSvg(look, shown ?? "idle", size);
-  const attrs = { className: boxClass(look, wearsDot(shown, size, !!own), className), style: { width: size, height: size }, "data-face": bot, "data-s": shown ?? undefined };
+  const attrs = { className: boxClass(look, wearsDot(shown, size, !!own), className, ring), style: { width: size, height: size }, "data-face": bot, "data-s": shown ?? undefined };
   if (own)
     return (
       <span {...attrs} data-own="1">
@@ -119,20 +128,20 @@ export function Avatar({ bot: key, size = 32, className, live = false, state }: 
 
 /** A person's face (the owner when `id` is null, a helper or an invite by their id): the silhouette in a circle, wearing
  *  nothing, so nobody mistakes an AI member for a person. */
-export function PersonFace({ id, size = 32, className }: { id: string | null; size?: number; className?: string }) {
+export function PersonFace({ id, size = 32, className, ring = false }: { id: string | null; size?: number; className?: string; ring?: boolean }) {
   const look = useMemo(() => personFace(id), [id]);
   const svg = useFaceSvg(look, "idle", size);
   // @manut/faces' own markup, as in Avatar: no user input
-  return <span className={boxClass(look, false, className)} style={{ width: size, height: size }} data-person={id ?? "owner"} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
+  return <span className={boxClass(look, false, className, ring)} style={{ width: size, height: size }} data-person={id ?? "owner"} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
 /** A look drawn on its own, not a member's (the look editor's preview and its choices). With `label` it is an image that a
  *  screen reader reads by those words; without, it is hidden from one, as a face beside its name is. */
-export function DrawnFace({ look, state = "idle", size, label, className, testId }: { look: FaceLook; state?: FaceState; size: number; label?: string; className?: string; testId?: string }) {
+export function DrawnFace({ look, state = "idle", size, label, className, testId, ring = false }: { look: FaceLook; state?: FaceState; size: number; label?: string; className?: string; testId?: string; ring?: boolean }) {
   const svg = useFaceSvg(look, state, size);
   return (
     <span
-      className={boxClass(look, false, className)}
+      className={boxClass(look, false, className, ring)}
       style={{ width: size, height: size }}
       data-s={state}
       {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
