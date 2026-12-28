@@ -67,6 +67,12 @@ describe("activityText", () => {
     expect(activityText("custom_tool", "x")).toBe("custom_tool x");
     expect(activityText("terminal", "")).toBe("Running");
   });
+
+  it("has words for the steps of Practice's own samples, which people read in the side menu and on Home (item 382c)", () => {
+    expect(activityText("read_notes", "this chat")).toBe("Reading this chat");
+    expect(activityText("read_invoices", "today's invoices")).toBe("Reading today's invoices");
+    expect(activityText("search_messages", "delivery")).toBe("Searching delivery");
+  });
 });
 
 describe("reducer: a full turn", () => {

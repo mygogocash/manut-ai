@@ -1,5 +1,5 @@
 // How an ask is answered from a button, kept in one place so that every button that settles an approval goes the same
-// way: the chat's ask card (Cards.slot.tsx), Home's Approve (src/pages/HomePage.tsx), Approve on a notification (state/store.ts), the
+// way: the chat's ask card (Cards.slot.tsx), which Needs you draws too, Approve on a notification (state/store.ts), the
 // paired phone (src/remote/fromStore.ts), Kit's dial (sessions/sessions.ts) and a lane's own window (src/windows/owner.ts) all call
 // settleApproval, which is the store's own respondApproval, and the runtime settles each approval once. There is no second way round.
 //
@@ -105,7 +105,7 @@ export type Settlement =
   | { readonly kind: "unknown"; readonly words: string };
 
 /** Where a press was made, for the checks only that surface needs. Absent for the app's own code (Kit's dial). */
-type From = "card" | "home" | "notification" | "phone" | "window";
+type From = "card" | "notification" | "phone" | "window";
 
 export interface SettleOptions {
   readonly from?: From;
@@ -201,7 +201,7 @@ function judge(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "revi
   // caller that names none showed the first words, and an answer to them never settles words changed since.
   if (now.revision !== undefined && (item.revision ?? 1) !== now.revision) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
   // only the surface that holds an ask's buttons may use them: an answer from another is not taken, however it got there
-  if ((opts.from === "card" || opts.from === "home" || opts.from === "notification") && askDisplay(bot) === "elsewhere") return { kind: "refused", why: "held_elsewhere", words: t("card.heldElsewhere") };
+  if ((opts.from === "card" || opts.from === "notification") && askDisplay(bot) === "elsewhere") return { kind: "refused", why: "held_elsewhere", words: t("card.heldElsewhere") };
   if (now.outdated) return { kind: "refused", why: "outdated", words: t("rt.updateToAnswer") };
   // An ask of a shop where the person's role may not decide it offers no answer, and its card says who may in words of its own
   // (the runtime says the same when asked): those words are the reason, in place of a plain "not offered".
@@ -708,7 +708,7 @@ function judgeQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id">
   // Only a question the window draws as interactive controls (single-pick, multi-pick, and bounded interviews: item 265b) is its to answer;
   // an over-limit question, or one whose ids the protocol cannot carry, stays words-only there, so main's card stays the way to answer it.
   // `windowQuestionParts` is the window's own test of that, so the two never disagree.
-  if ((opts.from === "card" || opts.from === "home" || opts.from === "notification") && askDisplay(bot) === "elsewhere" && windowQuestionParts(now) !== null) return { kind: "refused", why: "held_elsewhere", words: t("card.heldElsewhere") };
+  if ((opts.from === "card" || opts.from === "notification") && askDisplay(bot) === "elsewhere" && windowQuestionParts(now) !== null) return { kind: "refused", why: "held_elsewhere", words: t("card.heldElsewhere") };
   if (opts.shop !== undefined && store.getState().shops?.current !== opts.shop) return { kind: "refused", why: "stale_shop", words: t("card.notTaken") };
   if (opts.seen && opts.seen(now) !== null) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
   return now;

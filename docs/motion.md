@@ -113,7 +113,7 @@ and `face.ts`; the redesign's Face component), and it moves by that package's ow
 Only work loops: a member at work types, on a 1 s loop. Done raises both hands once and join waves once, each in 0.6 s
 (the redesign's bundle says 0.9 s; why 0.6 is in `docs/decisions/322-redesign-faces.md`). Ask holds a hand up, still;
 paused closes the eyes and greys the face, still; idle does not move. A face shows a state only where the status word is
-written beside it (Team, the side menu's team, Home's Working now and Needs you, the Needs you page and list), and below
+written beside it (Team, the side menu's team, Home's Needs you and At work now, the Needs you page and list), and below
 24px, or over a member's own picture, the state's dot says it too: amber for ask, blue for work, green for done, each still.
 In the side menu a member at work is said by what they are doing and "Now", with the word Working in the row's name.
 

@@ -279,7 +279,7 @@ describe("every surface that can approve it shows its whole text", () => {
   });
 
   // A long walk through the page: it passes five seconds on a loaded Mac (26 Nov 2026), so it has its own limit.
-  it("the owner's card, Home and Needs you, line for line, with Approve where the whole text is", async () => {
+  it("the owner's card and Needs you, line for line, with Approve under it; Home, which has no room for it, only says that it waits", async () => {
     const { store, card } = await opened([append()]);
     expect(card).toMatchObject({ command: EN, whole: true, choices: ["once", "deny"], approvalKind: "command", title: "Ton asks to add the books for October 2026 to Google Sheets" });
 
@@ -290,16 +290,8 @@ describe("every surface that can approve it shows its whole text", () => {
     expect(cardHtml).toContain("Ton asks to add the books for October 2026 to Google Sheets");
     expect(cardHtml).not.toContain("data-testid=\"card-outdated\"");
 
-    const { HomeView, needsYouRows } = await import("../../pages/HomePage");
-    const [row] = needsYouRows(store.getSnapshot(), [], {}, START, () => {});
-    expect(row).toMatchObject({ action: EN, whole: true });
-    expect(row.approve).toBeTypeOf("function");
-    const noop = () => {};
-    const homeHtml = renderToString(
-      <HomeView greeting="Morning." box={null} starters={null} onStarter={noop} asks={[row]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
-    );
-    expect(homeHtml).toContain('data-testid="home-approve"');
-    expect(homeHtml).toContain(`<code class="act whole quote">${escaped(EN)}</code>`);
+    const { askInShort } = await import("../../pages/home");
+    expect(askInShort(card!)).toEqual({ title: "Ton asks to add the books for October 2026 to Google Sheets", how: "" });
 
     const { NeedsView, needRows } = await import("../../pages/NeedsPage");
     const needsHtml = renderToString(<NeedsView rows={needRows(store.getSnapshot(), START)} />);
@@ -314,8 +306,8 @@ describe("every surface that can approve it shows its whole text", () => {
     const html = renderToString(<Cards bot="buddy" item={card!} />);
     expect(html).toContain('data-testid="card-outdated"');
     expect(html).not.toContain("data-choice");
-    const { needsYouRows } = await import("../../pages/HomePage");
-    expect(needsYouRows(store.getSnapshot(), [], {}, START, () => {})[0].approve).toBeUndefined();
+    const { NeedsView, needRows } = await import("../../pages/NeedsPage");
+    expect(renderToString(<NeedsView rows={needRows(store.getSnapshot(), START)} />)).not.toContain("data-choice");
   });
 
   it("a notification says it in one line and offers Approve for no command, so the owner Looks first", async () => {

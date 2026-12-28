@@ -834,8 +834,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
     setErr(null);
     clearAskNote(item.request_id);
     try {
-      // Home's Approve, and Approve on a notification, settle through this same call (respond.ts), so there is one way an
-      // approval is answered.
+      // Approve on a notification settles through this same call (respond.ts), so there is one way an approval is answered.
       const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card", barred: barredNow });
       if (pickGen.current !== mine) return;
       // the rule is kept only once the ask itself was taken: an approval covers this one ask, the rule the next ones

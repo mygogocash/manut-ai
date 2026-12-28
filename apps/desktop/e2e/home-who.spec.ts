@@ -3,7 +3,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { openHome, PRACTICE } from "./home-news";
+import { inLanguage, LANGS, openHome, PRACTICE, type Lang } from "./home-news";
 import { chip, menu, notTaken, outOfPlace, row, whoByMouse, wordsThenWho } from "./home-who";
 import { chatOpen, homeAsk, homeOpen, pickWho } from "./start";
 
@@ -49,8 +49,8 @@ test.describe("Practice's team", () => {
       }
       return made!;
     });
-    for (const lang of ["en", "th", "ja", "ko", "zh"]) {
-      await page.evaluate(async (l) => ((await import(/* @vite-ignore */ "/src/i18n/index.ts" as string)) as { setLang(l: string): void }).setLang(l), lang);
+    for (const lang of Object.keys(LANGS) as Lang[]) {
+      await inLanguage(page, lang);
       await chip(page).click();
       await expect(menu(page)).toBeVisible();
       await menu(page).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined))));

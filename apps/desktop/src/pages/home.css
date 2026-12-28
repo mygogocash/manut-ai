@@ -216,10 +216,15 @@
   max-width: 696px;
   margin-top: 12px;
 }
-/* What else waits sits a little apart from the starters. */
-.home.nc > .drafts,
-.home.nc > .part {
+/* What else waits sits a little apart from the starters, and each list from the one before it. */
+.home.nc > .drafts {
   margin-top: 18px;
+}
+.home.nc > .part {
+  margin-top: 20px;
+}
+.home.nc > .part:first-of-type {
+  margin-top: 30px;
 }
 
 /* The ask box (item 248): the chat's own box, in the brand's column. It keeps the chat box's parts and takes the canvas's
@@ -320,39 +325,84 @@
   inset: -5px 0;
 }
 
-/* Needs you, Working now and Recent work: quiet section heading over a single rounded surface list. */
-.home .part {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.home .part:first-of-type {
-  /* The canvas's gap between the suggestions and the first list. */
-  margin-top: 14px;
-}
+/* Needs you, At work now (HomeLists.tsx, item 382c) and Recent work, as the canvas draws them: a quiet name, then rows on the page itself, each
+   with a line over it. */
 .home .part > .band {
   background: transparent;
-  min-height: 28px;
-  padding: 0 4px;
+  min-height: 0;
+  padding: 0 2px 8px;
   border-radius: 0;
-  font-size: var(--fs-12-5);
-  font-weight: 600;
-  color: var(--aui-muted);
+  font-weight: 500;
+}
+/* The way to the rest ends where the rows under it end: its words stand inside a button that is as wide as the hover, like a row's own. */
+.home .part > .band .lk {
+  margin-right: -8px;
 }
 .home .part > .rows {
   gap: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--rad-lg);
-  background: var(--aui-surface);
+}
+.home .part > .rows > li {
+  border-top: 1px solid var(--line);
+}
+.home .hrow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 2px;
+}
+.home .hrow .grow {
+  flex: 1 1 0;
+}
+.home .hrow .l1 {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  font-size: var(--fs-15);
+}
+/* What is asked can be a long command or question. Two lines tell it from the others, and all of it is on its card. */
+.home .hsay,
+.home .hrow .l2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
+  overflow-wrap: anywhere;
 }
-.home .part > .rows > li + li {
-  border-top: 1px solid var(--line-soft);
+.home .hrow .l2 {
+  font-variant-numeric: tabular-nums;
 }
+/* The button takes the whole row: a press anywhere on it is a press on the button, which is the one thing there to reach with the keyboard. What
+   looks like a button is drawn inside it, because a button shrinks while it is held (the kit's motion.css, Press), and what shrinks frames its
+   own ::after: the row would slip from under the hand, and the press would end on nothing. */
+.home .hopen {
+  display: flex;
+  flex: none;
+  border-radius: var(--rad);
+}
+.home .hopen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.home .hopen .btn {
+  min-height: 36px;
+}
+@media (hover: hover) {
+  .home .hopen:hover .btn {
+    background: var(--hov);
+    transition: var(--tr-control);
+  }
+}
+.home .hopen:active .btn {
+  scale: var(--press-by);
+}
+/* A row of Recent work is one button. What lights under the pointer stands out a little past the words on both sides. */
 .home .part .rowl {
-  border-radius: 0;
+  width: calc(100% + 16px);
   min-height: 52px;
-  padding: 10px 14px;
+  margin: 0 -8px;
+  padding: 10px;
 }
 .home .part .rowl:focus-visible {
   outline: 2px solid var(--focus);
@@ -368,48 +418,10 @@
   margin: 0;
   font: inherit;
 }
-/* The desktop's own: an approval's exact action, set as its chat card sets its command (cards.css .card-cmd): a
-   block in the mono face, wrapped and never cut, scrolling past 160px. Its ground is --soft, because the card's
-   --bg is the page's own ground here. */
-.home .act {
-  display: block;
-  margin: 4px 0;
-  padding: 6px 9px;
-  font-family: var(--mono);
-  font-size: var(--fs-12);
-  line-height: 1.5;
-  color: var(--ink);
-  background: var(--soft);
-  border-radius: var(--rad-sm);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 160px;
-  overflow-y: auto;
-}
-/* A customer's message or a draft reply (item 306): words, so the reading face at 15px on the same quiet ground with a rule at its
-   left, as a quote. A command stays mono above. */
-.home .act.quote {
-  font-family: var(--font-read);
-  font-size: var(--fs-15);
-  line-height: 1.55;
-  padding: 8px 12px;
-  border-left: 3px solid var(--line-strong);
-  border-radius: var(--rad-sm);
-}
-/* A browser write's sentence is read whole before Approve, as its card shows it (cards.css .card-cmd.whole): no height
-   it is cut at, nothing scrolled out of sight. */
-.home .act.whole {
-  max-height: none;
-  overflow-y: visible;
-}
-/* The desktop's own: why an Approve or an ask did not go, in the card's error colour. On a row it takes a line of its
-   own; under the box it lines up with the field's text. */
+/* The desktop's own: why an ask did not go, in the card's error colour, lined up with the field's text. */
 .home .err {
   color: var(--aui-danger);
   font-size: var(--fs-13);
-}
-.home .rowl .err {
-  flex-basis: 100%;
 }
 .home .cw > .err {
   margin: 8px 0 0;
@@ -443,39 +455,8 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.home .tag.ok .ic {
-  width: 16px;
-  height: 16px;
-}
-/* The empty Needs you, as the canvas's first-day Home pads it (HomeEmpty.dc.html). Its heading is the desktop's own: an
-   h3 here, under the band's h2, in the empty state's type. */
-.home .empty {
-  padding: 20px;
-}
-.home .empty h3 {
-  margin: 4px 0 0;
-  font-size: var(--fs-15);
-  font-weight: 600;
-}
-
-/* A member at work: the pill holds a live dot, what the turn says, and for how long. */
-.home .think {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 4px 14px 4px 10px;
-  border-radius: var(--rad-pill);
-  background: var(--aui-subtle);
-  font-size: var(--fs-13-5);
-}
-.home .think .when {
-  color: var(--muted);
-  font-size: var(--fs-12-5);
-  font-variant-numeric: tabular-nums;
-}
+/* The live dot after what a member at work is doing. */
 .home .dotst {
-  display: inline-block;
   flex: none;
   width: 8px;
   height: 8px;

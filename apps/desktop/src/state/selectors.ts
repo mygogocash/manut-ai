@@ -139,7 +139,7 @@ let asksCache: { chats: AppState["chats"]; out: Ask[] } | null = null;
 
 /** Every open ask across bots, oldest first. Memoised on `state.chats`, so safe to call from render. Asks at the same moment
  *  keep the chats' order, then their order in their chat, as before the per-chat lists. */
-export function selectAsks(state: AppState): Ask[] {
+export function selectAsks(state: Pick<AppState, "chats">): Ask[] {
   if (asksCache && asksCache.chats === state.chats) return asksCache.out;
   const out = Object.entries(state.chats).flatMap(([bot, chat]) => chatAsks(bot, chat.items));
   out.sort((a, b) => a.ts - b.ts);

@@ -210,7 +210,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
 
 ### 4. Stop a running job (`chat.interrupt`, and a new `jobs.stop`)
 
-- **Where the owner meets it.** Home's Working now, the Team page and History mark a member's job running (`taskRunning`,
+- **Where the owner meets it.** Home's At work now, the Team page and History mark a member's job running (`taskRunning`,
   `src/runtime/http/view.ts:60`), and its job view (`src/canvas/JobCanvas.tsx`, the canvas beside the chat since item 325) has no Stop. A task's thread never shows a turn
   (`view.ts:166-168`), so `chat.interrupt` is never sent for a job today. In Buddy's chat a message is one whole call,
   shown as a turn only once the API answered (`docs/connected-chat.md`, "What 102l-2 built"), so there is nothing to stop

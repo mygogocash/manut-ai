@@ -18,10 +18,9 @@ import { Banner, Button, Skeleton } from "@manut/ui-kit";
 import { draftGen } from "../app/draftScope";
 import { t } from "../i18n";
 import { focusIfLost } from "../lib/focusLost";
-import { maskSecrets, revealHidden } from "../lib/secrets";
 import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
 import type { HelperPlace } from "../runtime/people";
-import { askFrom, askText, isSessionChat, selectAsks, shopName, useStore, type Actions, type AppState, type Ask } from "../state/store";
+import { askText, isSessionChat, selectAsks, shopName, useStore, type Actions, type AppState, type Ask } from "../state/store";
 import Cards from "../chat/cards/Cards.slot";
 import { useNow } from "../elsewhere/useNow";
 import { AskLine, age } from "../sidebar/Needs";
@@ -34,10 +33,9 @@ import { agentDef, isTerminalRec, termFallbackName, type AgentInfo, type Session
 import { pickTitle } from "../sessions/titles";
 import { terminalMark } from "../sessions/terminalState";
 import { TermRowMark } from "../sessions/TermRowMark";
-import { Avatar, DrawnFace } from "../ui";
-import { memberLook } from "../ui/face";
 import { Icon } from "../ui/icons";
 import { AccessChangedNotice, type AccessChangedNoticeProps } from "./AccessChangedNotice";
+import { askedIn, askerFace } from "./asker";
 import {
   accessFor,
   barredWords,
@@ -107,15 +105,6 @@ export interface NeedRow {
 const CARD_FACE = 44;
 const ROW_FACE = 32;
 
-/** The face of who asks. An ask of another workspace is of that team's member, who may share an id with one here: it is drawn in the member's
- *  own look, asking, and never with the look, the picture or the state of the one here. */
-function askerFace(s: AppState, a: Ask, size: number): ReactNode {
-  if (isSessionChat(a.bot)) return <SessionFace chatKey={a.bot} size={size} />;
-  const about = a.item.kind === "approval" ? a.item.shop?.id : a.item.shopId;
-  if (about !== undefined && about !== s.shops.current) return <DrawnFace look={memberLook(askerOf(a))} state="ask" size={size} />;
-  return <Avatar bot={askerOf(a)} size={size} live />;
-}
-
 /** The rows for the asks in the store, the oldest first: those that wait and, of `ended` (needsHooks.ts `useEnded`), those that were over
  *  before the person left the page. `viewed` is the person's access to the workspace in view as the page read it, given where they help there or
  *  it could not be checked (#1134). An ask of another workspace goes by what is kept of the person's access to that one. */
@@ -123,7 +112,6 @@ export function needRows(s: AppState & Actions, nowMs: number, viewed?: HelperAc
   const inView = viewed?.shop ?? s.shops.current;
   return shownAsks(s, ended).map(({ ask: a, ended: over }) => {
     const asker = askerOf(a);
-    const member = a.item.kind === "approval" ? a.item.member : undefined;
     let access: HelperAccessSnapshot | null = null;
     let restricted: string | null = null;
     if (!over && a.item.kind === "approval") {
@@ -135,7 +123,7 @@ export function needRows(s: AppState & Actions, nowMs: number, viewed?: HelperAc
     return {
       key: askRowKey(a),
       at: a.ts * 1000,
-      who: member ? revealHidden(maskSecrets(member)) : askFrom(s, a.bot),
+      who: askedIn(s, a),
       by: isSessionChat(a.bot) ? a.bot : asker,
       kind: a.item.kind,
       text: askText(a.item),

@@ -334,7 +334,7 @@
   justify-content: center;
 }
 /* A member's role sits beside their name on the first line, as the canvas sets it, and what they are doing is the second line,
-   with how long it has run or how many more asks wait quietly at its end. Look first sits between the row and its menu. */
+   with how long it has run or how many more asks wait quietly at its end. Look sits between the row and its menu. */
 .mpage .l1 .role {
   margin-left: 6px;
   color: var(--aui-muted);

@@ -1,11 +1,12 @@
 // The team as it is this moment (items 381a and 382a): who is on it, what each is doing, whether that can still be seen, and where a press on
-// one of them leads. The side menu's rows and Home's sentence both come from here, so the two never tell different things of one member and
-// never open different places for them. What a member is doing is teamRows.ts's to say; this file says what that reading rests on.
+// one of them leads. The side menu's rows, Home's sentence and Home's At work now (item 382c) all come from here, so they never tell different
+// things of one member and never open different places for them. What a member is doing is teamRows.ts's to say; this file says what that
+// reading rests on.
 import { useConnection } from "../app/connection";
 import { helpedShop } from "../lib/shops";
 import { memberRoute } from "../palette/registry";
 import { setActiveCharacterId } from "../runtime/characters";
-import { selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
+import { chatRoute, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
 import type { JobList } from "./jobList";
 import { useSharedPause } from "./pauseShared";
 import { clearSpecialistOrigin } from "./specialistPath";
@@ -60,4 +61,19 @@ export function openMember(s: AppState & Actions, who: { readonly id: string; re
   }
   clearSpecialistOrigin(shop);
   memberRoute(!!helpedShop(s.shops), { page: s.openMemberPage, chat: (bot) => void s.selectBot(bot) })(who.id);
+}
+
+/** Opens what a member at work is on: the job their line names, beside the page shown, or the chat their turn runs in. With only the runtime's
+ *  word that they work it opens the member, as their name does everywhere. Whom Manut talks as stays as it is: this looks on, it asks nothing. */
+export function watchMember(s: AppState & Actions, r: Pick<TeamRow, "name" | "lead" | "doing">): void {
+  if (r.doing && "job" in r.doing) {
+    s.openJob(r.doing.job);
+    return;
+  }
+  // a chat of their own for one thing asked knows how it is opened; their main chat has no route
+  const own = r.doing && chatRoute(r.doing.chat);
+  if (own) own.open();
+  else if (r.doing) void s.selectBot(r.name);
+  else if (r.lead) s.openManut();
+  else openMember(s, { id: r.name, lead: false });
 }

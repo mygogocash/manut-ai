@@ -103,7 +103,8 @@ The fixes are items 85e to 85i in `docs/plan.md`; the motion is items 85a to 85c
 16. **Needs you** has thin rows, a grey "Approve" tag that looks like a button, and two times. The board has one card a
     decision, a 17px line saying what follows, and Approve on the card. Seen. Rebuilt in item 85g (26 Nov): one card a
     decision, the 17px line, one time and the kind as an amber mark; Approve stays on Home and the chat's card, by the
-    decision of 24 Nov that an owner reads the card before approving.
+    decision of 24 Nov that an owner reads the card before approving. Since 26 Dec Needs you draws the card itself (item
+    380d) and Home has no Approve (item 382c), so no list takes a yes without the card.
 
 ### Empty, loading and error states
 

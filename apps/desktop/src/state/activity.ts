@@ -22,6 +22,10 @@ const VERBS: Record<string, Key> = {
   delegate_task: "live.asking",
   skill_view: "live.usingSkill",
   skill_use: "live.usingSkill",
+  // Practice's own sample steps (runtime/mock/host.ts), which a member's line on Home says too (item 382c)
+  read_invoices: "live.reading",
+  read_notes: "live.reading",
+  search_messages: "live.searching",
 };
 
 /** "<Verb> <detail>" for a tool call, the verb in the current language; unknown tools keep their own name. */
