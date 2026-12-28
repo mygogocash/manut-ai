@@ -1,0 +1,154 @@
+{
+  "about": "Shared test table run by both packages/model-catalog/test/catalog.test.ts and apps/desktop/src-tauri/src/own_key/catalog.rs so TypeScript and Rust agree on every prefix, key shape, endpoint and integer millisatang price.",
+  "validateKey": [
+    { "provider": "openai", "key": "sk-test-0000000000000000000000", "ok": true },
+    { "provider": "openai", "key": "sk-proj-0000000000000000000000", "ok": true },
+    { "provider": "openai", "key": "sk-svcacct-00000000000000000000", "ok": true },
+    { "provider": "openai", "key": "sk-admin-000000000000000000000", "ok": false },
+    { "provider": "openai", "key": "sk-ant-test-000000000000000000", "ok": false },
+    { "provider": "openai", "key": "sk-short", "ok": false },
+    { "provider": "openai", "key": "pk-0000000000000000000000000", "ok": false },
+    { "provider": "openai", "key": "sk-0000000000000000000000 x", "ok": false },
+    { "provider": "openai", "key": "sk-000000000000000000000\"\nurl = \"https://evil.invalid/", "ok": false },
+    { "provider": "anthropic", "key": "sk-ant-test-000000000000000000", "ok": true },
+    { "provider": "anthropic", "key": "sk-ant-admin-00000000000000000", "ok": false },
+    { "provider": "anthropic", "key": "sk-test-0000000000000000000000", "ok": false },
+    { "provider": "anthropic", "key": "sk-proj-0000000000000000000000", "ok": false },
+    { "provider": "gemini", "key": "AIzaSyTestKey00000000000000000000000000", "ok": true },
+    { "provider": "gemini", "key": "AQ.Ab8RN6TestKey0000000000000000", "ok": true },
+    { "provider": "gemini", "key": "sk-proj-0000000000000000000000", "ok": false },
+    { "provider": "deepseek", "key": "sk-deepseek-00000000000000000000", "ok": true },
+    { "provider": "deepseek", "key": "sk-or-v1-00000000000000000000000", "ok": false },
+    { "provider": "deepseek", "key": "sk-ant-test-000000000000000000", "ok": false },
+    { "provider": "openrouter", "key": "sk-or-v1-00000000000000000000000", "ok": true },
+    { "provider": "openrouter", "key": "sk-proj-0000000000000000000000", "ok": false },
+    { "provider": "unknown", "key": "sk-test-0000000000000000000000", "ok": false }
+  ],
+  "detectPrefix": [
+    { "key": "sk-ant-test-000000000000000000", "kind": "certain", "provider": "anthropic" },
+    { "key": "sk-ant-admin-00000000000000000", "kind": "refused", "provider": "anthropic" },
+    { "key": "sk-or-v1-00000000000000000000000", "kind": "certain", "provider": "openrouter" },
+    { "key": "sk-proj-0000000000000000000000", "kind": "certain", "provider": "openai" },
+    { "key": "sk-svcacct-00000000000000000000", "kind": "certain", "provider": "openai" },
+    { "key": "sk-admin-000000000000000000000", "kind": "refused", "provider": "openai" },
+    { "key": "AIzaSyTestKey00000000000000000000000000", "kind": "certain", "provider": "gemini" },
+    { "key": "AQ.Ab8RN6TestKey0000000000000000", "kind": "certain", "provider": "gemini" },
+    { "key": "sk-generic-0000000000000000000", "kind": "uncertain", "providers": ["openai", "deepseek"] },
+    { "key": "pk-other-000000000000000000000", "kind": "unknown", "providers": [] },
+    { "key": "", "kind": "unknown", "providers": [] }
+  ],
+  "endpoints": [
+    { "provider": "openai", "what": "chat", "url": "https://api.openai.com/v1/chat/completions" },
+    { "provider": "openai", "what": "models", "url": "https://api.openai.com/v1/models" },
+    { "provider": "openai", "what": "test", "url": "https://api.openai.com/v1/models" },
+    { "provider": "openai", "what": "limit", "url": null },
+    { "provider": "anthropic", "what": "chat", "url": "https://api.anthropic.com/v1/messages" },
+    { "provider": "openai", "what": "responses", "url": "https://api.openai.com/v1/responses" },
+    { "provider": "anthropic", "what": "models", "url": "https://api.anthropic.com/v1/models" },
+    { "provider": "anthropic", "what": "limit", "url": null },
+    { "provider": "gemini", "what": "chat", "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse" },
+    { "provider": "gemini", "what": "models", "url": "https://generativelanguage.googleapis.com/v1beta/models" },
+    { "provider": "gemini", "what": "limit", "url": null },
+    { "provider": "deepseek", "what": "chat", "url": "https://api.deepseek.com/v1/chat/completions" },
+    { "provider": "deepseek", "what": "models", "url": "https://api.deepseek.com/v1/models" },
+    { "provider": "deepseek", "what": "limit", "url": "https://api.deepseek.com/user/balance" },
+    { "provider": "openrouter", "what": "chat", "url": "https://openrouter.ai/api/v1/chat/completions" },
+    { "provider": "openrouter", "what": "models", "url": "https://openrouter.ai/api/v1/models" },
+    { "provider": "openrouter", "what": "test", "url": "https://openrouter.ai/api/v1/key" },
+    { "provider": "openrouter", "what": "limit", "url": "https://openrouter.ai/api/v1/key" },
+    { "provider": "ollama", "what": "chat", "url": "http://127.0.0.1:11434/api/chat" },
+    { "provider": "ollama", "what": "models", "url": "http://127.0.0.1:11434/api/tags" },
+    { "provider": "ollama", "what": "limit", "url": null },
+    { "provider": "lmstudio", "what": "chat", "url": "http://127.0.0.1:1234/v1/chat/completions" },
+    { "provider": "lmstudio", "what": "models", "url": "http://127.0.0.1:1234/v1/models" },
+    { "provider": "lmstudio", "what": "limit", "url": null },
+    { "provider": "manut", "what": "chat", "url": null }
+  ],
+  "costMillisatang": [
+    { "provider": "openai", "model": "gpt-6.1-terra", "inputTokens": 0, "outputTokens": 0, "satangPerUsd": 3500, "expected": 0 },
+    { "provider": "openai", "model": "gpt-6.1-terra", "inputTokens": 1000, "outputTokens": 500, "satangPerUsd": 3500, "expected": 12250 },
+    { "provider": "openai", "model": "gpt-6-luna", "inputTokens": 1, "outputTokens": 0, "satangPerUsd": 3500, "expected": 1 },
+    { "provider": "anthropic", "model": "claude-haiku-5-5", "inputTokens": 100000, "outputTokens": 1000, "satangPerUsd": 3500, "expected": 36750 },
+    { "provider": "anthropic", "model": "claude-haiku-5-5", "inputTokens": 100001, "outputTokens": 1000, "satangPerUsd": 3500, "expected": 183752 },
+    { "provider": "anthropic", "model": "claude-sonnet-5-6", "inputTokens": 2000, "outputTokens": 1000, "satangPerUsd": 3500, "expected": 49000 },
+    { "provider": "anthropic", "model": "claude-opus-5-6", "inputTokens": 1000, "outputTokens": 1000, "satangPerUsd": 3500, "expected": 84000 }
+  ],
+  "customProvider": {
+    "id": "acme",
+    "name": "Acme AI",
+    "wire": "openai_chat",
+    "host": "api.acme-ai.invalid",
+    "local": false,
+    "paths": {
+      "chat": "/v1/chat/completions",
+      "models": "/v1/models"
+    },
+    "auth": {
+      "kind": "header",
+      "header": "Authorization",
+      "prefix": "Bearer ",
+      "extraHeaders": {
+        "x-acme-client": "manut"
+      }
+    },
+    "keyPrefixes": [
+      { "prefix": "sk-acme-", "certain": true }
+    ],
+    "refusedPrefixes": ["sk-acme-admin-"],
+    "keyChars": "alnum_dash_underscore",
+    "keyHintPrefix": "sk-acme-",
+    "keyPage": "https://acme-ai.invalid/keys",
+    "limitPage": "https://acme-ai.invalid/limits",
+    "limitReader": "none",
+    "dataNote": {
+      "id": "acme_api_default",
+      "sourceUrl": "https://acme-ai.invalid/privacy",
+      "checkedAt": "2026-12-27",
+      "summary": "Acme AI API requests do not train models."
+    },
+    "requestOptions": {
+      "tokenLimitField": "max_tokens",
+      "storeFalse": false,
+      "includeUsage": true,
+      "extraBody": {}
+    },
+    "stopCodes": {
+      "sourceUrl": "https://acme-ai.invalid/errors",
+      "checkedAt": "2026-12-27",
+      "noCreditHttp": [402],
+      "noCreditMatches": ["acme_quota_empty"],
+      "declinedMatches": ["acme_blocked"],
+      "temporary402Matches": []
+    },
+    "defaultModel": "acme-smart",
+    "models": [
+      {
+        "id": "acme-smart",
+        "name": "Acme Smart",
+        "level": "recommended",
+        "inputMicrosUsd": 500000,
+        "outputMicrosUsd": 1500000,
+        "maxOutputTokens": 8000,
+        "contextTokens": 128000,
+        "sourceUrl": "https://acme-ai.invalid/pricing",
+        "checkedAt": "2026-12-27"
+      }
+    ]
+  },
+  "invalidProviderPatches": [
+    { "name": "scheme in host", "patch": { "host": "https://evil.invalid" } },
+    { "name": "uppercase host", "patch": { "host": "API.ACME-AI.INVALID" } },
+    { "name": "single-label cloud host", "patch": { "host": "localhost" } },
+    { "name": "subdomain of localhost", "patch": { "host": "api.localhost" } },
+    { "name": "ip address cloud host", "patch": { "host": "127.0.0.1" } },
+    { "name": "cloud host with port", "patch": { "host": "api.acme-ai.invalid:443" } },
+    { "name": "local host using localhost name", "patch": { "local": true, "host": "localhost:11434", "auth": { "kind": "none", "extraHeaders": {} } } },
+    { "name": "local host with auth header over plain http", "patch": { "local": true, "host": "127.0.0.1:11434" } },
+    { "name": "backslash in auth prefix", "patch": { "auth": { "kind": "header", "header": "Authorization", "prefix": "Bearer \\", "extraHeaders": {} } } },
+    { "name": "newline in extra header value", "patch": { "auth": { "kind": "header", "header": "Authorization", "prefix": "Bearer ", "extraHeaders": { "x-a": "ok\r\nx-b: bad" } } } },
+    { "name": "path traversal in chat path", "patch": { "paths": { "chat": "/v1/../secret", "models": "/v1/models" } } },
+    { "name": "path traversal in test path", "patch": { "paths": { "chat": "/v1/chat/completions", "models": "/v1/models", "test": "/v1/../secret" } } },
+    { "name": "tools in extraBody (S6)", "patch": { "requestOptions": { "tokenLimitField": "max_tokens", "storeFalse": false, "includeUsage": true, "extraBody": { "tools": [] } } } },
+    { "name": "model override in extraBody", "patch": { "requestOptions": { "tokenLimitField": "max_tokens", "storeFalse": false, "includeUsage": true, "extraBody": { "model": "other" } } } }
+  ]
+}

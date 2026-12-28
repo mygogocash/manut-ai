@@ -21,7 +21,9 @@
 // were added for someone else wait in the box with the reason, and the words wait with them.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Composer } from "../chat/parts/Composer";
+import { FreeGeminiPiiCard } from "../chat/keyBox/FreeGeminiPiiCard";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
+import { BUDDY } from "../lib/lead";
 import { AgentBoxAi, AgentBoxLevel, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
@@ -252,6 +254,7 @@ export function HomeBox({ to, recipients, onTo, after, away = false, paused = fa
     };
   return (
     <div className="hbox" data-testid="home-box" ref={wrap}>
+      <FreeGeminiPiiCard chatKey={BUDDY} />
       <Composer
         routeStatus={(attached) => <RouteStatusBar chatKey={HOME_BOX} bot={member ?? null} homeRoute={route} toolRequested={attached} />}
         bot={bot}

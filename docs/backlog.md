@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 6, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
+In flight 14, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
 
-## In flight (6)
+## In flight (14)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -17,9 +17,17 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 382a | `feat/382a-team-sentence` | Team first, step 3 (`docs/design/team-first/README.md`): Home opens with one sentence of news about the team, built from what Home already reads, and says only what is ... | Opus |
 | 382b | `feat/382b-one-box` | One box on Home: a chooser for who gets it in place of Chat and Make, with both of Make's roads kept (Kit on the team, or Kit on this Mac with the agent the person ... | Opus |
 | 388 | `feat/replace-own-key-models` | Replace the own-key models before OpenAI retires `gpt-4.1-mini` on 14 Jan 2027 (`docs/buddy-ai.md`, `docs/decisions/388-replace-own-key-models.md`): OpenAI ... | Opus |
+| 390 | `feat/dispute-cases` | Seller dispute cases and deadline clock in Library (`docs/decisions/390-dispute-cases.md`): local owner-only cases in `~/.manut/seller/<workspace>/disputes/` (0700/0600 ... | Gemini 4 Neon |
+| 391 | `feat/dispute-evidence` | Seller dispute evidence pack and Thai statement (`docs/decisions/391-dispute-evidence.md`): shell-dialog original file copy with SHA-256 and clip duration, six-reason ... | Gemini 4 Neon |
+| 394 | `feat/model-catalog` | One model catalogue (`packages/model-catalog/src/catalog.json`, shared by TypeScript and Rust via `include_str!` with shared cases), four wire modules behind one Rust ... | Opus |
+| 395 | `feat/key-limits` | Per-key usage limits (`follow_key`, `custom`, `unlimited`), integer millisatang metering in `~/.manut/ai-usage.json` on Bangkok day/month turns, worst-case holds ... | Opus |
+| 396 | `feat/one-key-box` | The one key box in Settings (`OneKeyBox.tsx`, `own_key_save_box`, `own_key_consents`), Google Gemini (`x-goog-api-key`, `AIza`/`AQ.`), DeepSeek and OpenRouter ... | Opus |
+| 397 | `feat/local-models` | Models on the person's own computer: on-demand Ollama (`127.0.0.1:11434`, `/api/chat` with `options.num_ctx`) and LM Studio (`127.0.0.1:1234`) discovery ... | Opus |
+| 398 | `feat/key-tryout` | Try-out smoke test and three levels: five metered checks (`own_key/tryout.rs`, at most 6,000 output tokens total, S6 compiled-in made-up tool only on check #5 and never ... | Opus |
 | 407 | `feat/computer-stop` | Computer use stop, take over and redirect (`docs/computer-use.md`, `computer/stop.rs`): per-room run numbers invalidating asks, yeses and queued actions; Stop by Esc ... | Opus |
 | 408 | `feat/computer-eyes-hands` | Computer use better eyes and hands (`docs/computer-use.md`, `computer/{capture,privacy,settle,outcome}.rs`): ScreenCaptureKit single-window capture via `objc2` ... | Opus |
 | 414 | `feat/computer-shortcuts` | Computer use menu-matched shortcuts, active-app key delivery, unified blocked-effect refusals, and plain step labels (`docs/computer-use.md` ... | Opus |
+| 417 | `feat/win-secrets` | Sealed secrets on Windows (takes over the Windows half of row 190; `docs/windows-secrets.md`, `docs/decisions/417-win-secrets.md`): standalone per-user DPAPI secret ... |  |
 
 ## Ready to build (2)
 

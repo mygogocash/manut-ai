@@ -40,6 +40,8 @@ import { handBack, handLoose, isNewestHandoff, readFiles, releaseFiles, stashDra
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
 import { asFileRefusal, fileChars, lengthOf, refusesInsert, wordsAsFile } from "./length";
+import { detectPastedApiKey } from "../keyBox/detectPastedKey";
+import { KeyPasteGuard } from "../keyBox/KeyPasteGuard";
 import { listenInBox } from "./boxNotes";
 import { frontAfter, handDraft, handReturned, handSpent, handWords, leaveWords, listenForDraft, listenForReturned, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
@@ -310,6 +312,9 @@ function ComposerBox({
     }
   }, [keepDraft, text, bot.name, home, bornGen]);
   const [chips, setChips] = useState<Chip[]>([]);
+  const [pastedKeyGuard, setPastedKeyGuard] = useState<{ masked: string; start: number; end: number } | null>(null);
+  const sendMaskedPending = useRef(false);
+  const sendRef = useRef<(key?: "enter" | "cmd") => Promise<void>>(async () => {});
   /** The words of the files made by Attach as file that are in the box unsent, kept beside the draft (app/drafts.ts `setUnsentWords`)
    *  and not in it: the draft is what the box shows, and other places read it while the box is open (a Retry puts the failed message
    *  back after it), where the file's words would be shown twice, once in the file and once in the text. Only a restart reads them, and
@@ -503,6 +508,7 @@ function ComposerBox({
     leftOutRef.current = false;
     setLeftOut(false);
     walkShort.current = false;
+    setPastedKeyGuard(null);
     nowText.current = next;
     setText(next);
   };
@@ -1531,6 +1537,12 @@ function ComposerBox({
       if (notified) onSendingFiles?.(false);
     }
   };
+  sendRef.current = send;
+  useEffect(() => {
+    if (!sendMaskedPending.current) return;
+    sendMaskedPending.current = false;
+    void sendRef.current("enter");
+  }, [text]);
 
   // one line above the box while it holds a single `/word` or `$word`. "sigil": a bot chat's `/` is a command, a
   // skill is `$name`. "none": there is no list to pick from (a bot without skills, a bridge without skills.list),
@@ -1631,10 +1643,34 @@ function ComposerBox({
           setFocused(false);
         }}
         onPaste={(e) => {
+          const pastedText = typeof e.clipboardData?.getData === "function" ? e.clipboardData.getData("text/plain") : "";
+          if (pastedText) {
+            const match = detectPastedApiKey(pastedText);
+            if (match.detected) {
+              e.preventDefault();
+              const start = e.currentTarget.selectionStart ?? text.length;
+              const end = e.currentTarget.selectionEnd ?? start;
+              setPastedKeyGuard({ masked: match.maskedText, start, end });
+              return;
+            }
+          }
           const files = [...e.clipboardData.files];
           if (!files.length || !onSendFiles) return;
           e.preventDefault();
           add(files);
+        }}
+        onDrop={(e) => {
+          const droppedText = typeof e.dataTransfer?.getData === "function" ? e.dataTransfer.getData("text/plain") : "";
+          if (droppedText) {
+            const match = detectPastedApiKey(droppedText);
+            if (match.detected) {
+              e.preventDefault();
+              e.stopPropagation();
+              const start = e.currentTarget.selectionStart ?? text.length;
+              const end = e.currentTarget.selectionEnd ?? start;
+              setPastedKeyGuard({ masked: match.maskedText, start, end });
+            }
+          }
         }}
         onKeyDown={(e) => {
           const composing = imeComposing(e);
@@ -2089,6 +2125,34 @@ function ComposerBox({
             </button>
           )}
         </div>
+      )}
+      {pastedKeyGuard !== null && (
+        <KeyPasteGuard
+          maskedText={pastedKeyGuard.masked}
+          onOpenKeyBox={() => store.openSettings("ai")}
+          onInsertHidden={(masked) => {
+            const { start, end } = pastedKeyGuard;
+            const s = Math.max(0, Math.min(start, text.length));
+            const e = Math.max(s, Math.min(end, text.length));
+            const next = `${text.slice(0, s)}${masked}${text.slice(e)}`;
+            const sendNow =
+              !offline &&
+              !away &&
+              !sending &&
+              !waitNote &&
+              canSend &&
+              !stuck &&
+              next.trim().length > 0 &&
+              (!maxChars || next.length <= maxChars);
+            if (sendNow) sendMaskedPending.current = true;
+            edit(next);
+            requestAnimationFrame(() => ref.current?.focus());
+          }}
+          onDismiss={() => {
+            setPastedKeyGuard(null);
+            requestAnimationFrame(() => ref.current?.focus());
+          }}
+        />
       )}
       {waitNote && (
         <div className="cmp-keys" role="note" data-testid="composer-lane-wait">

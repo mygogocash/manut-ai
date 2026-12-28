@@ -33,8 +33,12 @@ import { useConnection } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
 import { ANSWER_FACE } from "../chat/parts/faceSize";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
+import { FreeGeminiPiiCard } from "../chat/keyBox/FreeGeminiPiiCard";
+import { NoAiSetupButton } from "../chat/keyBox/NoAiSetupButton";
+import { KeyLimitStopCard } from "../chat/keyLimit/KeyLimitStopCard";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
+import { BUDDY } from "../lib/lead";
 import { chatRowActions, renameLineFor } from "../sidebar/chatActions";
 import { rowExtra } from "../sidebar/ChatList";
 import { MoreButton, useRowMenu } from "../sidebar/RowMenu";
@@ -151,6 +155,9 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           after={<ChatgptInlineOffer chatKey={key} items={chat?.items} running={!!chat?.turn} />}
         />
         <AddFromChatBanner chatKey={key} items={chat?.items} />
+        <NoAiSetupButton botName={bot.name} />
+        {bot.name === BUDDY && <FreeGeminiPiiCard chatKey={key} />}
+        {bot.name === BUDDY && <KeyLimitStopCard chatKey={key} />}
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={key} bot={bot} toolRequested={attached} />}
           key={key}
