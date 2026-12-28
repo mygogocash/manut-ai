@@ -44,7 +44,7 @@ describe("the in-process runtime", () => {
   it("has none of the optional feature groups but the models it names and a chat with each member, and still answers their reads", async () => {
     const { rt } = await open();
     expect(rt.kind).toBe("mock");
-    expect(rt.capabilities).toEqual({ elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: true, rename: true, memberChats: true, chatJobs: false });
+    expect(rt.capabilities).toEqual({ elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: true, rename: true, memberChats: true, chatJobs: false, threadFiles: true });
     // it names models for a member, which is what the chat box's model menu lists
     expect((await rt.request("models.options", { bot: "buddy" })).providers.length).toBeGreaterThan(0);
     // Automations lists the very routines Customize does (QA of 7 Dec), and pausing one there pauses it here.

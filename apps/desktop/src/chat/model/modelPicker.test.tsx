@@ -9,6 +9,7 @@ import type { Bot, ModelCurrent, ModelOptions } from "../../lib/protocol";
 import * as runtime from "../../runtime";
 import type { RuntimeKind } from "../../runtime/adapter";
 import { getStore, useStore } from "../../state/store";
+import { askModelMenu } from "../box/askModel";
 import ModelPicker from "./ModelPicker.slot";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -121,6 +122,15 @@ describe("the older picker beside Send (item 382d)", () => {
 
   /** A team's few models, each with what it costs, as the owner's session is answered them. */
   const PRICED: ModelOptions = { ...OPTIONS, prices: { "claude-sonnet-5-5": { inputSatangPerMillion: 7000, outputSatangPerMillion: 35000 } } };
+
+  it("opens from the line under an answer that is slow, by the member's name in their main chat", async () => {
+    await draw("websocket");
+    expect(at("model-pop")).toBeNull();
+    let opened = false;
+    await act(async () => void (opened = askModelMenu("nam")));
+    expect(opened).toBe(true);
+    expect(at("model-pop")).not.toBeNull();
+  });
 
   it("draws the makers' marks only in a gateway's long list, which they tell apart", async () => {
     const marks = async (kind: RuntimeKind) => {

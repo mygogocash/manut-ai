@@ -23,18 +23,17 @@ import { levelOptions, reasoningLabel } from "./levels";
 import { filterRows, modelRows, vendorsPresent, type ModelRow } from "./modelSearch";
 import { t, tx } from "../../i18n";
 import { composing } from "../../lib/ime";
-import { canPickTeamModel } from "../../lib/shops";
-import { BUDDY } from "../../lib/lead";
 import { runtimeKind } from "../../runtime";
 import { priceWords } from "../../runtime/http/chatModel";
 import { useBotReady } from "../connect/ready";
 import { offerModelMenu } from "../box/askModel";
+import { picksTeamModel } from "./teamModel";
 
 export const slot = "modelPicker";
 
 type Change = { model?: string; provider?: string; reasoning?: string };
 
-export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["modelPicker"]) {
+export default function ModelPicker({ bot, chat, inBox = false, chatKey = bot.name }: SlotProps["modelPicker"]) {
   const s = useStore();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -42,7 +41,7 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
   const opts = s.models[bot.name];
   const team = opts?.prices !== undefined;
   // Buddy at a team the person owns, before its menu has been read: read it as the box opens, so the pill names the model at once
-  const ownsTeam = bot.name === BUDDY && canPickTeamModel(s.shops, runtimeKind() === "http");
+  const ownsTeam = picksTeamModel(bot.name, s.shops);
   // the team's own choice is what the API holds now, never a chat's earlier one from another team
   const model = (team && opts?.current.model) || chat?.model || opts?.current.model || bot.model;
   const provider = (team && opts?.current.provider) || chat?.provider || opts?.current.provider || bot.provider;
@@ -70,7 +69,7 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
     setNote(null);
   }, [bot.name]);
   // the thread's "Try a faster model" (chat/box/askModel.ts) opens this list; the person picks in it as ever
-  useEffect(() => offerModelMenu(bot.name, () => setOpen(true)), [bot.name]);
+  useEffect(() => offerModelMenu(chatKey, () => setOpen(true)), [chatKey]);
   useEffect(() => {
     if (!open) return;
     setQuery("");

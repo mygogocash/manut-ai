@@ -48,6 +48,8 @@ import { useArrivals } from "./arrival";
 import { ChatFind } from "../find/ChatFind";
 import { GivenLine } from "../given/GivenLine";
 import { useGiven } from "../given/useGiven";
+import { handReturned } from "./boxWords";
+import { retryFilesOf, useRetryFilesRev } from "./retryFiles";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
@@ -105,6 +107,8 @@ export function Timeline({
   after?: ReactNode;
 }) {
   const s = useStore();
+  // Subscribe so Try again updates immediately when kept retry files are stored, dropped or cleared.
+  useRetryFilesRev();
   const items = selectTimeline(s, bot.name);
   const chat = s.chats[bot.name];
   const notReady = useBotReady(bot.name).status === "not";
@@ -322,6 +326,10 @@ export function Timeline({
     switch (it.kind) {
       case "user": {
         const off = queue ? queue.off(it) : (it.held && !it.autoSteer) || it.steerUnknown ? {} : null;
+        const shop = s.shops.current ?? "";
+        const retryFiles = it.error && !it.unsure ? retryFilesOf(bot.name, it.id, shop) : [];
+        const hasText = !!it.text.trim();
+        const canRetry = !!it.error && (hasText || retryFiles.length > 0);
         return (
           <Bubble
             item={withSentMark(it, sent)}
@@ -332,8 +340,15 @@ export function Timeline({
             queueOff={off ?? undefined}
             queuedFor={bot.display_name}
             last={it.id === lastSent}
-            // Didn't send · Try again (item 324): the words back in this chat's box, in front of anything typed since
-            onRetry={it.error && it.text.trim() ? () => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: editBack(it.text, getDraft(bot.name)) }) : undefined}
+            // Didn't send · Try again (item 324, 383c4a): restore the words and any kept files from a confirmed refusal into this chat's box
+            onRetry={
+              canRetry
+                ? () => {
+                    if (hasText) getStore().dispatch({ type: "ui.draft", bot: bot.name, text: editBack(it.text, getDraft(bot.name)) });
+                    if (retryFiles.length) handReturned(bot.name, retryFiles, shop, !hasText);
+                  }
+                : undefined
+            }
           />
         );
       }
