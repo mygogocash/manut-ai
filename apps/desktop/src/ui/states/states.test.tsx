@@ -218,13 +218,40 @@ describe("U10 shared state primitives", () => {
       expect(face.getAttribute("data-s")).toBe("paused");
       expect(face.getAttribute("aria-hidden")).toBe("true");
 
-      expect(host.querySelectorAll('[data-testid="state-down-available"] li')).toHaveLength(3);
-      expect(host.querySelectorAll('[data-testid="state-down-unavailable"] li')).toHaveLength(2);
+      const availableItems = [...host.querySelectorAll('[data-testid="state-down-available"] li')].map((el) => el.textContent);
+      const unavailableItems = [...host.querySelectorAll('[data-testid="state-down-unavailable"] li')].map((el) => el.textContent);
+      expect(availableItems).toEqual(["อ่านแชตที่เก็บไว้ในเครื่อง", "เขียนร่างไว้ส่งทีหลัง"]);
+      expect(unavailableItems).toEqual(["ส่งข้อความและอนุมัติงาน"]);
 
       act(() => {
         host.querySelector<HTMLButtonElement>('[data-testid="state-down-retry"]')?.click();
       });
       expect(onRetry).toHaveBeenCalledTimes(1);
+
+      // English defaults match shipped offline capabilities, and callers can supply custom lists when needed.
+      renderNode(<StateDown lang="en" testId="state-down-en" />);
+      expect([...host.querySelectorAll('[data-testid="state-down-en-available"] li')].map((el) => el.textContent)).toEqual([
+        "Read saved chats",
+        "Write a draft to send later",
+      ]);
+      expect([...host.querySelectorAll('[data-testid="state-down-en-unavailable"] li')].map((el) => el.textContent)).toEqual([
+        "Sending messages and approving jobs",
+      ]);
+
+      renderNode(
+        <StateDown
+          lang="en"
+          available={["Custom local check"]}
+          unavailable={["Custom remote check"]}
+          testId="state-down-custom"
+        />,
+      );
+      expect([...host.querySelectorAll('[data-testid="state-down-custom-available"] li')].map((el) => el.textContent)).toEqual([
+        "Custom local check",
+      ]);
+      expect([...host.querySelectorAll('[data-testid="state-down-custom-unavailable"] li')].map((el) => el.textContent)).toEqual([
+        "Custom remote check",
+      ]);
     });
   });
 
@@ -360,6 +387,14 @@ describe("U10 shared state primitives", () => {
       expect(onLater).not.toHaveBeenCalled();
       expect(document.querySelector('[data-testid="update-ready-confirm"]')?.getAttribute("aria-busy")).toBe("true");
     });
+
+    it("wraps action buttons in flex-stretchable slots for full-width mobile buttons", () => {
+      renderNode(<UpdateReady open modal={false} version="0.9.5" onLater={() => {}} onUpdate={() => {}} />);
+      const slots = host.querySelectorAll(".u10-actions-end > .u10-action-slot");
+      expect(slots).toHaveLength(2);
+      expect(slots[0]?.querySelector('[data-testid="update-ready-later"]')).not.toBeNull();
+      expect(slots[1]?.querySelector('[data-testid="update-ready-confirm"]')).not.toBeNull();
+    });
   });
 
   describe("StateCrash", () => {
@@ -415,12 +450,35 @@ describe("U10 shared state primitives", () => {
       }
     });
 
-    it("uses only semantic corner, font, and motion tokens in statesU10.css", () => {
+    it("uses only semantic corner, font, and motion tokens in statesU10.css and stretches mobile action slots", () => {
       const css = readFileSync(CSS_PATH, "utf8");
       expect(css).not.toMatch(/border-radius:\s*\d+px/);
       expect(css).not.toMatch(/\blinear\(/);
       expect(css).not.toMatch(/manut[\s-]?sans/i);
       expect(css).not.toMatch(/--aui-(?:on-)?yes\b/);
+      expect(css).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.u10-actions-end\s*>\s*\*[\s\S]*flex:\s*1 1 auto/);
+      expect(css).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.u10-actions-end\s+\.u10-action-slot[\s\S]*display:\s*flex/);
+      expect(css).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*\.u10-actions-end\s+\.k-btn[\s\S]*width:\s*100%/);
+    });
+
+    it("imports @manut/ui-kit/controls.css before ./statesU10.css in every state component for direct-import cascade safety", () => {
+      const stateFiles = [
+        "StateEmpty.tsx",
+        "StateLoad.tsx",
+        "StateError.tsx",
+        "StateDown.tsx",
+        "StateNoRight.tsx",
+        "UpdateReady.tsx",
+        "StateCrash.tsx",
+        "index.ts",
+      ];
+      for (const file of stateFiles) {
+        const src = readFileSync(join(__dirname, file), "utf8");
+        const controlsIdx = src.indexOf('import "@manut/ui-kit/controls.css";');
+        const statesIdx = src.indexOf('import "./statesU10.css";');
+        expect(controlsIdx, `${file} missing controls.css import`).toBeGreaterThanOrEqual(0);
+        expect(statesIdx, `${file} missing statesU10.css import`).toBeGreaterThan(controlsIdx);
+      }
     });
   });
 });

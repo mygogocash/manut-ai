@@ -7,6 +7,7 @@ import type { Lang } from "../../i18n";
 import { Icon, type IconName } from "../icons";
 import { isStateAction, StateActionButton, StateFace, type StateAction, type StateMemberId } from "./StateFace";
 import { stateText, type StateCopyKey } from "./statesCopy";
+import "@manut/ui-kit/controls.css";
 import "./statesU10.css";
 
 export type StateEmptyPreset = "needs" | "library" | "memory" | "payouts" | "routines" | "code";

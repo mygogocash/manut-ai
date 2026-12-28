@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { SKELETON_DELAY_MS, SKELETON_SAY_MS, SKELETON_SLOW_MS } from "@manut/ui-kit";
 import type { Lang } from "../../i18n";
 import { stateText } from "./statesCopy";
+import "@manut/ui-kit/controls.css";
 import "./statesU10.css";
 
 export type StateLoadLayout = "page" | "list" | "cards" | "detail";

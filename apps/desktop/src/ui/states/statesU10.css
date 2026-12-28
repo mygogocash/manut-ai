@@ -33,6 +33,10 @@
   justify-content: flex-end;
 }
 
+.u10-action-slot {
+  display: inline-flex;
+}
+
 /* Shared rounded surface card used by framed empty states, outage capability checklists, and error panels. */
 .u10-box {
   background: var(--aui-surface);
@@ -511,8 +515,17 @@
     justify-content: stretch;
   }
 
+  .u10-actions-end > * {
+    flex: 1 1 auto;
+  }
+
+  .u10-actions-end .u10-action-slot {
+    display: flex;
+  }
+
   .u10-actions-end .k-btn {
     flex: 1 1 auto;
+    width: 100%;
   }
 }
 

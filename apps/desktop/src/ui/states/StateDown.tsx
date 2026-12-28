@@ -5,6 +5,7 @@ import type { Lang } from "../../i18n";
 import { Icon } from "../icons";
 import { StateActionButton, StateFace, type StateAction, type StateMemberId } from "./StateFace";
 import { stateText } from "./statesCopy";
+import "@manut/ui-kit/controls.css";
 import "./statesU10.css";
 
 export interface StateDownProps {
@@ -58,11 +59,9 @@ export function StateDown({
   const canItems = available ?? [
     stateText("down.canRead", undefined, lang),
     stateText("down.canDraft", undefined, lang),
-    stateText("down.canLocal", undefined, lang),
   ];
   const cannotItems = unavailable ?? [
     stateText("down.cannotSend", undefined, lang),
-    stateText("down.cannotCloud", undefined, lang),
   ];
 
   return (

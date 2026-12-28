@@ -7,6 +7,7 @@ import { Button } from "@manut/ui-kit";
 import type { Lang } from "../../i18n";
 import { StateFace, type StateMemberId } from "./StateFace";
 import { stateText } from "./statesCopy";
+import "@manut/ui-kit/controls.css";
 import "./statesU10.css";
 
 export type StateCrashSurface = "full" | "section";

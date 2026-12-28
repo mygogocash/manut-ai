@@ -9,6 +9,7 @@ import type { Lang } from "../../i18n";
 import { composing } from "../../lib/ime";
 import { Icon } from "../icons";
 import { formatMemberList, stateText } from "./statesCopy";
+import "@manut/ui-kit/controls.css";
 import "./statesU10.css";
 
 const FOCUSABLE =
@@ -207,6 +208,7 @@ function UpdateReadyCard({
       ) : null}
       <div className="u10-actions u10-actions-end">
         <div
+          className="u10-action-slot"
           ref={(el) => {
             if (laterButtonRef) laterButtonRef.current = el?.querySelector<HTMLButtonElement>("button") ?? null;
           }}
@@ -216,6 +218,7 @@ function UpdateReadyCard({
           </Button>
         </div>
         <div
+          className="u10-action-slot"
           ref={(el) => {
             if (updateButtonRef) updateButtonRef.current = el?.querySelector<HTMLButtonElement>("button") ?? null;
           }}

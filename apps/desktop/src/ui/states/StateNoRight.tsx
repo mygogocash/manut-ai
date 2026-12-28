@@ -6,6 +6,7 @@ import type { Lang } from "../../i18n";
 import { Icon } from "../icons";
 import { StateFace, type StateMemberId } from "./StateFace";
 import { stateText } from "./statesCopy";
+import "@manut/ui-kit/controls.css";
 import "./statesU10.css";
 
 export interface StateNoRightProps {
