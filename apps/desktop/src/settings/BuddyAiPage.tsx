@@ -20,12 +20,14 @@ import { getHost } from "../sessions/host";
 import {
   aiChoice,
   classifyKeyStatusError,
+  isExplicitFreeTier,
   validKeyStatus,
   type CompanyConsent,
   type ConnectionLimit,
   type ConnectionUsageView,
   type ConnectionView,
   type KeyStatusError,
+  type KeyTier,
   failureSaid,
   keyPageOf,
   keysChanged,
@@ -98,7 +100,7 @@ export interface BuddyAiViewProps {
   onRuntime: (runtime: Runtime) => void;
   onProvider: (provider: Provider) => void;
   onBoxDraft?: (value: string) => void;
-  onBoxSubmit?: (args: { provider: Provider; freeTier: boolean; consentWords?: string }) => void;
+  onBoxSubmit?: (args: { provider: Provider; freeTier: boolean; keyTier?: KeyTier; consentWords?: string }) => void;
   onDraft?: (provider: Provider, value: string) => void;
   onSave?: (provider: Provider) => void;
   onTest: (provider: Provider) => void;
@@ -258,9 +260,14 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                       <span>{t("bai.keyHint", { prefix: spec.keyHintPrefix, provider: name })}</span>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      {has && conn?.freeTier && (
+                      {has && isExplicitFreeTier(conn) && (
                         <span className="st-tag" data-testid={`bai-free-${x}`}>
                           {t("bai.box.freeTag")}
+                        </span>
+                      )}
+                      {has && conn?.keyTier === "not_sure" && (
+                        <span className="st-tag" data-testid={`bai-unsure-${x}`}>
+                          {t("bai.box.unsureTag")}
                         </span>
                       )}
                       {has && conn?.untested && (
@@ -603,10 +610,12 @@ export function BuddyAiPage({
   const submitBox = async ({
     provider,
     freeTier,
+    keyTier,
     consentWords,
   }: {
     provider: Provider;
     freeTier: boolean;
+    keyTier?: KeyTier;
     consentWords?: string;
   }) => {
     const gen = generation.current;
@@ -627,7 +636,7 @@ export function BuddyAiPage({
     };
     try {
       if (host.ownKeySaveBox) {
-        const res = await host.ownKeySaveBox(provider, key, freeTier, consentWords);
+        const res = await host.ownKeySaveBox(provider, key, freeTier, consentWords, keyTier);
         if (generation.current !== gen) return;
         if (res.test === "cancelled") return;
         if (res.kept && res.untested) {

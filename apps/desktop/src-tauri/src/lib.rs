@@ -2597,6 +2597,7 @@ async fn own_key_save_box(
     provider: String,
     key: String,
     free_tier: Option<bool>,
+    key_tier: Option<own_key::store::KeyTier>,
     consent_words: Option<String>,
 ) -> Result<own_key::SaveBoxResult, String> {
     // Wrap before any fallible check so even a refused call wipes the key from memory (S3).
@@ -2604,9 +2605,15 @@ async fn own_key_save_box(
     main_window_only(webview.label())?;
     let home = user_home()?;
     let meter = shell.own_key_meter.clone();
-    let free_tier = free_tier.unwrap_or(false);
+    let tier = key_tier.unwrap_or_else(|| {
+        if free_tier.unwrap_or(false) {
+            own_key::store::KeyTier::Free
+        } else {
+            own_key::store::KeyTier::Paid
+        }
+    });
     tauri::async_runtime::spawn_blocking(move || {
-        own_key::save_box(&home, &meter, &provider, &key, free_tier, consent_words.as_deref())
+        own_key::save_box(&home, &meter, &provider, &key, tier, consent_words.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?

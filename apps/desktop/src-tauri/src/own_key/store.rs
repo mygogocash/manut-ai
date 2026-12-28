@@ -30,6 +30,38 @@ const KEY_SEAL_PREFIX: &str = "manut-key:v1:";
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyTier {
+    #[default]
+    Paid,
+    Free,
+    NotSure,
+}
+
+impl KeyTier {
+    /// True only when the person explicitly confirmed this key is on a free tier (no baht cap; message caps apply).
+    pub fn is_explicit_free(self) -> bool {
+        matches!(self, KeyTier::Free)
+    }
+
+    /// True when free-tier privacy guards (stripping workspace memory/files and PII confirmation) must run.
+    #[cfg(test)]
+    pub fn needs_free_privacy_guard(self) -> bool {
+        matches!(self, KeyTier::Free | KeyTier::NotSure)
+    }
+}
+
+impl From<bool> for KeyTier {
+    fn from(free_tier: bool) -> Self {
+        if free_tier {
+            KeyTier::Free
+        } else {
+            KeyTier::Paid
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LimitMode {
@@ -118,9 +150,20 @@ pub struct ConnectionLevelMeta {
     pub level: ModelLevel,
 }
 
+/// Per-connection key-tier override (`"free"`, `"paid"`, or `"not_sure"`) stored in companion
+/// `~/.manut/ai-consents.json` so `~/.manut/ai-connections.json` stays strictly v1-compatible (`deny_unknown_fields`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectionTierMeta {
+    pub id: String,
+    pub tier: KeyTier,
+}
+
 /// One saved AI connection record in `~/.manut/ai-connections.json`. Never holds an API key.
-/// `untested`, `level`, and local-model fields are hydrated from `~/.manut/ai-consents.json` so `ai-connections.json`
-/// stays 100% schema-compatible with older v1 builds (`deny_unknown_fields`).
+/// `untested`, `level`, and local-model fields are hydrated from `~/.manut/ai-consents.json` so
+/// `ai-connections.json` stays 100% schema-compatible with older v1 builds (`deny_unknown_fields`).
+/// `free_tier` is `true` only for explicitly confirmed free keys (`KeyTier::Free`); `"not_sure"` is stored in
+/// companion `ai-consents.json` (`tiers`) with `free_tier = false` so spending caps stay enforced.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectionRecord {
@@ -151,6 +194,17 @@ pub struct ConnectionRecord {
     pub cloud_backed: bool,
 }
 
+/// Resolves the billing/privacy tier for `conn` from companion `~/.manut/ai-consents.json`, falling back to v1
+/// `conn.free_tier` (`Free` when true, `Paid` when false) for backward compatibility with existing on-disk entries.
+pub fn connection_tier(home: &Path, conn: &ConnectionRecord) -> Result<KeyTier, String> {
+    if let Some(meta) = read_consents_store(home)? {
+        if let Some(tm) = meta.tiers.iter().find(|t| t.id == conn.id) {
+            return Ok(tm.tier);
+        }
+    }
+    Ok(KeyTier::from(conn.free_tier))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectionsFile {
@@ -159,7 +213,8 @@ pub struct ConnectionsFile {
 }
 
 /// Companion store `~/.manut/ai-consents.json` (mode 0600) for per-company S9 consents, offline-untested ids,
-/// local-model metadata, and model-level overrides so older builds reading v1 `ai-connections.json` never fail.
+/// local-model metadata, model-level overrides, and key-tier metadata so older builds reading v1
+/// `ai-connections.json` never fail.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsentsFile {
@@ -172,6 +227,8 @@ pub struct ConsentsFile {
     pub local_meta: Vec<LocalConnectionMeta>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub levels: Vec<ConnectionLevelMeta>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiers: Vec<ConnectionTierMeta>,
 }
 
 /// Connection metadata handed to the page: includes only whether the keychain item is present, never the key.
@@ -182,6 +239,7 @@ pub struct ConnectionView {
     pub provider: String,
     pub label: String,
     pub free_tier: bool,
+    pub key_tier: KeyTier,
     pub added_at: String,
     pub limit: LimitConfig,
     pub tryout: Option<TryoutSummary>,
@@ -351,6 +409,12 @@ pub fn read_store(home: &Path) -> Result<Option<ConnectionsFile>, String> {
             return Err("store path refused".into());
         }
     }
+    #[cfg(not(unix))]
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err("store path refused".into());
+        }
+    }
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -361,6 +425,7 @@ pub fn read_store(home: &Path) -> Result<Option<ConnectionsFile>, String> {
     let f = match opts.open(&path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err("store path refused".into()),
         Err(_) => return Err("store read failed".into()),
     };
@@ -448,6 +513,12 @@ pub fn read_consents_store(home: &Path) -> Result<Option<ConsentsFile>, String> 
             return Err("store path refused".into());
         }
     }
+    #[cfg(not(unix))]
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err("store path refused".into());
+        }
+    }
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -458,6 +529,7 @@ pub fn read_consents_store(home: &Path) -> Result<Option<ConsentsFile>, String> 
     let f = match opts.open(&path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err("store path refused".into()),
         Err(_) => return Err("store read failed".into()),
     };
@@ -481,6 +553,7 @@ pub fn read_consents_store(home: &Path) -> Result<Option<ConsentsFile>, String> 
         || file.untested_ids.len() > MAX_CONNECTIONS
         || file.local_meta.len() > MAX_CONNECTIONS
         || file.levels.len() > MAX_CONNECTIONS
+        || file.tiers.len() > MAX_CONNECTIONS
     {
         return Err("store_invalid".into());
     }
@@ -494,6 +567,7 @@ pub fn write_consents_store(home: &Path, file: &ConsentsFile) -> Result<(), Stri
         || file.untested_ids.len() > MAX_CONNECTIONS
         || file.local_meta.len() > MAX_CONNECTIONS
         || file.levels.len() > MAX_CONNECTIONS
+        || file.tiers.len() > MAX_CONNECTIONS
     {
         return Err("store_invalid".into());
     }
@@ -584,6 +658,9 @@ fn hydrate_from_consents(home: &Path, file: &mut ConnectionsFile) -> Result<(), 
             if let Some(lv) = meta.levels.iter().find(|l| l.id == conn.id) {
                 conn.level = lv.level;
             }
+            if let Some(tm) = meta.tiers.iter().find(|t| t.id == conn.id) {
+                conn.free_tier = tm.tier.is_explicit_free();
+            }
         }
     }
     Ok(())
@@ -645,6 +722,7 @@ pub fn list_views(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result
         }
         Err(e) => return Err(e),
     };
+    let consents_meta = read_consents_store(home)?;
     let mut out = Vec::with_capacity(file.connections.len());
     for conn in file.connections {
         let is_keyless = catalog.provider(&conn.provider).is_some_and(|p| p.auth.kind == "none");
@@ -660,11 +738,16 @@ pub fn list_views(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result
                 Err(e) => return Err(e),
             }
         };
+        let tier = consents_meta
+            .as_ref()
+            .and_then(|m| m.tiers.iter().find(|t| t.id == conn.id).map(|t| t.tier))
+            .unwrap_or_else(|| KeyTier::from(conn.free_tier));
         out.push(ConnectionView {
             id: conn.id,
             provider: conn.provider,
             label: conn.label,
-            free_tier: conn.free_tier,
+            free_tier: tier.is_explicit_free(),
+            key_tier: tier,
             added_at: conn.added_at,
             limit: conn.limit,
             tryout: conn.tryout,
@@ -681,7 +764,7 @@ pub fn list_views(home: &Path, catalog: &Catalog, keys: &dyn KeyStore) -> Result
 
 /// Inserts or updates a connection record and writes its provider-sealed key to the keychain under account = `id`.
 /// When updating an existing connection without explicit overrides, preserves its existing `label`, `free_tier`,
-/// `limit`, `tryout` and `added_at` so replacing a key never wipes custom limits or settings.
+/// `key_tier`, `limit`, `tryout` and `added_at` so replacing a key never wipes custom limits or settings.
 /// If writing `ai-connections.json` fails after writing the keychain item, rolls back the keychain item to its exact
 /// prior state (restoring the previous sealed key for existing connections, or clearing for new connections).
 #[allow(clippy::too_many_arguments)]
@@ -696,11 +779,12 @@ pub fn upsert_connection(
     limit: Option<LimitConfig>,
     key: Option<&str>,
 ) -> Result<(), String> {
-    upsert_connection_with_untested(home, catalog, keys, id, provider_id, label, free_tier, limit, None, key)
+    let tier = free_tier.map(|f| if f { KeyTier::Free } else { KeyTier::Paid });
+    upsert_connection_with_untested(home, catalog, keys, id, provider_id, label, tier, limit, None, key)
 }
 
-/// Inserts or updates a connection record and its `untested` flag atomically in one `ai-connections.json` write,
-/// rolling back the keychain item on write failure.
+/// Inserts or updates a connection record, its `key_tier`, and its `untested` flag atomically, rolling back the
+/// metadata store and keychain item on write failure.
 #[allow(clippy::too_many_arguments)]
 pub fn upsert_connection_with_untested(
     home: &Path,
@@ -709,7 +793,7 @@ pub fn upsert_connection_with_untested(
     id: &str,
     provider_id: &str,
     label: Option<&str>,
-    free_tier: Option<bool>,
+    key_tier: Option<KeyTier>,
     limit: Option<LimitConfig>,
     untested: Option<bool>,
     key: Option<&str>,
@@ -750,37 +834,39 @@ pub fn upsert_connection_with_untested(
         }
     }
 
-    let final_untested = match existed_idx {
+    let (final_untested, tier_update) = match existed_idx {
         Some(idx) => {
             let cur = &mut file.connections[idx];
-            let prev_free_tier = cur.free_tier;
+            let prev_explicit_free = cur.free_tier;
             if let Some(l) = label.filter(|s| !s.trim().is_empty()) {
                 cur.label = l.to_owned();
             }
-            if let Some(ft) = free_tier {
-                cur.free_tier = ft;
+            if let Some(tier) = key_tier {
+                cur.free_tier = tier.is_explicit_free();
             }
+            let next_explicit_free = cur.free_tier;
             if let Some(lim) = limit {
                 cur.limit = lim;
-            } else if cur.free_tier != prev_free_tier
-                && super::limits::validate_limit_config_for(&cur.limit, cur.free_tier).is_err()
+            } else if next_explicit_free != prev_explicit_free
+                && super::limits::validate_limit_config_for(&cur.limit, next_explicit_free).is_err()
             {
-                // Switching between Free and Paid invalidates mode-specific Custom caps (e.g. message-only cap on a
-                // paid key would leave it completely uncapped); reset to FollowKey safely.
+                // Switching between explicit Free and Paid/NotSure invalidates mode-specific Custom caps (e.g. a
+                // message-only cap on a Paid/NotSure key would leave it without a baht cap); reset to FollowKey safely.
                 cur.limit = LimitConfig::default();
             }
             if let Some(u) = untested {
                 cur.untested = u;
             }
-            cur.untested
+            (cur.untested, key_tier)
         }
         None => {
             let u = untested.unwrap_or(false);
+            let tier = key_tier.unwrap_or(KeyTier::Paid);
             file.connections.push(ConnectionRecord {
                 id: id.to_owned(),
                 provider: spec.id.clone(),
                 label: label.filter(|s| !s.trim().is_empty()).unwrap_or(&spec.name).to_owned(),
-                free_tier: free_tier.unwrap_or(false),
+                free_tier: tier.is_explicit_free(),
                 added_at: now_iso_utc(),
                 limit: limit.unwrap_or_default(),
                 tryout: None,
@@ -790,7 +876,7 @@ pub fn upsert_connection_with_untested(
                 context_tokens: None,
                 cloud_backed: false,
             });
-            u
+            (u, if key_tier.is_some() || tier == KeyTier::NotSure { Some(tier) } else { None })
         }
     };
 
@@ -808,8 +894,9 @@ pub fn upsert_connection_with_untested(
         return Err(e);
     }
 
-    if untested.is_some() || final_untested {
-        if let Err(e) = set_untested_in_consents_locked(home, id, final_untested) {
+    let untested_update = if untested.is_some() || final_untested { Some(final_untested) } else { None };
+    if untested_update.is_some() || tier_update.is_some() {
+        if let Err(e) = set_untested_and_tier_in_consents_locked(home, id, untested_update, tier_update) {
             let _ = write_store(home, &prev_file);
             if spec.auth.kind != "none" {
                 match prev_secret {
@@ -827,33 +914,66 @@ pub fn upsert_connection_with_untested(
     Ok(())
 }
 
-fn set_untested_in_consents_locked(home: &Path, id: &str, untested: bool) -> Result<(), String> {
-    let mut meta = read_consents_store(home)?.unwrap_or(ConsentsFile {
+fn empty_consents_file() -> ConsentsFile {
+    ConsentsFile {
         version: CONSENTS_VERSION,
         consents: Vec::new(),
         untested_ids: Vec::new(),
         local_meta: Vec::new(),
         levels: Vec::new(),
-    });
-    let had = meta.untested_ids.iter().any(|x| x == id);
-    if untested && !had {
-        meta.untested_ids.push(id.to_owned());
-        write_consents_store(home, &meta)?;
-    } else if !untested && had {
-        meta.untested_ids.retain(|x| x != id);
+        tiers: Vec::new(),
+    }
+}
+
+fn set_untested_and_tier_in_consents_locked(
+    home: &Path,
+    id: &str,
+    untested: Option<bool>,
+    tier: Option<KeyTier>,
+) -> Result<(), String> {
+    let mut meta = read_consents_store(home)?.unwrap_or_else(empty_consents_file);
+    let mut changed = false;
+    if let Some(u) = untested {
+        let had = meta.untested_ids.iter().any(|x| x == id);
+        if u && !had {
+            meta.untested_ids.push(id.to_owned());
+            changed = true;
+        } else if !u && had {
+            meta.untested_ids.retain(|x| x != id);
+            changed = true;
+        }
+    }
+    if let Some(t) = tier {
+        if t == KeyTier::NotSure {
+            if let Some(pos) = meta.tiers.iter().position(|x| x.id == id) {
+                if meta.tiers[pos].tier != t {
+                    meta.tiers[pos].tier = t;
+                    changed = true;
+                }
+            } else {
+                meta.tiers.push(ConnectionTierMeta { id: id.to_owned(), tier: t });
+                changed = true;
+            }
+        } else {
+            let before = meta.tiers.len();
+            meta.tiers.retain(|x| x.id != id);
+            if meta.tiers.len() != before {
+                changed = true;
+            }
+        }
+    }
+    if changed {
         write_consents_store(home, &meta)?;
     }
     Ok(())
 }
 
+fn set_untested_in_consents_locked(home: &Path, id: &str, untested: bool) -> Result<(), String> {
+    set_untested_and_tier_in_consents_locked(home, id, Some(untested), None)
+}
+
 fn set_level_in_consents_locked(home: &Path, id: &str, level: ModelLevel) -> Result<(), String> {
-    let mut meta = read_consents_store(home)?.unwrap_or(ConsentsFile {
-        version: CONSENTS_VERSION,
-        consents: Vec::new(),
-        untested_ids: Vec::new(),
-        local_meta: Vec::new(),
-        levels: Vec::new(),
-    });
+    let mut meta = read_consents_store(home)?.unwrap_or_else(empty_consents_file);
     if level == ModelLevel::Recommended {
         let before = meta.levels.len();
         meta.levels.retain(|l| l.id != id);
@@ -871,14 +991,9 @@ fn set_level_in_consents_locked(home: &Path, id: &str, level: ModelLevel) -> Res
 }
 
 fn upsert_local_meta_locked(home: &Path, entry: LocalConnectionMeta) -> Result<(), String> {
-    let mut meta = read_consents_store(home)?.unwrap_or(ConsentsFile {
-        version: CONSENTS_VERSION,
-        consents: Vec::new(),
-        untested_ids: Vec::new(),
-        local_meta: Vec::new(),
-        levels: Vec::new(),
-    });
+    let mut meta = read_consents_store(home)?.unwrap_or_else(empty_consents_file);
     meta.untested_ids.retain(|x| x != &entry.id);
+    meta.tiers.retain(|t| t.id != entry.id);
     if let Some(pos) = meta.local_meta.iter().position(|m| m.id == entry.id) {
         meta.local_meta[pos] = entry;
     } else {
@@ -892,12 +1007,15 @@ fn remove_local_meta_locked(home: &Path, id: &str) {
         let before_u = meta.untested_ids.len();
         let before_l = meta.local_meta.len();
         let before_lv = meta.levels.len();
+        let before_t = meta.tiers.len();
         meta.untested_ids.retain(|x| x != id);
         meta.local_meta.retain(|m| m.id != id);
         meta.levels.retain(|l| l.id != id);
+        meta.tiers.retain(|t| t.id != id);
         if meta.untested_ids.len() != before_u
             || meta.local_meta.len() != before_l
             || meta.levels.len() != before_lv
+            || meta.tiers.len() != before_t
         {
             let _ = write_consents_store(home, &meta);
         }
@@ -1196,13 +1314,7 @@ pub fn record_consent(
         return Err("refused".into());
     }
     let _guard = WRITE_LOCK.lock().map_err(|_| "lock".to_string())?;
-    let mut meta = read_consents_store(home)?.unwrap_or(ConsentsFile {
-        version: CONSENTS_VERSION,
-        consents: Vec::new(),
-        untested_ids: Vec::new(),
-        local_meta: Vec::new(),
-        levels: Vec::new(),
-    });
+    let mut meta = read_consents_store(home)?.unwrap_or_else(empty_consents_file);
     let entry = CompanyConsent {
         provider: provider.to_owned(),
         accepted_at: now_iso_utc(),

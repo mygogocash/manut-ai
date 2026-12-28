@@ -16,7 +16,7 @@
 
 use super::catalog::{ModelSpec, DEFAULT_SATANG_PER_USD, MILLISATANG_PER_SATANG};
 use super::provider_limits::{ProviderLimitInfo, ProviderLimitState};
-use super::store::{store_path, ConnectionRecord, LimitConfig, LimitMode};
+use super::store::{connection_tier, store_path, ConnectionRecord, KeyTier, LimitConfig, LimitMode};
 use super::{Line, MAX_TOKENS};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -282,6 +282,7 @@ pub struct ConnectionUsageView {
     pub provider: String,
     pub label: String,
     pub free_tier: bool,
+    pub key_tier: KeyTier,
     pub limit: LimitConfig,
     pub day: String,
     pub month: String,
@@ -698,6 +699,7 @@ impl KeyMeter {
         has_limit_reader: bool,
         at_ms: u64,
     ) -> Result<ConnectionUsageView, String> {
+        let tier = connection_tier(home, conn)?;
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.ensure_loaded(home)?;
         inner.expire_stale_holds(home, at_ms);
@@ -750,7 +752,8 @@ impl KeyMeter {
             id: conn.id.clone(),
             provider: conn.provider.clone(),
             label: conn.label.clone(),
-            free_tier: conn.free_tier,
+            free_tier: tier.is_explicit_free(),
+            key_tier: tier,
             limit: conn.limit.clone(),
             day,
             month,
@@ -909,13 +912,16 @@ fn effective_caps(
     let spent_since_msat = cached_provider.map_or(0, |c| c.spent_since_msat) as u128;
     let msgs_since = cached_provider.map_or(0, |c| c.msgs_since);
 
+    // `conn.free_tier` is true only for explicitly confirmed free keys (`KeyTier::Free`); both `KeyTier::Paid` and
+    // `KeyTier::NotSure` keep `conn.free_tier == false` so Manut's daily cap (`DEFAULT_PAID_DAILY_CAP_SATANG`) stays enforced.
+    let is_explicit_free = conn.free_tier;
     match conn.limit.mode {
         LimitMode::Unlimited => unreachable!(),
         LimitMode::Custom => {
             let daily_satang = conn.limit.daily_satang.map(|d| d.saturating_add(extra_satang).min(MAX_CAP_SATANG));
             // A same-day bump also relaxes a hit monthly cap for today only (next Bangkok day restores the monthly cap).
             let monthly_satang = conn.limit.monthly_satang.map(|m| m.saturating_add(extra_satang).min(MAX_CAP_SATANG));
-            let daily_messages = if conn.free_tier {
+            let daily_messages = if is_explicit_free {
                 conn.limit.daily_messages.map(|m| m.saturating_add(extra_msgs).min(MAX_DAILY_MESSAGES))
             } else {
                 None
@@ -932,7 +938,7 @@ fn effective_caps(
             }
         }
         LimitMode::FollowKey => {
-            if conn.free_tier {
+            if is_explicit_free {
                 let (free_lim, free_rem, free_exhausted) = match provider_limit {
                     Some(ProviderLimitState::Known(info)) => {
                         let rem = info.free_daily_remaining.map(|r| r.saturating_sub(msgs_since));
@@ -952,6 +958,8 @@ fn effective_caps(
                     provider_exhausted: free_exhausted,
                 };
             }
+            // Both `KeyTier::Paid` and `KeyTier::NotSure` use provider caps where readable, and fall back to Manut's
+            // daily cap (`DEFAULT_PAID_DAILY_CAP_SATANG`) when no cap is reported (including Gemini).
             match provider_limit {
                 Some(ProviderLimitState::Known(info)) if info.has_provider_cap => {
                     let lim_msat = info.limit_satang.map(|s| (s as u128).saturating_mul(MILLISATANG_PER_SATANG as u128));

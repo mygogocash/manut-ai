@@ -1,12 +1,13 @@
 // The one box for pasting any supported AI key (item 396; S2, S9, S11).
 // Reads the key prefix locally from @manut/model-catalog before anything leaves the computer, refuses admin keys,
-// asks "Where did you get this key?" when uncertain, asks "Free or paid?" for Gemini ("Not sure" counts as free),
+// asks "Where did you get this key?" when uncertain, asks "Free or paid?" for Gemini ("Not sure" keeps both
+// free-tier privacy guards and Manut's daily spending cap),
 // asks first-time per-company data consent (S9), sends the key to the shell once and empties the field immediately.
 import { useEffect, useRef, useState } from "react";
 import { CATALOG, detectKeyPrefix, findProvider, type Catalog, type ProviderSpec } from "@manut/model-catalog";
 import { t, type Key } from "../i18n";
 import { consumeKeyBoxFocus, onKeyBoxFocus } from "../chat/keyBox/keyBoxFocus";
-import type { CompanyConsent, Provider } from "../runtime/ownKey";
+import type { CompanyConsent, KeyTier, Provider } from "../runtime/ownKey";
 
 const DATA_NOTE_KEYS: Readonly<Record<string, Key>> = {
   openai_api_default: "bai.dataNote.openai_api_default",
@@ -41,11 +42,10 @@ export interface OneKeyBoxProps {
   onSubmit: (args: {
     provider: Provider;
     freeTier: boolean;
+    keyTier: KeyTier;
     consentWords?: string;
   }) => void;
 }
-
-type GeminiTier = "free" | "paid" | "unsure";
 
 export function OneKeyBox({
   catalog = CATALOG,
@@ -61,7 +61,7 @@ export function OneKeyBox({
   const saveBtnRef = useRef<HTMLButtonElement>(null);
   const wasBusyRef = useRef(false);
   const [picked, setPicked] = useState<string | null>(null);
-  const [geminiTier, setGeminiTier] = useState<GeminiTier>("unsure");
+  const [geminiTier, setGeminiTier] = useState<KeyTier>("not_sure");
 
   useEffect(() => {
     const focusIfWanted = () => {
@@ -79,7 +79,7 @@ export function OneKeyBox({
   useEffect(() => {
     if (!trimmed) {
       setPicked(null);
-      setGeminiTier("unsure");
+      setGeminiTier("not_sure");
     } else if (detection?.kind === "certain" || detection?.kind === "refused") {
       setPicked(null);
     }
@@ -139,10 +139,14 @@ export function OneKeyBox({
 
   const triggerSave = () => {
     if (!canSave || !selectedSpec) return;
-    const freeTier = selectedSpec.id === "gemini" ? geminiTier !== "paid" : false;
+    const keyTier: KeyTier = selectedSpec.id === "gemini" ? geminiTier : "paid";
+    // Keep `freeTier` true for both `"free"` and `"not_sure"` so any legacy caller that reads only the boolean
+    // keeps free-tier privacy guards active, while `keyTier` passes the exact 3-way choice to the shell.
+    const freeTier = keyTier !== "paid";
     onSubmit({
       provider: selectedSpec.id,
       freeTier,
+      keyTier,
       ...(needsConsent ? { consentWords: consentText } : {}),
     });
   };
@@ -277,7 +281,7 @@ export function OneKeyBox({
         </div>
       )}
 
-      {/* Gemini keys: ask free or paid ("Not sure" counts as free). */}
+      {/* Gemini keys: ask free or paid ("Not sure" keeps both free-tier privacy guards and Manut's daily cap). */}
       {selectedSpec?.id === "gemini" && (
         <div
           id="one-key-gemini-tier"
@@ -291,11 +295,11 @@ export function OneKeyBox({
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
             {(
               [
-                ["free", "bai.box.tierFree"],
-                ["paid", "bai.box.tierPaid"],
-                ["unsure", "bai.box.tierUnsure"],
+                ["free", "bai.box.tierFree", "free"],
+                ["paid", "bai.box.tierPaid", "paid"],
+                ["not_sure", "bai.box.tierUnsure", "unsure"],
               ] as const
-            ).map(([val, key], idx, list) => (
+            ).map(([val, key, testKey], idx, list) => (
               <button
                 key={val}
                 type="button"
@@ -318,7 +322,7 @@ export function OneKeyBox({
                     (e.currentTarget.parentElement?.children[prevIdx] as HTMLElement | undefined)?.focus();
                   }
                 }}
-                data-testid={`one-key-tier-${val}`}
+                data-testid={`one-key-tier-${testKey}`}
               >
                 {t(key)}
               </button>
@@ -326,7 +330,7 @@ export function OneKeyBox({
           </div>
           {geminiTier !== "paid" && (
             <div style={{ marginTop: 4 }} data-testid="one-key-tier-free-note">
-              {t("bai.box.tierFreeNote")}
+              {t(geminiTier === "not_sure" ? "bai.box.tierUnsureNote" : "bai.box.tierFreeNote")}
             </div>
           )}
         </div>

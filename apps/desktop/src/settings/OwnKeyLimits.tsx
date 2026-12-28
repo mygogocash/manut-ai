@@ -7,6 +7,7 @@ import { Modes } from "../ui/Modes";
 import { satangText } from "../pages/job";
 import {
   DEFAULT_PAID_DAILY_CAP_SATANG,
+  isExplicitFreeTier,
   MAX_CAP_SATANG,
   MAX_DAILY_MESSAGES,
   type ConnectionLimit,
@@ -37,19 +38,22 @@ function parseOptionalWholeNumber(raw: string): number | undefined | null {
 function providerLimitSummary(
   spec: ProviderSpec,
   state: ProviderLimitState,
-  freeTier: boolean,
+  explicitFree: boolean,
   defaultCapSatang: number,
 ): string {
   if (state.kind === "unread") return t("bai.lim.providerUnread", { provider: spec.name });
+  if (explicitFree) {
+    if (state.kind === "known" && state.freeDailyLimit !== null && state.freeDailyRemaining !== null) {
+      return t("bai.lim.providerFreeRemaining", {
+        provider: spec.name,
+        remaining: String(state.freeDailyRemaining),
+        limit: String(state.freeDailyLimit),
+      });
+    }
+    return t("bai.lim.providerFreeNone", { provider: spec.name });
+  }
   if (state.kind === "unsupported") {
     return t("bai.lim.providerNone", { provider: spec.name, cap: satangText(defaultCapSatang) });
-  }
-  if (freeTier && state.freeDailyLimit !== null && state.freeDailyRemaining !== null) {
-    return t("bai.lim.providerFreeRemaining", {
-      provider: spec.name,
-      remaining: String(state.freeDailyRemaining),
-      limit: String(state.freeDailyLimit),
-    });
   }
   if (!state.hasProviderCap) {
     return t("bai.lim.providerNoCap", { provider: spec.name, cap: satangText(defaultCapSatang) });
@@ -95,7 +99,7 @@ export function OwnKeyLimits({ spec, usage, usageError = false, busy, onSaveLimi
   ]);
 
   const x = spec.id;
-  const freeTier = usage?.freeTier ?? false;
+  const freeTier = isExplicitFreeTier(usage);
   const modeOptions: { value: LimitMode; label: string }[] = [
     { value: "follow_key", label: t("bai.lim.followKey") },
     { value: "custom", label: t("bai.lim.custom") },

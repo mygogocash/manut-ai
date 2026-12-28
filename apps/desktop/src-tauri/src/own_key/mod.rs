@@ -35,7 +35,7 @@ use store::{
     find_connection, has_consent, has_consent_for_note, list_consents, list_views, load_or_upgrade, record_consent,
     remove_connection, set_connection_untested, unseal_key, update_connection_level, update_connection_limit,
     upsert_connection, upsert_connection_with_untested, CompanyConsent, ConnectionRecord, ConnectionView, KeyStore,
-    LimitConfig, OsKeyStore, TryoutSummary,
+    KeyTier, LimitConfig, OsKeyStore, TryoutSummary,
 };
 use wire::{wire_for, Piece, UsageAcc};
 use zeroize::Zeroizing;
@@ -1076,10 +1076,11 @@ pub fn save_box_at_with(
     meter: &KeyMeter,
     provider_id: &str,
     key: &str,
-    free_tier: bool,
+    key_tier: impl Into<KeyTier>,
     consent_words: Option<&str>,
     test_url_override: Option<&str>,
 ) -> Result<SaveBoxResult, String> {
+    let key_tier = key_tier.into();
     let Some(spec) = catalog.provider(provider_id) else {
         return Ok(SaveBoxResult { kept: false, test: "refused".into(), untested: false });
     };
@@ -1135,7 +1136,7 @@ pub fn save_box_at_with(
     }
     match test_result {
         "ok" => {
-            upsert_connection_with_untested(home, catalog, keys, provider_id, provider_id, None, Some(free_tier), None, Some(false), Some(key))?;
+            upsert_connection_with_untested(home, catalog, keys, provider_id, provider_id, None, Some(key_tier), None, Some(false), Some(key))?;
             meter.clear_provider_limit(provider_id);
             if test_url_override.is_none() {
                 refresh_provider_limit_with(home, catalog, keys, meter, provider_id, true, now_ms());
@@ -1143,7 +1144,7 @@ pub fn save_box_at_with(
             Ok(SaveBoxResult { kept: true, test: "ok".into(), untested: false })
         }
         "offline" => {
-            upsert_connection_with_untested(home, catalog, keys, provider_id, provider_id, None, Some(free_tier), None, Some(true), Some(key))?;
+            upsert_connection_with_untested(home, catalog, keys, provider_id, provider_id, None, Some(key_tier), None, Some(true), Some(key))?;
             meter.clear_provider_limit(provider_id);
             Ok(SaveBoxResult { kept: true, test: "offline".into(), untested: true })
         }
@@ -1156,10 +1157,10 @@ pub fn save_box(
     meter: &KeyMeter,
     provider_id: &str,
     key: &str,
-    free_tier: bool,
+    key_tier: impl Into<KeyTier>,
     consent_words: Option<&str>,
 ) -> Result<SaveBoxResult, String> {
-    save_box_at_with(home, Catalog::builtin(), &OsKeyStore, meter, provider_id, key, free_tier, consent_words, None)
+    save_box_at_with(home, Catalog::builtin(), &OsKeyStore, meter, provider_id, key, key_tier, consent_words, None)
 }
 
 /// Legacy command entrypoint (`own_key_save(provider, key)`): requires S9 consent for cloud providers, saves
@@ -1496,6 +1497,9 @@ where
 mod tests;
 
 #[cfg(test)]
+mod tier_tests;
+
+#[cfg(test)]
 mod save_cancel_tests {
     use super::*;
     use std::net::TcpListener;
@@ -1626,7 +1630,7 @@ mod save_cancel_tests {
                 &meter,
                 "testco",
                 "tkey-demo000000000000000000",
-                false,
+                KeyTier::Paid,
                 Some("Agreed to TestCo note."),
                 Some(&url),
             )

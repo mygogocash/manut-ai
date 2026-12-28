@@ -152,12 +152,28 @@ export interface SaveBoxResult {
   untested: boolean;
 }
 
+/** Billing/privacy tier for a saved key (matches Rust `own_key::store::KeyTier`). */
+export type KeyTier = "paid" | "free" | "not_sure";
+
+/** True only when the person explicitly confirmed this key is on a free tier (no baht spending cap). */
+export function isExplicitFreeTier(entry: Pick<ConnectionView, "freeTier" | "keyTier"> | null | undefined): boolean {
+  if (!entry) return false;
+  return entry.keyTier !== undefined ? entry.keyTier === "free" : entry.freeTier;
+}
+
+/** True when free-tier privacy guards (stripping workspace memory/files and PII confirmation) must run. */
+export function needsFreePrivacyGuard(entry: Pick<ConnectionView, "freeTier" | "keyTier"> | null | undefined): boolean {
+  if (!entry) return false;
+  return entry.keyTier !== undefined ? entry.keyTier !== "paid" : entry.freeTier;
+}
+
 /** Connection metadata returned by the shell (`own_key_connections`). Never contains a key. */
 export interface ConnectionView {
   id: string;
   provider: Provider;
   label: string;
   freeTier: boolean;
+  keyTier?: KeyTier;
   addedAt: string;
   limit: ConnectionLimit;
   tryout: ConnectionTryout | null;
@@ -235,6 +251,7 @@ export interface ConnectionUsageView {
   provider: Provider;
   label: string;
   freeTier: boolean;
+  keyTier?: KeyTier;
   limit: ConnectionLimit;
   day: string;
   month: string;
@@ -290,6 +307,7 @@ export interface OwnKeyHost {
     key: string,
     freeTier?: boolean,
     consentWords?: string,
+    keyTier?: KeyTier,
   ): Promise<SaveBoxResult>;
   /** Cancels any in-flight `ownKeySaveBox` test for `provider`. */
   ownKeyCancelSave?(provider: Provider): Promise<void>;
@@ -592,7 +610,7 @@ export class KeyBuddy implements BuddyMind {
           }
           activeModel = this.activeModelFor(provider);
         }
-        if (mayBeGemini && activeConn?.provider === "gemini" && activeConn.freeTier) {
+        if (mayBeGemini && activeConn?.provider === "gemini" && needsFreePrivacyGuard(activeConn)) {
             prompt = stripWorkspaceMemoryForFreeTier(prompt);
             const strippedBefore = turn.before
               .map((l) => ({ role: l.role, text: stripMessageForFreeTier(l.text) }))

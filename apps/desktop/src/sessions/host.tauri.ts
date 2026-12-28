@@ -29,6 +29,7 @@ import type {
   ConnectionView,
   KeyEvent,
   KeyTest,
+  KeyTier,
   OwnKeyHost,
   Provider,
   SaveBoxResult,
@@ -251,12 +252,13 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const { invoke } = await this.core();
     return invoke<CompanyConsent[]>("own_key_consents");
   }
-  async ownKeySaveBox(provider: Provider, key: string, freeTier?: boolean, consentWords?: string) {
+  async ownKeySaveBox(provider: Provider, key: string, freeTier?: boolean, consentWords?: string, keyTier?: KeyTier) {
     const { invoke } = await this.core();
     return invoke<SaveBoxResult>("own_key_save_box", {
       provider,
       key,
       ...(freeTier !== undefined ? { freeTier } : {}),
+      ...(keyTier !== undefined ? { keyTier } : {}),
       ...(consentWords !== undefined ? { consentWords } : {}),
     });
   }
