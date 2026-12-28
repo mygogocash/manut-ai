@@ -223,7 +223,8 @@ export type Action =
   | { type: "ui.firstRunAsk"; ask: FirstRunAskState }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "agentBox"; key: string; box: AgentBox | null }
-  | { type: "model.set"; bot: string; current: ModelCurrent }
+  /** The person's pick of a model or a level was taken: `change` is what they picked, `current` what is in force now. */
+  | { type: "model.set"; bot: string; current: ModelCurrent; change: { model?: string; reasoning?: string } }
   | { type: "ui.panel"; open?: boolean }
   | { type: "ui.panelTab"; tab: PanelTabId }
   | { type: "ui.run"; run: string | null }
@@ -1386,6 +1387,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         model: a.current.model,
         provider: a.current.provider,
         reasoning: a.current.reasoning,
+        picked: { ...c.picked, ...(a.change.model === undefined ? {} : { model: true }), ...(a.change.reasoning === undefined ? {} : { reasoning: true }) },
       }));
       return {
         ...next,

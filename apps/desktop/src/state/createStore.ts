@@ -2694,7 +2694,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!bot) return;
       try {
         const current = await bridge.request("chat.set_model", { bot, ...change });
-        dispatch({ type: "model.set", bot, current });
+        dispatch({ type: "model.set", bot, current, change });
       } catch (e) {
         fail(e);
       }

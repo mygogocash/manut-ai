@@ -672,7 +672,8 @@ test.describe("Home's box carries Manut's model and approval level", () => {
   }
 
   test("a pick made for Manut is Manut's main chat's own, as in the chat", async ({ page }) => {
-    await expect(box(page).getByTestId("model-label")).toHaveText("Opus 5.5");
+    // nobody has picked one yet, whatever the agent runs of its own accord (item 382d)
+    await expect(box(page).getByTestId("model-label")).toHaveText("Any AI");
     await pickModel(page, box(page), "Haiku 5.5");
     expect(await sentToBuddy(page)).toContainEqual({ kind: "model", model: "haiku" });
     await openChat(page, "buddy", "Manut");

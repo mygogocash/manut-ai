@@ -379,6 +379,9 @@ export interface AgentBox {
   /** its effort levels, and this chat's ("" for the agent's own) */
   efforts: string[];
   effort: string;
+  /** `effort` is this chat's own pick: absent or false, it is what the agent runs at of its own accord, which the box's button does not say
+   *  (item 382d) */
+  effortPicked?: boolean;
   /** the approval levels it may run at (its own permission modes), and this chat's */
   approvals: string[];
   approval: string;

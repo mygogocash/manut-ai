@@ -345,9 +345,9 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     const main = drawBox();
     expect(main).toMatch(/data-testid="model-label"[^>]*>Opus 5.5</);
     expect(tagOf(main, "box-approval")).toContain("Plan");
-    // a new thread starts at the agent's own model and effort and at its first level, not at the main chat's picks
+    // a new thread starts at the agent's own model and effort and at its first level, not at the main chat's picks: nobody has picked an AI for it
     const fresh = drawBox({ to: { ...MANUT, route: { to: "thread", bot: "buddy" } } });
-    expect(fresh).toMatch(/data-testid="model-label"[^>]*>Claude Code</);
+    expect(fresh).toMatch(/data-testid="model-label"[^>]*>Any AI</);
     expect(fresh).not.toContain("Opus 5.5");
     expect(fresh).not.toContain('data-testid="reasoning-label"');
     expect(tagOf(fresh, "box-approval")).not.toContain("Plan");

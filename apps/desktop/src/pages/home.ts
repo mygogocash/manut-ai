@@ -188,7 +188,8 @@ export function liveChoice(box: AgentBox, pick: BoxChange): BoxChange {
  *  answered with are the same. */
 export function newChatBox(box: AgentBox, pick: BoxChange): AgentBox {
   const keep = liveChoice(box, pick);
-  return { ...box, model: keep.model ?? "", running: "", effort: keep.effort ?? "", approval: keep.approval ?? box.approvals[0] ?? "" };
+  // the main chat's own pick of an effort is among what the spread copies, so it is written over as the rest is
+  return { ...box, model: keep.model ?? "", running: "", effort: keep.effort ?? "", effortPicked: keep.effort !== undefined, approval: keep.approval ?? box.approvals[0] ?? "" };
 }
 
 /** Whether an approval asks to read photos (computer/photoReadGrant.ts): by what it says it is, so also one whose folder or time cannot be read

@@ -21,7 +21,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Composer } from "../chat/parts/Composer";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
-import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
+import { AgentBoxAi, AgentBoxLevel, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
 import { dropUnsentWords, getDraft, onDraftChange, setDraft, unsentWordsOf, wordsBack } from "../app/drafts";
@@ -210,6 +210,21 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
 
   const bot: Bot = { name: HOME_BOX, display_name: who, is_default: false, model: "", provider: "", description: "", status: "online", running: false };
   const shown = box && fresh ? newChatBox(box, picks) : box;
+  // Buddy's controls: how much it asks stands beside who gets it, and which AI answers beside Send
+  const controls = shown &&
+    team && {
+      bot: team,
+      box: shown,
+      // the box sits high on the page: its menus open below it, where a chat's open above its box
+      side: "bottom" as const,
+      // for a chat not made yet the pick is kept here; for Buddy's main chat it is set there, as in the chat itself
+      onChoose: fresh
+        ? async (change: BoxChange) => {
+            setPicked((cur) => ({ bot: team, change: { ...(cur.bot === team ? cur.change : {}), ...change } }));
+            return null;
+          }
+        : undefined,
+    };
   return (
     <div className="hbox" data-testid="home-box" ref={wrap}>
       <Composer
@@ -255,25 +270,10 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
                 toField();
               }}
             />
-            {shown && team && (
-              <AgentBoxTools
-                bot={team}
-                box={shown}
-                // the box sits high on the page: its menus open below it, where a chat's open above its box
-                side="bottom"
-                // for a chat not made yet the pick is kept here; for Buddy's main chat it is set there, as in the chat itself
-                onChoose={
-                  fresh
-                    ? async (change) => {
-                        setPicked((cur) => ({ bot: team, change: { ...(cur.bot === team ? cur.change : {}), ...change } }));
-                        return null;
-                      }
-                    : undefined
-                }
-              />
-            )}
+            {controls && <AgentBoxLevel {...controls} />}
           </>
         }
+        toolsEnd={controls && <AgentBoxAi {...controls} />}
         onFolder={box ? pickFolder : undefined}
         mentions={box && team ? teammates(s.bots, team, stateOf(s)) : undefined}
         onAddMember={() => s.openPage("team")}

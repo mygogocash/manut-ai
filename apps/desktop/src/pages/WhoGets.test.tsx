@@ -84,6 +84,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.restoreAllMocks();
   host.remove();
   clearDrafts();
   clearCharactersCache();
@@ -425,6 +426,19 @@ describe("what the box holds when who gets it changes", () => {
     expect(at("model-label")!.textContent).toBe("Opus 5.5");
   };
 
+  it("opens the menus in its row below it, as it stands high on the page", async () => {
+    agents();
+    await draw(NAM);
+    await settle();
+    // room above as well as below: at the very top, where a test's window has everything, a menu that opens upward turns round by itself
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ x: 200, y: 400, left: 200, right: 300, top: 400, bottom: 432, width: 100, height: 32, toJSON: () => ({}) });
+    for (const [button, menu] of [["box-approval", "box-approval-menu"], ["model-pill", "model-pop"]]) {
+      await press(at(button)!);
+      expect(at(menu)!.closest(".ui-pop")!.classList.contains("ui-pop-bottom"), button).toBe(true);
+      await press(at(button)!);
+    }
+  });
+
   it("says nothing of a send that failed once somebody else is picked, and keeps the words", async () => {
     const answer = making();
     await draw(NAM);
@@ -471,7 +485,7 @@ describe("what the box holds when who gets it changes", () => {
     await enter();
     await settle();
     expect(onSent).toHaveBeenCalledTimes(2);
-    expect(at("model-label")!.textContent).toBe("Claude Code");
+    expect(at("model-label")!.textContent).toBe("Any AI");
   });
 
   it("gives a member none of the model or approval picks made for another", async () => {
@@ -481,11 +495,11 @@ describe("what the box holds when who gets it changes", () => {
     await pickOpus();
     await draw(TON);
     await settle();
-    expect(at("model-label")!.textContent).toBe("Claude Code");
+    expect(at("model-label")!.textContent).toBe("Any AI");
     // nor does Ton's own first pick bring Nam's along
     await press(at("box-approval")!);
     await press(host.querySelector<HTMLElement>('[data-testid="box-approval-opt"][data-mode="plan"]')!);
     expect(at("box-approval")!.dataset.mode).toBe("plan");
-    expect(at("model-label")!.textContent).toBe("Claude Code");
+    expect(at("model-label")!.textContent).toBe("Any AI");
   });
 });

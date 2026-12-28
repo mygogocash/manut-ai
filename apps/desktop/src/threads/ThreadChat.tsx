@@ -14,7 +14,7 @@ import { threadKey } from "./types";
 import { kindWord } from "./kind";
 import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
-import { AgentBoxTools, BuddySkipMark, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
+import { AgentBoxAi, AgentBoxLevel, BuddySkipMark, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { sendWords } from "../chat/box/sendWords";
 import { answersOnSend, runtimeKind } from "../runtime";
@@ -119,7 +119,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           onSendFiles={box ? (text, files, how, _key, _taken, shop) => s.threadSendWithFiles(bot.name, thread, text, files, how, shop) : undefined}
           // a thread answering through the person's own coding agent takes no message mid-answer, as its main chat
           steers={!box}
-          tools={box ? <AgentBoxTools bot={bot.name} thread={thread} box={box} /> : undefined}
+          tools={box ? <AgentBoxLevel bot={bot.name} thread={thread} box={box} /> : undefined}
+          toolsEnd={box ? <AgentBoxAi bot={bot.name} thread={thread} box={box} /> : undefined}
           onFolder={box ? pickFolder : undefined}
           mentions={box ? teammates(s.bots, bot.name, stateOf(s)) : undefined}
           onAddMember={() => s.openAddMember(null)}
