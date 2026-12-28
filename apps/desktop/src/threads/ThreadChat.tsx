@@ -39,6 +39,7 @@ import { MoreButton, useRowMenu } from "../sidebar/RowMenu";
 import { threadRowKey, useRowMarks } from "../sidebar/rows";
 import { shareLine } from "../sidebar/ShareChat";
 import { useChatRename } from "../sidebar/useChatRename";
+import "../chat/chatU3.css";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
