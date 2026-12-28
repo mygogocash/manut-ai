@@ -1,10 +1,10 @@
-/// The brand's typefaces, from Google Fonts: Geist and Geist Mono, IBM Plex Sans Thai, Noto Serif Thai and Source Serif 4,
+/// The brand's typefaces, from Google Fonts: Mitr, Geist and Geist Mono, IBM Plex Sans Thai, Noto Serif Thai and Source Serif 4,
 /// as the design canvas loads them. They used to be linked from index.html, which made every page ask Google for them.
 /// The join page's path carries an invite token, and it makes no request to any other origin, so the app links the fonts
 /// itself on every other page (App.tsx) and the join page shows the system's own typefaces.
 
 export const BRAND_FONTS_URL =
-  "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500" +
+  "https://fonts.googleapis.com/css2?family=Mitr:wght@400;500&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500" +
   "&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Noto+Serif+Thai:wght@400;600&family=Source+Serif+4:wght@400;600" +
   "&display=swap";
 

@@ -47,12 +47,11 @@ describe("the side menu", () => {
 describe("the menu's own width (item 381b, New Look N3)", () => {
   const file = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-  it("is 276px in the state and in the window's grid, and matches the kit's sizes once N1 merges", () => {
+  it("is 276px in the state and in the window's grid, and matches the kit's sizes", () => {
     expect(SIDE_DEFAULT).toBe(276);
     expect(file("../theme/tokens.css")).toContain(`--side-w: ${SIDE_DEFAULT}px;`);
     const kit = JSON.parse(file("../../../../packages/ui-kit/tokens.json")) as { size: { name: string; value: unknown }[] };
-    // N1 owns packages/ui-kit/tokens.json and updates sideMenu from 260 to 276 in its sibling lane; tighten to SIDE_DEFAULT once N1 merges.
-    expect([260, SIDE_DEFAULT]).toContain(kit.size.find((s) => s.name === "sideMenu")?.value);
+    expect(kit.size.find((s) => s.name === "sideMenu")?.value).toBe(SIDE_DEFAULT);
   });
 
   it("overlays the canvas in the smallest 900px window at the 276px default until the menu is narrowed or hidden", () => {

@@ -15,11 +15,11 @@
   min-width: 0;
   vertical-align: middle;
 }
-/* An AI member's face is a rounded square (people are circles). */
+/* An AI member's face is a rounded square (30% portrait geometry; people are circles). */
 .pc-head-face {
   display: inline-flex;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: 30%;
   box-shadow: var(--sh);
 }
 /* A long title, or a larger text size, wraps onto another line rather than being cut: the top's height is measured, so the

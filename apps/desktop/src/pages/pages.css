@@ -428,6 +428,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  overflow: hidden;
   font-size: var(--fs-12);
   color: var(--body);
   white-space: nowrap;

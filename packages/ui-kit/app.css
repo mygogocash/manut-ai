@@ -79,7 +79,7 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 .nav::after,.rec::after,.btn::after,.chip::after,.tab::after,.ib::after,.mode::after,.fchip::after{content:"";position:absolute;inset:-5px 0}
 .chip::after{inset:-6px 0}
 .mode::after,.fchip::after{inset:-8px 0}
-.cnt{margin-left:auto;min-width:20px;padding:0 6px;border-radius:var(--rad-pill);background:var(--warnbg);color:var(--ink);font-size:12px;font-weight:500;line-height:20px;text-align:center;font-variant-numeric:tabular-nums}
+.cnt{margin-left:auto;min-width:20px;padding:0 6px;border-radius:var(--rad-pill);background:var(--warnbg);color:var(--ink);font-size:13px;font-weight:500;line-height:20px;text-align:center;font-variant-numeric:tabular-nums}
 .acct{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;border-radius:var(--rad);font-size:13px}
 @media (hover: hover){.acct:hover{background:var(--hov)}}
 .planp{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 10px;border-radius:var(--rad-pill);background:var(--band);font-size:13px;font-variant-numeric:tabular-nums}
@@ -115,7 +115,7 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 @media (hover: hover){.btn.danger.solid:hover{background:var(--erri);color:var(--bg);opacity:.88}}
 .fchip{position:relative;display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border-radius:var(--rad-pill);border:1px solid var(--line);font-size:13px;color:var(--mut)}
 .fchip[aria-pressed="true"]{background:var(--band);color:var(--ink);font-weight:500}
-.tag{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:var(--rad-pill);background:var(--band);font-size:12px;font-weight:500;white-space:nowrap}
+.tag{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:var(--rad-pill);background:var(--band);font-size:13px;font-weight:500;white-space:nowrap}
 .tag.ok{background:var(--okbg);color:var(--oki)}
 .tag.run{background:var(--bluebg);color:var(--bluei)}
 .tag.warn{background:var(--warnbg)}
@@ -166,7 +166,7 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 .pane{flex:3 1 440px;min-width:0;display:flex;flex-direction:column}
 .side2{flex:2 1 300px;min-width:0;display:flex;flex-direction:column;gap:18px;padding:16px;border-left:1px solid var(--line)}
 .r .h2{margin:0;font-size:14px;font-weight:500;letter-spacing:0}
-.hint{margin:2px 0 8px;color:var(--mut);font-size:12.5px}
+.hint{margin:2px 0 8px;color:var(--mut);font-size:13.5px}
 .big{margin:0;font-size:17px;line-height:1.4;font-weight:500;letter-spacing:-.01em}
 .num{font-size:28px;line-height:1.15;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
@@ -282,7 +282,7 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 @media (hover: hover){.input:hover{border-color:var(--ink)}}
 .input[aria-invalid="true"]{border-color:var(--erri)}
 .input:disabled{background:var(--band);color:var(--mut)}
-.help{font-size:12.5px;color:var(--mut)}
+.help{font-size:13.5px;color:var(--mut)}
 .help.err{color:var(--erri)}
 .select{display:inline-flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;padding:0 12px;border:1px solid var(--aui-border-strong);border-radius:var(--rad);background:var(--bg);font-size:14px}
 .check{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border-radius:var(--rad-xs);border:1.5px solid var(--aui-border-strong);background:var(--bg);color:var(--onpri)}
@@ -330,7 +330,7 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 .sep{height:1px;margin:4px 0;background:var(--line)}
 .dialog{width:100%;max-width:440px;padding:20px;display:flex;flex-direction:column;gap:12px;border:1px solid var(--line);border-radius:var(--rad-xl);background:var(--aui-overlay);box-shadow:var(--sh)}
 .dialog h3{margin:0;font-size:17px;font-weight:600;letter-spacing:-.01em}
-.codeb{margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--rad-lg);background:var(--soft);font-family:var(--aui-font-mono);font-size:12px;line-height:1.6;white-space:pre;overflow-x:auto}
+.codeb{margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--rad-lg);background:var(--soft);font-family:var(--aui-font-mono);font-size:13px;line-height:1.6;white-space:pre;overflow-x:auto}
 
 /* ---------- team faces: a team member's picture, and how it moves while they work ----------
    Drawn like the mark: a person in profile as one flat shape in the mark's ink, cropped by

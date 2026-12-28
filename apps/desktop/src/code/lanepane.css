@@ -449,7 +449,7 @@
 }
 /* The desktop's own: side by side needs more width than a diff read down the page, so while it is chosen and the chat has room beside
    the pane the pane takes more of it (the container rule below puts the pane under the chat, full width, when there is none). */
-@container lane (min-width: 820px) {
+@container lane (min-width: 740px) {
   .lpane[data-wide] {
     flex-basis: 520px;
     max-width: 880px;
@@ -482,7 +482,7 @@
 }
 
 /* Last, so it wins over the pane's own rules above it: the same selectors with the same weight go by their order. */
-@container lane (max-width: 819px) {
+@container lane (max-width: 739px) {
   .lp-edge { display: none; }
   .ss-lane-body {
     flex-direction: column;
@@ -490,6 +490,7 @@
   .ss-lane-body > .ss-chat,
   .ss-lane-body > .ss-term-main {
     flex: 1 1 0;
+    overflow: hidden;
   }
   .lpane {
     flex: 0 1 auto;

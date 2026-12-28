@@ -20,74 +20,7 @@ interface CornerException {
   reason: string;
 }
 
-const EXCEPTIONS: CornerException[] = [
-  {
-    file: "packages/ui-kit/controls.css",
-    selector: ".ui-pop",
-    value: "8px",
-    reason: "shared popover stylesheet outside N1 file ownership; follow-up seam to adopt var(--rad-lg)",
-  },
-  {
-    file: "packages/mobile-ui/src/chat/chat.css",
-    selector: ".pc-head-face",
-    value: "10px",
-    reason: "portrait container asserted as 10px by packages/mobile-ui/test/chatSheet.test.ts; moves to 30% with N4",
-  },
-  {
-    file: "packages/mobile-ui/src/characters/characters.css",
-    selector: ".cp-item",
-    value: "10px",
-    reason: "owned by lane N4 (faces)",
-  },
-  {
-    file: "packages/mobile-ui/src/characters/characters.css",
-    selector: ".cp-edit",
-    value: "8px",
-    reason: "owned by lane N4 (faces)",
-  },
-  {
-    file: "packages/mobile-ui/src/characters/characters.css",
-    selector: ".cs-mob-sheet",
-    value: "20px",
-    reason: "owned by lane N4 (faces)",
-  },
-  {
-    file: "packages/mobile-ui/src/characters/characters.css",
-    selector: ".cs-mob-warn",
-    value: "10px",
-    reason: "owned by lane N4 (faces)",
-  },
-  {
-    file: "packages/mobile-ui/src/characters/characters.css",
-    selector: ".cs-mob-in",
-    value: "12px",
-    reason: "owned by lane N4 (faces)",
-  },
-  {
-    file: "packages/mobile-ui/src/characters/characters.css",
-    selector: ".cs-mob-ta",
-    value: "12px",
-    reason: "owned by lane N4 (faces)",
-  },
-  {
-    file: "packages/mobile-ui/src/characters/characters.css",
-    selector: ".cs-mob-btn",
-    value: "12px",
-    reason: "owned by lane N4 (faces)",
-  },
-  {
-    file: "packages/mobile-ui/src/characters/characters.css",
-    selector: ".cs-mob-preview",
-    value: "14px",
-    reason: "owned by lane N4 (faces)",
-  },
-  {
-    file: "packages/mobile-ui/src/characters/characters.css",
-    selector: ".cs-mob-sel",
-    value: "12px",
-    reason: "owned by lane N4 (faces)",
-  },
-];
+const EXCEPTIONS: CornerException[] = [];
 
 interface NestedRule {
   selector: string;

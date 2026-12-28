@@ -53,13 +53,14 @@ describe("tokens.css against packages/ui-kit/tokens.json", () => {
     }
   });
 
-  it("carries the one shadow, the radii and the code font stack from tokens.json", () => {
+  it("carries the one shadow, the radii and the font stacks from tokens.json", () => {
     expect(same(dark[KIT.shadow.var])).toBe(same(KIT.shadow.dark));
     expect(same(light[KIT.shadow.var])).toBe(same(KIT.shadow.light));
     for (const r of KIT.radius) expect(dark[r.var], r.name).toBe(`${r.value}px`);
-    // N1 owns packages/ui-kit/tokens.json and updates the interface/reading font entries in its sibling lane; code stays synced immediately.
-    const codeFont = KIT.font.find((f) => f.var === "--aui-font-mono")!;
-    expect(same(dark[codeFont.var]), codeFont.name).toBe(same(codeFont.value));
+    for (const f of KIT.font) {
+      const desktopStack = (dark[f.var] ?? "").replace(/,\s*var\(--font-cjk\)/g, "");
+      expect(same(desktopStack), f.name).toBe(same(f.value));
+    }
   });
 
   it("points the names the screens use at design tokens, never at a colour of their own", () => {

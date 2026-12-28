@@ -373,17 +373,19 @@ export function boxText(
   // what is left
   const pr = n.pr && w(st.word) <= inner - G.icon - G.iconGap - prWidth(n.pr, measure) - 0.5 ? n.pr : null;
   const room = inner - G.icon - G.iconGap - (pr ? prWidth(pr, measure) : 0);
+  // In a narrow panel under the 13px floor, fall back from "Waiting on N" to "Waiting" rather than clipping the count.
+  const word = st.tone === "waiting" && w(st.word) > room - 0.5 ? t("graph.waiting") : st.word;
   // the duration whole, else its first unit alone ("1h" for "1h 1m"), else none
   const whole = st.timed ? durationOf(n, nowS) : "";
   const fit = (s: string) => w(s) <= room - 0.5;
-  const said = (d: string) => (d ? `${st.word} ${d}` : st.word);
+  const said = (d: string) => (d ? `${word} ${d}` : word);
   let time = [whole, whole.split(" ")[0], ""].find((d) => fit(said(d))) ?? "";
   // a note says more than how long it took ("Failed · repaired"): where both do not fit, the duration gives way
   if (st.note && time && !fit([said(time), st.note].join(SEP))) time = [whole.split(" ")[0], ""].find((d) => fit([said(d), st.note].join(SEP))) ?? time;
   // whole or not at all: a count or a note never ends in "…"
   const extras: string[] = [];
   for (const extra of [st.note, n.tokens && n.tokens > 0 ? t("graph.tokens", { n: compactCount(n.tokens) }) : ""])
-    if (extra && w([time ? `${st.word} ${time}` : st.word, ...extras, extra].join(SEP)) <= room - 0.5) extras.push(extra);
+    if (extra && w([time ? `${word} ${time}` : word, ...extras, extra].join(SEP)) <= room - 0.5) extras.push(extra);
   const repair = lay.shape.origin.has(n.id);
   return {
     title: titleOf(n),
@@ -395,7 +397,7 @@ export function boxText(
     hang: fl.hang,
     factsText: f.text,
     icon: st.icon,
-    word: st.word,
+    word,
     time,
     extras,
     tone: st.tone,

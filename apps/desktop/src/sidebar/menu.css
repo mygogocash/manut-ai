@@ -53,7 +53,6 @@
   flex: none;
   border-radius: var(--rad);
   color: var(--aui-muted);
-  transition: var(--tr-control);
 }
 .sb .ib:hover {
   background: var(--hov);

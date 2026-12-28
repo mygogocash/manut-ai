@@ -398,7 +398,7 @@
   padding: 0;
   border: 0;
   /* matches the team face's rounded square (.ui-av) so overlapping faces read as AI members, never people */
-  border-radius: 22.5%;
+  border-radius: 30%;
   display: grid;
   place-items: center;
   background: var(--main);

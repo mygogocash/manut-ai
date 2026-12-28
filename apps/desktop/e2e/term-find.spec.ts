@@ -127,11 +127,11 @@ test("the counter is not clipped and the bar stays inside a narrow window", asyn
   });
   expect(r.clipped).toBe(false);
   expect(r.inside).toBe(true);
-  expect(r.fontPx).toBeGreaterThanOrEqual(12);
-  expect(r.fontPx).toBeLessThanOrEqual(13);
+  expect(r.fontPx).toBeGreaterThanOrEqual(12.5);
+  expect(r.fontPx).toBeLessThanOrEqual(14.5);
   expect(r.shadow).toBe("none");
-  // the corner is --r, the design kit's 8px since the fork's restyle
-  expect(r.radius).toBe(8);
+  // the corner is --r, the design kit's 16px control radius
+  expect(r.radius).toBe(16);
 });
 
 // chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)

@@ -23,10 +23,11 @@
   --font-num: "Geist", "IBM Plex Sans Thai", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-serif: "Source Serif 4", "Noto Serif Thai", "IBM Plex Sans Thai", Georgia, var(--font-cjk), serif;
 
-  --rad-sm: 6px;
-  --rad: 8px;
-  --rad-lg: 12px;
-  --rad-xl: 16px;
+  --rad-xs: 6px;
+  --rad-sm: 10px;
+  --rad: 16px;
+  --rad-lg: 22px;
+  --rad-xl: 28px;
   --rad-pill: 999px;
 
   --main: #171716;
