@@ -54,8 +54,8 @@ export const GEOMETRY = {
   markGap: 5, // and the space after it
   icon: 12, // the status icon
   iconGap: 5,
-  prGap: 10, // the least room between the status and the PR number at the end of its line
-  prIconGap: 4, // between the PR's state mark (as wide as the status icon) and its number
+  prGap: 6, // the least room between the status and the PR number at the end of its line
+  prIconGap: 3, // between the PR's state mark (as wide as the status icon) and its number
   gap: 12, // between two boxes of a row, at the least
   gapLane: 28, // and at the least in a run whose lines pass rows, where the boxes can spare it: room for a lane
   gapMost: 48, // and at the most, where the boxes leave the room
