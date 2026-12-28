@@ -1,16 +1,16 @@
-// The look editor (item 322; the redesign's team flow, "Change a member's look and name"): the member's face large on the left,
-// and on the right the colours of the fixed set, the things it may wear and its name. A choice repaints the face at once and
-// nothing is kept until Save, which renames the member through the runtime first (the one step that can fail) and only then
-// keeps the look on this computer, for the team the editor opened on (lookDraft.ts `commitLook`), so a save is all or
-// nothing and a shop switched meanwhile never takes it. A runtime that cannot rename members (`can("rename")`; none of the
-// runtimes now, since Connected renames through the API) gets the name read-only with why, so Save keeps the look alone. Closing with changes asks once.
+// The look editor (item 322, aligned with U5 MemberLook atop N4 Cast faces): the member's portrait large on the left, and
+// on the right the 7 colours of the fixed set, the 6 selectable Cast heads (never Manut's reserved head) with a wear/plain
+// toggle, the accessory options and its name. A choice repaints the face at once and nothing is kept until Save, which
+// renames the member through the runtime first (the one step that can fail) and only then keeps the look on this computer
+// (preserving both `head` and `plain`), for the team the editor opened on (lookDraft.ts `commitLook`). Closing with changes
+// asks once.
 //
-// Keyboard and screen reader, as the flow asks: the colours and the things are radio groups named by their legends, each radio
-// by its colour's or thing's name; the face is an image whose words say the look ("Mali, peach, with a headset"); ⌘Enter (Ctrl+
-// Enter) saves from anywhere in the editor, Enter in the name too; Esc closes, or answers the question Keep editing.
+// Keyboard and screen reader: the colours, Cast styles and accessories are radio groups named by their legends; the wear/plain
+// toggle is a switch; the face is an image whose words say the look ("Mali, peach, with a headset"); ⌘Enter (Ctrl+Enter)
+// saves from anywhere in the editor, Enter in the name too; Esc closes, or answers the question Keep editing.
 import { useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ACCESSORIES, MANUT_LOOK, SWATCHES, lookOf } from "@manut/faces";
+import { ACCESSORIES, CAST_HEADS, HEAD_DEFAULT_ACCESSORY, MANUT_LOOK, SWATCHES, headForLegacyLook, isCastHead, lookOf, type Accessory, type CastHead } from "@manut/faces";
 import { t, tx, type Key } from "../i18n";
 import { composing, holdImeEnter } from "../lib/ime";
 import { memberName } from "../lib/lead";
@@ -28,9 +28,11 @@ const msg = (e: unknown) => (typeof e === "object" && e && "message" in e ? Stri
 /** Why Save waits, in the flow's words, for each block. */
 const BLOCK_WORDS: Record<"manut" | "helper" | "offline", Key> = { manut: "face.manut", helper: "face.helper", offline: "face.offline" };
 
-/** The face's side in the editor, and each thing's small face beside its name. */
+/** The face's side in the editor, and each small preview face beside its choice. */
 const BIG = 144;
 const SMALL = 36;
+const HEAD_PREVIEW = 42;
+const MAX_LOOK_NAME = 64;
 
 interface LookEditorProps {
   /** the member's id */
@@ -69,8 +71,46 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
   // Whether the person changed anything, whatever they may do now: a shop that turns into one they only help at while the
   // editor holds their changes (the runtime moved them) closes Save, but closing still asks before the changes go.
   const dirty = changed(start, draft);
-  const look = useMemo(() => (manut ? MANUT_LOOK : lookOf({ colour: draft.colour, accessory: draft.accessory })), [manut, draft.colour, draft.accessory]);
-  const things = useMemo(() => ACCESSORIES.map((a) => ({ a, look: lookOf({ colour: draft.colour, accessory: a }) })), [draft.colour]);
+  const activeHead: CastHead = draft.head && isCastHead(draft.head) ? draft.head : headForLegacyLook(draft.colour, draft.accessory).head;
+  const isPlain = draft.plain === true || draft.accessory === "none";
+  const look = useMemo(
+    () =>
+      manut
+        ? MANUT_LOOK
+        : lookOf({
+            colour: draft.colour,
+            accessory: isPlain ? "none" : draft.accessory,
+            ...(draft.head && isCastHead(draft.head) ? { head: draft.head } : {}),
+            ...(isPlain ? { plain: true } : {}),
+          }),
+    [manut, draft.colour, draft.accessory, draft.head, isPlain],
+  );
+  const heads = useMemo(
+    () =>
+      CAST_HEADS.map((h) => ({
+        h,
+        look: lookOf({
+          colour: draft.colour,
+          accessory: isPlain ? "none" : HEAD_DEFAULT_ACCESSORY[h],
+          head: h,
+          ...(isPlain ? { plain: true } : {}),
+        }),
+      })),
+    [draft.colour, isPlain],
+  );
+  const things = useMemo(
+    () =>
+      ACCESSORIES.map((a) => ({
+        a,
+        look: lookOf({
+          colour: draft.colour,
+          accessory: a,
+          ...(draft.head && isCastHead(draft.head) ? { head: draft.head } : {}),
+          ...(a === "none" ? { plain: true } : {}),
+        }),
+      })),
+    [draft.colour, draft.head],
+  );
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   // The focus starts on the chosen colour, or on Close where nothing can be chosen.
@@ -114,12 +154,59 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
   useDialogFocus(box, asking ? keepRef : open ? first : closeRef, () => (asking ? keep() : close()));
 
   const pick = (next: Partial<LookDraft>) => {
-    setDraft((d) => ({ ...d, ...next }));
+    setDraft((d) => {
+      if (next.head !== undefined && !isCastHead(next.head)) return d;
+      return { ...d, ...next };
+    });
+    setError(null);
+  };
+  const pickHead = (head: CastHead) => {
+    if (!isCastHead(head)) return;
+    setDraft((d) => {
+      const plainNow = d.plain === true || d.accessory === "none";
+      return {
+        ...d,
+        head,
+        accessory: plainNow ? "none" : HEAD_DEFAULT_ACCESSORY[head],
+        ...(plainNow ? { plain: true } : { plain: false }),
+      };
+    });
+    setError(null);
+  };
+  const pickAccessory = (accessory: Accessory) => {
+    setDraft((d) => ({
+      ...d,
+      accessory,
+      plain: accessory === "none",
+    }));
+    setError(null);
+  };
+  const toggleWear = () => {
+    if (!open || saving) return;
+    setDraft((d) => {
+      const currentlyPlain = d.plain === true || d.accessory === "none";
+      const head = d.head && isCastHead(d.head) ? d.head : headForLegacyLook(d.colour, d.accessory).head;
+      if (currentlyPlain) {
+        return {
+          ...d,
+          head,
+          accessory: HEAD_DEFAULT_ACCESSORY[head],
+          plain: false,
+        };
+      }
+      return {
+        ...d,
+        head,
+        accessory: "none",
+        plain: true,
+      };
+    });
     setError(null);
   };
   // the logo has no colour name of the set to say, so Manut's face is read by its name
   const words = manut ? shown : lookWords(draft, shownId(member));
   const why = block ? t(BLOCK_WORDS[block]) : null;
+  const nameLen = Array.from(draft.name).length;
 
   return (
     <div className="upd-veil" data-testid="look-editor-veil" onMouseDown={(e) => e.target === e.currentTarget && close()}>
@@ -149,7 +236,9 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
             void save();
           }}
         >
-          <DrawnFace look={look} size={BIG} label={words} className="le-face" testId="look-preview" />
+          <div className="le-stage">
+            <DrawnFace look={look} size={BIG} label={words} className="le-face" testId="look-preview" />
+          </div>
           {!manut && (
             <div className="le-side">
               <fieldset className="le-set" disabled={!open || saving}>
@@ -173,6 +262,38 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
                 </div>
               </fieldset>
               <fieldset className="le-set" disabled={!open || saving}>
+                <legend>{t("team.look.head")}</legend>
+                <div className="le-head-bar">
+                  <div className="le-heads" data-testid="look-heads">
+                    {heads.map(({ h, look: headLook }) => (
+                      <label key={h} className="le-head" title={t(`team.look.head.${h}` as Key)}>
+                        <input
+                          type="radio"
+                          name={`${id}-head`}
+                          value={h}
+                          checked={activeHead === h}
+                          aria-label={t(`team.look.head.${h}` as Key)}
+                          onChange={() => pickHead(h)}
+                          data-testid={`look-head-${h}`}
+                        />
+                        <DrawnFace look={headLook} size={HEAD_PREVIEW} className="le-head-f" />
+                      </label>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!isPlain}
+                    disabled={!open || saving}
+                    className={`le-plain-toggle${isPlain ? "" : " le-on"}`}
+                    onClick={toggleWear}
+                    data-testid="look-plain-toggle"
+                  >
+                    {isPlain ? t("team.look.plain") : t("team.look.wear")}
+                  </button>
+                </div>
+              </fieldset>
+              <fieldset className="le-set" disabled={!open || saving}>
                 <legend>{t("face.accessory")}</legend>
                 <div className="le-accs">
                   {things.map(({ a, look: worn }) => (
@@ -181,8 +302,8 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
                         type="radio"
                         name={`${id}-thing`}
                         value={a}
-                        checked={draft.accessory === a}
-                        onChange={() => pick({ accessory: a })}
+                        checked={(isPlain ? "none" : draft.accessory) === a}
+                        onChange={() => pickAccessory(a)}
                         data-testid={`look-thing-${a}`}
                       />
                       <DrawnFace look={worn} size={SMALL} className="le-acc-f" />
@@ -192,11 +313,16 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
                 </div>
               </fieldset>
               <label className="le-name">
-                <span className="le-lbl">{t("face.name")}</span>
+                <span className="le-name-head">
+                  <span className="le-lbl">{t("face.name")}</span>
+                  <span className="le-count" data-testid="look-name-count">
+                    {t("team.look.nameCount", { n: nameLen, max: MAX_LOOK_NAME })}
+                  </span>
+                </span>
                 <input
                   className="le-in"
                   value={draft.name}
-                  maxLength={64}
+                  maxLength={MAX_LOOK_NAME}
                   placeholder={shownId(member)}
                   disabled={!open || saving}
                   readOnly={!renames}

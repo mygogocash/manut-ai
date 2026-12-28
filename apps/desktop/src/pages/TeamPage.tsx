@@ -30,6 +30,7 @@ import { usePlace } from "../palette/places";
 import { memberName } from "../lib/lead";
 import "./mission.css";
 import "./teamTiles.css";
+import "./teamU5.css";
 import { t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
@@ -41,7 +42,7 @@ import type { VaultSignIn } from "../runtime/connections";
 import { getStore, selectAsks, useStore } from "../state/store";
 import { MenuIcon } from "../sidebar/menuIcons";
 import { sayToast, withdrawToast } from "../ui/toasts";
-import { BUDDY } from "../ui/face";
+import { BUDDY, lookIn } from "../ui/face";
 import { useTeamReread } from "./useTeamReread";
 import { LOADING, load, type Load } from "./load";
 import { useFocusBack } from "./focusBack";
@@ -135,7 +136,7 @@ export interface TeamPauseProps {
 function PauseSide({ p, state }: { p: TeamPauseProps; state: TeamState }) {
   const words = pauseWords(state);
   return (
-    <section className="side2 tp-paused" aria-label={t(words.was)} data-testid="pause-side">
+    <section className="side2 tp-paused u5-pause-card" aria-label={t(words.was)} data-testid="pause-side">
       <h2 className="h2">{t(words.was)}</h2>
       {state.running.length === 0 && <p className="hint">{t("pause.noneRunning")}</p>}
       {state.running.map((j) => (
@@ -158,21 +159,37 @@ function PauseSide({ p, state }: { p: TeamPauseProps; state: TeamState }) {
   );
 }
 
-/** The question before everyone is paused. It opens before the connection can go, so its confirm waits while the page is offline, with the
- *  reason beside it: a press then could only fail. Keep working changes nothing and stays pressable (CodeRabbit, 5 Dec 2026). */
+/** The question before everyone is paused (aligned with U5 PauseAll): names whom it stops, splits what pauses vs what
+ *  stays safe into a clear checklist, and holds its confirm while offline with the reason beside it. Keep working changes
+ *  nothing and holds initial focus so a stray Enter keeps the team working. */
 function PauseQuestion({ p, state, offline }: { p: TeamPauseProps; state: TeamState; offline: boolean }) {
   const gone = goneOut(state.running);
   const names = memberNames(state.members, p.nameOf);
   const words = pauseWords(state);
   return (
-    <div className="dialog" role="dialog" aria-labelledby="pause-title" onKeyDown={(e) => e.key === "Escape" && p.onKeep()} data-testid="pause-dialog">
+    <div className="dialog u5-pause-dialog" role="dialog" aria-labelledby="pause-title" onKeyDown={(e) => e.key === "Escape" && p.onKeep()} data-testid="pause-dialog">
       <h3 id="pause-title">{t("pause.askTitle")}</h3>
-      <p>
+      <p className="u5-pause-lead">
         {t(words.stops(state.members.length), { names })} {routinesLine(state.routines)}
       </p>
-      <p>
-        {jobsLine(state.running.length)} {t(words.stays)}
-      </p>
+      <ul className="u5-pause-steps" data-testid="pause-steps">
+        <li className="u5-pause-step u5-stop">
+          <Icon name="pause" />
+          <span>
+            {jobsLine(state.running.length)} {t(words.stays)}
+          </span>
+        </li>
+        <li className="u5-pause-step u5-safe">
+          <Icon name="check" />
+          <span>
+            {t("pause.not1")} {t("pause.not2")}
+          </span>
+        </li>
+        <li className="u5-pause-step u5-safe">
+          <Icon name="check" />
+          <span>{t(words.keeps)}</span>
+        </li>
+      </ul>
       {gone.length > 0 && (
         <ul className="gone">
           {gone.map((g) => (
@@ -180,10 +197,6 @@ function PauseQuestion({ p, state, offline }: { p: TeamPauseProps; state: TeamSt
           ))}
         </ul>
       )}
-      <p className="mut small">
-        {t("pause.not1")} {t("pause.not2")}
-      </p>
-      <p className="mut small">{t(words.keeps)}</p>
       {offline && (
         <p className="mut small" role="status" data-testid="pause-confirm-offline">
           {t("team.why.offline")}
@@ -191,9 +204,7 @@ function PauseQuestion({ p, state, offline }: { p: TeamPauseProps; state: TeamSt
       )}
       <div className="chips">
         {/* Pausing… while the request is on its way, as Remove says Removing…: a held button that keeps its name reads as one that did
-            nothing (flows/team.md, "Pause everyone", Loading; item 359). The question is drawn only while the team is not paused, so a
-            request on its way is the pause, bar a Resume still out when another device resumed the team, which closes the question as
-            it answers. */}
+            nothing (flows/team.md, "Pause everyone", Loading; item 359). */}
         <button type="button" className="btn danger solid" disabled={p.ui.busy || offline} onClick={p.onPause} data-testid="pause-confirm">
           {p.ui.busy ? t("pause.pausing") : t("pause.button")}
         </button>
@@ -245,7 +256,7 @@ function RemoveQuestion({ r, jobs, holds }: { r: TeamRosterProps; jobs: readonly
   const words = removeBusyWords(holds);
   const note = holds === "routines" ? t(words.note, { keep: t("team.members.keep", { name }), stop: t("job.stop") }) : t(words.note);
   return (
-    <div className="dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && r.onKeep()} data-testid="team-remove-dialog">
+    <div className="dialog u5-remove-dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && r.onKeep()} data-testid="team-remove-dialog">
       <h3 id="team-remove-title">{t("team.members.removeQ", { name })}</h3>
       {jobs.length === 0 ? (
         <p>{t("team.members.removeBody", { name })}</p>
@@ -304,6 +315,31 @@ function TeamSay({ rows, reading }: { rows: readonly { name: string; displayName
 }
 
 
+/** Concise summary line above the tiles (U5 Team screen): member count, active/waiting counts, and paused status. */
+function TeamSummary({ members, paused }: { members: readonly TeamRow[]; paused: boolean }) {
+  if (members.length === 0) return null;
+  const working = members.filter((m) => m.status === "working").length;
+  const waiting = members.filter((m) => m.status === "needs").length;
+  return (
+    <p className="u5-summary" data-testid="team-summary">
+      <span>{members.length === 1 ? t("team.summary.members1") : t("team.summary.members", { n: members.length })}</span>
+      {working > 0 && (
+        <>
+          <span className="u5-summary-dot" aria-hidden="true" />
+          <span>{t("team.summary.working", { n: working })}</span>
+        </>
+      )}
+      {waiting > 0 && (
+        <>
+          <span className="u5-summary-dot" aria-hidden="true" />
+          <span>{t("team.summary.waiting", { n: waiting })}</span>
+        </>
+      )}
+      {paused && <span className="u5-summary-paused">{t("team.summary.paused")}</span>}
+    </p>
+  );
+}
+
 export function TeamView({
   members,
   pause,
@@ -324,6 +360,7 @@ export function TeamView({
   add: addIn,
   people,
   characters,
+  tints,
 }: {
   members: TeamRow[];
   /** the member just added to the team: its face waves once, while it has nothing else to show (item 322) */
@@ -341,6 +378,8 @@ export function TeamView({
   people?: ReactNode;
   /** custom characters roster rendered inside the centered page column */
   characters?: ReactNode;
+  /** validated allow-listed hex tint per member from their active look */
+  tints?: ReadonlyMap<string, string>;
   /** how reading the team stands (teamTiles.ts `teamLoad`) */
   load?: TeamLoad;
   /** when the team was last read (ms), for the offline line */
@@ -375,7 +414,7 @@ export function TeamView({
   // The lead, then who waits, then who works, over eight members; the order the team is listed in otherwise.
   const ordered = orderTiles(members);
   const notice = teamNotice(error, saved);
-  const grid = teamGrid({ members, ordered, add, ctx: { menu, joined, now, twice, offline, onMenu } });
+  const grid = teamGrid({ members, ordered, add, ctx: { menu, joined, now, twice, offline, tints, onMenu } });
   // A team of Manut alone: three roles to start with, each opening the dialog on that role.
   const suggest = suggestedRoles({ members, add });
   // The flow's Error: the team did not load, the members are still working, and Try again. Alone when there are no tiles to show, and
@@ -398,6 +437,7 @@ export function TeamView({
         {loadState === "unread" && <div className="tt-note">{loadError}</div>}
         {members.length ? (
           <>
+            <TeamSummary members={members} paused={paused} />
             {grid}
             {suggest}
           </>
@@ -621,7 +661,12 @@ function ShopTeam({ shop }: { shop: string | null }) {
     const name = lookBack.current;
     if (editing || !name) return;
     lookBack.current = null;
-    if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-testid="team-more-${name}"]`)?.focus();
+    if (!document.activeElement || document.activeElement === document.body) {
+      const target =
+        document.querySelector<HTMLElement>('[data-testid="member-edit-look"]') ??
+        document.querySelector<HTMLElement>(`[data-testid="team-more-${name}"]`);
+      target?.focus();
+    }
   }, [editing]);
   const closeLook = (didSave: boolean) => {
     lookBack.current = editing;
@@ -1093,6 +1138,8 @@ function ShopTeam({ shop }: { shop: string | null }) {
     </section>
   );
 
+  const tints = new Map<string, string>(rows.map((r) => [r.name, lookIn(s, r.name).ground]));
+
   return (
     <>
       {viewedMember ? (
@@ -1102,17 +1149,20 @@ function ShopTeam({ shop }: { shop: string | null }) {
           row={viewedMember}
           line={viewedRow?.line ?? null}
           nowMs={now}
+          tint={lookIn(s, viewedMember.name).ground}
           onBack={returnToSourceThread}
           onMessage={() => {
             if (activeOrigin) clearSpecialistOrigin(shop);
             void s.selectBot?.(viewedMember.name);
           }}
           specialist={specialistPanel}
+          {...(viewedMember.name !== BUDDY && !helped ? { onEditLook: () => openLook(viewedMember.name) } : {})}
           {...(viewedMember.name === BUDDY && !helped ? { onEditCharacter: () => setStudio({ open: true, editing: activeCharacter ?? null }) } : {})}
         />
       ) : (
         <TeamView
           members={rows}
+          tints={tints}
           nowMs={now}
           menu={menu}
           onMenu={setMenu}
