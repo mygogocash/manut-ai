@@ -89,4 +89,73 @@ describe("Bypass's card in a chat with Buddy", () => {
     await act(async () => on.click());
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
+
+  it("fades inert for 150ms when closed with open={false}, releases focus and Escape at once, reopens cleanly, and skips fade under reduced motion", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    try {
+      const opener = document.createElement("button");
+      opener.type = "button";
+      document.body.append(opener);
+      opener.focus();
+
+      await act(async () => {
+        root.render(
+          <SkipCard open agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      expect(document.activeElement).toBe(document.querySelector('[data-testid="skip-card-cancel"]'));
+
+      // Closing returns focus immediately while keeping the inert leaving ghost for 150ms.
+      await act(async () => {
+        root.render(
+          <SkipCard open={false} agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      expect(document.activeElement).toBe(opener);
+      expect(document.querySelector('[data-testid="skip-card"]')).toBeNull();
+      const leaving = document.querySelector<HTMLElement>('[data-testid="skip-card-leaving"]');
+      expect(leaving?.hasAttribute("data-leaving")).toBe(true);
+      await key("Escape");
+      expect(onCancel).not.toHaveBeenCalled();
+
+      // Reopen while still fading: mounts fresh without being removed by the old timer.
+      await act(async () => {
+        vi.advanceTimersByTime(60);
+      });
+      await act(async () => {
+        root.render(
+          <SkipCard open agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      expect(document.querySelector('[data-testid="skip-card"]')).not.toBeNull();
+      expect(document.querySelector('[data-testid="skip-card-leaving"]')).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(document.querySelector('[data-testid="skip-card"]')).not.toBeNull();
+
+      // Reduced motion removes immediately on close.
+      vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(prefers-reduced-motion: reduce)" }));
+      await act(async () => {
+        root.render(
+          <SkipCard open={false} agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      expect(document.querySelector('[data-testid="skip-card"]')).toBeNull();
+      expect(document.querySelector('[data-testid="skip-card-leaving"]')).toBeNull();
+      opener.remove();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 });

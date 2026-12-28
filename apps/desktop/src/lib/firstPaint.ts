@@ -37,8 +37,22 @@ export function stepsOf<P>(parents: readonly P[]): number[] {
   });
 }
 
+interface ListState {
+  keys: string;
+  tops: Map<string, number>;
+  scope: string;
+  width: number;
+}
+
+interface ActiveSlide {
+  anim: Animation;
+  dy: number;
+}
+
 const done = new WeakSet<Element>();
-const lists = new WeakMap<Element, { keys: string; tops: Map<string, number>; scope: string; width: number }>();
+const lists = new WeakMap<Element, ListState>();
+const runningSlides = new WeakMap<HTMLElement, ActiveSlide>();
+const listSlides = new WeakMap<Element, Map<string, ActiveSlide>>();
 
 
 /** Runs what the driver does for arrivals once; exported for the tests, which have no observer to wait on. */
@@ -85,28 +99,146 @@ export function arrive(): void {
 }
 
 const token = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-const ms = (v: string) => (v.endsWith("ms") ? parseFloat(v) : parseFloat(v) * 1000) || 250;
+const ms = (v: string, fallback: number) => {
+  const n = v.endsWith("ms") ? parseFloat(v) : v.endsWith("s") ? parseFloat(v) * 1000 : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
 
-function flip(): void {
-  for (const el of document.querySelectorAll<HTMLElement>("[data-flip-list]")) {
-    const base = el.getBoundingClientRect().top;
-    const nodes = new Map<string, HTMLElement>();
-    const tops = new Map<string, number>();
-    for (const c of el.querySelectorAll<HTMLElement>("[data-flip]")) {
-      const k = c.dataset.flip!;
-      nodes.set(k, c);
-      tops.set(k, c.getBoundingClientRect().top - base);
+/** Reads `--move-fade-out` from `:root` (0 under reduced motion), falling back to 150 ms so row leaves stay bound to motion.css. */
+export function fadeOutMs(): number {
+  if (prefersReducedMotion()) return 0;
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return 150;
+  return ms(token("--move-fade-out", "150ms"), 150);
+}
+
+function startSlide(node: HTMLElement, dy: number, duration: number, easing: string): Animation | undefined {
+  if (!node.animate) return undefined;
+  const frames = [{ transform: `translateY(${dy}px)` }, { transform: "none" }];
+  try {
+    return node.animate(frames, { duration, easing });
+  } catch {
+    // Fall back to the plain ease if an engine rejects the spring token value in WAAPI.
+    try {
+      return node.animate(frames, { duration, easing: token("--ease-plain", "ease-out") });
+    } catch {
+      return undefined;
     }
-    const keys = [...tops.keys()].join("\u0000");
+  }
+}
+
+function cancelSlide(listEl: Element, key: string, node: HTMLElement): void {
+  const active = runningSlides.get(node);
+  if (!active) return;
+  runningSlides.delete(node);
+  const byKey = listSlides.get(listEl);
+  if (byKey?.get(key) === active) byKey.delete(key);
+  try {
+    active.anim.cancel();
+  } catch {
+    /* animation already finished or detached */
+  }
+}
+
+/** Returns the current visual vertical offset (px) of a row mid-slide inside `listEl`, or 0 when resting.
+ *  Lets a row that leaves mid-slide fade out from its painted position rather than snapping to rest first. */
+export function flipOffset(listEl: Element | null, key: string): number {
+  if (!listEl) return 0;
+  const active = listSlides.get(listEl)?.get(key);
+  if (!active || active.anim.playState === "finished" || active.anim.playState === "idle") return 0;
+  const progress = active.anim.effect?.getComputedTiming?.().progress;
+  if (typeof progress !== "number" || !Number.isFinite(progress)) return 0;
+  return active.dy * (1 - Math.min(1, Math.max(0, progress)));
+}
+
+/** Runs what the driver does for FLIP list slides once; exported for unit tests. */
+export function flip(): void {
+  const still = prefersReducedMotion();
+  for (const el of document.querySelectorAll<HTMLElement>("[data-flip-list]")) {
+    const items = [...el.querySelectorAll<HTMLElement>("[data-flip]")].filter((c) => !c.hasAttribute("data-leaving"));
+    const keys = items.map((c) => c.dataset.flip!).join("\u0000");
     const scope = el.dataset.flipScope ?? "";
     const was = lists.get(el);
+
+    if (still) {
+      // With reduced motion on, stop any running slide immediately and record the resting layout tops.
+      for (const c of items) cancelSlide(el, c.dataset.flip!, c);
+      listSlides.delete(el);
+      const base = el.getBoundingClientRect().top;
+      const tops = new Map<string, number>();
+      for (const c of items) tops.set(c.dataset.flip!, c.getBoundingClientRect().top - base);
+      lists.set(el, { keys, tops, scope, width: innerWidth });
+      continue;
+    }
+
+    // Unrelated DOM mutations outside this list must not cancel or re-measure slides already in flight.
+    if (was && was.keys === keys && was.scope === scope && was.width === innerWidth) continue;
+
+    // Read each sliding row's painted top while its slide is still active, then stop its slide and read where it rests.
+    // The difference is the exact in-flight offset, so a second remove or an undo starts smoothly from where each row is now.
+    const baseBefore = el.getBoundingClientRect().top;
+    const visualTops = new Map<string, number>();
+    for (const c of items) {
+      const k = c.dataset.flip!;
+      if (runningSlides.has(c)) visualTops.set(k, c.getBoundingClientRect().top - baseBefore);
+    }
+
+    for (const c of items) cancelSlide(el, c.dataset.flip!, c);
+    const present = new Set(items.map((c) => c.dataset.flip!));
+    const prevSlides = listSlides.get(el);
+    if (prevSlides) {
+      for (const [k, active] of prevSlides) {
+        if (present.has(k)) continue;
+        try {
+          active.anim.cancel();
+        } catch {
+          /* detached */
+        }
+        prevSlides.delete(k);
+      }
+    }
+
+    const baseRest = el.getBoundingClientRect().top;
+    const nodes = new Map<string, HTMLElement>();
+    const tops = new Map<string, number>();
+    const inFlight = new Map<string, number>();
+    for (const c of items) {
+      const k = c.dataset.flip!;
+      const restTop = c.getBoundingClientRect().top - baseRest;
+      nodes.set(k, c);
+      tops.set(k, restTop);
+      const visual = visualTops.get(k);
+      if (visual !== undefined) inFlight.set(k, visual - restTop);
+    }
+
     lists.set(el, { keys, tops, scope, width: innerWidth });
-    // A new scope is another list; a different window width reflowed everything; reduced motion slides nothing.
-    if (!was || was.keys === keys || was.scope !== scope || was.width !== innerWidth || prefersReducedMotion()) continue;
-    // The plain ease and the Switch's time, from the stylesheet's own tokens: a layout that overshoots reflows twice.
-    const duration = ms(token("--move-switch", "0.25s"));
-    const easing = token("--ease-plain", "ease-out");
-    for (const [k, dy] of moved(was.tops, tops)) nodes.get(k)?.animate?.([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration, easing });
+    // A new scope is another list; a different window width reflowed everything.
+    if (!was || was.scope !== scope || was.width !== innerWidth) continue;
+
+    // Move tokens from motion.css (--move-move 360ms, --spring-move with no overshoot).
+    const duration = ms(token("--move-move", "360ms"), 360);
+    if (duration <= 0) continue;
+    const easing = token("--spring-move", token("--ease-plain", "ease-out"));
+
+    let byKey = listSlides.get(el);
+    if (!byKey) {
+      byKey = new Map();
+      listSlides.set(el, byKey);
+    }
+    for (const [k, dy] of moved(was.tops, tops, inFlight)) {
+      const node = nodes.get(k);
+      if (!node) continue;
+      const anim = startSlide(node, dy, duration, easing);
+      if (!anim) continue;
+      const entry: ActiveSlide = { anim, dy };
+      runningSlides.set(node, entry);
+      byKey.set(k, entry);
+      const clear = () => {
+        if (runningSlides.get(node) === entry) runningSlides.delete(node);
+        if (byKey.get(k) === entry) byKey.delete(k);
+      };
+      anim.onfinish = clear;
+      anim.oncancel = clear;
+    }
   }
 }
 

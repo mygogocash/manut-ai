@@ -9,6 +9,8 @@ import { modeLabel } from "../../sessions/controls";
 import { agentDef } from "../../sessions/agents";
 
 export interface SkipCardProps {
+  /** Whether the card is open (defaults to `true` for conditionally mounted callers). */
+  open?: boolean;
   /** the agent whose mode it is (`claude`, `codex`) */
   agent: string;
   mode: string;
@@ -20,12 +22,13 @@ export interface SkipCardProps {
   children?: ReactNode;
 }
 
-export function SkipCard({ agent, mode, scope, onCancel, onConfirm, children }: SkipCardProps) {
+export function SkipCard({ open = true, agent, mode, scope, onCancel, onConfirm, children }: SkipCardProps) {
   const name = modeLabel(mode, agent);
   const who = agentDef(agent).label;
   const lane = scope === "lane";
   return (
     <ConfirmDialog
+      open={open}
       title={t(lane ? "ctl.skip.title" : "box.skip.title", { mode: name })}
       testId="skip-card"
       onCancel={onCancel}
