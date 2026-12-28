@@ -166,6 +166,8 @@ test("NeedsYou, ApproveMoney, ApprovePost, ApproveEdit, ApproveLong, ApproveHelp
   const longCard = cards.filter({ hasText: "Send this reply to Khun A?" });
   await expect(longCard.locator('[data-choice="once"]')).toHaveText("Read it all");
 
+  // Wait for the M2 post-mount hold to settle so buttons show full resting contrast in screenshots.
+  await needsStill(page);
   await capture(page, testInfo, "needs-en-light-1440");
 
   // Dark mode capture in English.
@@ -186,6 +188,8 @@ test("NeedsYou, ApproveMoney, ApprovePost, ApproveEdit, ApproveLong, ApproveHelp
   await expect(page.getByTestId("review-dialog")).toBeVisible();
   await expect(page.getByTestId("review-amount")).toHaveText("฿12,800.00");
   await capture(page, testInfo, "review-en-light-1440");
+  // Restore focus inside the dialog after capture()'s blur before testing Escape close.
+  await page.locator('[data-testid="review-dialog"] h2').focus();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("review-dialog")).toHaveCount(0);
 
@@ -264,6 +268,7 @@ test("Thai 1440x900 light + dark, ApproveBatch (#1340 words), ApproveAfter recei
   await expect(moneyCard.getByTestId("card-facts")).toContainText("ยอดรวม");
   await expect(moneyCard.getByTestId("card-amount")).toHaveText("฿12,800.00");
 
+  await needsStill(page);
   await capture(page, testInfo, "needs-th-light-1440");
 
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
@@ -277,25 +282,71 @@ test("Thai 1440x900 light + dark, ApproveBatch (#1340 words), ApproveAfter recei
   await needsStill(page);
   await liveCard.locator('[data-choice="once"]').click();
   await expect(page.getByTestId("needs-ended").getByTestId("card-line")).toBeVisible();
+  await needsStill(page);
   await capture(page, testInfo, "after-th-light-1440");
 
-  // 390x844 mobile viewport in Thai (light + dark) with sidebar collapsed.
+  // 390x844 mobile viewport in Thai (light + dark) with sidebar collapsed, scrolled cleanly to top.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByTestId("menu-hide").click();
+  await page.evaluate(() => {
+    const body = document.querySelector(".mpage-body");
+    if (body) body.scrollTop = 0;
+  });
   await expect(batchCard).toBeVisible();
   const overflowTh390 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflowTh390).toBeLessThanOrEqual(1);
+  await needsStill(page);
   await capture(page, testInfo, "needs-th-light-390");
 
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await capture(page, testInfo, "needs-th-dark-390");
 
-  // 390x844 English + data-text="largest" (125%) check.
+  // 390x844 English + data-text="largest" (125%) check (re-emit mock events after reload).
+  await resetMock();
   await openApp(page, { theme: "dark", lang: "en", text: "largest" });
+  await mock("mock.emit", {
+    events: [
+      { event: "turn.start", bot: "kami" },
+      {
+        event: "approval.request",
+        bot: "kami",
+        request_id: "u4-en-b1",
+        title: "Reply to Khun Karn",
+        command: "Send on LINE",
+        how: "Send on LINE",
+        words: "New Year cookie gift boxes are ready at ฿320.00 each.",
+        revision: 1,
+        choices: ["once", "deny"],
+        kind: "reply",
+        member: "Nam",
+        member_id: "nam",
+        recipient: "Khun Karn",
+        batch_id: "u4-batch-en",
+      },
+      {
+        event: "approval.request",
+        bot: "kami",
+        request_id: "u4-en-b2",
+        title: "Reply to Khun Pear",
+        command: "Send on LINE",
+        how: "Send on LINE",
+        words: "Delivery to Khon Kaen arrives by 30 Dec. Shipping is ฿60.00.",
+        revision: 1,
+        choices: ["once", "deny"],
+        kind: "reply",
+        member: "Nam",
+        member_id: "nam",
+        recipient: "Khun Pear",
+        batch_id: "u4-batch-en",
+      },
+    ],
+  });
   await page.getByTestId("menu-needs").click();
   await page.getByTestId("menu-hide").click();
   await expect(page.getByTestId("card-grouped-reply")).toBeVisible();
+  await expect(page.getByTestId("card-batch-send")).toHaveText("Send both");
   const overflowEnLargest = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflowEnLargest).toBeLessThanOrEqual(1);
+  await needsStill(page);
   await capture(page, testInfo, "needs-en-dark-largest-390");
 });

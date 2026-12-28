@@ -193,6 +193,13 @@
   gap: 6px;
 }
 
+/* Keep MessageBox flush inside each grouped-reply inset panel rather than inheriting .card .card-msg padding. */
+.card.card-batch .card-batch-item .card-msg {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .card.card-batch .card-batch-recipient {
   font-size: var(--fs-13);
   line-height: 1.5;

@@ -106,10 +106,11 @@ describe("U4 stylesheet hygiene and deterministic cascade order", () => {
     // Every :hover rule gated inside @media (hover: hover).
     const withoutHoverMedia = css.replace(/@media\s*\(hover:\s*hover\)\s*\{[\s\S]*?\n\}/g, "");
     expect(withoutHoverMedia).not.toMatch(/:hover\b/);
-    // Concentric radii present.
+    // Concentric radii present, and grouped-reply inset messages reset padding/background.
     expect(css).toContain("border-radius: var(--rad-xl)");
     expect(css).toContain("border-radius: var(--rad)");
     expect(css).toContain("border-radius: var(--rad-pill)");
+    expect(css).toMatch(/\.card\.card-batch\s+\.card-batch-item\s+\.card-msg\s*\{[^}]*padding:\s*0;[^}]*background:\s*transparent;/);
   });
 });
 
