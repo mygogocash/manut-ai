@@ -345,7 +345,8 @@
 
 /* ---- Chat composer (ChatNew, ChatAsk, ChatOne, ChatResult, ChatStop, ChatCut) ---------------- */
 .pane .cw .composer {
-  padding: 14px 16px 12px 18px;
+  /* Keep 12px inline padding so the + button stays within 14px of the composer's left edge. */
+  padding: 12px 12px 10px;
   border-radius: var(--rad-xl);
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
