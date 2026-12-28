@@ -1454,10 +1454,38 @@ fn vision_error_or_timeout_fails_closed_with_no_picture_in_look_and_snap() {
     assert!(sn.picture.is_none() && sn.no_picture, "snapshot must fail closed when Vision fails: {sn:?}");
 }
 
+/// Serializes live Apple Vision OCR tests on macOS and runs one synchronous warmup scan before any timed
+/// `scan_links_in_frame` call so virtualized runners finish one-time CoreML/E5RT CPU compilation outside the
+/// 1-second fail-closed scan budget and never contend for `ACTIVE_VISION_SCANS` slots across parallel test threads.
+#[cfg(target_os = "macos")]
+fn lock_and_warm_macos_vision() -> std::sync::MutexGuard<'static, ()> {
+    static MACOS_VISION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static MACOS_VISION_WARM: std::sync::Once = std::sync::Once::new();
+
+    let guard = MACOS_VISION_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    MACOS_VISION_WARM.call_once(|| {
+        // Render a small text line so warmup exercises both text detection and text recognition models as well as
+        // barcode detection on CPU-only virtualized macOS runners.
+        let warmup = super::vision::macos::render_text_lines_rgba(
+            240,
+            80,
+            [0.0, 0.0, 240.0, 80.0],
+            [245, 245, 245, 255],
+            &[("Warmup 123", 16.0, 24.0, 18.0)],
+            false,
+        );
+        let _ = super::vision::macos::read_all_strings(&warmup);
+    });
+    guard
+}
+
 /// A clean window with no links and no sensitive fields comes back completely unpainted (pixel-for-pixel identical)
 /// through both `get_app_state { picture: true }` and `snap::take` (including on-device Apple Vision on macOS).
 #[test]
 fn clean_window_comes_back_unpainted_in_look_and_snap() {
+    #[cfg(target_os = "macos")]
+    let _vision_guard = lock_and_warm_macos_vision();
+
     let s = Arc::new(Stand::new());
     // Replace TextEdit window 0 with clean controls only (no password field, no sensitive numbers, no links).
     s.add_window(
@@ -1587,17 +1615,16 @@ fn look_handle(_r: &Room, s: &Stand, pid: i32, idx: usize) -> Handle {
 fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
     use super::vision::macos::{read_all_strings, render_qr_rgba, render_text_lines_rgba, scan_links_in_frame};
 
-    // Quick sanity check that Vision's 0-duration and 1ns non-zero budgets both fail closed (`recv_timeout`).
-    let tiny = RgbaFrame::new_solid(64, 64, [0.0, 0.0, 64.0, 64.0], [240, 240, 240, 255]);
-    assert!(scan_links_in_frame(&tiny, Duration::ZERO).is_err());
-    assert!(scan_links_in_frame(&tiny, Duration::from_nanos(1)).is_err());
+    let _vision_guard = lock_and_warm_macos_vision();
 
     let paths = ["/approve/", "/delete/", "/join/"];
     for case in 0..60usize {
         let kind = case / 10; // 0=single, 1=split, 2=half-scrolled, 3=percent-encoded, 4=photo, 5=QR
         let sub = case % 10;
         let path = paths[case % paths.len()];
-        let token = format!("K{case:02}Z9X{sub}Q99");
+        // Use OCR-unambiguous uppercase letters (avoiding Z/2 and Q/0 confusion at 16pt) while keeping the
+        // 10-character mixed alphanumeric token format intact.
+        let token = format!("K{case:02}M9X{sub}H99");
         let full_url = format!("https://app.manut.xyz{path}{token}");
 
         let s = Arc::new(Stand::new());
@@ -1784,6 +1811,15 @@ fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
             );
         }
     }
+
+    // Verify after all 60 timed cases that Vision's 0-duration and 1 ns budgets both fail closed (`recv_timeout`),
+    // so the detached worker from the 1 ns probe never competes with timed scans for CPU or concurrency slots.
+    let tiny = RgbaFrame::new_solid(64, 64, [0.0, 0.0, 64.0, 64.0], [240, 240, 240, 255]);
+    assert!(scan_links_in_frame(&tiny, Duration::ZERO).is_err());
+    assert!(scan_links_in_frame(&tiny, Duration::from_nanos(1)).is_err());
+    // Run one synchronous Vision pass on the same tiny frame before dropping `_vision_guard` so the detached
+    // 1 ns probe thread finishes and releases its slot before any other macOS Vision test runs.
+    let _ = read_all_strings(&tiny);
 }
 
 /// Compiles and launches the repo's `.accessory` background `computer_fixture.swift` (zero focus stealing), calls
