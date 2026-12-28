@@ -1,16 +1,18 @@
 /* U8 Code area restyle (CodeFirst, CodeSimple, CodeDev, CodeReview).
    Layered in one dedicated stylesheet so existing shared CSS files stay untouched with zero merge
-   conflicts. Uses only semantic radius, colour, font and type-scale tokens (--rad-*, --fs-*,
-   --lh-*, --font, --mono) with zero hardcoded corner pixels, zero font sizes under 13px under the
-   default font, zero raw motion curves, and zero changes to lanes, terminals, or review flows. */
+   conflicts. Every selector carries :root specificity so these rules deterministically outrank
+   lazy-loaded base stylesheets regardless of bundle chunk order. Uses only semantic radius, colour,
+   font and type-scale tokens (--rad-*, --fs-*, --lh-*, --font, --mono) with zero hardcoded corner
+   pixels, zero font sizes under 13px under the default font, zero raw motion curves, and zero
+   changes to lanes, terminals, or review flows. */
 
 /* ---- CodeFirst: first visit cards and setup controls (FirstVisit.tsx) ------------------------ */
-.code-preferences {
+:root .code-preferences {
   gap: 18px;
   font-family: var(--font);
 }
 
-.code-preferences .code-choice {
+:root .code-preferences .code-choice {
   padding: 20px 22px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-xl);
@@ -18,26 +20,26 @@
   box-shadow: var(--aui-shadow-card);
 }
 
-.code-preferences .code-choice h2 {
+:root .code-preferences .code-choice h2 {
   font-size: var(--fs-17);
   font-weight: 500;
   line-height: var(--lh-thai-wrap, 1.4);
   color: var(--aui-ink);
 }
 
-.code-preferences .code-choice.kitp > .mut,
-.code-preferences .code-choice.kitp .lv {
+:root .code-preferences .code-choice.kitp > .mut,
+:root .code-preferences .code-choice.kitp .lv {
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
 
-.code-preferences .code-entry-grid {
+:root .code-preferences .code-entry-grid {
   gap: 14px;
   margin-top: 14px;
 }
 
-.code-preferences .code-entry-card {
+:root .code-preferences .code-entry-card {
   gap: 8px;
   min-height: 92px;
   padding: 18px 20px;
@@ -48,35 +50,35 @@
 }
 
 @media (hover: hover) {
-  .code-preferences .code-entry-card:hover {
+  :root .code-preferences .code-entry-card:hover {
     background: var(--hov);
   }
 }
 
-.code-preferences .code-entry-card[aria-checked="true"] {
+:root .code-preferences .code-entry-card[aria-checked="true"] {
   border-color: var(--aui-ink);
   background: var(--soft);
   box-shadow: inset 0 0 0 1px var(--aui-ink);
 }
 
-.code-entry-ic {
+:root .code-entry-ic {
   color: var(--aui-ink);
   margin-bottom: 2px;
 }
 
-.code-entry-title {
+:root .code-entry-title {
   font-size: var(--fs-16);
   font-weight: 500;
   line-height: var(--lh-thai-wrap, 1.4);
 }
 
-.code-entry-hint {
+:root .code-entry-hint {
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
 
-.code-dest {
+:root .code-dest {
   gap: 10px;
   margin-top: 14px;
   padding: 16px 18px;
@@ -85,52 +87,52 @@
   background: var(--soft);
 }
 
-.code-dest-h {
+:root .code-dest-h {
   font-size: var(--fs-14);
   font-weight: 500;
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-ink);
 }
 
-.code-dest-dl {
+:root .code-dest-dl {
   gap: 8px;
 }
 
-.code-dest-dl dt,
-.code-dest-dl dd {
+:root .code-dest-dl dt,
+:root .code-dest-dl dd {
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
 }
 
-.code-dest-path {
+:root .code-dest-path {
   font-family: var(--mono);
   font-size: var(--fs-12);
   line-height: var(--lh-code, 1.6);
   color: var(--aui-muted);
 }
 
-.code-dest-sub {
+:root .code-dest-sub {
   font-size: var(--fs-12-5);
   line-height: var(--lh-cut, 1.5);
 }
 
-.code-perm {
+:root .code-perm {
   gap: 8px;
   margin-top: 14px;
 }
 
-.code-perm-summary {
+:root .code-perm-summary {
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-ink);
 }
 
-.code-scope-toggle {
+:root .code-scope-toggle {
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
 }
 
-.code-scope-details {
+:root .code-scope-details {
   gap: 8px;
   padding: 12px 14px;
   border: 1px solid var(--aui-border);
@@ -138,13 +140,13 @@
   background: var(--aui-surface);
 }
 
-.code-scope-details p {
+:root .code-scope-details p {
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
 
-.code-choice select {
+:root .code-choice select {
   padding: 8px 12px;
   border: 1px solid var(--aui-border-strong);
   border-radius: var(--rad);
@@ -155,11 +157,11 @@
   line-height: var(--lh-cut, 1.5);
 }
 
-.code-choice-agents {
+:root .code-choice-agents {
   gap: 8px;
 }
 
-.code-choice-agents button {
+:root .code-choice-agents button {
   padding: 12px 16px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-lg);
@@ -168,24 +170,24 @@
 }
 
 @media (hover: hover) {
-  .code-choice-agents button:hover {
+  :root .code-choice-agents button:hover {
     background: var(--hov);
   }
 }
 
-.code-choice-agents button[aria-pressed="true"] {
+:root .code-choice-agents button[aria-pressed="true"] {
   border-color: var(--aui-ink);
   background: var(--soft);
   box-shadow: inset 0 0 0 1px var(--aui-ink);
 }
 
-.code-choice button:focus-visible,
-.code-choice select:focus-visible {
+:root .code-choice button:focus-visible,
+:root .code-choice select:focus-visible {
   outline: 2px solid var(--aui-focus);
   outline-offset: 2px;
 }
 
-.code-preferences .k-btn {
+:root .code-preferences .k-btn {
   border-radius: var(--rad-pill);
   min-height: 36px;
   padding: 6px 16px;
@@ -194,14 +196,14 @@
 }
 
 /* ---- View switch and Kit dial (CodeViewSwitch.tsx, KitPanel.tsx) ----------------------------- */
-.k-seg.ui-modes {
+:root .k-seg.ui-modes {
   padding: 3px;
   border-radius: var(--rad-pill);
   border-color: var(--aui-border);
   background: var(--aui-subtle);
 }
 
-.k-seg .ui-mode {
+:root .k-seg .ui-mode {
   min-height: 30px;
   padding: 0 14px;
   border-radius: var(--rad-pill);
@@ -209,15 +211,15 @@
   line-height: var(--lh-cut, 1.5);
 }
 
-.k-seg .ui-mode[aria-checked="true"],
-.k-seg .ui-mode[aria-pressed="true"] {
+:root .k-seg .ui-mode[aria-checked="true"],
+:root .k-seg .ui-mode[aria-pressed="true"] {
   background: var(--aui-surface);
   color: var(--aui-ink);
   font-weight: 500;
   box-shadow: 0 0 0 1px var(--aui-border);
 }
 
-.kitp .dial {
+:root .kitp .dial {
   gap: 4px;
   padding: 4px;
   border: 1px solid var(--aui-border);
@@ -225,30 +227,30 @@
   background: var(--aui-subtle);
 }
 
-.kitp .dial button {
+:root .kitp .dial button {
   border-radius: var(--rad-pill);
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
 }
 
-.kitp .dial button[aria-pressed="true"] {
+:root .kitp .dial button[aria-pressed="true"] {
   background: var(--aui-surface);
   color: var(--aui-ink);
   font-weight: 500;
   box-shadow: 0 0 0 1px var(--aui-border);
 }
 
-.kitp .dial button:focus-visible {
+:root .kitp .dial button:focus-visible {
   outline: 2px solid var(--aui-focus);
   outline-offset: 2px;
 }
 
 /* ---- CodeSimple: owner cards, next step, and preview pane (OwnerWork.tsx, OwnerPreviewPane.tsx) */
-.kitp .room-cards {
+:root .kitp .room-cards {
   gap: 14px;
 }
 
-.kitp .room-card-in {
+:root .kitp .room-card-in {
   gap: 10px;
   padding: 18px 20px;
   border: 1px solid var(--aui-border);
@@ -257,42 +259,42 @@
   box-shadow: var(--aui-shadow-card);
 }
 
-.kitp .room-card-t {
+:root .kitp .room-card-t {
   font-size: var(--fs-15);
   font-weight: 500;
   line-height: var(--lh-thai-wrap, 1.4);
   color: var(--aui-ink);
 }
 
-.kitp .room-card-t.unread {
+:root .kitp .room-card-t.unread {
   font-weight: 600;
 }
 
-.kitp .room-card .k-tag {
+:root .kitp .room-card .k-tag {
   border-radius: var(--rad-pill);
   padding: 1px 10px;
   line-height: var(--lh-cut, 1.5);
 }
 
-.kitp .room-bar {
+:root .kitp .room-bar {
   height: 6px;
   border-radius: var(--rad-pill);
   background: var(--aui-subtle);
 }
 
-.kitp .room-card-line {
+:root .kitp .room-card-line {
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
 
-.kitp .room-card-req {
+:root .kitp .room-card-req {
   font-size: var(--fs-12-5);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
 
-.kitp .room-card .k-btn {
+:root .kitp .room-card .k-btn {
   border-radius: var(--rad-pill);
   min-height: 36px;
   padding: 6px 16px;
@@ -300,80 +302,80 @@
   line-height: var(--lh-cut, 1.5);
 }
 
-.mpage .room-skel {
+:root .mpage .room-skel {
   gap: 14px;
 }
 
-.mpage .room-skel-card {
+:root .mpage .room-skel-card {
   padding: 18px 20px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-xl);
   background: var(--aui-surface);
 }
 
-.mpage .next .next-head-compact h2 {
+:root .mpage .next .next-head-compact h2 {
   font-size: var(--fs-15);
   font-weight: 500;
   line-height: var(--lh-thai-wrap, 1.4);
 }
 
-.mpage .next .next-head-compact p {
+:root .mpage .next .next-head-compact p {
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
 }
 
-.next-sugg .k-chip {
+:root .next-sugg .k-chip {
   border-radius: var(--rad-pill);
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
 }
 
-.lane-open {
+:root .lane-open {
   border-radius: var(--rad);
   line-height: var(--lh-cut, 1.5);
 }
 
-.ss-owner-preview-toggle {
+:root .ss-owner-preview-toggle {
   border-radius: var(--rad-pill);
   min-height: 34px;
   padding: 0 14px;
   line-height: var(--lh-cut, 1.5);
 }
 
-.lp-owner-pane .lp-term-head {
+:root .lp-owner-pane .lp-term-head {
   padding: 8px 12px;
   border-radius: var(--rad);
   background: var(--aui-subtle);
 }
 
-.lp-owner-pane .lp-term-title {
+:root .lp-owner-pane .lp-term-title {
   font-size: var(--fs-13-5);
   font-weight: 500;
   line-height: var(--lh-cut, 1.5);
 }
 
-.lp-owner-pane .lp-box {
+:root .lp-owner-pane .lp-box {
   padding: 16px 18px;
   border-radius: var(--rad-xl);
 }
 
-.lp-owner-pane .lp-page {
+:root .lp-owner-pane .lp-page {
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-lg);
 }
 
 /* ---- CodeDev: workspace tabs, lane list/board, sessions, tasks, and terminal panel ----------- */
-.mpage .dev-ws .dev-ws-strip {
+:root .mpage .dev-ws .dev-ws-strip {
   padding: 8px 20px;
   border-bottom: 1px solid var(--aui-border);
   background: var(--main);
 }
 
-.mpage .dev-ws .dev-ws-tabs {
+:root .mpage .dev-ws .dev-ws-tabs {
   gap: 6px;
 }
 
-.mpage .dev-ws .dev-ws-tab {
+:root .mpage .dev-ws .dev-ws-tab {
   min-height: 32px;
   padding: 4px 13px;
   border: 1px solid transparent;
@@ -384,13 +386,13 @@
 }
 
 @media (hover: hover) {
-  .mpage .dev-ws .dev-ws-tab:hover {
+  :root .mpage .dev-ws .dev-ws-tab:hover {
     background: var(--hov);
     color: var(--aui-ink);
   }
 }
 
-.mpage .dev-ws .dev-ws-tab.on {
+:root .mpage .dev-ws .dev-ws-tab.on {
   background: var(--aui-surface);
   border-color: var(--aui-border);
   color: var(--aui-ink);
@@ -398,24 +400,24 @@
   box-shadow: 0 1px 2px rgba(17, 17, 16, 0.08);
 }
 
-.mpage .dev-ws .dev-ws-tab:focus-visible {
+:root .mpage .dev-ws .dev-ws-tab:focus-visible {
   outline: 2px solid var(--aui-focus);
   outline-offset: 2px;
 }
 
-.kitp .k-btn {
+:root .kitp .k-btn {
   border-radius: var(--rad-pill);
   line-height: var(--lh-cut, 1.5);
 }
 
-.kitp .band {
+:root .kitp .band {
   border-radius: var(--rad);
   font-size: var(--fs-13);
   font-weight: 500;
   line-height: var(--lh-cut, 1.5);
 }
 
-.kitp .band select {
+:root .kitp .band select {
   padding: 4px 8px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-sm);
@@ -425,7 +427,7 @@
   line-height: var(--lh-cut, 1.5);
 }
 
-.kitp .lanes {
+:root .kitp .lanes {
   gap: 0;
   padding: 6px 8px;
   border: 1px solid var(--aui-border);
@@ -433,20 +435,20 @@
   background: var(--aui-surface);
 }
 
-.kitp .lanes > .lane-rowed + .lane-rowed {
+:root .kitp .lanes > .lane-rowed + .lane-rowed {
   border-top: 1px solid var(--aui-border);
 }
 
-.kitp .lane-rowed .lane-line .rowl {
+:root .kitp .lane-rowed .lane-line .rowl {
   border-radius: var(--rad);
 }
 
-.kitp .lane-rowed .lane-line .l1 {
+:root .kitp .lane-rowed .lane-line .l1 {
   line-height: var(--lh-cut, 1.5);
 }
 
-.kitp .lane .lane-branch,
-.ss-head-lane .lane-branch {
+:root .kitp .lane .lane-branch,
+:root .ss-head-lane .lane-branch {
   padding: 1px 8px;
   border-radius: var(--rad-sm);
   background: var(--soft);
@@ -456,17 +458,17 @@
   color: var(--aui-muted);
 }
 
-.kitp .lane-rowed .lane-diff {
+:root .kitp .lane-rowed .lane-diff {
   font-family: var(--font-num, var(--mono));
   font-variant-numeric: tabular-nums;
 }
 
-.kitp .lane-rowed .lane-time {
+:root .kitp .lane-rowed .lane-time {
   font-family: var(--font-num, var(--font));
   font-variant-numeric: tabular-nums;
 }
 
-.kitp .lane-rowed .lane-next {
+:root .kitp .lane-rowed .lane-next {
   padding: 2px 12px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-pill);
@@ -478,207 +480,207 @@
 }
 
 @media (hover: hover) {
-  .kitp .lane-rowed .lane-next:hover {
+  :root .kitp .lane-rowed .lane-next:hover {
     background: var(--hov);
   }
 }
 
-.kitp .lane-rowed .lane-next:focus-visible,
-.kitp .lane-rowed .lane-chev:focus-visible {
+:root .kitp .lane-rowed .lane-next:focus-visible,
+:root .kitp .lane-rowed .lane-chev:focus-visible {
   outline: 2px solid var(--aui-focus);
   outline-offset: 2px;
 }
 
-.kitp .lane-column .lane {
+:root .kitp .lane-column .lane {
   padding: 8px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-lg);
   background: var(--aui-surface);
 }
 
-.kitp .lane-evidence,
-.kitp .lane-overlap,
-.cap-panel {
+:root .kitp .lane-evidence,
+:root .kitp .lane-overlap,
+:root .cap-panel {
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-xl);
   background: var(--aui-surface);
 }
 
-.kitp .banner,
-.kitp .bb,
-.kitp .lane-attention-empty,
-.cap-bar,
-.cap-row {
+:root .kitp .banner,
+:root .kitp .bb,
+:root .kitp .lane-attention-empty,
+:root .cap-bar,
+:root .cap-row {
   border-radius: var(--rad-lg);
 }
 
-.kitp .lane-attention-select {
+:root .kitp .lane-attention-select {
   padding: 4px 12px;
   border-radius: var(--rad-pill);
   line-height: var(--lh-cut, 1.5);
 }
 
-.kitp .lane-attention-reason {
+:root .kitp .lane-attention-reason {
   border-radius: var(--rad-pill);
   line-height: var(--lh-cut, 1.5);
 }
 
 /* Sessions & bottom terminal panel chrome */
-.ss-pop,
-.rw-pop {
+:root .ss-pop,
+:root .rw-pop {
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-lg);
   box-shadow: var(--aui-shadow-card);
 }
 
-.ss-item,
-.ss-start,
-.ss-confirm,
-.rw-turn {
+:root .ss-item,
+:root .ss-start,
+:root .ss-confirm,
+:root .rw-turn {
   border-radius: var(--rad);
   line-height: var(--lh-cut, 1.5);
 }
 
-.ss-plus,
-.ss-back,
-.ss-x,
-.ss-btn,
-.rw-open {
+:root .ss-plus,
+:root .ss-back,
+:root .ss-x,
+:root .ss-btn,
+:root .rw-open {
   border-radius: var(--rad-sm);
 }
 
-.rw-go {
+:root .rw-go {
   border-radius: var(--rad-pill);
   padding: 0 14px;
   line-height: var(--lh-cut, 1.5);
 }
 
-.rw-note,
-.rw-err {
+:root .rw-note,
+:root .rw-err {
   border-radius: var(--rad-lg);
   line-height: var(--lh-cut, 1.5);
 }
 
-.termpanel {
+:root .termpanel {
   border-top: 1px solid var(--aui-border);
 }
 
-.termpanel-bar {
+:root .termpanel-bar {
   background: var(--aui-surface);
   border-bottom: 1px solid var(--aui-border);
 }
 
-.termpanel-tab {
+:root .termpanel-tab {
   border-radius: var(--rad-sm);
 }
 
-.termpanel-ib,
-.termpanel-tab-x {
+:root .termpanel-ib,
+:root .termpanel-tab-x {
   border-radius: var(--rad-pill);
 }
 
-.termpanel-away-return {
+:root .termpanel-away-return {
   border-radius: var(--rad-pill);
   padding: 4px 12px;
 }
 
-.script-bar {
+:root .script-bar {
   border-bottom: 1px solid var(--aui-border);
   background: var(--aui-surface);
 }
 
-.script-sheet {
+:root .script-sheet {
   border-radius: var(--rad-lg);
 }
 
-.script-sheet input,
-.script-sheet select,
-.script-sheet textarea {
+:root .script-sheet input,
+:root .script-sheet select,
+:root .script-sheet textarea {
   padding: 6px 10px;
   border: 1px solid var(--aui-border-strong);
   border-radius: var(--rad);
   line-height: var(--lh-cut, 1.5);
 }
 
-.script-sheet input:focus-visible,
-.script-sheet select:focus-visible,
-.script-sheet textarea:focus-visible {
+:root .script-sheet input:focus-visible,
+:root .script-sheet select:focus-visible,
+:root .script-sheet textarea:focus-visible {
   outline: 2px solid var(--aui-focus);
   outline-offset: 2px;
 }
 
-.hp-card {
+:root .hp-card {
   padding: 18px 20px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-xl);
   box-shadow: var(--aui-shadow-card);
 }
 
-.hp-btn {
+:root .hp-btn {
   min-height: 36px;
   padding: 0 16px;
   border-radius: var(--rad-pill);
   line-height: var(--lh-cut, 1.5);
 }
 
-.tfind {
+:root .tfind {
   border: 1px solid var(--aui-border);
   border-radius: var(--rad);
   box-shadow: var(--aui-shadow-card);
 }
 
-.tfind-b,
-.term-linktip {
+:root .tfind-b,
+:root .term-linktip {
   border-radius: var(--rad-sm);
 }
 
 /* Tasks page & Pulls view chrome */
-.tk-work-summary,
-.tk-work-state,
-.tk-work-row {
+:root .tk-work-summary,
+:root .tk-work-state,
+:root .tk-work-row {
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-xl);
 }
 
-.tk-work-act,
-.tk-btn,
-.tk-repo,
-.tk-search,
-.tk-seg,
-.tk-seg button,
-.tk-src-b {
+:root .tk-work-act,
+:root .tk-btn,
+:root .tk-repo,
+:root .tk-search,
+:root .tk-seg,
+:root .tk-seg button,
+:root .tk-src-b {
   border-radius: var(--rad-pill);
   line-height: var(--lh-cut, 1.5);
 }
 
-.tk-agent select {
+:root .tk-agent select {
   border-radius: var(--rad-sm);
 }
 
-.tk-row {
+:root .tk-row {
   border-radius: var(--rad);
   line-height: var(--lh-cut, 1.5);
 }
 
-.prs .band {
+:root .prs .band {
   border-radius: var(--rad);
   font-weight: 500;
   line-height: var(--lh-cut, 1.5);
 }
 
-.prs .rowl {
+:root .prs .rowl {
   border-radius: var(--rad);
   line-height: var(--lh-cut, 1.5);
 }
 
-.prs .k-btn {
+:root .prs .k-btn {
   min-height: 36px;
   padding: 6px 16px;
   border-radius: var(--rad-pill);
   line-height: var(--lh-cut, 1.5);
 }
 
-.prs-action-editor {
+:root .prs-action-editor {
   padding: 16px 18px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-xl);
@@ -686,7 +688,7 @@
 }
 
 /* ---- CodeReview: review/merge ask cards, diff pane, files, and notes (Review.tsx, LanePane.tsx) */
-.review.review .rv-panel {
+:root .review.review .rv-panel {
   gap: 12px;
   padding: 18px 20px;
   border: 1px solid var(--aui-border);
@@ -695,33 +697,33 @@
   box-shadow: var(--aui-shadow-card);
 }
 
-.review.review .rv-panel.warn {
+:root .review.review .rv-panel.warn {
   border-color: var(--aui-border);
   background: var(--warnbg);
 }
 
-.review.review .rv-h {
+:root .review.review .rv-h {
   font-size: var(--fs-16);
   font-weight: 500;
   line-height: var(--lh-thai-wrap, 1.4);
   color: var(--aui-ink);
 }
 
-.review.review dl {
+:root .review.review dl {
   gap: 6px 14px;
   font-size: var(--fs-14);
   line-height: var(--lh-cut, 1.5);
 }
 
-.review.review dt {
+:root .review.review dt {
   color: var(--aui-muted);
 }
 
-.review.review dd {
+:root .review.review dd {
   color: var(--aui-ink);
 }
 
-.review.review .rv-text {
+:root .review.review .rv-text {
   padding: 12px 14px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad);
@@ -731,9 +733,9 @@
   line-height: var(--lh-code, 1.6);
 }
 
-.review.review input[type="text"],
-.review.review textarea,
-.review.review select {
+:root .review.review input[type="text"],
+:root .review.review textarea,
+:root .review.review select {
   padding: 8px 12px;
   border: 1px solid var(--aui-border-strong);
   border-radius: var(--rad);
@@ -742,21 +744,21 @@
   line-height: var(--lh-cut, 1.5);
 }
 
-.review.review input[type="text"]:focus-visible,
-.review.review textarea:focus-visible,
-.review.review select:focus-visible {
+:root .review.review input[type="text"]:focus-visible,
+:root .review.review textarea:focus-visible,
+:root .review.review select:focus-visible {
   outline: 2px solid var(--aui-focus);
   outline-offset: 2px;
 }
 
-.review.review .rv-why {
+:root .review.review .rv-why {
   font-size: var(--fs-13-5);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-danger);
 }
 
-.review .rv-actions .k-btn,
-.pr-merge .k-btn {
+:root .review .rv-actions .k-btn,
+:root .pr-merge .k-btn {
   border-radius: var(--rad-pill);
   min-height: 36px;
   padding: 6px 16px;
@@ -764,38 +766,38 @@
   line-height: var(--lh-cut, 1.5);
 }
 
-.ss-step-btn.k-btn {
+:root .ss-step-btn.k-btn {
   border-radius: var(--rad-pill);
   min-height: 34px;
   padding: 4px 14px;
   line-height: var(--lh-cut, 1.5);
 }
 
-.review .np-repo-list {
+:root .review .np-repo-list {
   border-radius: var(--rad-lg);
 }
 
-.review .np-bar {
+:root .review .np-bar {
   border-radius: var(--rad-pill);
 }
 
-.lpane {
+:root .lpane {
   background: var(--main);
   border-left: 1px solid var(--aui-border);
 }
 
-.lpane .box {
+:root .lpane .box {
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-xl);
   background: var(--aui-surface);
 }
 
-.lpane .lp-box {
+:root .lpane .lp-box {
   padding: 14px 16px;
   gap: 6px;
 }
 
-.lpane .lp-lines {
+:root .lpane .lp-lines {
   padding: 10px 12px;
   border-radius: var(--rad);
   background: var(--soft);
@@ -804,58 +806,58 @@
   line-height: var(--lh-code, 1.6);
 }
 
-.lpane .k-btn,
-.rnb .k-btn,
-.dg-bar .k-btn,
-.rc .k-btn {
+:root .lpane .k-btn,
+:root .rnb .k-btn,
+:root .dg-bar .k-btn,
+:root .rc .k-btn {
   border-radius: var(--rad-pill);
   padding: 6px 14px;
 }
 
-:is(.lpane, .prs-pull-diff) button.pd-sec-h:focus-visible,
-:is(.lpane, .prs-pull-diff) .pd-fold:focus-visible,
-:is(.lpane, .prs-pull-diff) .pd-viewed input:focus-visible {
+:root :is(.lpane, .prs-pull-diff) button.pd-sec-h:focus-visible,
+:root :is(.lpane, .prs-pull-diff) .pd-fold:focus-visible,
+:root :is(.lpane, .prs-pull-diff) .pd-viewed input:focus-visible {
   outline: 2px solid var(--aui-focus);
   outline-offset: 2px;
 }
 
-:is(.lpane, .prs-pull-diff) .pd-files {
+:root :is(.lpane, .prs-pull-diff) .pd-files {
   padding: 6px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-lg);
   background: var(--aui-surface);
 }
 
-:is(.lpane, .prs-pull-diff) .pd-fi {
+:root :is(.lpane, .prs-pull-diff) .pd-fi {
   padding: 5px 8px;
   border-radius: var(--rad-sm);
   line-height: var(--lh-cut, 1.5);
 }
 
-.lf-hit,
-.ft-row {
+:root .lf-hit,
+:root .ft-row {
   border-radius: var(--rad-sm);
   line-height: var(--lh-cut, 1.5);
 }
 
-.lf-cm,
-.lf-conflict,
-.lf-action,
-.lf-compare,
-.lf-closeask,
-.lf-split[data-folded] .lf-tree {
+:root .lf-cm,
+:root .lf-conflict,
+:root .lf-action,
+:root .lf-compare,
+:root .lf-closeask,
+:root .lf-split[data-folded] .lf-tree {
   border-radius: var(--rad-lg);
 }
 
-.lf-tab {
+:root .lf-tab {
   border-radius: var(--rad-sm) var(--rad-sm) 0 0;
 }
 
-.lf-tab-x {
+:root .lf-tab-x {
   border-radius: var(--rad-sm);
 }
 
-.dg-bar {
+:root .dg-bar {
   padding: 12px 16px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-xl);
@@ -863,13 +865,13 @@
   line-height: var(--lh-cut, 1.5);
 }
 
-.dg-preview,
-.dg-preview-pre,
-.dg-alert {
+:root .dg-preview,
+:root .dg-preview-pre,
+:root .dg-alert {
   border-radius: var(--rad);
 }
 
-.rnb {
+:root .rnb {
   padding: 16px 18px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-xl);
@@ -877,63 +879,66 @@
   line-height: var(--lh-cut, 1.5);
 }
 
-.rnb-item {
+:root .rnb-item {
   border-radius: var(--rad-lg);
 }
 
-.rc-head,
-.rc-gaps,
-.rc-empty {
+:root .rc-head,
+:root .rc-gaps,
+:root .rc-empty {
   border-radius: var(--rad-xl);
 }
 
 /* ---- Largest text wrapping & narrow viewports ------------------------------------------------ */
-[data-text="largest"] .kitp .lane-rowed .lane-line .l1,
-[data-text="largest"] .kitp .room-card-t,
-[data-text="largest"] .code-entry-title,
-[data-text="largest"] .code-entry-hint {
+:root[data-text="largest"] .kitp .lane-rowed .lane-line .l1,
+:root[data-text="largest"] .kitp .room-card-t,
+:root[data-text="largest"] .code-entry-title {
   line-height: var(--lh-thai-wrap, 1.4);
 }
 
+:root[data-text="largest"] .code-entry-hint {
+  line-height: var(--lh-cut, 1.5);
+}
+
 @media (max-width: 600px) {
-  .code-choice {
+  :root .code-preferences .code-choice {
     padding: 16px;
   }
 
-  .code-entry-grid {
+  :root .code-preferences .code-entry-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .code-dest-dl > div {
+  :root .code-dest-dl > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
   }
 
-  .kitp .room-cards,
-  .mpage .room-skel {
+  :root .kitp .room-cards,
+  :root .mpage .room-skel {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .kitp .room-card-in {
+  :root .kitp .room-card-in {
     padding: 16px;
   }
 
-  .mpage .dev-ws-strip {
+  :root .mpage .dev-ws .dev-ws-strip {
     padding: 6px 12px;
   }
 
-  .review .rv-panel {
+  :root .review.review .rv-panel {
     padding: 16px;
   }
 
-  .review dl {
+  :root .review.review dl {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .code-preferences .k-btn,
-  .kitp .room-card .k-btn,
-  .review .rv-actions .k-btn,
-  .pr-merge .k-btn {
+  :root .code-preferences .k-btn,
+  :root .kitp .room-card .k-btn,
+  :root .review .rv-actions .k-btn,
+  :root .pr-merge .k-btn {
     min-height: 44px;
   }
 }
