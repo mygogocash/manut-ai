@@ -443,7 +443,6 @@ export function useStillCards(root: RefObject<HTMLElement | null>, waiting: Read
                   oldRadius: snap.main.radius,
                   target,
                   tokens,
-                  topOffset: currentTy,
                   onDone: () => {
                     if (clean) foldCleanups.current.delete(clean);
                   },
@@ -469,7 +468,6 @@ export function useStillCards(root: RefObject<HTMLElement | null>, waiting: Read
                   oldRadius: snap.followup.radius,
                   target: followupLine,
                   tokens,
-                  topOffset: currentTy,
                   onDone: () => {
                     if (clean) foldCleanups.current.delete(clean);
                   },

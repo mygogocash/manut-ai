@@ -88,12 +88,31 @@ export async function aPressAnswersOneAsk(page: Page): Promise<void> {
   await page.mouse.dblclick(at.x, at.y);
   await expect(over(page)).toHaveCount(1);
   await expect(waiting(page)).toHaveCount(1);
-  // the next card's own Send it is under the pointer now, and nobody has read its words
-  expect(await whoseAt(page, at)).toMatch(/^once Friren/);
-  await expect(page.locator("li[data-moved]").filter({ has: waiting(page) })).toHaveCount(1);
+  const moved = page.locator("li[data-moved]").filter({ has: waiting(page) });
+  await expect(moved).toHaveCount(1);
+  // A click while the next card is sliding up still answers nothing.
   await page.mouse.click(at.x, at.y);
-  // the moment passes, and still only the first is answered
-  await page.clock.runFor(700);
+  // Once the 360 ms upward glide finishes, the next card's own Send it sits under the pointer, still held for the full
+  // 700 ms post-slide press guard because nobody has read its words yet.
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        typeof document.getAnimations === "function"
+          ? document.getAnimations().filter((a) => a.id === "needs-card-slide" && a.playState === "running").length
+          : 0,
+      ),
+    )
+    .toBe(0);
+  expect(await whoseAt(page, at)).toMatch(/^once Friren/);
+  await expect(moved).toHaveCount(1);
+  await page.mouse.click(at.x, at.y);
+  // 699 ms after the slide ended, the hold is still active and only the first ask is answered.
+  await page.clock.runFor(699);
+  await expect(moved).toHaveCount(1);
+  await page.mouse.click(at.x, at.y);
+  expect(await settled()).toEqual([["kami", "once"]]);
+  // Past the 700 ms post-slide hold (plus slide-timer grace if settled via timer fallback), the card unlocks cleanly.
+  await page.clock.runFor(421);
   await needsStill(page);
   await expect(waiting(page)).toHaveCount(1);
   expect(await settled()).toEqual([["kami", "once"]]);
