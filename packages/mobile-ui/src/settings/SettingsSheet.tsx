@@ -1,7 +1,9 @@
 // Settings (item 340, Screen 5 of the mobile redesign; the reference is the owner's `6e1ad332`): an iOS page sheet over the
-// shell, `.pf-modal-sheet`, the only sheet that slides, and it slides by `var(--tr-slide)` alone (settings.css, rule 4 of
-// test/shellCss.test.ts). Swiping down on its top, or the close button, or Escape, closes it. Closing only closes: nothing
-// is sent, and nothing a person was asked is answered by it (an ask has its own sheet, `.pf-sheet`, which never moves).
+// shell, `.pf-modal-sheet`, which along with Share and Remove chat (`.pf-drag-sheet`) follows the finger 1:1, springs back
+// on Glide (`--tr-glide`) below the dismiss threshold, and slides down in at most 250 ms (`--tr-slide`, frame.css and
+// settings.css, rule 4 of test/shellCss.test.ts). Swiping down, the close button, the scrim, or Escape closes it. Closing
+// only closes: nothing is sent, and nothing a person was asked is answered by it (an approval has its own sheet, `.pf-sheet`
+// alone in AskSheet.tsx, which stays still so approval buttons never move under a thumb).
 //
 // Rows are inset-grouped, and each is drawn only where it works now. Everything is read from what the host and the shared
 // list of Macs already hold, so opening Settings asks for nothing. The one control that reaches beyond this phone is the
@@ -14,7 +16,7 @@ import { formatMoney } from "@manut/format";
 import { Button, CheckIcon, Segmented, Switch } from "@manut/ui-kit";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keepTab } from "../frame/AskSheet";
-import { useSwipe } from "../frame/hooks";
+import { useSheetDrag, useSheetExit } from "../frame/hooks";
 import { ChevronIcon, CloseIcon, InfoIcon } from "../frame/icons";
 import type { MacStrings } from "../strings/mac";
 import { fill } from "../strings/frame";
@@ -32,11 +34,15 @@ export interface SettingsSheetProps {
   machines: Machines | null;
   /** In Practice mode, the way out of it, where there is one. Practice mode shows Exit Practice in place of Sign out. */
   practice?: { exit?: (() => void) | undefined } | null;
+  /** Controlled leaving flag set by `PhoneFrame` during the <= 250 ms slide-down exit so the sheet stays inert while sliding out. */
+  leaving?: boolean | undefined;
+  /** Called when a controlled leaving transition ends early on `transitionend`. */
+  onExited?: (() => void) | undefined;
   close: () => void;
 }
 
 /** A row of the group. A row that opens something is a button; the rest are plain. */
-function Row({ label, value, onClick, testId, children }: { label: ReactNode; value?: ReactNode; onClick?: () => void; testId?: string; children?: ReactNode }) {
+function Row({ label, value, onClick, disabled, testId, children }: { label: ReactNode; value?: ReactNode; onClick?: () => void; disabled?: boolean; testId?: string; children?: ReactNode }) {
   const inside = (
     <>
       <span className="pm-label">{label}</span>
@@ -52,7 +58,7 @@ function Row({ label, value, onClick, testId, children }: { label: ReactNode; va
   return (
     <li className="pm-li">
       {onClick ? (
-        <button type="button" className="pm-row pm-press" onClick={onClick} data-testid={testId}>
+        <button type="button" className="pm-row pm-press" disabled={disabled === true} onClick={onClick} data-testid={testId}>
           {inside}
         </button>
       ) : (
@@ -78,40 +84,74 @@ function Group({ title, id, children, note }: { title?: string | undefined; id: 
   );
 }
 
-export function SettingsSheet({ words: w, m, host, machines, practice, close }: SettingsSheetProps) {
+export function SettingsSheet({ words: w, m, host, machines, practice, leaving, onExited, close }: SettingsSheetProps) {
   const id = useId();
   const sheet = useRef<HTMLDivElement>(null);
+  const scrim = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const restoredRef = useRef(false);
+  const leavingInitRef = useRef(leaving === true);
   const [open, setOpen] = useState(false);
   const [about, setAbout] = useState(false);
 
-  // The sheet comes up on the one panel move (`--tr-slide`): drawn below the screen first, then let up on the next frame. With
-  // reduced motion it is simply there. The focus goes to its close button, and returns to where it was when it closes, so a
-  // screen reader says where it is and a keyboard is not lost.
+  const { closing, closingRef, requestClose } = useSheetExit(sheet, scrim, { leaving, close, onExited });
+  const isLeaving = () => closing || closingRef.current;
+  const blockClosingEvent = (e: { preventDefault(): void; stopPropagation(): void }) => {
+    if (!isLeaving()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  // The sheet comes up on `--tr-slide`: drawn below the screen first, then let up on the next frame. With reduced motion
+  // it is simply there. Focus goes to its close button on open and returns to the opener as soon as closing begins (or on
+  // unmount if the host kept the opener inert until removal), so keyboard users and screen readers never lose their place.
   useLayoutEffect(() => {
+    const sheetEl = sheet.current;
     const was = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    sheet.current?.querySelector<HTMLElement>("[data-testid=settings-close]")?.focus({ preventScroll: true });
+    openerRef.current = was;
+    restoredRef.current = false;
+    if (!leavingInitRef.current) {
+      sheetEl?.querySelector<HTMLElement>("[data-testid=settings-close]")?.focus({ preventScroll: true });
+    }
     const frame = requestAnimationFrame(() => setOpen(true));
     return () => {
       cancelAnimationFrame(frame);
-      if (was?.isConnected) was.focus({ preventScroll: true });
+      if (
+        !restoredRef.current &&
+        was?.isConnected &&
+        !was.closest("[inert], [hidden]") &&
+        (document.activeElement === null || document.activeElement === document.body || sheetEl?.contains(document.activeElement))
+      ) {
+        restoredRef.current = true;
+        was.focus({ preventScroll: true });
+      }
     };
   }, []);
-  useEscape(true, close);
 
-  // Down from the top closes it, as a page sheet does. A drag inside the list is the list's own scroll, so it closes the sheet only
-  // while the list is at its top; the fixed header is not the list, so a drag that starts on it closes the sheet wherever the list is.
-  const head = useRef<HTMLElement>(null);
-  const swipe = useSwipe(
-    (way) => {
-      if (way === "down") close();
-    },
-    (_x, y) => {
-      const bar = head.current?.getBoundingClientRect();
-      if (bar && y >= bar.top && y <= bar.bottom) return true;
-      return (scroller.current?.scrollTop ?? 0) <= 0;
-    },
-  );
+  useLayoutEffect(() => {
+    if (!closing || restoredRef.current) return;
+    const was = openerRef.current;
+    if (was?.isConnected && !was.closest("[inert], [hidden]")) {
+      restoredRef.current = true;
+      was.focus({ preventScroll: true });
+    }
+  }, [closing]);
+
+  useEscape(!closing, requestClose);
+
+  // Follow the finger 1:1 from the fixed header anywhere, or from the list once scrolled to its top; release past 45% or
+  // flick > 0.5 px/ms to close, otherwise spring back with Glide.
+  const drag = useSheetDrag({
+    direction: "down",
+    surface: sheet,
+    scrim,
+    scroller,
+    handle: head,
+    enabled: !closing,
+    onComplete: requestClose,
+  });
 
   const prefs = host.prefs;
   const dark = prefs ? isDark(prefs.theme) : false;
@@ -134,26 +174,40 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
 
   return (
     <>
-      <div className="pf-modal-scrim" data-open={open || undefined} onClick={close} aria-hidden="true" data-testid="settings-scrim" />
+      <div
+        ref={scrim}
+        className="pf-modal-scrim"
+        data-open={(open && !closing) || undefined}
+        onClick={closing ? undefined : requestClose}
+        aria-hidden="true"
+        data-testid="settings-scrim"
+      />
       <div
         ref={sheet}
         className="pf-modal-sheet"
         role="dialog"
-        aria-modal="true"
+        aria-modal={!closing || undefined}
+        aria-hidden={closing || undefined}
+        inert={closing || undefined}
         aria-labelledby={`${id}-title`}
-        data-open={open || undefined}
+        data-open={(open && !closing) || undefined}
         data-testid="settings-sheet"
-        onKeyDown={(e) => keepTab(e, sheet.current)}
-        {...swipe}
+        onClickCapture={blockClosingEvent}
+        onKeyDownCapture={blockClosingEvent}
+        onPointerDownCapture={blockClosingEvent}
+        onKeyDown={(e) => {
+          if (!isLeaving()) keepTab(e, sheet.current);
+        }}
+        {...drag}
       >
         <header ref={head} className="pm-head">
-          <Button kind="icon" label={w["phone.set.close"]} className="ps-round" onClick={close} testId="settings-close">
+          <Button kind="icon" label={w["phone.set.close"]} className="ps-round" disabled={closing} onClick={requestClose} testId="settings-close">
             <CloseIcon />
           </Button>
           <h2 className="pm-title" id={`${id}-title`}>
             {w["phone.set.title"]}
           </h2>
-          <Button kind="icon" label={w["phone.set.about"]} className="ps-round" aria-expanded={about} aria-controls={`${id}-about`} onClick={() => setAbout((v) => !v)} testId="settings-about">
+          <Button kind="icon" label={w["phone.set.about"]} className="ps-round" disabled={closing} aria-expanded={about} aria-controls={`${id}-about`} onClick={() => { if (!isLeaving()) setAbout((v) => !v); }} testId="settings-about">
             <InfoIcon />
           </Button>
         </header>
@@ -168,7 +222,16 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
             <Group id={`${id}-you`}>
               {person?.name !== undefined && <Row label={w["phone.set.you"]} value={person.name} testId="settings-person" />}
               {person?.workspace !== undefined && <Row label={w["phone.set.workspace"]} value={person.workspace} testId="settings-workspace" />}
-              {host.switchWorkspace && !switcher && <Row label={w["phone.set.switchWorkspace"]} onClick={host.switchWorkspace} testId="settings-switch" />}
+              {host.switchWorkspace && !switcher && (
+                <Row
+                  label={w["phone.set.switchWorkspace"]}
+                  disabled={closing}
+                  onClick={() => {
+                    if (!isLeaving()) host.switchWorkspace?.();
+                  }}
+                  testId="settings-switch"
+                />
+              )}
             </Group>
           )}
 
@@ -184,6 +247,7 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
                   // The arrow keys a radio group is expected to answer to: they move the choice to the next or previous workspace
                   // and the focus with it, wrapping at the ends.
                   onKeyDown={(event) => {
+                    if (isLeaving()) return;
                     const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
                     if (step === 0) return;
                     event.preventDefault();
@@ -201,11 +265,14 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
                       key={option.id}
                       type="button"
                       role="radio"
+                      disabled={closing}
                       // Roving tab stop: Tab reaches the checked option only, and the arrows move within the group.
                       tabIndex={option.id === switcher.current ? 0 : -1}
                       aria-checked={option.id === switcher.current}
                       className="pm-row pm-press pm-option"
-                      onClick={() => option.id !== switcher.current && switcher.choose(option.id)}
+                      onClick={() => {
+                        if (!isLeaving() && option.id !== switcher.current) switcher.choose(option.id);
+                      }}
                       data-testid="settings-workspace-option"
                       data-workspace={option.id}
                     >
@@ -231,8 +298,10 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
                     <Segmented
                       label={w["phone.set.theme"]}
                       value={prefs.theme}
-                      options={THEMES.map((t) => ({ value: t, label: themeName[t] }))}
-                      onChange={(t) => prefs.set({ theme: t as Theme })}
+                      options={THEMES.map((t) => ({ value: t, label: themeName[t], disabled: closing }))}
+                      onChange={(t) => {
+                        if (!isLeaving()) prefs.set({ theme: t as Theme });
+                      }}
                       testId="settings-theme"
                     />
                   </li>
@@ -242,7 +311,16 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
                         <span className="pm-label" id={`${id}-oled`}>
                           {w["phone.set.oled"]}
                         </span>
-                        <Switch on={prefs.oledDark} label={w["phone.set.oled"]} hideLabel onChange={(on) => prefs.set({ oledDark: on })} testId="settings-oled" />
+                        <Switch
+                          on={prefs.oledDark}
+                          disabled={closing}
+                          label={w["phone.set.oled"]}
+                          hideLabel
+                          onChange={(on) => {
+                            if (!isLeaving()) prefs.set({ oledDark: on });
+                          }}
+                          testId="settings-oled"
+                        />
                       </div>
                     </li>
                   )}
@@ -251,8 +329,10 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
                     <Segmented
                       label={w["phone.set.textSize"]}
                       value={prefs.textSize}
-                      options={TEXT_SIZES.map((t) => ({ value: t, label: sizeName[t] }))}
-                      onChange={(t) => prefs.set({ textSize: t as TextSize })}
+                      options={TEXT_SIZES.map((t) => ({ value: t, label: sizeName[t], disabled: closing }))}
+                      onChange={(t) => {
+                        if (!isLeaving()) prefs.set({ textSize: t as TextSize });
+                      }}
                       testId="settings-text-size"
                     />
                   </li>
@@ -264,8 +344,10 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
                   <Segmented
                     label={w["phone.set.language"]}
                     value={host.languagePicker.current}
-                    options={[...host.languagePicker.options]}
-                    onChange={(next) => host.languagePicker?.choose(next)}
+                    options={host.languagePicker.options.map((opt) => ({ ...opt, disabled: closing }))}
+                    onChange={(next) => {
+                      if (!isLeaving()) host.languagePicker?.choose(next);
+                    }}
                     testId="settings-language"
                   />
                 </li>
@@ -284,7 +366,14 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
 
           {host.data && (
             <Group title={host.data.label} id={`${id}-data`}>
-              <Row label={host.data.label} onClick={host.data.open} testId="settings-data" />
+              <Row
+                label={host.data.label}
+                disabled={closing}
+                onClick={() => {
+                  if (!isLeaving()) host.data?.open();
+                }}
+                testId="settings-data"
+              />
             </Group>
           )}
 
@@ -300,9 +389,12 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
                   <Switch
                     on={notify.on}
                     busy={notify.busy}
+                    disabled={closing}
                     label={w["phone.set.notifications"]}
                     hideLabel
-                    onChange={(on) => void (on ? machines.notifyOn() : machines.notifyOff())}
+                    onChange={(on) => {
+                      if (!isLeaving()) void (on ? machines.notifyOn() : machines.notifyOff());
+                    }}
                     testId="settings-notify"
                   />
                 </div>
@@ -344,7 +436,16 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
           {out && (
             <Group id={`${id}-out`} note={!practice && host.signOut?.error ? host.signOut.error : undefined}>
               <li className="pm-li">
-                <button type="button" className="pm-row pm-press pm-danger" disabled={out.busy} aria-busy={out.busy || undefined} onClick={out.run} data-testid="settings-out">
+                <button
+                  type="button"
+                  className="pm-row pm-press pm-danger"
+                  disabled={closing || out.busy}
+                  aria-busy={out.busy || undefined}
+                  onClick={() => {
+                    if (!isLeaving()) out.run();
+                  }}
+                  data-testid="settings-out"
+                >
                   <span className="pm-label">{out.label}</span>
                 </button>
               </li>

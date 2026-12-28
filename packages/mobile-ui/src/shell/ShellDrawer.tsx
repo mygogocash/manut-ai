@@ -4,9 +4,9 @@
 // left, inert while shut, Tab kept inside while open; beside the page on a tablet, where the shell makes it inert under a
 // sheet or modal.
 import { BrandMark, Button } from "@manut/ui-kit";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { keepTab } from "../frame/AskSheet";
-import { useSwipe } from "../frame/hooks";
+import { useSheetDrag } from "../frame/hooks";
 import { CloseIcon } from "../frame/icons";
 
 export interface DrawerRow {
@@ -34,6 +34,8 @@ export function ShellDrawer({
   headerExtra,
   sectionExtra,
   footerExtra,
+  panelRef,
+  scrimRef,
 }: {
   words: { menu: string; closeMenu: string };
   brand: string;
@@ -48,14 +50,23 @@ export function ShellDrawer({
   headerExtra?: ReactNode;
   sectionExtra?: ReactNode;
   footerExtra?: ReactNode;
+  panelRef?: RefObject<HTMLDivElement | null> | undefined;
+  scrimRef?: RefObject<HTMLDivElement | null> | undefined;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
-  const swipe = useSwipe((way) => {
-    if (modal && open && way === "close") close();
+  const localPanel = useRef<HTMLDivElement>(null);
+  const localScrim = useRef<HTMLDivElement>(null);
+  const panel = panelRef ?? localPanel;
+  const scrim = scrimRef ?? localScrim;
+  const drag = useSheetDrag({
+    direction: "left",
+    surface: panel,
+    scrim,
+    enabled: modal && open,
+    onComplete: close,
   });
   useEffect(() => {
     if (modal && open) panel.current?.querySelector<HTMLElement>(".pf-row")?.focus();
-  }, [modal, open]);
+  }, [modal, open, panel]);
   const nav = (
     <nav aria-label={words.menu} className="pf-nav">
       <div className="pf-dhead">
@@ -106,7 +117,7 @@ export function ShellDrawer({
   }
   return (
     <>
-      <div className="pf-scrim" data-open={open} aria-hidden="true" onClick={close} data-testid="shell-drawer-scrim" />
+      <div ref={scrim} className="pf-scrim" data-open={open} aria-hidden="true" onClick={close} data-testid="shell-drawer-scrim" />
       <div
         id={id}
         ref={panel}
@@ -124,7 +135,7 @@ export function ShellDrawer({
             close();
           } else keepTab(e, panel.current);
         }}
-        {...swipe}
+        {...drag}
       >
         {nav}
       </div>
