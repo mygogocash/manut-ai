@@ -15,13 +15,12 @@ const WORDS: Record<MoreEntry, Key> = {
   machines: "menu.machines",
 };
 
-/** Each entry's drawing: Customize keeps the one its page's empty states use (menuIcons.tsx), Activity the clock History's activity
- *  log had, Automations the turning arrow, Machines the drive its entry in Settings' list has (settings/pages.ts), since both open
- *  the one page. */
+/** Each entry's drawing: Customize keeps sliders, Activity uses the list lines, Automations uses the schedule clock,
+ *  and Machines keeps the drive its entry in Settings' list has (settings/pages.ts), since both open the one page. */
 export const MORE_ICON: Record<MoreEntry, IconName> = {
   customize: "sliders",
-  activity: "clock",
-  automations: "rotate-cw",
+  activity: "list",
+  automations: "clock",
   machines: "hard-drive",
 };
 
@@ -50,7 +49,7 @@ export function MoreMenu(p: MoreMenuProps) {
       startOpen={p.startOpen}
       button={
         <>
-          <Icon name="grid" />
+          <Icon name="dots" />
           <span className="nav-t">{t("menu.more")}</span>
         </>
       }

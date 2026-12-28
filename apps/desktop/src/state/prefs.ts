@@ -21,7 +21,8 @@ export const LOOK_VERSION = 2;
  *  or a theme id of the person's own (whether that theme is still kept is the theme's business: src/theme/apply.ts draws
  *  the brand's for one that is gone); a colour set the old picker saved is neither. The chat width and the faces' moves
  *  were added without a new version: a look saved before either has none and reads as what the app always drew (the
- *  medium column, faces that move); nor was the font (item 99e), which reads as the computer's own. */
+ *  medium column, faces that move). The font defaults to "manut" (New Look N2) for anyone who never chose one, while
+ *  preserving any saved "system", "geist", or "serif" choice. */
 export function parseLook(raw: string | null): Look {
   try {
     const v = raw ? (JSON.parse(raw) as Partial<Look> & { v?: unknown }) : {};

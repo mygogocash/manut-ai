@@ -14,6 +14,7 @@ export const shops: Record<keyof typeof en, string> = {
   "shops.aShop": "あるワークスペース",
   "shops.yourShop": "あなたのワークスペース",
   "shops.dismiss": "閉じる",
+  "shops.separateNote": "ワークスペースごとにチーム、記憶、予算は別々に保たれます。",
   "shops.left.removed": "{shop} にはもう入れません。{date} に {owner} さんがあなたを外しました。間違いなら {owner} さんに聞いてください",
   "shops.left.removedNoDate": "{shop} にはもう入れません。{owner} さんがあなたを外しました。間違いなら {owner} さんに聞いてください",
   "shops.left.unlinked": "{shop} にはもう入れません。{date} にあなたのアカウントとこのワークスペースのつながりが外されました",

@@ -61,6 +61,29 @@ describe("the chats ⌘K offers", () => {
     const who = s.bots.find((b) => b.name === "buddy")!.display_name;
     expect(new Set(rows.map((r) => r.hint))).toEqual(new Set([who]));
     expect(rows.every((r) => r.id.startsWith("chat:buddy:"))).toBe(true);
+    expect(rows.every((r) => r.icon === "message")).toBe(true);
+    expect(rows.every((r) => typeof r.when === "string" && r.when.length > 0)).toBe(true);
+  });
+
+  it("formats today's chats as HH:MM and yesterday's chats as Yesterday", async () => {
+    const store = await demoStore();
+    const nowMs = new Date(2026, 11, 28, 15, 0, 0).getTime();
+    const todayAt = new Date(2026, 11, 28, 14, 2, 0).getTime() / 1000;
+    const yesterdayAt = new Date(2026, 11, 27, 10, 15, 0).getTime() / 1000;
+    const base = store.getSnapshot();
+    const s = {
+      ...base,
+      threads: {
+        ...base.threads,
+        buddy: [
+          { thread: "t-today", title: "Today order", cwd: "", started_at: todayAt, last: todayAt, running: false, needs: false, message_count: 1, kind: "chat" as const },
+          { thread: "t-yest", title: "Yesterday order", cwd: "", started_at: yesterdayAt, last: yesterdayAt, running: false, needs: false, message_count: 1, kind: "chat" as const },
+        ],
+      },
+    };
+    const rows = chatRows(s, [], {}, nowMs);
+    expect(rows.find((r) => r.label === "Today order")?.when).toBe("14:02");
+    expect(rows.find((r) => r.label === "Yesterday order")?.when).toBe("Yesterday");
   });
 
   it("leave an archived chat out of Recent, which Search opens on before anything is typed", async () => {

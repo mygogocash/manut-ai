@@ -42,6 +42,8 @@ export interface SidePopProps {
   side: "down" | "up";
   /** The menu's items, given a function that closes the menu (and gives the focus back to the button when `back`). */
   children: (close: (back?: boolean) => void) => ReactNode;
+  /** Optional non-menu explanatory note rendered inside the popover after `role="menu"` and linked via `aria-describedby`. */
+  footer?: ReactNode;
   /** Told when the menu opens or closes, for a parent that draws the button differently while it is open. */
   onOpenChange?: (open: boolean) => void;
   /** Drawn open at first: for the unit tests, which draw with react-dom/server and so cannot press the button. */
@@ -54,6 +56,7 @@ export function SidePop(p: SidePopProps) {
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
+  const footerId = useId();
   const tell = useRef(p.onOpenChange);
   tell.current = p.onOpenChange;
 
@@ -132,20 +135,36 @@ export function SidePop(p: SidePopProps) {
       >
         {p.button}
       </button>
-      {drawn && (
-        <div
-          ref={menu}
-          id={id}
-          className={`sb-pop sb-pop-${p.side}`}
-          role="menu"
-          aria-label={p.menuLabel}
-          onKeyDown={onKey}
-          data-testid={p.menuTestId}
-          {...(leaving ? { "data-leaving": "", inert: true, "aria-hidden": true } : {})}
-        >
-          {p.children(close)}
-        </div>
-      )}
+      {drawn &&
+        (p.footer ? (
+          <div
+            ref={menu}
+            className={`sb-pop sb-pop-${p.side}`}
+            onKeyDown={onKey}
+            data-testid={p.menuTestId}
+            {...(leaving ? { "data-leaving": "", inert: true, "aria-hidden": true } : {})}
+          >
+            <div id={id} className="sb-pop-menu" role="menu" aria-label={p.menuLabel} aria-describedby={footerId}>
+              {p.children(close)}
+            </div>
+            <div id={footerId} className="sb-pop-foot">
+              {p.footer}
+            </div>
+          </div>
+        ) : (
+          <div
+            ref={menu}
+            id={id}
+            className={`sb-pop sb-pop-${p.side}`}
+            role="menu"
+            aria-label={p.menuLabel}
+            onKeyDown={onKey}
+            data-testid={p.menuTestId}
+            {...(leaving ? { "data-leaving": "", inert: true, "aria-hidden": true } : {})}
+          >
+            {p.children(close)}
+          </div>
+        ))}
     </div>
   );
 }

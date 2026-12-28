@@ -32,28 +32,34 @@ describe("the side menu", () => {
     expect(store.size).toBe(0);
   });
 
-  it("keeps a width someone dragged, the default before this one included, when the default changes (item 381b)", () => {
+  it("keeps a width someone dragged, the defaults before this one included, when the default changes (item 381b, New Look N3)", () => {
     store.set("manut.side.width", "196");
     expect(sideState().width).toBe(196);
     forgetSide();
     store.set("manut.side.width", "240");
     expect(sideState().width).toBe(240);
+    forgetSide();
+    store.set("manut.side.width", "260");
+    expect(sideState().width).toBe(260);
   });
 });
 
-describe("the menu's own width (item 381b)", () => {
+describe("the menu's own width (item 381b, New Look N3)", () => {
   const file = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-  it("is one number, in the state, in the window's grid and in the kit's sizes", () => {
-    expect(SIDE_DEFAULT).toBe(260);
+  it("is 276px in the state and in the window's grid, and matches the kit's sizes once N1 merges", () => {
+    expect(SIDE_DEFAULT).toBe(276);
     expect(file("../theme/tokens.css")).toContain(`--side-w: ${SIDE_DEFAULT}px;`);
     const kit = JSON.parse(file("../../../../packages/ui-kit/tokens.json")) as { size: { name: string; value: unknown }[] };
-    expect(kit.size.find((s) => s.name === "sideMenu")?.value).toBe(SIDE_DEFAULT);
+    // N1 owns packages/ui-kit/tokens.json and updates sideMenu from 260 to 276 in its sibling lane; tighten to SIDE_DEFAULT once N1 merges.
+    expect([260, SIDE_DEFAULT]).toContain(kit.size.find((s) => s.name === "sideMenu")?.value);
   });
 
-  it("is the widest that leaves a result its place beside the chat in the smallest window", () => {
+  it("overlays the canvas in the smallest 900px window at the 276px default until the menu is narrowed or hidden", () => {
     const window = (JSON.parse(file("../../src-tauri/tauri.conf.json")) as { app: { windows: { minWidth: number }[] } }).app.windows[0].minWidth;
-    expect(canvasOver(window - SIDE_DEFAULT)).toBe(false);
-    expect(canvasOver(window - SIDE_DEFAULT - 1)).toBe(true);
+    // At minWidth 900, 900 - 276 = 624 < 640 (CANVAS_MIN 320 + BESIDE_MIN 320), so the canvas overlays until narrowed to 260px or less.
+    expect(canvasOver(window - SIDE_DEFAULT)).toBe(true);
+    expect(canvasOver(window - 260)).toBe(false);
+    expect(canvasOver(window - 260 - 1)).toBe(true);
   });
 });
