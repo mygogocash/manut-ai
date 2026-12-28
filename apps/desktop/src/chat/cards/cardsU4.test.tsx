@@ -699,6 +699,36 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     expect(reviseSpy).not.toHaveBeenCalled();
     expect(respondSpy).not.toHaveBeenCalled();
     expect(byId("card-change-err")).not.toBeNull();
+
+    // Drifting `how`, `approvalKind`, or `shop.id` in place while ChangeEditor is open also fails closed before reviseApproval.
+    const OWNED_B: AskShop = { id: "shop-c", name: "East Studio", owner: "Fai", role: "owner" };
+    act(() => store().dispatch({ type: "shops", current: OWNED.id, list: [OWNED, HELPED, OWNED_B], left: [] }));
+    for (const [label, drift] of [
+      ["how drift", { how: "LINE, exact words" }],
+      ["approvalKind drift", { kind: "public_post" }],
+      ["shop.id drift", { shop: OWNED_B }],
+    ] as const) {
+      act(() => byId<HTMLButtonElement>("card-change-cancel")!.click());
+      act(() => byId<HTMLButtonElement>("card-change")!.click());
+      const latest = store().getState().chats[BOT]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === "chg-1");
+      expect(latest, label).toBeDefined();
+      act(() =>
+        emitAsk({
+          amount_satang: latest?.amountSatang,
+          recipient: latest?.recipient,
+          how: latest?.how,
+          kind: latest?.approvalKind,
+          shop: latest?.shop,
+          ...drift,
+        }),
+      );
+      await act(async () => {
+        byId<HTMLButtonElement>("card-change-save")!.click();
+      });
+      expect(reviseSpy, label).not.toHaveBeenCalled();
+      expect(respondSpy, label).not.toHaveBeenCalled();
+      expect(byId("card-change-err"), label).not.toBeNull();
+    }
   });
 
   it("places ReviewDialog recipient/amount below message, masks recipient and how, disarms on how change, and fails closed on late-added facts", async () => {
@@ -811,6 +841,18 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
       expect(respondSpy, label).not.toHaveBeenCalled();
       expect(document.body.querySelector('[data-testid="review-error"]'), label).not.toBeNull();
     }
+
+    // Null-preserving confirmKey: revision transitioning undefined -> 1 (with identical exactText) must disarm Step 2.
+    act(() => emitAsk("rv-null", { ask_gen: 1 }));
+    const nullBase = store().getState().chats[BOT]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === "rv-null");
+    expect(nullBase).toBeDefined();
+    if (!nullBase) return;
+    expect(nullBase.revision).toBeUndefined();
+    act(() => root.render(<ReviewDialog bot={BOT} item={nullBase} onClose={() => {}} />));
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-testid="review-confirm-step1"]')!.click());
+    expect(document.body.querySelector('[data-testid="review-confirm-step2"]')).not.toBeNull();
+    act(() => emitAsk("rv-null", { ask_gen: 2, revision: 1, words: "Send reply" }));
+    expect(document.body.querySelector('[data-testid="review-confirm-step2"]')).toBeNull();
   });
 
   it("fails closed on Cards.slot approve when askTurn changes in store, while deny still succeeds", async () => {

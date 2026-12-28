@@ -1223,4 +1223,71 @@ fn post_write_failure_restores_consents_only_when_key_rollback_succeeds() {
         "failed keys.clear rollback on a new connection must keep conservative NotSure on disk"
     );
     let _ = std::fs::remove_dir_all(&new_home);
+
+    // 3. Phase-2 failure when `write_store(&prev_file)` rollback fails (`store_rolled_back = false`) while
+    //    `keys.write(&prev)` rollback succeeds (`key_rolled_back = true`) must ALSO skip `restore_consents_locked`
+    //    and keep `KeyTier::NotSure` paired with the mismatched store (`freeTier: false`) and rolled-back Free key.
+    let mismatch_home = temp_home("rb-phase2-storefail-keyok");
+    std::fs::create_dir_all(mismatch_home.join(".manut")).unwrap();
+    // Seed a compact on-disk `ai-connections.json` just under `MAX_STORE_BYTES` (256 KiB) so `read_store` succeeds,
+    // updating its label to `"Gemini"` shrinks `file` so Step-5 `write_store` succeeds, and pretty-printing `prev_file`
+    // during Phase-2 rollback exceeds `MAX_STORE_BYTES` (`store_rolled_back = false`).
+    let big_label = "A".repeat(261_900);
+    let compact_prev = format!(
+        r#"{{"version":1,"connections":[{{"id":"gemini","provider":"gemini","label":"{big_label}","freeTier":true,"addedAt":"2026-12-28T00:00:00Z","limit":{{"mode":"follow_key"}},"tryout":null}}]}}"#
+    );
+    assert!(compact_prev.len() <= 256 * 1024);
+    std::fs::write(store_path(&mismatch_home), &compact_prev).unwrap();
+    let mismatch_keys = RollbackFaultKeyStore {
+        home: mismatch_home.clone(),
+        inner: MemKeyStore::with(&[("gemini", seal_key("gemini", GEMINI_AQ).as_str())]),
+        stage: FailureStage::Phase2Consents,
+        fail_key_rollback: false,
+        armed: Mutex::new(true),
+        write_calls: Mutex::new(0),
+        saved_consents_bytes: Mutex::new(None),
+    };
+    let mismatch_err = upsert_connection_with_untested(
+        &mismatch_home,
+        cat,
+        &mismatch_keys,
+        "gemini",
+        "gemini",
+        Some("Gemini"),
+        Some(KeyTier::Paid),
+        None,
+        Some(false),
+        Some(other_aq),
+    )
+    .unwrap_err();
+    assert_eq!(mismatch_err, "store path refused");
+    assert_eq!(
+        *mismatch_keys.write_calls.lock().unwrap(),
+        2,
+        "must attempt key write and successful key rollback"
+    );
+    assert_eq!(
+        mismatch_keys.inner.read("gemini").unwrap().as_deref().map(String::as_str),
+        Some(seal_key("gemini", GEMINI_AQ).as_str()),
+        "key rollback succeeded and restored prior Free key"
+    );
+    let store_after = read_store(&mismatch_home).unwrap().unwrap();
+    assert!(
+        !store_after.connections[0].free_tier,
+        "failed store rollback left new freeTier: false on disk"
+    );
+    let tier_after_mismatch = read_consents_store(&mismatch_home)
+        .unwrap()
+        .and_then(|m| m.tiers.into_iter().find(|t| t.id == "gemini").map(|t| t.tier));
+    assert_eq!(
+        tier_after_mismatch,
+        Some(KeyTier::NotSure),
+        "Phase-2 failure with failed store rollback and succeeded key rollback must preserve NotSure on disk"
+    );
+    let reloaded_mismatch = find_connection(&mismatch_home, cat, &mismatch_keys.inner, "gemini")
+        .unwrap()
+        .unwrap();
+    assert_eq!(connection_tier(&mismatch_home, &reloaded_mismatch).unwrap(), KeyTier::NotSure);
+    assert!(connection_tier(&mismatch_home, &reloaded_mismatch).unwrap().needs_free_privacy_guard());
+    let _ = std::fs::remove_dir_all(&mismatch_home);
 }

@@ -282,7 +282,6 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
     }
   }, [editing, isEnded, wrongShop, accessLost]);
 
-  const seenRevision = shown.revision ?? 1;
   const photoScopeKey = photoAsk ? `:${photoAsk.jobId}:${photoAsk.folderPath}:${photoAsk.expiresAt}` : "";
   const formattedAmount = formatSafeSatang(shown.amountSatang);
   const safeRecipient = shown.recipient ? revealHidden(maskSecrets(shown.recipient)) : "";
@@ -290,12 +289,12 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
   const hasFacts = Boolean(safeRecipient || formattedAmount);
   const describedIds = hasFacts ? `${summaryId} ${factsId}` : summaryId;
   const confirmKey = JSON.stringify([
-    openedShop ?? "",
+    openedShop ?? null,
     shown.request_id,
-    seenRevision,
-    shown.recipient ?? "",
-    shown.amountSatang ?? "",
-    shown.how ?? "",
+    shown.revision ?? null,
+    shown.recipient ?? null,
+    shown.amountSatang ?? null,
+    shown.how ?? null,
     exactText,
     photoScopeKey,
     editing ? "edit" : "review",

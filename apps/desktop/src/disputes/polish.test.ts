@@ -8,6 +8,7 @@ import {
   startOwnKeyPolish,
   validatePolishedStatement,
 } from "./polish";
+import { REASON_FACTS } from "./statement";
 
 function fakeOwnKeyHost(replyChunks: readonly string[]): {
   host: Pick<OwnKeyHost, "ownKeyChat" | "ownKeyStop">;
@@ -298,6 +299,178 @@ describe("own-key wording polish validation and payload hygiene", () => {
         ),
         `U+${ch.codePointAt(0)!.toString(16).toUpperCase()}`,
       ).toEqual({ ok: false, reason: "unsafe_content" });
+    }
+  });
+
+  it("accepts all 22 statement.ts templates verbatim and rejects Thai/English polarity inversions, invisible smuggling, extended URL bypasses, and Roman numerals", () => {
+    const mismatchFact = ["สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป"];
+
+    // 1. All 22 statement.ts templates (18 non-numeric + 4 numeric variants) pass verbatim without false positives.
+    const allTemplates: string[] = [];
+    for (const specs of Object.values(REASON_FACTS)) {
+      for (const spec of specs) {
+        allTemplates.push(spec.thaiSentence({}));
+        if (spec.numericFields) {
+          allTemplates.push(
+            spec.thaiSentence({
+              sentWeightGrams: 520,
+              receivedWeightGrams: 110,
+              expectedQty: 3,
+              receivedQty: 1,
+            }),
+          );
+        }
+      }
+    }
+    expect(allTemplates).toHaveLength(22);
+    for (const tpl of allTemplates) {
+      expect(validatePolishedStatement([tpl], tpl), tpl).toEqual({ ok: true, text: tpl });
+    }
+
+    // Legitimate decimals and alphanumeric IDs without domains stay accepted when present in source facts.
+    expect(
+      validatePolishedStatement(
+        ["น้ำหนักพัสดุ 100.50 กรัม รหัสสินค้า SKU-1234 ตรงตามรายการ"],
+        "ขอชี้แจงว่าน้ำหนักพัสดุ 100.50 กรัม รหัสสินค้า SKU-1234 ตรงตามรายการ",
+      ).ok,
+    ).toBe(true);
+
+    // 2. Thai single and double polarity inversions across real statement.ts templates -> rejected fail-closed.
+    const thaiInversions: readonly [string, string][] = [
+      [
+        "บันทึกคลิปวิดีโอขณะเปิดพัสดุคืนแบบต่อเนื่องไม่ตัดต่อ",
+        "บันทึกคลิปวิดีโอขณะเปิดพัสดุคืนแบบต่อเนื่องมีการตัดต่อ",
+      ],
+      [
+        "สินค้าที่ได้รับคืนมีร่องรอยการใช้งานหรือความเสียหายตามภาพแนบ",
+        "สินค้าที่ได้รับคืนไม่มีร่องรอยการใช้งานหรือความเสียหายตามภาพแนบ",
+      ],
+      [
+        "มีหลักฐานขณะแพ็กสินค้าครบถ้วนก่อนจัดส่ง",
+        "ไม่มีหลักฐานขณะแพ็กสินค้าครบถ้วนก่อนจัดส่ง",
+      ],
+      [
+        "สินค้าก่อนจัดส่งอยู่ในสภาพสมบูรณ์และยังไม่ผ่านการใช้งาน",
+        "สินค้าก่อนจัดส่งไม่อยู่ในสภาพสมบูรณ์และยังไม่ผ่านการใช้งาน",
+      ],
+      [
+        "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป",
+        "ไม่พบว่าสินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป",
+      ],
+      [
+        "ใบปะหน้าพัสดุขณะแพ็กสินค้าตรงกับคำสั่งซื้อที่จัดส่ง",
+        "ใบปะหน้าพัสดุขณะแพ็กสินค้าไม่ได้ตรงกับคำสั่งซื้อที่จัดส่ง",
+      ],
+      [
+        "ใบปะหน้าพัสดุขณะแพ็กสินค้าตรงกับคำสั่งซื้อที่จัดส่ง",
+        "ใบปะหน้าพัสดุขณะแพ็กสินค้าไม่ใช่คำสั่งซื้อที่จัดส่ง",
+      ],
+      [
+        "ตรวจสอบสภาพภายนอกพัสดุที่ส่งคืนแล้ว",
+        "ไม่เคยตรวจสอบสภาพภายนอกพัสดุที่ส่งคืนแล้ว",
+      ],
+      [
+        "ตรวจสอบสภาพภายนอกพัสดุที่ส่งคืนแล้ว",
+        "มิได้ตรวจสอบสภาพภายนอกพัสดุที่ส่งคืนแล้ว",
+      ],
+      [
+        "ตรวจสอบสภาพภายนอกพัสดุที่ส่งคืนแล้ว",
+        "ยังไม่ตรวจสอบสภาพภายนอกพัสดุที่ส่งคืนแล้ว",
+      ],
+    ];
+    for (const [source, inverted] of thaiInversions) {
+      expect(validatePolishedStatement([source], inverted), inverted).toEqual({
+        ok: false,
+        reason: "missing_or_altered_fact",
+      });
+    }
+
+    // 3. English contractions (straight & curly apostrophes) and multi-fact negation parity flips -> rejected.
+    const englishInversions: readonly [readonly string[], string][] = [
+      [["The item was intact before shipping."], "The item wasn't intact before shipping."],
+      [["The item was intact before shipping."], "The item wasn\u2019t intact before shipping."],
+      [["The label matched the order."], "The label didn't match the order."],
+      [["The label matched the order."], "The label didn\u2019t match the order."],
+      [["The parcel can be verified from video."], "The parcel cannot be verified from video."],
+      [["The parcel can be verified from video."], "The parcel can't be verified from video."],
+      [
+        ["The item was not damaged.", "The return parcel was not delivered."],
+        "The item was damaged and the return parcel was not delivered.",
+      ],
+    ];
+    for (const [sources, inverted] of englishInversions) {
+      expect(validatePolishedStatement(sources, inverted), inverted).toEqual({
+        ok: false,
+        reason: "missing_or_altered_fact",
+      });
+    }
+
+    // 4. Invisible, zero-width, separator, and Unicode tag smuggling characters -> rejected.
+    const invisibleSmuggling: readonly string[] = [
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป โก\u200Bง",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป ค\u200Bรับ",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป ส\u200Bอง",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป evil\u200B.com",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u200C",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u200D",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u2060",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\uFEFF",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u00AD",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u034F",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u180E",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u2028",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u2029",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u2061",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u2064",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u{E0001}",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u{E007F}",
+    ];
+    for (const bad of invisibleSmuggling) {
+      expect(validatePolishedStatement(mismatchFact, bad), bad).toEqual({
+        ok: false,
+        reason: "unsafe_content",
+      });
+    }
+
+    // 5. Trailing-dot bare domains, Thai/shortener/abuse TLDs, Thai IDN, dangerous URI schemes, and fullwidth/ideographic dots -> rejected.
+    const urlBypasses: readonly string[] = [
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป example.com.",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป shopee.co.th.",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป shp.ee",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป shp.ee.",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป lin.ee/abc",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป files.zip",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป promo.tk",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป site.ru",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป deal.top",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป โอนเงิน.ไทย",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป โอนเงิน.ไทย.",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป evil\uFF0Ecom/pay",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป \uFF45\uFF56\uFF49\uFF4C.\uFF43\uFF4F\uFF4D",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป evil\u3002com",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป evil\uFF61com",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป javascript:alert(1)",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป data:text/html,x",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป vbscript:msgbox(1)",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป file:///etc/passwd",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป blob:https://example.com/1",
+    ];
+    for (const badUrl of urlBypasses) {
+      expect(validatePolishedStatement(mismatchFact, badUrl), badUrl).toEqual({
+        ok: false,
+        reason: "unsafe_content",
+      });
+    }
+
+    // 6. Unicode Roman numerals (`\p{Nl}`) -> rejected as invented_number_or_date.
+    for (const roman of ["\u2162", "\u2163", "\u2172"]) {
+      expect(
+        validatePolishedStatement(
+          mismatchFact,
+          `สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป ${roman}`,
+        ),
+        roman,
+      ).toEqual({ ok: false, reason: "invented_number_or_date" });
     }
   });
 });

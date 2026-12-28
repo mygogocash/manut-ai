@@ -106,50 +106,77 @@ const ENGLISH_CALENDAR_RE =
   /\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|monday|tuesday|wednesday|thursday|friday|saturday|sunday|yesterday|today|tomorrow|tonight|last\s+week|last\s+month|last\s+year)\b/i;
 
 const DATE_SEP_RE = /\b\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{1,4})?\b/;
-// Reject full URLs, markdown links, www.* hosts, domains with paths, and bare domains with common TLDs.
+// Reject full URLs, dangerous URI schemes, markdown links, www.* hosts, domains with paths, bare domains
+// (including sentence-ending trailing periods and shortener/abuse TLDs), and Thai IDN `.ไทย` domains.
 // Avoid RegExp lookbehind (`(?<!...)`) for macOS 11 WebKit compatibility (`bundleCompatibility.test.ts`).
 const KNOWN_TLD_LIST =
-  "com|net|org|io|co|me|ly|th|app|dev|xyz|info|biz|shop|store|site|online|link|page|click|pro|ai|tv|cc|to|gg|gov|edu|uk|us|jp|kr|cn|sg|my|vn|id|au|ca|eu|de|fr|asia|tech|cloud|live|news|vip|club|world|mobi|tel|name|be|gl|sh|vc|ws|la|so|it|nl|se|ch|es|br|mx|in|hk|tw";
+  "com|net|org|io|co|me|ly|th|ee|zip|tk|ru|top|app|dev|xyz|info|biz|shop|store|site|online|link|page|click|pro|ai|tv|cc|to|gg|gov|edu|uk|us|jp|kr|cn|sg|my|vn|id|au|ca|eu|de|fr|asia|tech|cloud|live|news|vip|club|world|mobi|tel|name|be|gl|sh|vc|ws|la|so|it|nl|se|ch|es|br|mx|in|hk|tw|ml|ga|cf|gq|pw|mov|icu|buzz|win|loan|work|cfd|sbs";
 const URL_OR_LINK_RE = new RegExp(
   [
     "https?:\\/\\/",
     "ftp:\\/\\/",
-    "\\bmailto:",
+    "(?:^|[^A-Za-z0-9_-])(?:mailto|javascript|data|vbscript|file|blob):",
     "(?:^|[^A-Za-z0-9_-])www\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)*",
     "\\[[^\\]]+\\]\\([^)]+\\)",
     "(?:^|[^A-Za-z0-9._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,24}(?::\\d{1,5})?\\/[^\\s]*",
-    `(?:^|[^A-Za-z0-9._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${KNOWN_TLD_LIST})(?=$|[^A-Za-z0-9.-])`,
+    `(?:^|[^A-Za-z0-9._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${KNOWN_TLD_LIST})(?=$|[^A-Za-z0-9.-]|\\.(?![A-Za-z0-9-]))`,
+    "(?:[A-Za-z0-9ก-๛](?:[A-Za-z0-9ก-๛-]{0,61}[A-Za-z0-9ก-๛])?\\.)+ไทย(?=$|[^A-Za-z0-9ก-๛.-]|\\.(?![A-Za-z0-9ก-๛-]))",
   ].join("|"),
   "i",
 );
-// Reject circled/enclosed numerals (①-⑳, ⓪, dingbat circled digits, and any Unicode Other_Number).
-const CIRCLED_OR_OTHER_DIGIT_RE = /[\u2460-\u249B\u24EA-\u24FF\u2776-\u2793]|\p{No}/u;
-// Reject hidden Unicode bidirectional / text-direction control characters.
-const BIDI_CONTROL_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+// Reject circled/enclosed numerals (①-⑳, ⓪, dingbat circled digits), Unicode Other_Number, and Letter_Number (e.g. Roman numerals Ⅲ).
+const CIRCLED_OR_OTHER_DIGIT_RE = /[\u2460-\u249B\u24EA-\u24FF\u2776-\u2793]|\p{No}|\p{Nl}/u;
+// Reject hidden Unicode bidi controls, zero-width/invisible formatting characters, line/paragraph separators,
+// and Unicode tag characters (aligned with @manut/mask-secrets hidden ranges).
+const HIDDEN_CONTROL_RE =
+  /\u034F|[\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/u;
 // Avoid RegExp lookbehind (`(?<!...)`) for macOS 11 WebKit compatibility (`bundleCompatibility.test.ts`).
 const POLITE_PARTICLE_RE = /นะ?ค่ะ|นะคะ|ครับ|ค่ะ|(?:^|[^ก-๛])คะ(?![ก-๛])/;
 const ACCUSATORY_RE = /โกง|หลอกลวง|มิจฉาชีพ|ขโมย|ทุจริต|ต้มตุ๋น|ปลอมแปลง|\b(?:fraud|scam|scammer|thief|liar)\b/i;
 const REFUSAL_PREAMBLE_RE = /ขออภัย|ไม่สามารถช่วย|ไม่สามารถดำเนินการ|as an ai|i cannot|i'm sorry|sorry,\s*i/i;
 
-/** Thai discrepancy and negation phrases that must survive verbatim when present in a ticked fact. */
-const THAI_CRITICAL_PHRASES: readonly string[] = [
+/** Thai discrepancy and negation phrases whose exact occurrence count must match between ticked facts and rewrite. */
+const THAI_EXACT_COUNT_PHRASES: readonly string[] = [
   "ไม่ตรงกับ",
   "ไม่ตรงตาม",
+  "ไม่ตรง",
   "ไม่ครบ",
   "ยังไม่ถูกนำส่ง",
   "ยังไม่ผ่านการใช้งาน",
+  "ยังไม่",
   "กล่องเปล่า",
   "แตกต่างจาก",
+  "ไม่แตกต่าง",
   "ความเสียหาย",
   "ร่องรอยการใช้งาน",
   "ไม่ได้รับ",
   "ไม่สมบูรณ์",
+  "ไม่มี",
+  "ไม่ได้",
+  "ไม่ใช่",
+  "ไม่อยู่",
+  "ไม่พบ",
+  "ไม่เคย",
+  "มิได้",
+  "ไม่ต่อเนื่อง",
+  "ไม่แสดง",
+  "ไม่บรรจุ",
+  "ไม่แนบ",
+  "ไม่ยืนยัน",
+  "ไม่จัดซื้อ",
+  "ไม่ตรวจสอบ",
+  "ไม่บันทึก",
+  "ไม่เปิด",
+  "ไม่ต่าง",
+  "ปราศจาก",
+  "ไร้",
 ].map((p) => p.normalize("NFC"));
 
-/** Thai negation/discrepancy phrases that must not be introduced when absent from the ticked facts. */
-const THAI_POLARITY_PHRASES: readonly string[] = ["ไม่ตรง", ...THAI_CRITICAL_PHRASES].map((p) => p.normalize("NFC"));
+const THAI_NO_EDIT_PHRASE = "ไม่ตัดต่อ".normalize("NFC");
+const THAI_EDIT_PHRASE = "ตัดต่อ".normalize("NFC");
+const THAI_NEGATION_WORD = "ไม่".normalize("NFC");
 
-/** English discrepancy and negation phrases that must preserve exact polarity between ticked facts and rewrite. */
+/** English discrepancy and negation phrases whose exact occurrence count must match between ticked facts and rewrite. */
 const ENGLISH_CRITICAL_PHRASES: readonly string[] = [
   "does not match",
   "did not match",
@@ -167,7 +194,9 @@ const ENGLISH_CRITICAL_PHRASES: readonly string[] = [
   "incomplete",
 ];
 
-const ENGLISH_NEGATION_RE = /\b(?:not|never|without|no)\b/i;
+// Count English negation words and contractions (straight `'` or curly `’` apostrophes) for exact polarity parity.
+const ENGLISH_NEGATION_TOKEN_RE =
+  /\b(?:not|never|without|no|neither|nor|none|cannot|(?:wasn|isn|aren|weren|doesn|don|didn|can|won|haven|hasn|hadn|shouldn|wouldn|couldn|mustn|mightn|needn)['\u2019]t)\b/gi;
 
 const THAI_STOP_WORDS = new Set<string>([
   "ที่",
@@ -320,9 +349,31 @@ function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function hasEnglishPhrase(text: string, phrase: string): boolean {
-  const re = new RegExp(`(?:^|[^A-Za-z0-9])${escapeRegExp(phrase).replace(/\s+/g, "\\s+")}(?=$|[^A-Za-z0-9])`, "i");
-  return re.test(text);
+function normalizeForUrlScan(text: string): string {
+  // Fold fullwidth ASCII and fullwidth/ideographic dots to "." for URL/domain scanning only (never for Thai sara am).
+  return text.normalize("NFKC").replace(/[\u3002\uFF0E\uFF61]/g, ".");
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let pos = 0;
+  while (true) {
+    const idx = haystack.indexOf(needle, pos);
+    if (idx === -1) break;
+    count += 1;
+    pos = idx + needle.length;
+  }
+  return count;
+}
+
+function countEnglishPhrase(text: string, phrase: string): number {
+  const re = new RegExp(`(?:^|[^A-Za-z0-9])${escapeRegExp(phrase).replace(/\s+/g, "\\s+")}(?=$|[^A-Za-z0-9])`, "gi");
+  return (text.match(re) ?? []).length;
+}
+
+function countEnglishNegations(text: string): number {
+  return (text.match(ENGLISH_NEGATION_TOKEN_RE) ?? []).length;
 }
 
 function idOrAmountMultiset(text: string): Map<string, number> {
@@ -368,19 +419,26 @@ function preservesAllTickedFacts(factSentences: readonly string[], sourceJoined:
     if ((sourceIds.get(token) ?? 0) !== count) return false;
   }
 
-  // 2. Preserve critical Thai negation/discrepancy phrases and refuse newly inverted polarity.
-  for (const phrase of THAI_CRITICAL_PHRASES) {
-    if (sourceJoined.includes(phrase) && !reply.includes(phrase)) return false;
+  // 2. Preserve exact count/parity of Thai negation and discrepancy phrases (blocks single and double inversions).
+  for (const phrase of THAI_EXACT_COUNT_PHRASES) {
+    if (countOccurrences(sourceJoined, phrase) !== countOccurrences(reply, phrase)) return false;
   }
-  for (const phrase of THAI_POLARITY_PHRASES) {
-    if (!sourceJoined.includes(phrase) && reply.includes(phrase)) return false;
-  }
+  const sourceNoEdit = countOccurrences(sourceJoined, THAI_NO_EDIT_PHRASE);
+  const replyNoEdit = countOccurrences(reply, THAI_NO_EDIT_PHRASE);
+  if (replyNoEdit > sourceNoEdit) return false;
+  const sourceBareEdit = countOccurrences(sourceJoined, THAI_EDIT_PHRASE) - sourceNoEdit;
+  const replyBareEdit = countOccurrences(reply, THAI_EDIT_PHRASE) - replyNoEdit;
+  if (sourceBareEdit !== replyBareEdit) return false;
+  // General Thai negation parity outside optional `ไม่ตัดต่อ` paraphrasing catches any unlisted `ไม่...` inversion.
+  const sourceNonCutNeg = countOccurrences(sourceJoined, THAI_NEGATION_WORD) - sourceNoEdit;
+  const replyNonCutNeg = countOccurrences(reply, THAI_NEGATION_WORD) - replyNoEdit;
+  if (sourceNonCutNeg !== replyNonCutNeg) return false;
 
-  // 3. Preserve critical English discrepancy phrases and negation polarity.
+  // 3. Preserve exact count/parity of English discrepancy phrases and negation tokens (including contractions).
   for (const phrase of ENGLISH_CRITICAL_PHRASES) {
-    if (hasEnglishPhrase(sourceJoined, phrase) !== hasEnglishPhrase(reply, phrase)) return false;
+    if (countEnglishPhrase(sourceJoined, phrase) !== countEnglishPhrase(reply, phrase)) return false;
   }
-  if (ENGLISH_NEGATION_RE.test(sourceJoined) !== ENGLISH_NEGATION_RE.test(reply)) return false;
+  if (countEnglishNegations(sourceJoined) !== countEnglishNegations(reply)) return false;
 
   // 4. Require every ticked fact's essential content (and fact-unique claim tokens) to survive.
   const tokenLists = factSentences.map((fact) => ({
@@ -437,9 +495,12 @@ export function validatePolishedStatement(
   if (!reply) return { ok: false, reason: "empty" };
   if ([...reply].length > MAX_REPLY_CHARS) return { ok: false, reason: "too_long" };
   if (/<\/?[a-z][^>]*>/i.test(reply)) return { ok: false, reason: "unsafe_markup" };
+  const urlScanText = normalizeForUrlScan(reply);
   if (
+    HIDDEN_CONTROL_RE.test(replyRaw) ||
+    HIDDEN_CONTROL_RE.test(reply) ||
     URL_OR_LINK_RE.test(reply) ||
-    BIDI_CONTROL_RE.test(reply) ||
+    URL_OR_LINK_RE.test(urlScanText) ||
     POLITE_PARTICLE_RE.test(reply) ||
     ACCUSATORY_RE.test(reply)
   ) {

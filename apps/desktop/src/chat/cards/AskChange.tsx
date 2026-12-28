@@ -152,11 +152,15 @@ export function ChangeEditor({
   const review = shouldDismissReview(effectiveAccess, item);
   const refreshFailed = !accessDecision.allowed && accessDecision.reason === "refresh_failed";
 
-  // What the card showed when Change opened: the revision, recipient and amount the edit is made from, checked again right before the revise.
+  // What the card showed when Change opened: the revision, recipient, amount, channel, kind and workspace
+  // the edit is made from, checked again right before the revise.
   const [opened] = useState(() => ({
     revision: item.revision ?? 1,
     recipient: item.recipient,
     amountSatang: item.amountSatang,
+    how: item.how,
+    approvalKind: item.approvalKind,
+    shopId: item.shop?.id,
   }));
   // The words live in the card, not here: when the ask ends the card swaps this editor into a different place in its tree, which
   // remounts it, and the person's edits must survive that (CodeRabbit on #846).
@@ -253,7 +257,13 @@ export function ChangeEditor({
           from: "card",
           barred: barredNow,
           seen: (live) =>
-            live.recipient !== opened.recipient || live.amountSatang !== opened.amountSatang ? "changed" : null,
+            live.recipient !== opened.recipient ||
+            live.amountSatang !== opened.amountSatang ||
+            live.how !== opened.how ||
+            live.approvalKind !== opened.approvalKind ||
+            live.shop?.id !== opened.shopId
+              ? "changed"
+              : null,
         },
       );
       if (gen.current !== mine) return;
