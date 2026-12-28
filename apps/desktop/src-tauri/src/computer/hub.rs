@@ -49,12 +49,18 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
 use super::mcp;
 use super::room::{Desk, Room};
+use super::stop::{ComputerJob, JobObserver};
+#[cfg(any(target_os = "macos", test))]
+use super::stop::{self, InputArbiter, UserEvent, UserEventKind};
 
 /// The skill Claude Code is given with the tools (from Orca's `orca-computer-use` guide).
 pub const SKILL: &str = include_str!("SKILL.md");
@@ -203,11 +209,13 @@ pub struct Attached {
     pub args: Vec<OsString>,
 }
 
-/// One chat's room, the process the shell started for it once it has started ([`Hub::bind`]), and the first caller that
-/// reached the room, which holds it while it lives ([`Hub::holds_room`]).
+/// One chat's room, the process the shell started for it once it has started ([`Hub::bind`]), its chat scope for
+/// chat-local redirect (`"agent:<session>"` or `"buddy:<chat_id>"`), and the first caller that reached the room, which
+/// holds it while it lives ([`Hub::holds_room`]).
 struct Chat {
     room: Arc<Room>,
     pid: Option<i32>,
+    scope: Option<String>,
     first: Option<Caller>,
 }
 
@@ -218,6 +226,22 @@ pub struct Hub {
     dir: PathBuf,
     socket: PathBuf,
     exe: PathBuf,
+    #[cfg(any(target_os = "macos", test))]
+    arbiter: Mutex<InputArbiter>,
+    job_listener: Mutex<Option<JobObserver>>,
+    last_job: Mutex<Option<ComputerJob>>,
+    /// Hub-wide monotonic sequence stamped onto every pushed [`ComputerJob`] so a new room starting at run 1 is never
+    /// dropped as stale after an earlier room stopped.
+    job_seq: AtomicU64,
+    /// True only while a room holds the real OS pointer; lets the AppKit monitor fast-path ignore MouseMove with one
+    /// atomic load on the main thread.
+    #[cfg(target_os = "macos")]
+    holds_pointer: Arc<AtomicBool>,
+    /// True only for the live macOS app hub (`start`), never for tests, so tests never attach OS event monitors.
+    #[cfg(target_os = "macos")]
+    monitor_os: bool,
+    #[cfg(target_os = "macos")]
+    monitor: Mutex<Option<super::mac::InputMonitor>>,
 }
 
 /// A new token: 16 random bytes as hex, from the system's random source.
@@ -307,7 +331,222 @@ impl Hub {
         std::fs::write(plugin.join(".claude-plugin").join("plugin.json"), serde_json::to_string_pretty(&manifest).unwrap()).map_err(|e| e.to_string())?;
         std::fs::write(plugin.join("skills").join("computer-use").join("SKILL.md"), SKILL).map_err(|e| e.to_string())?;
         let socket = dir.join(format!("app-{}.sock", std::process::id()));
-        Ok(Hub { desk, peers, chats: Mutex::new(HashMap::new()), dir: dir.to_path_buf(), socket, exe })
+        Ok(Hub {
+            desk,
+            peers,
+            chats: Mutex::new(HashMap::new()),
+            dir: dir.to_path_buf(),
+            socket,
+            exe,
+            #[cfg(any(target_os = "macos", test))]
+            arbiter: Mutex::new(InputArbiter::new()),
+            job_listener: Mutex::new(None),
+            last_job: Mutex::new(None),
+            job_seq: AtomicU64::new(1),
+            #[cfg(target_os = "macos")]
+            holds_pointer: Arc::new(AtomicBool::new(false)),
+            #[cfg(target_os = "macos")]
+            monitor_os: false,
+            #[cfg(target_os = "macos")]
+            monitor: Mutex::new(None),
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn enable_os_monitor(mut self) -> Hub {
+        self.monitor_os = true;
+        self
+    }
+
+    fn aggregate_job(&self, trigger: Option<ComputerJob>) -> Option<ComputerJob> {
+        let rooms: Vec<Arc<Room>> = self.chats.lock().unwrap_or_else(|e| e.into_inner()).values().map(|c| c.room.clone()).collect();
+        #[cfg(target_os = "macos")]
+        {
+            let holding = rooms.iter().any(|r| r.worked_target().is_some_and(|w| w.holds_pointer));
+            self.holds_pointer.store(holding, Ordering::Relaxed);
+        }
+        if trigger.as_ref().is_some_and(|j| j.state == "running") {
+            return trigger;
+        }
+        // Keep any other live room's running bar visible when one room goes idle or stops.
+        let mut paused: Option<ComputerJob> = None;
+        for room in rooms {
+            if let Some(job) = room.job_status() {
+                if job.state == "running" {
+                    return Some(job);
+                }
+                if job.state == "paused" && paused.is_none() {
+                    paused = Some(job);
+                }
+            }
+        }
+        if trigger.as_ref().is_some_and(|j| matches!(j.state, "paused" | "stopped" | "redirected")) {
+            return trigger;
+        }
+        paused
+    }
+
+    fn broadcast_job(&self, trigger: Option<ComputerJob>) {
+        let next = self.aggregate_job(trigger).map(|mut j| {
+            j.seq = self.job_seq.fetch_add(1, Ordering::SeqCst);
+            j
+        });
+        *self.last_job.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
+        let cb = self.job_listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(cb) = cb {
+            cb(next);
+        }
+    }
+
+    /// Registers the main window's listener for computer use job status (the small running bar), pushing the current
+    /// snapshot right away.
+    pub fn set_job_listener(&self, listener: JobObserver) {
+        let current = self.job_status();
+        *self.job_listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(listener.clone());
+        listener(current);
+    }
+
+    /// Current active computer job snapshot across open chats, if any.
+    pub fn job_status(&self) -> Option<ComputerJob> {
+        let rooms: Vec<Arc<Room>> = self.chats.lock().unwrap_or_else(|e| e.into_inner()).values().map(|c| c.room.clone()).collect();
+        let mut paused: Option<ComputerJob> = None;
+        for room in rooms {
+            if let Some(job) = room.job_status() {
+                if job.state == "running" {
+                    let seq = self.last_job.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(job.seq, |j| j.seq);
+                    return Some(ComputerJob { seq, ..job });
+                }
+                if job.state == "paused" && paused.is_none() {
+                    paused = Some(job);
+                }
+            }
+        }
+        let last = self.last_job.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if last.as_ref().is_some_and(|j| matches!(j.state, "paused" | "stopped" | "redirected")) {
+            return last;
+        }
+        paused.map(|job| {
+            let seq = last.as_ref().map_or(job.seq, |j| j.seq);
+            ComputerJob { seq, ..job }
+        })
+    }
+
+    /// Stop every busy computer use room immediately (bar Stop button or Esc twice while running), and silently raise
+    /// idle rooms' run numbers so no pre-stop ask card can ever be spent afterwards without locking idle chats in
+    /// Stopped.
+    pub fn stop_all(&self) {
+        let rooms: Vec<Arc<Room>> = self.chats.lock().unwrap_or_else(|e| e.into_inner()).values().map(|c| c.room.clone()).collect();
+        let mut stopped_any = false;
+        for room in rooms {
+            if room.is_busy() {
+                room.stop();
+                stopped_any = true;
+            } else {
+                room.invalidate_run();
+            }
+        }
+        if !stopped_any {
+            self.desk.release_held();
+            self.broadcast_job(Some(ComputerJob { state: "stopped", doing: String::new(), app: None, run: 0, seq: 0 }));
+        }
+    }
+
+    /// Redirect only the computer use room belonging to chat `scope` (`"agent:<session>"` or `"buddy:<chat_id>"`), so
+    /// a new message in one chat never redirects another chat's job.
+    pub fn redirect_scope(&self, scope: &str) -> bool {
+        let matched: Vec<Arc<Room>> = self
+            .chats
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|c| c.scope.as_deref() == Some(scope))
+            .map(|c| c.room.clone())
+            .collect();
+        let mut redirected = false;
+        for room in matched {
+            if room.is_busy() && !room.is_stopped() {
+                room.redirect();
+                redirected = true;
+            }
+        }
+        redirected
+    }
+
+    /// Processes one observed OS input event through the shared [`InputArbiter`].
+    #[cfg(any(target_os = "macos", test))]
+    pub fn on_user_event(&self, kind: UserEventKind, tag: i64, t: f64, event_pid: Option<i32>, event_window: Option<u32>) -> stop::Decision {
+        let rooms: Vec<Arc<Room>> = self.chats.lock().unwrap_or_else(|e| e.into_inner()).values().map(|c| c.room.clone()).collect();
+        let mut any_busy = false;
+        let mut holds_pointer = false;
+        let mut matched_rooms: Vec<Arc<Room>> = Vec::new();
+        for room in &rooms {
+            if room.is_busy() {
+                any_busy = true;
+                if let Some(target) = room.worked_target() {
+                    if target.holds_pointer {
+                        holds_pointer = true;
+                    }
+                    if target.matches_event(event_pid, event_window) {
+                        matched_rooms.push(room.clone());
+                    }
+                }
+            }
+        }
+        let in_worked_window = !matched_rooms.is_empty();
+        // Coming to the front by Manut's own hand can trigger AppKit to clear stale modifier flags (`flags == Some(0)`):
+        // ignore ONLY that zero-flags transition (syncing `last_flags`), while any genuine non-zero modifier press
+        // (Shift/Cmd/Option/Control), key/mouse/scroll, or Esc-Esc ALWAYS runs through the arbiter and pauses/stops.
+        if let UserEventKind::FlagsChanged { flags: Some(0) } = kind {
+            if !matched_rooms.is_empty() && matched_rooms.iter().all(|r| r.is_self_activating(event_pid)) {
+                self.arbiter.lock().unwrap_or_else(|e| e.into_inner()).note_flags(0);
+                return stop::Decision::Ignore;
+            }
+        }
+        let ev = UserEvent { kind, tag, t, in_worked_window };
+        let decision = self.arbiter.lock().unwrap_or_else(|e| e.into_inner()).observe(ev, any_busy, holds_pointer);
+        match decision {
+            stop::Decision::KillAll => {
+                self.stop_all();
+                self.arbiter.lock().unwrap_or_else(|e| e.into_inner()).reset();
+            }
+            stop::Decision::Pause => {
+                if !matched_rooms.is_empty() {
+                    for room in matched_rooms {
+                        room.take_over();
+                    }
+                } else if holds_pointer {
+                    for room in rooms {
+                        if room.worked_target().is_some_and(|w| w.holds_pointer) {
+                            room.take_over();
+                        }
+                    }
+                }
+            }
+            stop::Decision::Ignore => {}
+        }
+        decision
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sync_monitor(self: &Arc<Self>) {
+        if !self.monitor_os {
+            return;
+        }
+        let has_chats = !self.chats.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        let mut mon = self.monitor.lock().unwrap_or_else(|e| e.into_inner());
+        if has_chats && mon.is_none() {
+            let weak = Arc::downgrade(self);
+            *mon = super::mac::InputMonitor::start(
+                Arc::clone(&self.holds_pointer),
+                Arc::new(move |kind, tag, t, pid, win| {
+                    if let Some(hub) = weak.upgrade() {
+                        hub.on_user_event(kind, tag, t, pid, win);
+                    }
+                }),
+            );
+        } else if !has_chats && mon.is_some() {
+            *mon = None;
+        }
     }
 
     #[cfg(test)]
@@ -413,7 +652,7 @@ impl Hub {
 
     /// Computer use for a chat that is starting, or None when this app has no Accessibility (read without asking).
     /// Nothing is served for it until the shell names the process it started ([`Hub::bind`]).
-    pub fn attach(&self) -> Option<Attached> {
+    pub fn attach(self: &Arc<Self>) -> Option<Attached> {
         if !self.desk.accessibility() {
             return None;
         }
@@ -424,7 +663,15 @@ impl Hub {
             "env": {mcp::TOKEN_VAR: token, mcp::SOCKET_VAR: self.socket.to_string_lossy()},
         }}});
         let room = Arc::new(Room::new(self.desk.clone()));
-        self.chats.lock().unwrap().insert(token.clone(), Chat { room: room.clone(), pid: None, first: None });
+        let weak = Arc::downgrade(self);
+        room.set_observer(Arc::new(move |job| {
+            if let Some(hub) = weak.upgrade() {
+                hub.broadcast_job(job);
+            }
+        }));
+        self.chats.lock().unwrap_or_else(|e| e.into_inner()).insert(token.clone(), Chat { room: room.clone(), pid: None, scope: None, first: None });
+        #[cfg(target_os = "macos")]
+        self.sync_monitor();
         let args = vec!["--mcp-config".into(), config.to_string().into(), "--plugin-dir".into(), self.dir.join("plugin").into_os_string()];
         Some(Attached { token, room, args })
     }
@@ -432,16 +679,35 @@ impl Hub {
     /// The shell started chat `token`'s Claude Code as process `pid`: only a server under it is served. Once: a chat's
     /// process is the one started for it, and nothing can name another.
     pub fn bind(&self, token: &str, pid: i32) {
-        if let Some(c) = self.chats.lock().unwrap().get_mut(token) {
+        if let Some(c) = self.chats.lock().unwrap_or_else(|e| e.into_inner()).get_mut(token) {
             if c.pid.is_none() && pid > 1 {
                 c.pid = Some(pid);
             }
         }
     }
 
+    /// Names the chat (`"agent:<session>"` or `"buddy:<chat_id>"`) that owns `token`'s room so redirects stay scoped
+    /// to that chat alone. Once.
+    pub fn bind_scope(&self, token: &str, scope: String) {
+        if scope.is_empty() {
+            return;
+        }
+        if let Some(c) = self.chats.lock().unwrap_or_else(|e| e.into_inner()).get_mut(token) {
+            if c.scope.is_none() {
+                c.scope = Some(scope);
+            }
+        }
+    }
+
     /// The chat ended: its room goes, and its token opens nothing any more.
-    pub fn detach(&self, token: &str) {
-        self.chats.lock().unwrap().remove(token);
+    pub fn detach(self: &Arc<Self>, token: &str) {
+        let removed = self.chats.lock().unwrap_or_else(|e| e.into_inner()).remove(token);
+        if let Some(chat) = removed {
+            chat.room.end_turn();
+        }
+        self.broadcast_job(None);
+        #[cfg(target_os = "macos")]
+        self.sync_monitor();
     }
 }
 
@@ -451,7 +717,7 @@ static HUB: OnceLock<Arc<Hub>> = OnceLock::new();
 #[cfg(target_os = "macos")]
 pub fn start(home: &Path) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let hub = Arc::new(Hub::new(&home.join(".manut").join("computer"), Arc::new(super::mac::Mac::new()), Arc::new(system::System), exe)?);
+    let hub = Arc::new(Hub::new(&home.join(".manut").join("computer"), Arc::new(super::mac::Mac::new()), Arc::new(system::System), exe)?.enable_os_monitor());
     hub.listen()?;
     let _ = HUB.set(hub);
     Ok(())
@@ -469,9 +735,42 @@ pub fn bind(token: &str, pid: i32) {
     }
 }
 
+/// Associates `token`'s room with its chat scope (`"agent:<session>"` or `"buddy:<chat_id>"`) for chat-local redirects.
+pub fn bind_scope(token: &str, scope: String) {
+    if let Some(h) = HUB.get() {
+        h.bind_scope(token, scope);
+    }
+}
+
 pub fn detach(token: &str) {
     if let Some(h) = HUB.get() {
         h.detach(token);
+    }
+}
+
+/// Current active computer job snapshot across open chats, for the running bar UI.
+pub fn job_status() -> Option<ComputerJob> {
+    HUB.get()?.job_status()
+}
+
+/// Registers the main window's listener for computer job updates.
+pub fn listen_jobs(listener: JobObserver) {
+    if let Some(h) = HUB.get() {
+        h.set_job_listener(listener);
+    }
+}
+
+/// Stops every active computer use room immediately (running bar Stop button).
+pub fn stop_all() {
+    if let Some(h) = HUB.get() {
+        h.stop_all();
+    }
+}
+
+/// Redirects only the active computer use room belonging to chat `scope`.
+pub fn redirect_scope(scope: &str) {
+    if let Some(h) = HUB.get() {
+        h.redirect_scope(scope);
     }
 }
 
@@ -599,10 +898,10 @@ mod tests {
         // a chat's file an earlier version wrote, with its token, is cleared
         std::fs::create_dir_all(d.join("chats")).unwrap();
         std::fs::write(d.join("chats").join("0123456789abcdef0123456789abcdef.json"), "{}").unwrap();
-        let off = Hub::new(&d, Arc::new(Stand::new().no_accessibility()), real_peers(), APP.into()).unwrap();
+        let off = Arc::new(Hub::new(&d, Arc::new(Stand::new().no_accessibility()), real_peers(), APP.into()).unwrap());
         assert!(!d.join("chats").exists());
         assert!(off.attach().is_none());
-        let hub = Hub::new(&d, Arc::new(Stand::new()), real_peers(), APP.into()).unwrap();
+        let hub = Arc::new(Hub::new(&d, Arc::new(Stand::new()), real_peers(), APP.into()).unwrap());
         let a = hub.attach().unwrap();
         assert!(token_ok(&a.token));
         assert_eq!(a.args.len(), 4);
@@ -644,7 +943,7 @@ mod tests {
         let d = dir("token");
         let stand = Arc::new(Stand::new());
         let family = Arc::new(Family::new());
-        let hub = Hub::new(&d, stand.clone(), family.clone(), APP.into()).unwrap();
+        let hub = Arc::new(Hub::new(&d, stand.clone(), family.clone(), APP.into()).unwrap());
         let a = hub.attach().unwrap();
         hub.bind(&a.token, 600);
         let server = family.caller(601);
@@ -665,7 +964,7 @@ mod tests {
         let d = dir("peers");
         let stand = Arc::new(Stand::new());
         let family = Arc::new(Family::new());
-        let hub = Hub::new(&d, stand.clone(), family.clone(), APP.into()).unwrap();
+        let hub = Arc::new(Hub::new(&d, stand.clone(), family.clone(), APP.into()).unwrap());
         let a = hub.attach().unwrap();
         let b = hub.attach().unwrap();
         // before the shell names the chat's process, nothing is served, not even its own server
@@ -716,7 +1015,7 @@ mod tests {
         let d = dir("first");
         let stand = Arc::new(Stand::new());
         let family = Arc::new(Family::new());
-        let hub = Hub::new(&d, stand.clone(), family.clone(), APP.into()).unwrap();
+        let hub = Arc::new(Hub::new(&d, stand.clone(), family.clone(), APP.into()).unwrap());
         let a = hub.attach().unwrap();
         let b = hub.attach().unwrap();
         hub.bind(&a.token, 600);
@@ -817,7 +1116,8 @@ mod tests {
         let r = mcp::over_socket(&socket, &a.token, "get_app_state", &args);
         assert_eq!(r["error"], false, "{r}");
         assert!(r["text"].as_str().unwrap().contains("[2] button “Save”"));
-        assert_eq!(r["image"], base64(b"\x89PNG stand-in"));
+        // The picture is a real PNG starting with the standard PNG signature (\x89PNG\r\n\x1a\n -> "iVBORw0KGgo").
+        assert!(r["image"].as_str().is_some_and(|img| img.starts_with("iVBORw0KGgo")), "{r}");
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -886,6 +1186,198 @@ mod tests {
         }
         let _ = child.kill();
         let _ = child.wait();
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Hub routes Stop, take over (scoped to the worked window), Esc twice (ignored while idle; kills from any window
+    /// including Manut's own while busy; ignores Manut's tagged Esc), chat-scoped redirect (one chat never redirects
+    /// another), and hub-wide monotonic `seq` so a new room's bar still shows after an older room stopped.
+    #[test]
+    fn hub_routes_stop_takeover_redirect_and_job_status() {
+        use crate::computer::stand::{window_number, NOTES, OWN, TEXTEDIT};
+        use crate::computer::stop::{Decision as InputDecision, EVENT_TAG};
+
+        let d = dir("c4hub");
+        let stand = Arc::new(Stand::new());
+        let family = Arc::new(Family::new());
+        let hub = Arc::new(Hub::new(&d, stand.clone(), family.clone(), APP.into()).unwrap());
+        let seen: Arc<Mutex<Vec<Option<ComputerJob>>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_cb = seen.clone();
+        hub.set_job_listener(Arc::new(move |j| {
+            seen_cb.lock().unwrap().push(j);
+        }));
+
+        let a = hub.attach().unwrap();
+        let b = hub.attach().unwrap();
+        hub.bind_scope(&a.token, "buddy:1".into());
+        hub.bind_scope(&b.token, "buddy:2".into());
+
+        // While both rooms are idle, Esc twice anywhere (including Manut's own window) does nothing.
+        assert_eq!(hub.on_user_event(UserEventKind::KeyDown { escape: true }, 0, 0.1, Some(OWN), None), InputDecision::Ignore);
+        assert_eq!(hub.on_user_event(UserEventKind::KeyDown { escape: true }, 0, 0.2, Some(OWN), None), InputDecision::Ignore);
+        assert!(!a.room.is_stopped());
+        assert!(!b.room.is_stopped());
+
+        let look = json!({"app": "TextEdit"});
+        let crate::computer::room::Decision::Card(ask) = a.room.ask("get_app_state", &look) else { panic!("card") };
+        assert!(a.room.answered("get_app_state", &look, &ask));
+        assert!(!a.room.run("get_app_state", &look).error);
+
+        // Input in another app (Notes) does not pause the background TextEdit job.
+        assert_eq!(hub.on_user_event(UserEventKind::KeyDown { escape: false }, 0, 1.0, Some(NOTES), Some(window_number(NOTES, 0))), InputDecision::Ignore);
+        // Manut's own tagged Esc twice does not stop the job.
+        assert_eq!(hub.on_user_event(UserEventKind::KeyDown { escape: true }, EVENT_TAG, 1.1, Some(TEXTEDIT), Some(window_number(TEXTEDIT, 0))), InputDecision::Ignore);
+        assert_eq!(hub.on_user_event(UserEventKind::KeyDown { escape: true }, EVENT_TAG, 1.2, Some(TEXTEDIT), Some(window_number(TEXTEDIT, 0))), InputDecision::Ignore);
+        // Input in the worked window pauses (take over).
+        assert_eq!(hub.on_user_event(UserEventKind::MouseDown, 0, 2.0, Some(TEXTEDIT), Some(window_number(TEXTEDIT, 0))), InputDecision::Pause);
+        assert_eq!(hub.job_status().map(|j| j.state), Some("paused"));
+        // Look again clears pause.
+        assert!(!a.room.run("get_app_state", &look).error);
+
+        // Cross-chat isolation: a message in chat B ("buddy:2") must NOT redirect chat A ("buddy:1").
+        assert!(!hub.redirect_scope("buddy:2"));
+        assert!(!a.room.run("list_windows", &json!({})).error);
+        // A message in chat A ("buddy:1") DOES redirect chat A once, and after that next call chat A can continue.
+        assert!(hub.redirect_scope("buddy:1"));
+        assert!(a.room.run("list_windows", &json!({})).text.contains("the person said more"));
+        assert!(!a.room.run("list_windows", &json!({})).error);
+
+        // Untagged Esc twice in Manut's own window while chat A is busy stops chat A, without locking idle chat B.
+        assert_eq!(hub.on_user_event(UserEventKind::KeyDown { escape: true }, 0, 5.0, Some(OWN), None), InputDecision::Ignore);
+        assert_eq!(hub.on_user_event(UserEventKind::KeyDown { escape: true }, 0, 5.4, Some(OWN), None), InputDecision::KillAll);
+        assert!(a.room.run("list_windows", &json!({})).text.contains("stopped by the person"));
+        assert!(!b.room.is_stopped());
+        let stopped_job = hub.job_status().unwrap();
+        assert_eq!(stopped_job.state, "stopped");
+
+        // Now chat B (brand-new room at run 1) starts looking: its hub-wide `seq` is strictly greater than chat A's
+        // stop `seq`, so the running bar shows again cleanly.
+        let crate::computer::room::Decision::Card(ask_b) = b.room.ask("get_app_state", &look) else { panic!("card") };
+        assert!(b.room.answered("get_app_state", &look, &ask_b));
+        assert!(!b.room.run("get_app_state", &look).error);
+        let b_running = seen.lock().unwrap().iter().rev().flatten().find(|j| j.state == "running").cloned().unwrap();
+        assert!(b_running.seq > stopped_job.seq, "new room seq {} must exceed prior stop seq {}", b_running.seq, stopped_job.seq);
+
+        // Chat B pauses; detaching chat A (which emits None) must NOT wipe out chat B's paused bar.
+        assert_eq!(hub.on_user_event(UserEventKind::MouseDown, 0, 6.0, Some(TEXTEDIT), Some(window_number(TEXTEDIT, 0))), InputDecision::Pause);
+        hub.detach(&a.token);
+        assert_eq!(hub.job_status().map(|j| j.state), Some("paused"));
+
+        hub.detach(&b.token);
+        assert_eq!(hub.job_status(), None);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Bringing the target app forward by Manut's own hand for `press_key` (and any AppKit activation / modifier-flag
+    /// transition it causes) is NOT C4 take over, while a genuine user key press or Esc twice still pauses/stops.
+    #[test]
+    fn self_activation_for_key_press_does_not_trigger_c4_take_over() {
+        use crate::computer::room::{Decision as RoomDecision, KEY, LOOK};
+        use crate::computer::stand::{window_number, OWN, TEXTEDIT};
+        use crate::computer::stop::Decision as InputDecision;
+
+        let d = dir("selfact");
+        let stand = Arc::new(Stand::new().no_screen());
+        let family = Arc::new(Family::new());
+        let hub = Arc::new(Hub::new(&d, stand.clone(), family.clone(), APP.into()).unwrap());
+        let a = hub.attach().unwrap();
+
+        let look = json!({"app": "TextEdit"});
+        let RoomDecision::Card(ask_look) = a.room.ask(LOOK, &look) else { panic!("look card") };
+        assert!(a.room.answered(LOOK, &look, &ask_look));
+        assert!(!a.room.run(LOOK, &look).error);
+
+        // 1. Before self-activation, a real FlagsChanged in the worked window DOES pause (non-vacuous baseline!).
+        assert_eq!(
+            hub.on_user_event(UserEventKind::FlagsChanged { flags: Some(0x02_0000) }, 0, 9.0, Some(TEXTEDIT), Some(window_number(TEXTEDIT, 0))),
+            InputDecision::Pause,
+            "normal FlagsChanged must pause when Manut is not self-activating"
+        );
+        // Look again to clear pause.
+        assert!(!a.room.run(LOOK, &look).error);
+
+        // 2. Simulate clicking Allow once in Manut AI: Manut AI (`OWN`) is frontmost right before `press_key` runs.
+        stand.front_app(Some(OWN));
+        let key_args = json!({"app": "TextEdit", "key": "Return"});
+        let RoomDecision::Card(ask_key) = a.room.ask(KEY, &key_args) else { panic!("key card") };
+        assert!(a.room.answered(KEY, &key_args, &ask_key));
+
+        // During `Desk::activate(TEXTEDIT)`, AppKit clearing stale modifier flags (`flags: Some(0)` after `last_flags`
+        // was `0x02_0000`) is ignored during Manut's own activation (and syncs `last_flags` to `0`).
+        let hub_cb = Arc::clone(&hub);
+        let stand_cb = Arc::clone(&stand);
+        stand.on_activate(Some(Arc::new(move |pid| {
+            stand_cb.front_app(Some(pid));
+            assert_eq!(
+                hub_cb.on_user_event(UserEventKind::FlagsChanged { flags: Some(0) }, 0, 10.01, Some(pid), Some(window_number(pid, 0))),
+                InputDecision::Ignore,
+                "AppKit zero-flags clearing during Manut's own activation must not pause the job"
+            );
+            Ok(())
+        })));
+        let stand_key = Arc::clone(&stand);
+        stand.on_key(Some(Arc::new(move |pid, _, _| {
+            stand_key.set_title(pid, 0, "Submitted");
+            Ok(())
+        })));
+
+        let run_before = a.room.run_number();
+        let rep = a.room.run(KEY, &key_args);
+        assert!(!rep.error && rep.text.starts_with("Pressed Return in TextEdit."), "{}", rep.text);
+        assert_eq!(a.room.run_number(), run_before, "self-activation must not bump run number");
+
+        // 2b. A genuine non-zero modifier press (e.g. person pressing Shift = `0x02_0000`) during activation STILL
+        //     triggers take over (`Pause`) and prevents `desk.key` from posting!
+        stand.front_app(Some(OWN));
+        let RoomDecision::Card(ask_mod) = a.room.ask(KEY, &key_args) else { panic!("key card") };
+        assert!(a.room.answered(KEY, &key_args, &ask_mod));
+        let hub_mod = Arc::clone(&hub);
+        let stand_mod = Arc::clone(&stand);
+        stand.on_activate(Some(Arc::new(move |pid| {
+            stand_mod.front_app(Some(pid));
+            assert_eq!(
+                hub_mod.on_user_event(UserEventKind::FlagsChanged { flags: Some(0x02_0000) }, 0, 10.03, Some(pid), Some(window_number(pid, 0))),
+                InputDecision::Pause,
+                "genuine Shift press during self-activation must pause and stop the key post"
+            );
+            Ok(())
+        })));
+        let before_mod_keys = stand.key_posted_fronts().len();
+        let rep_mod = a.room.run(KEY, &key_args);
+        a.room.wait_abandoned();
+        assert!(rep_mod.error && rep_mod.text.contains("took over"), "{}", rep_mod.text);
+        assert_eq!(stand.key_posted_fronts().len(), before_mod_keys, "genuine modifier press must abort before desk.key");
+        assert!(!a.room.run(LOOK, &look).error);
+
+        // 3. A genuine user KeyDown in the worked window STILL pauses immediately!
+        assert_eq!(
+            hub.on_user_event(UserEventKind::KeyDown { escape: false }, 0, 10.05, Some(TEXTEDIT), Some(window_number(TEXTEDIT, 0))),
+            InputDecision::Pause,
+            "real user typing must still trigger take over"
+        );
+        // Take over must also have cleared `self_activating` immediately.
+        assert!(!a.room.is_self_activating(Some(TEXTEDIT)));
+
+        // 4. Stop firing during activation aborts WITHOUT calling `desk.key` and clears `self_activating`.
+        assert!(!a.room.run(LOOK, &look).error);
+        stand.front_app(Some(OWN));
+        let RoomDecision::Card(ask_stop) = a.room.ask(KEY, &key_args) else { panic!("key card") };
+        assert!(a.room.answered(KEY, &key_args, &ask_stop));
+        let room_stop = Arc::clone(&a.room);
+        let stand_stop = Arc::clone(&stand);
+        stand.on_activate(Some(Arc::new(move |pid| {
+            stand_stop.front_app(Some(pid));
+            room_stop.stop();
+            Ok(())
+        })));
+        let before_keys = stand.key_posted_fronts().len();
+        let rep_stop = a.room.run(KEY, &key_args);
+        a.room.wait_abandoned();
+        assert!(rep_stop.error && rep_stop.text.contains("stopped by the person"), "{}", rep_stop.text);
+        assert_eq!(stand.key_posted_fronts().len(), before_keys, "Stop during activation must never call desk.key");
+        assert!(!a.room.is_self_activating(Some(TEXTEDIT)), "Stop during activation must clear self_activating");
+
+        hub.detach(&a.token);
         let _ = std::fs::remove_dir_all(d);
     }
 }

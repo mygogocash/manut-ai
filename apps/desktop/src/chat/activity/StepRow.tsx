@@ -20,6 +20,16 @@ const VERBS: Record<string, Key> = {
   skill_view: "act.usedSkill",
   skill_use: "act.usedSkill",
   browser_navigate: "act.opened",
+  "mcp__manut-computer__list_windows": "act.computer.listWindows",
+  "mcp__manut-computer__get_app_state": "act.computer.look",
+  "mcp__manut-computer__click": "act.computer.click",
+  "mcp__manut-computer__click_at": "act.computer.clickAt",
+  "mcp__manut-computer__set_value": "act.computer.setValue",
+  "mcp__manut-computer__type_text": "act.computer.typeText",
+  "mcp__manut-computer__press_key": "act.computer.pressKey",
+  "mcp__manut-computer__choose_menu_item": "act.computer.menu",
+  "mcp__manut-computer__scroll": "act.computer.scroll",
+  "mcp__manut-computer__wait_until": "act.computer.waitUntil",
 };
 const stepVerb = (name: string) => (VERBS[name] ? t(VERBS[name]) : name.replace(/_/g, " "));
 const DAG_STATUS: Record<string, Key> = { failed: "act.dag.failed", working: "act.dag.working", stopped: "act.dag.stopped", returned: "act.dag.returned" };

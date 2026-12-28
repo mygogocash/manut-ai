@@ -49,7 +49,7 @@ describe("Settings › Computer › Snapshot of any app", () => {
     expect(draw({ accessibility: true })).not.toContain('data-testid="snap-needs"');
     const text = words(draw());
     expect(text).toContain("never Manut AI's own windows and pages, System Settings, Keychain Access, Passwords");
-    expect(text).toContain("A picture is not masked");
+    expect(text).toContain("Password fields, sensitive numbers and approval links are painted over");
   });
 
   it("is drawn on the Computer page, and not in the App Store edition", () => {

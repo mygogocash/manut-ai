@@ -147,15 +147,21 @@ pub(super) fn encode(bytes: &[u8], max_side: u32) -> Result<Raster, String> {
         let image = Owned::new(CGImageSourceCreateThumbnailAtIndex(source.0, 0, options.as_concrete_TypeRef()))?;
         let (width, height) = (CGImageGetWidth(image.0), CGImageGetHeight(image.0));
         if width == 0 || height == 0 || width > limit as usize || height > limit as usize { return Err("bad_picture".into()); }
-        let output = CFDataCreateMutable(ptr::null(), 0);
-        if output.is_null() { return Err("no_picture".into()); }
-        let output = CFData::wrap_under_create_rule(output as CFDataRef);
-        let kind = CFString::new("public.png");
-        let dest = Owned::new(CGImageDestinationCreateWithData(output.as_concrete_TypeRef() as *mut c_void, kind.as_concrete_TypeRef(), 1, ptr::null()))?;
-        CGImageDestinationAddImage(dest.0, image.0, ptr::null());
-        if !CGImageDestinationFinalize(dest.0) { return Err("no_picture".into()); }
-        Ok(Raster { mime: "image/png", bytes: output.bytes().to_vec(), width: width as u32, height: height as u32 })
+        let bytes = encode_cgimage_png(image.0)?;
+        Ok(Raster { mime: "image/png", bytes, width: width as u32, height: height as u32 })
     }
+}
+
+/// Encodes a live `CGImageRef` as PNG bytes through this module's single ImageIO extern declaration.
+pub(super) unsafe fn encode_cgimage_png(image: *const c_void) -> Result<Vec<u8>, String> {
+    let output = CFDataCreateMutable(ptr::null(), 0);
+    if output.is_null() { return Err("no_picture".into()); }
+    let output = CFData::wrap_under_create_rule(output as CFDataRef);
+    let kind = CFString::new("public.png");
+    let dest = Owned::new(CGImageDestinationCreateWithData(output.as_concrete_TypeRef() as *mut c_void, kind.as_concrete_TypeRef(), 1, ptr::null()))?;
+    CGImageDestinationAddImage(dest.0, image, ptr::null());
+    if !CGImageDestinationFinalize(dest.0) { return Err("no_picture".into()); }
+    Ok(output.bytes().to_vec())
 }
 
 #[cfg(test)]

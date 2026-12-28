@@ -48,6 +48,8 @@ export interface AppSnapshot {
   picture?: string;
   /** A picture was asked for and none was taken. */
   noPicture: boolean;
+  /** Why a picture was withheld when capture or masking failed (e.g. link check timeout or unreadable frames). */
+  noPictureWhy?: string;
 }
 
 /** Why nothing was read. */
@@ -87,6 +89,8 @@ export function readTaken(v: unknown): Taken | null {
   const text = str(c.text);
   if (!app || text === null || text.length > TEXT_MAX) return null;
   const picture = typeof c.picture === "string" && c.picture.length <= PICTURE_CHARS && BASE64.test(c.picture) ? c.picture : undefined;
+  const rawWhy = str(c.noPictureWhy)?.trim();
+  const noPictureWhy = rawWhy ? rawWhy.slice(0, 500) : undefined;
   return {
     kind: "snapshot",
     app,
@@ -100,6 +104,7 @@ export function readTaken(v: unknown): Taken | null {
     secure: count(c.secure),
     ...(picture ? { picture } : {}),
     noPicture: c.noPicture === true,
+    ...(noPictureWhy ? { noPictureWhy } : {}),
   };
 }
 
@@ -122,7 +127,7 @@ export function snapshotDraft(s: AppSnapshot): string {
   if (s.secure > 0) lines.push(t("snap.secure", { n: s.secure }));
   if (s.cut) lines.push(t("snap.cut"));
   if (s.picture) lines.push(t("snap.withPicture"));
-  else if (s.noPicture) lines.push(t("snap.noPicture"));
+  else if (s.noPicture) lines.push(s.noPictureWhy ? t("snap.noPictureWhy", { why: s.noPictureWhy }) : t("snap.noPicture"));
   const body = s.text.trim() ? s.text : t("snap.empty");
   const fence = fenceFor(body);
   return [...lines, fence, body, fence, t("snap.end", { app: s.app })].join("\n");
