@@ -11,10 +11,10 @@
   gap: 8px;
 }
 .cp-title {
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   font-weight: 600;
   color: var(--mut);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .cp-add {
   min-width: 44px;
@@ -26,7 +26,7 @@
   color: var(--ink);
   font-size: var(--fs-13);
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.5;
   cursor: pointer;
 }
 .cp-row {
@@ -53,7 +53,7 @@
   background: transparent;
   color: var(--ink);
   font-size: var(--fs-14);
-  line-height: 1.45;
+  line-height: 1.5;
   text-align: left;
   cursor: pointer;
 }
@@ -79,7 +79,7 @@
   background: var(--band);
   color: var(--ink);
   font-size: var(--fs-13);
-  line-height: 1.45;
+  line-height: 1.5;
   cursor: pointer;
 }
 .cp-pill[aria-pressed="true"] {
@@ -95,8 +95,8 @@
   border: 0;
   background: transparent;
   color: var(--mut);
-  font-size: var(--fs-12);
-  line-height: 1.45;
+  font-size: var(--fs-13);
+  line-height: 1.5;
   cursor: pointer;
 }
 .cp-item-wrap {
@@ -144,7 +144,7 @@
   margin: 0;
   font-size: var(--fs-16);
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--ink);
 }
 .cs-mob-body {
@@ -161,13 +161,13 @@
 .cs-mob-label {
   font-size: var(--fs-13);
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--ink);
 }
 .cs-mob-hint {
   margin: 0;
-  font-size: var(--fs-12);
-  line-height: 1.45;
+  font-size: var(--fs-13);
+  line-height: 1.5;
   color: var(--mut);
 }
 .cs-mob-warn {
@@ -178,7 +178,7 @@
   background: var(--band);
   color: var(--erri);
   font-size: var(--fs-13);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .cs-mob-in {
   width: 100%;
@@ -191,7 +191,7 @@
   color: var(--ink);
   font-family: inherit;
   font-size: var(--fs-15);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .cs-mob-ta {
   width: 100%;
@@ -204,7 +204,7 @@
   color: var(--ink);
   font-family: inherit;
   font-size: var(--fs-15);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .cs-mob-chips {
   display: flex;
@@ -219,7 +219,7 @@
   background: var(--band);
   color: var(--ink);
   font-size: var(--fs-13);
-  line-height: 1.45;
+  line-height: 1.5;
   cursor: pointer;
 }
 .cs-mob-chip[aria-pressed="true"] {
@@ -245,7 +245,7 @@
   color: var(--ink);
   font-size: var(--fs-14);
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.5;
   cursor: pointer;
 }
 .cs-mob-btn-primary {
@@ -279,7 +279,7 @@
 .cs-mob-preview-name {
   font-size: var(--fs-15);
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -287,7 +287,7 @@
 }
 .cs-mob-preview-role {
   font-size: var(--fs-13);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--mut);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -311,7 +311,7 @@
   color: var(--ink);
   font-family: inherit;
   font-size: var(--fs-14);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .cs-mob-check {
   display: inline-flex;
@@ -320,7 +320,7 @@
   min-height: 44px;
   padding: 0 8px;
   font-size: var(--fs-13);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--ink);
   cursor: pointer;
 }
