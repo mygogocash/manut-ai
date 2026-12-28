@@ -37,6 +37,7 @@ import {
   type RunningPolish,
 } from "./polish";
 import { onDisputeSignOut } from "./reminders";
+import { retentionText } from "./retentionCopy";
 
 export type DisputeOwnKeyHost = Pick<OwnKeyHost, "ownKeyStatus" | "ownKeyChat" | "ownKeyStop">;
 
@@ -84,10 +85,12 @@ function providerErrorWords(reason: string, provider: Provider): string {
 
 export function PolishControl({
   item,
+  baseStatement,
   factSentences,
   fileSentences,
   hasContent,
   polishedText,
+  comparisonShown = false,
   onApplyPolished,
   onResetPolished,
   ownKeyHost: providedHost,
@@ -230,6 +233,26 @@ export function PolishControl({
 
   return (
     <div className="dispute-col" data-testid="dispute-polish-area">
+      {polishedText && !running && !comparisonShown && (
+        <div className="dispute-grid-2" data-testid="dispute-polish-compare">
+          <div className="dispute-col">
+            <span className="dispute-sub" data-testid="dispute-polish-original-label">
+              {retentionText("dispute.stmt.originalLabel")}
+            </span>
+            <pre className="dispute-stmt-box" data-testid="dispute-polish-original">
+              {baseStatement}
+            </pre>
+          </div>
+          <div className="dispute-col">
+            <span className="dispute-sub" data-testid="dispute-polish-rewritten-label">
+              {retentionText("dispute.stmt.rewrittenLabel")}
+            </span>
+            <pre className="dispute-stmt-box" data-testid="dispute-polish-rewritten">
+              {polishedText}
+            </pre>
+          </div>
+        </div>
+      )}
       {error && (
         <p className="art-msg err" role="alert" data-testid="dispute-polish-error">
           {error}

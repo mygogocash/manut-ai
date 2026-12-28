@@ -106,11 +106,157 @@ const ENGLISH_CALENDAR_RE =
   /\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|monday|tuesday|wednesday|thursday|friday|saturday|sunday|yesterday|today|tomorrow|tonight|last\s+week|last\s+month|last\s+year)\b/i;
 
 const DATE_SEP_RE = /\b\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{1,4})?\b/;
-const URL_OR_LINK_RE = /https?:\/\/|\bwww\.|\[[^\]]+\]\([^)]+\)/i;
+// Reject full URLs, markdown links, www.* hosts, domains with paths, and bare domains with common TLDs.
+// Avoid RegExp lookbehind (`(?<!...)`) for macOS 11 WebKit compatibility (`bundleCompatibility.test.ts`).
+const KNOWN_TLD_LIST =
+  "com|net|org|io|co|me|ly|th|app|dev|xyz|info|biz|shop|store|site|online|link|page|click|pro|ai|tv|cc|to|gg|gov|edu|uk|us|jp|kr|cn|sg|my|vn|id|au|ca|eu|de|fr|asia|tech|cloud|live|news|vip|club|world|mobi|tel|name|be|gl|sh|vc|ws|la|so|it|nl|se|ch|es|br|mx|in|hk|tw";
+const URL_OR_LINK_RE = new RegExp(
+  [
+    "https?:\\/\\/",
+    "ftp:\\/\\/",
+    "\\bmailto:",
+    "(?:^|[^A-Za-z0-9_-])www\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)*",
+    "\\[[^\\]]+\\]\\([^)]+\\)",
+    "(?:^|[^A-Za-z0-9._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,24}(?::\\d{1,5})?\\/[^\\s]*",
+    `(?:^|[^A-Za-z0-9._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${KNOWN_TLD_LIST})(?=$|[^A-Za-z0-9.-])`,
+  ].join("|"),
+  "i",
+);
+// Reject circled/enclosed numerals (①-⑳, ⓪, dingbat circled digits, and any Unicode Other_Number).
+const CIRCLED_OR_OTHER_DIGIT_RE = /[\u2460-\u249B\u24EA-\u24FF\u2776-\u2793]|\p{No}/u;
+// Reject hidden Unicode bidirectional / text-direction control characters.
+const BIDI_CONTROL_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
 // Avoid RegExp lookbehind (`(?<!...)`) for macOS 11 WebKit compatibility (`bundleCompatibility.test.ts`).
 const POLITE_PARTICLE_RE = /นะ?ค่ะ|นะคะ|ครับ|ค่ะ|(?:^|[^ก-๛])คะ(?![ก-๛])/;
 const ACCUSATORY_RE = /โกง|หลอกลวง|มิจฉาชีพ|ขโมย|ทุจริต|ต้มตุ๋น|ปลอมแปลง|\b(?:fraud|scam|scammer|thief|liar)\b/i;
 const REFUSAL_PREAMBLE_RE = /ขออภัย|ไม่สามารถช่วย|ไม่สามารถดำเนินการ|as an ai|i cannot|i'm sorry|sorry,\s*i/i;
+
+/** Thai discrepancy and negation phrases that must survive verbatim when present in a ticked fact. */
+const THAI_CRITICAL_PHRASES: readonly string[] = [
+  "ไม่ตรงกับ",
+  "ไม่ตรงตาม",
+  "ไม่ครบ",
+  "ยังไม่ถูกนำส่ง",
+  "ยังไม่ผ่านการใช้งาน",
+  "กล่องเปล่า",
+  "แตกต่างจาก",
+  "ความเสียหาย",
+  "ร่องรอยการใช้งาน",
+  "ไม่ได้รับ",
+  "ไม่สมบูรณ์",
+].map((p) => p.normalize("NFC"));
+
+/** Thai negation/discrepancy phrases that must not be introduced when absent from the ticked facts. */
+const THAI_POLARITY_PHRASES: readonly string[] = ["ไม่ตรง", ...THAI_CRITICAL_PHRASES].map((p) => p.normalize("NFC"));
+
+/** English discrepancy and negation phrases that must preserve exact polarity between ticked facts and rewrite. */
+const ENGLISH_CRITICAL_PHRASES: readonly string[] = [
+  "does not match",
+  "did not match",
+  "do not match",
+  "differs from",
+  "differed from",
+  "not delivered",
+  "not received",
+  "never arrived",
+  "missing",
+  "empty",
+  "damaged",
+  "unused",
+  "intact",
+  "incomplete",
+];
+
+const ENGLISH_NEGATION_RE = /\b(?:not|never|without|no)\b/i;
+
+const THAI_STOP_WORDS = new Set<string>([
+  "ที่",
+  "และ",
+  "หรือ",
+  "ใน",
+  "ของ",
+  "จาก",
+  "กับ",
+  "ตาม",
+  "ว่า",
+  "เป็น",
+  "มี",
+  "ได้",
+  "รับ",
+  "ส่ง",
+  "ไป",
+  "มา",
+  "ออก",
+  "ลง",
+  "แล้ว",
+  "เมื่อ",
+  "ขณะ",
+  "แบบ",
+  "อย่าง",
+  "เพื่อ",
+  "การ",
+  "ความ",
+  "อยู่",
+  "ให้",
+  "จึง",
+  "ก็",
+  "โดย",
+  "ด้วย",
+  "แต่",
+  "นี้",
+  "นั้น",
+  "ดังกล่าว",
+  "พบ",
+  "แสดง",
+  "ไม่",
+  "ยัง",
+  "ถูก",
+  "ถึง",
+  "ตอน",
+  "ต่อ",
+  "ทั้ง",
+  "ทุก",
+]);
+
+const ENGLISH_STOP_WORDS = new Set<string>([
+  "the",
+  "and",
+  "for",
+  "with",
+  "that",
+  "this",
+  "from",
+  "was",
+  "were",
+  "are",
+  "have",
+  "has",
+  "had",
+  "been",
+  "being",
+  "into",
+  "onto",
+  "upon",
+  "before",
+  "after",
+  "while",
+  "during",
+  "when",
+  "what",
+  "which",
+  "about",
+  "there",
+  "their",
+  "they",
+  "them",
+  "its",
+  "not",
+  "never",
+  "without",
+]);
+
+const ASCII_WORD_RE = /^[A-Za-z0-9]+$/;
+const ID_OR_AMOUNT_RE = /[฿$€£¥]\s*\d+(?:[.,]\d+)*|\b(?:[A-Za-z]{1,12}[-_/]?\d+[A-Za-z0-9_-]*|\d+[A-Za-z]+[A-Za-z0-9_-]*)\b/g;
 
 const MAX_REPLY_CHARS = 4000;
 
@@ -170,18 +316,118 @@ function asciiNumberMultiset(text: string): Map<string, number> {
   return counts;
 }
 
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function hasEnglishPhrase(text: string, phrase: string): boolean {
+  const re = new RegExp(`(?:^|[^A-Za-z0-9])${escapeRegExp(phrase).replace(/\s+/g, "\\s+")}(?=$|[^A-Za-z0-9])`, "i");
+  return re.test(text);
+}
+
+function idOrAmountMultiset(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const m of text.match(ID_OR_AMOUNT_RE) ?? []) {
+    const key = m.replace(/\s+/g, "");
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function essentialFactTokens(fact: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of segmentThaiWords(fact.normalize("NFC"))) {
+    const isAscii = ASCII_WORD_RE.test(raw);
+    const tok = isAscii ? raw.toLowerCase() : raw;
+    if ([...tok].length < 2) continue;
+    if (isAscii ? ENGLISH_STOP_WORDS.has(tok) : THAI_STOP_WORDS.has(tok)) continue;
+    if (seen.has(tok)) continue;
+    seen.add(tok);
+    out.push(tok);
+  }
+  return out;
+}
+
+function replyContainsToken(reply: string, token: string): boolean {
+  if (ASCII_WORD_RE.test(token)) {
+    const re = new RegExp(`(?:^|[^A-Za-z0-9])${escapeRegExp(token)}(?=$|[^A-Za-z0-9])`, "i");
+    return re.test(reply);
+  }
+  return reply.includes(token);
+}
+
+function preservesAllTickedFacts(factSentences: readonly string[], sourceJoined: string, reply: string): boolean {
+  // 1. Preserve every currency-prefixed amount and alphanumeric ID/code token exactly.
+  const sourceIds = idOrAmountMultiset(sourceJoined);
+  const replyIds = idOrAmountMultiset(reply);
+  for (const [token, count] of sourceIds) {
+    if ((replyIds.get(token) ?? 0) !== count) return false;
+  }
+  for (const [token, count] of replyIds) {
+    if ((sourceIds.get(token) ?? 0) !== count) return false;
+  }
+
+  // 2. Preserve critical Thai negation/discrepancy phrases and refuse newly inverted polarity.
+  for (const phrase of THAI_CRITICAL_PHRASES) {
+    if (sourceJoined.includes(phrase) && !reply.includes(phrase)) return false;
+  }
+  for (const phrase of THAI_POLARITY_PHRASES) {
+    if (!sourceJoined.includes(phrase) && reply.includes(phrase)) return false;
+  }
+
+  // 3. Preserve critical English discrepancy phrases and negation polarity.
+  for (const phrase of ENGLISH_CRITICAL_PHRASES) {
+    if (hasEnglishPhrase(sourceJoined, phrase) !== hasEnglishPhrase(reply, phrase)) return false;
+  }
+  if (ENGLISH_NEGATION_RE.test(sourceJoined) !== ENGLISH_NEGATION_RE.test(reply)) return false;
+
+  // 4. Require every ticked fact's essential content (and fact-unique claim tokens) to survive.
+  const tokenLists = factSentences.map((fact) => ({
+    fact: fact.normalize("NFC").trim(),
+    tokens: essentialFactTokens(fact),
+  }));
+  const docFreq = new Map<string, number>();
+  for (const { tokens } of tokenLists) {
+    for (const tok of tokens) {
+      docFreq.set(tok, (docFreq.get(tok) ?? 0) + 1);
+    }
+  }
+  for (const { fact, tokens } of tokenLists) {
+    if (tokens.length === 0) {
+      if (fact && !reply.includes(fact)) return false;
+      continue;
+    }
+    const matchedAll = tokens.filter((tok) => replyContainsToken(reply, tok)).length;
+    if (matchedAll < Math.ceil(tokens.length * 0.5)) return false;
+    const uniqueTokens = tokens.filter((tok) => (docFreq.get(tok) ?? 0) === 1);
+    if (uniqueTokens.length > 0) {
+      const matchedUnique = uniqueTokens.filter((tok) => replyContainsToken(reply, tok)).length;
+      if (matchedUnique < Math.ceil(uniqueTokens.length * 0.5)) return false;
+    }
+  }
+  return true;
+}
+
 export type PolishValidationResult =
   | { ok: true; text: string }
   | {
       ok: false;
-      reason: "empty" | "too_long" | "invented_number_or_date" | "unsafe_markup" | "unsafe_content" | "unusable_reply";
+      reason:
+        | "empty"
+        | "too_long"
+        | "invented_number_or_date"
+        | "missing_or_altered_fact"
+        | "unsafe_markup"
+        | "unsafe_content"
+        | "unusable_reply";
     };
 
 /**
  * Validate a model's rewritten Thai fact sentences strictly against `factSentences` alone (never file metadata).
- * Rejects the entire answer if it invents/swaps/drops any numeric fact, introduces any non-ASCII or spelled-out
- * number word, introduces any date/calendar word, includes HTML/links/polite particles/accusations, or looks like
- * a refusal or truncated stub.
+ * Rejects the entire answer if it drops/inverts/alters any ticked fact, invents/swaps/drops any numeric fact,
+ * introduces any non-ASCII/circled/spelled-out number, introduces any date/calendar word, includes HTML, bare or
+ * full URLs, hidden Unicode bidi control characters, polite particles, or accusations, or looks like a refusal stub.
  */
 export function validatePolishedStatement(
   factSentences: readonly string[],
@@ -191,7 +437,12 @@ export function validatePolishedStatement(
   if (!reply) return { ok: false, reason: "empty" };
   if ([...reply].length > MAX_REPLY_CHARS) return { ok: false, reason: "too_long" };
   if (/<\/?[a-z][^>]*>/i.test(reply)) return { ok: false, reason: "unsafe_markup" };
-  if (URL_OR_LINK_RE.test(reply) || POLITE_PARTICLE_RE.test(reply) || ACCUSATORY_RE.test(reply)) {
+  if (
+    URL_OR_LINK_RE.test(reply) ||
+    BIDI_CONTROL_RE.test(reply) ||
+    POLITE_PARTICLE_RE.test(reply) ||
+    ACCUSATORY_RE.test(reply)
+  ) {
     return { ok: false, reason: "unsafe_content" };
   }
   if (REFUSAL_PREAMBLE_RE.test(reply)) {
@@ -202,7 +453,10 @@ export function validatePolishedStatement(
     return { ok: false, reason: "unusable_reply" };
   }
 
-  // 1. Refuse ANY non-ASCII decimal digit (Thai, Lao, Arabic-Indic, full-width, etc.) and CJK/English number words.
+  // 1. Refuse circled/enclosed numerals, ANY non-ASCII decimal digit, and CJK/English number words.
+  if (CIRCLED_OR_OTHER_DIGIT_RE.test(reply)) {
+    return { ok: false, reason: "invented_number_or_date" };
+  }
   for (const m of reply.match(/\p{Nd}/gu) ?? []) {
     if (m < "0" || m > "9") {
       return { ok: false, reason: "invented_number_or_date" };
@@ -220,11 +474,16 @@ export function validatePolishedStatement(
     }
   }
 
-  // 3. Verify exact ASCII number tokens: reply may not invent any number OR repeat a number more times than facts do.
+  // 3. Verify exact ASCII number tokens: reply may neither invent/repeat NOR drop any number from the ticked facts.
   const allowedCounts = asciiNumberMultiset(sourceJoined);
   const replyCounts = asciiNumberMultiset(reply);
   for (const [num, count] of replyCounts) {
     if (count > (allowedCounts.get(num) ?? 0)) {
+      return { ok: false, reason: "invented_number_or_date" };
+    }
+  }
+  for (const [num, count] of allowedCounts) {
+    if ((replyCounts.get(num) ?? 0) < count) {
       return { ok: false, reason: "invented_number_or_date" };
     }
   }
@@ -247,6 +506,11 @@ export function validatePolishedStatement(
     if (reply.includes(word) && !sourceJoined.includes(word)) {
       return { ok: false, reason: "invented_number_or_date" };
     }
+  }
+
+  // 6. Fail closed if any ticked fact, negation/discrepancy phrase, or essential claim token was dropped or altered.
+  if (!preservesAllTickedFacts(factSentences, sourceJoined, reply)) {
+    return { ok: false, reason: "missing_or_altered_fact" };
   }
 
   return { ok: true, text: reply };

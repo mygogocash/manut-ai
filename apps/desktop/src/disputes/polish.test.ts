@@ -190,4 +190,114 @@ describe("own-key wording polish validation and payload hygiene", () => {
       text: "สินค้าที่ได้รับคืนไม่ตรงกับรายการที่จัดส่งออกไปตามข้อเท็จจริง",
     });
   });
+
+  it("rejects bare URLs, circled digits, hidden bidi control characters, and dropped or inverted ticked facts while accepting faithful rewrites", () => {
+    const mismatchFact = ["สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป"];
+    const multiFacts = [
+      "ก่อนจัดส่ง สินค้าที่บรรจุลงกล่องตรงตามรายการคำสั่งซื้อ",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป",
+    ];
+
+    // Valid faithful rewrites preserving every ticked fact and critical phrase -> accepted.
+    expect(
+      validatePolishedStatement(
+        mismatchFact,
+        "ขอชี้แจงว่าสินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป",
+      ).ok,
+    ).toBe(true);
+    expect(
+      validatePolishedStatement(
+        multiFacts,
+        "ก่อนจัดส่งทางร้านบรรจุสินค้าลงกล่องตรงตามรายการคำสั่งซื้อ แต่สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป",
+      ).ok,
+    ).toBe(true);
+
+    // Removing or altering `ไม่ตรงกับ` (inversion or weakening) -> rejected fail-closed.
+    for (const bad of [
+      "สินค้าที่ได้รับคืนตรงกับรายการสินค้าที่จัดส่งออกไป",
+      "สินค้าที่ได้รับคืนแตกต่างจากรายการสินค้าที่จัดส่งออกไป",
+      "สินค้าที่ได้รับคืนมีลักษณะคล้ายรายการสินค้าที่จัดส่งออกไป",
+    ]) {
+      expect(validatePolishedStatement(mismatchFact, bad), bad).toEqual({
+        ok: false,
+        reason: "missing_or_altered_fact",
+      });
+    }
+
+    // Dropping one of multiple ticked facts -> rejected fail-closed.
+    expect(
+      validatePolishedStatement(
+        multiFacts,
+        "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป",
+      ),
+    ).toEqual({ ok: false, reason: "missing_or_altered_fact" });
+    expect(
+      validatePolishedStatement(
+        multiFacts,
+        "ก่อนจัดส่ง สินค้าที่บรรจุลงกล่องตรงตามรายการคำสั่งซื้อ",
+      ),
+    ).toEqual({ ok: false, reason: "missing_or_altered_fact" });
+
+    // Inverting a positive ticked fact by introducing negation -> rejected fail-closed.
+    expect(
+      validatePolishedStatement(
+        ["ก่อนจัดส่ง สินค้าที่บรรจุลงกล่องตรงตามรายการคำสั่งซื้อ"],
+        "ก่อนจัดส่ง สินค้าที่บรรจุลงกล่องไม่ตรงตามรายการคำสั่งซื้อ",
+      ),
+    ).toEqual({ ok: false, reason: "missing_or_altered_fact" });
+
+    // Dropping a number/amount or inverting an English negation phrase -> rejected fail-closed.
+    expect(
+      validatePolishedStatement(
+        ["น้ำหนักพัสดุขณะจัดส่งอยู่ที่ 520 กรัม ตรงกับจำนวนสินค้าครบชุด"],
+        "น้ำหนักพัสดุขณะจัดส่งตรงกับจำนวนสินค้าครบชุด",
+      ),
+    ).toEqual({ ok: false, reason: "invented_number_or_date" });
+    expect(
+      validatePolishedStatement(
+        ["The returned item does not match the order."],
+        "The returned item matches the order.",
+      ),
+    ).toEqual({ ok: false, reason: "missing_or_altered_fact" });
+
+    // Bare URLs / schemeless domains -> rejected as unsafe_content.
+    for (const badUrl of [
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป ดูที่ example.com/foo",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป www.foo.com",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไปดูwww.foo.com",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป shopee.co.th",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป bit.ly/abc",
+    ]) {
+      expect(validatePolishedStatement(mismatchFact, badUrl), badUrl).toEqual({
+        ok: false,
+        reason: "unsafe_content",
+      });
+    }
+
+    // Circled / enclosed digits (`①`-`⑳`, `⓪` `\u24EA`, dingbat circled `\u2776`-`\u2793`) -> rejected.
+    for (const badDigit of [
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป ③ ชิ้น",
+      "① สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป ⑳",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป \u24EA",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป \u2776",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป \u2793",
+    ]) {
+      expect(validatePolishedStatement(mismatchFact, badDigit), badDigit).toEqual({
+        ok: false,
+        reason: "invented_number_or_date",
+      });
+    }
+
+    // Hidden Unicode bidi / text-direction control characters -> rejected.
+    for (const ch of ["\u202A", "\u202E", "\u2066", "\u2069", "\u200E", "\u200F", "\u061C"]) {
+      expect(
+        validatePolishedStatement(
+          mismatchFact,
+          `สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป${ch}`,
+        ),
+        `U+${ch.codePointAt(0)!.toString(16).toUpperCase()}`,
+      ).toEqual({ ok: false, reason: "unsafe_content" });
+    }
+  });
 });

@@ -828,6 +828,9 @@ pub fn upsert_connection_with_untested(
     }
 
     let prev_file = file.clone();
+    let prev_tier = existed_idx
+        .map(|idx| connection_tier(home, &file.connections[idx]))
+        .transpose()?;
     let prev_secret: Option<Zeroizing<String>> = if spec.auth.kind != "none" && existed_idx.is_some() {
         keys.read(id)?
     } else {
@@ -881,12 +884,17 @@ pub fn upsert_connection_with_untested(
     };
 
     // Asymmetric two-phase companion persistence (`ai-consents.json`):
-    // 1. Tighten BEFORE writing the keychain and `ai-connections.json`: record `KeyTier::NotSure` and `untested: true`
-    //    first so a new or tightened connection never exists without its protective mark already durable on disk.
+    // 1. Tighten BEFORE writing the keychain and `ai-connections.json`: record `KeyTier::NotSure` for every tier
+    //    transition (including direct `Free -> Paid` and `Paid -> Free`) and `untested: true` first, so a mid-save
+    //    interruption keeps both the 50-baht daily cap and free-tier privacy guards active until `write_store`
+    //    succeeds.
     // 2. Relax ONLY AFTER `ai-connections.json` succeeds: clear `KeyTier::NotSure` (when moving to `Paid` or explicit
     //    `Free`) and clear `untested: false` afterward so a mid-save interruption never weakens an active `NotSure` key.
     let untested_update = if untested.is_some() || final_untested { Some(final_untested) } else { None };
-    let pre_tier = (tier_update == Some(KeyTier::NotSure)).then_some(KeyTier::NotSure);
+    let pre_tier = match tier_update {
+        Some(next) if next == KeyTier::NotSure || prev_tier != Some(next) => Some(KeyTier::NotSure),
+        _ => None,
+    };
     let pre_untested = (untested_update == Some(true)).then_some(true);
     let post_tier = match tier_update {
         Some(KeyTier::Free) | Some(KeyTier::Paid) => tier_update,
@@ -911,34 +919,34 @@ pub fn upsert_connection_with_untested(
     }
 
     if let Err(e) = write_store(home, &file) {
-        if spec.auth.kind != "none" {
+        let key_rolled_back = if spec.auth.kind != "none" {
             match prev_secret {
-                Some(prev) => {
-                    let _ = keys.write(id, &prev);
-                }
-                None => {
-                    let _ = keys.clear(id);
-                }
+                Some(prev) => keys.write(id, &prev).is_ok(),
+                None => keys.clear(id).is_ok(),
             }
+        } else {
+            true
+        };
+        if key_rolled_back {
+            restore_consents_locked(home, prev_consents);
         }
-        restore_consents_locked(home, prev_consents);
         return Err(e);
     }
 
     if post_untested.is_some() || post_tier.is_some() {
         if let Err(e) = set_untested_and_tier_in_consents_locked(home, id, post_untested, post_tier) {
-            let _ = write_store(home, &prev_file);
-            if spec.auth.kind != "none" {
+            let store_rolled_back = write_store(home, &prev_file).is_ok();
+            let key_rolled_back = if spec.auth.kind != "none" {
                 match prev_secret {
-                    Some(prev) => {
-                        let _ = keys.write(id, &prev);
-                    }
-                    None => {
-                        let _ = keys.clear(id);
-                    }
+                    Some(prev) => keys.write(id, &prev).is_ok(),
+                    None => keys.clear(id).is_ok(),
                 }
+            } else {
+                true
+            };
+            if store_rolled_back && key_rolled_back {
+                restore_consents_locked(home, prev_consents);
             }
-            restore_consents_locked(home, prev_consents);
             return Err(e);
         }
     }
