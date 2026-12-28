@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Fact, MemoryState } from "@manut/shop-memory";
 import { setLang, t } from "../../i18n";
 import type { BridgeEvent } from "../../lib/protocol";
-import { createStore, selectAsks } from "../../state/store";
+import { createStore, initialState, reduce, selectAsks } from "../../state/store";
+import { onChatMessageForComputer, setComputerRunHost } from "../../computer/computerRun";
 import { AgentBuddy, buddyFolder, LIVE, noneSaid, parsePicks, PICKS_KEY, PICKS_MAX, SERVERS_MAX, whySaid, withBefore } from "./buddy";
 import { skipConfirmations } from "../../sessions/skipAsk";
 import { buddySkips, mayPick } from "../../chat/box/buddySkip";
@@ -1094,5 +1095,86 @@ describe("Manut's facts in Practice, kept before item 364 with words that look p
     const prompt = agent.starts[0].prompt;
     expect(prompt).toContain("Rush work costs 25% more");
     expect(prompt).not.toMatch(/qz8[a-c]|Candle2026|4111 1111|1-2345/);
+  });
+});
+
+describe("AgentBuddy computer-use registration lifecycle", () => {
+  it("clears registration on unexpected exit and never lets a late start rejection wipe a newer chat", async () => {
+    const redirect = vi.fn(async (_scope: string) => {});
+    setComputerRunHost({
+      listen: async () => () => {},
+      stop: vi.fn(async () => {}),
+      redirect,
+    });
+    try {
+      // 1. Unexpected exit clears the computer-use chat registration.
+      const agent = new StandInBuddyHost();
+      const { rt } = await open(agent);
+      await rt.request("chat.send", { bot: "buddy", text: "hi" });
+      await vi.advanceTimersByTimeAsync(1_500);
+
+      const busyBuddy = reduce(initialState(), { type: "event", ev: { event: "turn.start", bot: "buddy" }, now: 1000 });
+      onChatMessageForComputer({ type: "local.user", bot: "buddy", id: "u1", text: "steer", now: 1001, held: true }, busyBuddy);
+      expect(redirect).toHaveBeenCalledWith("buddy:1");
+      redirect.mockClear();
+
+      agent.emit(1, { event: "exit", error: "crashed" });
+      onChatMessageForComputer({ type: "local.user", bot: "buddy", id: "u2", text: "after exit", now: 1002, held: true }, busyBuddy);
+      expect(redirect).not.toHaveBeenCalled();
+
+      // 2. A late rejection from a closed start must never clear a newer active chat registration for the same key.
+      let rejectFirst!: (err: Error) => void;
+      const firstStart = new Promise<number>((_res, rej) => {
+        rejectFirst = rej;
+      });
+      let markFirstCalled!: () => void;
+      const firstCalled = new Promise<void>((res) => {
+        markFirstCalled = res;
+      });
+      let markSecondResolved!: () => void;
+      const secondResolved = new Promise<void>((res) => {
+        markSecondResolved = res;
+      });
+      let startCalls = 0;
+      const racyHost = new StandInBuddyHost();
+      const origStart = racyHost.buddyStart.bind(racyHost);
+      racyHost.buddyStart = (ag, prompt, onEvent, mode, disallowed) => {
+        startCalls += 1;
+        if (startCalls === 1) {
+          markFirstCalled();
+          return firstStart;
+        }
+        const p = origStart(ag, prompt, onEvent, mode, disallowed);
+        void p.then(() => markSecondResolved());
+        return p;
+      };
+
+      const mind = new AgentBuddy(() => racyHost);
+      const noopOut = {
+        step: () => {},
+        say: () => {},
+        ask: () => {},
+        question: () => {},
+        withdrawn: () => {},
+        end: () => {},
+      };
+      mind.send({ key: "buddy", text: "first", before: [], prompt: "p" }, noopOut);
+      await firstCalled;
+      // Close the hanging start and launch a fresh active chat for the same key.
+      mind.close("buddy");
+      mind.send({ key: "buddy", text: "second", before: [], prompt: "p" }, noopOut);
+      await secondResolved;
+      await Promise.resolve();
+
+      // Now the stale first start finally rejects: it must NOT wipe chat 1's active registration.
+      rejectFirst(new Error("late start failure"));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      onChatMessageForComputer({ type: "local.user", bot: "buddy", id: "u3", text: "redirect live", now: 1003, held: true }, busyBuddy);
+      expect(redirect).toHaveBeenCalledWith("buddy:1");
+    } finally {
+      setComputerRunHost(null);
+    }
   });
 });

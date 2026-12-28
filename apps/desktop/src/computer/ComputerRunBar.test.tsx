@@ -178,4 +178,40 @@ describe("ComputerRunBar and computerRun (item 407)", () => {
     expect(redirect).toHaveBeenCalledWith("agent:s42");
     expect(redirect).toHaveBeenCalledTimes(2);
   });
+
+  it("normalizes thread keys between MockHost and store while preserving cross-thread isolation", () => {
+    const redirect = vi.fn(async (_scope: string) => {});
+    setComputerRunHost({
+      listen: async () => () => {},
+      stop: vi.fn(async () => {}),
+      redirect,
+    });
+    // MockHost registers thread turns under "<bot>\u0000<thread>", while store actions use "fold:<bot>:<thread>".
+    registerBuddyComputerChat("buddy\u0000t1", 11);
+
+    const base = initialState();
+    const busyT1 = reduce(base, { type: "event", ev: { event: "turn.start", bot: "buddy", session: "t1" }, now: 1000 });
+    const busyT2 = reduce(base, { type: "event", ev: { event: "turn.start", bot: "buddy", session: "t2" }, now: 1000 });
+    const busyMain = reduce(base, { type: "event", ev: { event: "turn.start", bot: "buddy" }, now: 1000 });
+    onJobPayload({ state: "running", doing: "Clicking Save in TextEdit", run: 1, seq: 1 });
+
+    // A different thread or the main chat must NOT redirect thread t1's computer use job.
+    onChatMessageForComputer({ type: "local.user", bot: "fold:buddy:t2", id: "lt2", text: "other thread", now: 1001, held: true }, busyT2);
+    onChatMessageForComputer({ type: "local.user", bot: "buddy", id: "lmain", text: "main chat", now: 1001, held: true }, busyMain);
+    expect(redirect).not.toHaveBeenCalled();
+
+    // A mid-turn message in thread t1 redirects ONLY "buddy:11".
+    onChatMessageForComputer({ type: "local.user", bot: "fold:buddy:t1", id: "lt1", text: "change target", now: 1002, held: true }, busyT1);
+    expect(redirect).toHaveBeenCalledWith("buddy:11");
+    expect(redirect).toHaveBeenCalledTimes(1);
+
+    // Thread ids containing colons normalize consistently, and clearing t1 leaves other threads intact.
+    registerBuddyComputerChat("buddy\u0000ns:t3", 13);
+    registerBuddyComputerChat("fold:buddy:t1", null);
+    const busyT3 = reduce(base, { type: "event", ev: { event: "turn.start", bot: "buddy", session: "ns:t3" }, now: 1000 });
+    onChatMessageForComputer({ type: "local.user", bot: "fold:buddy:t1", id: "lt1b", text: "after clear", now: 1003, held: true }, busyT1);
+    onChatMessageForComputer({ type: "local.user", bot: "fold:buddy:ns:t3", id: "lt3", text: "colon thread", now: 1004, held: true }, busyT3);
+    expect(redirect).toHaveBeenCalledWith("buddy:13");
+    expect(redirect).toHaveBeenCalledTimes(2);
+  });
 });

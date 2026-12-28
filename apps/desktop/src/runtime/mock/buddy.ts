@@ -714,8 +714,10 @@ export class AgentBuddy implements BuddyMind {
     );
     chat.id.catch(() => {
       chat.dead = true;
-      if (this.chats.get(key) === chat) this.chats.delete(key);
-      registerBuddyComputerChat(key, null);
+      if (this.chats.get(key) === chat) {
+        this.chats.delete(key);
+        registerBuddyComputerChat(key, null);
+      }
     });
     void chat.id.then(
       (id) => {
@@ -828,6 +830,7 @@ export class AgentBuddy implements BuddyMind {
         for (const [k, c] of this.chats)
           if (c === chat) {
             this.chats.delete(k);
+            registerBuddyComputerChat(k, null);
             this.ended(k, chat);
           }
         this.changed();

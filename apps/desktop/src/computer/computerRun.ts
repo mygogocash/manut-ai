@@ -125,10 +125,22 @@ function resolvedHost(): ComputerRunHost | null {
   return null;
 }
 
+/** Normalizes Buddy conversation keys so MockHost's `"<bot>\u0000<thread>"` and the store's `"fold:<bot>:<thread>"`
+ *  resolve to the same canonical key without colliding across distinct threads or main chats. */
+function normalizeBuddyChatKey(key: string): string {
+  if (key.startsWith("fold:")) {
+    const rest = key.slice(5);
+    const at = rest.indexOf(":");
+    if (at > 0 && at + 1 < rest.length) return `${rest.slice(0, at)}\u0000${rest.slice(at + 1)}`;
+  }
+  return key;
+}
+
 /** Records the shell chat id backing Buddy conversation `key` so mid-turn messages redirect only that chat's room. */
 export function registerBuddyComputerChat(key: string, chatId: number | null): void {
-  if (chatId === null) buddyChatIds.delete(key);
-  else buddyChatIds.set(key, chatId);
+  const normalized = normalizeBuddyChatKey(key);
+  if (chatId === null) buddyChatIds.delete(normalized);
+  else buddyChatIds.set(normalized, chatId);
 }
 
 /** Test hook to replace the shell transport and reset state cleanly between tests. */
@@ -253,7 +265,7 @@ export async function redirectComputerJob(scope: string): Promise<void> {
 
 function resolveRedirectScope(bot: string): string | null {
   if (bot.startsWith("agent:")) return bot;
-  const buddyId = buddyChatIds.get(bot);
+  const buddyId = buddyChatIds.get(normalizeBuddyChatKey(bot));
   if (buddyId !== undefined) return `buddy:${buddyId}`;
   if (mockOn() && !inTauri() && currentJob?.state === "running") return bot;
   return null;
