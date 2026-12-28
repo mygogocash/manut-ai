@@ -47,6 +47,21 @@
   font-size: var(--fs-12);
   color: var(--aui-muted);
 }
+/* In the owner's view, "Check again" stays clickable while the status words ahead of it ellipsize cleanly if space is tight. */
+.ss-step-state[data-owner] {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.ss-step-state[data-owner] > .ss-step-w {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ss-step-state[data-owner] > .lk,
+.ss-step-state[data-owner] > .mut {
+  flex: none;
+}
 .ss-step-pull {
   padding: 0;
   border: 0;

@@ -1,2 +1,2 @@
-/* The page's own margin, as the web app's app.css sets it. */
-body{margin:0}
+/* The page's own margin and line-height, matching the web app's app.css. */
+body{margin:0;line-height:1.5}

@@ -71,7 +71,7 @@
   padding: 10px 12px;
   margin-bottom: 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--rad);
   color: var(--ink);
 }
 .wf-again span {

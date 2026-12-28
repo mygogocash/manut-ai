@@ -287,12 +287,16 @@ test("lines that carry information are 12px in --muted, not the 11px tertiary gr
   const look = (sel: string) => page.locator(sel).first().evaluate((e) => [getComputedStyle(e).color, getComputedStyle(e).fontSize]);
   await openChat(page, "friren");
   await expect(page.getByTestId("chat-error")).toBeVisible();
-  expect(await look("[data-testid=chat-error]")).toEqual([muted, "12px"]);
+  const [errColor, errSize] = await look("[data-testid=chat-error]");
+  expect(errColor).toBe(muted);
+  expect(parseFloat(errSize)).toBeCloseTo(12 * 1.0833, 1);
   // the key hint beside an approval's buttons
   await openChat(page, "kami");
   await mock("mock.ask", { bot: "kami", kind: "approval" });
   await expect(page.getByTestId("card-approval")).toBeVisible();
-  expect(await look(".card-keys")).toEqual([muted, "12px"]);
+  const [keysColor, keysSize] = await look(".card-keys");
+  expect(keysColor).toBe(muted);
+  expect(parseFloat(keysSize)).toBeCloseTo(12 * 1.0833, 1);
 });
 
 test("question cards: a clarify's choices are the interview's chips, one control in one style", async ({ page }) => {

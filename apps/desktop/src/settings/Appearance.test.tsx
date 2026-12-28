@@ -32,7 +32,7 @@ beforeEach(() => {
   setLang("en");
   disk();
   reloadThemes();
-  store.actions.setLook({ palette: "manut", width: "medium", text: "medium", faces: "move" });
+  store.actions.setLook({ palette: "manut", width: "medium", text: "medium", faces: "move", font: "manut" });
   store.actions.setTheme("dark");
 });
 afterEach(() => {
@@ -52,7 +52,11 @@ describe("Settings › General › Appearance", () => {
     expect(html).toMatch(/type="file" accept="\.json,\.jsonc,application\/json" hidden=""/);
   });
 
-  it("marks the font in force, the computer's own until another is chosen", () => {
+  it("marks the font in force, Manut first until another is chosen, while preserving System, Geist and Source Serif", () => {
+    const html = renderToString(<Appearance />);
+    expect(html).toMatch(/data-testid="font-seg"[^]*?aria-checked="true" class="ui-mode"[^>]*>Manut</);
+    for (const label of ["Manut", "System", "Geist", "Source Serif"]) expect(words(html), label).toContain(label);
+    store.actions.setLook({ font: "system" });
     expect(renderToString(<Appearance />)).toMatch(/data-testid="font-seg"[^]*?aria-checked="true" class="ui-mode"[^>]*>System</);
     store.actions.setLook({ font: "serif" });
     expect(renderToString(<Appearance />)).toMatch(/data-testid="font-seg"[^]*?aria-checked="true" class="ui-mode"[^>]*>Source Serif</);
@@ -132,8 +136,8 @@ describe("Settings › General › Appearance", () => {
     for (const lang of LANGS.filter((l) => l !== "en")) {
       setLang(lang);
       const text = words(renderToString(<Appearance />))
-        // what stays as written: the product, a theme's own name, the preview's sample code and the editor's name
-        .replace(/Manut AI|Harbor Night|VS Code|\/v1\/responses|\/plan|keep-alive|MB|Mac|Geist|Source Serif/g, "");
+        // what stays as written: the product, the Manut font choice, a theme's own name, the preview's sample code and the editor's name
+        .replace(/Manut AI|Manut|Harbor Night|VS Code|\/v1\/responses|\/plan|keep-alive|MB|Mac|Geist|Source Serif/g, "");
       expect(text, lang).not.toMatch(/[A-Za-z]{3,}/);
     }
   });

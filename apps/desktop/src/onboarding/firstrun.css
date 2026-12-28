@@ -41,7 +41,7 @@
   padding: 2px 6px;
   margin-left: -4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--rad-xs, var(--rad-sm));
   background: none;
   color: var(--ink);
   font: inherit;
@@ -64,7 +64,7 @@
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--rad-xs, var(--rad-sm));
   background: none;
   color: var(--muted);
   cursor: pointer;

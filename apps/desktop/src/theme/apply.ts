@@ -3,6 +3,7 @@
 // names the look in force ("manut", or the theme's id), so a theme picked and since deleted reads as the brand's. The
 // terminal is told which colours the theme brings for it (sessions/term/appColors.ts).
 import { useLayoutEffect } from "react";
+import { applyLookAttributes } from "../app/theme";
 import { setAppTermColors } from "../sessions/term/appColors";
 import { parseLook } from "../state/prefs";
 import { themeById, useThemes } from "./library";
@@ -36,11 +37,13 @@ export function useThemeSheet(palette: string): void {
   }, [palette, themes]);
 }
 
-/** At start, before the app draws: the saved look's theme, so the first paint is already in it. */
+/** At start, before the app draws: the saved look's attributes and theme, so the first paint is already in the person's
+ *  font, text size and colours without a frame of default sizing or theme flash. */
 export function bootTheme(): void {
   try {
-    const palette = parseLook(typeof localStorage === "undefined" ? null : localStorage.getItem("manut.look")).palette;
-    applyTheme(palette === BRAND_ID ? null : themeById(palette));
+    const look = parseLook(typeof localStorage === "undefined" ? null : localStorage.getItem("manut.look"));
+    applyLookAttributes(look);
+    applyTheme(look.palette === BRAND_ID ? null : themeById(look.palette));
   } catch {
     /* no storage: the brand's look */
   }

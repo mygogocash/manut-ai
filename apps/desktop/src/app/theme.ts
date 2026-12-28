@@ -22,19 +22,31 @@ export function useResolvedTheme(theme: Theme): "dark" | "light" {
   return resolveTheme(theme);
 }
 
+/** Synchronously writes the look attributes onto <html data-bubbles|data-text|data-chat-width|data-faces|data-font>.
+ *  Called both at window start (before first paint) and whenever the look changes so the 13px floor and any saved font
+ *  choice take effect without a frame of unstyled sizing. */
+export function applyLookAttributes(
+  look: Pick<Look, "bubbles" | "text" | "width" | "faces" | "font">,
+  doc: Document | undefined = typeof document === "undefined" ? undefined : document,
+): void {
+  if (!doc) return;
+  const d = doc.documentElement.dataset;
+  d.bubbles = look.bubbles;
+  d.text = look.text;
+  d.chatWidth = look.width;
+  d.faces = look.faces;
+  d.font = look.font;
+}
+
 /** Writes the look (bubble style, text size, chat width, whether the faces move) to <html data-bubbles|data-text|
  *  data-chat-width|data-faces|data-font>. The colours are src/theme/apply.ts's: it writes data-palette with the theme it draws, which
  *  is the brand's when the one saved is gone. `data-faces="still"` stands every face on its still drawing
  *  (@manut/faces/faces.css). */
 export function useLookAttributes(look: Look) {
+  const { bubbles, text, width, faces, font } = look;
   useEffect(() => {
-    const d = document.documentElement.dataset;
-    d.bubbles = look.bubbles;
-    d.text = look.text;
-    d.chatWidth = look.width;
-    d.faces = look.faces;
-    d.font = look.font;
-  }, [look.bubbles, look.text, look.width, look.faces, look.font]);
+    applyLookAttributes({ bubbles, text, width, faces, font });
+  }, [bubbles, text, width, faces, font]);
 }
 
 const motionQuery = () => (typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null);

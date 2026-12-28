@@ -56,7 +56,7 @@ test("MEDIA lines become an image tile, a video and a file card, never literal t
   const box = (await img.boundingBox())!;
   expect(box.width).toBeLessThanOrEqual(420);
   expect(Math.abs(box.width / box.height - 480 / 300)).toBeLessThan(0.02);
-  expect(await media.getByTestId("media-image").evaluate((e) => getComputedStyle(e).borderRadius)).toBe("8px");
+  expect(await media.getByTestId("media-image").evaluate((e) => getComputedStyle(e).borderRadius)).toBe("16px");
 
   const video = media.getByTestId("media-video");
   await expect(video).toHaveAttribute("preload", "metadata");
@@ -165,19 +165,19 @@ test("files stack under the caption in the bubble column: same left edge, 6px be
   );
   expect(runFaces).toEqual([1, 1, 0]);
 
-  // style: radius ≤10px, 12-13px type, no gradient
+  // style: --rad (16px) corners, 13px-floor scaled type, no gradient
   for (const sel of ['[data-testid="media-image"]', '[data-testid="media-file"]', ".media-video"]) {
     const st = await tl.locator(sel).first().evaluate((e) => {
       const cs = getComputedStyle(e);
       return { r: parseFloat(cs.borderTopLeftRadius), img: cs.backgroundImage };
     });
-    expect(st.r).toBeLessThanOrEqual(10);
+    expect(st.r).toBeLessThanOrEqual(16);
     expect(st.img).toBe("none");
   }
   const sizes = await tl.getByTestId("media-file").first().evaluate((e) =>
     [".media-name", ".media-size", "button"].map((s) => parseFloat(getComputedStyle(e.querySelector(s)!).fontSize)),
   );
-  for (const px of sizes) expect(px >= 12 && px <= 13).toBe(true);
+  for (const px of sizes) expect(px >= 12.5 && px <= 14.5).toBe(true);
 });
 
 test("the image opens in a lightbox; Escape and a click close it", async ({ page }) => {

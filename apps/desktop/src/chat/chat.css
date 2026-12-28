@@ -708,7 +708,7 @@
 .md pre {
   background: color-mix(in srgb, var(--ink) 5%, var(--page));
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--rad-sm);
   padding: 9px 11px;
   overflow-x: auto;
   font-size: var(--fs-12);
@@ -1091,7 +1091,7 @@
   color: var(--body);
   background: var(--bub-bot);
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--rad);
 }
 .line-src {
   flex: none;
@@ -1157,7 +1157,7 @@
    the text and the bar under it. The edge darkens while the box has the focus. */
 .composer {
   min-height: 48px;
-  border-radius: 20px;
+  border-radius: var(--rad-xl);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
@@ -1404,7 +1404,7 @@
   color: var(--muted);
   font: inherit;
   font-size: var(--fs-12);
-  line-height: 1.45;
+  line-height: 1.5;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;

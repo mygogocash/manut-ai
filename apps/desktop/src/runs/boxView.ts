@@ -54,8 +54,8 @@ export const GEOMETRY = {
   markGap: 5, // and the space after it
   icon: 12, // the status icon
   iconGap: 5,
-  prGap: 10, // the least room between the status and the PR number at the end of its line
-  prIconGap: 4, // between the PR's state mark (as wide as the status icon) and its number
+  prGap: 6, // the least room between the status and the PR number at the end of its line
+  prIconGap: 3, // between the PR's state mark (as wide as the status icon) and its number
   gap: 12, // between two boxes of a row, at the least
   gapLane: 28, // and at the least in a run whose lines pass rows, where the boxes can spare it: room for a lane
   gapMost: 48, // and at the most, where the boxes leave the room
@@ -333,8 +333,10 @@ export interface BoxText {
   /** The facts whole, for the tooltip. */
   factsText: string;
   icon: StatusIcon;
-  /** "Done", "Running", "Waiting on 2". */
+  /** "Done", "Running", "Waiting on 2" (or "Waiting" in a narrow box). */
   word: string;
+  /** Full status wording for aria-label and tooltip when `word` is shortened. */
+  statusWord: string;
   /** "7m": the duration after the word, where the node has one. */
   time: string;
   /** "repaired", "1.2k tokens": after the duration, only those that fit whole. */
@@ -373,17 +375,20 @@ export function boxText(
   // what is left
   const pr = n.pr && w(st.word) <= inner - G.icon - G.iconGap - prWidth(n.pr, measure) - 0.5 ? n.pr : null;
   const room = inner - G.icon - G.iconGap - (pr ? prWidth(pr, measure) : 0);
+  // In a narrow panel under the 13px floor, fall back from "Waiting on N" to "Waiting" rather than clipping the count.
+  const short = st.tone === "waiting" ? t("graph.waiting") : st.word;
+  const word = st.tone === "waiting" && w(st.word) > room - 0.5 && w(short) < w(st.word) ? short : st.word;
   // the duration whole, else its first unit alone ("1h" for "1h 1m"), else none
   const whole = st.timed ? durationOf(n, nowS) : "";
   const fit = (s: string) => w(s) <= room - 0.5;
-  const said = (d: string) => (d ? `${st.word} ${d}` : st.word);
+  const said = (d: string) => (d ? `${word} ${d}` : word);
   let time = [whole, whole.split(" ")[0], ""].find((d) => fit(said(d))) ?? "";
   // a note says more than how long it took ("Failed · repaired"): where both do not fit, the duration gives way
   if (st.note && time && !fit([said(time), st.note].join(SEP))) time = [whole.split(" ")[0], ""].find((d) => fit([said(d), st.note].join(SEP))) ?? time;
   // whole or not at all: a count or a note never ends in "…"
   const extras: string[] = [];
   for (const extra of [st.note, n.tokens && n.tokens > 0 ? t("graph.tokens", { n: compactCount(n.tokens) }) : ""])
-    if (extra && w([time ? `${st.word} ${time}` : st.word, ...extras, extra].join(SEP)) <= room - 0.5) extras.push(extra);
+    if (extra && w([time ? `${word} ${time}` : word, ...extras, extra].join(SEP)) <= room - 0.5) extras.push(extra);
   const repair = lay.shape.origin.has(n.id);
   return {
     title: titleOf(n),
@@ -395,7 +400,8 @@ export function boxText(
     hang: fl.hang,
     factsText: f.text,
     icon: st.icon,
-    word: st.word,
+    word,
+    statusWord: st.word,
     time,
     extras,
     tone: st.tone,

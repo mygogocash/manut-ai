@@ -87,9 +87,9 @@ async function fits(page: Page, at: string) {
       const vb = v.getBoundingClientRect();
       // side by side, or (a narrow page) the control under the words: never one over the other
       if (kb.right > vb.left + 0.5 && kb.bottom > vb.top + 0.5) out.push(`${name}: words and control overlap`);
-      // the title stays on one line; a hint may wrap but keeps a readable measure
+      // the title stays on one line (<= 28px at --type-fit: 1.0833; two lines exceed 44px); a hint may wrap but keeps a readable measure
       const title = k.querySelector<HTMLElement>("b")!;
-      if (title.getBoundingClientRect().height > 22) out.push(`${name}: title wraps`);
+      if (title.getBoundingClientRect().height > 28) out.push(`${name}: title wraps`);
       for (const hint of k.querySelectorAll<HTMLElement>("span")) if (hint.getBoundingClientRect().width < 150) out.push(`${name}: hint squeezed to ${Math.round(hint.getBoundingClientRect().width)}px`);
       const rb = row.getBoundingClientRect();
       if (kb.bottom > rb.bottom + 0.5 || vb.bottom > rb.bottom + 0.5) out.push(`${name}: taller than its row`);
