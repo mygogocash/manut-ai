@@ -18,8 +18,12 @@ import {
   FILE_CLOSE,
   FILE_HEAD,
   FILE_OPEN,
+  hasUnstartedMark,
   type BuddyChatInput,
   type BuddyInput,
+  type ChatRequest,
+  type ChatTurn,
+  type ChatUnstarted,
   type PromptInput,
 } from "../src/index";
 
@@ -768,6 +772,88 @@ describe("Manut's chat on the API", () => {
         expect(message.role).toBe("user");
         expect(message.content).toMatch(/^Turn \d+ y+\n\n\[Manut AI: the app gave the request above to Nam/);
       }
+    });
+  });
+
+  describe("a message the app read as a request and started nothing for (item 383c2)", () => {
+    /// The marks and the lines written out in full, as the others here are, so a change to one byte of them fails this file.
+    const fact = (read: string) => `[Manut AI: the app gave nothing to the team for the message above. As the app read it, ${read}.]`;
+    const asking = (read: string, ask: string) =>
+      `[Manut AI: the app gave nothing to the team for the message above. As the app read it, ${read}. If that is what the owner means, ${ask}. If it is not, just answer the message.]`;
+    const TALKS = "In this chat you only talk. You cannot send, post, pay, delete, approve or start anything, and nothing you write here does any of these. ";
+    const OWNER_STARTS = `${TALKS}When the owner wants one of them done, say that the team can do it and that the owner starts it and approves it in the app.`;
+    const READ_FIRST = `${TALKS}The app read the owner's newest message before you did. When a message asks for one job the team can do at once (a reply to a customer, a post, a page, a price list, or a summary of yesterday's sales), the app gives it to the team itself and marks it so in this conversation. For this one it started nothing. `;
+    const MARKED = `${READ_FIRST}The line after the message says why, and what to say or ask. Put a question so that the owner answers it in their own words, never with a yes or a no: the app reads their answer together with the request, and never reads your question. Anything else that has to be started, the owner starts and approves in the app.`;
+    const UNMARKED = `${READ_FIRST}If the message does ask for one of those jobs, ask the owner to write the whole request again in one message, for example "Write a post about our opening hours". Never offer to start a job in a question that a yes would answer: the app reads the owner's next message on its own, without yours. Anything else that has to be started, the owner starts and approves in the app.`;
+    const reasons: [ChatUnstarted, string, string][] = [
+      [{ unclear: "several" }, "it asks for more than one job, and the team is given one at a time", "ask which one to start with"],
+      [{ unclear: "about" }, "it asks for a post or a page without saying what it is about", "ask what it should be about"],
+      [{ unclear: "later" }, "it asks for work at a later time or again and again, and what is asked for here starts at once",
+        "say that the team can do it now if they write so here, and that work at set times is a routine, which they set up in the app"],
+      [{ unclear: "customer", found: 0 },
+        "it asks for a reply, and none of the customers whose messages the app still has, seven days of them at most, could be the one meant",
+        "ask whose message to answer, by the customer's name on LINE"],
+      // With no count, no customer is spoken of who may not be there.
+      [{ unclear: "customer" },
+        "it asks for a reply, and none of the customers whose messages the app still has, seven days of them at most, could be the one meant",
+        "ask whose message to answer, by the customer's name on LINE"],
+      [{ unclear: "customer", found: 3 },
+        "it asks for a reply, and 3 of the customers whose messages the app still has, seven days of them at most, could be the one meant",
+        "ask whose message to answer, by the customer's name on LINE"],
+    ];
+    const ruleOf = (request: ChatRequest) => request.system!.split("\n").find((line) => line.startsWith("In this chat you only talk."));
+
+    it("leaves what Manut says of the team as it was for a message the app did not read first", () => {
+      expect(ruleOf(chatBuilt(chat()).request)).toBe(OWNER_STARTS);
+      // An earlier one it read changes nothing for the message being answered now.
+      const later = chatBuilt(chat({ history: [{ from: "owner", text: "Write a post", unstarted: { unclear: "about" } }] }));
+      expect(ruleOf(later.request)).toBe(OWNER_STARTS);
+    });
+
+    it.each(reasons)("tells Manut of %j after the owner's words, with what to ask, and only the fact in later turns", (unstarted, read, ask) => {
+      const now = chatBuilt(chat({ history: [], newest: "The one from yesterday", unstarted })).request;
+      expect(now.messages).toEqual([{ role: "user", content: `The one from yesterday\n\n${asking(read, ask)}` }]);
+      expect(ruleOf(now)).toBe(MARKED);
+      const later = chatBuilt(chat({ history: [{ from: "owner", text: "The one from yesterday", unstarted }, { from: "buddy", text: "Which?" }],
+        newest: "Never mind" })).request;
+      expect(later.messages).toEqual([
+        { role: "user", content: `The one from yesterday\n\n${fact(read)}` },
+        { role: "assistant", content: "Which?" },
+        { role: "user", content: "Never mind" },
+      ]);
+    });
+
+    it.each(["none", "answer", "a reason of a newer API", "toString"])("puts no line after a message for %j, and has the owner ask for it whole", (unclear) => {
+      const now = chatBuilt(chat({ history: [], newest: "Could you?", unstarted: { unclear } })).request;
+      expect(now.messages).toEqual([{ role: "user", content: "Could you?" }]);
+      expect(ruleOf(now)).toBe(UNMARKED);
+      const later = chatBuilt(chat({ history: [{ from: "owner", text: "Could you?", unstarted: { unclear } }] })).request;
+      expect(later.messages[0]).toEqual({ role: "user", content: "Could you?" });
+      expect(hasUnstartedMark({ unclear })).toBe(false);
+    });
+
+    it("says which reasons have a line, so the API keeps only those with a message", () => {
+      for (const [unstarted] of reasons) expect(hasUnstartedMark(unstarted), unstarted.unclear).toBe(true);
+    });
+
+    it("goes before a note to Manut, and after the mark of words sent on and a file in a turn that somehow has them", () => {
+      const note = "[Manut AI: a note to Manut]\nReach: none.\n[End of the Manut AI note]";
+      const [read, ask] = reasons[1]!.slice(1) as [string, string];
+      const now = chatBuilt(chat({ newest: "Write a post", unstarted: { unclear: "about" }, note })).request;
+      expect(now.messages.at(-1)!.content).toBe(`Write a post\n\n${asking(read, ask)}\n\n${note}`);
+      const turn = { from: "owner" as const, text: "Write a post", sentOnFrom: "Plan the sale", file: { name: "a.txt", text: "ten percent off" } };
+      const first = (one: ChatTurn) => chatBuilt(chat({ history: [one] })).request.messages[0]!.content;
+      expect(first(turn).endsWith(FILE_CLOSE)).toBe(true);
+      expect(first({ ...turn, unstarted: { unclear: "about" } })).toBe(`${first(turn)}\n\n${fact(read)}`);
+    });
+
+    it("is only ever about the owner's words, and counts toward the limit", () => {
+      const said = chatBuilt(chat({ history: [{ from: "owner", text: "Hi" }, { from: "buddy", text: "Hello", unstarted: { unclear: "about" } }] }));
+      expect(said.request.messages.slice(0, 2)).toEqual([{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }]);
+      const history = Array.from({ length: 6 }, (_, i) => ({ from: "owner" as const, text: `Turn ${i}`, unstarted: { unclear: "about" } }));
+      const bare = chatBuilt(chat({ history: history.map(({ from, text }) => ({ from, text })) }));
+      expect(chatBuilt(chat({ history })).estimatedTokens).toBeGreaterThan(bare.estimatedTokens);
+      expect(chatBuilt(chat({ history, limitTokens: bare.estimatedTokens })).dropped.turns).toBeGreaterThan(0);
     });
   });
 });

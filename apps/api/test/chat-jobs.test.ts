@@ -629,6 +629,7 @@ describe("what is kept", () => {
     expect(await hour(tenant)).toEqual([]);
 
     expect(await store("/chat/jobs/admit", admitted)).toEqual([200, { counted: true }]);
+    expect(await store("/chat/jobs/admit", { ...admitted, nowMs: at + 1 })).toEqual([200, { counted: false }]);
     const key = `chat-job-hour:${enc(tenant)}`;
     expect(await kept(tenant, "chat-job-hour:")).toEqual([[key, [{ id, at }]]]);
 

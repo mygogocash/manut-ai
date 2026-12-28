@@ -411,6 +411,25 @@ describe("making a link", () => {
       [...(await state.storage.list({ prefix: "chat-link" })).entries()]))).not.toContain(taskId);
   });
 
+  it("copies nothing of why the app started no job for a message: that is between the owner and Manut (item 383c2)", async () => {
+    const { shop, owner } = await ownedShop();
+    const now = Date.now();
+    const kept = await tenantCall(bindings, shop.tenant, "/chat/commit", { method: "POST",
+      headers: { "content-type": "application/json", "x-chat": "1" }, body: JSON.stringify({ tenant: shop.tenant, thread: null,
+        owner: "Answer the customer", sentAtMs: now, answer: "Which one?", stopReason: "end_turn", unstarted: { unclear: "customer", found: 2 }, nowMs: now }) });
+    const { thread, message } = (await kept.json()) as { thread: { id: string }; message: object };
+    expect(message).toMatchObject({ unstarted: { unclear: "customer", found: 2 } });
+    for (const details of [false, true]) {
+      const link = (await create(owner, thread.id, details)).body.link as Link;
+      expect((await visit(link.url)).body.messages).toEqual([
+        { from: "owner", text: "Answer the customer", at: expect.any(Number) },
+        { from: "buddy", text: "Which one?", at: expect.any(Number) },
+      ]);
+    }
+    expect(JSON.stringify(await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
+      [...(await state.storage.list({ prefix: "chat-link" })).entries()]))).not.toContain("unstarted");
+  });
+
   it("makes a link that cannot be guessed and never names the title, and keeps only its secret's hash", async () => {
     const { shop, owner } = await ownedShop();
     const thread = await keep(shop, "Christmas post", "A draft");
