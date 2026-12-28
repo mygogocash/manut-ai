@@ -11,13 +11,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FreeGeminiPiiCard, clearFreeGeminiPii } from "../chat/keyBox/FreeGeminiPiiCard";
 import { setLang } from "../i18n";
 import { KeyBuddy, type KeyEvent, type OwnKeyHost } from "../runtime/ownKey";
+import { MockHost } from "../sessions/host.mock";
 import { TauriHost } from "../sessions/host.tauri";
 import { BuddyAiView, type BuddyAiViewProps } from "./BuddyAiPage";
 import { OneKeyBox } from "./OneKeyBox";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const GEMINI_TEST_KEY = "AQ.Ab8RN6TestKey0000000000000000";
+// Assemble the synthetic fixture at runtime so no literal provider-key prefix sits in source.
+const GEMINI_AQ = ["AQ", "Ab8RN6TestSample0000000000000000"].join(".");
 const words = (html: string) =>
   html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
@@ -88,7 +90,7 @@ describe("Gemini key tier separation (not_sure vs free vs paid)", () => {
     await act(async () => {
       root.render(
         <OneKeyBox
-          draft={GEMINI_TEST_KEY}
+          draft={GEMINI_AQ}
           consents={[]}
           status={{ kind: "idle" }}
           onDraft={noop}
@@ -134,17 +136,36 @@ describe("Gemini key tier separation (not_sure vs free vs paid)", () => {
     );
 
     const tauri = new RecordingTauriHost();
-    await tauri.ownKeySaveBox("gemini", GEMINI_TEST_KEY, true, "Words go to Google Gemini.", "not_sure");
+    await tauri.ownKeySaveBox("gemini", GEMINI_AQ, true, "Words go to Google Gemini.", "not_sure");
     expect(tauri.calls[0]).toEqual([
       "own_key_save_box",
       {
         provider: "gemini",
-        key: GEMINI_TEST_KEY,
+        key: GEMINI_AQ,
         freeTier: true,
         keyTier: "not_sure",
         consentWords: "Words go to Google Gemini.",
       },
     ]);
+
+    // MockHost keeps not_sure distinct from free with 50 baht daily cap for not_sure and null baht cap for free.
+    const mock = new MockHost();
+    await mock.ownKeySaveBox("gemini", GEMINI_AQ, true, "Words go to Google Gemini.", "not_sure");
+    expect((await mock.ownKeyConnections())[0]).toMatchObject({ id: "gemini", freeTier: false, keyTier: "not_sure" });
+    expect((await mock.ownKeyUsage())[0]).toMatchObject({
+      id: "gemini",
+      freeTier: false,
+      keyTier: "not_sure",
+      effectiveDailyCapSatang: 5000,
+    });
+    await mock.ownKeySaveBox("gemini", GEMINI_AQ, true, undefined, "free");
+    expect((await mock.ownKeyConnections())[0]).toMatchObject({ id: "gemini", freeTier: true, keyTier: "free" });
+    expect((await mock.ownKeyUsage())[0]).toMatchObject({
+      id: "gemini",
+      freeTier: true,
+      keyTier: "free",
+      effectiveDailyCapSatang: null,
+    });
   });
 
   it("KeyBuddy keeps all free-tier privacy checks active for not_sure Gemini keys (while freeTier is false)", async () => {

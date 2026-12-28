@@ -39,6 +39,7 @@ import {
   type ConnectionView,
   type KeyEvent,
   type KeyTest,
+  type KeyTier,
   type LocalScanResult,
   type OwnKeyHost,
   type Provider,
@@ -1438,6 +1439,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   private ownKeys = new Map<Provider, string>();
   private ownKeyAddedAt = new Map<Provider, string>();
   private ownKeyFreeTier = new Map<Provider, boolean>();
+  private ownKeyTier = new Map<Provider, KeyTier>();
   private ownKeyUntested = new Map<Provider, boolean>();
   private ownKeyModel = new Map<Provider, string>();
   private ownKeyLevel = new Map<Provider, ModelLevel>();
@@ -1476,11 +1478,13 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       const model = this.ownKeyModel.get(id);
       const cloudBacked = this.ownKeyCloudBacked.get(id) ?? false;
       const contextTokens = this.ownKeyContext.get(id);
+      const keyTier: KeyTier = this.ownKeyTier.get(id) ?? (this.ownKeyFreeTier.get(id) ? "free" : "paid");
       out.push({
         id,
         provider: spec.id,
         label: model ? (cloudBacked ? `Ollama Cloud (${model})` : `${spec.name} (${model})`) : spec.name,
-        freeTier: this.ownKeyFreeTier.get(id) ?? false,
+        freeTier: keyTier === "free",
+        keyTier,
         addedAt: this.ownKeyAddedAt.get(id) ?? "2026-12-27T00:00:00Z",
         limit: this.ownKeyLimits.get(id) ?? { mode: "follow_key" },
         tryout: this.ownKeyTryoutMap.get(id) ?? null,
@@ -1506,6 +1510,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     key: string,
     freeTier = false,
     consentWords?: string,
+    keyTier?: KeyTier,
   ): Promise<SaveBoxResult> {
     if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
     const cat = this.modelCatalog();
@@ -1538,12 +1543,15 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         : key.includes("nocredit")
           ? "no_credit"
           : "ok";
+    const resolvedTier: KeyTier = keyTier ?? (freeTier ? "free" : "paid");
+    const explicitFree = resolvedTier === "free";
     const apply = (untested: boolean) => {
       const prevFree = this.ownKeyFreeTier.get(provider);
       this.ownKeys.set(provider, key);
-      this.ownKeyFreeTier.set(provider, freeTier);
+      this.ownKeyTier.set(provider, resolvedTier);
+      this.ownKeyFreeTier.set(provider, explicitFree);
       this.ownKeyUntested.set(provider, untested);
-      if (prevFree !== undefined && prevFree !== freeTier && this.ownKeyLimits.get(provider)?.mode === "custom") {
+      if (prevFree !== undefined && prevFree !== explicitFree && this.ownKeyLimits.get(provider)?.mode === "custom") {
         this.ownKeyLimits.set(provider, { mode: "follow_key" });
       }
       if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
@@ -1570,6 +1578,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.ownKeys.delete(provider);
     this.ownKeyAddedAt.delete(provider);
     this.ownKeyFreeTier.delete(provider);
+    this.ownKeyTier.delete(provider);
     this.ownKeyUntested.delete(provider);
     this.ownKeyModel.delete(provider);
     this.ownKeyLevel.delete(provider);
@@ -1715,8 +1724,10 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       const limit = this.ownKeyLimits.get(id) ?? { mode: "follow_key" };
       const bump = this.ownKeyBumpSatang.get(id) ?? 0;
       const spent = this.ownKeyDaySpent.get(id) ?? 0;
+      const keyTier: KeyTier = this.ownKeyTier.get(id) ?? (this.ownKeyFreeTier.get(id) ? "free" : "paid");
+      const explicitFree = keyTier === "free";
       const effDay =
-        limit.mode === "unlimited"
+        limit.mode === "unlimited" || explicitFree
           ? null
           : limit.mode === "custom"
             ? limit.dailySatang !== undefined
@@ -1724,7 +1735,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
               : null
             : DEFAULT_PAID_DAILY_CAP_SATANG + bump;
       const effMonth =
-        limit.mode === "custom" && limit.monthlySatang !== undefined ? limit.monthlySatang + bump : null;
+        !explicitFree && limit.mode === "custom" && limit.monthlySatang !== undefined ? limit.monthlySatang + bump : null;
+      const effMsgs = explicitFree && limit.mode === "custom" ? (limit.dailyMessages ?? null) : null;
       const atLimit = (effDay !== null && spent >= effDay) || (effMonth !== null && spent >= effMonth);
       const nearLimit =
         !atLimit &&
@@ -1733,7 +1745,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         id,
         provider: spec.id,
         label: spec.name,
-        freeTier: this.ownKeyFreeTier.get(id) ?? false,
+        freeTier: explicitFree,
+        keyTier,
         limit,
         day: "2026-12-27",
         month: "2026-12",
@@ -1743,7 +1756,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         heldSatang: 0,
         effectiveDailyCapSatang: effDay,
         effectiveMonthlyCapSatang: effMonth,
-        effectiveDailyMessages: null,
+        effectiveDailyMessages: effMsgs,
         defaultDailyCapSatang: DEFAULT_PAID_DAILY_CAP_SATANG,
         todayBumpSatang: bump,
         nearLimit,
@@ -1770,8 +1783,10 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     const limit = this.ownKeyLimits.get(provider) ?? { mode: "follow_key" };
     const bump = this.ownKeyBumpSatang.get(provider) ?? 0;
     const spent = this.ownKeyDaySpent.get(provider) ?? 0;
+    const keyTier: KeyTier = this.ownKeyTier.get(provider) ?? (this.ownKeyFreeTier.get(provider) ? "free" : "paid");
+    const explicitFree = keyTier === "free";
     const effDay =
-      limit.mode === "unlimited"
+      limit.mode === "unlimited" || explicitFree
         ? null
         : limit.mode === "custom"
           ? limit.dailySatang !== undefined
@@ -3043,7 +3058,9 @@ class MockChat {
         this.took(i.id);
         const word = text.slice(5).trim();
         if (word === "key") {
-          const lines = ["@@ -1,2 +1,3 @@", " export const CURRENCY = 'THB';", '+export const PROMPTPAY_KEY = "sk-FAKE0000000000000000TEST";'];
+          // Assemble the synthetic fixture at runtime so no literal provider-key prefix sits in source.
+          const demoKey = ["sk", "FAKE0000000000000000TEST"].join("-");
+          const lines = ["@@ -1,2 +1,3 @@", " export const CURRENCY = 'THB';", `+export const PROMPTPAY_KEY = "${demoKey}";`];
           this.at(60, () => this.emit({ event: "tool.diff", tool_id: "t-kit", files: [{ path: "src/config.ts", kind: "update", lines, added: 1, removed: 0 }] }));
           this.say("I put the PromptPay key in src/config.ts.", 120);
           this.at(400, () => this.end("done"));

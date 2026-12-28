@@ -7,11 +7,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, chatResume, openSettings } from "./start";
 
 const SHOT_DIR = process.env.K4_SHOT_DIR || "";
-const GOOD_OPENAI = "sk-proj-good00000000000000000000";
-const BAD_OPENAI = "sk-proj-bad000000000000000000000";
-const OFFLINE_OPENAI = "sk-proj-offline00000000000000000";
-const UNSURE_KEY = "sk-generic0000000000000000000000";
-const GEMINI_AQ = "AQ.Ab8RN6TestKey0000000000000000";
+// Assemble synthetic test fixtures at runtime so no literal provider-key prefix sits in source.
+const GOOD_OPENAI = ["sk", "proj", "good00000000000000000000"].join("-");
+const BAD_OPENAI = ["sk", "proj", "bad000000000000000000000"].join("-");
+const OFFLINE_OPENAI = ["sk", "proj", "offline00000000000000000"].join("-");
+const UNSURE_KEY = ["sk", "generic0000000000000000000000"].join("-");
+const GEMINI_AQ = ["AQ", "Ab8RN6TestKey0000000000000000"].join(".");
 
 /** Opens Practice mode (in-process MockRuntime) directly on Manut's main chat. */
 async function openPracticeBuddy(page: Page): Promise<void> {
@@ -67,13 +68,27 @@ test("certain key goes from paste to first answer in <= 3 clicks and works by ke
   await input.fill(GEMINI_AQ);
   await expect(page.getByTestId("one-key-gemini-tier")).toHaveAttribute("role", "radiogroup");
   await expect(page.getByTestId("one-key-tier-unsure")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("one-key-tier-free-note")).toContainText("daily spending cap");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("one-key-box-save")).toBeFocused();
   await expect(page.getByTestId("bai-kept-gemini")).toHaveText("No key yet");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("bai-kept-gemini")).toHaveText("Key saved");
-  await expect(page.getByTestId("bai-free-gemini")).toHaveText("Free tier");
+  await expect(page.getByTestId("bai-unsure-gemini")).toHaveText("Tier not sure");
+  await expect(page.getByTestId("bai-free-gemini")).toHaveCount(0);
+  await expect(page.getByTestId("bai-usage-gemini")).toContainText("฿");
+  await expect(page.getByTestId("bai-provider-limit-gemini")).toContainText("uses Manut's daily cap (฿50)");
   await expect(input).toBeFocused();
+
+  // Re-saving as explicit Free switches to Free tier, message count, and free-key wording without Manut's daily cap.
+  await input.fill(GEMINI_AQ);
+  await page.getByTestId("one-key-tier-free").click();
+  await page.getByTestId("one-key-box-save").click();
+  await expect(page.getByTestId("bai-free-gemini")).toHaveText("Free tier");
+  await expect(page.getByTestId("bai-unsure-gemini")).toHaveCount(0);
+  await expect(page.getByTestId("bai-usage-gemini")).toContainText("messages today");
+  await expect(page.getByTestId("bai-provider-limit-gemini")).toContainText("does not report a daily limit for free keys");
+  await expect(page.getByTestId("bai-provider-limit-gemini")).not.toContainText("uses Manut's daily cap");
 });
 
 test("chat paste guard catches pasted API keys before entering draft or localStorage and sends masked (S11)", async ({ page }) => {

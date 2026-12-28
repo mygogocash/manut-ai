@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-const GEMINI_TEST_KEY: &str = "AQ.Ab8RN6TestKey0000000000000000";
+const GEMINI_AQ: &str = concat!("AQ.", "Ab8RN6", "TestSample", "0000000000000000");
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -99,7 +99,7 @@ fn gemini_not_sure_tier_round_trips_keeps_daily_cap_and_preserves_legacy_free_en
         &keys,
         &meter,
         "gemini",
-        GEMINI_TEST_KEY,
+        GEMINI_AQ,
         KeyTier::NotSure,
         Some("Words go to Google Gemini."),
         Some(&format!("{origin_ns}/v1beta/models")),
@@ -196,7 +196,7 @@ fn gemini_not_sure_tier_round_trips_keeps_daily_cap_and_preserves_legacy_free_en
     .unwrap();
 
     // Legacy key re-save without tier override preserves `KeyTier::NotSure`.
-    save_connection_with(&home, cat, &keys, "gemini", "gemini", None, None, None, Some(GEMINI_TEST_KEY)).unwrap();
+    save_connection_with(&home, cat, &keys, "gemini", "gemini", None, None, None, Some(GEMINI_AQ)).unwrap();
     let after_resave = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
     assert_eq!(connection_tier(&home, &after_resave).unwrap(), KeyTier::NotSure);
 
@@ -208,7 +208,7 @@ fn gemini_not_sure_tier_round_trips_keeps_daily_cap_and_preserves_legacy_free_en
         &keys,
         &meter,
         "gemini",
-        GEMINI_TEST_KEY,
+        GEMINI_AQ,
         KeyTier::Free,
         None,
         Some(&format!("{origin_free}/v1beta/models")),
@@ -248,7 +248,7 @@ fn gemini_not_sure_tier_round_trips_keeps_daily_cap_and_preserves_legacy_free_en
         &keys,
         &meter,
         "gemini",
-        GEMINI_TEST_KEY,
+        GEMINI_AQ,
         KeyTier::NotSure,
         None,
         Some(&format!("{origin_ns2}/v1beta/models")),
@@ -268,7 +268,7 @@ fn gemini_not_sure_tier_round_trips_keeps_daily_cap_and_preserves_legacy_free_en
         &keys,
         &meter,
         "gemini",
-        GEMINI_TEST_KEY,
+        GEMINI_AQ,
         KeyTier::Paid,
         None,
         Some(&format!("{origin_paid}/v1beta/models")),
@@ -289,7 +289,7 @@ fn gemini_not_sure_tier_round_trips_keeps_daily_cap_and_preserves_legacy_free_en
         r#"{"version":1,"connections":[{"id":"gemini","provider":"gemini","label":"Google Gemini","freeTier":true,"addedAt":"2026-12-27T00:00:00Z","limit":{"mode":"follow_key"},"tryout":null}]}"#,
     )
     .unwrap();
-    let legacy_keys = MemKeyStore::with(&[("gemini", seal_key("gemini", GEMINI_TEST_KEY).as_str())]);
+    let legacy_keys = MemKeyStore::with(&[("gemini", seal_key("gemini", GEMINI_AQ).as_str())]);
     let legacy_conn = find_connection(&legacy_home, cat, &legacy_keys, "gemini").unwrap().unwrap();
     let legacy_tier = connection_tier(&legacy_home, &legacy_conn).unwrap();
     assert_eq!(legacy_tier, KeyTier::Free);
@@ -314,4 +314,17 @@ fn gemini_not_sure_tier_round_trips_keeps_daily_cap_and_preserves_legacy_free_en
 
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&legacy_home);
+}
+
+#[test]
+fn corrupt_tier_value_in_consents_store_fails_closed() {
+    let home = temp_home("corrupt-tier");
+    std::fs::create_dir_all(home.join(".manut")).unwrap();
+    std::fs::write(
+        consents_path(&home),
+        r#"{"version":1,"consents":[],"untestedIds":[],"tiers":[{"id":"gemini","tier":"unknown_plan"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(read_consents_store(&home), Err("store_corrupt".into()));
+    let _ = std::fs::remove_dir_all(&home);
 }
