@@ -13,7 +13,7 @@
 // What each key does in each state is pinned in src/chat/box/keys.test.ts, the list in src/app/stash.test.ts and the
 // reset's rules in src/chat/box/later.test.ts; this spec presses them.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, homeAsk, homeOpen, homeSend, openChat, settingsFromMenu } from "./start";
+import { chatOpen, homeAsk, homeOpen, homeSend, openChat, pickWho, settingsFromMenu } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const CMD = "ControlOrMeta+Enter";
@@ -62,9 +62,8 @@ test.describe("Home's box", () => {
   });
 
   test("Cmd+Enter sends and stays on Home, with one line that says where it went and opens it", async ({ page }) => {
-    // Chat, the mode Home opens on, sends to Buddy's main chat (the owner, 3 Dec 2026: the canvas's Chat and Team as one). It is
-    // the strip's first choice over the box (item 324)
-    await expect(page.getByTestId("nc-strip").getByRole("radio", { name: /^Chat/ })).toHaveAttribute("aria-checked", "true");
+    // Manut gets it unless changed, in Manut's main chat, and the box says so before anything is sent (item 382b)
+    await expect(page.getByTestId("nc-to")).toHaveText("To Manut");
     await ask(page).fill("Translate a message");
     await ask(page).press(CMD);
     const line = page.getByTestId("home-started");
@@ -83,8 +82,8 @@ test.describe("Home's box", () => {
     await expect(said.last()).toContainText("Explain yesterday's sales");
   });
 
-  test("Cmd+Enter in Make starts Kit's thread without opening it, and the line opens that thread", async ({ page }) => {
-    await page.getByTestId("nc-strip").getByRole("radio", { name: /^Make with / }).click();
+  test("Cmd+Enter to Kit starts Kit's thread without opening it, and the line opens that thread", async ({ page }) => {
+    await pickWho(page, "Kit");
     await ask(page).fill("Build a client portal page");
     await ask(page).press(CMD);
     await expect(page.getByTestId("home-started")).toContainText("Sent to Kit: Build a client portal page");
@@ -436,7 +435,6 @@ test.describe("shots", () => {
         await ask(page).fill(words);
         await ask(page).press("ControlOrMeta+s");
       }
-      await page.getByTestId("nc-strip").getByRole("radio", { name: /^Chat/ }).click();
       await ask(page).fill("Translate a message");
       await ask(page).press(CMD);
       await expect(page.getByTestId("home-started")).toBeVisible();

@@ -20,9 +20,9 @@
 
 /* ---- The new-chat screen (item 324, docs/design/redesign/flows/chat.md "Start a new chat"; the redesign's screen
    chat-first-redesign.html draws its .empty) ----------------------------------------------------------------------------
-   One column with no top bar: the greeting and the team's news, the strip, the box and three starter cards, then what else is
-   waiting. Everything in it starts at the same left edge (docs/design/team-first, step 3). The column measures itself, so the
-   cards stack when the pane is narrow, whatever the window is. */
+   One column with no top bar: the greeting and the team's news, the box and its starters, then what else is waiting. Everything
+   in it starts at the same left edge (docs/design/team-first, step 3). The column measures itself, so what it holds goes by the
+   pane's width, whatever the window is. */
 .home.nc {
   container-type: inline-size;
   gap: 14px;
@@ -170,53 +170,45 @@
   font-size: var(--fs-14);
   overflow-wrap: anywhere;
 }
-.nc-strip {
-  margin-top: 4px;
-}
-/* Three calm prompt chips in a row under the box; they stack under 760px. */
-.nc-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+/* The starters: a row of quiet chips under the box, each as wide as its words (item 382b). A long one, which a character may have, wraps
+   inside its chip, and a narrow window has fewer in a row. */
+.nc-chips {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   width: 100%;
-  max-width: 696px;
-  margin-top: 2px;
 }
-.nc-card {
-  display: flex;
+.nc-chip {
+  display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  padding: 10px 14px;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 8px 14px;
   border: 1px solid var(--line);
   border-radius: var(--rad-lg);
   background: var(--aui-surface);
   color: var(--ink);
   font-size: var(--fs-13);
+  font-weight: 500;
   line-height: 1.4;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
   transition: border-color var(--tr-hover), background-color var(--tr-hover);
 }
 @media (hover: hover) {
-  .nc-card:hover {
+  .nc-chip:hover {
     border-color: var(--line-strong);
     background: var(--soft);
   }
 }
-.nc-card:focus-visible {
+.nc-chip:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.nc-card-skel {
+.nc-chip-skel {
+  width: 172px;
   cursor: default;
-}
-@container (max-width: 760px) {
-  .nc-cards {
-    grid-template-columns: 1fr;
-  }
-  .nc-card {
-    min-height: 0;
-  }
 }
 /* The flow's No permission: one sentence and who to ask, where the box would be. */
 .nc-off {
@@ -224,7 +216,7 @@
   max-width: 696px;
   margin-top: 12px;
 }
-/* What else waits sits a little apart from the cards. */
+/* What else waits sits a little apart from the starters. */
 .home.nc > .drafts,
 .home.nc > .part {
   margin-top: 18px;
@@ -443,6 +435,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* One that did not go (item 382b): the error's colour, and as many lines as its reason needs, which is not cut. */
+.home .started.err {
+  color: var(--aui-danger);
+}
+.home .started.err .grow {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .home .tag.ok .ic {
   width: 16px;
   height: 16px;
@@ -552,28 +552,4 @@
 .home .dnote .grow {
   flex: 1;
   min-width: 0;
-}
-
-.home .home-char-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 10px;
-}
-.home .home-char-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line-soft);
-  background: var(--raise);
-  color: var(--ink);
-  font-size: var(--fs-12);
-  cursor: pointer;
-}
-.home .home-char-pill[aria-pressed="true"] {
-  border-color: var(--ink);
-  background: var(--bg);
-  font-weight: 600;
 }

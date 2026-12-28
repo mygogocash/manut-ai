@@ -212,6 +212,8 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 The runtime's capabilities are `automations` only, so the Automations page shows and the screens that need a runtime on
 this computer (other places, plugins, restarts, coding-CLI logins) stay hidden. So does the chat box's model menu, and the
 line that says a member has no model yet (`models`): the API chooses the model Buddy answers with, so there is none to pick.
+Nor does it take a message for a member other than Buddy (`memberChats`), so Home's box offers nobody else to send to but Kit on
+this Mac, whose work goes to no runtime (item 382b).
 
 While anyone is connected the shop is read again every minute, and a list asked for more than 15 seconds after the
 last read is read again first. What changed between two reads becomes the events the store already follows: a new

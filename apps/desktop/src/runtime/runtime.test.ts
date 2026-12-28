@@ -2,6 +2,7 @@
 // Developer, or a WebSocket URL was configured on purpose.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeClient } from "../lib/bridge";
+import type { ThreadOps } from "../threads/types";
 import { ALL_CAPABILITIES, MOCK_CAPABILITIES, NO_CAPABILITIES } from "./adapter";
 import { HTTP_CAPABILITIES, HttpRuntime, sharedHttpHost } from "./http";
 import { answersOnSend, can, createRuntime, forgetStartedRuntime, PracticeRuntime, runtimeCapabilities, runtimeKind, startedRuntime, teamKey, teamLasts } from "./index";
@@ -39,8 +40,8 @@ describe("the runtime this computer chose", () => {
   });
 
   it("shows the shop's schedules when connected, and none of the groups only a runtime on this computer has", () => {
-    // and it renames a member, since the API keeps a name (item 238h)
-    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: true });
+    // and it renames a member, since the API keeps a name (item 238h); a message goes to Manut alone (http/chat.test.ts holds it to that)
+    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: true, memberChats: false });
   });
 
   it("is still the WebSocket adapter when the page names a URL (the e2e suite), whatever was chosen", () => {
@@ -154,13 +155,27 @@ describe("createRuntime", () => {
   });
 
   it("hides the feature groups the in-process runtime does not have, and shows them for a full runtime", () => {
-    expect(runtimeCapabilities()).toEqual({ ...NO_CAPABILITIES, models: true, rename: true });
+    expect(runtimeCapabilities()).toEqual({ ...NO_CAPABILITIES, models: true, rename: true, memberChats: true });
     for (const f of ["elsewhere", "automations", "plugins", "restart", "accounts"] as const) expect(can(f), f).toBe(false);
     // the demo names models for its members, so its chat box has the model menu, and it renames them
     expect(can("models")).toBe(true);
     expect(can("rename")).toBe(true);
+    expect(can("memberChats")).toBe(true);
     win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:1/?token=x" };
     expect(runtimeCapabilities()).toEqual(ALL_CAPABILITIES);
     expect(can("plugins")).toBe(true);
+    expect(can("memberChats")).toBe(true);
+  });
+
+  it("takes a message for any member in Practice, as it says it does, so Home's box may name one", async () => {
+    const rt = createRuntime();
+    await rt.connect();
+    // the calls about threads are typed apart from the others (threads/types.ts), as the store makes them
+    const make = rt.request.bind(rt) as unknown as (op: "thread.create", p: ThreadOps["thread.create"]["params"]) => Promise<ThreadOps["thread.create"]["result"]>;
+    for (const bot of ["nam", "pim", "ton", "kit"]) {
+      const { thread } = await make("thread.create", { bot, key: `ask-${bot}` });
+      expect(await rt.request("chat.send", { bot, session: thread, text: "Hello" }), bot).toEqual({ input_id: expect.any(String) });
+    }
+    rt.close();
   });
 });

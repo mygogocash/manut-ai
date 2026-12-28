@@ -110,6 +110,7 @@ function ComposerBox({
   offline,
   onSend,
   onSendFiles,
+  filesWait,
   onSendingFiles,
   onStop,
   reply,
@@ -168,6 +169,9 @@ function ComposerBox({
    *  after each file has been checked, which is later than Send was pressed, so `shop` names the workspace the box was opened in and
    *  not the one that is shown by then, and `settle` is as for `onSend`. */
   onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd", taken?: string, shop?: string, settle?: () => void) => Promise<boolean | void>;
+  /** Why the files this box holds cannot go to who it names now. Whom Home's box names can change after files were added, and Kit on this Mac
+   *  starts with words alone: the message then waits, with this line, until the files are taken out or someone else is picked. */
+  filesWait?: string | undefined;
   /** A send with files has begun (`true`), before its files are checked and handed over, and has ended (`false`), went or not. Told
    *  even after the box has gone, as a send outlives its box: Home keeps no Drafts row of words a send still holds. */
   onSendingFiles?: (on: boolean) => void;
@@ -356,8 +360,10 @@ function ComposerBox({
   const good = chips.filter((c) => !c.reason);
   /** A file that could not be read when the message was sent (its chip is red): the message waits until the chip is removed. */
   const stuck = chips.find((c) => c.broken);
-  /** The one red line over the box: what went wrong with the last send, else why the message waits for a red file to be removed. */
-  const redLine = err ?? (stuck ? t("att.stuck", { name: stuck.name }) : null);
+  /** Files that cannot go to who the box names now (`filesWait`): the message waits, so none of them is left behind without a word. */
+  const waitFiles = filesWait !== undefined && good.length > 0;
+  /** The one red line over the box: what went wrong with the last send, else why the message waits for a file to be removed. */
+  const redLine = err ?? (stuck ? t("att.stuck", { name: stuck.name }) : waitFiles ? filesWait : null);
   // notes and other chats' context this chat's box carries (item 97); only the ones that may go here count as something to send
   const carried = useCarried(bot.name, home);
   const going = goes(carried, scope);
@@ -1335,7 +1341,7 @@ function ComposerBox({
 
   /** Send with Enter or Cmd+Enter (`key`): while an answer runs they choose between waiting for it and adding it now. */
   const send = async (key: "enter" | "cmd" = "enter") => {
-    if (!has || offline || away || sending || waitNote || !canSend || len?.over || stuck) return;
+    if (!has || offline || away || sending || waitNote || !canSend || len?.over || stuck || waitFiles) return;
     const how = running ? whileRunning(key, steers, follow) : undefined;
     vc.sending();
     if (threadCmd && onNewThread) {
@@ -1785,7 +1791,7 @@ function ComposerBox({
       className="send"
       aria-label={t("cmp.send")}
       title={sendTitle ?? t("cmp.send")}
-      disabled={!has || offline || !!away || sending || !!waitNote || !canSend || !!len?.over || !!stuck}
+      disabled={!has || offline || !!away || sending || !!waitNote || !canSend || !!len?.over || !!stuck || waitFiles}
       onClick={() => void send()}
       data-testid="send"
     >

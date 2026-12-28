@@ -221,7 +221,7 @@ describe("the job canvas, mounted", () => {
   const refresh = () => act(() => getStore().dispatch({ type: "error", message: null }));
   /** Something was wrong, written and sent, so the offer to remember is open. */
   async function sentWrong(job: Job) {
-    vi.spyOn(getStore().actions, "newThreadWith").mockResolvedValue("t1");
+    vi.spyOn(getStore().actions, "newThreadWith").mockResolvedValue({ thread: "t1", refused: null });
     refresh();
     await mount(job);
     act(() => q("job-wrong")!.click());
@@ -273,7 +273,7 @@ describe("the job canvas, mounted", () => {
     vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
     const thread = vi.spyOn(getStore().actions, "newThreadWith");
     for (const [covers, made, closes] of [[true, "t1", true], [false, "t1", false], [true, null, false]] as const) {
-      thread.mockResolvedValue(made);
+      thread.mockResolvedValue(made && { thread: made, refused: null });
       refresh();
       getStore().actions.openCanvas({ kind: "job", job: job.id });
       act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} covers={covers} />));
@@ -306,7 +306,7 @@ describe("the job canvas, mounted", () => {
     vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
     const thread = vi.spyOn(getStore().actions, "newThreadWith");
     for (const [before, after] of [[false, true], [true, false]] as const) {
-      let open: (id: string | null) => void = () => {};
+      let open: (made: { thread: string; refused: null }) => void = () => {};
       thread.mockImplementation(() => new Promise((yes) => (open = yes)));
       refresh();
       getStore().actions.openCanvas({ kind: "job", job: job.id });
@@ -319,7 +319,7 @@ describe("the job canvas, mounted", () => {
       // the layout moves while the question is on its way
       act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} covers={after} />));
       await act(async () => {
-        open("t1");
+        open({ thread: "t1", refused: null });
         for (let i = 0; i < 5; i++) await Promise.resolve();
       });
       expect(getStore().getSnapshot().ui.canvas === null, String([before, after])).toBe(after);
@@ -332,7 +332,7 @@ describe("the job canvas, mounted", () => {
     const job = await demoJob("late-parcels");
     vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
     const thread = vi.spyOn(getStore().actions, "newThreadWith");
-    let open: (id: string | null) => void = () => {};
+    let open: (made: { thread: string; refused: null }) => void = () => {};
     thread.mockImplementation(() => new Promise((yes) => (open = yes)));
     refresh();
     getStore().actions.openCanvas({ kind: "job", job: job.id });
@@ -346,7 +346,7 @@ describe("the job canvas, mounted", () => {
     act(() => root.render(null));
     getStore().actions.openCanvas({ kind: "job", job: job.id });
     await act(async () => {
-      open("t1");
+      open({ thread: "t1", refused: null });
       for (let i = 0; i < 5; i++) await Promise.resolve();
     });
     expect(getStore().getSnapshot().ui.canvas).not.toBeNull();

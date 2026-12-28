@@ -40,7 +40,7 @@ test("it stands at the box's left edge in both themes, and in Thai", async ({ pa
     const left = async (where: ReturnType<typeof say>) => Math.round((await where.boundingBox())!.x);
     const sentence = await left(say(page));
     expect(await left(page.getByTestId("home-box"))).toBe(sentence);
-    expect(await left(page.getByTestId("nc-strip"))).toBe(sentence);
+    expect(await left(page.getByTestId("nc-starter").first())).toBe(sentence);
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
       await page.screenshot({ path: join(SHOTS, `home-news-${lang}-${theme}.png`), animations: "disabled" });
@@ -48,15 +48,16 @@ test("it stands at the box's left edge in both themes, and in Thai", async ({ pa
   }
 });
 
-test("the keyboard walks the sentence in reading order, then the strip and the box", async ({ page }) => {
+test("the keyboard walks the sentence in reading order, then the box", async ({ page }) => {
   await openHome(page);
   await page.getByTestId("news-member-nam").focus();
   const stops: (string | null)[] = [];
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
     await page.keyboard.press("Tab");
     stops.push(await page.evaluate(() => document.activeElement?.closest("[data-testid]")?.getAttribute("data-testid") ?? null));
   }
-  expect(stops).toEqual(["news-member-pim", "news-member-ton", "news-job", "nc-strip"]);
+  // between the sentence and the box stands the connection line's one button
+  expect(stops).toEqual(["news-member-pim", "news-member-ton", "news-job", "route-act-setup-ai", "composer"]);
   // Space opens as Enter does, and does not scroll the page under it
   await page.getByTestId("news-member-pim").focus();
   await page.keyboard.press("Space");

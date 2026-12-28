@@ -18,6 +18,7 @@ export const att = {
   "att.maskNote": "Manut reads pictures and PDFs as they are: anything written in them is not hidden.",
   "att.cantRead": "Can't read this file",
   "att.stuck": "{name} can't be read, so the message waits. Remove it to send.",
+  "att.notHere": "{name} can't take files here. Remove them to send.",
   "att.many": "{n} files · {size}",
   "att.manyShow": "{n} files, {size}. Show each file",
   "att.manyHide": "{n} files, {size}. Hide the list",

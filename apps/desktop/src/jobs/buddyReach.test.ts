@@ -80,9 +80,9 @@ async function rig(approvals: Record<string, unknown[]> = {}, opts: { learn?: bo
 
   /** A conversation the owner made, with one message and Buddy's answer: its id as the screens call it. */
   const conversation = async (first: string): Promise<string> => {
-    const id = await store.actions.newThreadWith("buddy", first, true);
+    const made = await store.actions.newThreadWith("buddy", first, true);
     await settle();
-    return id!;
+    return made!.thread;
   };
   /** Everything posted to Buddy, as the bodies the API got. */
   const posts = () => api.to("POST", CHAT_MESSAGES_PATH).map((c) => c.body as { thread?: string; text: string; note?: string; sentOnFrom?: string });

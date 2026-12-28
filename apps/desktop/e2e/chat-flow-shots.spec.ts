@@ -3,7 +3,7 @@
 // box draw on their way. On Practice, the app's own runtime, whose team has Manut and Kit. Skipped unless CHAT_FLOW_SHOTS names
 // a folder; each picture is <flow>-<step>-<theme>.png there. They check nothing the other specs do not: they are for eyes.
 import { expect, test, type Page } from "@playwright/test";
-import { homeAsk, homeOpen, openChat } from "./start";
+import { homeAsk, homeOpen, openChat, pickWho } from "./start";
 
 const DIR = process.env.CHAT_FLOW_SHOTS;
 
@@ -35,23 +35,23 @@ for (const theme of ["light", "dark"] as const) {
 
     test("start a new chat", async ({ page }) => {
       await practice(page, theme);
-      const strip = page.getByTestId("nc-strip");
-      // 1. the new-chat screen: the greeting, the strip, the box with the cursor in it, three starter cards
+      // 1. the new-chat screen: the greeting, the box with who gets it and the cursor in it, three starters
       await expect(page.getByTestId("nc-starter")).toHaveCount(3);
       await shot(page, "new-1-open");
       // 2. New chat in the side menu, hovered, with its shortcut once the tooltip shows
       await page.getByTestId("menu-new").hover();
       await page.waitForTimeout(700);
       await shot(page, "new-2-hover-new-chat");
-      // 3. the strip: the other segment hovered, then Make with Kit chosen (the box asks what Kit should make)
-      await strip.getByRole("radio", { name: /^Make with / }).hover();
-      await shot(page, "new-3a-hover-make");
-      await strip.getByRole("radio", { name: /^Make with / }).click();
-      await expect(homeAsk(page)).toHaveAttribute("placeholder", /make\?$/);
+      // 3. who gets it (item 382b): the menu open with Kit hovered, then Kit picked, whose starters are Kit's
+      await page.getByTestId("nc-to").click();
+      await page.getByRole("menuitemradio", { name: "Kit", exact: true }).hover();
+      await shot(page, "new-3a-who");
+      await page.getByRole("menuitemradio", { name: "Kit", exact: true }).click();
+      await expect(page.getByTestId("nc-to")).toHaveText("To Kit");
       await page.mouse.move(640, 840);
-      await shot(page, "new-3b-make");
-      await strip.getByRole("radio", { name: /^Chat/ }).click();
-      // 4. a starter card hovered, then picked: its words in the box, unsent, Send lit
+      await shot(page, "new-3b-to-kit");
+      await pickWho(page, "Manut");
+      // 4. a starter hovered, then picked: its words in the box, unsent, Send lit
       const card = page.getByTestId("nc-starter").first();
       await card.hover();
       await shot(page, "new-4a-hover-card");
@@ -66,7 +66,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByTestId("stop")).toHaveCount(0, { timeout: 15_000 });
       await page.mouse.move(640, 840);
       await shot(page, "new-5b-answered");
-      // the offline state: the banner over the greeting, Make with Kit off with its reason, the chip once the box holds words
+      // the offline state: the banner over the greeting, and the chip that says what is typed is kept once the box holds words
       await page.getByTestId("menu-new").click();
       await homeOpen(page);
       await goOffline(page);
