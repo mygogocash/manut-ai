@@ -1,12 +1,13 @@
-// Settings › Your data (U9): local encryption assurance, honest status for local chat storage
-// rows (waiting on the local storage engine), data movement shortcuts, and the typed-workspace-name
-// confirmation gate for deleting all chats on this computer. Keeps packages/approval-core untouched.
+// Settings › Your data (U9): accurate storage overview for this computer, honest status for
+// pending local chat storage controls, data movement shortcuts, account deletion affordance gated
+// by signed-in state, and the typed-workspace-name confirmation gate for deleting all chats when
+// wired. Keeps packages/approval-core untouched.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { t } from "../i18n";
 import { composing } from "../lib/ime";
 import { useStore } from "../state/store";
 import { Icon } from "../ui/icons";
-import { DELETE_PAGE, sameName } from "./DeleteAccount";
+import { DELETE_PAGE, sameName, useAccountStatus, type AccountStatus } from "./DeleteAccount";
 import { Row } from "./DevRow";
 
 const DIALOG_FOCUSABLE =
@@ -14,15 +15,17 @@ const DIALOG_FOCUSABLE =
 
 export interface DataPageViewProps {
   workspaceName: string;
+  accountStatus: AccountStatus;
   onOpenGeneralImport: () => void;
   onOpenDeleteAccount: () => void;
   /** Optional handler invoked after the typed-workspace-name gate succeeds. When omitted, the
-   *  dialog honestly reports that local bulk chat deletion is not wired in this build yet. */
+   *  row shows a quiet Coming soon status rather than opening a dead-end destructive modal. */
   onConfirmDeleteChats?: () => void;
 }
 
 export function DataPageView({
   workspaceName,
+  accountStatus,
   onOpenGeneralImport,
   onOpenDeleteAccount,
   onConfirmDeleteChats,
@@ -30,7 +33,6 @@ export function DataPageView({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState(false);
-  const [status, setStatus] = useState("");
   const openerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -44,24 +46,18 @@ export function DataPageView({
     setConfirmOpen(false);
     setTyped("");
     setError(false);
-    setStatus("");
     openerRef.current?.focus();
   };
 
   const handleSubmit = () => {
     if (!sameName(typed, workspaceName)) {
       setError(true);
-      setStatus("");
       inputRef.current?.focus();
       return;
     }
     setError(false);
-    if (onConfirmDeleteChats) {
-      onConfirmDeleteChats();
-      closeDialog();
-      return;
-    }
-    setStatus(t("set.data.deleteChatsPending"));
+    onConfirmDeleteChats?.();
+    closeDialog();
   };
 
   const handleDialogKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -87,11 +83,20 @@ export function DataPageView({
     }
   };
 
+  const deleteAccountHint =
+    accountStatus === "practice"
+      ? t("acct.practiceHint")
+      : accountStatus === "signed_out"
+        ? t("acct.signedOutHint")
+        : accountStatus === "deleted"
+          ? t("acct.done")
+          : t("set.data.deleteAccountHint");
+
   return (
     <div className="st-page" data-testid="data-page">
-      <div className="st-u9-ban ok" data-testid="data-encryption-banner">
+      <div className="st-u9-ban" data-testid="data-encryption-banner">
         <span className="st-u9-ban-i" aria-hidden="true">
-          <Icon name="lock" />
+          <Icon name="info" />
         </span>
         <div className="st-u9-ban-copy">
           <b>{t("set.data.encryptedTitle")}</b>
@@ -121,29 +126,41 @@ export function DataPageView({
       <div className="st-gh">{t("set.data.deleteSection")}</div>
       <div className="st-grp">
         <Row title={t("set.data.deleteChatsTitle")} hint={t("set.data.deleteChatsHint")} testId="data-delete-chats-row">
-          <button
-            ref={openerRef}
-            type="button"
-            className="st-btn danger"
-            onClick={() => {
-              setTyped("");
-              setError(false);
-              setStatus("");
-              setConfirmOpen(true);
-            }}
-            data-testid="data-delete-chats-open"
-          >
-            {t("set.data.deleteChatsAction")}
-          </button>
+          {onConfirmDeleteChats ? (
+            <button
+              ref={openerRef}
+              type="button"
+              className="st-btn danger"
+              onClick={() => {
+                setTyped("");
+                setError(false);
+                setConfirmOpen(true);
+              }}
+              data-testid="data-delete-chats-open"
+            >
+              {t("set.data.deleteChatsAction")}
+            </button>
+          ) : (
+            <span className="st-val" data-testid="data-delete-chats-soon">
+              {t("set.data.localChatsValue")}
+            </span>
+          )}
         </Row>
-        <Row title={t("acct.delete")} hint={t("set.data.deleteAccountHint")} testId="data-delete-account-row">
-          <button type="button" className="st-btn danger" onClick={onOpenDeleteAccount} data-testid="data-delete-account-open">
-            {t("acct.delete")}
-          </button>
+        <Row
+          title={t("acct.delete")}
+          hint={deleteAccountHint}
+          testId="data-delete-account-row"
+          attrs={{ "data-status": accountStatus }}
+        >
+          {accountStatus === "signed_in" ? (
+            <button type="button" className="st-btn danger" onClick={onOpenDeleteAccount} data-testid="data-delete-account-open">
+              {t("acct.delete")}
+            </button>
+          ) : undefined}
         </Row>
       </div>
 
-      {confirmOpen && (
+      {confirmOpen && onConfirmDeleteChats && (
         <div
           className="st-u9-scrim"
           onMouseDown={(e) => {
@@ -184,7 +201,6 @@ export function DataPageView({
                   onChange={(e) => {
                     setTyped(e.target.value);
                     if (error) setError(false);
-                    if (status) setStatus("");
                   }}
                   autoComplete="off"
                   spellCheck={false}
@@ -197,9 +213,6 @@ export function DataPageView({
                   {t("set.data.nameMismatch")}
                 </p>
               )}
-              <div className="st-u9-status" role="status" data-testid="delete-all-status">
-                {status}
-              </div>
               <div className="st-u9-acts">
                 <button type="button" className="st-btn dark" onClick={closeDialog} data-testid="delete-all-keep">
                   {t("set.data.keepChats")}
@@ -218,11 +231,13 @@ export function DataPageView({
 
 export function DataPage() {
   const s = useStore();
+  const { status } = useAccountStatus();
   const currentShop = s.shops.list.find((r) => r.id === s.shops.current);
   const workspaceName = currentShop?.name?.trim() || s.ui.shop?.shop?.trim() || t("set.data.defaultWorkspace");
   return (
     <DataPageView
       workspaceName={workspaceName}
+      accountStatus={status}
       onOpenGeneralImport={() => s.openSettings("general")}
       onOpenDeleteAccount={() => s.openSettings(DELETE_PAGE)}
     />

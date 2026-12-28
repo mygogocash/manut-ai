@@ -7,7 +7,7 @@
 
 /* ---- Settings window shell polish ------------------------------------------------------------ */
 .sw {
-  border-radius: var(--rad-xl, 28px);
+  border-radius: var(--rad-xl);
 }
 
 .st-nav {
@@ -17,7 +17,7 @@
 .st-nav button {
   min-height: 36px;
   padding: 0 10px;
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   line-height: var(--lh-cut, 1.5);
 }
 
@@ -54,7 +54,7 @@
   padding: 12px 14px;
   margin: 0 auto 16px;
   border: 1px solid var(--line);
-  border-radius: var(--rad-lg, 22px);
+  border-radius: var(--rad-lg);
   background: var(--aui-subtle);
   color: var(--ink);
   font-size: var(--fs-13);
@@ -118,7 +118,7 @@
   padding: 16px;
   margin-bottom: 16px;
   border: 1px solid var(--line);
-  border-radius: var(--rad-lg, 22px);
+  border-radius: var(--rad-lg);
   background: var(--aui-surface);
 }
 
@@ -151,7 +151,7 @@
   gap: 6px;
   padding: 3px 10px;
   border: 1px solid var(--line);
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   background: var(--aui-subtle);
   color: var(--ink);
   font-size: var(--fs-12);
@@ -184,11 +184,7 @@
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(4, 3, 6, 0.54);
-}
-
-[data-theme="light"] .st-u9-scrim {
-  background: rgba(20, 16, 22, 0.34);
+  background: var(--glass-scrim);
 }
 
 .st-u9-dialog {
@@ -197,7 +193,7 @@
   overflow-y: auto;
   padding: 20px;
   border: 1px solid var(--line);
-  border-radius: var(--rad-xl, 28px);
+  border-radius: var(--rad-xl);
   background: var(--main);
   color: var(--body);
   box-shadow: var(--pop-shadow);
@@ -226,7 +222,7 @@
   margin: 0 0 14px;
   padding: 10px 14px 10px 28px;
   border: 1px solid var(--line-soft);
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--aui-surface);
   color: var(--ink);
   font-size: var(--fs-13);
@@ -262,21 +258,6 @@
   line-height: var(--lh-cut, 1.5);
 }
 
-.st-u9-status {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--rad, 16px);
-  background: var(--aui-subtle);
-  color: var(--ink);
-  font-size: var(--fs-13);
-  line-height: var(--lh-cut, 1.5);
-}
-
-.st-u9-status:empty {
-  display: none;
-}
-
 .st-u9-acts {
   display: flex;
   flex-wrap: wrap;
@@ -289,7 +270,7 @@
 [data-text="largest"] .st-nav-n,
 [data-text="largest"] .st-k b,
 [data-text="largest"] .st-k span {
-  line-height: var(--lh-thai-wrap, 1.4);
+  line-height: var(--lh-cut, 1.5);
 }
 
 @media (max-width: 600px) {
@@ -300,7 +281,7 @@
   .sw {
     width: 100%;
     height: calc(100vh - 16px);
-    border-radius: var(--rad-lg, 22px);
+    border-radius: var(--rad-lg);
   }
 
   .st-head {
@@ -319,6 +300,6 @@
 
   .st-u9-dialog {
     padding: 16px;
-    border-radius: var(--rad-lg, 22px);
+    border-radius: var(--rad-lg);
   }
 }
