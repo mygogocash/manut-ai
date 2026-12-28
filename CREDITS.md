@@ -388,3 +388,8 @@ in `packages/team-mail/test/mail-contract.ts`. Rewritten on a storage port with 
 on how long members may write to each other with no person in between, and one way to answer; its files, pictures,
 reactions and messages pushed into a running turn were left out. `packages/team-mail/src/mail.ts` says what changed,
 and OpenBot's `NOTICE` is in `apps/desktop/THIRD_PARTY_NOTICES.md`.
+
+The `ui-review` skill (`.claude/skills/ui-review/SKILL.md`, `docs/decisions/ui-review-skill.md`) was written for Manut AI
+with no text or code copied, and none of the projects below is installed or run here. Read for ideas, no text copied:
+impeccable (Apache-2.0), No Slop UI (MIT), UI UX Pro Max (MIT), affectUI (MIT), Emil Kowalski's skills (MIT),
+Anthropic's frontend-design (Apache-2.0) and design-anti-slop (its README says MIT; it has no licence file).
