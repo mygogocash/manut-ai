@@ -1,0 +1,153 @@
+/* The line where a request in a chat was given to a member of the team, and how the work stands (item 383c3a; GivenLine.tsx, docs/design/team-first,
+   step 4). Who was asked is a quiet sentence, as nobody answered; how it stands is beside the member's face, in the column an answer has. */
+.gv {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.gv-to {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-13-5);
+  line-height: 26px;
+  overflow-wrap: anywhere;
+}
+/* No line ends between a face and its name: the lead's are the first of the sentence in every language, and the member's are in a button, which
+   is a box of its own in a line of text. */
+.gv-named > .ui-av {
+  display: inline-block;
+  margin-right: 8px;
+  vertical-align: middle;
+}
+.gv-who {
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .gv-who:hover {
+    color: var(--aui-ink);
+    text-decoration-color: currentColor;
+  }
+}
+.gv-who:focus-visible,
+.gv-lk:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.gv-now {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.gv-col {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+/* As high as the face, so one line of words stands beside the middle of it, with buttons or without. */
+.gv-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  min-height: var(--ans-face);
+}
+.gv-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+}
+.gv-says {
+  margin: 0;
+  color: var(--aui-ink);
+  font-size: var(--fs-15);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+/* It takes the keyboard when a button leaves with it, and is nothing to press. */
+.gv-says:focus {
+  outline: none;
+}
+.gv-time {
+  color: var(--muted);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The words beside it say the same, so the colour is never the only sign. */
+.gv-dot {
+  align-self: center;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--rad-pill);
+}
+.gv-dot.run {
+  background: var(--aui-blue);
+  animation: var(--anim-pulse);
+}
+.gv-dot.ask {
+  background: var(--aui-amber);
+}
+.gv-dot.bad {
+  background: var(--aui-danger);
+}
+.gv-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* A quiet button has no edge to see, so its words are what stands in line: at the start of the row, by its own padding, and at the start of
+   the width that Stop keeps for the longer word it says once pressed. */
+.gv-acts > .k-quiet:first-child {
+  margin-left: -12px;
+}
+.gv-acts .k-quiet .k-faces {
+  justify-items: start;
+}
+.gv-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--muted);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+.gv-note[data-stop="failed"] {
+  color: var(--aui-danger);
+}
+.gv-lk {
+  padding: 4px 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--aui-ink);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+/* While the canvas is open on the same job it has the steps and Stop itself. The buttons are kept in the page, only not shown: closing the canvas
+   gives the keyboard back to the one that opened it (App.tsx). */
+.gv-now[data-beside] :is(.gv-acts, .gv-note) {
+  display: none;
+}

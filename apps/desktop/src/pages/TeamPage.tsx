@@ -99,11 +99,11 @@ import {
 } from "./helperAccess";
 import {
   activeSpecialistOrigin,
-  armReturnToSource,
   clearSpecialistOrigin,
   resolveMemberControls,
   resolveMemberHistoryState,
   resolveUnansweredQuestions,
+  returnToSource,
   useSpecialistOrigin,
 } from "./specialistPath";
 
@@ -954,15 +954,8 @@ function ShopTeam({ shop }: { shop: string | null }) {
   if (viewedMember) lastViewedRow.current = viewedMember;
 
   const returnToSourceThread = () => {
-    if (activeOrigin) {
-      armReturnToSource(activeOrigin);
-      const targetChat = activeOrigin.sourceChat;
-      clearSpecialistOrigin(shop);
-      setViewing(null);
-      void s.selectBot?.(targetChat);
-      return;
-    }
     setViewing(null);
+    if (activeOrigin) returnToSource(activeOrigin, (bot) => void s.selectBot?.(bot));
   };
 
   const specialistPanel: MemberSpecialistPanel | null = viewedMember

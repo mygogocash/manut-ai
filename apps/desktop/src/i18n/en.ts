@@ -60,6 +60,7 @@ import { find } from "./en/find";
 import { folderPerm } from "./en/folderPerm";
 import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
+import { given } from "./en/given";
 import { google } from "./en/google";
 import { gpt } from "./en/gpt";
 import { gptoffer } from "./en/gptoffer";
@@ -274,6 +275,7 @@ export const en = {
   ...folderPerm,
   ...gate,
   ...gathered,
+  ...given,
   ...google,
   ...gpt,
   ...gptoffer,

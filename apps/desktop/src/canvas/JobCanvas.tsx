@@ -57,6 +57,7 @@ import {
   useStopQueued,
   useStopStatus,
 } from "./stopQueue";
+import { STOP_MAX_RETRIES, STOP_RETRY_MS } from "./stopSender";
 import {
   applyMonotonicJobUpdate,
   evaluateJobRecovery,
@@ -74,10 +75,6 @@ import { PlanReview } from "./PlanReview";
 
 /** A job still going is read again this often while its canvas is open, so its steps tick as they finish. */
 export const REREAD_MS = 5_000;
-/** How long after a failed stop before the canvas tries once more automatically ("Trying again…", item 325b). */
-export const STOP_RETRY_MS = 1_500;
-/** Maximum automatic retries after a failed stop before offering Pause everyone. */
-export const STOP_MAX_RETRIES = 1;
 /** Window for pressing Esc twice on a working job to stop it (item 325b). */
 export const ESC_STOP_MS = 2_000;
 
@@ -1256,7 +1253,7 @@ export function JobCanvas({
   bgStopRetryingRef.current = bgStop?.kind === "retrying";
   const scrubberOpenRef = useRef(false);
   scrubberOpenRef.current = scrubber !== null;
-  // The session epoch the armed Stop retry began in, handed to CanvasHost so a sign-out between arming and unmount drops it.
+  // The session epoch the armed Stop retry began in, handed on with it so a sign-out between arming and unmount drops it.
   const stopRetryEpoch = useRef(currentStopEpoch());
   // Set when activating Stop while offline or Cancel on a queued Stop so focus moves cleanly after React commits the disabled/mounted button.
   const focusUnqueueAfterQueue = useRef(false);
@@ -1307,7 +1304,7 @@ export function JobCanvas({
   }, []);
 
   // Invalidate in-flight guards and clear timers on unmount so a late-settling request can never update state or schedule
-  // a new retry timer after unmount or workspace switch; an already-armed Stop retry hands off to CanvasHost.
+  // a new retry timer after unmount or workspace switch; an already-armed Stop retry is handed on (stopSender.ts).
   useEffect(() => {
     return () => {
       guard.next();

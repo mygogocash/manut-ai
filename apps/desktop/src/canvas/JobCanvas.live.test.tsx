@@ -11,13 +11,22 @@ import type { Job } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { clearUnreadResults, isResultUnread, jobResult } from "../pages/unreadResults";
 import { getStore } from "../state/store";
-import { CanvasHost } from "./CanvasHost";
-import { ESC_STOP_MS, JobCanvas, STOP_RETRY_MS } from "./JobCanvas";
+import { CanvasHost as CanvasHostAlone } from "./CanvasHost";
+import { ESC_STOP_MS, JobCanvas } from "./JobCanvas";
 import { currentStopEpoch, getStopStatus, isStopQueued, queueStop, resetStopQueue, takeQueuedStopAttempt } from "./stopQueue";
+import { STOP_RETRY_MS, StopSender } from "./stopSender";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
+
+/** The canvas as App draws it: beside the sender of the Stops that no open canvas sends (stopSender.ts). */
+const CanvasHost = () => (
+  <>
+    <StopSender />
+    <CanvasHostAlone />
+  </>
+);
 
 async function demoJob(id: string): Promise<Job> {
   const rt = new MockRuntime(new MockHost({ now: () => BOOT }));

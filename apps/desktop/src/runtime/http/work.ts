@@ -28,6 +28,9 @@ const WENT_OUT = new Set(["confirmed"]);
 const ON_ITS_WAY = new Set(["approved", "dispatching"]);
 const DID_NOT = new Set(["failed"]);
 const DROPPED = new Set(["rejected", "expired"]);
+/** An action in one of these never left: it was declined, it ran out of time, or it still waited when its job was stopped. Every other
+ *  state, one this build does not know included, says that it went, may have gone or still may. */
+const STAYED = new Set([...DROPPED, "proposed"]);
 
 /** True when any action on the task settled `unknown`, meaning a send may have gone out and its outcome could not be confirmed. */
 const mayHaveGone = (task: ShopTask): boolean => task.actions.some((a) => a.state === "unknown");
@@ -115,10 +118,35 @@ function lastMsOf(task: ShopTask, readAt: number): number {
   return times.length ? Math.max(...times) : readAt;
 }
 
+/** How long the task's runs took, each from its claim to its end, in seconds; null while one has no end yet, or a time is missing. */
+function tookOf(task: ShopTask): number | null {
+  const spans = task.attempts.map((a) => (a.claimedAt !== null && a.finishedAt !== null && a.finishedAt >= a.claimedAt ? a.finishedAt - a.claimedAt : null));
+  if (!spans.length || spans.includes(null)) return null;
+  return Math.round(spans.reduce<number>((n, x) => n + (x ?? 0), 0) / 1000);
+}
+
+/** Whether nothing of a stopped task went out, for certain: each action it asked for is known never to have left, and the read could make
+ *  out every action the API answered. */
+function noneLeft(task: ShopTask): boolean {
+  const answered = isObj(task.raw) && Array.isArray(task.raw.actions) ? task.raw.actions.length : 0;
+  return task.actions.length >= answered && task.actions.every((a) => STAYED.has(a.state));
+}
+
 function jobRowOf(task: ShopTask, s: ShopSnapshot, waiting: Set<string>): JobRow & { steps: JobStep[] } {
   const stage = stageOf(task, waiting.has(task.id), s.readAt);
   const steps = stepsOf(task, stage, lastMsOf(task, s.readAt));
-  return { id: task.id, title: titleOf(task), bot: memberOf(task), stage, at: steps.at(-1)?.at ?? sec(s.readAt), ...(task.rev != null ? { rev: task.rev } : {}), steps };
+  const took = tookOf(task);
+  return {
+    id: task.id,
+    title: titleOf(task),
+    bot: memberOf(task),
+    stage,
+    at: steps.at(-1)?.at ?? sec(s.readAt),
+    ...(task.rev != null ? { rev: task.rev } : {}),
+    ...(took !== null ? { tookSeconds: took } : {}),
+    ...(stage === "cancelled" && noneLeft(task) ? { unsent: true as const } : {}),
+    steps,
+  };
 }
 
 /** Every task as a job, newest moved first (`jobs.list`): the newest read and, once Show older has read them, the older tasks
@@ -128,8 +156,8 @@ export function jobRows(s: ShopSnapshot): JobRow[] {
   const older = new Set(s.older?.tasks);
   return shownTasks(s)
     .map((task) => {
-      const { id, title, bot, stage, at, rev } = jobRowOf(task, s, waiting);
-      return { id, title, bot, stage, at, ...(rev !== undefined ? { rev } : {}), ...(older.has(task) ? { older: true as const } : {}) };
+      const { steps: _steps, ...row } = jobRowOf(task, s, waiting);
+      return { ...row, ...(older.has(task) ? { older: true as const } : {}) };
     })
     .sort((a, b) => b.at - a.at);
 }
@@ -164,22 +192,18 @@ function traceStep(a: ShopAttempt, nowMs: number): TraceStep {
 }
 
 /** One job, whole (`jobs.get`), or null when the read holds no such task. The goal is the task's own; what happened is the
- *  draft a member wrote, when one did. The cost is what the runs reported, in whole satang; how long it took counts each
- *  run from its claim to its end, and is null while one still runs or a time is missing. */
+ *  draft a member wrote, when one did. The cost is what the runs reported, in whole satang, and how long it took is `tookOf`. */
 export function jobOf(s: ShopSnapshot, id: string): Job | null {
   const task = shownTasks(s).find((x) => x.id === id);
   if (!task) return null;
-  const row = jobRowOf(task, s, waitingTasks(s));
-  const live = task.attempts.some((a) => attemptLive(a, s.readAt));
-  const spans = task.attempts.map((a) => (a.claimedAt !== null && a.finishedAt !== null && a.finishedAt >= a.claimedAt ? a.finishedAt - a.claimedAt : null));
   return {
-    ...row,
+    ...jobRowOf(task, s, waitingTasks(s)),
     goal: task.objective || titleOf(task),
     again: null,
     summary: task.draft?.text ?? "",
     recipients: [],
     costSatang: task.attempts.reduce((n, a) => n + (a.costSatang ?? 0), 0),
-    tookSeconds: live || !spans.length || spans.includes(null) ? null : Math.round(spans.reduce<number>((n, x) => n + (x ?? 0), 0) / 1000),
+    tookSeconds: tookOf(task),
     trace: task.attempts.map((a) => traceStep(a, s.readAt)),
     ...(task.draft?.text ? { draft: task.draft.text } : {}),
     ...nextField(task, s.readAt),

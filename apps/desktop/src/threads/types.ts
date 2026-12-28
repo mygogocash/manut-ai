@@ -2,6 +2,7 @@
 // merges cleanly beside the others; the shapes are the bridge's (manut_bridge.py op_thread_*).
 
 import { parseFenceLine } from "../lib/linearText";
+import type { MsgGiven, MsgJob } from "../lib/protocol";
 
 /** One thread as `thread.list` / `thread.create` give it. `thread` is Hermes' stored session id (stable across
  *  restarts); its events arrive tagged `session: <thread>` and land in the store under `fold:<bot>:<thread>`. */
@@ -37,13 +38,16 @@ export const canRemove = (row: Pick<ThreadRow, "kind">): boolean => row.kind ===
 export const canRename = (row: Pick<ThreadRow, "kind">): boolean => row.kind !== "task";
 
 /** One message of a thread as `thread.open` and `thread.older` give it. `files` (item 238d2) is on a person's message that carried a
- *  kept text file: its name and its length in characters, never its words. */
+ *  kept text file: its name and its length in characters, never its words. `job` and `given` are as on `Msg` (lib/protocol.ts): the team's
+ *  job a message is about, and on a message with no words the member that the one before it was given to. */
 interface ThreadMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
   ts: number;
   files?: { name: string; chars: number }[];
+  job?: MsgJob;
+  given?: MsgGiven;
 }
 
 export interface ThreadOpenResult {

@@ -72,7 +72,7 @@ import type {
   PluginRow,
   Msg,
 } from "../lib/protocol";
-import { answersSummary, hydratedLocalPairs } from "./helpers";
+import { answersSummary, givenRow, hydratedLocalPairs } from "./helpers";
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import { firstWords, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import {
@@ -2970,8 +2970,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         pages.push(page.messages ?? []);
         before = page.older ?? undefined;
       }
-      // each page read is older than the last, so the oldest goes first
-      return pages.reverse().flat().flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ id: m.id, role: m.role, text: m.text }] : []));
+      // each page read is older than the last, so the oldest goes first. A line that says who a message was given to has no words to look
+      // through or to copy, so it is no message of the conversation read whole.
+      return pages.reverse().flat().flatMap((m) => ((m.role === "user" || m.role === "assistant") && !givenRow(m) ? [{ id: m.id, role: m.role, text: m.text }] : []));
     },
     async openThread(bot, thread) {
       if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);

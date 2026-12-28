@@ -710,7 +710,9 @@ export interface FakeChatThread {
   titleCustom?: true;
   titleGenerated?: true;
   messages: { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
-    file?: { name: string; chars: number } | { name: string; kind: "picture" | "pdf"; bytes: number } }[];
+    file?: { name: string; chars: number } | { name: string; kind: "picture" | "pdf"; bytes: number };
+    /** Buddy's, with no words: the message before it was given to the team as this job (item 383c1) */
+    job?: { kind: string; member: string; taskId: string } }[];
 }
 
 /** What a shop's team has learned: each text with where it came from, in the order given, as the package's `propose` keeps them

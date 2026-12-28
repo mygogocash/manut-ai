@@ -2,7 +2,7 @@
 // (workers.ts `jobOf`, `endingOf`): the member whose run has the job now, where it stands, and what its timing says.
 import { beforeEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../../i18n";
-import type { ShopAttempt, ShopSnapshot, ShopTask, TeamRoutine } from "./shop";
+import type { ShopAction, ShopAttempt, ShopSnapshot, ShopTask, TeamRoutine } from "./shop";
 import { routineSchedule, memberOf, taskRunning } from "./view";
 import { jobOf, jobRows, jobsTold, redoRefusal, stageOf, teamStateOf } from "./work";
 
@@ -158,6 +158,40 @@ describe("where a job stands", () => {
 
     const handed = jobOf(snap([task({ attempts: [attempt({ handedTo: "pim" })] })]), "t1");
     expect(handed?.trace[0]?.found).toBe("→ pim");
+  });
+});
+
+describe("what a listed job says for the line in the chat that gave it out (item 383c3a)", () => {
+  const action = (over: Partial<ShopAction> = {}): ShopAction => ({ id: "x1", taskId: "t1", operationType: "line.message.push", targetResourceId: "bot", recipients: [], payload: {}, state: "proposed", proposedAt: T - 9_000, expiresAt: T + 60_000, approvedAt: null, approvedBy: "", dispatchedAt: null, raw: null, ...over });
+  const row = (over: Partial<ShopTask>) => jobRows(snap([task(over)]))[0];
+
+  it("says how long the work took, as the job itself does, and nothing while it runs or when a time is missing", () => {
+    expect(row({}).tookSeconds).toBe(4);
+    const passedOn = [attempt({ handedTo: "pim" }), attempt({ id: "a2", executor: "pim", claimedAt: T - 5_000, finishedAt: T - 2_000 })];
+    expect(row({ attempts: passedOn }).tookSeconds).toBe(7);
+    expect(row({ attempts: passedOn }).tookSeconds).toBe(jobOf(snap([task({ attempts: passedOn })]), "t1")?.tookSeconds);
+    for (const unknown of [[attempt({ status: "active", outcome: "", finishedAt: null })], [attempt({ claimedAt: null })], []]) {
+      expect("tookSeconds" in row({ attempts: unknown }), JSON.stringify(unknown)).toBe(false);
+    }
+  });
+
+  it("says of a stopped job that none of it went out only when every action it asked for is known never to have left", () => {
+    const stopped = [attempt({ outcome: "cancelled" })];
+    expect(row({ attempts: stopped })).toMatchObject({ stage: "cancelled", unsent: true });
+    for (const state of ["rejected", "expired", "proposed"]) expect(row({ attempts: stopped, actions: [action({ state })] }), state).toMatchObject({ stage: "cancelled", unsent: true });
+    // one that went out, may have, is on its way or was refused by its provider, and one in a state this build does not know: nothing is claimed
+    for (const state of ["confirmed", "approved", "dispatching", "unknown", "failed", "superseded", ""]) {
+      expect("unsent" in row({ attempts: stopped, actions: [action({ id: "x0", state: "rejected" }), action({ state })] }), state || "no state").toBe(false);
+    }
+    // an action the read could not make out is not one that never left
+    expect("unsent" in row({ attempts: stopped, raw: { actions: [{ state: "confirmed" }] } })).toBe(false);
+    expect(row({ attempts: stopped, raw: { actions: [] } })).toMatchObject({ unsent: true });
+  });
+
+  it("says it of no job that was not stopped, whose own words tell what came of it", () => {
+    expect("unsent" in row({})).toBe(false);
+    expect("unsent" in row({ attempts: [attempt({ outcome: "failed", reason: "budget" })] })).toBe(false);
+    expect("unsent" in row({ attempts: [attempt({ status: "active", outcome: "", finishedAt: null })] })).toBe(false);
   });
 });
 

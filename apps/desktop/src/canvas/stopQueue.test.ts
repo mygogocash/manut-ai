@@ -8,6 +8,7 @@ import {
   isStopQueued,
   queuedStopsForShop,
   queueStop,
+  readBeforeStop,
   recordStoppedFence,
   resetStopQueue,
   scheduleBackgroundStopTimer,
@@ -17,6 +18,7 @@ import {
   takeQueuedStopAttempt,
   unqueueStop,
 } from "./stopQueue";
+import { STOP_MAX_RETRIES } from "./stopSender";
 
 afterEach(() => resetStopQueue());
 
@@ -95,6 +97,8 @@ describe("offline stop queue (item 325b)", () => {
       for (let i = 0; i < STOP_QUEUE_MAX; i++) setStopStatus("shop-a", `more-${i}`, { kind: "retrying" });
       expect(getStopStatus("shop-a", "retry-job")).toBeNull();
       expect(takeQueuedStopAttempt("shop-a", "retry-job")).toBe(1);
+      // the one retry there is: a retry handed back never starts the sequence again
+      expect(STOP_MAX_RETRIES).toBe(1);
       vi.advanceTimersByTime(100);
       expect(run).not.toHaveBeenCalled();
     } finally {
@@ -149,5 +153,15 @@ describe("offline stop queue (item 325b)", () => {
     await forgetShop();
     expect(getStoppedFence("shop-a", `job-${STOP_QUEUE_MAX}`)).toBeNull();
     expect(getStoppedFence("shop-b", "other-job")).toBeNull();
+  });
+
+  it("tells a read of a job from before its confirmed Stop by the revision, and by the time only where one of them has none (item 383c3a)", () => {
+    // the revision decides, whatever the clocks say
+    expect(readBeforeStop({ at: 100, rev: 4 }, { at: 500, rev: 4 })).toBe(true);
+    expect(readBeforeStop({ at: 100, rev: 4 }, { at: 50, rev: 5 })).toBe(false);
+    expect(readBeforeStop({ at: 100, rev: null }, { at: 100, rev: 9 })).toBe(true);
+    expect(readBeforeStop({ at: 100, rev: null }, { at: 101, rev: 1 })).toBe(false);
+    expect(readBeforeStop({ at: 100, rev: 4 }, { at: 100 })).toBe(true);
+    expect(readBeforeStop({ at: 100, rev: 4 }, { at: 101 })).toBe(false);
   });
 });

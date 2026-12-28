@@ -23,6 +23,7 @@ import { kitWords } from "../ui/kitWords";
 import { AppToasts } from "../ui/toasts";
 import { TermMenu } from "../sessions/term/TermMenu";
 import { CloseToasts } from "../sessions/CloseToasts";
+import { StopSender } from "../canvas/stopSender";
 import { WindowNote } from "../windows/WindowNote";
 import { DaemonQuitCard } from "../sessions/term/DaemonCards";
 import { SnapshotNotice } from "../computer/SnapshotNotice";
@@ -259,6 +260,8 @@ export function App() {
       {/* The undo toasts of a closed terminal belong to the app, not to the Code page's list: ⌘W closes the terminal in
           view, and the list is not drawn then. */}
       <CloseToasts />
+      {/* A Stop kept while the app was offline goes out when the connection is back, wherever the person is by then (item 383c3a) */}
+      <StopSender />
       {/* why a terminal stayed here when asked for in its own window (item 163n): nothing while the switch is off */}
       <WindowNote />
       {/* a quit that finds terminals kept in the helper asks here: keep them running, stop them, or stay (item 153f) */}

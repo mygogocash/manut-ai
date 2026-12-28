@@ -143,6 +143,11 @@ export function useLinkState(): LinkState | null {
   return useSyncExternalStore(host ? subscribe : none, () => host?.link ?? null, () => host?.link ?? null);
 }
 
+/** What `useShowingCache` and `useLinkState` say, read at the moment they are asked: for a press, a timer or a late answer, which must not
+ *  go by what a screen last drew. */
+export const showingCacheNow = (): boolean => startedHost()?.cache.kind === "showing";
+export const linkNow = (): LinkState | null => startedHost()?.link ?? null;
+
 /** The session with the API at `origin` as Settings shows it (null without an origin), read from the keychain once. */
 export function useSignIn(origin: string | null): SignInState | null {
   const session = origin ? sessionFor(origin) : null;

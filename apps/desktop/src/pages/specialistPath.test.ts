@@ -12,7 +12,7 @@ import { setLang, t } from "../i18n";
 import { clearJump, takeJump } from "../chat/parts/jump";
 import type { Bot } from "../lib/protocol";
 import type { JobRow } from "../runtime/mission";
-import type { Ask } from "../state/store";
+import { setChatRoute, type Ask } from "../state/store";
 import { withoutTags } from "../withoutTags";
 import { buildAccessSnapshot } from "./helperAccess";
 import { powerRows } from "./addMemberRules";
@@ -29,6 +29,7 @@ import {
   resolveMemberHistoryState,
   resolveSignedSpecialist,
   resolveUnansweredQuestions,
+  returnToSource,
   takeReturnRestore,
 } from "./specialistPath";
 
@@ -242,6 +243,30 @@ describe("specialist path from signed replies (UX C03, #1157)", () => {
     raiseDraftGen();
     announceDraftGen();
     expect(activeSpecialistOrigin("shop-a")).toBeNull();
+  });
+
+  it("goes back to the chat the member's page was opened from, a chat of its own as that chat is opened (item 383c3a)", () => {
+    const own = "fold:buddy:t1";
+    const opened = vi.fn();
+    const from = (sourceChat: string) =>
+      openSpecialistPath({ shopId: "shop-a", sourceChat, sourceLabel: "Manut", messageId: "m1", jobId: null, signedMemberId: "nam", signedMemberName: "Nam", scrollTop: 0, draftText: "", returnFocusSelector: null });
+    const main = vi.fn();
+    setChatRoute(own, { send: vi.fn(), interrupt: vi.fn(), approve: vi.fn(), clarify: vi.fn(), label: "Manut", open: opened });
+    try {
+      returnToSource(from(own), main);
+      // its key names no member, so opening it as one would show an empty chat of nobody's
+      expect(main).not.toHaveBeenCalled();
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect(takeJump(own, () => true)).toBe("m1");
+      expect(takeReturnRestore("shop-a", own, "m1")).not.toBeNull();
+      expect(activeSpecialistOrigin("shop-a")).toBeNull();
+      returnToSource(from("nam"), main);
+      expect(main.mock.calls).toEqual([["nam"]]);
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect(activeSpecialistOrigin("shop-a")).toBeNull();
+    } finally {
+      setChatRoute(own, null);
+    }
   });
 
   it("caps stored specialist origins at MAX_SPECIALIST_ORIGINS", () => {
