@@ -56,6 +56,7 @@ describe("what was found", () => {
     expect(words).toContain("Bring over your Claude Code and Codex work");
     expect(words).toContain("Only read: nothing in those agents' files is copied, moved or changed, and nothing leaves this Mac.");
     expect(h.split('data-testid="imp-promise"').length - 1).toBe(1);
+    expect(h).toMatch(/data-testid="imp-promise"><svg[^>]*class="ic"/);
     expect(words).toContain("3 folders found");
     // newest first: shop-api, web-app, then manut
     const order = [...h.matchAll(/data-cwd="([^"]+)"/g)].map((m) => m[1]);
