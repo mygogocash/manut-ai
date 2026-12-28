@@ -65,16 +65,18 @@ describe("ErrorBoundary", () => {
     const onReset = vi.fn();
     const onReport = vi.fn();
 
-    const mount = () =>
-      act(() => {
-        root.render(
-          <ErrorBoundary source="page" surface="full" onReset={onReset} onReport={onReport} testId="root-crash">
-            <Boom explode={shouldThrow} secret={`token leak ${FAKE_KEY}`} />
-          </ErrorBoundary>,
-        );
-      });
+    function MutableBoom() {
+      if (shouldThrow) throw new Error(`token leak ${FAKE_KEY}`);
+      return <div data-testid="healthy-child">recovered view</div>;
+    }
 
-    mount();
+    act(() => {
+      root.render(
+        <ErrorBoundary source="page" surface="full" onReset={onReset} onReport={onReport} testId="root-crash">
+          <MutableBoom />
+        </ErrorBoundary>,
+      );
+    });
 
     const crash = host.querySelector('[data-testid="root-crash"]');
     expect(crash).not.toBeNull();

@@ -26,23 +26,23 @@ interface Props {
 
 interface State {
   readonly error: Error | null;
+  readonly seenResetKey?: string | number | undefined;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
-  override state: State = { error: null };
+  override state: State = { error: null, seenResetKey: this.props.resetKey };
 
   static getDerivedStateFromError(error: unknown): State {
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
 
-  override componentDidCatch(error: unknown, _info: ErrorInfo): void {
-    recordError(this.props.source ?? "page", error instanceof Error ? error.message || error.name : String(error));
+  static getDerivedStateFromProps(props: Props, state: State): State | null {
+    if (props.resetKey === state.seenResetKey) return null;
+    return { error: null, seenResetKey: props.resetKey };
   }
 
-  override componentDidUpdate(prevProps: Props): void {
-    if (this.state.error !== null && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ error: null });
-    }
+  override componentDidCatch(error: unknown, _info: ErrorInfo): void {
+    recordError(this.props.source ?? "page", error instanceof Error ? error.message || error.name : String(error));
   }
 
   private readonly retry = (): void => {

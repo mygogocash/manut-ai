@@ -273,27 +273,34 @@ describe("U10 shared state primitives", () => {
 
   describe("UpdateReady", () => {
     it("traps Tab/Shift+Tab, marks background inert, handles Escape, masks errors, and restores focus to opener", () => {
-      const opener = document.createElement("button");
-      opener.textContent = "Check updates";
-      host.append(opener);
-      opener.focus();
-      expect(document.activeElement).toBe(opener);
-
       const onLater = vi.fn();
       const onUpdate = vi.fn();
 
-      renderNode(
-        <UpdateReady
-          open
-          version="0.9.5"
-          lang="th"
-          workingMembers={["Ploy", "Arm"]}
-          highlights={["Arm อ่านตารางจาก PDF ได้ถูกคอลัมน์", "เตือนเคสใกล้หมดเวลาใน LINE"]}
-          error={`install failed ${FAKE_KEY}`}
-          onLater={onLater}
-          onUpdate={onUpdate}
-        />,
-      );
+      const renderWithOpener = (open: boolean) =>
+        renderNode(
+          <>
+            <button type="button" data-testid="update-opener">
+              Check updates
+            </button>
+            <UpdateReady
+              open={open}
+              version="0.9.5"
+              lang="th"
+              workingMembers={["Ploy", "Arm"]}
+              highlights={["Arm อ่านตารางจาก PDF ได้ถูกคอลัมน์", "เตือนเคสใกล้หมดเวลาใน LINE"]}
+              error={`install failed ${FAKE_KEY}`}
+              onLater={onLater}
+              onUpdate={onUpdate}
+            />
+          </>,
+        );
+
+      renderWithOpener(false);
+      const opener = host.querySelector<HTMLButtonElement>('[data-testid="update-opener"]')!;
+      opener.focus();
+      expect(document.activeElement).toBe(opener);
+
+      renderWithOpener(true);
 
       const dialog = document.querySelector('[data-testid="update-ready"]')!;
       expect(dialog.getAttribute("role")).toBe("dialog");
@@ -335,7 +342,7 @@ describe("U10 shared state primitives", () => {
       expect(onLater).toHaveBeenCalledTimes(1);
 
       // Closing unmounts the portal, clears inert from the background host, and restores focus to the opener.
-      renderNode(<UpdateReady open={false} version="0.9.5" onLater={onLater} onUpdate={onUpdate} />);
+      renderWithOpener(false);
       expect(document.querySelector('[data-testid="update-ready"]')).toBeNull();
       expect(host.hasAttribute("inert")).toBe(false);
       expect(document.activeElement).toBe(opener);

@@ -81,8 +81,8 @@ export function isStateAction(value: StateAction | ReactNode): value is StateAct
     !isValidElement(value) &&
     "label" in value &&
     "onClick" in value &&
-    typeof (value as StateAction).label === "string" &&
-    typeof (value as StateAction).onClick === "function"
+    typeof value.label === "string" &&
+    typeof value.onClick === "function"
   );
 }
 
