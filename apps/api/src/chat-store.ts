@@ -848,6 +848,12 @@ function keepJob(kv: SyncKvStorage, tenant: string, requestId: string, id: strin
   }
   if (kv.get(pilotShopKey(tenant)) === undefined) return { status: 403, body: { error: "workspace_gone" } };
   const press = (kv.get<JobPress[]>(keys.jobHour(tenant)) ?? []).find((one) => one.id === requestId);
+  if (press) {
+    const threads = readThreads(kv, tenant);
+    const named = id === null || id === COMPANION ? null : threads.find((one) => one.id === id) ?? null;
+    const requested = id === COMPANION || named?.companion ? COMPANION : id;
+    if ((press.target ?? null) !== requested) return { status: 409, body: { error: "thread_mismatch" } };
+  }
   const at = Math.min(press?.at ?? kept.nowMs, kept.nowMs);
   const written = commit(kv, tenant, id, { ...kept, sentAtMs: at, ...(press ? { seenAtMs: at } : {}), answer: "" }, actor);
   return written.status === 200 ? { ...written, status: 201 } : written;

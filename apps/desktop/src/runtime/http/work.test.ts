@@ -177,15 +177,20 @@ describe("what a listed job says for the line in the chat that gave it out (item
 
   it("says of a stopped job that none of it went out only when every action it asked for is known never to have left", () => {
     const stopped = [attempt({ outcome: "cancelled" })];
-    expect(row({ attempts: stopped })).toMatchObject({ stage: "cancelled", unsent: true });
-    for (const state of ["rejected", "expired", "proposed"]) expect(row({ attempts: stopped, actions: [action({ state })] }), state).toMatchObject({ stage: "cancelled", unsent: true });
+    expect(row({ attempts: stopped, raw: { actions: [] } })).toMatchObject({ stage: "cancelled", unsent: true });
+    for (const state of ["rejected", "expired", "proposed"]) {
+      expect(row({ attempts: stopped, actions: [action({ state })], raw: { actions: [{ state }] } }), state).toMatchObject({ stage: "cancelled", unsent: true });
+    }
     // one that went out, may have, is on its way or was refused by its provider, and one in a state this build does not know: nothing is claimed
     for (const state of ["confirmed", "approved", "dispatching", "unknown", "failed", "superseded", ""]) {
-      expect("unsent" in row({ attempts: stopped, actions: [action({ id: "x0", state: "rejected" }), action({ state })] }), state || "no state").toBe(false);
+      expect("unsent" in row({ attempts: stopped, actions: [action({ id: "x0", state: "rejected" }), action({ state })], raw: { actions: [{ state: "rejected" }, { state }] } }), state || "no state").toBe(false);
     }
-    // an action the read could not make out is not one that never left
+    // fail closed whenever raw.actions is missing, not an array, or differs in length from decoded actions
+    expect("unsent" in row({ attempts: stopped, raw: null })).toBe(false);
+    expect("unsent" in row({ attempts: stopped, raw: {} })).toBe(false);
+    expect("unsent" in row({ attempts: stopped, raw: { actions: "bad" } })).toBe(false);
+    expect("unsent" in row({ attempts: stopped, actions: [action({ state: "rejected" })], raw: { actions: [] } })).toBe(false);
     expect("unsent" in row({ attempts: stopped, raw: { actions: [{ state: "confirmed" }] } })).toBe(false);
-    expect(row({ attempts: stopped, raw: { actions: [] } })).toMatchObject({ unsent: true });
   });
 
   it("says it of no job that was not stopped, whose own words tell what came of it", () => {

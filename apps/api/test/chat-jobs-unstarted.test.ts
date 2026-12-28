@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chatRoute, CHAT_MODEL } from "../src/chat";
-import { JOB_GOES_ON, JOB_INSTRUCTION, JOB_MAX_OUTPUT_TOKENS, readJobAnswer } from "../src/chat-jobs";
+import { JOB_GOES_ON, JOB_INSTRUCTION, JOB_MAX_OUTPUT_TOKENS, readJobAnswer, wholeOf } from "../src/chat-jobs";
 import { HOUR_MS, MAX_BEFORE, MAX_THREAD_MESSAGES } from "../src/chat-store";
 import { ProviderError, type ModelProvider } from "../src/model-provider";
 import { tenantCall } from "../src/tenant-data";
@@ -467,6 +467,41 @@ describe("a request that goes on over more than one message", () => {
     expect(given).not.toContain(KEY);
     const elsewhere = (await kept(one.shop.tenant)).filter(([key]) => !key.startsWith("chat-msg:") && !key.startsWith("chat-threads:"));
     expect(JSON.stringify([elsewhere, await auditEntries(one.shop.tenant)])).not.toContain("midnight");
+  });
+
+  it("re-masks joined messages so secrets split across turns cannot reassemble unmasked, and enforces MAX_TOPIC after masking", async () => {
+    const one = await askingShop();
+    // 1. A token split across two messages passes single-message masking, but joining reassembles it and wholeOf masks it.
+    const splitTok = await asked(one, `Write a post with ${KEY.slice(0, 8)}`, { unclear: "about" });
+    const tokJob = await wrote(one, KEY.slice(8), { job: "post", with_before: true }, splitTok.chat.id);
+    expect(tokJob.goal).toBe("Write a post with ••••");
+    expect(tokJob.goal).not.toContain(KEY.slice(8));
+    expect(tokJob.given).not.toContain(KEY.slice(8));
+
+    // 2. A login/password pair split across two messages is re-masked once joined, and post-mask expansion still honors MAX_TOPIC.
+    const splitCred = await asked(one, "Write a post\nlogin shopbot", { unclear: "about" });
+    const credJob = await wrote(one, "password rainy-secret-99", { job: "post", with_before: true }, splitCred.chat.id);
+    expect(credJob.goal).toBe("Write a post\nlogin shopbot\npassword ••••");
+    expect(credJob.goal).not.toContain("rainy-secret-99");
+    expect(credJob.given).not.toContain("rainy-secret-99");
+
+    // 489 + 1 + 10 = 500 raw chars, but masking expands "b" -> "••••" (+3 chars = 503 > MAX_TOPIC), so thatFit drops the earlier message.
+    const exactRaw = await asked(one, `${"ก".repeat(481)}\nlogin a`, { unclear: "about" });
+    const expanded = await asked(one, "password b", { unclear: "about", with_before: true }, exactRaw.chat.id);
+    expect(expanded.readAs).toEqual(readAlone("password b"));
+    // 486 + 1 + 10 = 497 raw chars -> 500 masked chars === MAX_TOPIC, so it fits and is masked.
+    const fitsMasked = await asked(one, `${"ก".repeat(478)}\nlogin a`, { unclear: "about" });
+    const fitsJob = await wrote(one, "password b", { job: "post", with_before: true }, fitsMasked.chat.id);
+    expect([...fitsJob.goal]).toHaveLength(MAX_TOPIC);
+    expect(fitsJob.goal.endsWith("\nlogin a\npassword ••••")).toBe(true);
+
+    // 3. A private-key header and body split across two messages cannot survive wholeOf unmasked.
+    const pemHeader = `${"-".repeat(5)}BEGIN PRIVATE KEY${"-".repeat(5)}`;
+    const pemFooter = `${"-".repeat(5)}END PRIVATE KEY${"-".repeat(5)}`;
+    const pemBody = "MIIBVQIBADANBgkqhkiG9w0BAQEFAASC";
+    const joinedPem = wholeOf([`Write a post\n${pemHeader}`], `${pemBody}\n${pemFooter}`);
+    expect(joinedPem).toBe("Write a post\n••••");
+    expect(joinedPem).not.toContain(pemBody);
   });
 
   it("costs one reading a message, as before", async () => {

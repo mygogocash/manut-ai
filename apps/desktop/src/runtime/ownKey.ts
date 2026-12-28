@@ -28,7 +28,7 @@ export type Provider = (typeof PROVIDERS)[number];
 export const PROVIDER_NAME: Record<Provider, string> = { openai: "OpenAI", anthropic: "Anthropic" };
 
 /** The model each provider answers with (`model_of` in own_key.rs, which is what decides it). */
-const PROVIDER_MODEL: Record<Provider, string> = { openai: "gpt-4.1-mini", anthropic: "claude-sonnet-5-5" };
+const PROVIDER_MODEL: Record<Provider, string> = { openai: "gpt-6.1-terra", anthropic: "claude-sonnet-5-6" };
 
 /** Where to make a key, for the Settings row's link. */
 export const KEY_PAGE: Record<Provider, string> = {
@@ -36,8 +36,8 @@ export const KEY_PAGE: Record<Provider, string> = {
   anthropic: "https://console.anthropic.com/settings/keys",
 };
 
-/** Why a key could not answer, as the shell words it (`Failure::word`). */
-export type KeyFailure = "bad_key" | "no_credit" | "busy" | "model" | "offline" | "failed";
+/** Why a key could not answer, or why an answer ended early, as the shell words it (`Failure::word`). */
+export type KeyFailure = "bad_key" | "no_credit" | "busy" | "model" | "offline" | "declined" | "cut" | "failed";
 /** What a test of a kept key found. */
 export type KeyTest = "ok" | "none" | KeyFailure;
 
@@ -109,6 +109,10 @@ export function failureSaid(kind: KeyFailure | "none" | "refused" | "locked" | "
       return t("bai.err.model", { provider: name, model: PROVIDER_MODEL[provider] });
     case "offline":
       return t("bai.err.offline", { provider: name });
+    case "declined":
+      return t("bai.err.declined", { provider: name });
+    case "cut":
+      return t("bai.err.cut");
     case "none":
       return t("bai.err.none", { provider: name });
     case "locked":
@@ -150,6 +154,26 @@ export function linesFor(before: readonly BuddyLine[], text: string): BuddyLine[
     else merged.push({ ...l });
   }
   return merged;
+}
+
+/** Closes an unclosed Markdown fenced code block in `text` so a trailing notice renders outside code. */
+export function closeOpenFence(text: string): string {
+  let open: { char: "`" | "~"; len: number } | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) continue;
+    const char = match[1][0] as "`" | "~";
+    const len = match[1].length;
+    const rest = match[2];
+    if (!open) {
+      // CommonMark: backtick fence info strings cannot contain backticks.
+      if (char === "`" && rest.includes("`")) continue;
+      open = { char, len };
+    } else if (char === open.char && len >= open.len && rest.trim() === "") {
+      open = null;
+    }
+  }
+  return open ? `${text}\n${open.char.repeat(open.len)}` : text;
 }
 
 const noop = () => {};
@@ -211,6 +235,22 @@ export class KeyBuddy implements BuddyMind {
               if (said.trim()) o.say(said);
               else o.say(failureSaid("failed", provider));
               o.end(said.trim() ? "done" : "error");
+            });
+          } else if (ev.kind === "declined") {
+            finish((o) => {
+              // Replace any partial streamed text with the plain notice, omit the refused turn from later model
+              // context so subsequent messages are not repeatedly refused, and end as done so the thread does not
+              // append a red "No answer came." line or a Retry button that resends the refused prompt.
+              o.say(failureSaid("declined", provider), { omitFromHistory: true });
+              o.end("done");
+            });
+          } else if (ev.kind === "cut") {
+            finish((o) => {
+              // Keep the text that arrived (closing any open code fence so the notice renders as prose) and end as
+              // done so the thread does not append a red "No answer came." line below the kept answer.
+              if (said.trim()) o.say(`${closeOpenFence(said)}\n\n${failureSaid("cut", provider)}`);
+              else o.say(t("bai.err.cutEmpty", { provider: PROVIDER_NAME[provider] }));
+              o.end("done");
             });
           } else {
             finish((o) => {
