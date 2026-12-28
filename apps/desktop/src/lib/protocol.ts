@@ -21,8 +21,11 @@ import type { MakeShopOps } from "../runtime/makeShop";
 import type { OwnerCodeOps } from "../runtime/ownerCode";
 import type { PeopleOps } from "../runtime/people";
 import type { RoutineLastRun, RoutineOps, RoutinePausedReason, RunProgress } from "../runtime/routines";
+import type { JobSuggestion, SuggestionEvent, SuggestionOps } from "../runtime/suggestions";
 import type { UpdateOps } from "../runtime/updates";
 import type { AgentRunSummary, CliAgent, CliAgentStatus, NodePr, RunDetail } from "./runs";
+
+export type { JobSuggestion, SuggestionEvent };
 
 export type BotStatus = "online" | "offline" | "starting";
 
@@ -458,7 +461,7 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
  *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
  *  owner's link code, in `src/runtime/ownerCode.ts`; the side menu's budget pill, in `src/runtime/budget.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, AnswerStyleOps, MakeShopOps, OwnerCodeOps, ArtifactOps, MadeOps, ChatLinkOps, UpdateOps, BudgetOps, WorkspaceOps {
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, AnswerStyleOps, MakeShopOps, OwnerCodeOps, ArtifactOps, MadeOps, ChatLinkOps, UpdateOps, BudgetOps, WorkspaceOps, SuggestionOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };

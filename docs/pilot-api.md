@@ -5242,7 +5242,15 @@ feed is not pinged by a chat write: the desktop reads the conversations each tim
 **Real answers (item 102l-4).** On in dev since 3 Dec 2026, where they wait only for the owner's key; staging and production
 wait for the owner's go.
 
-### A job asked for in the chat (items 383a to 383c2)
+### Manut's job suggestions (item 383e)
+
+Owner-only routes behind the same `chatJobs`, `buddyChat`, and `officeCloud` switches as `POST /v1/chat/jobs` (`chatJobs` stays off by default), inheriting `CHAT_LIMITER` and `cache-control: no-store` via `isChatPath`:
+
+- `GET /v1/chat/suggestions`: pure read-only check (no model call, no writes, `cache-control: no-store`). Computes at most one suggestion from the Bangkok calendar date and what the team already knows (confirmed non-private facts in `packages/shop-memory`, yesterday's recorded payments, and waiting unanswered customer messages whose reply has not been proposed or drafted yet), skipping dismissed keys, paused/removed members, self-serve shops waiting for operator inclusion (`waitsForOperator`), and jobs already run in that window. Never suggests `books_sheet` and never returns customer message text or raw private facts. Answers `200 { suggestion: JobSuggestion | null }`.
+- `POST /v1/chat/suggestions/dismiss` with exact `{ key, expectedShop }`: atomically records `"not_yet"` for `key` in the workspace's `TenantObject` (`suggestions:<tenant>`, capped at 200 keys FIFO, included in tenant export, wiped atomically on tenant deletion, verifying live session and tombstone). Answers `200 { ok: true, key }`.
+- `POST /v1/chat/suggestions/accept` with exact `{ key, requestId, expectedShop }`: rejects any client-supplied job fields (`400`), refuses self-serve workspaces awaiting operator inclusion (`403 not_counted_in`), recomputes the live suggestion server-side (refusing `409 suggestion_stale` if dismissed, no longer current, or past Bangkok midnight for yesterday's sales), re-checks caller, switches, consent, shop wait, and team pause right before start, and starts the server-computed job strictly through `startRun`/`runWorker` under a deterministic task id per suggestion key and pre-start retry count (`suggestionTaskId(tenant, key, attempt)`) so duplicate presses start at most one job while a definite pre-start refusal never permanently blocks retrying after the refusal clears. Uses fixed neutral words (never a customer's LINE display name) as the task objective, keeps the given-work line in a chat of its own (`thread: null`), and marks `key` started.
+
+## A job asked for in the chat (items 383a to 383c2)
 
 The owner's yes of 25 Dec 2026: a request in the chat lets the team read and prepare, and what is sent, posted, paid or deleted still asks
 (`docs/design/team-first/README.md`, section 4; `docs/decisions/383a-read-what-was-asked.md`, `383b-start-what-was-asked.md`,
