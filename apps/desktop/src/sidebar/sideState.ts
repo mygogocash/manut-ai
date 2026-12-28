@@ -4,9 +4,10 @@
 import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
 
-/** The canvas's width (item 381b: 196 before the menu held the team, too narrow for a name, a time and a line), and how narrow and how
- *  wide the menu may be dragged. No wider: the smallest window, 900px, then still shows a result beside the chat (canvas/width.ts). */
-export const SIDE_DEFAULT = 260;
+/** The default side menu width (New Look N3: 276px so Thai and English rows fit at the larger small-text scale;
+ *  previously 260px in item 381b, 196px before the menu held the team). Used only when the person has never dragged
+ *  the menu's edge or resets it; any stored width in `manut.side.width` stays preserved within [SIDE_MIN, SIDE_MAX]. */
+export const SIDE_DEFAULT = 276;
 export const SIDE_MIN = 176;
 export const SIDE_MAX = 360;
 

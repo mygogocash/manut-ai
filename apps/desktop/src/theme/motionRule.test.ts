@@ -132,7 +132,7 @@ function secondsOf(text: string): number {
 const namesIn = (value: string) =>
   splitTop(expand(value)).flatMap((item) =>
     item
-      .replace(/\b(calc|min|max|cubic-bezier|steps)\([^)]*\)+/g, "")
+      .replace(/\b(calc|min|max|cubic-bezier|steps|linear)\([^)]*\)+/g, "")
       .split(/\s+/)
       .filter((w) => w && !/^-?\d*\.?\d+(ms|s)?$/.test(w) && !WORD.test(w) && !KEYWORDS.has(w)),
   );
@@ -144,7 +144,8 @@ function problemsIn(file: string, css: string): string[] {
   const sheet = parseCss(css);
   const problems: string[] = [];
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  if (/cubic-bezier\(|steps\(/.test(text)) problems.push("types a curve: use --aui-ease or --ease-plain through a motion.css token");
+  if (/(?<![\w-])(?:cubic-bezier|steps|linear)\(/i.test(text))
+    problems.push("types a curve: use --aui-ease, --ease-plain or a --spring-* token through motion.css");
 
   for (const k of sheet.keyframes) {
     const own = OWN_MOVES[k.name];
@@ -212,9 +213,14 @@ describe("every stylesheet moves only by the Motion board", () => {
   it("catches each kind of slip, so a green run means the stylesheets keep the rule", () => {
     const slips = (css: string) => problemsIn("x/x.css", css);
     expect(slips(".a { transition: opacity var(--tr-hover); animation: var(--anim-rise); }")).toEqual([]);
+    expect(slips(".a { transition: transform var(--tr-move), opacity var(--tr-fade-out); }")).toEqual([]);
+    expect(slips(".a { transition: transform var(--tr-glide); }")).toEqual([]);
+    expect(slips(".a { background: linear-gradient(90deg, var(--bg), var(--hov)); }")).toEqual([]);
     expect(slips(".a { transition: opacity 0.2s; }")[0]).toMatch(/types a time/);
     expect(slips(".a { transition: opacity var(--move-hover) ease; }")[0]).toMatch(/timing word/);
     expect(slips(".a { transition: opacity var(--move-hover) cubic-bezier(0, 0, 1, 1); }")[0]).toMatch(/types a curve/);
+    expect(slips(".a { transition: transform var(--move-move) linear(0, 1); }")[0]).toMatch(/types a curve/);
+    expect(slips(".a { transition-timing-function: LINEAR(0, 0.5 40%, 1); }")[0]).toMatch(/types a curve/);
     expect(slips(".a { transition: outline-offset var(--tr-hover); }")[0]).toMatch(/focus ring/);
     expect(slips(".a { transition: all var(--tr-hover); }")[0]).toMatch(/focus ring/);
     expect(slips("@keyframes wobble { to { opacity: 0; } } .a { animation: wobble var(--move-rise) both; }")).toEqual([
@@ -273,6 +279,11 @@ describe("every stylesheet moves only by the Motion board", () => {
     const round = motionRules.filter((r) => r.decls.some((d) => d.prop === "scale" && d.value === "var(--press-by-round)"));
     expect(press.length).toBeGreaterThan(0);
     expect(round.length).toBeGreaterThan(0);
+    for (const r of [...press, ...round]) {
+      expect(r.decls, r.selector).toContainEqual({ prop: "transition", value: "scale var(--tr-press-down)" });
+    }
+    const restButtons = motionRules.filter((r) => r.decls.some((d) => d.prop === "transition" && d.value === "var(--tr-button)"));
+    expect(restButtons.length).toBeGreaterThanOrEqual(2);
     const listed = new Set([...[...press, ...round].map((r) => r.selector).join(" ").matchAll(/\.([\w-]+)/g)].map((m) => m[1]));
     const named = new Set<string>();
     for (const [file, sheet] of sheets) {

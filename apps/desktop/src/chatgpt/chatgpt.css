@@ -86,7 +86,7 @@
   overflow-y: auto;
   padding: 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--rad);
 }
 .gpt-msg {
   display: flex;
@@ -97,7 +97,7 @@
 .gpt-msg.user {
   align-self: flex-end;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--rad-xl);
   background: var(--raise2);
 }
 .gpt-who {

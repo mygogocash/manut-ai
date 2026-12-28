@@ -1,16 +1,20 @@
-/* The box every face sits in (item 322; Avatar.tsx draws it, @manut/faces draws the face and its own faces.css moves it).
-   A face is the logo's own shape, a rounded square for a member and a circle for a person, and it fills its box exactly:
-   nothing spills past it, so every rule that sizes or places `.ui-av` (a message's 28px face, the header's 26px) keeps
-   working. The box is a block, so the face never sits on a line's baseline.
+/* The box every face sits in (item 322, upgraded in N4; Avatar.tsx draws it, @manut/faces draws the face and its own
+   faces.css moves it). A member portrait is a rounded square at 30% radius (while the brand mark keeps 22.5%) and a person
+   is a circle (50%), filling its box exactly so nothing spills past it.
+
+   Overlapping chat faces (`.ui-av.ring`, `.th-faces .th-face`) carry the 30% portrait radius with a ground-color ring so
+   adjacent portraits separate cleanly in light and dark themes.
 
    The dot is the redesign's state dot (Face, "Below 24px use the state dot"): a small round mark at the face's top right,
    ringed in the page's ground so it reads over the face's corner, amber while the member waits for the person, blue while it
-   works, green when it is done. It appears and stays still. A face too small for its drawing to say its state carries it,
-   and so do a picture of the member's own and a turn that waits on its card (WaitingFace), whose drawing cannot. */
+   works, green when it is done. It appears and stays still. */
 .ui-av{position:relative;display:block;flex:none}
 .ui-av>svg{display:block;width:100%;height:100%}
-.ui-av>.ui-av-pic{display:block;width:100%;height:100%;object-fit:cover;border-radius:22.5%}
+.ui-av>.ui-av-pic{display:block;width:100%;height:100%;object-fit:cover;border-radius:30%}
 .ui-av.round>.ui-av-pic{border-radius:50%}
+.ui-av.ring{border-radius:30%;box-shadow:0 0 0 2px var(--face-ring,var(--main))}
+.ui-av.round.ring{border-radius:50%}
+.th-faces .th-face{border-radius:30%;box-shadow:0 0 0 2px var(--face-ring,var(--main))}
 .ui-av.dot::after,.ui-wait.dot::after{content:"";position:absolute;right:-2px;top:-2px;width:30%;height:30%;min-width:7px;min-height:7px;max-width:14px;max-height:14px;box-sizing:border-box;border-radius:50%;border:2px solid var(--face-dot-ring,var(--main))}
 .ui-av.dot[data-s="ask"]::after,.ui-wait.dot[data-s="ask"]::after{background:var(--aui-amber)}
 .ui-av.dot[data-s="work"]::after{background:var(--aui-blue)}

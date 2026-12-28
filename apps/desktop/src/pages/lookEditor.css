@@ -14,6 +14,7 @@
 }
 .le-face {
   margin-top: 4px;
+  border-radius: 30%;
 }
 .le-side {
   display: grid;
@@ -95,7 +96,7 @@
   background: var(--hov);
 }
 .le-acc-f {
-  border-radius: 22.5%;
+  border-radius: 30%;
   box-shadow: 0 0 0 2px var(--pop), 0 0 0 3px transparent;
 }
 .le-acc > input:checked ~ .le-acc-f {

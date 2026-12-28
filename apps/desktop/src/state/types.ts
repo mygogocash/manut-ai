@@ -529,10 +529,11 @@ export const CHAT_WIDTHS: ChatWidth[] = ["narrow", "medium", "wide"];
  *  done or joins play its once-only move; "still" stands every face on its state's still drawing, as the system's reduced
  *  motion does. */
 export type FaceMoves = "move" | "still";
-/** The interface font (item 99e, the owner's choice of 6 Dec 2026): the computer's own ("system", the default), Geist, or
- *  Source Serif 4. Geist and Source Serif are bundled (src/theme/fonts.css), so the choice works offline. */
-export type FontChoice = "system" | "geist" | "serif";
-export const FONT_CHOICES: FontChoice[] = ["system", "geist", "serif"];
+/** The interface font (item 99e, updated for New Look N2): Manut ("manut", the default, using public OFL Mitr with
+ *  IBM Plex Sans Thai and system fallbacks), the computer's own ("system"), Geist, or Source Serif 4. Geist and Source
+ *  Serif are bundled (src/theme/fonts.css), so every choice works offline. */
+export type FontChoice = "manut" | "system" | "geist" | "serif";
+export const FONT_CHOICES: FontChoice[] = ["manut", "system", "geist", "serif"];
 export interface Look {
   palette: Palette;
   bubbles: BubbleStyle;

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FAMILY, MANUT_LOOK, OWNER_LOOK, SWATCHES, lookOf, type FacePick } from "@manut/faces";
-import { BUDDY, DEFAULT_PICKS, DOT_BELOW, DOT_STATES, faceState, faceStateIn, lookIn, memberLook, personFace, pickIn, shownId, teamLooks, wearsDot } from "./face";
+import { BUDDY, DEFAULT_PICKS, DOT_BELOW, DOT_STATES, FACE_SIZE_RANGE, SIDE_MENU_FACE, faceState, faceStateIn, lookIn, memberLook, personFace, pickIn, shownId, teamLooks, wearsDot } from "./face";
 import type { MemberStatus } from "../pages/team";
 import { teamKey } from "../runtime";
 import type { AppState } from "../state/store";
@@ -190,6 +190,28 @@ describe("a member's look", () => {
     expect(lookIn({ bots } as unknown as AppState, "nam")).toEqual(FAMILY.mali);
   });
 
+  it("carries legacy saved looks cleanly and refuses corrupted picks at the render boundary", () => {
+    // Legacy saved pick (colour + accessory, no head) carries over to its cast head.
+    const legacy = teamLooks(["nam", "stock"], { stock: { colour: "mint", accessory: "glasses" } });
+    expect(legacy.get("stock")).toEqual(lookOf({ colour: "mint", accessory: "glasses" }));
+    expect(legacy.get("stock")?.head).toBe("nok");
+
+    // Corrupted picks (unknown head, Manut's reserved head, raw hex colour) fail closed to defaults / free plain colour.
+    const corrupted = {
+      nam: { colour: "peach", accessory: "headset", head: "manut" },
+      stock: { colour: "#FF0000", accessory: "cap" },
+      ads: { colour: "sky", accessory: "cap", head: "dragon" },
+    } as unknown as Record<string, FacePick>;
+    const looks = teamLooks(["nam", "stock", "ads"], corrupted);
+    expect(looks.get("nam")).toEqual(FAMILY.mali);
+    expect(looks.get("stock")?.accessory).toBe("none");
+    expect(looks.get("stock")?.plain).toBe(true);
+    expect(looks.get("ads")?.accessory).toBe("none");
+    expect(looks.get("ads")?.plain).toBe(true);
+    expect(SIDE_MENU_FACE).toBe(36);
+    expect(FACE_SIZE_RANGE).toEqual({ min: 20, max: 144 });
+  });
+
   it("opens the look editor on what the member wears now, said as a choice of the set", () => {
     const s = { bots: [{ name: "nam" }, { name: "stock" }], ui: { faces: {} } } as unknown as AppState;
     expect(pickIn(s, "nam")).toEqual(DEFAULT_PICKS.nam);
@@ -235,5 +257,14 @@ describe("face.css", () => {
     expect(FACE_CSS).toMatch(/\.ui-av\.dot\[data-s="ask"\]::after[^{]*\{background:var\(--aui-amber\)\}/);
     expect(FACE_CSS).toContain('.ui-av.dot[data-s="work"]::after{background:var(--aui-blue)}');
     expect(FACE_CSS).toContain('.ui-av.dot[data-s="done"]::after{background:var(--aui-green)}');
+  });
+
+  it("uses 30% portrait ground radius (never 22.5%) and preserves the ground-color ring on overlapping chat faces", () => {
+    expect(FACE_CSS).toContain(".ui-av>.ui-av-pic{display:block;width:100%;height:100%;object-fit:cover;border-radius:30%}");
+    expect(FACE_CSS).toContain(".ui-av.round>.ui-av-pic{border-radius:50%}");
+    expect(FACE_CSS).toContain(".ui-av.ring{border-radius:30%;box-shadow:0 0 0 2px var(--face-ring,var(--main))}");
+    expect(FACE_CSS).toContain(".ui-av.round.ring{border-radius:50%}");
+    expect(FACE_CSS).toContain(".th-faces .th-face{border-radius:30%;box-shadow:0 0 0 2px var(--face-ring,var(--main))}");
+    expect(FACE_CSS).not.toContain("border-radius:22.5%");
   });
 });

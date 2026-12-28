@@ -49,7 +49,7 @@ function GraphNode({
   onClick: (e: { detail: number }) => void;
   setHover: (id: string | null) => void;
 }) {
-  const status = [tx.time ? `${tx.word} ${tx.time}` : tx.word, ...tx.extras].join(" · ");
+  const status = [tx.time ? `${tx.statusWord} ${tx.time}` : tx.statusWord, ...tx.extras].join(" · ");
   return (
     <button
       type="button"
@@ -94,7 +94,7 @@ function GraphNode({
           ))}
         </span>
       )}
-      <span className="bx-l bx-status" data-testid="node-status">
+      <span className="bx-l bx-status" data-testid="node-status" title={tx.word !== tx.statusWord ? tx.statusWord : undefined}>
         <StatusGlyph icon={tx.icon} />
         <span className="bx-w">{tx.word}</span>
         {tx.time && <span className="bx-t"> {tx.time}</span>}

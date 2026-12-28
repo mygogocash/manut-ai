@@ -44,7 +44,7 @@
   padding: 5px;
   background: var(--pop);
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--rad-lg);
   box-shadow: var(--pop-shadow);
 }
 .att-menu {
@@ -120,7 +120,7 @@
   width: 20px;
   height: 20px;
   flex: none;
-  border-radius: 5px;
+  border-radius: var(--rad-xs, var(--rad-sm));
   display: grid;
   place-items: center;
   font-size: var(--fs-12);
@@ -315,7 +315,7 @@
   padding: 0;
   gap: 0;
   border-color: var(--line);
-  border-radius: 12px;
+  border-radius: var(--rad-lg);
   background: var(--raise2);
   overflow: hidden;
 }

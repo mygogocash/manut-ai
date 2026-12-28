@@ -447,7 +447,7 @@ export function OnItsWay() {
 function Line({ icon, text, detail, testid, landed, ok, lineRef }: { icon: string; text: string; detail?: string; testid: string; landed?: boolean; ok?: boolean; lineRef?: RefObject<HTMLDivElement | null> }) {
   return (
     // `lineRef` makes the line a place focus can be handed to (tabIndex -1: reachable by script, not a tab stop)
-    <div ref={lineRef} tabIndex={lineRef ? -1 : undefined} className={`line card-line${ok ? " ok" : ""}${landed ? " landed" : ""}`} data-testid={testid}>
+    <div ref={lineRef} tabIndex={lineRef ? -1 : undefined} className={`line card-line${ok ? " ok" : ""}${landed ? " landed" : ""}`} data-testid={testid} title={detail ? `${text} · ${detail}` : text}>
       <span className="line-ic">{icon}</span>
       <span className="line-t">
         {text}

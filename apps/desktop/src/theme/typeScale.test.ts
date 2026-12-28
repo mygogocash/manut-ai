@@ -80,6 +80,68 @@ describe("the type scale", () => {
     expect(menu).toMatch(/\[data-text="largest"\] \.sb \.nav-t,[\s\S]*?\[data-text="largest"\] \.sb \.rec \.rec-t,[\s\S]*?\[data-text="largest"\] \.sb \.acct-n,[\s\S]*?\[data-text="largest"\] \.sb \.sb-mi-n \{[^}]*white-space: normal;[^}]*-webkit-line-clamp: 2;[^}]*line-clamp: 2;/);
   });
 
+  it("defines the full New Look type scale with 13px floor, cut-off 1.5 and Thai wrapping >= 1.4, and font-dependent --type-fit", () => {
+    const scaleRules = parseCss(KIT_TYPE_SCALE).rules;
+    const declMap = (sel: string) => {
+      const out: Record<string, string> = {};
+      for (const r of scaleRules) {
+        if (r.selector.split(",").map((s) => s.trim()).includes(sel)) {
+          for (const d of r.decls) out[d.prop] = d.value;
+        }
+      }
+      return out;
+    };
+    const root = declMap(":root");
+    const manut = declMap(':root[data-font="manut"]');
+    const system = declMap(':root[data-font="system"]');
+
+    // Font-dependent --type-fit: 1.0833 for Manut (lifting 12px steps to 13px) while preserving system-font sizing at 1.
+    expect(root["--type-fit"]).toBe("1");
+    expect(manut["--type-fit"]).toBe("1.0833");
+    expect(system["--type-fit"]).toBe("1");
+    for (const step of ["--fs-12", "--fs-12-5", "--fs-13", "--fs-13-5", "--fs-14", "--fs-15", "--fs-16", "--fs-17"]) {
+      const px = step.slice(5).replace("-", ".");
+      expect(manut[step], step).toBe(`calc(${px}px * var(--type-fit) * var(--ui-scale))`);
+    }
+
+    // All 15 named design type groups (enforcing the 13px floor, including initial).
+    const expectedGroups: readonly [string, string, string, string][] = [
+      ["--fs-brand-display", "72px", "--lh-brand-display", "1.2"],
+      ["--fs-sheet-title", "44px", "--lh-sheet-title", "1.4"],
+      ["--fs-greeting", "36px", "--lh-greeting", "1.4"],
+      ["--fs-figure", "28px", "--lh-figure", "1.2"],
+      ["--fs-said", "28px", "--lh-said", "1.4"],
+      ["--fs-section", "calc(21.5px * var(--ui-scale))", "--lh-section", "1.5"],
+      ["--fs-consequence", "calc(18.5px * var(--ui-scale))", "--lh-consequence", "1.4"],
+      ["--fs-reading", "calc(17px * var(--ui-scale))", "--lh-reading", "1.65"],
+      ["--fs-ask", "calc(15px * var(--ui-scale))", "--lh-ask", "1.5"],
+      ["--fs-body", "calc(15px * var(--ui-scale))", "--lh-body", "1.5"],
+      ["--fs-label", "calc(14px * var(--ui-scale))", "--lh-label", "1.5"],
+      ["--fs-note", "calc(13.5px * var(--ui-scale))", "--lh-note", "1.5"],
+      ["--fs-tag", "calc(13px * var(--ui-scale))", "--lh-tag", "1.5"],
+      ["--fs-initial", "calc(13px * var(--ui-scale))", "--lh-initial", "1.5"],
+      ["--fs-code", "calc(13px * var(--ui-scale))", "--lh-code", "1.6"],
+    ];
+    for (const [fsVar, fsVal, lhVar, lhVal] of expectedGroups) {
+      expect(root[fsVar], fsVar).toBe(fsVal);
+      expect(root[lhVar], lhVar).toBe(lhVal);
+    }
+
+    // Cut-off lines stay at 1.5 and Thai wrapping stays >= 1.4.
+    expect(root["--lh-cut"]).toBe("1.5");
+    expect(root["--lh-thai-wrap"]).toBe("1.4");
+    for (const lhVar of ["--lh-sheet-title", "--lh-greeting", "--lh-said", "--lh-section", "--lh-consequence", "--lh-reading", "--lh-ask", "--lh-body", "--lh-label", "--lh-note", "--lh-tag", "--lh-initial", "--lh-code"]) {
+      expect(Number.parseFloat(root[lhVar]), lhVar).toBeGreaterThanOrEqual(1.4);
+    }
+
+    // Chat and document reading stay unscaled by --type-fit.
+    expect(TOKENS).toContain("--fs-msg: 15px;");
+    expect(TOKENS).toContain("--lh-msg: 1.5;");
+    expect(TOKENS).toContain("--fs-read: 17px;");
+    expect(TOKENS).toContain("--lh-read: 1.65;");
+    expect(KIT_TYPE_SCALE).not.toMatch(/manut[\s-]?sans/i);
+  });
+
   it("would catch one: a literal size and a scaled one, read as the walk reads them", () => {
     const rules = parseCss(".a { font-size: 12px; } .b { font-size: var(--fs-12); } .c { font: 600 11px var(--mono); }").rules;
     const hits = rules.filter((r) => r.decls.some((d) => (d.prop === "font-size" && /^\d+px$/.test(d.value.trim())) || (d.prop === "font" && /\d+px/.test(d.value))));

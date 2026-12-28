@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { parseCss, splitTop, type CssRule } from "./cssRules";
 import { LEAVE_MS } from "../ui/leave";
 import { DOCK_FADE_MS } from "../sidebar/Dock";
+import { OPENED_HOLD_MS } from "../chat/cards/MessageBox";
 
 const KIT_DIR = join(__dirname, "..", "..", "..", "..", "packages", "ui-kit");
 const KIT_CSS = parseCss(readFileSync(join(KIT_DIR, "app.css"), "utf8"));
@@ -14,22 +15,28 @@ const KIT = JSON.parse(readFileSync(join(KIT_DIR, "tokens.json"), "utf8")) as {
   motion: {
     ease: { var: string; value: string };
     plainEase: string;
-    moves: { name: string; seconds: number; staggerMs?: number; loops?: boolean }[];
+    springs: { name: string; var: string; fallback: string; value: string; dampingRatio: number; stiffness: number; damping: number }[];
+    moves: { name: string; seconds: number; minSeconds?: number; maxSeconds?: number; staggerMs?: number; loops?: boolean }[];
   };
 };
 const DESKTOP_MOTION_TEXT = readFileSync(join(__dirname, "motion.css"), "utf8");
+const DESKTOP_MOTION = parseCss(DESKTOP_MOTION_TEXT);
 const MOTION_TEXT = readFileSync(join(KIT_DIR, "motion.css"), "utf8");
 const MOTION = parseCss(MOTION_TEXT);
 
+const SUPPORTS_LINEAR = /^@supports\s*\(\s*transition-timing-function\s*:\s*linear\(\s*0\s*,\s*1\s*\)\s*\)$/;
+
 /** The custom properties a rule list sets, the first time each is set. */
-function props(rules: CssRule[], selector: string): Record<string, string> {
+function props(rules: CssRule[], selector: string, matchAt: (at: string[]) => boolean = (at) => at.length === 0): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const r of rules.filter((r) => r.selector === selector && r.at.length === 0))
+  for (const r of rules.filter((r) => r.selector === selector && matchAt(r.at)))
     for (const d of r.decls) if (d.prop.startsWith("--") && !(d.prop in out)) out[d.prop] = d.value;
   return out;
 }
 const OURS = props(MOTION.rules, ":root");
+const OURS_LINEAR = props(MOTION.rules, ":root", (at) => at.some((a) => SUPPORTS_LINEAR.test(a)));
 const KIT_VARS = props(KIT_CSS.rules, ".r");
+const KIT_LINEAR = props(KIT_CSS.rules, ".r", (at) => at.some((a) => SUPPORTS_LINEAR.test(a)));
 
 /** `value` with every var() replaced from `vars`, its times in seconds and its spelling made plain. */
 function resolve(value: string, vars: Record<string, string>): string {
@@ -40,6 +47,8 @@ function resolve(value: string, vars: Record<string, string>): string {
     .replace(/(\d*\.?\d+)s\b/g, (_, n: string) => `${Number(n)}s`)
     .replace(/(^|[^\d.])0\./g, "$1.")
     .replace(/\s*,\s*/g, ",")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -72,11 +81,33 @@ const frames = (body: string) =>
     .replace(/(^|[^\d.])0\./g, "$1.");
 
 describe("motion.css against packages/ui-kit (the Motion board)", () => {
-  it("has the board's one curve and the plain ease", () => {
+  it("has the board's one curve, the plain ease, and the three springs with plain fallbacks before @supports linear()", () => {
     expect(KIT.motion.ease.var).toBe("--aui-ease");
     expect(ours("var(--aui-ease)")).toBe(resolve(KIT.motion.ease.value, {}));
     expect(ours("var(--aui-ease)")).toBe(kits("var(--aui-ease)"));
     expect(ours("var(--ease-plain)")).toBe(resolve(KIT.motion.plainEase, {}));
+    expect(ours("var(--ease-plain)")).toBe(kits("var(--ease-plain)"));
+
+    const baseRule = MOTION.rules.findIndex((r) => r.selector === ":root" && r.at.length === 0);
+    const supportsRule = MOTION.rules.findIndex((r) => r.selector === ":root" && r.at.some((a) => SUPPORTS_LINEAR.test(a)));
+    expect(baseRule).toBeGreaterThanOrEqual(0);
+    expect(supportsRule).toBeGreaterThan(baseRule);
+
+    const kitBaseRule = KIT_CSS.rules.findIndex((r) => r.selector === ".r" && r.at.length === 0);
+    const kitSupportsRule = KIT_CSS.rules.findIndex((r) => r.selector === ".r" && r.at.some((a) => SUPPORTS_LINEAR.test(a)));
+    expect(kitBaseRule).toBeGreaterThanOrEqual(0);
+    expect(kitSupportsRule).toBeGreaterThan(kitBaseRule);
+
+    expect(KIT.motion.springs.map((s) => s.var)).toEqual(["--spring-press", "--spring-glide", "--spring-move"]);
+    for (const s of KIT.motion.springs) {
+      // An engine without linear() reads the plain cubic-bezier declaration outside @supports.
+      expect(OURS[s.var], `${s.var} fallback`).not.toContain("linear(");
+      expect(ours(`var(${s.var})`), `${s.var} fallback`).toBe(resolve(s.fallback, {}));
+      expect(kits(`var(${s.var})`), `app.css ${s.var} fallback`).toBe(resolve(s.fallback, {}));
+      // Engines supporting linear() upgrade to the exact sampled spring curve.
+      expect(resolve(OURS_LINEAR[s.var] ?? "", {}), `${s.var} linear()`).toBe(resolve(s.value, {}));
+      expect(resolve(KIT_LINEAR[s.var] ?? "", {}), `app.css ${s.var} linear()`).toBe(resolve(s.value, {}));
+    }
   });
 
   it("gives each named move the kit's time", () => {
@@ -88,10 +119,35 @@ describe("motion.css against packages/ui-kit (the Motion board)", () => {
       ["--move-pulse", "pulse"],
       ["--move-roll", "roll6"],
       ["--move-press", "press"],
+      ["--move-press-down", "pressDown"],
+      ["--move-press-up", "pressUp"],
+      ["--move-glide", "glide"],
+      ["--move-move", "move"],
+      ["--move-fade-in", "fadeIn"],
+      ["--move-fade-out", "fadeOut"],
       ["--move-switch", "switch"],
       ["--move-hover", "hover"],
+      ["--move-hover-out", "hoverOut"],
     ];
     for (const [token, name] of pairs) expect(seconds(OURS[token]), token).toBe(move(name).seconds);
+    expect(seconds(OURS["--move-press-down"])).toBe(0.08);
+    expect(seconds(OURS["--move-press-up"])).toBe(0.42);
+    expect(seconds(OURS["--move-glide"])).toBe(0.32);
+    expect(seconds(OURS["--move-move"])).toBe(0.36);
+    expect(seconds(OURS["--move-fade-in"])).toBeGreaterThanOrEqual(0.15);
+    expect(seconds(OURS["--move-fade-in"])).toBeLessThanOrEqual(0.18);
+    expect(seconds(OURS["--move-fade-out"])).toBeGreaterThanOrEqual(0.12);
+    expect(seconds(OURS["--move-fade-out"])).toBeLessThanOrEqual(0.15);
+    expect(seconds(OURS["--move-hover-out"])).toBe(0.12);
+    expect(OURS["--tr-press-down"]).toBe("var(--move-press-down) var(--ease-plain)");
+    expect(OURS["--tr-press-up"]).toBe("var(--move-press-up) var(--spring-press)");
+    expect(OURS["--tr-press"]).toBe("var(--tr-press-up)");
+    expect(OURS["--tr-glide"]).toBe("var(--move-glide) var(--spring-glide)");
+    expect(OURS["--tr-move"]).toBe("var(--move-move) var(--spring-move)");
+    expect(OURS["--tr-fade-in"]).toBe("var(--move-fade-in) var(--ease-plain)");
+    expect(OURS["--tr-fade-out"]).toBe("var(--move-fade-out) var(--ease-plain)");
+    expect(OURS["--tr-hover-out"]).toBe("var(--move-hover-out) var(--ease-plain)");
+    expect(OURS["--tr-button"]).not.toContain("opacity");
     expect(seconds(OURS["--move-step"]) * 1000).toBe(move("rise").staggerMs);
     // the three the board names without a tokens.json row: Loading (the kit's .skel), the busy spinner (.spin) and an
     // overlay's short Rise (the bulk-action bar's)
@@ -127,18 +183,32 @@ describe("motion.css against packages/ui-kit (the Motion board)", () => {
 
   it("presses, hovers and switches as the kit's controls do", () => {
     const btn = splitTop(kits(kit(".btn", "transition")));
-    expect(btn).toContain(kits(`background ${OURS["--move-hover"]}`));
+    expect(btn).toContain(ours("background var(--tr-hover-out)"));
     expect(btn).toContain(ours("transform var(--tr-press)"));
+    const btnHover = splitTop(kits(kit(".btn:hover", "transition")));
+    expect(btnHover).toContain(ours("background var(--tr-hover)"));
+    expect(btnHover).toContain(ours("transform var(--tr-press)"));
     expect(kits(kit(".btn:active", "transform"))).toBe(`scale(${ours("var(--press-by)")})`);
+    expect(kits(kit(".btn:active", "transition"))).toBe(ours("transform var(--tr-press-down)"));
     expect(kits(kit(".send:active", "transform"))).toBe(`scale(${ours("var(--press-by-round)")})`);
+    expect(kits(kit(".send:active", "transition"))).toBe(ours("transform var(--tr-press-down)"));
     expect(kits(kit(".send", "transition"))).toBe(ours("transform var(--tr-press)"));
     expect(kits(kit(".sw::after", "transition"))).toBe(splitTop(ours("var(--tr-switch-thumb)"))[0]);
     // the track: the kit's background over 0.2 s, on the plain ease rather than the browser's own
     expect(kits(kit(".sw::before", "transition"))).toBe(splitTop(ours("var(--tr-switch-track)"))[0].replace("background-color", "background").replace(/ cubic-bezier\(.*\)$/, ""));
     expect(seconds(OURS["--move-leave"])).toBeLessThan(seconds(OURS["--move-arrive"]));
+
+    // Desktop's own button list keeps the same rest hover-out / press-up and active press-down split.
+    const desktopRest = DESKTOP_MOTION.rules.find((r) => !r.selector.includes(":active"));
+    expect(desktopRest?.decls).toContainEqual({ prop: "transition", value: "var(--tr-button)" });
+    const desktopActive = DESKTOP_MOTION.rules.filter((r) => r.selector.includes(":active"));
+    expect(desktopActive).toHaveLength(2);
+    for (const r of desktopActive) {
+      expect(r.decls).toContainEqual({ prop: "transition", value: "scale var(--tr-press-down)" });
+    }
   });
 
-  it("turns every move off in one reduced-motion block, and the shimmer becomes plain grey text", () => {
+  it("turns every move off in one reduced-motion block, zeroes the new tokens, and the shimmer becomes plain grey text", () => {
     const reduced = MOTION.rules.filter((r) => r.at.some((a) => /prefers-reduced-motion:\s*reduce/.test(a)));
     expect(MOTION_TEXT.match(/prefers-reduced-motion/g)).toHaveLength(1);
     const all = reduced.find((r) => r.selector === "*, *::before, *::after")!;
@@ -148,6 +218,22 @@ describe("motion.css against packages/ui-kit (the Motion board)", () => {
     expect(decl("animation-delay")).toBe("0s !important");
     expect(decl("transition-duration")).toBe("0s !important");
     expect(decl("transition-delay")).toBe("0s !important");
+    // Every new duration token resolves to 0ms and every spring loses its bounce under reduced motion.
+    const reducedTokens = props(MOTION.rules, ":root", (at) => at.some((a) => /prefers-reduced-motion:\s*reduce/.test(a)));
+    for (const spring of ["--spring-press", "--spring-glide", "--spring-move"]) {
+      expect(reducedTokens[spring], spring).toBe("linear");
+    }
+    for (const dur of [
+      "--move-press-down",
+      "--move-press-up",
+      "--move-glide",
+      "--move-move",
+      "--move-fade-in",
+      "--move-fade-out",
+      "--move-hover-out",
+    ]) {
+      expect(reducedTokens[dur], dur).toBe("0ms");
+    }
     // the kit's own reduced block: .shim{color:var(--mut);background:none}
     const kitReduced = KIT_CSS.rules.find((r) => r.selector === ".shim" && r.at.some((a) => a.includes("reduced-motion")))!;
     expect(kitReduced.decls).toEqual([
@@ -181,5 +267,7 @@ describe("motion.css against packages/ui-kit (the Motion board)", () => {
     const leave = seconds(OURS["--move-leave"]) * 1000;
     expect(LEAVE_MS).toBe(leave);
     expect(DOCK_FADE_MS).toBe(leave);
+    // Approval hold timing stays 0.7 s untouched by motion token updates.
+    expect(OPENED_HOLD_MS).toBe(700);
   });
 });

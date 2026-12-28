@@ -82,9 +82,10 @@ export const look = {
   "look.faces": "Faces move",
   "look.facesHint": "A member's face moves while they work and waves when they join",
   "look.facesReduced": "Off while your computer is set to reduce motion",
-  // the interface font (item 99e); the two names stay as the fonts are called
+  // the interface font (item 99e, New Look N2); brand and font names stay as they are called
   "look.font": "Font",
-  "look.fontHint": "The computer's own, or one that comes with the app",
+  "look.fontHint": "Manut's own font, your computer's, or another bundled choice",
+  "look.fontManut": "Manut",
   "look.fontSystem": "System",
   "look.fontGeist": "Geist",
   "look.fontSerif": "Source Serif",

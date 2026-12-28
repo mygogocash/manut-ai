@@ -108,9 +108,9 @@ test("picture: choose a file, it is cropped square and shows on every avatar; re
   const own = page.getByTestId("settings-nav-bot-kami").locator(".ui-av");
   await expect(own).toHaveAttribute("data-own", "1");
   await expect(page.getByTestId("avatar-edit").locator(".ui-av")).toHaveAttribute("data-own", "1");
-  // the picture takes the drawn face's place in the same rounded square (item 322), and a state's dot still sits over it
+  // the picture takes the drawn face's place in the same 30% rounded square, and a state's dot still sits over it
   await expect(own.locator("img.ui-av-pic")).toHaveAttribute("src", /^data:image\/png;base64,/);
-  expect(await own.locator("img.ui-av-pic").evaluate((e) => getComputedStyle(e).borderRadius)).toBe("22.5%");
+  expect(await own.locator("img.ui-av-pic").evaluate((e) => getComputedStyle(e).borderRadius)).toBe("30%");
   await expect(own.locator("svg.mf")).toHaveCount(0);
   const sent = (await callsOf("bots.set_avatar"))[0].params as { bot: string; data: string };
   expect(sent.bot).toBe("kami");
