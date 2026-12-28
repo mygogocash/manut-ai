@@ -52,11 +52,16 @@ import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
 import { Icon } from "../../ui/icons";
+import { formatMoney } from "@manut/format";
+import { Avatar, DrawnFace } from "../../ui";
+import { memberLook } from "../../ui/face";
 import { AskAgain, canChange, ChangeEditor } from "./AskChange";
 import { MessageBox, useWholeMessage } from "./MessageBox";
 import { canOpenReviewDialog, ReviewDialog } from "./ReviewDialog";
 import { STILL_SENDING_MS, useStillSending } from "./stillSending";
 import { actText, goesOut, isTeamAsk, messageOf, shownMessage } from "./teamAsk";
+import { u4Text } from "./u4Copy";
+import "./cardsU4.css";
 
 export { STILL_SENDING_MS };
 
@@ -572,8 +577,43 @@ export function focusLeft(e: FocusEvent<HTMLElement>, onPage: boolean): boolean 
   return !e.currentTarget.contains(e.relatedTarget ?? (onPage ? document.activeElement : e.currentTarget));
 }
 
+/** The face of the team member asking inside a chat card (`!place`), matching Needs you and GroupedReplyCard's 30% portrait. */
+function teamActorFace(state: ReturnType<typeof useStore>, bot: string, item: ApprovalItem): ReactNode {
+  const byDisplay = item.member ? state.bots.find((b) => b.display_name === item.member || b.name === item.member)?.name : undefined;
+  const memberId = item.memberId || byDisplay || (bot.startsWith("fold:") ? bot.split(":")[1] ?? "buddy" : bot);
+  if (item.shop && item.shop.id !== state.shops.current) {
+    return <DrawnFace look={memberLook(memberId)} state="ask" size={40} />;
+  }
+  return <Avatar bot={memberId} size={40} state="ask" />;
+}
+
+/** Structured facts shown under the exact message and above the buttons: recipient and amount (integer satang). */
+function CardFacts({ recipient, amountSatang }: { recipient: string; amountSatang?: number }) {
+  if (!recipient && amountSatang === undefined) return null;
+  return (
+    <dl className="card-facts" data-testid="card-facts">
+      {recipient && (
+        <div className="card-fact">
+          <dt className="card-fact-k">{t("card.review.recipient")}</dt>
+          <dd className="card-fact-v card-recipient" data-testid="card-recipient" title={recipient}>
+            {clipMiddle(recipient)}
+          </dd>
+        </div>
+      )}
+      {amountSatang !== undefined && (
+        <div className="card-fact">
+          <dt className="card-fact-k">{u4Text("u4.fact.amount")}</dt>
+          <dd className="card-fact-v card-num" data-testid="card-amount">
+            {formatMoney(amountSatang, { always: true })}
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
 /** What a card is about: its title, and on Needs you the face of who asks beside it, with who and since when under it. */
-function CardHead({ title, place, ids }: { title: string; place?: AskPlace; ids: { readonly ask: string; readonly since: string } }) {
+function CardHead({ title, place, ids, badge }: { title: string; place?: AskPlace; ids: { readonly ask: string; readonly since: string }; badge?: string }) {
   if (!place) return <div className="card-title">{title}</div>;
   return (
     <div className="card-head">
@@ -586,6 +626,11 @@ function CardHead({ title, place, ids }: { title: string; place?: AskPlace; ids:
           {place.line}
         </div>
       </div>
+      {badge && (
+        <span className="card-owner-tag" data-testid="card-owner-tag">
+          {badge}
+        </span>
+      )}
     </div>
   );
 }
@@ -637,18 +682,22 @@ export function shownMeta(text: string): string {
 
 /** Settled card shown when a provider refused to send after approval (item 363): names the refusal, keeps the unsent text copyable, and never retries or re-offers approval buttons. */
 function RefusedSendCard({
+  bot,
   item,
   title,
   shop,
   cardRef,
   place,
 }: {
+  bot: string;
   item: ApprovalItem;
   title: string;
   shop: string;
   cardRef: RefObject<HTMLDivElement | null>;
   place?: AskPlace;
 }) {
+  const state = useStore();
+  const team = isTeamAsk(item);
   const ids = useHeadIds();
   const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -695,27 +744,49 @@ function RefusedSendCard({
   return (
     <div ref={cardRef} tabIndex={-1} className="card card-failed" data-testid="card-send-failed" role="group" aria-label={title}>
       <AskedBy who={item.subagent} />
-      {place && <CardHead title={title} place={place} ids={ids} />}
-      {shop && !place && (
-        <div className="card-shop" data-testid="card-shop">
-          {shop}
+      {place ? (
+        <CardHead title={title} place={place} ids={ids} />
+      ) : team ? (
+        <div className="card-head card-head-team">
+          {teamActorFace(state, bot, item)}
+          <div className="card-head-words">
+            <div className="card-title">{title}</div>
+            {(safeMember || shop) && (
+              <div className="card-head-meta">
+                {safeMember && (
+                  <div className="card-member" data-testid="card-member">
+                    {t("card.fromMember", { member: safeMember })}
+                  </div>
+                )}
+                {shop && (
+                  <div className="card-shop" data-testid="card-shop">
+                    {shop}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
+      ) : (
+        <>
+          {shop && (
+            <div className="card-shop" data-testid="card-shop">
+              {shop}
+            </div>
+          )}
+          {safeMember && (
+            <div className="card-member" data-testid="card-member">
+              {t("card.fromMember", { member: safeMember })}
+            </div>
+          )}
+          <CardHead title={title} ids={ids} />
+        </>
       )}
-      {safeMember && !place && (
-        <div className="card-member" data-testid="card-member">
-          {t("card.fromMember", { member: safeMember })}
-        </div>
-      )}
-      {safeRecipient && (
-        <div className="card-recipient" data-testid="card-recipient" title={safeRecipient}>
-          {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
-        </div>
-      )}
-      {!place && <CardHead title={title} ids={ids} />}
       <div className="card-err card-failed-reason" role="alert" data-testid="card-send-failed-reason">
         {reasonLine}
       </div>
       {shownUnsent && (messageOf(item) === null ? <CommandBlock text={shownUnsent} /> : <MessageBox text={shownUnsent} />)}
+      <CardFacts recipient={safeRecipient} amountSatang={item.amountSatang} />
       {(unsentText || place) && (
         <div className="card-acts">
           {unsentText && (
@@ -1126,7 +1197,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
     if (item.sendFailed) {
       return (
         <>
-          <RefusedSendCard item={item} title={title} shop={shop} cardRef={failedCardRef} place={place} />
+          <RefusedSendCard bot={bot} item={item} title={title} shop={shop} cardRef={failedCardRef} place={place} />
           {reviewDialog}
           {liveRegion}
         </>
@@ -1397,23 +1468,49 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
         }}
       >
         <AskedBy who={item.subagent} />
-        {place && <CardHead title={title} place={place} ids={ids} />}
-        {shop && !place && (
-          <div className="card-shop" data-testid="card-shop">
-            {shop}
+        {place ? (
+          <CardHead title={title} place={place} ids={ids} badge={only ? u4Text("u4.tag.ownerOnly") : undefined} />
+        ) : team ? (
+          <div className="card-head card-head-team">
+            {teamActorFace(state, bot, item)}
+            <div className="card-head-words">
+              <div className="card-title">{title}</div>
+              {(safeMember || shop) && (
+                <div className="card-head-meta">
+                  {safeMember && (
+                    <div className="card-member" data-testid="card-member">
+                      {t("card.fromMember", { member: safeMember })}
+                    </div>
+                  )}
+                  {shop && (
+                    <div className="card-shop" data-testid="card-shop">
+                      {shop}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            {only && (
+              <span className="card-owner-tag" data-testid="card-owner-tag">
+                {u4Text("u4.tag.ownerOnly")}
+              </span>
+            )}
           </div>
+        ) : (
+          <>
+            {shop && (
+              <div className="card-shop" data-testid="card-shop">
+                {shop}
+              </div>
+            )}
+            {safeMember && (
+              <div className="card-member" data-testid="card-member">
+                {t("card.fromMember", { member: safeMember })}
+              </div>
+            )}
+            <CardHead title={title} ids={ids} />
+          </>
         )}
-        {safeMember && !place && (
-          <div className="card-member" data-testid="card-member">
-            {t("card.fromMember", { member: safeMember })}
-          </div>
-        )}
-        {safeRecipient && (
-          <div className="card-recipient" data-testid="card-recipient" title={safeRecipient}>
-            {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
-          </div>
-        )}
-        {!place && <CardHead title={title} ids={ids} />}
       {risks.length > 0 && (
         <div className="card-risk" data-testid="card-risk" role="note">
           {risks.join(" · ")}
@@ -1462,6 +1559,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
         </div>
       )}
       {!plain.reworded && cwdLine}
+      {!changing && <CardFacts recipient={safeRecipient} amountSatang={item.amountSatang} />}
       {passed && (
         <div className="card-passed" data-testid="card-passed">
           <div className="card-passed-h">{passed.title}</div>

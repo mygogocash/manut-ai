@@ -8,6 +8,7 @@ import "./cards.css";
 import { useState } from "react";
 import { useStore, type ThreadLinkItem, type ThreadRouteItem } from "../../state/store";
 import { t } from "../../i18n";
+import "./cardsU4.css";
 
 export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
   const s = useStore();

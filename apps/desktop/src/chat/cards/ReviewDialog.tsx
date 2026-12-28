@@ -3,8 +3,10 @@
 // before any irreversible confirmation. Pairs cancelable hold-to-confirm with an equivalent two-step button
 // (@manut/ui-kit TwoStepConfirm), bumps revision via reviseOnly on edit (synchronously disarming prior confirmations),
 // keeps decline/defer/back non-sending, and fails closed on stale, expired, removed, wrong-workspace, or unauthorized states.
+import "./cards.css";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { formatMoney } from "@manut/format";
 import { Banner, Button, Tag, TwoStepConfirm } from "@manut/ui-kit";
 import { dayTime } from "../../app/time";
 import {
@@ -39,6 +41,8 @@ import { canChange } from "./AskChange";
 import { ALLOW_LABEL, expiredLabel, reviseOnly, settleApprovalOutcome, type SettleOptions } from "./respond";
 import { useStillSending } from "./stillSending";
 import { kindText, langOf } from "./teamAsk";
+import { u4Text } from "./u4Copy";
+import "./cardsU4.css";
 
 const REVIEWABLE_KINDS: ReadonlySet<string> = new Set([
   "reply",
@@ -489,6 +493,14 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
             <div className="rv-row">
               <dt>{t("card.review.recipient")}</dt>
               <dd data-testid="review-recipient">{shown.recipient}</dd>
+            </div>
+          )}
+          {shown.amountSatang !== undefined && (
+            <div className="rv-row">
+              <dt>{u4Text("u4.fact.amount")}</dt>
+              <dd className="card-num" data-testid="review-amount">
+                {formatMoney(shown.amountSatang, { always: true })}
+              </dd>
             </div>
           )}
           <div className="rv-row">

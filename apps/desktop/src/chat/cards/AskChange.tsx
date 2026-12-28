@@ -8,6 +8,7 @@
 //
 // Ask again sits on the quiet line of an ask that timed out, when its runtime can prepare it again. It never reopens the old ask:
 // the member makes a new one, with a new id, and the line says "Asked again" only once that new card is in the chat.
+import "./cards.css";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Spinner } from "@manut/ui-kit";
 import { useNow } from "../../elsewhere/useNow";
@@ -32,6 +33,7 @@ import { getStore, useStore, type ApprovalItem } from "../../state/store";
 import { askAgainOutcome, changeAndSettle, type SettleOptions } from "./respond";
 import { useStillSending } from "./stillSending";
 import { goesOut } from "./teamAsk";
+import "./cardsU4.css";
 
 // Track asks whose inline ChangeEditor is currently mounted so newly arriving sibling replies never regroup and
 // unmount an open editor while the person is typing a draft (item 383d).
