@@ -21,7 +21,7 @@ import type { RuntimeKind } from "./adapter";
 import type { LinkState } from "./http";
 import { pendingRestart } from "./link";
 import { answering } from "./mock/buddy";
-import { PROVIDER_NAME, PROVIDERS, type AiChoice, type Provider } from "./ownKey";
+import { PROVIDER_NAME, providerName, PROVIDERS, type AiChoice, type Provider } from "./ownKey";
 import { hostOf, type RuntimeSetting } from "./setting";
 
 /** Where a message will actually be answered. Practice sample is always separate from Connected. */
@@ -256,7 +256,7 @@ function practiceAlternatives(
   if (keys.state === "ready") {
     for (const p of PROVIDERS) {
       if (exclude.own === p || !keys.kept[p]) continue;
-      out.push({ kind: "use_own_key", provider: p, label: t("chat.route.act.useOwnKey", { provider: PROVIDER_NAME[p] }) });
+      out.push({ kind: "use_own_key", provider: p, label: t("chat.route.act.useOwnKey", { provider: PROVIDER_NAME[p] ?? providerName(p) }) });
     }
   }
   if (!exclude.agent && readyAgent) {
@@ -471,9 +471,9 @@ function resolveCurrent(input: RouteProbeInput): RouteStatus {
   // 3. Explicit own API key route (OpenAI or Anthropic). Never silently switches providers.
   if (input.choice.runtime === "own") {
     const provider = input.choice.provider;
-    const providerName = PROVIDER_NAME[provider];
-    const responder = t("bai.who", { provider: providerName });
-    const usage: UsageSource = { kind: "own_provider_unknown", provider: providerName };
+    const label = providerName(provider);
+    const responder = t("bai.who", { provider: label });
+    const usage: UsageSource = { kind: "own_provider_unknown", provider: label };
     if (input.keys.state === "loading") {
       return makeStatus("practice", "own_key", responder, "checking", usage, null, [], false);
     }
@@ -503,8 +503,8 @@ function resolveCurrent(input: RouteProbeInput): RouteStatus {
         changed ? "changed_provider" : "missing_credentials",
         usage,
         changed
-          ? t("chat.route.detail.changedOwn", { provider: providerName })
-          : t("chat.route.detail.missingOwn", { provider: providerName }),
+          ? t("chat.route.detail.changedOwn", { provider: label })
+          : t("chat.route.detail.missingOwn", { provider: label }),
         [
           { kind: "open_ai_settings", label: t("chat.route.act.setupAi") },
           ...practiceAlternatives(input.keys, readyAgent, { own: provider }),
@@ -519,7 +519,7 @@ function resolveCurrent(input: RouteProbeInput): RouteStatus {
         responder,
         "unsupported_tool",
         usage,
-        t("chat.route.detail.unsupportedToolOwn", { provider: providerName }),
+        t("chat.route.detail.unsupportedToolOwn", { provider: label }),
         [
           ...practiceAlternatives(input.keys, readyAgent, { own: provider }),
           { kind: "open_ai_settings", label: t("chat.route.act.change") },

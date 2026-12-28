@@ -5,6 +5,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { ReactElement } from "react";
 import { renderToString } from "react-dom/server";
+import { CATALOG } from "@manut/model-catalog";
 import { setLang, t } from "../../i18n";
 import { SEARCH_PAGE_IDS, SEARCH_PAGES } from "./entries";
 import { forgetIndex, hasLine } from "./find";
@@ -29,9 +30,9 @@ function drawnRows(html: string): string[] {
 const OWN: Record<string, string[]> = {
   // what the sign-in group says when the app runs no API (item 231): in place of the sign-in, which comes with a session
   general: ["Signing in isn't set up on this computer yet. To work on your real account, open Settings, go to the Developer page and choose Connected."],
-  // each provider's name heads its key part (item 304): a name is no setting to search for, and the head is not a `Row`, so a
+  // each provider's name heads its key part (items 304, 394, 396): a name is no setting to search for, and the head is not a `Row`, so a
   // search never holds it back
-  ai: ["OpenAI", "Anthropic"],
+  ai: CATALOG.providers.map((p) => p.name),
   // what Practice says in place of a form's fields
   developer: [
     "Practice: nothing is sent and nothing is kept. Try signing in with a pretend code.",

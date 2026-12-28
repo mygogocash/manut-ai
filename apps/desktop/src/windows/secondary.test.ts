@@ -396,6 +396,11 @@ describe("what a window's entry can reach", () => {
       "chat/cards/answerButtons.ts",
       "chat/cards/computerCard.ts",
       "chat/cards/plain.ts",
+      // item 396 (S11): pure key-paste guard reused by LaneView so pasting an API key in a secondary window is caught
+      // before entering the draft or local storage. None of them reads a store, calls the shell, or holds a host.
+      "chat/keyBox/KeyPasteGuard.tsx",
+      "chat/keyBox/detectPastedKey.ts",
+      "chat/keyBox/keyBoxFocus.ts",
       "code/designFrame.tsx",
       "code/designPick.ts",
       "code/fileRead.ts",
@@ -483,6 +488,7 @@ describe("what a window's entry can reach", () => {
     ]);
     expect(packages).toEqual([
       "@manut/mask-secrets",
+      "@manut/model-catalog",
       "@manut/ui-kit",
       "@manut/ui-kit/controls.css",
       "@tauri-apps/api/core",

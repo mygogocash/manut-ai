@@ -1,6 +1,9 @@
 // Buddy's AI (item 304): the choice as kept, the plain words for each failure, the conversation sent, Buddy answering
 // through a key with streaming, and the choosing Buddy taking the road the person picked.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CATALOG, parseCatalog } from "@manut/model-catalog";
+import rawCatalog from "../../../../packages/model-catalog/src/catalog.json";
+import catalogCases from "../../../../packages/model-catalog/test/catalog.cases.json";
 import { setLang, t } from "../i18n";
 import { turnEnds } from "../chat/parts/turnEnd";
 import { createStore } from "../state/store";
@@ -8,6 +11,7 @@ import type { BuddyMind, BuddyOut, BuddyTurn } from "./mock/buddy";
 import { MockHost as MockPracticeHost, MockRuntime } from "./mock";
 import { resolveRouteStatus, type KeyProbe } from "./providerRoute";
 import { MockHost } from "../sessions/host";
+import { clearAllKeyLimitNotices, getKeyLimitNotice } from "../chat/keyLimit/keyLimitState";
 import { lastRoute, MAX_TRACKED_SCOPES, routeScope, ChoosingBuddy, closeOpenFence, decodeByFeature, decodeHosted, decodeHostedStatus, failureSaid, classifyKeyStatusError, KeyBuddy, linesFor, METER_FEATURES, parseChoice, readChoice, SampleBuddy, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
 
 afterEach(() => setLang("en"));
@@ -64,7 +68,8 @@ function shell(events: KeyEvent[], kept = { openai: true, anthropic: false }): O
 describe("the choice of road", () => {
   it("reads a kept choice field by field, and anything else as automatic with OpenAI", () => {
     expect(parseChoice(JSON.stringify({ runtime: "own", provider: "anthropic" }))).toEqual({ runtime: "own", provider: "anthropic" });
-    expect(parseChoice(JSON.stringify({ runtime: "bypass", provider: "gemini" }))).toEqual({ runtime: "auto", provider: "openai" });
+    expect(parseChoice(JSON.stringify({ runtime: "own", provider: "gemini" }))).toEqual({ runtime: "own", provider: "gemini" });
+    expect(parseChoice(JSON.stringify({ runtime: "bypass", provider: "unknown_maker" }))).toEqual({ runtime: "auto", provider: "openai" });
     expect(parseChoice("{not json")).toEqual({ runtime: "auto", provider: "openai" });
     expect(parseChoice(null)).toEqual({ runtime: "auto", provider: "openai" });
     // the store holds only the road and the provider, never a key
@@ -542,7 +547,7 @@ describe("the stand-in shell", () => {
     await expect(host.ownKeySave("openai", "hello")).rejects.toThrow("refused");
     await expect(host.ownKeySave("anthropic", "sk-test-0000000000000000000000")).rejects.toThrow("refused");
     await host.ownKeySave("openai", "sk-test-0000000000000000000000");
-    expect(await host.ownKeyStatus()).toEqual({ openai: true, anthropic: false });
+    expect(await host.ownKeyStatus()).toMatchObject({ openai: true, anthropic: false });
     expect(await host.ownKeyTest("openai")).toBe("ok");
     expect(await host.ownKeyTest("anthropic")).toBe("none");
     const r = recorder();
@@ -552,7 +557,7 @@ describe("the stand-in shell", () => {
     await host.ownKeySave("openai", "sk-bad-000000000000000000000000");
     expect(await host.ownKeyTest("openai")).toBe("bad_key");
     await host.ownKeyClear("openai");
-    expect(await host.ownKeyStatus()).toEqual({ openai: false, anthropic: false });
+    expect(await host.ownKeyStatus()).toMatchObject({ openai: false, anthropic: false });
   });
 
   it("a Stop that comes while the road is still being chosen means the provider is never asked", async () => {
@@ -690,5 +695,204 @@ describe("the stand-in shell", () => {
     await r.ended;
     expect(r.seen.end).toBe("error");
     expect(r.seen.said[0]).toContain("keychain is locked");
+  });
+
+  it("saves, tests and chats through a made-up provider in a test catalogue with no code changes (item 394)", async () => {
+    const extended = parseCatalog({ ...rawCatalog, providers: [...rawCatalog.providers, catalogCases.customProvider] });
+    const host = new MockHost({ __manutModelCatalog: extended });
+    const key = "sk-acme-madeup-0000000000000000";
+    // Refuses wrong prefix and admin key, accepts the made-up provider's prefix.
+    await expect(host.ownKeySave("acme", "sk-test-0000000000000000000000")).rejects.toThrow("refused");
+    await expect(host.ownKeySave("acme", "sk-acme-admin-0000000000000000")).rejects.toThrow("refused");
+    await host.ownKeySave("acme", key);
+    expect(await host.ownKeyStatus()).toMatchObject({ openai: false, anthropic: false, acme: true });
+    expect(await host.ownKeyTest("acme")).toBe("ok");
+    const conns = await host.ownKeyConnections();
+    expect(conns).toHaveLength(1);
+    expect(conns[0]).toMatchObject({ id: "acme", provider: "acme", label: "Acme AI", freeTier: false, kept: true });
+    expect(JSON.stringify(conns)).not.toContain(key);
+
+    const buddy = new ChoosingBuddy(
+      agentMind(false),
+      new KeyBuddy(() => host, "openai", extended),
+      { choice: () => ({ runtime: "auto", provider: "openai" }), keys: () => host.ownKeyStatus(), hosted: async () => false },
+      null,
+      null,
+      extended,
+    );
+    const r = recorder();
+    buddy.send(turn("hello acme"), r.out);
+    await r.ended;
+    expect(r.seen.end).toBe("done");
+    expect(r.seen.said[0]).toContain("through your Acme AI key");
+    expect(r.seen.said[0]).toContain("You said: hello acme");
+    expect(buddy.who()).toEqual({ model: "Acme AI (your key)", provider: "acme" });
+    expect(buddy.box("buddy").model).toBe("acme-smart");
+  });
+
+  it("upgrades legacy page storage {runtime, provider} seamlessly without losing the chosen provider", () => {
+    const kept = new Map<string, string>([["manut.buddy.ai", JSON.stringify({ runtime: "own", provider: "anthropic" })]]);
+    const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+    const upgraded = readChoice(store);
+    expect(upgraded).toEqual({ runtime: "own", provider: "anthropic" });
+    // Writing back a distinct connection id preserves it; matching provider keeps the compact legacy form.
+    writeChoice(store, { runtime: "own", provider: "anthropic", connectionId: "work-ant" });
+    expect(readChoice(store)).toEqual({ runtime: "own", provider: "anthropic", connectionId: "work-ant" });
+  });
+
+  it("handles 80% warning without cutting an answer, and raises stop notices for cap_reached and rate_brake (item 395)", async () => {
+    clearAllKeyLimitNotices();
+    const warnHost = shell([
+      { event: "delta", text: "full " },
+      { event: "warning", kind: "near_limit" },
+      { event: "delta", text: "reply" },
+      { event: "done" },
+    ]);
+    const r1 = recorder();
+    new KeyBuddy(() => warnHost, "openai").send(turn("hi"), r1.out);
+    await r1.ended;
+    expect(r1.seen.end).toBe("done");
+    expect(r1.seen.said).toEqual(["full reply"]);
+    expect(getKeyLimitNotice("buddy")).toEqual({ kind: "warn", provider: "openai" });
+
+    clearAllKeyLimitNotices();
+    const capHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("cap_reached");
+      },
+    };
+    const r2 = recorder();
+    new KeyBuddy(() => capHost, "openai").send(turn("hi"), r2.out);
+    await r2.ended;
+    expect(r2.seen.end).toBe("error");
+    expect(r2.seen.said[0]).toContain("spending limit for OpenAI in Manut has been reached");
+    expect(getKeyLimitNotice("buddy")).toEqual({ kind: "stop", provider: "openai", reason: "cap_reached" });
+
+    clearAllKeyLimitNotices();
+    const brakeHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("rate_brake");
+      },
+    };
+    const r3 = recorder();
+    new KeyBuddy(() => brakeHost, "anthropic").send(turn("hi"), r3.out);
+    await r3.ended;
+    expect(r3.seen.end).toBe("error");
+    expect(r3.seen.said[0]).toContain("10 minutes");
+    expect(getKeyLimitNotice("buddy")).toEqual({ kind: "stop", provider: "anthropic", reason: "rate_brake" });
+    clearAllKeyLimitNotices();
+  });
+
+  it("clears a stale stop card on a subsequent successful turn, maps thread keys, and handles pre-stream no_credit", async () => {
+    clearAllKeyLimitNotices();
+    const stopHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("no_credit");
+      },
+    };
+    const r1 = recorder();
+    new KeyBuddy(() => stopHost, "openai").send({ ...turn("hi"), key: "buddy\u0000t1" }, r1.out);
+    await r1.ended;
+    expect(r1.seen.said[0]).toContain("spending limit");
+    expect(getKeyLimitNotice("fold:buddy:t1")).toEqual({ kind: "stop", provider: "openai", reason: "no_credit" });
+
+    // A later successful turn clears the stale stop notice and allows an 80% warning to appear.
+    const okHost = shell([
+      { event: "delta", text: "ok" },
+      { event: "warning", kind: "near_limit" },
+      { event: "done" },
+    ]);
+    const r2 = recorder();
+    new KeyBuddy(() => okHost, "openai").send({ ...turn("again"), key: "buddy\u0000t1" }, r2.out);
+    await r2.ended;
+    expect(r2.seen.end).toBe("done");
+    expect(getKeyLimitNotice("fold:buddy:t1")).toEqual({ kind: "warn", provider: "openai" });
+    clearAllKeyLimitNotices();
+  });
+
+  it("handles local model prompt_too_long, old_version, saved model metadata, and keyless who() labels (item 397)", async () => {
+    expect(failureSaid("prompt_too_long", "ollama")).toContain("context window");
+    expect(failureSaid("old_version", "ollama")).toContain("0.17.1");
+    expect(failureSaid("model", "ollama", CATALOG, "gemma4:26b")).toContain("(gemma4:26b)");
+    expect(failureSaid("model", "ollama")).not.toContain("()");
+
+    const localHost: OwnKeyHost = {
+      ...shell([{ event: "delta", text: "local ok" }, { event: "done" }]),
+      ownKeyConnections: async () => [
+        {
+          id: "ollama",
+          provider: "ollama",
+          label: "Ollama (gemma4:26b)",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "unlimited" },
+          tryout: null,
+          model: "gemma4:26b",
+          contextTokens: 32768,
+          cloudBacked: false,
+          kept: true,
+        },
+      ],
+    };
+    const kb = new KeyBuddy(() => localHost, "ollama");
+    expect(kb.who().model).toBe("Ollama (on this computer)");
+    const rOk = recorder();
+    kb.send(turn("hi local"), rOk.out);
+    await rOk.ended;
+    expect(rOk.seen.end).toBe("done");
+    expect(kb.box("buddy").model).toBe("gemma4:26b");
+
+    const tooLongHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("prompt_too_long");
+      },
+    };
+    const rLong = recorder();
+    new KeyBuddy(() => tooLongHost, "ollama").send(turn("too long"), rLong.out);
+    await rLong.ended;
+    expect(rLong.seen.end).toBe("error");
+    expect(rLong.seen.said[0]).toContain("context window");
+
+    const oldVerHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyChat: async () => {
+        throw new Error("old_version");
+      },
+    };
+    const rOld = recorder();
+    new KeyBuddy(() => oldVerHost, "ollama").send(turn("old"), rOld.out);
+    await rOld.ended;
+    expect(rOld.seen.end).toBe("error");
+    expect(rOld.seen.said[0]).toContain("0.17.1");
+  });
+
+  it("resolves KeyBuddy.box() and model failure text from the connection's chosen tier level (item 398)", async () => {
+    const strongHost: OwnKeyHost = {
+      ...shell([{ event: "error", kind: "model" }]),
+      ownKeyConnections: async () => [
+        {
+          id: "openai",
+          provider: "openai",
+          label: "OpenAI",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          level: "strongest",
+          tryout: null,
+          kept: true,
+        },
+      ],
+    };
+    const kb = new KeyBuddy(() => strongHost, "openai");
+    const r = recorder();
+    kb.send(turn("hi strongest"), r.out);
+    await r.ended;
+    expect(kb.box("buddy").model).toBe("gpt-6.2-sol");
+    expect(r.seen.end).toBe("error");
+    expect(r.seen.said[0]).toContain("(gpt-6.2-sol)");
   });
 });

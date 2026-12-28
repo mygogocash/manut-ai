@@ -155,8 +155,10 @@ struct Shell {
     /// Buddy's chats through the person's own coding agent (buddy_chat.rs), kept apart from the coding sessions' so a
     /// coding session's reset never stops one and the page can send them only what a conversation needs.
     buddy: Arc<ChatSessions>,
-    /// Buddy's answers through the person's own AI key (own_key.rs), so Stop can end one.
+    /// Buddy's answers through the person's own AI key (own_key), so Stop can end one.
     own_key: Arc<own_key::Chats>,
+    /// Per-key usage meter and runaway brake (item 395), behind one lock before `curl` starts.
+    own_key_meter: Arc<own_key::limits::KeyMeter>,
     /// The allowance's streamed answers (api_stream.rs), so Stop can end one. A registry of its own, so an id of the key's
     /// road can never stop one of these.
     hosted_streams: Arc<own_key::Chats>,
@@ -2560,41 +2562,115 @@ async fn buddy_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a key is kept for each provider Buddy can answer through (own_key.rs): `{openai, anthropic}` as booleans.
+/// Whether a key is kept for each catalogue provider Buddy can answer through (`own_key`): `{<provider>: bool}`.
+/// Upgrades legacy keychain items into `~/.manut/ai-connections.json` on first call without decrypting keys.
 /// The keys never come back to the page.
 #[tauri::command]
-async fn own_key_status() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(own_key::status).await.map_err(|e| e.to_string())?
+async fn own_key_status(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::status(&home)).await.map_err(|e| e.to_string())?
 }
 
-/// Keep the key the person pasted for `provider` in the keychain, replacing one kept before. Not a key of that
-/// provider's shape: `refused`.
+/// Lists saved connection records (`~/.manut/ai-connections.json`) alongside keychain presence (`kept`), never keys.
 #[tauri::command]
-async fn own_key_save(provider: String, key: String) -> Result<(), String> {
-    // wiped when this command is done with it
+async fn own_key_connections(webview: tauri::Webview) -> Result<Vec<own_key::store::ConnectionView>, String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::connections(&home)).await.map_err(|e| e.to_string())?
+}
+
+/// Lists saved per-company data-handling consents (S9, item 396). Never contains keys.
+#[tauri::command]
+async fn own_key_consents(webview: tauri::Webview) -> Result<Vec<own_key::store::CompanyConsent>, String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::consents(&home)).await.map_err(|e| e.to_string())?
+}
+
+/// K4 one-box save-and-test (item 396): verifies format, enforces per-company consent (S9), tests the key against that
+/// one provider, keeps it on `ok` or `offline` (marked `untested: true`), and refuses to keep a rejected key.
+#[tauri::command]
+async fn own_key_save_box(
+    webview: tauri::Webview,
+    shell: State<'_, Shell>,
+    provider: String,
+    key: String,
+    free_tier: Option<bool>,
+    key_tier: Option<own_key::store::KeyTier>,
+    consent_words: Option<String>,
+) -> Result<own_key::SaveBoxResult, String> {
+    // Wrap before any fallible check so even a refused call wipes the key from memory (S3).
     let key = Zeroizing::new(key);
-    tauri::async_runtime::spawn_blocking(move || own_key::save(&provider, &key)).await.map_err(|e| e.to_string())?
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let meter = shell.own_key_meter.clone();
+    let tier = key_tier.unwrap_or_else(|| {
+        if free_tier.unwrap_or(false) {
+            own_key::store::KeyTier::Free
+        } else {
+            own_key::store::KeyTier::Paid
+        }
+    });
+    tauri::async_runtime::spawn_blocking(move || {
+        own_key::save_box(&home, &meter, &provider, &key, tier, consent_words.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// Remove the key kept for `provider`.
+/// Cancels any in-flight `own_key_save_box` test for `provider` (e.g. when closing Settings before the test settles).
 #[tauri::command]
-async fn own_key_clear(provider: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || own_key::clear(&provider)).await.map_err(|e| e.to_string())?
+async fn own_key_cancel_save(webview: tauri::Webview, provider: String) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::cancel_save_box(&home, &provider))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Keep the key the person pasted for `provider` in the keychain and record its connection metadata, replacing one
+/// kept before. Not a key of that provider's shape: `refused`.
+#[tauri::command]
+async fn own_key_save(webview: tauri::Webview, shell: State<'_, Shell>, provider: String, key: String) -> Result<(), String> {
+    // Wrap before any fallible check so even a refused call wipes the key from memory (S3).
+    let key = Zeroizing::new(key);
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let meter = shell.own_key_meter.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::save(&home, &meter, &provider, &key)).await.map_err(|e| e.to_string())?
+}
+
+/// Remove the key and connection record kept for `provider` (or connection id).
+#[tauri::command]
+async fn own_key_clear(webview: tauri::Webview, shell: State<'_, Shell>, provider: String) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let meter = shell.own_key_meter.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::clear(&home, &meter, &provider)).await.map_err(|e| e.to_string())?
 }
 
 /// Ask `provider` whether the key kept for it is good, with a request that costs nothing: `ok`, `none` or a reason
 /// (`bad_key`, `no_credit`, `busy`, `model`, `offline`, `failed`).
 #[tauri::command]
-async fn own_key_test(provider: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || own_key::test(&provider).map(String::from)).await.map_err(|e| e.to_string())?
+async fn own_key_test(webview: tauri::Webview, provider: String) -> Result<String, String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::test(&home, &provider).map(String::from)).await.map_err(|e| e.to_string())?
 }
 
-/// Stream Buddy's answer to `lines` through the key kept for `provider`, with Buddy's instructions `system`. Events come
-/// on `on_event`: `{event:"delta", text}` and then one `{event:"done"}` or `{event:"error", kind}`.
+/// Stream Buddy's answer to `lines` through the key kept for `provider` (or connection id), with Buddy's instructions
+/// `system`, behind the per-key usage meter and runaway brake. Events come on `on_event`: `{event:"delta", text}`,
+/// optional `{event:"warning", kind:"near_limit"}`, and then one `{event:"done"}` or `{event:"error", kind}`.
 #[tauri::command]
-async fn own_key_chat(shell: State<'_, Shell>, provider: String, system: String, lines: Vec<own_key::Line>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn own_key_chat(webview: tauri::Webview, shell: State<'_, Shell>, provider: String, system: String, lines: Vec<own_key::Line>, chat_key: Option<String>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
     let chats = shell.own_key.clone();
-    tauri::async_runtime::spawn_blocking(move || own_key::chat(&chats, &provider, &system, &lines, move |out| {
+    let meter = shell.own_key_meter.clone();
+    let chat_key = chat_key.unwrap_or_else(|| provider.clone());
+    tauri::async_runtime::spawn_blocking(move || own_key::chat(&home, &chats, &meter, &provider, &chat_key, &system, &lines, move |out| {
         let _ = on_event.send(out.wire());
     }))
     .await
@@ -2603,9 +2679,98 @@ async fn own_key_chat(shell: State<'_, Shell>, provider: String, system: String,
 
 /// Stop the answer `id` streaming through a key.
 #[tauri::command]
-async fn own_key_stop(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
+async fn own_key_stop(webview: tauri::Webview, shell: State<'_, Shell>, id: u32) -> Result<(), String> {
+    main_window_only(webview.label())?;
     shell.own_key.stop(id);
     Ok(())
+}
+
+/// Per-connection own-key usage, caps and provider limit snapshot (item 395). Separate from the API gateway ledger.
+#[tauri::command]
+async fn own_key_usage(webview: tauri::Webview, shell: State<'_, Shell>, refresh: Option<bool>) -> Result<Vec<own_key::limits::ConnectionUsageView>, String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let meter = shell.own_key_meter.clone();
+    let refresh = refresh.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || own_key::usage(&home, &meter, refresh)).await.map_err(|e| e.to_string())?
+}
+
+/// Updates a saved connection's spending/message limit configuration without touching its key (item 395).
+#[tauri::command]
+async fn own_key_set_limit(webview: tauri::Webview, provider: String, limit: own_key::store::LimitConfig) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::set_limit(&home, &provider, limit)).await.map_err(|e| e.to_string())?
+}
+
+/// Raises a saved connection's cap for TODAY ONLY (current Bangkok day) without changing tomorrow's limit (item 395).
+#[tauri::command]
+async fn own_key_bump_today(webview: tauri::Webview, shell: State<'_, Shell>, provider: String, extra_satang: Option<u64>, extra_messages: Option<u32>) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let meter = shell.own_key_meter.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::bump_today(&home, &meter, &provider, extra_satang, extra_messages)).await.map_err(|e| e.to_string())?
+}
+
+/// On-demand scan for local model servers (Ollama at 127.0.0.1:11434, LM Studio at 127.0.0.1:1234) and memory-based
+/// model recommendations (item 397). Never installs, starts, downloads or deletes models.
+#[tauri::command]
+async fn own_key_local_scan(webview: tauri::Webview) -> Result<own_key::local::LocalScanResult, String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(own_key::local::scan_local_models)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Saves a local model connection (`ollama` or `lmstudio`) without touching the OS keychain (item 397). Enforces
+/// Ollama's 0.17.1 minimum version (CVE-2026-7482) and S9 consent for cloud-backed Ollama models.
+#[tauri::command]
+async fn own_key_local_save(
+    webview: tauri::Webview,
+    provider: String,
+    model: String,
+    context_tokens: Option<u64>,
+    cloud_backed: Option<bool>,
+    consent_words: Option<String>,
+) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let cloud_backed = cloud_backed.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        own_key::local::save_local_connection(&home, &provider, &model, context_tokens, cloud_backed, consent_words.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Updates the chosen model tier level (`save_money`, `recommended`, `strongest`) for one saved connection (item 398).
+#[tauri::command]
+async fn own_key_set_level(
+    webview: tauri::Webview,
+    provider: String,
+    level: own_key::catalog::ModelLevel,
+) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || own_key::set_level(&home, &provider, level))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Runs the 5-check try-out smoke test through the K3 meter (at most 6,000 output tokens total) and persists its
+/// `ready` / `draft_only` / `not_ready` result (item 398).
+#[tauri::command]
+async fn own_key_tryout(
+    webview: tauri::Webview,
+    shell: State<'_, Shell>,
+    provider: String,
+) -> Result<own_key::store::TryoutSummary, String> {
+    main_window_only(webview.label())?;
+    let home = user_home()?;
+    let meter = shell.own_key_meter.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::run_tryout(&home, &meter, &provider))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Stop every one of Buddy's chats: the page calls it before its first, since a reload keeps the shell and any chat
@@ -2613,8 +2778,9 @@ async fn own_key_stop(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 #[tauri::command]
 async fn buddy_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let buddy = shell.buddy.clone();
-    // a reload leaves a reply that used the person's own key running, and no page would receive it
+    // a reload leaves a reply or try-out check that used the person's own key running, and no page would receive it
     shell.own_key.stop_all();
+    own_key::tryout::cancel_all_tryouts();
     // and one on the allowance, which spends the workspace's
     shell.hosted_streams.stop_all();
     tauri::async_runtime::spawn_blocking(move || buddy.close_all()).await.map_err(|e| e.to_string())
@@ -3624,6 +3790,7 @@ pub fn run() {
                 chats,
                 buddy: ChatSessions::new(),
                 own_key: own_key::Chats::new(),
+                own_key_meter: own_key::limits::KeyMeter::new(),
                 hosted_streams: own_key::Chats::new(),
                 previews: preview::Previews::new(),
                 journal,
@@ -3673,8 +3840,9 @@ pub fn run() {
                     shell.chats.close_all();
                 }
                 shell.buddy.close_all();
-                // a provider request outlives its page unless it is killed, and it spends the person's own key
+                // a provider request or try-out check outlives its page unless it is killed, and it spends the person's own key
                 shell.own_key.stop_all();
+                own_key::tryout::cancel_all_tryouts();
                 // and an allowance's answer spends the workspace's
                 shell.hosted_streams.stop_all();
                 shell.previews.close_all();
@@ -4032,11 +4200,22 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         characters_save,
         characters_delete,
         own_key_status,
+        own_key_connections,
+        own_key_consents,
+        own_key_save_box,
+        own_key_cancel_save,
         own_key_save,
         own_key_clear,
         own_key_test,
         own_key_chat,
         own_key_stop,
+        own_key_usage,
+        own_key_set_limit,
+        own_key_bump_today,
+        own_key_local_scan,
+        own_key_local_save,
+        own_key_set_level,
+        own_key_tryout,
         session_reveal,
         session_open_terminal,
         editors_installed,
@@ -4227,6 +4406,45 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{allowed_external, past_home_in};
+
+    /// Item 394: every own-key command answers the main window alone before doing any work, and `own_key_save` wraps
+    /// `key` in `Zeroizing` before any fallible check so even a refused call wipes it (S3).
+    #[test]
+    fn only_the_main_window_reaches_own_key_commands() {
+        let src = include_str!("lib.rs");
+        for command in [
+            "async fn own_key_status(",
+            "async fn own_key_connections(",
+            "async fn own_key_consents(",
+            "async fn own_key_save_box(",
+            "async fn own_key_cancel_save(",
+            "async fn own_key_save(",
+            "async fn own_key_clear(",
+            "async fn own_key_test(",
+            "async fn own_key_chat(",
+            "async fn own_key_stop(",
+            "async fn own_key_usage(",
+            "async fn own_key_set_limit(",
+            "async fn own_key_bump_today(",
+            "async fn own_key_local_scan(",
+            "async fn own_key_local_save(",
+            "async fn own_key_set_level(",
+            "async fn own_key_tryout(",
+        ] {
+            let body = &src[src.find(command).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let check = body
+                .find("main_window_only(webview.label())?;")
+                .unwrap_or_else(|| panic!("{command} does not check main_window_only"));
+            if let Some(work) = body.find("spawn_blocking").or_else(|| body.find("shell.own_key.stop")) {
+                assert!(check < work, "{command} runs work before main_window_only");
+            }
+            if command == "async fn own_key_save(" || command == "async fn own_key_save_box(" {
+                let wrap = body.find("Zeroizing::new(key)").expect("save command wraps key in Zeroizing");
+                assert!(wrap < check, "{command} must wrap key in Zeroizing before main_window_only");
+            }
+        }
+    }
 
     /// Item 263c: the ACP registry card's keys (`acp_env_save`, `acp_env_remove`, `acp_env_kept`) answer the main window
     /// alone; each handler calls this check first.
