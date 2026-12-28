@@ -6,28 +6,28 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 3, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
+In flight 2, ready to build 3, waiting on another item 12, waiting on the owner 26, later 27, parked 3.
 
-## In flight (3)
+## In flight (2)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 382a | `feat/382a-team-sentence` | Team first, step 3 (`docs/design/team-first/README.md`): Home opens with one sentence of news about the team, built from what Home already reads, and says only what is ... | Opus |
-| 382b | `feat/382b-one-box` | One box on Home: a chooser for who gets it in place of Chat and Make, with both of Make's roads kept (Kit on the team, or Kit on this Mac with the agent the person ... | Opus |
+| 238j5 | `fix/238j5-room-for-a-picture` | Room for a picture or a PDF in a message to Manut (#1327): allow `POST /v1/chat/messages` up to the API's 4,390,912-byte limit in the desktop shell (`api_link.rs` ... | Opus |
 | 388 | `feat/replace-own-key-models` | Replace the own-key models before OpenAI retires `gpt-4.1-mini` on 14 Jan 2027 (`docs/buddy-ai.md`, `docs/decisions/388-replace-own-key-models.md`): OpenAI ... | Opus |
 
-## Ready to build (2)
+## Ready to build (3)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 383a | Team first, step 4 (`docs/design/team-first/README.md`): the contract by which Manut gives out work, an owner-only route that reads the owner's own words into a known ... | Opus |
+| 383g | A reply's draft becoming an ask in Needs you (left by 383b): surface a reply drafted by a chat-started job as an approval card in Needs you, settled once through ... | Opus |
+| 384b | A worker reports each step of a live job as it starts and ends, and the desktop reads them; today a run is one line. Contract first. Size L | Opus |
 | 386a | Team first, step 7 (`docs/design/team-first/README.md`): a page for each member with what they may do, as sentences. Size M | Sonnet |
 
-## Waiting on another item (19)
+## Waiting on another item (12)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -36,22 +36,15 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |
 | 341h | Apple sign-in on the phone (the part of 341 left over): the phone's sign-in card (`packages/mobile-ui/src/cloud/CloudAccount.tsx`) takes the email code only, and Apple ... | 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 243, 244 | Opus |
-| 382c | Needs you, then At work now, under Home's box: a row for each member at work, what they are doing this moment, and Watch. Home's own Approve goes, so nobody approves a ... | 382a | Sonnet |
-| 382d | The quiet parts of the box: the connection line hidden while all is well, "Any AI" with no maker's mark, and the Ask setting in grey. Size S | 382b | Sonnet |
-| 383b | Starting that job through `runWorker`, once for each press of Send, under the workspace's cap, the switches and every pause. Size M | 383a | Opus |
-| 383c | In the chat: "Manut gave this to Nam", a way to stop, plain words for each refusal, a chat for each request, and room for more than 50 chats first. Size M | 383b | Opus |
-| 383d | One card for up to three replies that one member prepared together for different customers, each shown whole and settled by itself. Size M | 383c | Opus |
-| 383e | Manut may suggest a job, one at a time, and waits for the person's word. Size M | 383c | Opus |
-| 384b | A worker reports each step of a live job as it starts and ends, and the desktop reads them; today a run is one line. Contract first. Size L | 383b | Opus |
 | 384c | The page a member is on and the line they used, for a reply's message, its facts and its draft, from what the worker reports. Size M | 384a, 384b | Opus |
 | 384d | Around the desk: questions to press, results beside the chat, and true words for what is typed while a member works. Size M | 384a | Sonnet |
 | 385b | One member asks another on the live service, under the powers of the one asked; a member's message never counts as the owner's yes. Size L | 384b | Opus |
 | 385c | The line that one member asked another, in the chat and on the desk, opening what was said. Size M | 384a, 385b | Sonnet |
 | 385d | Several members on one job, where one part can wait for another, shown as rows on one desk. Size L | 385b, 385c | Opus |
-| 386b | Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 383b, 386a | Opus |
-| 387a | Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
+| 386b | Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 386a | Opus |
+| 387a | Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 384a | Opus |
 
-## Waiting on the owner (24)
+## Waiting on the owner (26)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -77,10 +70,12 @@ Everything each depends on is done, and nothing waits on the owner.
 | 292 | The coding agents' open questions, answered with real sign-ins on the owner's Mac (`docs/code-editor.md:1258`, `:1278`, `:2435`, `:2629`, `:2668-2678`, `:2749`, `:2771` ... | the owner |
 | 305d | Turn the free cap and sign-ups on: free cap target agreed at 2,000 satang (฿20, a Bangkok month; `docs/decisions/2026-12-24-owner-answers.md`). Still waits on the owner ... | the owner |
 | 331e | Chat links need the owner (#550, #570): default-off "Include details" behind the server share ask confirmed (`docs/decisions/2026-12-24-owner-answers.md`). Still waits ... | the owner |
-| 384a | Team first, step 5 (`docs/design/team-first/README.md`, "The desk"): a member's desk beside the chat, grown from the job page: the page in hand, what they just found ... | the owner's look at the desk, 382c |
+| 382e | Starters with faces on Home once `chatJobs` is turned on (left by 382b, `docs/decisions/382b-one-box.md`): draw each starter with the member's face and switch Manut's ... | the chatJobs switch on |
+| 383f | More than 500 chats (design in open draft #1338, `docs/design/team-first/more-than-500-chats.md`): move `chat-threads:<tenant>` to one KV record per chat with a recency ... | the owner's word on before launch |
+| 384a | Team first, step 5 (`docs/design/team-first/README.md`, "The desk"): a member's desk beside the chat, grown from the job page: the page in hand, what they just found ... | the owner's look at the desk |
 | 387b | Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | a reader for each language, 387a |
 
-## Later (17)
+## Later (27)
 
 | Item | What |
 | --- | --- |
@@ -101,6 +96,16 @@ Everything each depends on is done, and nothing waits on the owner.
 | 304g | The model menu 304d left (`docs/decisions/304d-buddy-stream-shell.md`, its first row; CodeRabbit on #1030): a menu of the allowance's models in Settings, built only once ... |
 | 380e | An ask that is waiting while the app's language changes is worded again, all of its lines together; today it keeps the lines it arrived with (a review comment on #1304). ... |
 | 381c | Library as the canvas draws it: a card with a picture for each item, in place of the rows, and one box, "Find something", over all of it. Size M |
+| 382f | Right words in the empty chat list for a person who only helps (left by 382b and 383c4c): show helper-appropriate empty-list copy in Recents instead of owner-only ... |
+| 383h | Words on the desktop for a job whose runs were cleaned up (left by 383c3a): display plain status copy on the given-work line when a job's run history has been pruned on ... |
+| 383i | A job leading back to its chat (left by 383c3a): populate `jobSources` in `apps/desktop/src/pages/tasksProjection.ts` from chats' given-work records so a job page links ... |
+| 383j | Look for a message whose answer was lost before saying it is not known (left by 383c3b): check the reloaded chat for the request before falling back to the ... |
+| 383k | The rest of a request that asked for several jobs (left by 383a and 383b): explain or follow up on the remaining parts when one message asks for more than one job (one ... |
+| 383l | Two customers with the same LINE name (left by 383a and 383c2): ask which customer the owner meant when a chat request matches more than one customer with the same LINE ... |
+| 383m | A chat that remembers its character (left by 383c4a): store the selected character per own chat so reopening or restarting keeps that character instead of resetting to ... |
+| 383n | Practice showing work given out in a chat (left by 383c3c): emit a demo given-work line in the Practice runtime so the flow can be explored without Connected. Size S |
+| 383o | Fix "cost not reported" shown under a line that already gives its cost (left by 383c3a): suppress the "cost not reported" fallback on an assistant turn when its ... |
+| 383p | Translate remaining English lines in ja, ko and zh (left by steps 3 and 4): replace remaining English strings added in `apps/desktop/src/i18n/{ja,ko,zh}/` alongside the ... |
 
 ## Parked by the owner (3)
 

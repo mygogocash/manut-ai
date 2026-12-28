@@ -183,7 +183,9 @@ Built and merged on 26 Dec: 381a in #1308 and 381b in #1309.
 
 ### 3. Open with the team sentence (item 382)
 
-- **382a. The sentence.** Built on 26 Dec. It replaces the greeting's question, the tabs and the Current thread block. It
+Built on 26 Dec and merged on 28 Dec: 382a in #1312, 382b in #1314, 382c in #1317 and 382d in #1318.
+
+- **382a. The sentence.** Built on 26 Dec, merged on 28 Dec (#1312). It replaces the greeting's question, the tabs and the Current thread block. It
   is worked out from the rows My team and the side menu draw (`pages/teamNews.ts`) and says only what is known. Test:
   when the team cannot be read, it does not say all is quiet. One thing is not as the canvas draws it: what is ready goes
   by its job's own title, in quotes, and not by its kind ("a picture"), which a job does not tell
@@ -213,9 +215,12 @@ Built and merged on 26 Dec: 381a in #1308 and 381b in #1309.
 
 ### 4. Let Manut give out work (item 383)
 
-The biggest step, after step 2. The owner said yes on 25 Dec: a request in chat lets the team read and prepare, and what
-is sent, posted, paid or deleted still asks. On the live service Manut only talks (`docs/connected-chat.md`, "Buddy only
-talks"); jobs start from a customer's message, a routine or a few buttons.
+Built on 26 and 27 Dec and merged on 28 Dec: 383a in #1319, 383b in #1320, 383c across #1321, #1323 to #1326, #1328 to
+#1330, #1336, #1337 and #1339, 383d in #1340, 383e in #1342, plus pre-merge fixes in #1369. The `chatJobs` switch
+remains off everywhere until the owner turns it on. The biggest step, after step 2. The owner said yes on 25 Dec: a
+request in chat lets the team read and prepare, and what is sent, posted, paid or deleted still asks. Until the switch
+is turned on, Manut only talks on the live service (`docs/connected-chat.md`, "Buddy only talks"); jobs start from a
+customer's message, a routine or a few buttons.
 
 - **383a. The contract first.** A new owner-only route beside `POST /v1/chat/messages`, the road the owner kept on 24
   Dec (row 304e). It takes the owner's own words with one `requestId` for each press of Send, reads them with a fixed
@@ -247,15 +252,18 @@ talks"); jobs start from a customer's message, a routine or a few buttons.
   he talks as (383c4a). So each thing asked of him on Home opens one, whose row in Recents is lit while it is open
   (383c4b). His main chat stays under his name in the side menu. Recents holds the chats alone (383c4c), so a request
   stands there once, as the chat it was asked in, and not as its job as well. The job is with its member, in the team
-  above.
-- **383d. One card for several replies.** "Send both" is new, and it is narrow: only replies that one member prepared
+  above. The chat header shows the title, badges and character pill on the left, with cost, overlapping face buttons and
+  the row menu on the right (383c4d, #1336); a restart reopens the chat of its own when the workspace matches and the
+  runtime still holds it (383c4e, #1337); and the phone and web apps draw the given-work line and hold 500 chats
+  (383c5, #1339).
+- **383d. One card for several replies.** Merged on 28 Dec (#1340). "Send both" is new, and it is narrow: only replies that one member prepared
   together, for different customers, at most three, each shown whole, and never anything that pays, posts or deletes.
   Every reply stays an ask of its own underneath and settles by itself; the approved flow already draws the result, a
   line for each message and "2 of 3 sent" (`flows/approvals.md:70`). Two asks for the same customer are still never
   merged, and there is still no "Approve all". Tests: one that expired or changed is not sent with the others, and the
   card says which.
-- **383e. Manut may suggest a job,** from dates and from what the team already knows, and waits for the person's word.
-  One suggestion at a time, and "Not yet" is kept.
+- **383e. Manut may suggest a job,** merged on 28 Dec (#1342), from Bangkok dates and from what the team already knows,
+  and waits for the person's word. One suggestion at a time, and "Not yet" is kept.
 
 It can give out only the jobs that exist (`workers.ts:77`): a reply, a post, the daily summary, a page and a price list.
 The sixth, a month of the books, waits for the owner: a job only reads and prepares, with that one exception. The first
