@@ -1,10 +1,11 @@
-// Corner-token guard: every border-radius declaration across the kit, desktop, mobile-ui and web stylesheets uses a
-// semantic --rad-* token rather than a hard-coded literal corner, except for intentional circles/pills (50%, 999px),
-// marks of 3px or less, zero, the brand mark (22.5%), portraits (30%), and explicitly documented cross-lane seams.
+// Corner-token guard: every border-radius declaration across the kit, desktop, mobile-ui, phone and web stylesheets
+// uses a semantic --rad-* token rather than a hard-coded literal corner, except for intentional circles/pills
+// (50%, 999px), marks of 3px or less, zero, the brand mark (22.5%), portraits (30%), and explicitly documented
+// cross-lane seams. Descends recursively into nested style and at-rule blocks so native CSS nesting cannot bypass it.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseCss } from "./cssRules";
+import type { CssDecl } from "./cssRules";
 import { ROOT } from "./kit";
 
 const RADIUS_PROP = /^border(?:-(?:top|bottom)-(?:left|right)|-(?:start|end)-(?:start|end))?-radius$/;
@@ -88,6 +89,100 @@ const EXCEPTIONS: CornerException[] = [
   },
 ];
 
+interface NestedRule {
+  selector: string;
+  decls: CssDecl[];
+}
+
+const squash = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** Finds the matching closing brace index for an opening brace at `openIdx`, respecting quoted strings. */
+function findMatchingBrace(src: string, openIdx: number): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = openIdx; i < src.length; i++) {
+    const ch = src[i];
+    if (quote !== null) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) return i;
+  }
+  throw new Error(`unclosed brace near ${squash(src.slice(Math.max(0, openIdx - 40), openIdx))}`);
+}
+
+/** Parses CSS recursively so declarations inside nested style rules and nested at-rules are all visited. */
+function parseCssRecursive(css: string): NestedRule[] {
+  const out: NestedRule[] = [];
+
+  const walkBlock = (src: string, parentSelector: string | null) => {
+    const decls: CssDecl[] = [];
+    let start = 0;
+    let paren = 0;
+    let quote: string | null = null;
+
+    const pushDecl = (raw: string) => {
+      const colon = raw.indexOf(":");
+      if (colon <= 0) return;
+      const prop = squash(raw.slice(0, colon)).toLowerCase();
+      const value = squash(raw.slice(colon + 1));
+      if (prop && value) decls.push({ prop, value });
+    };
+
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (quote !== null) {
+        if (ch === "\\") i++;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === "(") {
+        paren++;
+        continue;
+      }
+      if (ch === ")") {
+        paren--;
+        continue;
+      }
+      if (paren > 0) continue;
+
+      if (ch === ";") {
+        if (parentSelector !== null) pushDecl(src.slice(start, i));
+        start = i + 1;
+      } else if (ch === "{") {
+        const head = squash(src.slice(start, i));
+        const end = findMatchingBrace(src, i);
+        const body = src.slice(i + 1, end);
+        if (/^@(?:-webkit-)?keyframes\b/i.test(head)) {
+          // Keyframes hold percentage stops rather than element corner rules.
+        } else if (head.startsWith("@")) {
+          walkBlock(body, parentSelector);
+        } else {
+          const nextSelector = parentSelector === null ? head : `${parentSelector} { ${head} }`;
+          walkBlock(body, nextSelector);
+        }
+        i = end;
+        start = end + 1;
+      }
+    }
+
+    if (parentSelector !== null) {
+      pushDecl(src.slice(start));
+      if (decls.length > 0) out.push({ selector: parentSelector, decls });
+    }
+  };
+
+  walkBlock(css.replace(/\/\*[\s\S]*?\*\//g, ""), null);
+  return out;
+}
+
 /** Splits a CSS value on whitespace outside parentheses so var(...) and calc(...) stay intact. */
 function splitTokens(value: string): string[] {
   const out: string[] = [];
@@ -145,20 +240,33 @@ export function isAllowedRadiusValue(rawValue: string): boolean {
   return tokens.every(isAllowedRadiusToken);
 }
 
-/** Walks a stylesheet and returns every border-radius declaration that fails the corner-token rule. */
-export function literalCornerOffenders(css: string, file = "fixture.css", allow: CornerException[] = []): string[] {
-  const out: string[] = [];
-  for (const rule of parseCss(css)) {
+interface CornerViolation {
+  file: string;
+  selector: string;
+  prop: string;
+  value: string;
+}
+
+function rawCornerViolations(css: string, file: string): CornerViolation[] {
+  const out: CornerViolation[] = [];
+  for (const rule of parseCssRecursive(css)) {
     for (const decl of rule.decls) {
       if (!RADIUS_PROP.test(decl.prop)) continue;
       if (isAllowedRadiusValue(decl.value)) continue;
-      const exempt = allow.some(
-        (ex) => ex.file === file && ex.selector === rule.selector && ex.value.toLowerCase() === decl.value.trim().toLowerCase(),
-      );
-      if (!exempt) out.push(`${file}: ${rule.selector} { ${decl.prop}: ${decl.value} }`);
+      out.push({ file, selector: rule.selector, prop: decl.prop, value: decl.value });
     }
   }
   return out;
+}
+
+const matchesException = (ex: CornerException, v: CornerViolation) =>
+  ex.file === v.file && ex.selector === v.selector && ex.value.toLowerCase() === v.value.trim().toLowerCase();
+
+/** Walks a stylesheet and returns every border-radius declaration that fails the corner-token rule. */
+export function literalCornerOffenders(css: string, file = "fixture.css", allow: CornerException[] = []): string[] {
+  return rawCornerViolations(css, file)
+    .filter((v) => !allow.some((ex) => matchesException(ex, v)))
+    .map((v) => `${v.file}: ${v.selector} { ${v.prop}: ${v.value} }`);
 }
 
 function collectCssFiles(dir: string): string[] {
@@ -179,6 +287,7 @@ const SCANNED_ROOTS = [
   join(ROOT, "packages", "ui-kit"),
   join(ROOT, "packages", "mobile-ui", "src"),
   join(ROOT, "apps", "desktop", "src"),
+  join(ROOT, "apps", "phone", "src"),
   join(ROOT, "apps", "web", "src"),
 ];
 
@@ -188,12 +297,13 @@ const ALL_STYLESHEETS = SCANNED_ROOTS.flatMap((dir) => collectCssFiles(dir)).map
 }));
 
 describe("semantic corner-token guard", () => {
-  it("scans the kit, desktop, mobile-ui and web stylesheets", () => {
+  it("scans the kit, desktop, mobile-ui, phone and web stylesheets", () => {
     const rels = new Set(ALL_STYLESHEETS.map((s) => s.rel));
     expect(ALL_STYLESHEETS.length).toBeGreaterThan(100);
     expect(rels.has("packages/ui-kit/app.css")).toBe(true);
     expect(rels.has("apps/desktop/src/chat/chat.css")).toBe(true);
     expect(rels.has("packages/mobile-ui/src/frame/frame.css")).toBe(true);
+    expect(rels.has("apps/phone/src/phone.css")).toBe(true);
     expect(rels.has("apps/web/src/ui/link.css")).toBe(true);
   });
 
@@ -204,9 +314,12 @@ describe("semantic corner-token guard", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("keeps every documented exception pointed at a real stylesheet", () => {
-    const rels = new Set(ALL_STYLESHEETS.map((s) => s.rel));
-    for (const ex of EXCEPTIONS) expect(rels.has(ex.file), ex.file).toBe(true);
+  it("matches every documented exception to at least one real offending declaration", () => {
+    const allViolations = ALL_STYLESHEETS.flatMap((s) => rawCornerViolations(readFileSync(s.abs, "utf8"), s.rel));
+    const stale = EXCEPTIONS.filter((ex) => !allViolations.some((v) => matchesException(ex, v))).map(
+      (ex) => `${ex.file}: ${ex.selector} { border-radius: ${ex.value} }`,
+    );
+    expect(stale).toEqual([]);
   });
 
   it("catches new literal corners across shorthands, longhands, !important, calc and var fallbacks", () => {
@@ -224,6 +337,25 @@ describe("semantic corner-token guard", () => {
     `;
     const hits = literalCornerOffenders(bad);
     expect(hits).toHaveLength(10);
+  });
+
+  it("catches literal corners inside native CSS nested style blocks and nested at-rules", () => {
+    const nested = `
+      .card {
+        border-radius: var(--rad-xl);
+        &:hover {
+          border-radius: 8px;
+        }
+        .inner {
+          border-radius: 6px;
+        }
+        @media (min-width: 600px) {
+          border-radius: 12px;
+        }
+      }
+    `;
+    const hits = literalCornerOffenders(nested);
+    expect(hits).toHaveLength(3);
   });
 
   it("allows semantic --rad-* tokens and intentional circles, pills, marks and brand corners", () => {
