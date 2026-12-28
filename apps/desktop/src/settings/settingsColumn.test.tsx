@@ -95,10 +95,27 @@ describe("Settings' list", () => {
     const list = nav(renderToString(<Settings page="general" onClose={noop} />));
     const entries = [...list.matchAll(/<button[^>]*data-testid="(settings-nav-[a-z]+|settings-hood)"[^>]*>([^]*?)<\/button>/g)];
     const ids = entries.map((m) => m[1]);
-    // You (General, Appearance, Shortcuts, Manut's AI, Voice), then the workspace (the team, People, Permission, which Practice's own workspace has because the
-    // person owns it, item 232, Security, the owner's alone, item 237k, and Sharing last), then App (Updates only: Sharing and access and
-    // Machines moved under the hood, item 310), then the hood
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-ai", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-security", "settings-nav-answers", "settings-nav-sharing", "settings-nav-updates", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
+    // You (General, Appearance, Shortcuts, Manut's AI, Voice), then the workspace (the team, People, Permission, Security, Plan and usage,
+    // Your data, How Manut answers, and Sharing last), then App (Updates only: Sharing and access and Machines moved under the hood,
+    // item 310), then the hood
+    expect(ids).toEqual([
+      "settings-nav-general",
+      "settings-nav-appearance",
+      "settings-nav-shortcuts",
+      "settings-nav-ai",
+      "settings-nav-voice",
+      "settings-nav-bots",
+      "settings-nav-people",
+      "settings-nav-consent",
+      "settings-nav-security",
+      "settings-nav-plan",
+      "settings-nav-data",
+      "settings-nav-answers",
+      "settings-nav-sharing",
+      "settings-nav-updates",
+      "settings-hood",
+      ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`),
+    ]);
     for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
     // every page's icon is its own, and so is each entry's that is not an App page
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);

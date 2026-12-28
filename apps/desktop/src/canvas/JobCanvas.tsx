@@ -24,7 +24,7 @@ import { canStopJobs, isWorkspaceOwner } from "../lib/shops";
 import { runtimeKind } from "../runtime";
 import { chatTarget, getStore, useStore } from "../state/store";
 import type { CanvasRef } from "../state/types";
-import { IconButton } from "../ui";
+import { Avatar, IconButton } from "../ui";
 import { Composer } from "../chat/parts/Composer";
 import type { Bot } from "../lib/protocol";
 import { chatScope } from "../chat/box/scope";
@@ -876,6 +876,11 @@ export function JobView(p: JobViewProps) {
 
   const head = (
     <header className="cv-head">
+      {job && (
+        <span className="cv-head-face" data-testid="canvas-face">
+          <Avatar bot={job.bot} size={36} state={working ? "work" : job.stage === "proposed" ? "ask" : undefined} />
+        </span>
+      )}
       <div className="cv-titles">
         <h2 className="cv-title" data-testid="canvas-title">
           {job?.title ?? t("job.title")}
@@ -929,7 +934,7 @@ export function JobView(p: JobViewProps) {
     </div>
   );
   const frame = (body: React.ReactNode) => (
-    <div className="mpage jobv cv" data-kind={p.kind} data-testid="page-job" onKeyDown={p.onFrameKeyDown}>
+    <div className="mpage jobv cv" data-kind={p.kind} data-scrubbing={scrubIndex !== null ? "true" : undefined} data-testid="page-job" onKeyDown={p.onFrameKeyDown}>
       {head}
       {body}
     </div>

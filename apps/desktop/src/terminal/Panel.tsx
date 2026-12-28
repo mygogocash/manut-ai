@@ -8,6 +8,7 @@
 // scrollback. Esc stays the shell's.
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import "./panel.css";
+import "../code/codeU8.css";
 import { ScriptBar } from "./ScriptBar";
 import { useStore } from "../state/store";
 import { useResolvedTheme } from "../app/theme";

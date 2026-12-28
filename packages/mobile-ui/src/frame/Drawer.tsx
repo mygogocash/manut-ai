@@ -17,7 +17,7 @@
 // out of their menu, not greyed (the design system's No permission pattern). New chat shows only where a Mac lets this
 // phone start one: Work, which the app allows since item 342 (apps/phone/src/grantFloor.ts) when the Mac gives it.
 import { BrandMark, Button } from "@manut/ui-kit";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useMobileHost, type WorkspaceChat } from "../host";
 import { PINNED_SHOWN, chatPinId, pinnedChatsOf, toggleChat } from "../more/pins";
 import { usePrefs } from "../more/usePrefs";
@@ -26,7 +26,7 @@ import { fill, type FrameWords } from "../strings/frame";
 import { keepTab } from "./AskSheet";
 import { ChatItem, focusBeforeTraySwitch, type CloudChats, type ShownChat } from "./ChatRow";
 import { MemberFace } from "./Face";
-import { useSwipe } from "./hooks";
+import { useSheetDrag } from "./hooks";
 import { AccountIcon, CloseIcon, HomeIcon, MoreIcon, NeedsIcon, NewChatIcon, PinIcon, SearchIcon } from "./icons";
 import { daysOf, samePlace, type ChatPlace, type PhoneChat } from "./model";
 
@@ -113,7 +113,7 @@ export function ChatsPartialStatus({ partial, hosts, words }: { partial: boolean
   );
 }
 
-export function Drawer({ m, words, chats, partial = false, cloud = null, charactersSection, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
+export function Drawer({ m, words, chats, partial = false, cloud = null, charactersSection, page, now, canStart, multi, go, modal, open, close, id, inert = false, panelRef, scrimRef }: {
   m: MacStrings;
   words: FrameWords;
   chats: readonly PhoneChat[];
@@ -140,8 +140,14 @@ export function Drawer({ m, words, chats, partial = false, cloud = null, charact
   /** Out of reach, as a sidebar is behind an approval sheet: it is outside the page's own `main`, which the sheet makes inert,
    *  so it is made so on its own. A drawer over the page has its own rule (inert while it is shut). */
   inert?: boolean;
+  /** Optional refs exposed to `PhoneFrame` so an edge swipe drags the closed modal drawer 1:1 from the left edge. */
+  panelRef?: RefObject<HTMLDivElement | null> | undefined;
+  scrimRef?: RefObject<HTMLDivElement | null> | undefined;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
+  const localPanel = useRef<HTMLDivElement>(null);
+  const localScrim = useRef<HTMLDivElement>(null);
+  const panel = panelRef ?? localPanel;
+  const scrim = scrimRef ?? localScrim;
   const navRef = useRef<HTMLElement>(null);
   const base = useId();
   const { onSearch, onSettings, workspace } = useMobileHost();
@@ -162,14 +168,18 @@ export function Drawer({ m, words, chats, partial = false, cloud = null, charact
   const [all, setAll] = useState(false);
   const [said, setSaid] = useState("");
   const waiting = chats.filter((c) => c.row.state === "needs_you").length;
-  const swipe = useSwipe((way) => {
-    if (modal && open && way === "close") close();
+  const drag = useSheetDrag({
+    direction: "left",
+    surface: panel,
+    scrim,
+    enabled: modal && open,
+    onComplete: close,
   });
   // Opened over the page, the drawer takes the focus on its first row, so the next swipe or Tab is in it.
   useEffect(() => {
     if (modal && open) panel.current?.querySelector<HTMLElement>(".pf-row")?.focus();
     if (!open) setSwiped(null);
-  }, [modal, open]);
+  }, [modal, open, panel]);
   // Two kinds of pin (item 343): a workspace chat's is the server's, so it follows the person to every device; a Mac chat's
   // is this device's own (`pinnedIds`, item 339), since a Mac keeps no pins. The workspace's pinned chats come first.
   const wsChats = workspace?.chats ?? [];
@@ -414,7 +424,7 @@ export function Drawer({ m, words, chats, partial = false, cloud = null, charact
   }
   return (
     <>
-      <div className="pf-scrim" data-open={open} aria-hidden="true" onClick={close} data-testid="phone-drawer-scrim" />
+      <div ref={scrim} className="pf-scrim" data-open={open} aria-hidden="true" onClick={close} data-testid="phone-drawer-scrim" />
       <div
         id={id}
         ref={panel}
@@ -432,7 +442,7 @@ export function Drawer({ m, words, chats, partial = false, cloud = null, charact
             close();
           } else keepTab(e, panel.current);
         }}
-        {...swipe}
+        {...drag}
       >
         {nav}
       </div>

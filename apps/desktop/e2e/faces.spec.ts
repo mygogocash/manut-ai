@@ -123,9 +123,10 @@ test.describe("in Practice", () => {
     // Nam's ask is its hand up, held still
     await expect(face(page, "team-nam", "nam").locator("svg.mf .mf-hr")).toHaveCount(1);
 
-    // Home and Needs you show Nam asking too; a message's face shows no state, as no word is beside it
+    // Home's Needs-you row and Needs you show Nam asking too; the decorative opening row above the box and a message's face show no state, as no word is beside them
     await page.getByTestId("menu-new").click();
-    await expect(page.locator('[data-testid="page-home"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
+    await expect(page.locator('[data-testid="home-peek"] .ui-av[data-face="nam"] svg.mf')).toHaveAttribute("data-s", "idle");
+    await expect(page.locator('[data-testid="home-needs"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
     await page.getByTestId("menu-needs").click();
     await expect(page.locator('[data-testid="page-needs"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
     await page.getByTestId("menu-team").click();

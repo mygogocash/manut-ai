@@ -23,4 +23,8 @@ export const home: Record<keyof typeof en, string> = {
   "home.started": "{name} に送りました：{words}",
   "home.open": "開く",
   "home.brand": "Manut AI",
+  "home.pausedPh": "チームは一時停止中です。再開したときのために下書きをここに書いておけます。",
+  "home.offlineKeep": "オフラインでも使えること",
+  "home.offlineChats": "これまでのチャットを読む",
+  "home.offlineChatsSub": "このコンピューターに保存されたチャット",
 };

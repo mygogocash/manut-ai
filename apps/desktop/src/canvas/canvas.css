@@ -31,13 +31,14 @@
   flex: 0 0 50%;
   min-width: 320px;
   min-height: 0;
-  background: var(--main);
-  border-left: 1px solid var(--line-soft);
+  background: var(--aui-surface);
+  border-left: 1px solid var(--aui-border);
   outline: none;
 }
 .canvas.over {
   position: absolute;
   inset: 0;
+  min-width: 0;
   z-index: 5;
   border-left: 0;
 }
@@ -66,52 +67,68 @@
   background: transparent;
   transition: background-color var(--tr-hover);
 }
-.canvas-divider:hover::after,
 .canvas-divider.on::after,
 .canvas-divider:focus-visible::after {
   background: var(--aui-focus);
+}
+@media (hover: hover) {
+  .canvas-divider:hover::after {
+    background: var(--aui-focus);
+  }
 }
 .canvas-divider:focus-visible {
   outline: none;
 }
 
 /* The job canvas: optional multi-job tabs, header, then the body that scrolls, then the box. */
+.cv-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px 0 20px;
+  border-bottom: 1px solid var(--aui-border);
+  flex: none;
+}
 .cv-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 12px 0 18px;
-  border-bottom: 1px solid var(--line-soft);
+  gap: 6px;
   overflow-x: auto;
-  flex: none;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .cv-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   max-width: 200px;
+  min-height: 36px;
   padding: 6px 10px 8px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
   color: var(--aui-muted);
   font: inherit;
-  font-size: var(--fs-13);
+  font-size: var(--fs-13-5);
+  line-height: var(--lh-cut, 1.5);
   cursor: pointer;
   white-space: nowrap;
+  transition: color var(--tr-hover), border-color var(--tr-hover);
 }
-.cv-tab:hover {
-  color: inherit;
+@media (hover: hover) {
+  .cv-tab:hover {
+    color: var(--aui-ink);
+  }
 }
 .cv-tab[aria-selected="true"] {
-  color: inherit;
+  color: var(--aui-ink);
   font-weight: 600;
-  border-bottom-color: var(--aui-focus);
+  border-bottom-color: var(--aui-ink);
 }
 .cv-tab:focus-visible {
   outline: 2px solid var(--aui-focus);
   outline-offset: -2px;
-  border-radius: var(--rad);
+  border-radius: var(--rad-sm);
 }
 .cv-tab-dot {
   flex: none;
@@ -140,9 +157,18 @@
 .cv-head {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 12px 12px 10px 18px;
-  border-bottom: 1px solid var(--line-soft);
+  gap: 12px;
+  padding: 14px 16px 12px 20px;
+  border-bottom: 1px solid var(--aui-border);
+}
+.window.side-hidden .canvas.over .cv-head,
+.window.side-hidden .canvas.over .cv-tabs-bar {
+  padding-left: 56px;
+}
+.cv-head-face {
+  flex: none;
+  display: inline-flex;
+  margin-top: 2px;
 }
 .cv-titles {
   flex: 1 1 auto;
@@ -155,14 +181,16 @@
   margin: 0;
   font-size: var(--fs-15);
   font-weight: 600;
-  line-height: 1.4;
+  line-height: var(--lh-cut, 1.5);
   overflow-wrap: anywhere;
 }
 .cv-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
 }
 .cv-acts {
   display: flex;
@@ -177,7 +205,7 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px 18px;
+  padding: 16px 20px 20px;
 }
 /* The body scrolls; its parts keep their own height. Left to shrink, a form taller than the room left (Something was wrong with
    its quick picks, item 237o) was squeezed to it and drew over the steps under it. */
@@ -227,9 +255,9 @@
   gap: 6px;
 }
 .cv-step {
-  border: 1px solid var(--line);
+  border: 1px solid var(--aui-border);
   border-radius: var(--rad);
-  background: var(--aui-surface);
+  background: var(--main);
 }
 .cv-step[data-state="current"] {
   border-color: var(--aui-blue);
@@ -246,14 +274,16 @@
 .cv-steph {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  min-height: 34px;
-  padding: 7px 10px;
+  min-height: 38px;
+  padding: 8px 12px;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
   text-align: left;
   cursor: pointer;
 }
@@ -333,11 +363,11 @@
 .cv-scrub {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--aui-border);
   border-radius: var(--rad-lg);
-  background: var(--aui-surface);
+  background: var(--soft);
 }
 .cv-scrub-head {
   display: flex;
@@ -412,10 +442,10 @@
   font-size: var(--fs-13);
 }
 .cv-draft {
-  padding: 16px 18px;
-  border: 1px solid var(--line);
+  padding: 18px 20px;
+  border: 1px solid var(--aui-border);
   border-radius: var(--rad-lg);
-  background: var(--aui-surface);
+  background: var(--main);
   overflow-wrap: anywhere;
 }
 /* A blank line parts the draft's paragraphs (JobCanvas.tsx); a single line break inside one stays a line break, so the draft
@@ -430,47 +460,60 @@
 /* The box stays at the canvas's foot. */
 .canvas .cv-ask {
   flex: none;
-  padding: 10px 18px 14px;
-  border-top: 1px solid var(--line-soft);
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--aui-border);
 }
 
-/* The draft card under an answer (DraftCard.tsx): a raised edge on hover says it opens. */
+/* The draft card under an answer (JobCard.tsx, ChatResult): concentric surface card with a soft icon square. */
 .draft-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: 420px;
+  gap: 12px;
+  max-width: 440px;
   margin-top: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
+  padding: 12px 16px;
+  border: 1px solid var(--aui-border);
   border-radius: var(--rad-lg);
   background: var(--aui-surface);
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: box-shadow var(--tr-hover), border-color var(--tr-hover);
+  transition: box-shadow var(--tr-hover), border-color var(--tr-hover), background-color var(--tr-hover);
 }
-.draft-card:hover {
-  border-color: var(--line-strong);
-  box-shadow: var(--aui-shadow-card);
+@media (hover: hover) {
+  .draft-card:hover {
+    border-color: var(--aui-border-strong);
+    box-shadow: var(--aui-shadow-card);
+  }
 }
 .draft-card .dc-icon {
   flex: none;
-  color: var(--aui-muted);
+  width: 36px;
+  height: 36px;
+  border-radius: var(--rad-sm);
+  background: var(--soft);
+  color: var(--aui-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .draft-card .dc-text {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 .draft-card .dc-title {
-  font-weight: 600;
-  font-size: var(--fs-13);
+  font-weight: 500;
+  font-size: var(--fs-15);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
 }
 .draft-card .dc-sub {
   color: var(--aui-muted);
-  font-size: var(--fs-13);
+  font-size: var(--fs-13-5);
+  line-height: var(--lh-cut, 1.5);
 }
 .draft-steps {
   margin-top: 6px;
@@ -588,4 +631,110 @@
   flex-direction: column;
   gap: 4px;
   color: var(--aui-muted);
+}
+
+/* Multi-member split desk (DeskMany, gated OFF by default until item 385d). */
+.dm-toggle {
+  margin-left: auto;
+  margin-bottom: 6px;
+  flex: none;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-pill);
+  background: var(--main);
+  color: var(--aui-muted);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--tr-hover), color var(--tr-hover), border-color var(--tr-hover);
+}
+.dm-toggle.on {
+  background: var(--aui-primary);
+  border-color: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+@media (hover: hover) {
+  .dm-toggle:not(.on):hover {
+    background: var(--hov);
+    color: var(--aui-ink);
+    border-color: var(--aui-border-strong);
+  }
+}
+.dm-toggle:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+
+.dm-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dm-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 14px 16px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-lg);
+  background: var(--main);
+  color: var(--aui-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--tr-hover), border-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .dm-card:hover {
+    background: var(--hov);
+    border-color: var(--aui-border-strong);
+  }
+}
+.dm-card:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.dm-card-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dm-card-who {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+.dm-card-title {
+  font-size: var(--fs-13-5);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}
+.dm-card-tag {
+  display: inline-flex;
+  align-items: center;
+}
+.dm-card-go {
+  flex: none;
+  color: var(--aui-muted);
+  display: inline-flex;
+  align-items: center;
 }

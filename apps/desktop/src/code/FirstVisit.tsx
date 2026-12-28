@@ -15,6 +15,7 @@ import { openImport } from "../importPast/offer";
 import { canImport } from "../importPast/ImportPast";
 import { Row } from "../settings/DevRow";
 import { Toggle } from "../pages/kit";
+import { Icon } from "../ui/icons";
 import { NewProject } from "./NewProject";
 import { useKitProject } from "./project";
 import { setCodeProject, shownProject, useCodeProject } from "./codeProject";
@@ -34,6 +35,7 @@ import { CODE_VIEWS, setCodeView, useCodeView, type CodeView } from "./codeView"
 import { folderLabels, isAppScratchFolder, simpleFolderLabel } from "./folderLabels";
 import "./kit.css";
 import "./firstvisit.css";
+import "./codeU8.css";
 
 export type UnavailableLocationKind = "gone" | "missing" | "failed";
 
@@ -129,6 +131,7 @@ export function CodeChoiceView(p: ChoiceProps) {
                   onKeyDown={(e) => onEntryKey(e, opt)}
                   data-testid={`code-visit-entry-${opt}`}
                 >
+                  <Icon name={opt === "page" ? "globe" : "folder"} size={20} className="code-entry-ic" />
                   <b className="code-entry-title">{t(opt === "page" ? "codevisit.entryPage" : "codevisit.entryRepo")}</b>
                   <span className="code-entry-hint">{t(opt === "page" ? "codevisit.entryPageHint" : "codevisit.entryRepoHint")}</span>
                 </button>

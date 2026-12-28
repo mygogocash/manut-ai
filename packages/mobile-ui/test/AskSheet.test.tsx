@@ -337,6 +337,76 @@ describe("how it arrives", () => {
     show();
     expect(sheet().classList.contains("mo-fade")).toBe(true);
     expect(screen.getByTestId("phone-sheet-scrim").classList.contains("mo-fade")).toBe(true);
+    expect(sheet().classList.contains("pf-drag-sheet")).toBe(false);
+    expect(sheet().classList.contains("pf-modal-sheet")).toBe(false);
+  });
+});
+
+describe("approval safety: stationary under swipe, drag, and fling (M3)", () => {
+  it("stays stationary during pointer drag/move/fling and never treats any gesture as approval or decline", () => {
+    const { allowOnce, no, close } = show();
+    const box = sheet();
+    const scrim = screen.getByTestId("phone-sheet-scrim");
+    const allowBtn = screen.getByTestId("phone-sheet-allow");
+    const noBtn = screen.getByTestId("phone-sheet-no");
+    const command = screen.getByTestId("phone-sheet-command");
+
+    // Drag and fling across sheet body, command box, Allow once button, and No button: ignored completely.
+    for (const target of [box, command, allowBtn, noBtn]) {
+      fireEvent.pointerDown(target, { pointerId: 10, pointerType: "touch", clientX: 120, clientY: 120, button: 0 });
+      fireEvent.pointerMove(window, { pointerId: 10, pointerType: "touch", clientX: 120, clientY: 360 });
+      expect(box.style.transform).toBe("");
+      expect(box.getAttribute("data-motion")).toBeNull();
+      expect(scrim.style.opacity).toBe("");
+      expect(scrim.getAttribute("data-motion")).toBeNull();
+      fireEvent.pointerUp(window, { pointerId: 10, pointerType: "touch", clientX: 120, clientY: 420 });
+    }
+    expect(allowOnce).not.toHaveBeenCalled();
+    expect(no).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+
+    // Dragging on the grab handle keeps the sheet stationary while moving; lifting only closes and never approves or declines.
+    const grab = screen.getByTestId("phone-sheet-grab");
+    fireEvent.pointerDown(grab, { pointerId: 11, pointerType: "touch", clientX: 120, clientY: 100, button: 0 });
+    fireEvent.pointerMove(window, { pointerId: 11, pointerType: "touch", clientX: 120, clientY: 280 });
+    expect(box.style.transform).toBe("");
+    expect(box.getAttribute("data-motion")).toBeNull();
+    expect(scrim.style.opacity).toBe("");
+    expect(allowOnce).not.toHaveBeenCalled();
+    expect(no).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { pointerId: 11, pointerType: "touch", clientX: 120, clientY: 360 });
+    expect(box.style.transform).toBe("");
+    expect(allowOnce).not.toHaveBeenCalled();
+    expect(no).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("never bypasses the busy lock or approves on pointercancel, multi-touch, or high-velocity fling", () => {
+    const { allowOnce, no, close } = show({ state: { busy: "allow", note: null, confirm: null } });
+    const box = sheet();
+    const grab = screen.getByTestId("phone-sheet-grab");
+
+    fireEvent.pointerDown(grab, { pointerId: 20, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+    fireEvent.pointerMove(window, { pointerId: 20, pointerType: "touch", clientX: 100, clientY: 420 });
+    expect(box.style.transform).toBe("");
+    expect(box.getAttribute("data-motion")).toBeNull();
+    fireEvent.pointerUp(window, { pointerId: 20, pointerType: "touch", clientX: 100, clientY: 450 });
+    expect(close).not.toHaveBeenCalled();
+    expect(allowOnce).not.toHaveBeenCalled();
+    expect(no).not.toHaveBeenCalled();
+
+    // pointercancel and second finger on an idle AskSheet also never close or answer.
+    const idleView = show();
+    const idleGrab = screen.getAllByTestId("phone-sheet-grab")[1]!;
+    fireEvent.pointerDown(idleGrab, { pointerId: 30, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+    fireEvent.pointerMove(window, { pointerId: 30, pointerType: "touch", clientX: 100, clientY: 340 });
+    fireEvent.pointerUp(window, { pointerId: 31, pointerType: "touch", clientX: 100, clientY: 340 });
+    fireEvent.pointerCancel(window, { pointerId: 30, pointerType: "touch" });
+    fireEvent.pointerUp(window, { pointerId: 30, pointerType: "touch", clientX: 100, clientY: 340 });
+    expect(idleView.close).not.toHaveBeenCalled();
+    expect(idleView.allowOnce).not.toHaveBeenCalled();
+    expect(idleView.no).not.toHaveBeenCalled();
   });
 });
 

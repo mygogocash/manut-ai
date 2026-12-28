@@ -322,7 +322,7 @@ let deletedThisRun: Extract<DeleteStep, { kind: "done" }> | null = null;
 
 
 /** Whose account the running app holds: none in Practice, the started origin's session when Connected. */
-function useAccountStatus(): { status: AccountStatus; origin: string | null } {
+export function useAccountStatus(): { status: AccountStatus; origin: string | null } {
   const origin = startedOrigin();
   const signIn = useSignIn(origin);
   if (deletedThisRun) return { status: "deleted", origin };

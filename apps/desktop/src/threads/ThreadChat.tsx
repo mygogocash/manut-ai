@@ -1,6 +1,8 @@
 // A thread of a bot in the main column: the chat's own header (title, Bypass/workspace/character marks, Team's work
 // when it is a task, and on the right the cost, overlapping faces and "..." menu with in-place rename; item 383c4d),
 // timeline and composer, fed by the thread's chat (`fold:<bot>:<thread>`).
+import "../chat/chat.css";
+import "./threads.css";
 import { useRef } from "react";
 import { Banner } from "@manut/ui-kit";
 import { asksIn, useStore } from "../state/store";
@@ -39,6 +41,7 @@ import { MoreButton, useRowMenu } from "../sidebar/RowMenu";
 import { threadRowKey, useRowMarks } from "../sidebar/rows";
 import { shareLine } from "../sidebar/ShareChat";
 import { useChatRename } from "../sidebar/useChatRename";
+import "../chat/chatU3.css";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
