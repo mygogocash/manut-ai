@@ -1,12 +1,12 @@
 export const nc = {
   // The new-chat screen (item 324, docs/design/redesign/flows/chat.md "Start a new chat"): the greeting by the part of the day,
   // with the person's name and without one, the Chat / Make with Kit strip, the starter cards and the screen's states.
-  "nc.hi.morning": "Morning, {name}. What can I help with?",
-  "nc.hi.afternoon": "Afternoon, {name}. What can I help with?",
-  "nc.hi.evening": "Evening, {name}. What can I help with?",
-  "nc.hi.morning0": "Morning. What can I help with?",
-  "nc.hi.afternoon0": "Afternoon. What can I help with?",
-  "nc.hi.evening0": "Evening. What can I help with?",
+  "nc.hi.morning": "Morning, {name}.",
+  "nc.hi.afternoon": "Afternoon, {name}.",
+  "nc.hi.evening": "Evening, {name}.",
+  "nc.hi.morning0": "Morning.",
+  "nc.hi.afternoon0": "Afternoon.",
+  "nc.hi.evening0": "Evening.",
   "nc.strip": "What this chat is for",
   "nc.chat": "Chat",
   "nc.make": "Make with {kit}",

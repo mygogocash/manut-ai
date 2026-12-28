@@ -2,12 +2,12 @@ import type { nc as en } from "../en/nc";
 
 export const nc: Record<keyof typeof en, string> = {
   // The new-chat screen (item 324)
-  "nc.hi.morning": "おはようございます、{name}さん。何をお手伝いしましょうか？",
-  "nc.hi.afternoon": "こんにちは、{name}さん。何をお手伝いしましょうか？",
-  "nc.hi.evening": "こんばんは、{name}さん。何をお手伝いしましょうか？",
-  "nc.hi.morning0": "おはようございます。何をお手伝いしましょうか？",
-  "nc.hi.afternoon0": "こんにちは。何をお手伝いしましょうか？",
-  "nc.hi.evening0": "こんばんは。何をお手伝いしましょうか？",
+  "nc.hi.morning": "おはようございます、{name}さん。",
+  "nc.hi.afternoon": "こんにちは、{name}さん。",
+  "nc.hi.evening": "こんばんは、{name}さん。",
+  "nc.hi.morning0": "おはようございます。",
+  "nc.hi.afternoon0": "こんにちは。",
+  "nc.hi.evening0": "こんばんは。",
   "nc.strip": "このチャットの用途",
   "nc.chat": "チャット",
   "nc.make": "{kit} と作る",

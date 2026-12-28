@@ -1,12 +1,12 @@
 import type { nc as en } from "../en/nc";
 
 export const nc: Record<keyof typeof en, string> = {
-  "nc.hi.morning": "สวัสดีตอนเช้า {name} ให้ช่วยเรื่องอะไรดี",
-  "nc.hi.afternoon": "สวัสดีตอนบ่าย {name} ให้ช่วยเรื่องอะไรดี",
-  "nc.hi.evening": "สวัสดีตอนเย็น {name} ให้ช่วยเรื่องอะไรดี",
-  "nc.hi.morning0": "สวัสดีตอนเช้า ให้ช่วยเรื่องอะไรดี",
-  "nc.hi.afternoon0": "สวัสดีตอนบ่าย ให้ช่วยเรื่องอะไรดี",
-  "nc.hi.evening0": "สวัสดีตอนเย็น ให้ช่วยเรื่องอะไรดี",
+  "nc.hi.morning": "สวัสดีตอนเช้า {name}",
+  "nc.hi.afternoon": "สวัสดีตอนบ่าย {name}",
+  "nc.hi.evening": "สวัสดีตอนเย็น {name}",
+  "nc.hi.morning0": "สวัสดีตอนเช้า",
+  "nc.hi.afternoon0": "สวัสดีตอนบ่าย",
+  "nc.hi.evening0": "สวัสดีตอนเย็น",
   "nc.strip": "แชตนี้ใช้สำหรับอะไร",
   "nc.chat": "แชต",
   "nc.make": "สร้างกับ {kit}",

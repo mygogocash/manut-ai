@@ -106,6 +106,7 @@ import { mp } from "./th/mp";
 import { nav } from "./th/nav";
 import { nc } from "./th/nc";
 import { needs } from "./th/needs";
+import { news } from "./th/news";
 import { nextstep } from "./th/nextstep";
 import { note } from "./th/note";
 import { older } from "./th/older";
@@ -319,6 +320,7 @@ export const th: Record<Key, string> = {
   ...nav,
   ...nc,
   ...needs,
+  ...news,
   ...nextstep,
   ...note,
   ...older,

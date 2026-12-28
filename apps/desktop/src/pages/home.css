@@ -1,5 +1,5 @@
 /* Home (HomePage.tsx), the new-chat screen since item 324, after the design canvas's Main.dc.html: the canvas's rules from
-   packages/ui-kit/app.css (.hero, .wide, .btn, .lk, .think, .dotst and the touch targets of .btn) copied and scoped under
+   packages/ui-kit/app.css (.hero, .btn, .lk, .think, .dotst and the touch targets of .btn) copied and scoped under
    Home's root class, .home, as menu.css scopes the menu's.
    The canvas's ask box (.ask, .askin, .askrow, .send) is not drawn here any more: the box is the chat's own
    (HomeBox.tsx, item 248), which chat.css and box.css style, and only its column and dress are Home's. menuPages.css already gives the page's frame, bands, rows, tags and empty
@@ -8,7 +8,7 @@
    --aui-on-primary, --sh is --aui-shadow-card and --blue is --aui-blue. Lines that are the desktop's own rather than
    the canvas's say so. */
 
-/* The centred column that holds the brand, the ask box and the lists (.hero). */
+/* The page's one column: the greeting, the ask box and the lists. */
 .home {
   flex: 1;
   display: flex;
@@ -20,14 +20,15 @@
 
 /* ---- The new-chat screen (item 324, docs/design/redesign/flows/chat.md "Start a new chat"; the redesign's screen
    chat-first-redesign.html draws its .empty) ----------------------------------------------------------------------------
-   One centred column with no top bar: the brand mark, the greeting, the strip, the box and three starter cards, then what
-   else is waiting. The column measures itself, so the cards stack when the pane is narrow, whatever the window is. */
+   One column with no top bar: the greeting and the team's news, the strip, the box and three starter cards, then what else is
+   waiting. Everything in it starts at the same left edge (docs/design/team-first, step 3). The column measures itself, so the
+   cards stack when the pane is narrow, whatever the window is. */
 .home.nc {
   container-type: inline-size;
   gap: 14px;
   padding: 0 0 44px;
 }
-.home.nc > :not(.hc-surface) {
+.home.nc > * {
   width: min(696px, calc(100% - 40px));
   max-width: none;
 }
@@ -76,51 +77,97 @@
   max-width: 696px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 14px;
-  margin-top: clamp(20px, 5vh, 48px);
+  /* The canvas's: the sentence stands well down a tall window and close to the top of a low one. */
+  margin-top: clamp(56px, 15vh, 148px);
 }
-.home.nc:not(:has(.hc-surface)) .nc-hero {
-  margin-top: max(24px, 5vh);
-}
-.nc-hero[data-centered="true"] {
-  margin-block: auto;
-}
-.home.nc:has(.drafts, .part, .hc-returning, .hc-empty) .nc-hero[data-centered="true"] {
-  margin-block: clamp(20px, 5vh, 48px) 0;
-}
-.nc-mark {
-  margin-bottom: -4px;
-}
-.nc-mark svg {
-  display: block;
-  border-radius: 12px;
-}
-/* The greeting is the page's h1 in the warm reading face, never more than two lines (a name over 24 characters is already cut, greeting.ts). */
-.nc-hi {
-  margin: 0;
-  max-width: 696px;
+/* The sentence (HomeNews.tsx, item 382a): the greeting, which is the page's h1, and the team's news after it, one running text in the
+   warm reading face. What it says is quiet; whom and what it names is in ink, underlined, and opens. */
+.nc-say {
+  --say: 31px;
+  --say-line: 1.5;
+  width: 100%;
+  margin-bottom: 16px;
   font-family: var(--font-read);
-  font-size: 32px;
-  line-height: 1.3;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  text-align: center;
-  text-wrap: balance;
+  font-size: var(--say);
+  line-height: var(--say-line);
+  font-weight: 400;
+  letter-spacing: -0.012em;
+  color: var(--aui-muted);
+  text-wrap: pretty;
   overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
 }
-/* A helper reads whose shop this is, quietly, under the greeting. */
+/* Thai stacks a vowel and a tone mark over a letter, so its lines stand further apart, and neither it nor the scripts drawn in squares is
+   set tighter than it was made. */
+.nc-say:lang(th) {
+  --say-line: 1.72;
+}
+.nc-say:is(:lang(th), :lang(ja), :lang(ko), :lang(zh)) {
+  letter-spacing: 0;
+}
+@container (max-width: 560px) {
+  .nc-say {
+    --say: 25px;
+  }
+}
+/* The news grows and shrinks while someone types in the box under it, so the room of the three lines it takes at most, as a rule, is always
+   kept. */
+.nc-say[data-room] {
+  min-height: calc(var(--say) * var(--say-line) * 3);
+}
+.nc-hi,
+.nc-news {
+  display: inline;
+  margin: 0;
+  font: inherit;
+}
+.nc-hi {
+  color: var(--ink);
+}
+.nc-way {
+  border-radius: 4px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+/* What waits for the person has the needs colour under it, as their count has beside it in the menu. */
+.nc-way.waits {
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--aui-amber);
+}
+@media (hover: hover) {
+  .nc-way:hover {
+    text-decoration-color: currentColor;
+  }
+}
+.nc-way:focus-visible,
+.nc-news:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.nc-way[aria-disabled="true"] {
+  color: inherit;
+  text-decoration: none;
+  cursor: default;
+}
+/* A face and the word after it are one thing: no line ends between them. */
+.nc-held {
+  white-space: nowrap;
+}
+.nc-way .ui-av {
+  display: inline-block;
+  margin-right: 7px;
+  vertical-align: -5px;
+}
+/* The first chat's question, or whose shop a helper is in, quietly under the greeting. */
 .nc-for {
   margin: -6px 0 0;
-  max-width: 696px;
   color: var(--aui-muted);
   font-size: var(--fs-14);
-  text-align: center;
   overflow-wrap: anywhere;
 }
 .nc-strip {
@@ -214,12 +261,6 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-/* The lists under the cards take the box's column. */
-.home .wide {
-  width: 100%;
-  max-width: 696px;
-}
-
 /* Buttons and the quiet text link of a band. */
 .mpage .btn {
   position: relative;
@@ -513,272 +554,9 @@
   min-width: 0;
 }
 
-/* Thai-first Home chat surface (UX H01, #1150): current shop badge, แชต / งาน / ผลงาน + Code destinations,
-   returning-shop summary card, and retained offline/failed age. Keeps line-height >= 1.45 for Thai tone marks
-   and wraps cleanly at narrow viewports and 200% zoom without horizontal overflow. */
-.home .hc-surface {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 24px;
-  border-bottom: 1px solid var(--line-soft);
-  background: var(--main);
-  min-width: 0;
-}
-.home .hc-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  width: 100%;
-  max-width: 1120px;
-  margin: 0 auto;
-  min-width: 0;
-}
-.home .hc-shop {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  font-size: var(--fs-13);
-  line-height: 1.5;
-  font-weight: 500;
-  color: var(--aui-muted);
-}
-.home .hc-shop-name {
-  overflow-wrap: anywhere;
-}
-.home .hc-shop-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: var(--rad-pill);
-  border: 1px solid var(--line);
-  background: var(--aui-subtle);
-  color: var(--aui-muted);
-  font-size: var(--fs-12);
-  line-height: 1.45;
-  font-weight: 500;
-}
-.home .hc-nav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-.home .hc-dest {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 11px;
-  border-radius: var(--rad-pill);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--aui-muted);
-  font-size: var(--fs-13);
-  line-height: 1.5;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--tr-hover), color var(--tr-hover), border-color var(--tr-hover);
-}
-.home .hc-dest::after {
-  content: "";
-  position: absolute;
-  inset: -6px 0;
-}
-.home .hc-dest.active {
-  border-color: transparent;
-  background: var(--hov);
-  color: var(--ink);
-  font-weight: 600;
-}
-@media (hover: hover) {
-  .home .hc-dest:not(.active):hover {
-    background: var(--soft);
-    color: var(--ink);
-    border-color: transparent;
-  }
-}
-.home .hc-dest:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.home .hc-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--rad-pill);
-  background: var(--soft);
-  color: var(--aui-muted);
-  font-size: var(--fs-12);
-  line-height: 1.45;
-  font-variant-numeric: tabular-nums;
-}
-.home .hc-retained {
-  width: 100%;
-  max-width: 696px;
-  margin: 0 auto;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--rad-lg);
-  background: var(--aui-subtle);
-  color: var(--aui-muted);
-  font-size: var(--fs-12-5);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.home .hc-returning {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--rad-lg);
-  background: var(--aui-surface);
-  min-width: 0;
-}
-.home .hc-returning-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  min-width: 0;
-}
-.home .hc-thread {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-}
-.home .hc-thread:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: var(--rad-sm);
-}
-.home .hc-kicker {
-  font-size: var(--fs-12);
-  line-height: 1.4;
-  font-weight: 500;
-  color: var(--aui-muted);
-}
-.home .hc-thread-title {
-  font-size: var(--fs-14);
-  line-height: 1.45;
-  font-weight: 600;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.home .hc-reply {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  width: 100%;
-  padding: 10px 12px;
-  border-left: 2px solid var(--line-strong);
-  background: var(--soft);
-  border-radius: var(--rad);
-  min-width: 0;
-}
-.home .hc-reply-by {
-  font-size: var(--fs-12);
-  line-height: 1.4;
-  font-weight: 500;
-  color: var(--aui-muted);
-}
-.home .hc-reply-text {
-  font-size: var(--fs-13);
-  line-height: 1.5;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-}
-.home .hc-acts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-.home .hc-btn-primary {
-  min-height: 30px;
-  padding: 0 12px;
-  border-radius: var(--rad);
-}
-.home .hc-btn-quiet {
-  min-height: 30px;
-  padding: 0 10px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--aui-muted);
-}
-@media (hover: hover) {
-  .home .hc-btn-quiet:hover {
-    background: var(--hov);
-    color: var(--ink);
-  }
-}
-.home .hc-empty {
-  display: flex;
-  min-width: 0;
-}
-.home .hc-starter-one {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  width: 100%;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--rad-lg);
-  background: var(--aui-surface);
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color var(--tr-hover), background-color var(--tr-hover);
-}
-@media (hover: hover) {
-  .home .hc-starter-one:hover {
-    border-color: var(--line-strong);
-    background: var(--hov);
-  }
-}
-.home .hc-starter-one:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.home .hc-starter-text {
-  font-size: var(--fs-13);
-  line-height: 1.5;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-
 .home .home-char-bar {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
   gap: 6px;
   margin-bottom: 10px;
 }

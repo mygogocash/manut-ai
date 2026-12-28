@@ -2,12 +2,12 @@ import type { nc as en } from "../en/nc";
 
 export const nc: Record<keyof typeof en, string> = {
   // The new-chat screen (item 324)
-  "nc.hi.morning": "早上好，{name}。有什么可以帮你的？",
-  "nc.hi.afternoon": "下午好，{name}。有什么可以帮你的？",
-  "nc.hi.evening": "晚上好，{name}。有什么可以帮你的？",
-  "nc.hi.morning0": "早上好。有什么可以帮你的？",
-  "nc.hi.afternoon0": "下午好。有什么可以帮你的？",
-  "nc.hi.evening0": "晚上好。有什么可以帮你的？",
+  "nc.hi.morning": "早上好，{name}。",
+  "nc.hi.afternoon": "下午好，{name}。",
+  "nc.hi.evening": "晚上好，{name}。",
+  "nc.hi.morning0": "早上好。",
+  "nc.hi.afternoon0": "下午好。",
+  "nc.hi.evening0": "晚上好。",
   "nc.strip": "这个聊天的用途",
   "nc.chat": "聊天",
   "nc.make": "和 {kit} 一起做",

@@ -9,6 +9,7 @@ import { setLang } from "../i18n";
 import { OFFLINE_AFTER_MS } from "../app/connection";
 import type { Job } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
+import { clearUnreadResults, isResultUnread, jobResult } from "../pages/unreadResults";
 import { getStore } from "../state/store";
 import { CanvasHost } from "./CanvasHost";
 import { ESC_STOP_MS, JobCanvas, STOP_RETRY_MS } from "./JobCanvas";
@@ -64,6 +65,27 @@ describe("the job canvas, mounted", () => {
     act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} />));
     await settle();
   }
+
+  it("counts a job as opened once its work is done and it is on screen, also when it finishes there", async () => {
+    vi.useFakeTimers();
+    clearUnreadResults();
+    const unread = (job: string) => isResultUnread(getStore().getState().shops.current ?? "local", jobResult(job));
+    await mount(await demoJob("late-parcels"));
+    expect([unread("late-parcels"), unread("weekend-replies")]).toEqual([false, true]);
+    act(() => root.unmount());
+    root = createRoot(host);
+
+    const working = await demoJob("weekend-replies");
+    vi.spyOn(getStore().actions, "missionJob")
+      .mockResolvedValueOnce(working)
+      .mockResolvedValue({ ...working, stage: "drafted" });
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+    expect(q("canvas-tag")!.textContent).toBe("Working");
+    expect(unread("weekend-replies")).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(unread("weekend-replies")).toBe(false);
+  });
 
   it("gives the focus back to Something was wrong when its form closes with Esc, so the next Esc still reaches the canvas", async () => {
     await mount(await demoJob("late-parcels"));

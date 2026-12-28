@@ -37,6 +37,7 @@ import { validZoneOrDefault } from "../pages/routines";
 import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal, whenText } from "../pages/job";
 import { LOADING, load, type Load } from "../pages/load";
 import { Loading } from "../pages/Loading";
+import { jobResult, markResultRead } from "../pages/unreadResults";
 import { Icon } from "../ui/icons";
 import { memberName } from "../lib/lead";
 import { useConnection } from "../app/connection";
@@ -1387,6 +1388,13 @@ export function JobCanvas({
   jobAtRef.current = job?.at ?? 0;
   const jobRevRef = useRef<number | null>(null);
   jobRevRef.current = job?.rev ?? null;
+
+  // A job looked at once its work is done counts as opened, wherever it was opened from, so Home's sentence and the Jobs page stop telling
+  // of it (item 382a). While it goes on there is nothing finished to look at.
+  const ended = job !== null && !going;
+  useEffect(() => {
+    if (ended) markResultRead(shop ?? "local", jobResult(id));
+  }, [ended, shop, id]);
 
   // Report loaded job title and stage back to CanvasHost so multi-job chat tabs stay sorted and named accurately.
   useEffect(() => {
