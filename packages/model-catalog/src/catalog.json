@@ -1,0 +1,572 @@
+{
+  "version": 1,
+  "checkedAt": "2026-12-27",
+  "providers": [
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "wire": "openai_chat",
+      "host": "api.openai.com",
+      "local": false,
+      "paths": {
+        "chat": "/v1/chat/completions",
+        "models": "/v1/models",
+        "responses": "/v1/responses"
+      },
+      "auth": {
+        "kind": "header",
+        "header": "Authorization",
+        "prefix": "Bearer ",
+        "extraHeaders": {}
+      },
+      "keyPrefixes": [
+        { "prefix": "sk-proj-", "certain": true },
+        { "prefix": "sk-svcacct-", "certain": true },
+        { "prefix": "sk-", "certain": false }
+      ],
+      "refusedPrefixes": ["sk-admin-"],
+      "keyChars": "alnum_dash_underscore",
+      "keyHintPrefix": "sk-",
+      "keyPage": "https://platform.openai.com/api-keys",
+      "limitPage": "https://platform.openai.com/settings/organization/limits",
+      "limitReader": "none",
+      "dataNote": {
+        "id": "openai_api_default",
+        "sourceUrl": "https://openai.com/enterprise-privacy/",
+        "checkedAt": "2026-12-27",
+        "summary": "OpenAI API requests do not train OpenAI models by default, and Manut sends store: false on every request."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_completion_tokens",
+        "storeFalse": true,
+        "includeUsage": true,
+        "extraBody": {}
+      },
+      "stopCodes": {
+        "sourceUrl": "https://platform.openai.com/docs/guides/error-codes",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [402],
+        "noCreditMatches": [
+          "insufficient_quota",
+          "api_key_spend_limit_exceeded",
+          "project_spend_limit_exceeded",
+          "organization_spend_limit_exceeded",
+          "credit_balance_exhausted",
+          "organization_usage_limit_exceeded"
+        ],
+        "declinedMatches": [
+          "misalignment_policy_violation",
+          "content_policy_violation",
+          "invalid_prompt"
+        ],
+        "temporary402Matches": []
+      },
+      "defaultModel": "gpt-6.1-terra",
+      "models": [
+        {
+          "id": "gpt-6-luna",
+          "name": "GPT-6 Luna",
+          "level": "save_money",
+          "inputMicrosUsd": 100000,
+          "outputMicrosUsd": 500000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1050000,
+          "sourceUrl": "https://openai.com/api/pricing/",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "gpt-6.1-terra",
+          "name": "GPT-6.1 Terra",
+          "level": "recommended",
+          "inputMicrosUsd": 1000000,
+          "outputMicrosUsd": 5000000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1050000,
+          "reasoning": {
+            "kind": "openai_effort",
+            "value": "medium"
+          },
+          "sourceUrl": "https://openai.com/api/pricing/",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "gpt-6.2-sol",
+          "name": "GPT-6.2 Sol",
+          "level": "strongest",
+          "inputMicrosUsd": 2000000,
+          "outputMicrosUsd": 10000000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1050000,
+          "reasoning": {
+            "kind": "openai_effort",
+            "value": "medium"
+          },
+          "sourceUrl": "https://openai.com/api/pricing/",
+          "checkedAt": "2026-12-27"
+        }
+      ]
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "wire": "anthropic_messages",
+      "host": "api.anthropic.com",
+      "local": false,
+      "paths": {
+        "chat": "/v1/messages",
+        "models": "/v1/models"
+      },
+      "auth": {
+        "kind": "header",
+        "header": "x-api-key",
+        "prefix": "",
+        "extraHeaders": {
+          "anthropic-version": "2026-10-21"
+        }
+      },
+      "keyPrefixes": [
+        { "prefix": "sk-ant-", "certain": true }
+      ],
+      "refusedPrefixes": ["sk-ant-admin"],
+      "keyChars": "alnum_dash_underscore",
+      "keyHintPrefix": "sk-ant-",
+      "keyPage": "https://console.anthropic.com/settings/keys",
+      "limitPage": "https://platform.claude.com/settings/limits",
+      "limitReader": "none",
+      "dataNote": {
+        "id": "anthropic_api_default",
+        "sourceUrl": "https://docs.anthropic.com/en/docs/about-claude/privacy",
+        "checkedAt": "2026-12-27",
+        "summary": "Anthropic commercial API requests do not train Claude models by default."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_tokens",
+        "storeFalse": false,
+        "includeUsage": true,
+        "extraBody": {}
+      },
+      "stopCodes": {
+        "sourceUrl": "https://docs.anthropic.com/en/api/errors",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [402],
+        "noCreditMatches": ["credit balance"],
+        "declinedMatches": [],
+        "temporary402Matches": []
+      },
+      "defaultModel": "claude-sonnet-5-6",
+      "models": [
+        {
+          "id": "claude-haiku-5-5",
+          "name": "Claude Haiku 5.5",
+          "level": "save_money",
+          "inputMicrosUsd": 100000,
+          "outputMicrosUsd": 500000,
+          "longPrompt": {
+            "overInputTokens": 100000,
+            "inputMicrosUsd": 500000,
+            "outputMicrosUsd": 2500000
+          },
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "sourceUrl": "https://docs.anthropic.com/en/docs/about-claude/pricing",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "name": "Claude Sonnet 5.6",
+          "level": "recommended",
+          "inputMicrosUsd": 2000000,
+          "outputMicrosUsd": 10000000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "reasoning": {
+            "kind": "anthropic_effort",
+            "value": "medium"
+          },
+          "sourceUrl": "https://docs.anthropic.com/en/docs/about-claude/pricing",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "claude-opus-5-6",
+          "name": "Claude Opus 5.6",
+          "level": "strongest",
+          "inputMicrosUsd": 4000000,
+          "outputMicrosUsd": 20000000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "reasoning": {
+            "kind": "anthropic_effort",
+            "value": "medium"
+          },
+          "sourceUrl": "https://docs.anthropic.com/en/docs/about-claude/pricing",
+          "checkedAt": "2026-12-27"
+        }
+      ]
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "wire": "gemini_native",
+      "host": "generativelanguage.googleapis.com",
+      "local": false,
+      "paths": {
+        "chat": "/v1beta/models/{model}:streamGenerateContent?alt=sse",
+        "models": "/v1beta/models"
+      },
+      "auth": {
+        "kind": "header",
+        "header": "x-goog-api-key",
+        "prefix": "",
+        "extraHeaders": {}
+      },
+      "keyPrefixes": [
+        { "prefix": "AIza", "certain": true },
+        { "prefix": "AQ.", "certain": true }
+      ],
+      "refusedPrefixes": [],
+      "keyChars": "alnum_dash_underscore_dot",
+      "keyHintPrefix": "AIza",
+      "keyPage": "https://aistudio.google.com/apikey",
+      "limitPage": "https://aistudio.google.com/spend",
+      "limitReader": "none",
+      "dataNote": {
+        "id": "gemini_api_terms",
+        "sourceUrl": "https://ai.google.dev/gemini-api/terms",
+        "checkedAt": "2026-12-27",
+        "summary": "Paid Gemini API requests do not train Google models. Free-tier requests may be reviewed and used to improve Google products; with a free Gemini key, Manut leaves workspace memory and files out and asks before sending personal details."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_tokens",
+        "storeFalse": false,
+        "includeUsage": true,
+        "extraBody": {}
+      },
+      "stopCodes": {
+        "sourceUrl": "https://ai.google.dev/gemini-api/docs/troubleshooting",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [402],
+        "noCreditMatches": ["RESOURCE_EXHAUSTED"],
+        "declinedMatches": [],
+        "temporary402Matches": []
+      },
+      "defaultModel": "gemini-4-hydrogen",
+      "models": [
+        {
+          "id": "gemini-3.5-flash-lite",
+          "name": "Gemini 3.5 Flash-Lite",
+          "level": "save_money",
+          "inputMicrosUsd": 300000,
+          "outputMicrosUsd": 2500000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "gemini-4-hydrogen",
+          "name": "Gemini 4 Hydrogen",
+          "level": "recommended",
+          "inputMicrosUsd": 1500000,
+          "outputMicrosUsd": 7500000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "reasoning": {
+            "kind": "gemini_level",
+            "value": "medium"
+          },
+          "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "gemini-4-hydrogen",
+          "name": "Gemini 4 Hydrogen (High)",
+          "level": "strongest",
+          "inputMicrosUsd": 1500000,
+          "outputMicrosUsd": 7500000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "reasoning": {
+            "kind": "gemini_level",
+            "value": "high"
+          },
+          "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
+          "checkedAt": "2026-12-27"
+        }
+      ]
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "wire": "openai_chat",
+      "host": "api.deepseek.com",
+      "local": false,
+      "paths": {
+        "chat": "/v1/chat/completions",
+        "models": "/v1/models",
+        "limit": "/user/balance"
+      },
+      "auth": {
+        "kind": "header",
+        "header": "Authorization",
+        "prefix": "Bearer ",
+        "extraHeaders": {}
+      },
+      "keyPrefixes": [
+        { "prefix": "sk-", "certain": false }
+      ],
+      "refusedPrefixes": [],
+      "keyChars": "alnum_dash_underscore",
+      "keyHintPrefix": "sk-",
+      "keyPage": "https://platform.deepseek.com/api_keys",
+      "limitPage": "https://platform.deepseek.com/top_up",
+      "limitReader": "deepseek_balance",
+      "dataNote": {
+        "id": "deepseek_api_terms",
+        "sourceUrl": "https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html",
+        "checkedAt": "2026-12-27",
+        "summary": "DeepSeek processes requests on DeepSeek servers under the DeepSeek Open Platform terms."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_tokens",
+        "storeFalse": false,
+        "includeUsage": true,
+        "extraBody": {}
+      },
+      "stopCodes": {
+        "sourceUrl": "https://api-docs.deepseek.com/quick_start/error_codes",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [402],
+        "noCreditMatches": [],
+        "declinedMatches": [],
+        "temporary402Matches": []
+      },
+      "defaultModel": "deepseek-flash",
+      "models": [
+        {
+          "id": "deepseek-flash",
+          "name": "DeepSeek Flash (fast)",
+          "level": "save_money",
+          "inputMicrosUsd": 300000,
+          "outputMicrosUsd": 1200000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "reasoning": {
+            "kind": "deepseek_thinking",
+            "value": "none",
+            "enabled": false
+          },
+          "sourceUrl": "https://api-docs.deepseek.com/quick_start/pricing",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "deepseek-flash",
+          "name": "DeepSeek Flash",
+          "level": "recommended",
+          "inputMicrosUsd": 300000,
+          "outputMicrosUsd": 1200000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "reasoning": {
+            "kind": "deepseek_thinking",
+            "value": "high",
+            "enabled": true
+          },
+          "sourceUrl": "https://api-docs.deepseek.com/quick_start/pricing",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "deepseek-flash",
+          "name": "DeepSeek Flash",
+          "level": "strongest",
+          "inputMicrosUsd": 300000,
+          "outputMicrosUsd": 1200000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "reasoning": {
+            "kind": "deepseek_thinking",
+            "value": "high",
+            "enabled": true
+          },
+          "sourceUrl": "https://api-docs.deepseek.com/quick_start/pricing",
+          "checkedAt": "2026-12-27"
+        }
+      ]
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "wire": "openai_chat",
+      "host": "openrouter.ai",
+      "local": false,
+      "paths": {
+        "chat": "/api/v1/chat/completions",
+        "models": "/api/v1/models",
+        "test": "/api/v1/key",
+        "limit": "/api/v1/key"
+      },
+      "auth": {
+        "kind": "header",
+        "header": "Authorization",
+        "prefix": "Bearer ",
+        "extraHeaders": {}
+      },
+      "keyPrefixes": [
+        { "prefix": "sk-or-", "certain": true }
+      ],
+      "refusedPrefixes": [],
+      "keyChars": "alnum_dash_underscore",
+      "keyHintPrefix": "sk-or-",
+      "keyPage": "https://openrouter.ai/settings/keys",
+      "limitPage": "https://openrouter.ai/settings/keys",
+      "limitReader": "openrouter_key",
+      "dataNote": {
+        "id": "openrouter_zero_retention",
+        "sourceUrl": "https://openrouter.ai/docs/guides/privacy/logging",
+        "checkedAt": "2026-12-27",
+        "summary": "OpenRouter routes requests to the selected model provider. Manut sends provider.data_collection: deny so only zero-collection providers are used."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_tokens",
+        "storeFalse": false,
+        "includeUsage": true,
+        "extraBody": {
+          "provider": {
+            "data_collection": "deny"
+          }
+        }
+      },
+      "stopCodes": {
+        "sourceUrl": "https://openrouter.ai/docs/api-reference/errors",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [402],
+        "noCreditMatches": [],
+        "declinedMatches": [],
+        "temporary402Matches": ["openrouter_in_flight_budget"]
+      },
+      "defaultModel": "anthropic/claude-sonnet-5.6",
+      "models": [
+        {
+          "id": "google/gemini-3.5-flash-lite",
+          "name": "Gemini 3.5 Flash-Lite",
+          "level": "save_money",
+          "inputMicrosUsd": 300000,
+          "outputMicrosUsd": 2500000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "sourceUrl": "https://openrouter.ai/models",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "anthropic/claude-sonnet-5.6",
+          "name": "Claude Sonnet 5.6",
+          "level": "recommended",
+          "inputMicrosUsd": 2000000,
+          "outputMicrosUsd": 10000000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "sourceUrl": "https://openrouter.ai/models",
+          "checkedAt": "2026-12-27"
+        },
+        {
+          "id": "anthropic/claude-opus-5.6",
+          "name": "Claude Opus 5.6",
+          "level": "strongest",
+          "inputMicrosUsd": 4000000,
+          "outputMicrosUsd": 20000000,
+          "maxOutputTokens": 8000,
+          "contextTokens": 1000000,
+          "sourceUrl": "https://openrouter.ai/models",
+          "checkedAt": "2026-12-27"
+        }
+      ]
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "wire": "ollama_chat",
+      "host": "127.0.0.1:11434",
+      "local": true,
+      "paths": {
+        "chat": "/api/chat",
+        "models": "/api/tags"
+      },
+      "auth": {
+        "kind": "none",
+        "extraHeaders": {}
+      },
+      "keyPrefixes": [],
+      "refusedPrefixes": [],
+      "keyChars": "alnum_dash_underscore",
+      "keyHintPrefix": "",
+      "keyPage": "",
+      "limitPage": "",
+      "limitReader": "none",
+      "dataNote": {
+        "id": "local_ollama",
+        "sourceUrl": "https://docs.ollama.com/api",
+        "checkedAt": "2026-12-27",
+        "summary": "Local models run on this computer at 127.0.0.1:11434. Models marked Ollama Cloud send your messages to Ollama's cloud."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_tokens",
+        "storeFalse": false,
+        "includeUsage": true,
+        "extraBody": {}
+      },
+      "stopCodes": {
+        "sourceUrl": "https://docs.ollama.com/api",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [],
+        "noCreditMatches": [],
+        "declinedMatches": [],
+        "temporary402Matches": []
+      },
+      "defaultModel": "",
+      "models": []
+    },
+    {
+      "id": "lmstudio",
+      "name": "LM Studio",
+      "wire": "openai_chat",
+      "host": "127.0.0.1:1234",
+      "local": true,
+      "paths": {
+        "chat": "/v1/chat/completions",
+        "models": "/v1/models"
+      },
+      "auth": {
+        "kind": "none",
+        "extraHeaders": {}
+      },
+      "keyPrefixes": [],
+      "refusedPrefixes": [],
+      "keyChars": "alnum_dash_underscore",
+      "keyHintPrefix": "",
+      "keyPage": "",
+      "limitPage": "",
+      "limitReader": "none",
+      "dataNote": {
+        "id": "local_lmstudio",
+        "sourceUrl": "https://lmstudio.ai/docs/app/api/endpoints/openai",
+        "checkedAt": "2026-12-27",
+        "summary": "Runs on this computer at 127.0.0.1:1234. Your messages stay on this computer."
+      },
+      "requestOptions": {
+        "tokenLimitField": "max_tokens",
+        "storeFalse": false,
+        "includeUsage": true,
+        "extraBody": {}
+      },
+      "stopCodes": {
+        "sourceUrl": "https://lmstudio.ai/docs/app/api/endpoints/openai",
+        "checkedAt": "2026-12-27",
+        "noCreditHttp": [],
+        "noCreditMatches": [],
+        "declinedMatches": [],
+        "temporary402Matches": []
+      },
+      "defaultModel": "",
+      "models": []
+    }
+  ]
+}

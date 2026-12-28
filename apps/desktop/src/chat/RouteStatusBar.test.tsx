@@ -308,6 +308,51 @@ describe("RouteStatusBar pre-send readiness and draft retention (UX G03, #1112)"
     expect(text("route-workspace")).toBe("Practice");
     expect(text("route-readiness")).toBe("Key status unknown");
   });
+
+  it("recognizes catalog providers (Gemini, DeepSeek, OpenRouter) as previous routes when switching away (item 396)", async () => {
+    const nobody = {
+      who: () => ({ model: "", provider: "" }),
+      onWho: () => () => {},
+      onBox: () => () => {},
+      ready: async () => {},
+      close: () => {},
+      closeAll: () => {},
+      box: () => ({}) as AgentBox,
+    } as unknown as BuddyMind;
+    const shop = "ws-1";
+    for (const [provider, label] of [
+      ["gemini", "Google Gemini"],
+      ["deepseek", "DeepSeek"],
+      ["openrouter", "OpenRouter"],
+    ] as const) {
+      const keyed = {
+        ownKeyStatus: async () => ({ [provider]: true }),
+        ownKeyChat: async () => 1,
+        ownKeyStop: async () => {},
+      } as unknown as OwnKeyHost;
+      const mind = new ChoosingBuddy(nobody, new KeyBuddy(() => keyed), {
+        choice: () => ({ runtime: "own", provider }),
+        keys: async () => ({ [provider]: true }),
+        hosted: async () => false,
+      });
+      try {
+        mind.send(
+          { key: "buddy", text: "hi", before: [], prompt: "", routeScope: routeScope(shop, "buddy") },
+          { step: () => {}, say: () => {}, ask: () => {}, question: () => {}, withdrawn: () => {}, end: () => {} },
+        );
+        await vi.waitFor(() => expect(lastRoute(routeScope(shop, "buddy"))).toBe(provider));
+        await act(async () => {
+          setAiChoice({ runtime: "sample", provider });
+        });
+        await renderWithComposer({ ownKeyStatus: async () => ({ [provider]: true }), agents: async () => [] });
+        expect(text("route-detail")).toBe(`Responder changed from ${label} (your key) to Practice sample. Review before sending.`);
+      } finally {
+        await act(async () => {
+          mind.closeAll();
+        });
+      }
+    }
+  });
 });
 
 describe("the line stands only while it has something to say (item 382d)", () => {

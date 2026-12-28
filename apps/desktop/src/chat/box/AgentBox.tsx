@@ -14,7 +14,7 @@ import { pauseStep } from "../../pages/pause";
 import { listText, t, tx, type Key } from "../../i18n";
 import { modeLabel, skipsEveryAsk } from "../../sessions/controls";
 import { BUDDY_BYPASS, buddyFolder } from "../../runtime/mock/buddy";
-import { aiChoice, onAiChoice, PROVIDER_NAME, type AiChoice } from "../../runtime/ownKey";
+import { aiChoice, onAiChoice, providerName, type AiChoice } from "../../runtime/ownKey";
 import { boxUsage } from "../../runtime/providerRoute";
 import { ModelMenu } from "./ModelMenu";
 import { ApprovalMenu } from "./ApprovalMenu";
@@ -132,7 +132,7 @@ function chosenAi(choice: AiChoice): Pick<AgentBox, "agent" | "label"> | null {
     case "agent":
       return null;
     case "own":
-      return { agent: choice.provider, label: t("bai.who", { provider: PROVIDER_NAME[choice.provider] }) };
+      return { agent: choice.provider, label: t("bai.who", { provider: providerName(choice.provider) }) };
     case "hosted":
       return { agent: "manut", label: t("bai.hosted") };
     case "sample":

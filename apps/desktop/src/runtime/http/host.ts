@@ -495,6 +495,7 @@ export class HttpHost {
 
   private stop(): void {
     this.running = false;
+    this.reading = null;
     this.feeds?.stop();
     this.clearTimer();
     this.offSession?.();
@@ -519,6 +520,7 @@ export class HttpHost {
     if (s.kind === "signed_in") {
       if (this.link !== "open") void this.cycle();
     } else if (s.kind === "signed_out" || s.kind === "no_keychain") {
+      this.reading = null;
       this.feeds?.stop();
       this.clearTimer();
       this.snapshot = null;
@@ -553,30 +555,47 @@ export class HttpHost {
     await this.read();
   }
 
-  /** One read at a time: every caller that asks while one runs gets its answer. */
+  /** One read at a time per session: every caller in the same session gets its answer; sign-out detaches it. */
   private read(): Promise<ShopRead> {
-    return (this.reading ??= this.fetchShop());
+    if (this.reading) return this.reading;
+    const run = this.fetchShop(() => {
+      if (this.reading === run) this.reading = null;
+    });
+    this.reading = run;
+    return run;
   }
 
   /** A read that starts after now. One already on its way may have been asked before what just changed (an answer), so it
    *  is waited out first. */
   private async refresh(): Promise<void> {
+    const chain = this.session.signInChain;
     const before = this.reading;
     if (before) await before;
-    if (this.running) await this.read();
+    if (this.running && chain === this.session.signInChain) await this.read();
   }
 
-  private async fetchShop(): Promise<ShopRead> {
-    // Taken before the request goes out: a sign-out while it is on its way makes the ticket stale, and the cache then
-    // refuses to keep what the request brings back.
+  private async fetchShop(clearReading: () => void): Promise<ShopRead> {
+    // Taken before the request goes out: a sign-out or a new sign-in while it is on its way moves `chain` and
+    // `forgotten`, so a late read from the previous session can never apply to the next person's session.
+    const chain = this.session.signInChain;
+    const forgotten = this.forgotten;
     const ticket = this.disk?.ticket();
     let r: ShopRead;
     let standIn: StandIn | null = null;
     try {
-      r = await this.readAll();
-      if (!r.ok && r.failure !== "signed_out") standIn = await this.standIn();
+      r = await this.readAll(chain, forgotten);
+      if (chain !== this.session.signInChain || forgotten !== this.forgotten) {
+        return { ok: false, failure: "signed_out" };
+      }
+      if (!r.ok && r.failure !== "signed_out") {
+        standIn = await this.standIn();
+        if (chain !== this.session.signInChain || forgotten !== this.forgotten) {
+          return { ok: false, failure: "signed_out" };
+        }
+      }
     } finally {
-      this.reading = null;
+      // Must clear before `this.onFeedPing()` below so a ping that arrived mid-read starts its follow-up read.
+      clearReading();
     }
     // In the step that takes the read, so no page Show older adds in between can be missed: what it read stays, and what the new
     // read pushed out of the newest tasks joins it (older.ts).
@@ -585,7 +604,7 @@ export class HttpHost {
     // when the API answered (`onFeedPing`). One that came during a failed read is the host's retries' to answer.
     const pinged = this.pinged;
     this.pinged = false;
-    this.apply(r, standIn, ticket);
+    this.apply(r, standIn, ticket, chain);
     if (pinged) this.onFeedPing();
     return r;
   }
@@ -606,20 +625,26 @@ export class HttpHost {
   /** One read of what the screens show: the person's shops first. In none, the signed-in tenant as before shops; in
    *  some, each one's asks with its own session, and the one viewed as the pages' shop. A shop the person's place in
    *  ended on the way is said so at once (`depart`), whatever else the read finds. */
-  private async readAll(): Promise<ShopRead> {
+  private async readAll(chain: number, forgotten: number): Promise<ShopRead> {
+    const stale = () => chain !== this.session.signInChain || forgotten !== this.forgotten;
     let listed = await listShops(this.session);
+    if (stale()) return { ok: false, failure: "signed_out" };
     if (!listed.ok) return { ok: false, failure: listed.failure };
     let read = await this.shopSessions.readAll(listed.shops);
+    if (stale()) return { ok: false, failure: "signed_out" };
     this.depart(read.left, listed.shops);
     // After the departures of this very read are recorded, so a shop the person's place in ended on the way, which the list
     // already leaves out, can never read as "in none" and make a new one in its place.
     if (read.ok && (await this.landInFirst(listed.shops))) {
+      if (stale()) return { ok: false, failure: "signed_out" };
       listed = await listShops(this.session);
+      if (stale()) return { ok: false, failure: "signed_out" };
       if (!listed.ok) return { ok: false, failure: listed.failure };
       // A "has a workspace" answer can come while the other device's make is still counting, when the list does not have it
       // yet. If that make then fails and gives its slot back, nobody asks again, so the next read asks once more.
       if (!listed.shops.length) this.firstAsked = false;
       read = await this.shopSessions.readAll(listed.shops);
+      if (stale()) return { ok: false, failure: "signed_out" };
       this.depart(read.left, listed.shops);
     }
     if (!read.ok) return { ok: false, failure: read.failure };
@@ -636,8 +661,11 @@ export class HttpHost {
    *  leaves the screens as they were for someone in no workspace. */
   private async landInFirst(shops: readonly ShopRow[]): Promise<boolean> {
     if (!this.asksFirst || shops.length || this.firstAsked || this.departed.length) return false;
+    const chain = this.session.signInChain;
+    const forgotten = this.forgotten;
     this.firstAsked = true;
     const made = await this.shopSessions.first({ name: t("signup.name"), ownerName: t("signup.ownerName") });
+    if (chain !== this.session.signInChain || forgotten !== this.forgotten) return false;
     if (made.kind === "made") {
       this.viewing = made.shop.id;
       return true;
@@ -734,7 +762,7 @@ export class HttpHost {
     return s.kind === "signed_in" ? s.tenant : null;
   }
 
-  private apply(r: ShopRead, standIn: StandIn | null, ticket: number | undefined): void {
+  private apply(r: ShopRead, standIn: StandIn | null, ticket: number | undefined, chain: number): void {
     if (!this.running) return;
     if (!r.ok && r.failure === "signed_out") {
       this.snapshot = null;
@@ -743,9 +771,9 @@ export class HttpHost {
       this.clearTimer();
       return;
     }
-    // A read that finished after the session ended (the person signed out while it was on its way) says nothing about the
+    // A read that finished after the session ended or switched to another person's sign-in says nothing about the
     // shop any more: it neither shows nor is kept.
-    if (this.session.state.kind !== "signed_in") return;
+    if (this.session.state.kind !== "signed_in" || chain !== this.session.signInChain) return;
     if (!r.ok) {
       this.snapshot = standIn?.snapshot ?? null;
       if (standIn?.snapshot?.viewing) this.viewing = standIn.snapshot.viewing;
