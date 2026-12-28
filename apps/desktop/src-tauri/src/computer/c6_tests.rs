@@ -1479,6 +1479,246 @@ fn lock_and_warm_macos_vision() -> std::sync::MutexGuard<'static, ()> {
     guard
 }
 
+const MAX_TRANSIENT_VISION_ATTEMPTS: u64 = 3;
+
+#[cfg(target_os = "macos")]
+const HOST_TRANSIENT_VISION_ATTEMPTS: u64 = MAX_TRANSIENT_VISION_ATTEMPTS;
+#[cfg(not(target_os = "macos"))]
+const HOST_TRANSIENT_VISION_ATTEMPTS: u64 = 1;
+
+/// Returns `true` only for the two transient runtime Vision messages emitted when live CPU
+/// contention exceeds the 1-second scan cap or a prior detached Vision scan is still finishing.
+/// Deliberately returns `false` for zero-budget timeouts, unexpected failures, decode errors, and
+/// empty strings so real failures are never masked by a test retry.
+fn is_transient_vision_timeout(why: &str) -> bool {
+    why.contains("picture link check took longer than 1 second")
+        || why.contains("a previous picture link check is still finishing")
+}
+
+fn look_hit_transient_vision_timeout(out: &Reply) -> bool {
+    !out.error
+        && out.image.is_none()
+        && out.text.rsplit_once("No picture: ").is_some_and(|(_, why)| is_transient_vision_timeout(why))
+}
+
+fn snap_hit_transient_vision_timeout(taken: &super::snap::Taken) -> bool {
+    matches!(
+        taken,
+        super::snap::Taken::Snapshot(sn)
+            if sn.picture.is_none()
+                && sn.no_picture_why.as_deref().is_some_and(is_transient_vision_timeout)
+    )
+}
+
+/// Runs `op` up to `max_attempts` total times, invoking `on_retry(attempt)` between attempts only
+/// while `should_retry` reports a transient Vision timeout.
+fn retry_on_transient_vision_timeout<T>(
+    max_attempts: u64,
+    mut op: impl FnMut() -> T,
+    mut should_retry: impl FnMut(&T) -> bool,
+    mut on_retry: impl FnMut(u64),
+) -> T {
+    let mut attempt = 1u64;
+    loop {
+        let out = op();
+        if !should_retry(&out) || attempt >= max_attempts {
+            return out;
+        }
+        on_retry(attempt);
+        attempt += 1;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn sleep_transient_vision_backoff(attempt: u64) {
+    // Pause briefly so CPU contention and any detached `computer-vision` thread finish and release
+    // `ACTIVE_VISION_SCANS` before retrying.
+    std::thread::sleep(Duration::from_millis(250 * attempt));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sleep_transient_vision_backoff(_attempt: u64) {}
+
+/// Runs `get_app_state { picture: true }` with bounded retries on macOS when a live Vision scan
+/// hits a transient 1-second timeout or concurrency-slot contention. On non-macOS hosts this runs
+/// once with zero retries.
+fn look_with_picture_retrying_transient_vision_timeout(r: &Room, app: &str) -> Reply {
+    retry_on_transient_vision_timeout(
+        HOST_TRANSIENT_VISION_ATTEMPTS,
+        || look_with_picture(r, app),
+        look_hit_transient_vision_timeout,
+        sleep_transient_vision_backoff,
+    )
+}
+
+/// Runs `snap::take(desk, true)` with bounded retries on macOS when a live Vision scan hits a
+/// transient 1-second timeout or concurrency-slot contention. On non-macOS hosts this runs once
+/// with zero retries.
+fn take_snapshot_retrying_transient_vision_timeout(desk: &dyn Desk) -> super::snap::Taken {
+    retry_on_transient_vision_timeout(
+        HOST_TRANSIENT_VISION_ATTEMPTS,
+        || super::snap::take(desk, true),
+        snap_hit_transient_vision_timeout,
+        sleep_transient_vision_backoff,
+    )
+}
+
+/// Verifies `is_transient_vision_timeout` matches only the two transient runtime Vision messages
+/// and that the bounded retry helper retries only those transient failures without masking real
+/// errors or zero-budget fail-closed timeouts.
+#[test]
+fn is_transient_vision_timeout_matches_only_transient_runtime_messages() {
+    assert!(is_transient_vision_timeout(
+        "picture link check took longer than 1 second, so no picture was sent."
+    ));
+    assert!(is_transient_vision_timeout(
+        "a previous picture link check is still finishing, so no picture was sent."
+    ));
+    assert!(is_transient_vision_timeout(
+        "No picture: picture link check took longer than 1 second, so no picture was sent."
+    ));
+    assert!(is_transient_vision_timeout(
+        "No picture: a previous picture link check is still finishing, so no picture was sent."
+    ));
+
+    for non_transient in [
+        "picture link check timed out after 1 second, so no picture was sent.",
+        "No picture: picture link check timed out after 1 second, so no picture was sent.",
+        "picture link check failed unexpectedly, so no picture was sent.",
+        "Could not start the picture link check, so no picture was sent.",
+        "Vision raised an exception while scanning the picture, so no picture was sent.",
+        "macOS has not given Manut AI Screen capture. The person can turn it on in Settings › Computer.",
+        "decode error: corrupt PNG",
+        "",
+    ] {
+        assert!(
+            !is_transient_vision_timeout(non_transient),
+            "must not treat non-transient reason as retryable: {non_transient:?}"
+        );
+    }
+
+    // Look path: transient timeout then slot saturation then success retries up to the bounded cap.
+    let s_look_ok = Arc::new(Stand::new());
+    let look_calls = Arc::new(AtomicUsize::new(0));
+    let look_calls_cb = look_calls.clone();
+    s_look_ok.on_vision_scan(Some(Arc::new(move |_frame, _budget| {
+        match look_calls_cb.fetch_add(1, Ordering::SeqCst) {
+            0 => Err("picture link check took longer than 1 second, so no picture was sent.".into()),
+            1 => Err("a previous picture link check is still finishing, so no picture was sent.".into()),
+            _ => Ok(Vec::new()),
+        }
+    })));
+    let r_look_ok = room_with(s_look_ok);
+    let mut look_backoffs = Vec::new();
+    let look_out = retry_on_transient_vision_timeout(
+        MAX_TRANSIENT_VISION_ATTEMPTS,
+        || look_with_picture(&r_look_ok, "TextEdit"),
+        look_hit_transient_vision_timeout,
+        |attempt| look_backoffs.push(attempt),
+    );
+    assert!(look_out.image.is_some(), "expected PNG after transient retries: {}", look_out.text);
+    assert_eq!(look_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(look_backoffs, vec![1, 2]);
+
+    // Look path: zero-budget timeout message is never retried.
+    let s_look_zero = Arc::new(Stand::new());
+    let look_zero_calls = Arc::new(AtomicUsize::new(0));
+    let look_zero_cb = look_zero_calls.clone();
+    s_look_zero.on_vision_scan(Some(Arc::new(move |_frame, _budget| {
+        look_zero_cb.fetch_add(1, Ordering::SeqCst);
+        Err("picture link check timed out after 1 second, so no picture was sent.".into())
+    })));
+    let r_look_zero = room_with(s_look_zero);
+    let mut look_zero_backoffs = Vec::new();
+    let look_zero_out = retry_on_transient_vision_timeout(
+        MAX_TRANSIENT_VISION_ATTEMPTS,
+        || look_with_picture(&r_look_zero, "TextEdit"),
+        look_hit_transient_vision_timeout,
+        |attempt| look_zero_backoffs.push(attempt),
+    );
+    assert!(look_zero_out.image.is_none());
+    assert_eq!(look_zero_calls.load(Ordering::SeqCst), 1);
+    assert!(look_zero_backoffs.is_empty());
+
+    // Snapshot path: transient timeout then success recovers cleanly.
+    let s_snap_ok = Arc::new(Stand::new());
+    let snap_ok_calls = Arc::new(AtomicUsize::new(0));
+    let snap_ok_cb = snap_ok_calls.clone();
+    s_snap_ok.on_vision_scan(Some(Arc::new(move |_frame, _budget| {
+        if snap_ok_cb.fetch_add(1, Ordering::SeqCst) == 0 {
+            Err("picture link check took longer than 1 second, so no picture was sent.".into())
+        } else {
+            Ok(Vec::new())
+        }
+    })));
+    let mut snap_ok_backoffs = Vec::new();
+    let snap_ok_taken = retry_on_transient_vision_timeout(
+        MAX_TRANSIENT_VISION_ATTEMPTS,
+        || super::snap::take(s_snap_ok.as_ref(), true),
+        snap_hit_transient_vision_timeout,
+        |attempt| snap_ok_backoffs.push(attempt),
+    );
+    let super::snap::Taken::Snapshot(sn_ok) = snap_ok_taken else {
+        panic!("expected snapshot: {snap_ok_taken:?}");
+    };
+    assert!(sn_ok.picture.is_some() && !sn_ok.no_picture);
+    assert_eq!(snap_ok_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(snap_ok_backoffs, vec![1]);
+
+    // Snapshot path: persistent transient timeouts stop at MAX_TRANSIENT_VISION_ATTEMPTS and
+    // preserve `no_picture` and `no_picture_why`.
+    let s_snap_cap = Arc::new(Stand::new());
+    let snap_cap_calls = Arc::new(AtomicUsize::new(0));
+    let snap_cap_cb = snap_cap_calls.clone();
+    s_snap_cap.on_vision_scan(Some(Arc::new(move |_frame, _budget| {
+        snap_cap_cb.fetch_add(1, Ordering::SeqCst);
+        Err("a previous picture link check is still finishing, so no picture was sent.".into())
+    })));
+    let mut snap_cap_backoffs = Vec::new();
+    let snap_cap_taken = retry_on_transient_vision_timeout(
+        MAX_TRANSIENT_VISION_ATTEMPTS,
+        || super::snap::take(s_snap_cap.as_ref(), true),
+        snap_hit_transient_vision_timeout,
+        |attempt| snap_cap_backoffs.push(attempt),
+    );
+    let super::snap::Taken::Snapshot(sn_cap) = snap_cap_taken else {
+        panic!("expected snapshot: {snap_cap_taken:?}");
+    };
+    assert!(sn_cap.picture.is_none() && sn_cap.no_picture);
+    assert_eq!(
+        sn_cap.no_picture_why.as_deref(),
+        Some("a previous picture link check is still finishing, so no picture was sent.")
+    );
+    assert_eq!(snap_cap_calls.load(Ordering::SeqCst), MAX_TRANSIENT_VISION_ATTEMPTS as usize);
+    assert_eq!(snap_cap_backoffs, vec![1, 2]);
+
+    // Snapshot path: unexpected non-transient failure is never retried.
+    let s_snap_err = Arc::new(Stand::new());
+    let snap_err_calls = Arc::new(AtomicUsize::new(0));
+    let snap_err_cb = snap_err_calls.clone();
+    s_snap_err.on_vision_scan(Some(Arc::new(move |_frame, _budget| {
+        snap_err_cb.fetch_add(1, Ordering::SeqCst);
+        Err("picture link check failed unexpectedly, so no picture was sent.".into())
+    })));
+    let mut snap_err_backoffs = Vec::new();
+    let snap_err_taken = retry_on_transient_vision_timeout(
+        MAX_TRANSIENT_VISION_ATTEMPTS,
+        || super::snap::take(s_snap_err.as_ref(), true),
+        snap_hit_transient_vision_timeout,
+        |attempt| snap_err_backoffs.push(attempt),
+    );
+    let super::snap::Taken::Snapshot(sn_err) = snap_err_taken else {
+        panic!("expected snapshot: {snap_err_taken:?}");
+    };
+    assert!(sn_err.picture.is_none() && sn_err.no_picture);
+    assert_eq!(
+        sn_err.no_picture_why.as_deref(),
+        Some("picture link check failed unexpectedly, so no picture was sent.")
+    );
+    assert_eq!(snap_err_calls.load(Ordering::SeqCst), 1);
+    assert!(snap_err_backoffs.is_empty());
+}
+
 /// A clean window with no links and no sensitive fields comes back completely unpainted (pixel-for-pixel identical)
 /// through both `get_app_state { picture: true }` and `snap::take` (including on-device Apple Vision on macOS).
 #[test]
@@ -1523,15 +1763,21 @@ fn clean_window_comes_back_unpainted_in_look_and_snap() {
     s.on_vision_scan(Some(Arc::new(|frame, budget| super::vision::macos::scan_links_in_frame(frame, budget))));
 
     let r = room_with(s.clone());
-    let out = look_with_picture(&r, "TextEdit");
+    let out = look_with_picture_retrying_transient_vision_timeout(&r, "TextEdit");
     let png = out.image.unwrap_or_else(|| panic!("expected clean window PNG: {}", out.text));
     let (w, h, px) = decode_stored_png_rgba(&png).unwrap();
     assert_eq!((w, h), (600, 400));
     assert_eq!(px, expected_pixels, "clean window picture must come back completely unpainted");
 
-    let snap_taken = super::snap::take(s.as_ref(), true);
+    let snap_taken = take_snapshot_retrying_transient_vision_timeout(s.as_ref());
     let super::snap::Taken::Snapshot(sn) = snap_taken else { panic!("expected snapshot: {snap_taken:?}") };
-    let sn_png = data_encoding::BASE64.decode(sn.picture.expect("expected clean snapshot PNG").as_bytes()).unwrap();
+    let sn_picture = sn.picture.as_deref().unwrap_or_else(|| {
+        panic!(
+            "expected clean snapshot PNG (no_picture={}, no_picture_why={:?})",
+            sn.no_picture, sn.no_picture_why
+        )
+    });
+    let sn_png = data_encoding::BASE64.decode(sn_picture.as_bytes()).unwrap();
     let (sw, sh, spx) = decode_stored_png_rgba(&sn_png).unwrap();
     assert_eq!((sw, sh), (600, 400));
     assert_eq!(spx, expected_pixels, "clean snapshot picture must come back completely unpainted");
@@ -1785,7 +2031,7 @@ fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
 
         // Path 1: `get_app_state { picture: true }`
         let r = room_with(s.clone());
-        let out = look_with_picture(&r, "TextEdit");
+        let out = look_with_picture_retrying_transient_vision_timeout(&r, "TextEdit");
         assert!(!out.text.contains(probe_tok), "case {case} (kind={kind}): token leaked in look tree: {}", out.text);
         let png = out.image.unwrap_or_else(|| panic!("case {case} (kind={kind}): missing PNG: {}", out.text));
         let (pw, ph, ppx) = decode_stored_png_rgba(&png).unwrap();
@@ -1800,10 +2046,16 @@ fn sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap() {
         }
 
         // Path 2: Snapshot key (`snap::take(..., true)`)
-        let snap_taken = super::snap::take(s.as_ref(), true);
+        let snap_taken = take_snapshot_retrying_transient_vision_timeout(s.as_ref());
         let super::snap::Taken::Snapshot(sn) = snap_taken else { panic!("case {case}: expected snapshot: {snap_taken:?}") };
         assert!(!sn.text.contains(probe_tok), "case {case} (kind={kind}): token leaked in snapshot text: {}", sn.text);
-        let sn_png = data_encoding::BASE64.decode(sn.picture.expect("expected masked snapshot PNG").as_bytes()).unwrap();
+        let sn_picture = sn.picture.as_deref().unwrap_or_else(|| {
+            panic!(
+                "case {case} (kind={kind}): expected masked snapshot PNG (no_picture={}, no_picture_why={:?})",
+                sn.no_picture, sn.no_picture_why
+            )
+        });
+        let sn_png = data_encoding::BASE64.decode(sn_picture.as_bytes()).unwrap();
         let (sw, sh, spx) = decode_stored_png_rgba(&sn_png).unwrap();
         let after_snap = read_all_strings(&RgbaFrame { width: sw, height: sh, region, pixels: spx }).expect("post-mask snap Vision read");
         let after_snap_joined = after_snap.join(" ");
