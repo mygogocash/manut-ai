@@ -37,6 +37,8 @@ export function workspaceInitial(name: string): string {
 export function WorkspaceMenu(p: WorkspaceMenuProps) {
   const shown = p.name.trim() || t("shops.yourShop");
   const items = shopItems(p.list, p.current);
+  const activeIdx = Math.max(0, items.findIndex((i) => i.current));
+  const activeTone = activeIdx % 5 === 0 ? "" : ` sb-ws-av-${activeIdx % 5}`;
   const twin = twinRole(items);
   const told = twin ? `${shown} · ${twin}` : shown;
   return (
@@ -51,9 +53,14 @@ export function WorkspaceMenu(p: WorkspaceMenuProps) {
       menuTestId="shop-menu"
       side="down"
       startOpen={p.startOpen}
+      footer={
+        <p className="sb-ws-note" data-testid="ws-separate-note">
+          {t("shops.separateNote")}
+        </p>
+      }
       button={
         <>
-          <span className="sb-ws-sq" aria-hidden="true">
+          <span className={`sb-ws-sq${activeTone}`} aria-hidden="true">
             {workspaceInitial(p.name)}
           </span>
           <span className="sb-ws-n">{shown}</span>
@@ -97,7 +104,7 @@ export function WorkspaceMenu(p: WorkspaceMenuProps) {
           {items.length === 0 && (
             <div className="sb-mi sb-ws-item sb-mi-static" role="menuitemradio" aria-checked="true" aria-disabled="true" data-testid="shop-item">
               <span className="sb-ws-av" aria-hidden="true">
-                {workspaceInitial(shown)}
+                {workspaceInitial(p.name)}
               </span>
               <span className="sb-ws-text">
                 <span className="sb-mi-n">{shown}</span>
@@ -105,9 +112,6 @@ export function WorkspaceMenu(p: WorkspaceMenuProps) {
               <span className="sb-ws-rd on" aria-hidden="true" />
             </div>
           )}
-          <p className="sb-ws-note" data-testid="ws-separate-note">
-            {t("shops.separateNote")}
-          </p>
           <div className="sb-sep" role="separator" />
           <button
             type="button"

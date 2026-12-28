@@ -58,7 +58,7 @@ import {
 } from "./groups";
 import { useKeepFocus } from "./keepFocus";
 import "./palette.css";
-import "../sidebar/shellU1.css";
+import "./paletteU1.css";
 import { usePlaces } from "./places";
 import { memberRoute, moreRoutes, type PaletteCtx, type Row } from "./registry";
 import {

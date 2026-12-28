@@ -22,7 +22,6 @@ import { Fragment, useMemo, type ReactNode } from "react";
 import "./sidebar.css";
 import "../sessions/sessions.css";
 import "./menu.css";
-import "./shellU1.css";
 import { t, type Key, type Lang } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop, leftWords } from "../lib/shops";
@@ -64,6 +63,8 @@ import { MoreMenu } from "./MoreMenu";
 import { AccountMenu } from "./AccountMenu";
 import { useActiveCharacter } from "../runtime/characters";
 import { spentKey, useBudget } from "./budget";
+// Loaded after TeamList and every sidebar sub-module so U1 shell overrides always emit after sidebar.css, menu.css and teamList.css.
+import "./shellU1.css";
 
 export type { RecentItem } from "./ChatList";
 

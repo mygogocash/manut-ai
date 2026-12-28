@@ -41,26 +41,42 @@ describe("the workspace switcher", () => {
   const open = (list: ShopRow[], current: string | null, name = "Northlight Studio") =>
     renderToString(<WorkspaceMenu name={name} list={list} current={current} onSwitch={noop} onNew={noop} startOpen />);
 
-  it("lists the person's workspaces with initial badges, role, radio state and separation note, then New workspace…", () => {
+  it("lists the person's workspaces with initial badges, role, radio state and New workspace…, with the separation note outside role=menu and linked via aria-describedby", () => {
     setLang("en");
     const html = open([A, B], A.id);
-    expect(html).toMatch(/role="menu" aria-label="Your workspaces" data-testid="shop-menu"/);
+    expect(html).toContain('data-testid="shop-menu"');
+    const menuMatch = /<div id="[^"]+" class="sb-pop-menu" role="menu" aria-label="Your workspaces" aria-describedby="([^"]+)">([\s\S]*?)<\/div><div id="([^"]+)" class="sb-pop-foot">([\s\S]*?)<\/div><\/div>/.exec(html);
+    expect(menuMatch).not.toBeNull();
+    const [, describedBy, menuInner, footId, footInner] = menuMatch!;
+    expect(describedBy).toBe(footId);
+    // The separation note lives outside role="menu" (valid WAI-ARIA menu children) and is linked via aria-describedby.
+    expect(menuInner).not.toContain('data-testid="ws-separate-note"');
+    expect(footInner).toContain('data-testid="ws-separate-note"');
     expect(items(html)).toEqual(["shop-item", "shop-item", "ws-new"]);
-    expect(words(html)).toMatch(/N Northlight Studio Owner R Ran Pa Noi Helper Each workspace keeps its own team, memory and budget separate\. New workspace…$/);
+    expect(words(html)).toMatch(/N Northlight Studio Owner R Ran Pa Noi Helper New workspace… Each workspace keeps its own team, memory and budget separate\.$/);
     expect(html).toMatch(/role="menuitemradio" aria-checked="true" class="sb-mi sb-ws-item" data-testid="shop-item"><span class="sb-ws-av" aria-hidden="true">N<\/span>/);
     expect(html).toMatch(/<span class="sb-ws-rd on" aria-hidden="true"><\/span><\/button>/);
     expect(html).toMatch(/role="menuitemradio" aria-checked="false" class="sb-mi sb-ws-item" data-testid="shop-item"><span class="sb-ws-av sb-ws-av-1" aria-hidden="true">R<\/span>/);
     expect(html).toMatch(/<span class="sb-ws-rd" aria-hidden="true"><\/span><\/button>/);
-    expect(html).toContain('data-testid="ws-separate-note"');
     // New workspace… is set apart by a divider
     expect(html).toMatch(/<div class="sb-sep" role="separator"><\/div><button[^>]*data-testid="ws-new"/);
   });
 
-  it("names the one workspace of a runtime that lists none, ticked, so the menu says where the person is", () => {
+  it("matches the active trigger badge colour to the selected workspace row", () => {
+    setLang("en");
+    const firstActive = open([A, B], A.id, A.name);
+    expect(firstActive).toContain('<span class="sb-ws-sq" aria-hidden="true">N</span>');
+    const secondActive = open([A, B], B.id, B.name);
+    expect(secondActive).toContain('<span class="sb-ws-sq sb-ws-av-1" aria-hidden="true">R</span>');
+  });
+
+  it("names the one workspace of a runtime that lists none, ticked, with consistent M initial when unnamed", () => {
     setLang("en");
     const html = open([], null, "");
     expect(html).toMatch(/aria-checked="true" aria-disabled="true" data-testid="shop-item"/);
-    expect(words(html)).toMatch(/Your workspace Each workspace keeps its own team, memory and budget separate\. New workspace…$/);
+    expect(html).toContain('<span class="sb-ws-sq" aria-hidden="true">M</span>');
+    expect(html).toContain('<span class="sb-ws-av" aria-hidden="true">M</span>');
+    expect(words(html)).toMatch(/M Your workspace New workspace… Each workspace keeps its own team, memory and budget separate\.$/);
   });
 
   it("puts the workspace's first letter in its square, and M for one with no name yet", () => {
