@@ -171,12 +171,12 @@ fn strip_comments(src: &str) -> String {
 
         // Byte or char literal (for example `b'"'` or `'"'`), without
         // misinterpreting lifetimes like `'a` or `'static`.
-        if bytes[i] == b'\'' {
-            if let Some(end) = char_literal_end(bytes, i) {
-                out.push_str(&src[i..end]);
-                i = end;
-                continue;
-            }
+        if bytes[i] == b'\''
+            && let Some(end) = char_literal_end(bytes, i)
+        {
+            out.push_str(&src[i..end]);
+            i = end;
+            continue;
         }
 
         // Standard string literal

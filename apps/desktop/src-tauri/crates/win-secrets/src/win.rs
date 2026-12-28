@@ -32,8 +32,8 @@ use windows_sys::Win32::Security::{
     OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
     SE_DACL_PRESENT, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
     SECURITY_MAX_SID_SIZE, SUB_CONTAINERS_AND_OBJECTS_INHERIT, SetSecurityDescriptorControl,
-    SetSecurityDescriptorDacl, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenOwner, TokenUser,
-    WinLocalSystemSid,
+    SetSecurityDescriptorDacl, SetSecurityDescriptorOwner, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER,
+    TokenOwner, TokenUser, WinLocalSystemSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE, DeleteFileW,
@@ -384,18 +384,24 @@ impl StrictAcl {
 }
 
 /// Absolute `SECURITY_DESCRIPTOR` whose lifetime is bound at compile time to
-/// the backing [`StrictAcl`].
+/// the backing [`StrictAcl`] and [`ProcessSids`].
 struct ProtectedSd<'a> {
     sd: SECURITY_DESCRIPTOR,
     _acl: PhantomData<&'a StrictAcl>,
+    _sids: PhantomData<&'a ProcessSids>,
 }
 
 impl<'a> ProtectedSd<'a> {
-    fn new(acl: &'a StrictAcl) -> Result<Self, StoreError> {
+    fn new(acl: &'a StrictAcl, sids: &'a ProcessSids) -> Result<Self, StoreError> {
         let mut sd = SECURITY_DESCRIPTOR::default();
         let sd_ptr = (&mut sd as *mut SECURITY_DESCRIPTOR).cast::<c_void>() as PSECURITY_DESCRIPTOR;
         // SAFETY: `sd` is a properly aligned stack-allocated `SECURITY_DESCRIPTOR`.
         if unsafe { InitializeSecurityDescriptor(sd_ptr, SECURITY_DESCRIPTOR_REVISION) } == 0 {
+            return Err(StoreError::PermissionDenied);
+        }
+        // SAFETY: `sids` is borrowed for `'a`, outliving `Self`, and
+        // `sids.user.as_psid()` points to a validated, 8-byte-aligned SID.
+        if unsafe { SetSecurityDescriptorOwner(sd_ptr, sids.user.as_psid(), 0) } == 0 {
             return Err(StoreError::PermissionDenied);
         }
         // SAFETY: `acl` is borrowed for `'a`, outliving `Self`.
@@ -411,6 +417,7 @@ impl<'a> ProtectedSd<'a> {
         Ok(Self {
             sd,
             _acl: PhantomData,
+            _sids: PhantomData,
         })
     }
 
@@ -859,10 +866,10 @@ pub(crate) fn ensure_store_dir(raw_dir: &Path) -> Result<PathBuf, StoreError> {
     if open_existing_dir_no_follow(&dir, READ_CONTROL | FILE_LIST_DIRECTORY)?.is_none() {
         create_missing_parents(&dir)?;
         let strict_acl = StrictAcl::build(&sids, SUB_CONTAINERS_AND_OBJECTS_INHERIT)?;
-        let mut sd = ProtectedSd::new(&strict_acl)?;
+        let mut sd = ProtectedSd::new(&strict_acl, &sids)?;
         let sa = sd.as_security_attributes();
         let wide = to_wide(&dir)?;
-        // SAFETY: `wide` is NUL-terminated UTF-16 and `sa` references live `sd`/`strict_acl`.
+        // SAFETY: `wide` is NUL-terminated UTF-16 and `sa` references live `sd`/`strict_acl`/`sids`.
         if unsafe { CreateDirectoryW(wide.as_ptr(), &sa) } == 0 {
             let err = unsafe { GetLastError() };
             if err != ERROR_ALREADY_EXISTS {
@@ -1003,10 +1010,11 @@ fn acquire_write_lock(dir: &Path, sids: &ProcessSids) -> Result<WriteLock, Store
     let wide = to_wide(&lock_path)?;
 
     let strict_acl = StrictAcl::build(sids, NO_INHERITANCE)?;
-    let mut sd = ProtectedSd::new(&strict_acl)?;
+    let mut sd = ProtectedSd::new(&strict_acl, sids)?;
     let sa = sd.as_security_attributes();
 
-    // SAFETY: `wide` is NUL-terminated UTF-16 and `sa` points to live `sd`.
+    // SAFETY: `wide` is NUL-terminated UTF-16 and `sa` points to live `sd`,
+    // `strict_acl`, and `sids`.
     // `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT` lets us open
     // a junction/directory in `store.lock`'s place and refuse it cleanly.
     let raw = unsafe {
@@ -1575,7 +1583,7 @@ fn write_inner(
     let ciphertext = dpapi_seal(account, value)?;
     let envelope = encode_envelope(&ciphertext)?;
 
-    let mut sd = ProtectedSd::new(&file_acl)?;
+    let mut sd = ProtectedSd::new(&file_acl, &sids)?;
     let sa = sd.as_security_attributes();
 
     // Create a brand-new randomly named temp file in the same folder.

@@ -32,8 +32,8 @@ use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
     CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
     GetSecurityDescriptorControl, GetTokenInformation, INHERITED_ACE, IsValidSid, NO_INHERITANCE,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PRESENT,
-    SE_DACL_PROTECTED, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SE_DACL_PRESENT, SE_DACL_PROTECTED, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
     WinLocalSystemSid, WinWorldSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
@@ -389,6 +389,67 @@ fn assert_dacl_is_only_current_user_and_system(path: &Path) {
         LocalFree(sd as HLOCAL);
         CloseHandle(raw_token);
     }
+}
+
+fn assert_owner_is_current_user(path: &Path) {
+    // Query current user SID (`TokenUser`) from the process token.
+    let mut raw_token: HANDLE = ptr::null_mut();
+    assert_ne!(
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw_token) },
+        0
+    );
+    let mut needed: u32 = 0;
+    unsafe { GetTokenInformation(raw_token, TokenUser, ptr::null_mut(), 0, &mut needed) };
+    assert_eq!(unsafe { GetLastError() }, ERROR_INSUFFICIENT_BUFFER);
+    let words = (needed as usize).div_ceil(size_of::<usize>());
+    let mut token_buf = vec![0usize; words];
+    let ok = unsafe {
+        GetTokenInformation(
+            raw_token,
+            TokenUser,
+            token_buf.as_mut_ptr().cast::<c_void>(),
+            (words * size_of::<usize>()) as u32,
+            &mut needed,
+        )
+    };
+    unsafe {
+        CloseHandle(raw_token);
+    }
+    assert_ne!(ok, 0);
+    let user_sid = unsafe { (*(token_buf.as_ptr().cast::<TOKEN_USER>())).User.Sid };
+    assert_ne!(unsafe { IsValidSid(user_sid) }, 0);
+
+    // Read the object's owner SID back from Windows via GetNamedSecurityInfoW.
+    let wide = to_wide(path);
+    let mut owner_sid: PSID = ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner_sid,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    assert_eq!(
+        status, ERROR_SUCCESS,
+        "GetNamedSecurityInfoW(OWNER) failed for {path:?}"
+    );
+    assert!(!sd.is_null());
+    let valid = !owner_sid.is_null() && unsafe { IsValidSid(owner_sid) } != 0;
+    let owned_by_user = valid && unsafe { EqualSid(owner_sid, user_sid) } != 0;
+    unsafe {
+        LocalFree(sd as HLOCAL);
+    }
+    assert!(valid, "owner SID must be non-null and valid for {path:?}");
+    assert!(
+        owned_by_user,
+        "expected {path:?} to be owned by the current user SID"
+    );
 }
 
 #[test]
@@ -873,6 +934,33 @@ fn folder_dacl_holds_only_current_user_and_system_for_new_and_existing_folders()
     fs::create_dir(&existing_dir).expect("create existing dir with inherited ACL");
     let _store2 = SecretStore::open(&existing_dir).expect("open and tighten existing");
     assert_dacl_is_only_current_user_and_system(&existing_dir);
+}
+
+#[test]
+fn store_folder_lock_and_sealed_file_are_explicitly_owned_by_current_user() {
+    let root = TempRoot::new("explicit-owner");
+    let dir = root.path().join("vault");
+
+    let store = SecretStore::open(&dir).expect("open fresh store");
+    assert_owner_is_current_user(&dir);
+    assert_dacl_is_only_current_user_and_system(&dir);
+
+    store.write("acct", "first-secret").expect("initial write");
+    let lock_path = dir.join("store.lock");
+    let sealed_file = find_only_sealed_file(&dir);
+    assert_owner_is_current_user(&dir);
+    assert_owner_is_current_user(&lock_path);
+    assert_owner_is_current_user(&sealed_file);
+    assert_dacl_is_only_current_user_and_system(&lock_path);
+    assert_dacl_is_only_current_user_and_system(&sealed_file);
+
+    // Atomic replacement also assigns explicit current-user ownership.
+    store.write("acct", "second-secret").expect("replace write");
+    let replaced_file = find_only_sealed_file(&dir);
+    assert_owner_is_current_user(&replaced_file);
+    assert_dacl_is_only_current_user_and_system(&replaced_file);
+    let val = store.read("acct").expect("read replaced");
+    assert_eq!(val.as_deref().map(String::as_str), Some("second-secret"));
 }
 
 #[test]
