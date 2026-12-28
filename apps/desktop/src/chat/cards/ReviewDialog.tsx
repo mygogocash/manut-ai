@@ -66,7 +66,9 @@ export function canOpenReviewDialog(item: ApprovalItem): boolean {
 function effectLabel(item: ApprovalItem): string {
   const isReply = item.approvalKind === "reply" || item.approvalKind === "message" || item.words !== undefined;
   if (isReply) {
-    return item.recipient ? t("card.review.effectReplyTo", { recipient: item.recipient }) : t("card.review.effectReply");
+    return item.recipient
+      ? t("card.review.effectReplyTo", { recipient: revealHidden(maskSecrets(item.recipient)) })
+      : t("card.review.effectReply");
   }
   return t("card.review.effectAction");
 }
@@ -136,6 +138,7 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
   const store = useStore();
   const titleId = useId();
   const summaryId = useId();
+  const factsId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const editBoxRef = useRef<HTMLTextAreaElement>(null);
@@ -279,10 +282,23 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
     }
   }, [editing, isEnded, wrongShop, accessLost]);
 
-  const seenRevision = shown.revision ?? 1;
   const photoScopeKey = photoAsk ? `:${photoAsk.jobId}:${photoAsk.folderPath}:${photoAsk.expiresAt}` : "";
   const formattedAmount = formatSafeSatang(shown.amountSatang);
-  const confirmKey = `${openedShop ?? ""}:${shown.request_id}@${seenRevision}:${shown.recipient ?? ""}:${shown.amountSatang ?? ""}:${exactText}${photoScopeKey}:${editing ? "edit" : "review"}`;
+  const safeRecipient = shown.recipient ? revealHidden(maskSecrets(shown.recipient)) : "";
+  const safeHow = shown.how ? revealHidden(maskSecrets(shown.how)) : "";
+  const hasFacts = Boolean(safeRecipient || formattedAmount);
+  const describedIds = hasFacts ? `${summaryId} ${factsId}` : summaryId;
+  const confirmKey = JSON.stringify([
+    openedShop ?? null,
+    shown.request_id,
+    shown.revision ?? null,
+    shown.recipient ?? null,
+    shown.amountSatang ?? null,
+    shown.how ?? null,
+    exactText,
+    photoScopeKey,
+    editing ? "edit" : "review",
+  ]);
 
   // Re-evaluate live workspace and helper usual-hours access synchronously at action time (`Date.now()`)
   // so crossing a boundary between 5-second UI ticks can never dispatch a stale edit or approval.
@@ -358,11 +374,15 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
     const expectedWords = canonical.words;
     const expectedRecipient = canonical.recipient;
     const expectedAmount = canonical.amountSatang;
+    const expectedHow = canonical.how;
     const expectedCommand = canonical.command;
-    // Fail closed BEFORE touching the photo FS boundary if revision, amount, command, or photo scope drifted since review opened (#1161).
+    // Fail closed BEFORE touching the photo FS boundary if revision, words, recipient, amount, how, command, or photo scope drifted since review opened (#1161).
     if (
-      (expectedRev !== undefined && liveItem.revision !== expectedRev) ||
+      liveItem.revision !== expectedRev ||
+      liveItem.words !== expectedWords ||
+      liveItem.recipient !== expectedRecipient ||
       liveItem.amountSatang !== expectedAmount ||
+      liveItem.how !== expectedHow ||
       liveItem.command !== expectedCommand ||
       (photoAsk !== null &&
         (!livePhotoAsk ||
@@ -395,10 +415,11 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
         ...(openedShop !== null ? { shop: openedShop } : {}),
         barred: barredNow,
         seen: (live) => {
-          if (expectedRev !== undefined && live.revision !== expectedRev) return "changed";
-          if (expectedWords !== undefined && live.words !== expectedWords) return "changed";
-          if (expectedRecipient !== undefined && live.recipient !== expectedRecipient) return "changed";
+          if (live.revision !== expectedRev) return "changed";
+          if (live.words !== expectedWords) return "changed";
+          if (live.recipient !== expectedRecipient) return "changed";
           if (live.amountSatang !== expectedAmount) return "changed";
+          if (live.how !== expectedHow) return "changed";
           if (live.command !== expectedCommand) return "changed";
           return null;
         },
@@ -467,7 +488,7 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={summaryId}
+        aria-describedby={describedIds}
         data-testid="review-dialog"
         onKeyDown={onDialogKeyDown}
       >
@@ -498,24 +519,16 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
               <dd data-testid="review-workspace">{workspaceLabel}</dd>
             </div>
           )}
-          {shown.recipient && (
-            <div className="rv-row">
-              <dt>{t("card.review.recipient")}</dt>
-              <dd data-testid="review-recipient">{shown.recipient}</dd>
-            </div>
-          )}
-          {formattedAmount && (
-            <div className="rv-row">
-              <dt>{u4Text("u4.fact.amount")}</dt>
-              <dd className="card-num" data-testid="review-amount">
-                {formattedAmount}
-              </dd>
-            </div>
-          )}
           <div className="rv-row">
             <dt>{t("card.review.source")}</dt>
             <dd data-testid="review-source">{kindText(shown) ?? t("card.review.sourceAction")}</dd>
           </div>
+          {safeHow && (
+            <div className="rv-row">
+              <dt>{t("card.details")}</dt>
+              <dd data-testid="review-how">{safeHow}</dd>
+            </div>
+          )}
           <div className="rv-row">
             <dt>{t("card.review.effect")}</dt>
             <dd data-testid="review-effect">{photoAsk ? t("folderPerm.photo.scopeNote") : effectLabel(shown)}</dd>
@@ -589,6 +602,25 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
           </div>
         )}
 
+        {hasFacts && (
+          <dl className="rv-meta" id={factsId} data-testid="review-facts">
+            {safeRecipient && (
+              <div className="rv-row">
+                <dt>{t("card.review.recipient")}</dt>
+                <dd data-testid="review-recipient">{safeRecipient}</dd>
+              </div>
+            )}
+            {formattedAmount && (
+              <div className="rv-row">
+                <dt>{u4Text("u4.fact.amount")}</dt>
+                <dd className="card-num" data-testid="review-amount">
+                  {formattedAmount}
+                </dd>
+              </div>
+            )}
+          </dl>
+        )}
+
         {isEnded && (
           <Banner tone={canonical?.resolved === "once" || canonical?.resolved === "session" ? "ok" : "info"} icon={<Icon name="circle-alert" />} testId="review-ended">
             {settledSummary}
@@ -659,7 +691,7 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
               cancelledLabel={t("card.review.cancelled")}
               disarmedLabel={t("card.review.disarmed")}
               armedAnnouncement={t("card.review.armed")}
-              describedBy={summaryId}
+              describedBy={describedIds}
               testId="review-confirm"
             />
           </div>

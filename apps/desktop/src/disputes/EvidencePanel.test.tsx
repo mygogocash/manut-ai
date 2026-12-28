@@ -3,12 +3,14 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLang } from "../i18n";
+import { setLang, type Lang } from "../i18n";
 import { clearHalfDone } from "../app/signOutClear";
 import { getStore } from "../state/store";
 import { DAY_MS } from "./deadlines";
 import { DisputesSection } from "./DisputesSection";
 import { EvidencePanel } from "./EvidencePanel";
+import { PolishControl, type DisputeOwnKeyHost } from "./PolishControl";
+import { RETENTION_COPY, retentionText, type RetentionCopyKey } from "./retentionCopy";
 import {
   beginDisputeSession,
   MockDisputesHost,
@@ -728,5 +730,170 @@ describe("EvidencePanel UI, privacy canary, and 90-day retention", () => {
     const finalText = el2.querySelector('[data-testid="dispute-statement-text"]')?.textContent ?? "";
     expect(finalText).toContain("ก่อนจัดส่ง สินค้าที่บรรจุลงกล่องตรงตามรายการคำสั่งซื้อ");
     expect(finalText).toContain("สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป");
+  });
+
+  it("displays the local-file retention disclosure on the evidence screen with five-locale copy parity", async () => {
+    const LOCALES: readonly Lang[] = ["en", "th", "ja", "ko", "zh"];
+    const POLITE_PARTICLES = /ครับ|ค่ะ|คะ|นะ|นะครับ|นะคะ/;
+    const enKeys = Object.keys(RETENTION_COPY.en).sort() as RetentionCopyKey[];
+    expect(enKeys).toEqual([
+      "dispute.ev.localRetentionNote",
+      "dispute.stmt.originalLabel",
+      "dispute.stmt.rewrittenLabel",
+    ]);
+
+    for (const loc of LOCALES) {
+      const table = RETENTION_COPY[loc];
+      expect(Object.keys(table).sort(), loc).toEqual(enKeys);
+      for (const key of enKeys) {
+        const val = table[key];
+        expect(val.trim().length, `${loc}.${key}`).toBeGreaterThan(0);
+        expect(val, `${loc}.${key} no Buddy`).not.toMatch(/\bBuddy\b/i);
+        expect(val, `${loc}.${key} no em-dash`).not.toContain("\u2014");
+        if (loc === "en") {
+          expect(val, `${loc}.${key} no shop`).not.toMatch(/\bshop\b/i);
+        }
+        if (loc === "th") {
+          expect(val, `${loc}.${key} no polite particles`).not.toMatch(POLITE_PARTICLES);
+          expect(val, `${loc}.${key} uses แชต`).not.toContain("แชท");
+        }
+      }
+    }
+
+    const host = new MockDisputesHost({});
+    await host.syncRoles([{ workspace: "ws-ret-note", role: "owner" }], true, nextDisputeRoleSyncSeq());
+    const item = await host.save("ws-ret-note", "owner", {
+      marketplace: "shopee",
+      step: "shopee_return_decision",
+      orderNumber: "SHP-RET-NOTE",
+      reason: "wrong_item",
+      requestAt: "2026-12-26T09:00",
+      noticeAt: null,
+      refundAt: null,
+      returnSentAt: null,
+      returnArrivedAt: "2026-12-26T10:00",
+      staffAskedAt: null,
+      manualDeadline: null,
+      outcome: "open",
+      amountSatang: 50_000,
+      notes: "",
+    });
+
+    const el = mount(
+      <EvidencePanel
+        workspace="ws-ret-note"
+        item={item}
+        host={host}
+        nowMs={Date.UTC(2026, 11, 27)}
+        onCaseUpdated={() => {}}
+      />,
+    );
+
+    expect(el.querySelector('[data-testid="dispute-ev-local-retention"]')?.textContent).toBe(
+      "These files stay on this computer after you sign out. Anyone using this computer account can open them.",
+    );
+
+    setLang("th");
+    act(() => {
+      root!.render(
+        <EvidencePanel
+          workspace="ws-ret-note"
+          item={item}
+          host={host}
+          nowMs={Date.UTC(2026, 11, 27)}
+          onCaseUpdated={() => {}}
+        />,
+      );
+    });
+    expect(el.querySelector('[data-testid="dispute-ev-local-retention"]')?.textContent).toBe(
+      retentionText("dispute.ev.localRetentionNote", "th"),
+    );
+  });
+
+  it("shows original statement beside AI-rewritten wording and hides the deterministic truthfulness note while rewritten text is shown", async () => {
+    const host = new MockDisputesHost({});
+    await host.syncRoles([{ workspace: "ws-polish-ui", role: "owner" }], true, nextDisputeRoleSyncSeq());
+    const item = await host.save("ws-polish-ui", "owner", {
+      marketplace: "shopee",
+      step: "shopee_return_decision",
+      orderNumber: "SHP-POLISH-UI",
+      reason: "wrong_item",
+      requestAt: "2026-12-26T09:00",
+      noticeAt: null,
+      refundAt: null,
+      returnSentAt: null,
+      returnArrivedAt: "2026-12-26T10:00",
+      staffAskedAt: null,
+      manualDeadline: null,
+      outcome: "open",
+      amountSatang: 50_000,
+      notes: "",
+      tickedFacts: ["returned_item_differs_from_sent"],
+      factValues: {},
+    });
+
+    const rewritten = "ขอชี้แจงว่าสินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป";
+    const ownKeyHost: DisputeOwnKeyHost = {
+      async ownKeyStatus() {
+        return { openai: true, anthropic: false };
+      },
+      async ownKeyChat(_p, _s, _l, onEvent) {
+        queueMicrotask(() => {
+          onEvent({ event: "delta", text: rewritten });
+          onEvent({ event: "done" });
+        });
+        return 7;
+      },
+      async ownKeyStop() {},
+    };
+
+    const el = mount(
+      <EvidencePanel
+        workspace="ws-polish-ui"
+        item={item}
+        host={host}
+        nowMs={Date.UTC(2026, 11, 27)}
+        onCaseUpdated={() => {}}
+        renderPolishSlot={(args) => <PolishControl {...args} ownKeyHost={ownKeyHost} />}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Before AI rewrite: deterministic truthfulness note is visible and side-by-side comparison is not shown.
+    expect(el.querySelector('[data-testid="dispute-stmt-hint"]')?.textContent).toContain(
+      "Every sentence comes only from ticked facts and attached files",
+    );
+    expect(el.querySelector('[data-testid="dispute-statement-compare"]')).toBeNull();
+
+    // Run AI wording rewrite -> side-by-side comparison appears and truthfulness note is hidden!
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(el.querySelector('[data-testid="dispute-stmt-hint"]')).toBeNull();
+    expect(el.textContent).not.toContain("Every sentence comes only from ticked facts and attached files");
+    expect(el.querySelector('[data-testid="dispute-statement-compare"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="dispute-polish-compare"]')).toBeNull();
+    expect(el.querySelector('[data-testid="dispute-statement-original"]')?.textContent).toBe(
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป",
+    );
+    expect(el.querySelector('[data-testid="dispute-statement-text"]')?.textContent).toBe(rewritten);
+    expect(el.querySelector('[data-testid="dispute-stmt-check-note"]')).toBeTruthy();
+
+    // Resetting back to original wording hides comparison and restores the deterministic truthfulness note.
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-reset"]')!.click();
+    });
+    expect(el.querySelector('[data-testid="dispute-statement-compare"]')).toBeNull();
+    expect(el.querySelector('[data-testid="dispute-stmt-hint"]')?.textContent).toContain(
+      "Every sentence comes only from ticked facts and attached files",
+    );
   });
 });

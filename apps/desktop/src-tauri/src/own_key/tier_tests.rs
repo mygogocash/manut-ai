@@ -427,10 +427,59 @@ fn tier_mark_is_persisted_before_keychain_and_connection_and_rolls_back_on_failu
         "companion not_sure entry must be cleared once ai-connections.json records freeTier: true"
     );
 
-    // 3. When `ai-consents.json` cannot be written, save fails before touching keychain or `ai-connections.json`.
+    // 3. When Phase-1 `ai-consents.json` persistence fails after `load_or_upgrade_locked` succeeds, save aborts before
+    // mutating the keychain or `ai-connections.json`.
+    struct SabotagePhase1ConsentsKeyStore {
+        home: PathBuf,
+        inner: MemKeyStore,
+        arm: Mutex<bool>,
+    }
+
+    impl KeyStore for SabotagePhase1ConsentsKeyStore {
+        fn kept(&self, account: &str) -> Result<bool, String> {
+            self.inner.kept(account)
+        }
+
+        fn read(&self, account: &str) -> Result<Option<Zeroizing<String>>, String> {
+            let val = self.inner.read(account)?;
+            if *self.arm.lock().unwrap() {
+                // Triggered after `load_or_upgrade_locked` succeeded, immediately before Phase-1 consents write.
+                let _ = std::fs::remove_file(consents_path(&self.home));
+                let _ = std::fs::create_dir_all(consents_path(&self.home));
+            }
+            Ok(val)
+        }
+
+        fn write(&self, account: &str, value: &str) -> Result<(), String> {
+            self.inner.write(account, value)
+        }
+
+        fn clear(&self, account: &str) -> Result<(), String> {
+            self.inner.clear(account)
+        }
+    }
+
     let fail_consents_home = temp_home("tier-consents-fail");
-    std::fs::create_dir_all(consents_path(&fail_consents_home)).unwrap();
-    let fail_consents_keys = MemKeyStore::default();
+    let fail_consents_keys = SabotagePhase1ConsentsKeyStore {
+        home: fail_consents_home.clone(),
+        inner: MemKeyStore::default(),
+        arm: Mutex::new(false),
+    };
+    upsert_connection_with_untested(
+        &fail_consents_home,
+        cat,
+        &fail_consents_keys,
+        "gemini",
+        "gemini",
+        None,
+        Some(KeyTier::Free),
+        None,
+        Some(false),
+        Some(GEMINI_AQ),
+    )
+    .unwrap();
+    let other_aq_p1 = concat!("AQ.", "Ab8RN6", "Phase1Fail", "000000000000000");
+    *fail_consents_keys.arm.lock().unwrap() = true;
     let err = upsert_connection_with_untested(
         &fail_consents_home,
         cat,
@@ -438,17 +487,22 @@ fn tier_mark_is_persisted_before_keychain_and_connection_and_rolls_back_on_failu
         "gemini",
         "gemini",
         None,
-        Some(KeyTier::NotSure),
+        Some(KeyTier::Paid),
         None,
         Some(false),
-        Some(GEMINI_AQ),
+        Some(other_aq_p1),
     )
     .unwrap_err();
     assert_eq!(err, "store path refused");
-    assert!(!fail_consents_keys.kept("gemini").unwrap(), "keychain must not be written when consents save fails");
+    assert_eq!(
+        fail_consents_keys.inner.read("gemini").unwrap().as_deref().map(String::as_str),
+        Some(seal_key("gemini", GEMINI_AQ).as_str()),
+        "keychain must not be overwritten when Phase-1 consents write fails"
+    );
+    let intact_store = read_store(&fail_consents_home).unwrap().unwrap();
     assert!(
-        read_store(&fail_consents_home).unwrap().is_none(),
-        "ai-connections.json must not be written when consents save fails"
+        intact_store.connections[0].free_tier,
+        "ai-connections.json must remain untouched when Phase-1 consents write fails"
     );
 
     // 4. When keychain write fails after persisting `NotSure`, companion consents metadata rolls back cleanly.
@@ -798,4 +852,442 @@ fn free_custom_message_cap_transitioning_to_not_sure_fails_closed_to_daily_baht_
     );
 
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn direct_free_paid_transitions_pre_write_not_sure_for_mid_save_crash_recovery() {
+    struct CrashSnapshotKeyStore {
+        home: PathBuf,
+        snapshot_home: PathBuf,
+        inner: MemKeyStore,
+        capture_next: Mutex<bool>,
+        observed_tier_on_write: Mutex<Option<Option<KeyTier>>>,
+    }
+
+    impl KeyStore for CrashSnapshotKeyStore {
+        fn kept(&self, account: &str) -> Result<bool, String> {
+            self.inner.kept(account)
+        }
+
+        fn read(&self, account: &str) -> Result<Option<Zeroizing<String>>, String> {
+            self.inner.read(account)
+        }
+
+        fn write(&self, account: &str, value: &str) -> Result<(), String> {
+            self.inner.write(account, value)?;
+            let mut armed = self.capture_next.lock().unwrap();
+            if *armed {
+                *armed = false;
+                let tier_on_disk = read_consents_store(&self.home)
+                    .unwrap()
+                    .and_then(|m| m.tiers.into_iter().find(|t| t.id == account).map(|t| t.tier));
+                *self.observed_tier_on_write.lock().unwrap() = Some(tier_on_disk);
+                // Snapshot exact on-disk state right after keychain mutation and BEFORE `write_store` completes.
+                let snap_dir = self.snapshot_home.join(".manut");
+                std::fs::create_dir_all(&snap_dir).unwrap();
+                if store_path(&self.home).is_file() {
+                    std::fs::copy(store_path(&self.home), store_path(&self.snapshot_home)).unwrap();
+                }
+                if consents_path(&self.home).is_file() {
+                    std::fs::copy(consents_path(&self.home), consents_path(&self.snapshot_home)).unwrap();
+                }
+            }
+            Ok(())
+        }
+
+        fn clear(&self, account: &str) -> Result<(), String> {
+            self.inner.clear(account)
+        }
+    }
+
+    let cat = Catalog::builtin();
+    let now: u64 = 1_766_800_000_000;
+    let second_aq = concat!("AQ.", "Ab8RN6", "DirectSwap", "000000000000000");
+
+    for (tag, from_tier, to_tier) in [
+        ("direct-free-to-paid", KeyTier::Free, KeyTier::Paid),
+        ("direct-paid-to-free", KeyTier::Paid, KeyTier::Free),
+    ] {
+        let home = temp_home(tag);
+        let crash_home = temp_home(&format!("{tag}-crash"));
+        let keys = CrashSnapshotKeyStore {
+            home: home.clone(),
+            snapshot_home: crash_home.clone(),
+            inner: MemKeyStore::default(),
+            capture_next: Mutex::new(false),
+            observed_tier_on_write: Mutex::new(None),
+        };
+
+        // Seed initial connection in `from_tier`.
+        upsert_connection_with_untested(
+            &home,
+            cat,
+            &keys,
+            "gemini",
+            "gemini",
+            None,
+            Some(from_tier),
+            None,
+            Some(false),
+            Some(GEMINI_AQ),
+        )
+        .unwrap();
+        let seeded = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
+        assert_eq!(connection_tier(&home, &seeded).unwrap(), from_tier);
+
+        // Perform direct transition `from_tier -> to_tier` and snapshot right between `keys.write` and `write_store`.
+        *keys.capture_next.lock().unwrap() = true;
+        upsert_connection_with_untested(
+            &home,
+            cat,
+            &keys,
+            "gemini",
+            "gemini",
+            None,
+            Some(to_tier),
+            None,
+            Some(false),
+            Some(second_aq),
+        )
+        .unwrap();
+
+        assert_eq!(
+            *keys.observed_tier_on_write.lock().unwrap(),
+            Some(Some(KeyTier::NotSure)),
+            "{tag}: KeyTier::NotSure must be persisted in ai-consents.json before mutating keychain"
+        );
+
+        // Completed save relaxes cleanly to `to_tier`.
+        let final_conn = find_connection(&home, cat, &keys, "gemini").unwrap().unwrap();
+        assert_eq!(connection_tier(&home, &final_conn).unwrap(), to_tier);
+
+        // Reloading the mid-save crash snapshot keeps BOTH the 50-baht daily cap AND privacy guards fail-closed.
+        let crashed_keys = MemKeyStore::with(&[("gemini", seal_key("gemini", second_aq).as_str())]);
+        let crashed_conn = find_connection(&crash_home, cat, &crashed_keys, "gemini").unwrap().unwrap();
+        let crashed_tier = connection_tier(&crash_home, &crashed_conn).unwrap();
+        assert_eq!(
+            crashed_tier,
+            KeyTier::NotSure,
+            "{tag}: mid-save crash reload must see KeyTier::NotSure"
+        );
+        assert!(!crashed_conn.free_tier, "{tag}: mid-save crash reload must keep non-free cap active");
+        assert!(
+            crashed_tier.needs_free_privacy_guard(),
+            "{tag}: mid-save crash reload must keep free-tier privacy guards active"
+        );
+
+        let meter = KeyMeter::new();
+        let usage = usage_with(&crash_home, cat, &crashed_keys, &meter, false, now).unwrap();
+        assert_eq!(usage[0].key_tier, KeyTier::NotSure);
+        assert_eq!(usage[0].effective_daily_cap_satang, Some(DEFAULT_PAID_DAILY_CAP_SATANG));
+        let hold = meter
+            .reserve(&crash_home, &crashed_conn, false, "crash-chat", DEFAULT_PAID_DAILY_CAP_SATANG * 1_000, now)
+            .expect("call up to 50 baht cap allowed");
+        meter.settle(
+            &crash_home,
+            &crashed_conn,
+            false,
+            hold.hold_id,
+            SettleOutcome::Exact {
+                input_tokens: 50,
+                output_tokens: 50,
+                millisatang: DEFAULT_PAID_DAILY_CAP_SATANG * 1_000,
+            },
+            now,
+        );
+        assert_eq!(
+            meter.reserve(&crash_home, &crashed_conn, false, "crash-chat", 1_000, now),
+            Err(ReserveDeny::CapReached),
+            "{tag}: mid-save crash reload must stop at 50 baht daily cap"
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&crash_home);
+    }
+}
+
+#[test]
+fn post_write_failure_restores_consents_only_when_key_rollback_succeeds() {
+    #[derive(Clone, Copy)]
+    enum FailureStage {
+        StoreWrite,
+        Phase2Consents,
+    }
+
+    struct RollbackFaultKeyStore {
+        home: PathBuf,
+        inner: MemKeyStore,
+        stage: FailureStage,
+        fail_key_rollback: bool,
+        armed: Mutex<bool>,
+        write_calls: Mutex<u32>,
+        saved_consents_bytes: Mutex<Option<Vec<u8>>>,
+    }
+
+    impl KeyStore for RollbackFaultKeyStore {
+        fn kept(&self, account: &str) -> Result<bool, String> {
+            self.inner.kept(account)
+        }
+
+        fn read(&self, account: &str) -> Result<Option<Zeroizing<String>>, String> {
+            self.inner.read(account)
+        }
+
+        fn write(&self, account: &str, value: &str) -> Result<(), String> {
+            if !*self.armed.lock().unwrap() {
+                return self.inner.write(account, value);
+            }
+            let mut calls = self.write_calls.lock().unwrap();
+            *calls += 1;
+            let call_no = *calls;
+            drop(calls);
+
+            if call_no == 1 {
+                self.inner.write(account, value)?;
+                match self.stage {
+                    FailureStage::StoreWrite => {
+                        let _ = std::fs::remove_file(store_path(&self.home));
+                        let _ = std::fs::create_dir_all(store_path(&self.home));
+                    }
+                    FailureStage::Phase2Consents => {
+                        // Snapshot the pre-written `NotSure` consents file, then block Phase-2 consents update.
+                        let bytes = std::fs::read(consents_path(&self.home)).ok();
+                        *self.saved_consents_bytes.lock().unwrap() = bytes;
+                        let _ = std::fs::remove_file(consents_path(&self.home));
+                        let _ = std::fs::create_dir_all(consents_path(&self.home));
+                    }
+                }
+                return Ok(());
+            }
+
+            // Call #2 is the key rollback attempt inside `upsert_connection_with_untested`.
+            if matches!(self.stage, FailureStage::Phase2Consents) {
+                // Make `ai-consents.json` writable again (still holding `NotSure`) so `restore_consents_locked`
+                // will demonstrably overwrite it if called, and leave `NotSure` intact only if skipped.
+                let _ = std::fs::remove_dir_all(consents_path(&self.home));
+                if let Some(bytes) = self.saved_consents_bytes.lock().unwrap().as_ref() {
+                    std::fs::write(consents_path(&self.home), bytes).unwrap();
+                }
+            }
+            if self.fail_key_rollback {
+                return Err("keychain_rollback_failed".into());
+            }
+            self.inner.write(account, value)
+        }
+
+        fn clear(&self, account: &str) -> Result<(), String> {
+            if *self.armed.lock().unwrap() && self.fail_key_rollback {
+                return Err("keychain_clear_failed".into());
+            }
+            self.inner.clear(account)
+        }
+    }
+
+    let cat = Catalog::builtin();
+    let other_aq = concat!("AQ.", "Ab8RN6", "RollbackKey", "00000000000000");
+
+    // 1. Existing `Free -> Paid` failing at `write_store` and at Phase-2 `set_untested_and_tier_in_consents_locked`:
+    //    - when key rollback succeeds: restores `prev_consents` (no `NotSure`) and restores prior key.
+    //    - when key rollback fails: leaves `KeyTier::NotSure` on disk paired with uncertain key state.
+    for (stage_tag, stage) in [
+        ("store-write", FailureStage::StoreWrite),
+        ("phase2-consents", FailureStage::Phase2Consents),
+    ] {
+        for fail_key_rollback in [false, true] {
+            let tag = format!("rb-{stage_tag}-{}", if fail_key_rollback { "keyfail" } else { "keyok" });
+            let home = temp_home(&tag);
+            let keys = RollbackFaultKeyStore {
+                home: home.clone(),
+                inner: MemKeyStore::default(),
+                stage,
+                fail_key_rollback,
+                armed: Mutex::new(false),
+                write_calls: Mutex::new(0),
+                saved_consents_bytes: Mutex::new(None),
+            };
+
+            upsert_connection_with_untested(
+                &home,
+                cat,
+                &keys,
+                "gemini",
+                "gemini",
+                None,
+                Some(KeyTier::Free),
+                None,
+                Some(false),
+                Some(GEMINI_AQ),
+            )
+            .unwrap();
+            let store_backup = std::fs::read(store_path(&home)).unwrap();
+
+            *keys.armed.lock().unwrap() = true;
+            let err = upsert_connection_with_untested(
+                &home,
+                cat,
+                &keys,
+                "gemini",
+                "gemini",
+                None,
+                Some(KeyTier::Paid),
+                None,
+                Some(false),
+                Some(other_aq),
+            )
+            .unwrap_err();
+            assert_eq!(err, "store path refused", "{tag}");
+            assert_eq!(*keys.write_calls.lock().unwrap(), 2, "{tag}: must attempt key write + key rollback");
+
+            if matches!(stage, FailureStage::StoreWrite) {
+                // Remove sabotage dir and put back the pre-failure `ai-connections.json` to inspect reload state.
+                let _ = std::fs::remove_dir_all(store_path(&home));
+                std::fs::write(store_path(&home), &store_backup).unwrap();
+            }
+
+            let tier_in_consents = read_consents_store(&home)
+                .unwrap()
+                .and_then(|m| m.tiers.into_iter().find(|t| t.id == "gemini").map(|t| t.tier));
+            let reloaded = find_connection(&home, cat, &keys.inner, "gemini").unwrap().unwrap();
+            let effective_tier = connection_tier(&home, &reloaded).unwrap();
+
+            if fail_key_rollback {
+                assert_eq!(
+                    tier_in_consents,
+                    Some(KeyTier::NotSure),
+                    "{tag}: failed key rollback must keep conservative NotSure in ai-consents.json"
+                );
+                assert_eq!(
+                    effective_tier,
+                    KeyTier::NotSure,
+                    "{tag}: reloaded connection must remain NotSure when key rollback failed"
+                );
+                assert!(!reloaded.free_tier);
+                assert_eq!(
+                    keys.inner.read("gemini").unwrap().as_deref().map(String::as_str),
+                    Some(seal_key("gemini", other_aq).as_str()),
+                    "{tag}: keychain still holds the new key after failed rollback"
+                );
+            } else {
+                assert_eq!(
+                    tier_in_consents,
+                    None,
+                    "{tag}: successful key rollback must restore prev_consents without stale NotSure"
+                );
+                assert_eq!(
+                    effective_tier,
+                    KeyTier::Free,
+                    "{tag}: reloaded connection must return to Free after successful rollback"
+                );
+                assert_eq!(
+                    keys.inner.read("gemini").unwrap().as_deref().map(String::as_str),
+                    Some(seal_key("gemini", GEMINI_AQ).as_str()),
+                    "{tag}: keychain must hold the prior key after successful rollback"
+                );
+            }
+
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    // 2. Brand-new connection failing at `write_store` when `keys.clear` rollback fails also preserves `NotSure`.
+    let new_home = temp_home("rb-new-clear-fail");
+    let new_keys = RollbackFaultKeyStore {
+        home: new_home.clone(),
+        inner: MemKeyStore::default(),
+        stage: FailureStage::StoreWrite,
+        fail_key_rollback: true,
+        armed: Mutex::new(true),
+        write_calls: Mutex::new(0),
+        saved_consents_bytes: Mutex::new(None),
+    };
+    let err = upsert_connection_with_untested(
+        &new_home,
+        cat,
+        &new_keys,
+        "gemini",
+        "gemini",
+        None,
+        Some(KeyTier::Paid),
+        None,
+        Some(false),
+        Some(GEMINI_AQ),
+    )
+    .unwrap_err();
+    assert_eq!(err, "store path refused");
+    let new_tier = read_consents_store(&new_home)
+        .unwrap()
+        .and_then(|m| m.tiers.into_iter().find(|t| t.id == "gemini").map(|t| t.tier));
+    assert_eq!(
+        new_tier,
+        Some(KeyTier::NotSure),
+        "failed keys.clear rollback on a new connection must keep conservative NotSure on disk"
+    );
+    let _ = std::fs::remove_dir_all(&new_home);
+
+    // 3. Phase-2 failure when `write_store(&prev_file)` rollback fails (`store_rolled_back = false`) while
+    //    `keys.write(&prev)` rollback succeeds (`key_rolled_back = true`) must ALSO skip `restore_consents_locked`
+    //    and keep `KeyTier::NotSure` paired with the mismatched store (`freeTier: false`) and rolled-back Free key.
+    let mismatch_home = temp_home("rb-phase2-storefail-keyok");
+    std::fs::create_dir_all(mismatch_home.join(".manut")).unwrap();
+    // Seed a compact on-disk `ai-connections.json` just under `MAX_STORE_BYTES` (256 KiB) so `read_store` succeeds,
+    // updating its label to `"Gemini"` shrinks `file` so Step-5 `write_store` succeeds, and pretty-printing `prev_file`
+    // during Phase-2 rollback exceeds `MAX_STORE_BYTES` (`store_rolled_back = false`).
+    let big_label = "A".repeat(261_900);
+    let compact_prev = format!(
+        r#"{{"version":1,"connections":[{{"id":"gemini","provider":"gemini","label":"{big_label}","freeTier":true,"addedAt":"2026-12-28T00:00:00Z","limit":{{"mode":"follow_key"}},"tryout":null}}]}}"#
+    );
+    assert!(compact_prev.len() <= 256 * 1024);
+    std::fs::write(store_path(&mismatch_home), &compact_prev).unwrap();
+    let mismatch_keys = RollbackFaultKeyStore {
+        home: mismatch_home.clone(),
+        inner: MemKeyStore::with(&[("gemini", seal_key("gemini", GEMINI_AQ).as_str())]),
+        stage: FailureStage::Phase2Consents,
+        fail_key_rollback: false,
+        armed: Mutex::new(true),
+        write_calls: Mutex::new(0),
+        saved_consents_bytes: Mutex::new(None),
+    };
+    let mismatch_err = upsert_connection_with_untested(
+        &mismatch_home,
+        cat,
+        &mismatch_keys,
+        "gemini",
+        "gemini",
+        Some("Gemini"),
+        Some(KeyTier::Paid),
+        None,
+        Some(false),
+        Some(other_aq),
+    )
+    .unwrap_err();
+    assert_eq!(mismatch_err, "store path refused");
+    assert_eq!(
+        *mismatch_keys.write_calls.lock().unwrap(),
+        2,
+        "must attempt key write and successful key rollback"
+    );
+    assert_eq!(
+        mismatch_keys.inner.read("gemini").unwrap().as_deref().map(String::as_str),
+        Some(seal_key("gemini", GEMINI_AQ).as_str()),
+        "key rollback succeeded and restored prior Free key"
+    );
+    let store_after = read_store(&mismatch_home).unwrap().unwrap();
+    assert!(
+        !store_after.connections[0].free_tier,
+        "failed store rollback left new freeTier: false on disk"
+    );
+    let tier_after_mismatch = read_consents_store(&mismatch_home)
+        .unwrap()
+        .and_then(|m| m.tiers.into_iter().find(|t| t.id == "gemini").map(|t| t.tier));
+    assert_eq!(
+        tier_after_mismatch,
+        Some(KeyTier::NotSure),
+        "Phase-2 failure with failed store rollback and succeeded key rollback must preserve NotSure on disk"
+    );
+    let reloaded_mismatch = find_connection(&mismatch_home, cat, &mismatch_keys.inner, "gemini")
+        .unwrap()
+        .unwrap();
+    assert_eq!(connection_tier(&mismatch_home, &reloaded_mismatch).unwrap(), KeyTier::NotSure);
+    assert!(connection_tier(&mismatch_home, &reloaded_mismatch).unwrap().needs_free_privacy_guard());
+    let _ = std::fs::remove_dir_all(&mismatch_home);
 }
