@@ -22,10 +22,10 @@ import { holdImeEnter } from "../lib/ime";
 import { Avatar, PlusIcon, SourceIcon } from "../ui";
 import { Icon } from "../ui/icons";
 import { Modes } from "../ui/Modes";
-import "../workflows/autoU7.css";
 import { AskBox, BotChip, errorLine, PageHead, Toggle, atWords, dateWords, nextWords, toSec } from "./kit";
 import { scheduleWords } from "./schedule";
 import { isBrief, PLATFORM_NAME, reasonWords, scheduleLine, watchOf, watchSentence, whereOf, WATCH_EVERY, type WatchInfo } from "./watch";
+import "../workflows/autoU7.css";
 
 const OK = new Set(["ok", "success", "done", "completed", "delivered"]);
 type Status = "ok" | "failed" | "never" | "paused";

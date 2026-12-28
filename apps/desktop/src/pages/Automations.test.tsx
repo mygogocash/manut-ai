@@ -119,13 +119,24 @@ describe("U7 Automations restyle and CSS token guards", () => {
     for (const file of sheets) {
       const css = readFileSync(file, "utf8");
       const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
-      // Every non-zero corner uses a semantic --rad-* token or 50%, never a literal px radius.
+      // Every non-zero corner uses a semantic --rad-* token or 50%, with no literal px radius or >3px var() fallback.
       expect(stripped, file).not.toMatch(/border-radius:\s*[1-9]\d*px/);
+      expect(stripped, file).not.toMatch(/border-radius:[^;]*var\([^)]*,\s*(?!999px\b|[0-3]px\b)\d+(?:\.\d+)?px/);
       // No raw linear() timing curves or approval-only yes tokens.
       expect(stripped, file).not.toMatch(/\blinear\(/);
       expect(stripped, file).not.toMatch(/--aui-(?:on-)?yes\b/);
-      // No literal font sizes in px.
+      // No literal font sizes in px and no --fs-12 rules that drop below 13px under non-Manut fonts.
       expect(stripped, file).not.toMatch(/font-size:\s*\d+(?:\.\d+)?px/);
+      expect(stripped, file).not.toMatch(/var\(--fs-12\b\)/);
     }
+
+    // U7 override stylesheet must import after base pages.css (via ./kit) and workflows.css so cascade wins.
+    const autoSrc = readFileSync(join(__dirname, "Automations.tsx"), "utf8");
+    expect(autoSrc.indexOf('from "./kit"')).toBeLessThan(autoSrc.indexOf('import "../workflows/autoU7.css"'));
+    const wfPageSrc = readFileSync(join(__dirname, "..", "workflows", "WorkflowsPage.tsx"), "utf8");
+    expect(wfPageSrc.indexOf('import "./workflows.css"')).toBeLessThan(wfPageSrc.indexOf('from "./WorkflowForm"'));
+    expect(wfPageSrc.indexOf('from "./WorkflowForm"')).toBeLessThan(wfPageSrc.indexOf('import "./autoU7.css"'));
+    const wfFormSrc = readFileSync(join(__dirname, "..", "workflows", "WorkflowForm.tsx"), "utf8");
+    expect(wfFormSrc.indexOf('import "./workflows.css"')).toBeLessThan(wfFormSrc.indexOf('import "./autoU7.css"'));
   });
 });

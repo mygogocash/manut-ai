@@ -24,9 +24,8 @@
 //
 // `WorkflowsView` draws a given state so a test can draw each one; `WorkflowsPage` reads the workflows store and acts.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { WorkflowForm } from "./WorkflowForm";
 import "./workflows.css";
-import "./autoU7.css";
+import { WorkflowForm } from "./WorkflowForm";
 import { t, type Key } from "../i18n";
 import { Toggle } from "../pages/kit";
 import { Row } from "../settings/DevRow";
@@ -46,6 +45,7 @@ import { readRuntimeSetting } from "../runtime/setting";
 import { keptOk, useWorkflowSettings, type WorkflowSettings } from "./settings";
 import { fileWhyWords, hookRefusalWords, hookStartsWords, nextWords, refusedWords, runLine, standingWords, stepWords, untilWords, whenWords } from "./words";
 import { Icon } from "../ui/icons";
+import "./autoU7.css";
 
 /** How many runs each workflow shows; the rest stay kept, within the history's bounds. */
 const HISTORY_SHOWN = 10;

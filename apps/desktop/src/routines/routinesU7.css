@@ -3,7 +3,7 @@
    (--rad-*, --fs-*, --lh-*, --font*, --aui-*, --tr-*). */
 
 .routine {
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
@@ -12,7 +12,7 @@
   min-height: 28px;
   height: auto;
   padding: 2px 8px;
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   transition: background var(--tr-hover);
 }
 
@@ -44,7 +44,7 @@
   margin: 4px 0 6px 20px;
   padding: 6px 12px;
   border: 1px solid var(--aui-border);
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--aui-surface);
   color: var(--aui-muted);
   line-height: var(--lh-cut, 1.5);
@@ -56,8 +56,8 @@
 
 .watch-nu {
   padding: 2px 8px;
-  border-radius: var(--rad-pill, 999px);
-  font-size: var(--fs-12);
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
   transition: background var(--tr-hover), color var(--tr-hover);
@@ -71,8 +71,8 @@
 
 .brief-off {
   padding: 2px 8px;
-  border-radius: var(--rad-pill, 999px);
-  font-size: var(--fs-12);
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }

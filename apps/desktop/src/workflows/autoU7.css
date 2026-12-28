@@ -35,7 +35,7 @@
 .au-u7 .au-head-flow {
   min-height: 34px;
   padding: 0 14px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   color: var(--aui-ink);
@@ -74,7 +74,7 @@
   padding: 10px 12px 10px 14px;
   margin-bottom: 0;
   border: 1px solid var(--aui-border);
-  border-radius: var(--rad-xl, 28px);
+  border-radius: var(--rad-xl);
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
   transition: border-color var(--tr-hover);
@@ -100,7 +100,7 @@
   min-height: 32px;
   height: auto;
   padding: 0 12px 0 6px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   border: 1px solid var(--aui-border);
   background: var(--soft);
   color: var(--aui-ink);
@@ -115,7 +115,7 @@
 .au-u7 .pg-send {
   width: 34px;
   height: 34px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   background: var(--soft);
   color: var(--aui-muted);
 }
@@ -138,7 +138,7 @@
   align-items: center;
   min-height: 32px;
   padding: 0 13px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   color: var(--aui-ink);
@@ -166,7 +166,7 @@
   gap: 5px;
   min-height: 32px;
   padding: 0 13px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   color: var(--aui-muted);
@@ -214,7 +214,7 @@
   height: auto;
   min-height: 34px;
   padding: 0 14px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   color: var(--aui-ink);
@@ -266,7 +266,7 @@
 .au-u7 .pg-tog {
   width: 42px;
   height: 26px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   background: var(--aui-border-strong);
   box-shadow: none;
 }
@@ -292,7 +292,7 @@
 /* ---- Automations list card (Auto) ----------------------------------------------------------- */
 .au-u7 .au-list {
   border: 1px solid var(--aui-border);
-  border-radius: var(--rad-xl, 28px);
+  border-radius: var(--rad-xl);
   background: var(--aui-surface);
   padding: 6px 18px;
   overflow: hidden;
@@ -342,23 +342,40 @@
 }
 
 .au-u7 .au-when small {
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
 
 .au-u7 .au-st {
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
+}
+
+/* Detail panel's last-run line wraps cleanly inside its card so long localized strings never overflow. */
+.au-u7 .au-detail .au-st {
+  max-width: 100%;
+  white-space: normal;
+  align-items: flex-start;
+}
+
+.au-u7 .au-detail .au-st i {
+  margin-top: 6px;
+}
+
+.au-u7 .au-detail .au-st-t {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .au-u7 .au-tag {
   padding: 1px 8px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   background: var(--aui-subtle);
   color: var(--aui-muted);
   box-shadow: none;
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
 }
 
@@ -402,7 +419,7 @@
 /* ---- New automation / watch / routine form card (AutoNew) ----------------------------------- */
 .au-u7 .au-form {
   border: 1px solid var(--aui-border);
-  border-radius: var(--rad-xl, 28px);
+  border-radius: var(--rad-xl);
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
   padding: 20px 22px;
@@ -428,7 +445,7 @@
   min-height: 40px;
   padding: 8px 14px;
   border: 1px solid var(--aui-border-strong);
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--aui-surface);
   color: var(--aui-ink);
   font-size: var(--fs-14);
@@ -441,7 +458,7 @@
 }
 
 .au-u7 .au-f-say {
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--soft);
   padding: 10px 14px;
   font-size: var(--fs-13);
@@ -449,14 +466,14 @@
 }
 
 .au-u7 .au-f-hint {
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
 
 .au-u7 .au-routine-form .rform {
   border: 1px solid var(--aui-border);
-  border-radius: var(--rad-xl, 28px);
+  border-radius: var(--rad-xl);
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
   padding: 20px 22px;
@@ -487,7 +504,7 @@
   margin-top: 14px;
   padding: 14px 16px;
   border: 1px solid var(--aui-border);
-  border-radius: var(--rad-lg, 22px);
+  border-radius: var(--rad-lg);
   background: var(--aui-surface);
   display: flex;
   flex-direction: column;
@@ -499,7 +516,7 @@
 }
 
 .au-u7 .au-k {
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   font-weight: 600;
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
@@ -514,7 +531,7 @@
 }
 
 .au-u7 .au-prompt {
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--soft);
   padding: 10px 14px;
   font-size: var(--fs-13);
@@ -523,7 +540,7 @@
 }
 
 .au-u7 .au-unread {
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--errbg);
   box-shadow: none;
   padding: 10px 14px;
@@ -540,9 +557,9 @@
 
 .au-u7 .au-runs-list li {
   padding: 6px 10px;
-  border-radius: var(--rad-sm, 10px);
+  border-radius: var(--rad-sm);
   background: var(--soft);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-ink);
   font-variant-numeric: tabular-nums;
@@ -568,7 +585,7 @@
 }
 
 .au-u7 .au-detail .pg-confirm {
-  border-radius: var(--rad-lg, 22px);
+  border-radius: var(--rad-lg);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   padding: 14px 16px;
@@ -577,14 +594,14 @@
 
 .au-u7 .au-note {
   margin-top: 14px;
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
 
 .au-u7 .pg-empty {
   border: 1px solid var(--aui-border);
-  border-radius: var(--rad-xl, 28px);
+  border-radius: var(--rad-xl);
   background: var(--aui-surface);
   padding: 28px 24px;
   gap: 8px;
@@ -623,7 +640,7 @@
 
 .wf-u7 .st-grp {
   border: 1px solid var(--aui-border);
-  border-radius: var(--rad-xl, 28px);
+  border-radius: var(--rad-xl);
   background: var(--aui-surface);
 }
 
@@ -639,7 +656,7 @@
   gap: 6px;
   min-height: 34px;
   padding: 0 14px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   color: var(--aui-ink);
@@ -667,7 +684,7 @@
 .wf-u7 .pg-tog {
   width: 42px;
   height: 26px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   background: var(--aui-border-strong);
   box-shadow: none;
 }
@@ -691,7 +708,7 @@
 
 .wf-u7 .wf-again {
   border: 1px solid var(--aui-border);
-  border-radius: var(--rad-lg, 22px);
+  border-radius: var(--rad-lg);
   background: var(--warnbg);
   padding: 14px 18px;
   color: var(--aui-ink);
@@ -704,7 +721,7 @@
   padding: 18px 20px;
   margin-bottom: 14px;
   gap: 12px;
-  border-radius: var(--rad-xl, 28px);
+  border-radius: var(--rad-xl);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
 }
@@ -734,7 +751,7 @@
 
 .wf-u7 .wf-stand {
   padding: 10px 14px;
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--warnbg);
   color: var(--aui-ink);
   font-size: var(--fs-13);
@@ -751,7 +768,7 @@
 .wf-u7 .wf-look-h {
   min-height: 36px;
   padding: 0 8px;
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   font-size: var(--fs-13);
   font-weight: 500;
   line-height: var(--lh-cut, 1.5);
@@ -765,7 +782,7 @@
 
 .wf-u7 .wf-facts {
   padding: 10px 14px;
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--soft);
   font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
@@ -787,7 +804,7 @@
   gap: 12px;
   padding: 12px 16px;
   border: 1px solid var(--aui-border);
-  border-radius: var(--rad-lg, 22px);
+  border-radius: var(--rad-lg);
   background: var(--aui-surface);
   font-size: var(--fs-14);
   line-height: var(--lh-cut, 1.5);
@@ -802,11 +819,11 @@
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: var(--rad-pill, 999px);
+  border-radius: var(--rad-pill);
   background: var(--soft);
   color: var(--aui-ink);
   font-family: var(--font-num, var(--font));
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -841,14 +858,14 @@
 
 .wf-u7 .wf-allow {
   padding: 10px 14px;
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--soft);
 }
 
 .wf-u7 .wf-live {
   border-top: 0;
   padding: 12px 14px;
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--bluebg);
   color: var(--aui-ink);
   font-size: var(--fs-13);
@@ -880,7 +897,7 @@
 
 .wf-u7 .wf-run {
   padding: 8px 12px;
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--soft);
   font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
@@ -902,7 +919,7 @@
 }
 
 .wf-u7 .wf-detail {
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
@@ -919,14 +936,14 @@
 }
 
 .wf-u7 .wf-hook-once {
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   border: 1px solid var(--aui-border);
   background: var(--soft);
   padding: 12px 14px;
 }
 
 .wf-u7 .wf-form {
-  border-radius: var(--rad-xl, 28px);
+  border-radius: var(--rad-xl);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
@@ -944,7 +961,7 @@
 .wf-u7 .dev-in {
   min-height: 40px;
   padding: 8px 14px;
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   border: 1px solid var(--aui-border-strong);
   background: var(--aui-surface);
   color: var(--aui-ink);
@@ -954,7 +971,7 @@
 
 .wf-u7 .wf-step {
   padding: 10px 12px;
-  border-radius: var(--rad, 16px);
+  border-radius: var(--rad);
   background: var(--soft);
   margin-bottom: 8px;
 }

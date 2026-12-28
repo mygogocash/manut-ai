@@ -7,7 +7,6 @@
 // keeps the file's name and replaces its text only while the file is still what the card was drawn from; the new text has
 // another digest, so the card asks the person to read the steps and allow it again.
 import { useEffect, useRef, useState } from "react";
-import "./autoU7.css";
 import { t, type Key } from "../i18n";
 import type { AgentInfo } from "../sessions/agents";
 import { checkDraft, draftOf, emptyDraft, saveChecked, saveEdit, settleSave, STEP_KINDS, touched, withDay, withLevel, withNewStep, withoutStep, withStep, type Checked, type Draft, type ScheduleKind, type StepKind } from "./form";
@@ -18,6 +17,8 @@ import { getHost } from "../sessions/host";
 import { getWorkflowsHost, type WriteWhy } from "./host";
 import { getWorkflows } from "./runner";
 import { dayName, fileWhyWords } from "./words";
+import "./workflows.css";
+import "./autoU7.css";
 
 const KINDS: ScheduleKind[] = ["none", "daily", "weekly", "monthly"];
 
