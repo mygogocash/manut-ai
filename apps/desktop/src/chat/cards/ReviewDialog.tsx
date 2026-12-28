@@ -71,6 +71,11 @@ function effectLabel(item: ApprovalItem): string {
   return t("card.review.effectAction");
 }
 
+function formatSafeSatang(satang: number | undefined): string | null {
+  if (typeof satang !== "number" || !Number.isSafeInteger(satang) || satang < 0) return null;
+  return formatMoney(satang, { always: true });
+}
+
 function blockedTransition(reason: ActionDenialReason, snap: HelperAccessSnapshot | null): AccessTransition {
   const shop = snap?.shop ?? "";
   const workspace = snap?.shopName ?? "";
@@ -276,7 +281,8 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
 
   const seenRevision = shown.revision ?? 1;
   const photoScopeKey = photoAsk ? `:${photoAsk.jobId}:${photoAsk.folderPath}:${photoAsk.expiresAt}` : "";
-  const confirmKey = `${openedShop ?? ""}:${shown.request_id}@${seenRevision}:${shown.recipient ?? ""}:${exactText}${photoScopeKey}:${editing ? "edit" : "review"}`;
+  const formattedAmount = formatSafeSatang(shown.amountSatang);
+  const confirmKey = `${openedShop ?? ""}:${shown.request_id}@${seenRevision}:${shown.recipient ?? ""}:${shown.amountSatang ?? ""}:${exactText}${photoScopeKey}:${editing ? "edit" : "review"}`;
 
   // Re-evaluate live workspace and helper usual-hours access synchronously at action time (`Date.now()`)
   // so crossing a boundary between 5-second UI ticks can never dispatch a stale edit or approval.
@@ -351,10 +357,12 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
     const expectedRev = canonical.revision;
     const expectedWords = canonical.words;
     const expectedRecipient = canonical.recipient;
+    const expectedAmount = canonical.amountSatang;
     const expectedCommand = canonical.command;
-    // Fail closed BEFORE touching the photo FS boundary if revision, command, or photo scope drifted since review opened (#1161).
+    // Fail closed BEFORE touching the photo FS boundary if revision, amount, command, or photo scope drifted since review opened (#1161).
     if (
       (expectedRev !== undefined && liveItem.revision !== expectedRev) ||
+      liveItem.amountSatang !== expectedAmount ||
       liveItem.command !== expectedCommand ||
       (photoAsk !== null &&
         (!livePhotoAsk ||
@@ -390,6 +398,7 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
           if (expectedRev !== undefined && live.revision !== expectedRev) return "changed";
           if (expectedWords !== undefined && live.words !== expectedWords) return "changed";
           if (expectedRecipient !== undefined && live.recipient !== expectedRecipient) return "changed";
+          if (live.amountSatang !== expectedAmount) return "changed";
           if (live.command !== expectedCommand) return "changed";
           return null;
         },
@@ -495,11 +504,11 @@ export function ReviewDialog({ bot, item, access, barredNow, returnFocusTo, onCl
               <dd data-testid="review-recipient">{shown.recipient}</dd>
             </div>
           )}
-          {shown.amountSatang !== undefined && (
+          {formattedAmount && (
             <div className="rv-row">
               <dt>{u4Text("u4.fact.amount")}</dt>
               <dd className="card-num" data-testid="review-amount">
-                {formatMoney(shown.amountSatang, { always: true })}
+                {formattedAmount}
               </dd>
             </div>
           )}

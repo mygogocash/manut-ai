@@ -111,6 +111,29 @@ describe("U4 stylesheet hygiene and deterministic cascade order", () => {
     expect(css).toContain("border-radius: var(--rad)");
     expect(css).toContain("border-radius: var(--rad-pill)");
     expect(css).toMatch(/\.card\.card-batch\s+\.card-batch-item\s+\.card-msg\s*\{[^}]*padding:\s*0;[^}]*background:\s*transparent;/);
+
+    // Keep .card-msg-words line-height synchronized with cards.css .clip/.cut 6-line math (1.55).
+    expect(css).toMatch(/\.card\s+\.card-msg-words\s*\{[^}]*line-height:\s*1\.55;/);
+
+    // Preserve >= 44px minimum touch target on every .card-btn and .card-batch-change rule.
+    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
+      if (!/\.card-btn\b|\.card-batch-change\b/.test(selector)) continue;
+      for (const [, px] of body.matchAll(/min-height\s*:\s*(\d+(?:\.\d+)?)px/g)) {
+        expect(Number(px), `${selector.trim()} min-height`).toBeGreaterThanOrEqual(44);
+      }
+    }
+    expect(css).toMatch(/\.card\.card-batch\s+\.card-batch-change\s*\{[^}]*min-height:\s*44px;/);
+
+    // Preserve .card-cmd.whole 15px prose styling and quote accent border in cards and Needs you.
+    expect(css).toMatch(
+      /\.card\s+\.card-cmd\.whole\s*\{[^}]*font-size:\s*var\(--fs-15\);[^}]*line-height:\s*1\.55;[^}]*border-left-color:\s*var\(--aui-border-strong\);/,
+    );
+    expect(css).toMatch(
+      /\.mpage\[data-testid="page-needs"\]\s+\.need\s+code\.act\.quote\s*\{[^}]*border-left-color:\s*var\(--aui-border-strong\);/,
+    );
+
+    // Preserve dark-mode framing border on ReviewDialog metadata panel.
+    expect(css).toMatch(/\.rv-dialog\s+\.rv-meta\s*\{[^}]*border:\s*1px solid var\(--aui-border\);/);
   });
 });
 
@@ -153,13 +176,13 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     act(() => root.unmount());
     host.remove();
     resetAskDisplay();
     store().dispatch({ type: "chat.forget", bot: BOT });
     store().dispatch({ type: "bots", bots: [] });
     store().dispatch({ type: "shops", current: null, list: [], left: [] });
-    vi.restoreAllMocks();
   });
 
   it("orders facts as who asks (with 30% portrait) -> exact message -> recipient & satang amount -> buttons (ApproveMoney / ApprovePost)", () => {
@@ -197,6 +220,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     const acts = host.querySelector(".card-acts")!;
 
     expect(portrait).not.toBeNull();
+    expect(portrait?.getAttribute("data-s")).toBe("ask");
     expect(recipient.textContent).toBe("Khun Nid (Procurement)");
     expect(amount.textContent).toBe("฿12,800.00");
     expect(acts.textContent).toContain("Pay ฿12,800.00");
@@ -246,6 +270,230 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     expect(isBefore(host.querySelector(".card-head"), byId("card-facts"))).toBe(true);
     expect(isBefore(byId("card-facts"), byId("card-only"))).toBe(true);
     expect(isBefore(byId("card-only"), host.querySelector(".card-acts"))).toBe(true);
+  });
+
+  it("omits Owner only badge for helper-decidable replies, owner asks, and outdated helper asks", () => {
+    const cases: readonly { label: string; item: ApprovalItem }[] = [
+      {
+        label: "helper-decidable reply",
+        item: {
+          kind: "approval",
+          id: "approval-neg-helper-reply",
+          ts: Math.floor(AT / 1000),
+          request_id: "neg-helper-reply",
+          title: "Send LINE reply",
+          command: "Send on LINE",
+          words: "Ready at 17:00",
+          choices: ["once", "deny"],
+          approvalKind: "reply",
+          member: "Nam",
+          memberId: "nam",
+          recipient: "Khun Ploy",
+          shop: HELPED,
+        },
+      },
+      {
+        label: "owner money ask with choices",
+        item: {
+          kind: "approval",
+          id: "approval-neg-owner-money",
+          ts: Math.floor(AT / 1000),
+          request_id: "neg-owner-money",
+          title: "Refund ฿320.00",
+          command: "Refund ฿320.00",
+          choices: ["once", "deny"],
+          approvalKind: "money",
+          amountSatang: 32_000,
+          member: "Ton",
+          memberId: "ton",
+          recipient: "Khun Boy",
+          shop: OWNED,
+        },
+      },
+      {
+        label: "owner money ask with empty choices",
+        item: {
+          kind: "approval",
+          id: "approval-neg-owner-empty",
+          ts: Math.floor(AT / 1000),
+          request_id: "neg-owner-empty",
+          title: "Refund ฿320.00",
+          command: "Refund ฿320.00",
+          choices: [],
+          approvalKind: "money",
+          amountSatang: 32_000,
+          member: "Ton",
+          memberId: "ton",
+          recipient: "Khun Boy",
+          shop: OWNED,
+        },
+      },
+      {
+        label: "outdated helper money ask",
+        item: {
+          kind: "approval",
+          id: "approval-neg-outdated-helper",
+          ts: Math.floor(AT / 1000),
+          request_id: "neg-outdated-helper",
+          title: "Refund ฿320.00",
+          command: "Refund ฿320.00",
+          choices: [],
+          approvalKind: "money",
+          amountSatang: 32_000,
+          member: "Ton",
+          memberId: "ton",
+          recipient: "Khun Boy",
+          shop: HELPED,
+          outdated: true,
+        },
+      },
+    ];
+
+    for (const { label, item } of cases) {
+      act(() => root.render(<Cards bot={BOT} item={item} />));
+      expect(byId("card-owner-tag"), label).toBeNull();
+    }
+  });
+
+  it("validates amountSatang safely in CardFacts and ReviewDialog for zero, boundary, and malformed numbers", () => {
+    const baseItem = (id: string, amountSatang: number): ApprovalItem => ({
+      kind: "approval",
+      id: `approval-${id}`,
+      ts: Math.floor(AT / 1000),
+      request_id: id,
+      title: "Send quotation",
+      command: "Email quotation",
+      choices: ["once", "deny"],
+      approvalKind: "money",
+      amountSatang,
+      member: "Ton",
+      memberId: "ton",
+      words: "Attached quotation.",
+      revision: 1,
+      shop: OWNED,
+    });
+
+    const validCases: readonly [string, number, string][] = [
+      ["zero", 0, "฿0.00"],
+      ["fifty-satang", 50, "฿0.50"],
+      ["max-safe", Number.MAX_SAFE_INTEGER, "฿90,071,992,547,409.91"],
+    ];
+    for (const [label, amountSatang, expected] of validCases) {
+      const item = baseItem(`valid-${label}`, amountSatang);
+      act(() => root.render(<Cards bot={BOT} item={item} />));
+      expect(byId("card-amount")?.textContent, `card ${label}`).toBe(expected);
+
+      act(() => root.render(<ReviewDialog bot={BOT} item={item} onClose={() => {}} />));
+      expect(document.body.querySelector('[data-testid="review-amount"]')?.textContent, `review ${label}`).toBe(expected);
+    }
+
+    const invalidCases: readonly [string, number][] = [
+      ["negative", -1],
+      ["float", 12.5],
+      ["nan", Number.NaN],
+      ["infinity", Number.POSITIVE_INFINITY],
+    ];
+    for (const [label, amountSatang] of invalidCases) {
+      const item = baseItem(`invalid-${label}`, amountSatang);
+      act(() => root.render(<Cards bot={BOT} item={item} />));
+      expect(byId("card-amount"), `card ${label} omits amount`).toBeNull();
+      expect(byId("card-facts"), `card ${label} omits empty facts`).toBeNull();
+
+      act(() => root.render(<ReviewDialog bot={BOT} item={item} onClose={() => {}} />));
+      expect(document.body.querySelector('[data-testid="review-amount"]'), `review ${label} omits amount`).toBeNull();
+    }
+  });
+
+  it("disarms ReviewDialog Step 2 and fails closed on in-place amountSatang drift", async () => {
+    const emitMoneyAsk = (amount_satang: number) =>
+      store().dispatch({
+        type: "event",
+        now: AT,
+        ev: {
+          event: "approval.request",
+          bot: BOT,
+          request_id: "rv-drift",
+          title: "Send quotation",
+          command: "Email quotation",
+          choices: ["once", "deny"],
+          kind: "money",
+          amount_satang,
+          member: "Ton",
+          member_id: "ton",
+          recipient: "Khun Nid",
+          words: "Quotation 0127",
+          shop: OWNED,
+        } as never,
+      });
+
+    act(() => emitMoneyAsk(1_280_000));
+    const initial = store().getState().chats[BOT]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === "rv-drift");
+    expect(initial).toBeDefined();
+    if (!initial) return;
+    const respondSpy = vi.spyOn(store().actions, "respondApproval").mockResolvedValue({ ok: true });
+
+    act(() => root.render(<ReviewDialog bot={BOT} item={initial} onClose={() => {}} />));
+    expect(document.body.querySelector('[data-testid="review-amount"]')?.textContent).toBe("฿12,800.00");
+
+    // 1. Arm Step 1, then re-emit same request_id + words + recipient with changed amount_satang -> Step 2 disarms immediately.
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-testid="review-confirm-step1"]')!.click());
+    expect(document.body.querySelector('[data-testid="review-confirm-step2"]')).not.toBeNull();
+
+    act(() => emitMoneyAsk(2_560_000));
+    expect(document.body.querySelector('[data-testid="review-confirm-step2"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="review-amount"]')?.textContent).toBe("฿25,600.00");
+
+    const realGetState = store().getState.bind(store());
+    const driftedState = (amountSatang: number) => {
+      const st = realGetState();
+      const chat = st.chats[BOT];
+      return {
+        ...st,
+        chats: {
+          ...st.chats,
+          [BOT]: {
+            ...chat,
+            items: chat.items.map((it) => (it.kind === "approval" && it.request_id === "rv-drift" ? { ...it, amountSatang } : it)),
+          },
+        },
+      };
+    };
+
+    // 2. Synchronous pre-dispatch drift inside handleSettle -> fail closed before respondApproval.
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-testid="review-confirm-step1"]')!.click());
+    expect(document.body.querySelector('[data-testid="review-confirm-step2"]')).not.toBeNull();
+    const driftedPre = driftedState(9_990_000);
+    const preCheckSpy = vi.spyOn(store(), "getState").mockImplementationOnce(() => driftedPre);
+    try {
+      await act(async () => {
+        document.body.querySelector<HTMLButtonElement>('[data-testid="review-confirm-step2"]')!.click();
+      });
+    } finally {
+      preCheckSpy.mockRestore();
+    }
+    expect(respondSpy).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-testid="review-error"]')).not.toBeNull();
+
+    // 3. Mid-settlement drift caught by settleApprovalOutcome `seen` callback -> fail closed before respondApproval.
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-testid="review-confirm-step1"]')!.click());
+    expect(document.body.querySelector('[data-testid="review-confirm-step2"]')).not.toBeNull();
+    let reads = 0;
+    const driftedSeen = driftedState(7_770_000);
+    const seenSpy = vi.spyOn(store(), "getState").mockImplementation(() => {
+      reads += 1;
+      // Call 1: handleSettle latestState, Call 2: liveAccessOf shops, Call 3: settleApprovalOutcome judge()/seen(live).
+      return reads === 3 ? driftedSeen : realGetState();
+    });
+    try {
+      await act(async () => {
+        document.body.querySelector<HTMLButtonElement>('[data-testid="review-confirm-step2"]')!.click();
+      });
+    } finally {
+      seenSpy.mockRestore();
+    }
+    expect(reads).toBeGreaterThanOrEqual(3);
+    expect(respondSpy).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-testid="review-error"]')).not.toBeNull();
   });
 
   it("keeps #1340 Thai grouped-reply labels ('ส่งทั้งคู่' / 'ส่งทั้ง 3 ข้อความ'), per-reply Change buttons, and fact order", () => {
@@ -370,7 +618,9 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     act(() => root.render(<Cards bot={BOT} item={failed} />));
 
     const card = byId("card-send-failed")!;
-    expect(card.querySelector('[data-face="nam"]')).not.toBeNull();
+    const portrait = card.querySelector('[data-face="nam"]');
+    expect(portrait).not.toBeNull();
+    expect(portrait?.getAttribute("data-s")).toBe("idle");
     expect(card.querySelector("[data-choice]")).toBeNull();
     expect(isBefore(card.querySelector(".card-head"), byId("card-send-failed-reason", card))).toBe(true);
     expect(isBefore(byId("card-send-failed-reason", card), byId("card-message", card))).toBe(true);

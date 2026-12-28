@@ -52,6 +52,7 @@ import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
 import { Icon } from "../../ui/icons";
+import type { FaceState } from "@manut/faces";
 import { formatMoney } from "@manut/format";
 import { Avatar, DrawnFace } from "../../ui";
 import { memberLook } from "../../ui/face";
@@ -578,18 +579,37 @@ export function focusLeft(e: FocusEvent<HTMLElement>, onPage: boolean): boolean 
 }
 
 /** The face of the team member asking inside a chat card (`!place`), matching Needs you and GroupedReplyCard's 30% portrait. */
-function teamActorFace(state: ReturnType<typeof useStore>, bot: string, item: ApprovalItem): ReactNode {
+function teamActorFace(state: ReturnType<typeof useStore>, bot: string, item: ApprovalItem, faceState: FaceState = "ask"): ReactNode {
   const byDisplay = item.member ? state.bots.find((b) => b.display_name === item.member || b.name === item.member)?.name : undefined;
   const memberId = item.memberId || byDisplay || (bot.startsWith("fold:") ? bot.split(":")[1] ?? "buddy" : bot);
   if (item.shop && item.shop.id !== state.shops.current) {
-    return <DrawnFace look={memberLook(memberId)} state="ask" size={40} />;
+    return <DrawnFace look={memberLook(memberId)} state={faceState} size={40} />;
   }
-  return <Avatar bot={memberId} size={40} state="ask" />;
+  return <Avatar bot={memberId} size={40} state={faceState} />;
+}
+
+/** Returns a validated non-negative safe integer satang amount, or undefined for malformed/unsafe values. */
+function safeSatang(satang: number | undefined): number | undefined {
+  return typeof satang === "number" && Number.isSafeInteger(satang) && satang >= 0 ? satang : undefined;
+}
+
+/** Returns an item whose amountSatang is omitted when malformed so actText never throws RangeError. */
+function actItemOf(item: ApprovalItem): ApprovalItem {
+  if (item.amountSatang === undefined || safeSatang(item.amountSatang) !== undefined) return item;
+  const { amountSatang: _badAmount, ...rest } = item;
+  return rest;
+}
+
+/** Formats a validated non-negative safe integer satang amount, returning null for malformed or unsafe values. */
+function formatSafeSatang(satang: number | undefined): string | null {
+  const safe = safeSatang(satang);
+  return safe === undefined ? null : formatMoney(safe, { always: true });
 }
 
 /** Structured facts shown under the exact message and above the buttons: recipient and amount (integer satang). */
 function CardFacts({ recipient, amountSatang }: { recipient: string; amountSatang?: number }) {
-  if (!recipient && amountSatang === undefined) return null;
+  const amount = formatSafeSatang(amountSatang);
+  if (!recipient && !amount) return null;
   return (
     <dl className="card-facts" data-testid="card-facts">
       {recipient && (
@@ -600,11 +620,11 @@ function CardFacts({ recipient, amountSatang }: { recipient: string; amountSatan
           </dd>
         </div>
       )}
-      {amountSatang !== undefined && (
+      {amount && (
         <div className="card-fact">
           <dt className="card-fact-k">{u4Text("u4.fact.amount")}</dt>
           <dd className="card-fact-v card-num" data-testid="card-amount">
-            {formatMoney(amountSatang, { always: true })}
+            {amount}
           </dd>
         </div>
       )}
@@ -748,7 +768,7 @@ function RefusedSendCard({
         <CardHead title={title} place={place} ids={ids} />
       ) : team ? (
         <div className="card-head card-head-team">
-          {teamActorFace(state, bot, item)}
+          {teamActorFace(state, bot, item, "idle")}
           <div className="card-head-words">
             <div className="card-title">{title}</div>
             {(safeMember || shop) && (
@@ -1360,11 +1380,12 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
   };
   /** A press of the card's own buttons and keys. While any of the message is out of sight a yes only shows it, and none is taken in the
    *  moment after it opens, so nobody sends words they were not shown. A no needs no reading. */
+  const actItem = actItemOf(item);
   const press = (choice: ApprovalChoice, keep = false) => {
     if (choice !== "deny" && !busy && !elsewhere && !changing) {
       if (whole.hiddenNow()) {
         whole.open();
-        setLiveMsg(t("card.readDone", { act: actText(item) }));
+        setLiveMsg(t("card.readDone", { act: actText(actItem) }));
         return;
       }
       if (whole.justOpened) return;
@@ -1374,6 +1395,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
   // the same buttons a lane's own window offers for this ask (item 265, windows/laneProjection.ts)
   const shown: readonly CardButton[] = cardButtons(kit, item.choices);
   const { only, passed } = shopAskLines(item);
+  const ownerOnlyBadge = only && item.shop?.role === "helper" ? u4Text("u4.tag.ownerOnly") : undefined;
   const owner = item.shop?.owner ?? "";
   const sendNote = async () => {
     if (passing || kept || barred !== undefined || note === null || !note.trim()) return;
@@ -1469,7 +1491,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
       >
         <AskedBy who={item.subagent} />
         {place ? (
-          <CardHead title={title} place={place} ids={ids} badge={only ? u4Text("u4.tag.ownerOnly") : undefined} />
+          <CardHead title={title} place={place} ids={ids} badge={ownerOnlyBadge} />
         ) : team ? (
           <div className="card-head card-head-team">
             {teamActorFace(state, bot, item)}
@@ -1490,9 +1512,9 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
                 </div>
               )}
             </div>
-            {only && (
+            {ownerOnlyBadge && (
               <span className="card-owner-tag" data-testid="card-owner-tag">
-                {u4Text("u4.tag.ownerOnly")}
+                {ownerOnlyBadge}
               </span>
             )}
           </div>
@@ -1633,7 +1655,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
             aria-expanded={whole.hidden ? false : undefined}
             onClick={() => press(act.choice)}
           >
-            {sendingYes ? <OnItsWay /> : whole.hidden ? t("card.readAll") : actText(item)}
+            {sendingYes ? <OnItsWay /> : whole.hidden ? t("card.readAll") : actText(actItem)}
           </button>
         )}
         {team && changeButton}
