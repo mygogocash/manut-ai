@@ -31,7 +31,7 @@ const widths = new Map<string, number>();
 let probe: HTMLSpanElement | null = null;
 /** A text's width in the drawing's font, measured where it is drawn (estimated without a DOM). */
 export const measureText: Measure = (text, font) => {
-  if (typeof document === "undefined") return estimate(text, font);
+  if (typeof document === "undefined" || !document.body) return estimate(text, font);
   const d = document.documentElement.dataset;
   const key = `${d.font ?? ""}|${d.text ?? ""}|${font}\n${text}`;
   let w = widths.get(key);
@@ -44,6 +44,7 @@ export const measureText: Measure = (text, font) => {
     probe.style.cssText = `position:fixed;left:-9999px;top:0;visibility:hidden;white-space:pre;font:${FONT[font]}`;
     probe.textContent = text;
     w = probe.getBoundingClientRect().width;
+    if (text.length > 0 && (!Number.isFinite(w) || w <= 0)) return estimate(text, font);
     if (widths.size > 5000) widths.clear();
     widths.set(key, w);
   }

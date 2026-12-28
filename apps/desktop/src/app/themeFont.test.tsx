@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_LOOK, type Look } from "../state/store";
 import { bootTheme } from "../theme/apply";
 import { useLookAttributes } from "./theme";
@@ -19,6 +19,11 @@ function Probe({ look }: { look: Look }) {
 }
 
 describe("the interface font on the document", () => {
+  afterEach(() => {
+    localStorage.removeItem("manut.look");
+    delete document.documentElement.dataset.font;
+  });
+
   it("sets data-font=\"manut\" in index.html and applies any saved font synchronously in bootTheme before React mounts", () => {
     const html = readFileSync(join(__dirname, "..", "..", "index.html"), "utf8");
     expect(html).toContain('<html lang="en" data-font="manut">');
@@ -28,11 +33,11 @@ describe("the interface font on the document", () => {
     bootTheme();
     expect(document.documentElement.dataset.font).toBe("manut");
 
-    localStorage.setItem("manut.look", JSON.stringify({ ...DEFAULT_LOOK, font: "system", v: 2 }));
-    bootTheme();
-    expect(document.documentElement.dataset.font).toBe("system");
-
-    localStorage.removeItem("manut.look");
+    for (const font of ["system", "geist", "serif"] as const) {
+      localStorage.setItem("manut.look", JSON.stringify({ ...DEFAULT_LOOK, font, v: 2 }));
+      bootTheme();
+      expect(document.documentElement.dataset.font).toBe(font);
+    }
   });
 
   it("is Manut at start, then follows the look the person chooses", async () => {

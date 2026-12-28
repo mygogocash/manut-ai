@@ -25,7 +25,11 @@ export function useResolvedTheme(theme: Theme): "dark" | "light" {
 /** Synchronously writes the look attributes onto <html data-bubbles|data-text|data-chat-width|data-faces|data-font>.
  *  Called both at window start (before first paint) and whenever the look changes so the 13px floor and any saved font
  *  choice take effect without a frame of unstyled sizing. */
-export function applyLookAttributes(look: Pick<Look, "bubbles" | "text" | "width" | "faces" | "font">, doc: Document = document): void {
+export function applyLookAttributes(
+  look: Pick<Look, "bubbles" | "text" | "width" | "faces" | "font">,
+  doc: Document | undefined = typeof document === "undefined" ? undefined : document,
+): void {
+  if (!doc) return;
   const d = doc.documentElement.dataset;
   d.bubbles = look.bubbles;
   d.text = look.text;

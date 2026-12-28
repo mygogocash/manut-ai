@@ -196,7 +196,7 @@ test("a narrow window shows the canvas over the chat, full width, closed by its 
 
 // New Look N3: the side menu starts at 276px; in the smallest 900px window that leaves 624px (< 640px for 320+320), so
 // the result overlays the chat until the menu is narrowed to 260px or less, where chat and result stand side by side.
-test("in the smallest window a result opens beside the chat with the menu as it starts, and over it with a wider one", async ({ page }) => {
+test("in the smallest window a result overlays the chat at the 276px default, and opens beside it when narrowed to 260px", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 600 });
   await pimChat(page);
   const wide = (id: string) => page.getByTestId(id).evaluate((el) => Math.round(el.getBoundingClientRect().width));

@@ -205,15 +205,19 @@ for (const [name, width, height, theme] of [
     await askOf(page, "Kami").locator('[data-choice="once"]').click();
     await expect(line(page)).toHaveCount(1);
     await fits();
-    // the line wraps, and nothing of it is cut
+    // the line wraps without horizontal overflow; at 900px it fits unclipped in 2 lines, while at 200% zoom (640px)
+    // the 3-line clamp may ellipsize vertically with the full receipt preserved in the tooltip
     const drawn = () =>
       line(page).locator(".line-t").last().evaluate((el) => ({
         lines: Math.round(el.clientHeight / Number.parseFloat(getComputedStyle(el).lineHeight)),
-        cut: el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1,
+        cutX: el.scrollWidth > el.clientWidth + 1,
+        cutY: el.scrollHeight > el.clientHeight + 1,
       }));
     const firstLine = await drawn();
     expect(firstLine.lines).toBe(name === "200% zoom" ? 3 : 2);
-    if (name !== "200% zoom") expect(firstLine.cut).toBe(false);
+    expect(firstLine.cutX).toBe(false);
+    if (name !== "200% zoom") expect(firstLine.cutY).toBe(false);
+    await expect(line(page).last()).toHaveAttribute("title", /Thank you for waiting/);
 
     // a message of close to the greatest length ends after three lines
     await mock("mock.ask", { bot: "omh-tui", kind: "reply", words: "Your parcel is on its way. ".repeat(74).trim() });
@@ -222,7 +226,7 @@ for (const [name, width, height, theme] of [
     await needsStill(page);
     await long.getByRole("button", { name: "Not now" }).click();
     await expect(line(page)).toHaveCount(2);
-    expect(await drawn()).toEqual({ lines: 3, cut: true });
+    expect(await drawn()).toEqual({ lines: 3, cutX: false, cutY: true });
     await fits();
   });
 }

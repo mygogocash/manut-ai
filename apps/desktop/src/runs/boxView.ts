@@ -333,8 +333,10 @@ export interface BoxText {
   /** The facts whole, for the tooltip. */
   factsText: string;
   icon: StatusIcon;
-  /** "Done", "Running", "Waiting on 2". */
+  /** "Done", "Running", "Waiting on 2" (or "Waiting" in a narrow box). */
   word: string;
+  /** Full status wording for aria-label and tooltip when `word` is shortened. */
+  statusWord: string;
   /** "7m": the duration after the word, where the node has one. */
   time: string;
   /** "repaired", "1.2k tokens": after the duration, only those that fit whole. */
@@ -374,7 +376,8 @@ export function boxText(
   const pr = n.pr && w(st.word) <= inner - G.icon - G.iconGap - prWidth(n.pr, measure) - 0.5 ? n.pr : null;
   const room = inner - G.icon - G.iconGap - (pr ? prWidth(pr, measure) : 0);
   // In a narrow panel under the 13px floor, fall back from "Waiting on N" to "Waiting" rather than clipping the count.
-  const word = st.tone === "waiting" && w(st.word) > room - 0.5 ? t("graph.waiting") : st.word;
+  const short = st.tone === "waiting" ? t("graph.waiting") : st.word;
+  const word = st.tone === "waiting" && w(st.word) > room - 0.5 && w(short) < w(st.word) ? short : st.word;
   // the duration whole, else its first unit alone ("1h" for "1h 1m"), else none
   const whole = st.timed ? durationOf(n, nowS) : "";
   const fit = (s: string) => w(s) <= room - 0.5;
@@ -398,6 +401,7 @@ export function boxText(
     factsText: f.text,
     icon: st.icon,
     word,
+    statusWord: st.word,
     time,
     extras,
     tone: st.tone,

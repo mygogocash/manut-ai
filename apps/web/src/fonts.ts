@@ -4,7 +4,7 @@
 /// itself on every other page (App.tsx) and the join page shows the system's own typefaces.
 
 export const BRAND_FONTS_URL =
-  "https://fonts.googleapis.com/css2?family=Mitr:wght@400;500&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500" +
+  "https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500" +
   "&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Noto+Serif+Thai:wght@400;600&family=Source+Serif+4:wght@400;600" +
   "&display=swap";
 
