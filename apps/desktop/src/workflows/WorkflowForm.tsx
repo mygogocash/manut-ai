@@ -7,6 +7,7 @@
 // keeps the file's name and replaces its text only while the file is still what the card was drawn from; the new text has
 // another digest, so the card asks the person to read the steps and allow it again.
 import { useEffect, useRef, useState } from "react";
+import "./autoU7.css";
 import { t, type Key } from "../i18n";
 import type { AgentInfo } from "../sessions/agents";
 import { checkDraft, draftOf, emptyDraft, saveChecked, saveEdit, settleSave, STEP_KINDS, touched, withDay, withLevel, withNewStep, withoutStep, withStep, type Checked, type Draft, type ScheduleKind, type StepKind } from "./form";
@@ -228,7 +229,7 @@ export function WorkflowFormView(p: WorkflowFormViewProps) {
         </p>
       )}
       <div className="wf-form-go">
-        <button type="submit" className="st-btn" disabled={!p.checked.ok || p.busy} data-testid="wfform-save">
+        <button type="submit" className="st-btn wf-primary" disabled={!p.checked.ok || p.busy} data-testid="wfform-save">
           {t(p.editing ? "wfform.save.edit" : "wfform.save")}
         </button>
         <button type="button" className="st-btn" onClick={p.onCancel} data-testid="wfform-cancel">

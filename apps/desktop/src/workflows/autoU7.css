@@ -1,0 +1,996 @@
+/* U7 Scheduled work (Automations) and Workflows restyle.
+   Layered cleanly in its own stylesheet so shared/base stylesheets (pages.css, workflows.css,
+   routines.css, settings.css) remain untouched with zero merge conflicts. Uses only semantic
+   radius, colour, font, motion and type-scale tokens (--rad-*, --fs-*, --lh-*, --font*, --tr-*). */
+
+/* ==============================================================================================
+   Automations page (Auto, AutoNew, AutoOne)
+   ============================================================================================== */
+.au-u7 {
+  background: var(--main);
+  color: var(--aui-ink);
+  font-family: var(--font);
+}
+
+.au-u7 .pg-head {
+  min-height: 54px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--aui-border);
+  background: var(--main);
+}
+
+.au-u7 .head-title {
+  font-size: var(--fs-15);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+
+.au-u7 .pg-sub {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.au-u7 .au-head-flow {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: var(--rad-pill, 999px);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+}
+
+.au-u7 .au-head-flow:hover:not(:disabled) {
+  background: var(--hov);
+}
+
+.au-u7 .pg-body.has-detail {
+  grid-template-columns: minmax(0, 1fr) 348px;
+}
+
+.au-u7 .pg-scroll {
+  padding: 24px 28px 40px;
+}
+
+.au-u7 .au-stage {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ---- "Say it in words" ask box (Auto) ------------------------------------------------------- */
+.au-u7 .pg-ask {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 10px 12px 10px 14px;
+  margin-bottom: 0;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl, 28px);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+  transition: border-color var(--tr-hover);
+}
+
+.au-u7 .pg-ask:focus-within {
+  border-color: var(--aui-border-strong);
+}
+
+.au-u7 .pg-ask-in {
+  height: auto;
+  min-height: 34px;
+  font-size: var(--fs-15);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+
+.au-u7 .pg-ask-in::placeholder {
+  color: var(--aui-placeholder);
+}
+
+.au-u7 .pg-botchip {
+  min-height: 32px;
+  height: auto;
+  padding: 0 12px 0 6px;
+  border-radius: var(--rad-pill, 999px);
+  border: 1px solid var(--aui-border);
+  background: var(--soft);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.au-u7 .pg-botchip:hover {
+  background: var(--hov);
+}
+
+.au-u7 .pg-send {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--rad-pill, 999px);
+  background: var(--soft);
+  color: var(--aui-muted);
+}
+
+.au-u7 .pg-ask.has .pg-send {
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+
+/* ---- Suggestion chips & filter bar ---------------------------------------------------------- */
+.au-u7 .pg-sug {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.au-u7 .pg-sug button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: var(--rad-pill, 999px);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  transition: background var(--tr-hover), border-color var(--tr-hover);
+}
+
+.au-u7 .pg-sug button:hover {
+  background: var(--hov);
+  border-color: var(--aui-border-strong);
+}
+
+.au-u7 .pg-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.au-u7 .pg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: var(--rad-pill, 999px);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  transition: background var(--tr-hover), color var(--tr-hover);
+}
+
+.au-u7 .pg-chip:hover {
+  background: var(--hov);
+  color: var(--aui-ink);
+}
+
+.au-u7 .pg-chip.on {
+  background: var(--aui-primary);
+  border-color: var(--aui-primary);
+  color: var(--aui-on-primary);
+  font-weight: 500;
+}
+
+.au-u7 .pg-chip.on .pg-n {
+  color: var(--aui-on-primary);
+  opacity: 0.8;
+}
+
+.au-u7 .pg-n {
+  font-family: var(--font-num, var(--font));
+  font-variant-numeric: tabular-nums;
+}
+
+.au-u7 .pg-summary {
+  margin-left: auto;
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Pill buttons inside Automations -------------------------------------------------------- */
+.au-u7 .pg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: auto;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: var(--rad-pill, 999px);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  transition: background var(--tr-hover);
+}
+
+.au-u7 .pg-filters .pg-btn {
+  height: auto;
+  min-height: 32px;
+  padding: 0 13px;
+  margin-left: 0;
+}
+
+.au-u7 .pg-btn:hover:not(:disabled) {
+  background: var(--hov);
+}
+
+.au-u7 .pg-btn.pri {
+  background: var(--aui-primary);
+  border-color: var(--aui-primary);
+  color: var(--aui-on-primary);
+  font-weight: 500;
+}
+
+.au-u7 .pg-btn.pri:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--aui-primary);
+}
+
+.au-u7 .pg-btn.danger {
+  border-color: transparent;
+  background: transparent;
+  color: var(--aui-danger);
+}
+
+.au-u7 .pg-btn.danger:hover:not(:disabled) {
+  background: var(--errbg);
+}
+
+.au-u7 .pg-btn.danger-fill {
+  background: var(--aui-danger);
+  border-color: var(--aui-danger);
+  color: var(--aui-on-primary);
+}
+
+.au-u7 .pg-tog {
+  width: 42px;
+  height: 26px;
+  border-radius: var(--rad-pill, 999px);
+  background: var(--aui-border-strong);
+  box-shadow: none;
+}
+
+.au-u7 .pg-tog > span {
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  background: var(--aui-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.au-u7 .pg-tog[aria-checked="true"] {
+  background: var(--aui-primary);
+}
+
+.au-u7 .pg-tog[aria-checked="true"] > span {
+  transform: translateX(16px);
+  background: var(--aui-on-primary);
+}
+
+/* ---- Automations list card (Auto) ----------------------------------------------------------- */
+.au-u7 .au-list {
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl, 28px);
+  background: var(--aui-surface);
+  padding: 6px 18px;
+  overflow: hidden;
+}
+
+.au-u7 .au-row {
+  grid-template-columns: 36px minmax(0, 1fr) minmax(132px, 180px) minmax(96px, 152px) 42px;
+  gap: 12px;
+  min-height: 58px;
+  padding: 11px 8px;
+  margin: 0 -8px;
+  border-top: 1px solid var(--aui-border);
+  border-radius: 0;
+  transition: background var(--tr-hover);
+}
+
+.au-u7 .au-row:first-child {
+  border-top: 0;
+}
+
+.au-u7 .au-row:hover {
+  background: var(--hov);
+}
+
+.au-u7 .au-row.on {
+  background: var(--soft);
+}
+
+.au-u7 .au-name {
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+
+.au-u7 .au-desc {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.au-u7 .au-when {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.au-u7 .au-when small {
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.au-u7 .au-st {
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.au-u7 .au-tag {
+  padding: 1px 8px;
+  border-radius: var(--rad-pill, 999px);
+  background: var(--aui-subtle);
+  color: var(--aui-muted);
+  box-shadow: none;
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+}
+
+@container aulist (max-width: 580px) {
+  .au-u7 .au-row {
+    grid-template-columns: 36px minmax(0, 1fr) 42px;
+    row-gap: 4px;
+    padding: 10px 6px;
+    margin: 0 -6px;
+  }
+
+  .au-u7 .au-row > .ui-av {
+    grid-row: 1 / span 3;
+    align-self: start;
+  }
+
+  .au-u7 .au-row .au-main {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .au-u7 .au-row .pg-tog {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .au-u7 .au-row .au-when {
+    grid-column: 2;
+    grid-row: 2;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .au-u7 .au-row .au-st {
+    grid-column: 2;
+    grid-row: 3;
+  }
+}
+
+/* ---- New automation / watch / routine form card (AutoNew) ----------------------------------- */
+.au-u7 .au-form {
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl, 28px);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+  padding: 20px 22px;
+  margin-bottom: 4px;
+  gap: 12px;
+}
+
+.au-u7 .au-form-h {
+  font-size: var(--fs-16);
+  font-weight: 500;
+  line-height: var(--lh-thai-wrap, 1.4);
+  color: var(--aui-ink);
+}
+
+.au-u7 .au-f {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.au-u7 .au-f input,
+.au-u7 .au-f textarea {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid var(--aui-border-strong);
+  border-radius: var(--rad, 16px);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.au-u7 .au-f input:focus,
+.au-u7 .au-f textarea:focus {
+  border-color: var(--aui-ink);
+}
+
+.au-u7 .au-f-say {
+  border-radius: var(--rad, 16px);
+  background: var(--soft);
+  padding: 10px 14px;
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.au-u7 .au-f-hint {
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.au-u7 .au-routine-form .rform {
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl, 28px);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+  padding: 20px 22px;
+}
+
+/* ---- Detail panel (AutoOne) ----------------------------------------------------------------- */
+.au-u7 .au-detail {
+  border-left: 1px solid var(--aui-border);
+  background: var(--side);
+  padding: 20px 20px 28px;
+}
+
+.au-u7 .au-d-top h2 {
+  font-size: var(--fs-17);
+  font-weight: 500;
+  line-height: var(--lh-thai-wrap, 1.4);
+  color: var(--aui-ink);
+}
+
+.au-u7 .au-d-meta {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  margin-top: 4px;
+}
+
+.au-u7 .au-d-card {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-lg, 22px);
+  background: var(--aui-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.au-u7 .au-d-card .au-k:first-child {
+  margin-top: 0;
+}
+
+.au-u7 .au-k {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  letter-spacing: 0;
+  margin: 10px 0 2px;
+}
+
+.au-u7 .au-v {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+
+.au-u7 .au-prompt {
+  border-radius: var(--rad, 16px);
+  background: var(--soft);
+  padding: 10px 14px;
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+
+.au-u7 .au-unread {
+  border-radius: var(--rad, 16px);
+  background: var(--errbg);
+  box-shadow: none;
+  padding: 10px 14px;
+}
+
+.au-u7 .au-runs-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.au-u7 .au-runs-list li {
+  padding: 6px 10px;
+  border-radius: var(--rad-sm, 10px);
+  background: var(--soft);
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.au-u7 .au-btns {
+  margin-top: 16px;
+  gap: 6px;
+}
+
+/* Keep detail action buttons compact so Run now stays on the right end of the same row. */
+.au-u7 .au-detail .au-btns .pg-btn {
+  min-height: 32px;
+  padding: 0 11px;
+}
+
+.au-u7 .au-detail .pg-link {
+  background: transparent;
+  background-image: none;
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.au-u7 .au-detail .pg-confirm {
+  border-radius: var(--rad-lg, 22px);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  padding: 14px 16px;
+  gap: 10px;
+}
+
+.au-u7 .au-note {
+  margin-top: 14px;
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.au-u7 .pg-empty {
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl, 28px);
+  background: var(--aui-surface);
+  padding: 28px 24px;
+  gap: 8px;
+}
+
+.au-u7 .pg-empty b {
+  font-size: var(--fs-15);
+  font-weight: 500;
+  line-height: var(--lh-thai-wrap, 1.4);
+  color: var(--aui-ink);
+}
+
+.au-u7 .pg-empty span {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+/* ==============================================================================================
+   Workflows page (Flow)
+   ============================================================================================== */
+.wf-u7 .st-gh {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  padding: 0 4px;
+}
+
+.wf-u7 .st-gh-title {
+  font-size: var(--fs-17);
+  font-weight: 500;
+  line-height: var(--lh-thai-wrap, 1.4);
+  color: var(--aui-ink);
+}
+
+.wf-u7 .st-grp {
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl, 28px);
+  background: var(--aui-surface);
+}
+
+.wf-u7 .st-row {
+  padding: 14px 18px;
+  min-height: 56px;
+}
+
+.wf-u7 .st-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: var(--rad-pill, 999px);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  transition: background var(--tr-hover);
+}
+
+.wf-u7 .st-btn:hover:not(:disabled) {
+  background: var(--hov);
+}
+
+.wf-u7 .wf-primary {
+  background: var(--aui-primary);
+  border-color: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+
+.wf-u7 .wf-primary:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--aui-primary);
+}
+
+.wf-u7 .pg-tog {
+  width: 42px;
+  height: 26px;
+  border-radius: var(--rad-pill, 999px);
+  background: var(--aui-border-strong);
+  box-shadow: none;
+}
+
+.wf-u7 .pg-tog > span {
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  background: var(--aui-surface);
+}
+
+.wf-u7 .pg-tog[aria-checked="true"] {
+  background: var(--aui-primary);
+}
+
+.wf-u7 .pg-tog[aria-checked="true"] > span {
+  transform: translateX(16px);
+  background: var(--aui-on-primary);
+}
+
+.wf-u7 .wf-again {
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-lg, 22px);
+  background: var(--warnbg);
+  padding: 14px 18px;
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* ---- Workflow card (Flow) ------------------------------------------------------------------- */
+.wf-u7 .wf-card {
+  padding: 18px 20px;
+  margin-bottom: 14px;
+  gap: 12px;
+  border-radius: var(--rad-xl, 28px);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+}
+
+.wf-u7 .wf-head {
+  align-items: center;
+  gap: 8px;
+}
+
+.wf-u7 .wf-k {
+  flex: 1;
+}
+
+.wf-u7 .wf-name {
+  font-size: var(--fs-15);
+  font-weight: 500;
+  line-height: var(--lh-thai-wrap, 1.4);
+  color: var(--aui-ink);
+}
+
+.wf-u7 .wf-sub {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wf-u7 .wf-stand {
+  padding: 10px 14px;
+  border-radius: var(--rad, 16px);
+  background: var(--warnbg);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* ---- Connected vertical step pipeline (Flow) ------------------------------------------------ */
+.wf-u7 .wf-look {
+  border-top: 1px solid var(--aui-border);
+  padding-top: 8px;
+}
+
+.wf-u7 .wf-look-h {
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: var(--rad, 16px);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+
+.wf-u7 .wf-look-p {
+  padding: 8px 4px 4px;
+  gap: 12px;
+}
+
+.wf-u7 .wf-facts {
+  padding: 10px 14px;
+  border-radius: var(--rad, 16px);
+  background: var(--soft);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.wf-u7 .wf-steps {
+  list-style: none;
+  padding-left: 0;
+  gap: 14px;
+  counter-reset: wfstep;
+}
+
+.wf-u7 .wf-steps li {
+  position: relative;
+  counter-increment: wfstep;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-lg, 22px);
+  background: var(--aui-surface);
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+
+.wf-u7 .wf-steps li::before {
+  content: counter(wfstep);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--rad-pill, 999px);
+  background: var(--soft);
+  color: var(--aui-ink);
+  font-family: var(--font-num, var(--font));
+  font-size: var(--fs-12);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Vertical connector between consecutive step cards. */
+.wf-u7 .wf-steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 27px;
+  top: 100%;
+  width: 2px;
+  height: 16px;
+  background: var(--aui-border-strong);
+}
+
+.wf-u7 .wf-steps li.wf-step-flow {
+  background: var(--soft);
+  color: var(--aui-ink);
+  font-style: normal;
+}
+
+/* Ask steps carry a warning accent border so pause-for-person gates stand out visually. */
+.wf-u7 .wf-steps li[data-kind="ask"] {
+  border-color: var(--aui-warning);
+  background: var(--warnbg);
+}
+
+.wf-u7 .wf-steps li[data-kind="ask"]::before {
+  background: var(--aui-surface);
+  color: var(--aui-warning);
+}
+
+.wf-u7 .wf-allow {
+  padding: 10px 14px;
+  border-radius: var(--rad, 16px);
+  background: var(--soft);
+}
+
+.wf-u7 .wf-live {
+  border-top: 0;
+  padding: 12px 14px;
+  border-radius: var(--rad, 16px);
+  background: var(--bluebg);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.wf-u7 .wf-live.ask {
+  background: var(--warnbg);
+  color: var(--aui-ink);
+}
+
+/* ---- Workflow history ----------------------------------------------------------------------- */
+.wf-u7 .wf-hist {
+  border-top: 1px solid var(--aui-border);
+  padding-top: 12px;
+}
+
+.wf-u7 .wf-hist-h {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  margin-bottom: 8px;
+}
+
+.wf-u7 .wf-hist ul {
+  gap: 6px;
+}
+
+.wf-u7 .wf-run {
+  padding: 8px 12px;
+  border-radius: var(--rad, 16px);
+  background: var(--soft);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+}
+
+.wf-u7 .wf-run[data-state="done"] {
+  background: var(--okbg);
+}
+
+.wf-u7 .wf-run[data-state="failed"] {
+  background: var(--errbg);
+}
+
+.wf-u7 .wf-run .st-btn {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.wf-u7 .wf-detail {
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+/* ---- Workflow webhook & form ---------------------------------------------------------------- */
+.wf-u7 .wf-hook {
+  border-top: 1px solid var(--aui-border);
+  padding-top: 12px;
+  gap: 8px;
+}
+
+.wf-u7 .wf-hook-go {
+  margin-top: 6px;
+}
+
+.wf-u7 .wf-hook-once {
+  border-radius: var(--rad, 16px);
+  border: 1px solid var(--aui-border);
+  background: var(--soft);
+  padding: 12px 14px;
+}
+
+.wf-u7 .wf-form {
+  border-radius: var(--rad-xl, 28px);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+  padding: 20px 22px;
+  gap: 12px;
+}
+
+.wf-u7 .wf-f {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  gap: 6px;
+}
+
+.wf-u7 .dev-in {
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: var(--rad, 16px);
+  border: 1px solid var(--aui-border-strong);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.wf-u7 .wf-step {
+  padding: 10px 12px;
+  border-radius: var(--rad, 16px);
+  background: var(--soft);
+  margin-bottom: 8px;
+}
+
+.wf-u7 .wf-form-go {
+  padding-top: 4px;
+  gap: 8px;
+}
+
+/* ---- Responsive narrow window --------------------------------------------------------------- */
+@media (max-width: 760px) {
+  .au-u7 .pg-scroll {
+    padding: 16px 14px 28px;
+  }
+
+  .au-u7 .pg-body.has-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .au-u7 .au-detail {
+    border-left: 0;
+    border-top: 1px solid var(--aui-border);
+  }
+
+  .au-u7 .au-f {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .au-u7 .au-f-hint,
+  .au-u7 .au-f-say {
+    padding-left: 0;
+    margin-left: 0;
+  }
+
+  .wf-u7 .wf-head {
+    flex-wrap: wrap;
+  }
+}

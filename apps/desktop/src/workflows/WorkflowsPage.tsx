@@ -26,6 +26,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { WorkflowForm } from "./WorkflowForm";
 import "./workflows.css";
+import "./autoU7.css";
 import { t, type Key } from "../i18n";
 import { Toggle } from "../pages/kit";
 import { Row } from "../settings/DevRow";
@@ -287,7 +288,7 @@ function Look({ wf, standing, agents, onAllow, onDisallow }: { wf: Workflow; sta
         ) : (
           <div className="wf-allow">
             <span className="wf-sub">{t("wf.allow.hint")}</span>
-            <button type="button" className="st-btn" onClick={onAllow} data-testid="workflow-allow">
+            <button type="button" className="st-btn wf-primary" onClick={onAllow} data-testid="workflow-allow">
               {t("wf.allow")}
             </button>
           </div>
@@ -625,7 +626,7 @@ export function WorkflowsView(p: WorkflowsViewProps) {
   // item 109: an address whose workflow is not a readable workflow that names a webhook now, so it can still be stopped
   const orphans = Object.entries(p.hooks).filter(([, b]) => !readable.some((wf) => wf.file === b.file && wf.webhook));
   return (
-    <div className="st-page" data-testid="workflows-page">
+    <div className="st-page wf-u7" data-testid="workflows-page">
       <div className="st-gh st-gh0 st-gh-title">{t("set.workflows")}</div>
       <div className="st-grp">
         <Row title={t("wf.on.title")} hint={t("wf.on.hint")}>
@@ -723,7 +724,7 @@ export function WorkflowsView(p: WorkflowsViewProps) {
               )}
               <button
                 type="button"
-                className="st-btn"
+                className={`st-btn${p.settings.on && !l && standing === "allowed" ? " wf-primary" : ""}`}
                 disabled={!p.settings.on || !!l || standing !== "allowed"}
                 title={!p.settings.on ? t("wf.off") : standing !== "allowed" ? standingWords(standing) : undefined}
                 aria-label={t("wf.runNowAria", { name: wf.name })}

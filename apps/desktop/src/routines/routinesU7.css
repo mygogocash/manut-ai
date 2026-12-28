@@ -1,0 +1,84 @@
+/* U7 timeline routine and watch lines polish.
+   Layered cleanly beside N1-owned routines.css without editing it. Uses only semantic tokens
+   (--rad-*, --fs-*, --lh-*, --font*, --aui-*, --tr-*). */
+
+.routine {
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.routine-row {
+  min-height: 28px;
+  height: auto;
+  padding: 2px 8px;
+  border-radius: var(--rad, 16px);
+  transition: background var(--tr-hover);
+}
+
+.routine-row:hover {
+  background: var(--hov);
+}
+
+.routine-row:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+
+.routine-t {
+  line-height: var(--lh-cut, 1.5);
+  font-variant-numeric: tabular-nums;
+}
+
+.routine-name {
+  color: var(--aui-ink);
+  font-weight: 500;
+}
+
+.routine-bad {
+  color: var(--aui-danger);
+  font-weight: 500;
+}
+
+.routine-detail {
+  margin: 4px 0 6px 20px;
+  padding: 6px 12px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad, 16px);
+  background: var(--aui-surface);
+  color: var(--aui-muted);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.watch-line .routine-row:hover {
+  background: transparent;
+}
+
+.watch-nu {
+  padding: 2px 8px;
+  border-radius: var(--rad-pill, 999px);
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  transition: background var(--tr-hover), color var(--tr-hover);
+}
+
+.watch-nu:hover:not(:disabled) {
+  background: var(--hov);
+  color: var(--aui-ink);
+  text-decoration: none;
+}
+
+.brief-off {
+  padding: 2px 8px;
+  border-radius: var(--rad-pill, 999px);
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.brief-off:hover:not(:disabled) {
+  background: var(--hov);
+  color: var(--aui-ink);
+  text-decoration: none;
+}

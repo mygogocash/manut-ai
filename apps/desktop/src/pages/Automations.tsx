@@ -20,7 +20,9 @@ import { RECENT_RUNS_LIMIT } from "../runtime/routines";
 import { RunOnce } from "./RunOnce";
 import { holdImeEnter } from "../lib/ime";
 import { Avatar, PlusIcon, SourceIcon } from "../ui";
+import { Icon } from "../ui/icons";
 import { Modes } from "../ui/Modes";
+import "../workflows/autoU7.css";
 import { AskBox, BotChip, errorLine, PageHead, Toggle, atWords, dateWords, nextWords, toSec } from "./kit";
 import { scheduleWords } from "./schedule";
 import { isBrief, PLATFORM_NAME, reasonWords, scheduleLine, watchOf, watchSentence, whereOf, WATCH_EVERY, type WatchInfo } from "./watch";
@@ -138,16 +140,18 @@ export function AutomationsPage() {
   if (helped) {
     const words = ownersWords("automations", helped);
     return (
-      <div className="pg" data-testid="automations">
+      <div className="pg au-u7" data-testid="automations">
         <PageHead title={t("auto.title")} sub={t("auto.sub")} />
         <div className="pg-body">
           <div className="pg-scroll">
-            <div className="pg-empty" role="status" data-testid="owners-automations">
-              <b>{words.title}</b>
-              <span>{words.text}</span>
-              <button type="button" className="pg-btn" onClick={() => s.openPage("needs")} data-testid="owners-needs">
-                {t("owners.toNeeds")}
-              </button>
+            <div className="au-stage">
+              <div className="pg-empty" role="status" data-testid="owners-automations">
+                <b>{words.title}</b>
+                <span>{words.text}</span>
+                <button type="button" className="pg-btn" onClick={() => s.openPage("needs")} data-testid="owners-needs">
+                  {t("owners.toNeeds")}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -156,113 +160,129 @@ export function AutomationsPage() {
   }
 
   return (
-    <div className="pg" data-testid="automations">
-      <PageHead title={t("auto.title")} sub={t("auto.sub")} />
+    <div className="pg au-u7" data-testid="automations">
+      <PageHead
+        title={t("auto.title")}
+        sub={t("auto.sub")}
+        right={
+          <button
+            type="button"
+            className="pg-btn au-head-flow"
+            onClick={() => s.openSettings("workflows")}
+            data-testid="auto-open-workflows"
+          >
+            <Icon name="bolt" />
+            {t("set.workflows")}
+          </button>
+        }
+      />
       <div className={`pg-body${sel ? " has-detail" : ""}`}>
         <div className="pg-scroll">
-          <AskBox
-            bots={bots}
-            bot={bot}
-            onBot={setAskBot}
-            value={text}
-            onChange={setText}
-            placeholder={t("auto.placeholder")}
-            onSend={send}
-            inputRef={askRef}
-          />
-          <div className="pg-sug" data-testid="suggestions">
-            {(["auto.sug1", "auto.sug2", "auto.sug3"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  setText(t(k));
-                  askRef.current?.focus();
-                }}
-              >
-                {t(k)}
-              </button>
-            ))}
-          </div>
-          <div className="pg-filters" data-testid="auto-filters">
-            <button type="button" className={`pg-chip${filter === null ? " on" : ""}`} onClick={() => setFilter(null)} data-testid="filter-all">
-              {t("auto.all")} <span className="pg-n">{list.length}</span>
-            </button>
-            {bots
-              .filter((b) => counts[b.name])
-              .map((b) => (
+          <div className="au-stage">
+            <AskBox
+              bots={bots}
+              bot={bot}
+              onBot={setAskBot}
+              value={text}
+              onChange={setText}
+              placeholder={t("auto.placeholder")}
+              onSend={send}
+              inputRef={askRef}
+            />
+            <div className="pg-sug" data-testid="suggestions">
+              {(["auto.sug1", "auto.sug2", "auto.sug3"] as const).map((k) => (
                 <button
-                  key={b.name}
+                  key={k}
                   type="button"
-                  className={`pg-chip${filter === b.name ? " on" : ""}`}
-                  onClick={() => setFilter(b.name)}
-                  data-testid={`filter-${b.name}`}
+                  onClick={() => {
+                    setText(t(k));
+                    askRef.current?.focus();
+                  }}
                 >
-                  {b.display_name} <span className="pg-n">{counts[b.name]}</span>
+                  {t(k)}
                 </button>
               ))}
-            <span className="pg-summary" data-testid="auto-summary">
-              {summary}
-            </span>
-            {/* A watch is a Hermes job made through `automations.add`, which Connected refuses (item 238c2): the control is left out
-                there until a watch has a Connected path, rather than shown and refused. */}
-            {!connected && (
+            </div>
+            <div className="pg-filters" data-testid="auto-filters">
+              <button type="button" className={`pg-chip${filter === null ? " on" : ""}`} onClick={() => setFilter(null)} data-testid="filter-all">
+                {t("auto.all")} <span className="pg-n">{list.length}</span>
+              </button>
+              {bots
+                .filter((b) => counts[b.name])
+                .map((b) => (
+                  <button
+                    key={b.name}
+                    type="button"
+                    className={`pg-chip${filter === b.name ? " on" : ""}`}
+                    onClick={() => setFilter(b.name)}
+                    data-testid={`filter-${b.name}`}
+                  >
+                    {b.display_name} <span className="pg-n">{counts[b.name]}</span>
+                  </button>
+                ))}
+              <span className="pg-summary" data-testid="auto-summary">
+                {summary}
+              </span>
+              {/* A watch is a Hermes job made through `automations.add`, which Connected refuses (item 238c2): the control is left out
+                  there until a watch has a Connected path, rather than shown and refused. */}
+              {!connected && (
+                <button
+                  type="button"
+                  className="pg-btn"
+                  onClick={() => {
+                    setAdding(false);
+                    if (!addingWatch) s.openAutomations(null);
+                    setAddingWatch((v) => !v);
+                  }}
+                  aria-expanded={addingWatch}
+                  data-testid="watch-new"
+                >
+                  <PlusIcon />
+                  {t("watch.new")}
+                </button>
+              )}
               <button
                 type="button"
                 className="pg-btn"
                 onClick={() => {
-                  setAdding(false);
-                  if (!addingWatch) s.openAutomations(null);
-                  setAddingWatch((v) => !v);
+                  setAddingWatch(false);
+                  if (connected && !adding) s.openAutomations(null);
+                  setAdding((v) => !v);
                 }}
-                aria-expanded={addingWatch}
-                data-testid="watch-new"
+                aria-expanded={adding}
+                data-testid="auto-new"
               >
                 <PlusIcon />
-                {t("watch.new")}
+                {t("auto.new")}
               </button>
+            </div>
+            {err && (
+              <p className="pg-err" role="alert" data-testid="page-error">
+                {err}
+              </p>
             )}
-            <button
-              type="button"
-              className="pg-btn"
-              onClick={() => {
-                setAddingWatch(false);
-                if (connected && !adding) s.openAutomations(null);
-                setAdding((v) => !v);
-              }}
-              aria-expanded={adding}
-              data-testid="auto-new"
-            >
-              <PlusIcon />
-              {t("auto.new")}
-            </button>
+            {adding && (connected ? <NewRoutineForm key={s.shops.current ?? ""} onDone={() => setAdding(false)} /> : <NewForm bots={bots} initial={bot?.name} onDone={() => setAdding(false)} />)}
+            {addingWatch && !connected && <NewWatchForm bots={bots} initial={bot?.name} onDone={() => setAddingWatch(false)} />}
+            {shown.length === 0 ? (
+              <div className="pg-empty" data-testid="auto-empty">
+                <b>{filter ? t("auto.emptyBot", { bot: nameOf(filter) }) : t("auto.empty")}</b>
+                {!filter && <span>{t("auto.emptyHint")}</span>}
+              </div>
+            ) : (
+              <div className="au-list" role="list" data-arrive="automations" data-arrive-rows=".au-row" data-testid="auto-list">
+                {shown.map((a) => (
+                  <Row
+                    key={keyOf(a)}
+                    a={a}
+                    on={sel ? keyOf(sel) === keyOf(a) : false}
+                    busy={busy === keyOf(a)}
+                    onOpen={() => s.openAutomations(keyOf(a))}
+                    onToggle={(on) => void act(a, on ? "resume" : "pause")}
+                  />
+                ))}
+              </div>
+            )}
           </div>
-          {err && (
-            <p className="pg-err" role="alert" data-testid="page-error">
-              {err}
-            </p>
-          )}
-          {adding && (connected ? <NewRoutineForm key={s.shops.current ?? ""} onDone={() => setAdding(false)} /> : <NewForm bots={bots} initial={bot?.name} onDone={() => setAdding(false)} />)}
-          {addingWatch && !connected && <NewWatchForm bots={bots} initial={bot?.name} onDone={() => setAddingWatch(false)} />}
-          {shown.length === 0 ? (
-            <div className="pg-empty" data-testid="auto-empty">
-              <b>{filter ? t("auto.emptyBot", { bot: nameOf(filter) }) : t("auto.empty")}</b>
-              {!filter && <span>{t("auto.emptyHint")}</span>}
-            </div>
-          ) : (
-            <div className="au-list" role="list" data-arrive="automations" data-arrive-rows=".au-row" data-testid="auto-list">
-              {shown.map((a) => (
-                <Row
-                  key={keyOf(a)}
-                  a={a}
-                  on={sel ? keyOf(sel) === keyOf(a) : false}
-                  busy={busy === keyOf(a)}
-                  onOpen={() => s.openAutomations(keyOf(a))}
-                  onToggle={(on) => void act(a, on ? "resume" : "pause")}
-                />
-              ))}
-            </div>
-          )}
         </div>
         {sel && (
           <Detail
@@ -326,7 +346,7 @@ function Row({ a, on, busy, onOpen, onToggle }: { a: Automation; on: boolean; bu
       data-testid={`auto-row-${a.id}`}
       data-watch={w ? w.state : undefined}
     >
-      <Avatar bot={a.bot} size={26} />
+      <Avatar bot={a.bot} size={36} />
       <button type="button" className="au-main" onClick={onOpen} aria-current={on ? "true" : undefined}>
         <span className="au-name">
           {w && <span className="au-tag" data-testid="watch-tag">{t(isBrief(a) ? "brief.line" : "watch.line")}</span>}
@@ -395,70 +415,74 @@ export function Detail({
         </button>
       </div>
       <div className="au-d-meta">
-        <Avatar bot={a.bot} size={16} />
+        <Avatar bot={a.bot} size={20} />
         {created ? t("auto.made", { bot: botName, date: dateWords(created) }) : botName}
       </div>
-      <div className="au-k">{t("auto.when")}</div>
-      <div className="au-v">
-        <span title={a.schedule}>{scheduleLine(a)}</span>
-        {!a.paused && next && <span className="au-quiet"> · {t("auto.next", { when: nextWords(next) })}</span>}
-      </div>
-      {w ? (
-        <WatchFacts w={w} />
-      ) : (
-        <>
-          <div className="au-k">{t("auto.what")}</div>
-          <div className="au-prompt" data-testid="auto-prompt">
-            {whatOf(a)}
-          </div>
-        </>
-      )}
-      <div className="au-k">{t("auto.deliver")}</div>
-      <div className="au-v au-dl" data-testid="auto-deliver">
-        {deliverParts(a, bots).map((d, i) => (
-          <span key={i} className="au-dl-p">
-            {d.bot ? <Avatar bot={d.bot} size={14} /> : d.source ? <SourceIcon source={d.source} size={13} /> : null}
-            {d.text}
-          </span>
-        ))}
-      </div>
-      <div className="au-k">{t("auto.last")}</div>
-      <div className="au-v" data-testid="auto-last">
-        {a.waiting_for_you && (
-          <div data-testid="auto-waiting">{t("routines.waitingForYou")}</div>
-        )}
-        {a.paused && a.paused_reason === "member_removed" && (
-          <div data-testid="auto-off-reason">{t("routines.offMemberRemoved", { member: botName })}</div>
-        )}
-        {a.paused && a.paused_reason === "draft" && (
-          <div data-testid="auto-draft-note">{t("routines.draft.nothingRuns")}</div>
-        )}
-        {!a.paused && a.paused_with_everyone && (
-          <div data-testid="auto-paused-everyone">{t("routines.pausedWithEveryone")}</div>
-        )}
-        {st === "never" || !last ? (
-          t("auto.lastNever")
+      <div className="au-d-card">
+        <div className="au-k">{t("auto.when")}</div>
+        <div className="au-v">
+          <span title={a.schedule}>{scheduleLine(a)}</span>
+          {!a.paused && next && <span className="au-quiet"> · {t("auto.next", { when: nextWords(next) })}</span>}
+        </div>
+        {w ? (
+          <WatchFacts w={w} />
         ) : (
-          (() => {
-            const raw = { ...a, paused: false, waiting_for_you: false, paused_with_everyone: false };
-            const ran = statusOf(raw);
-            return <StatusMark a={a} st={ran} text={t("auto.lastLine", { status: statusText(raw, ran), n: a.repeat.completed })} />;
-          })()
-        )}
-        {a.last_error && st === "failed" && !w && <div className="au-errline">{t("auto.lastError", { error: a.last_error })}</div>}
-        {a.recent_runs && a.recent_runs.length > 0 && (
-          <div data-testid="auto-runs">
-            <div className="au-k">
-              {a.recent_runs.length === 1 ? t("routines.runs.one") : t("routines.runs.title", { count: Math.min(a.recent_runs.length, RECENT_RUNS_LIMIT) })}
+          <>
+            <div className="au-k">{t("auto.what")}</div>
+            <div className="au-prompt" data-testid="auto-prompt">
+              {whatOf(a)}
             </div>
-            <ol data-testid="auto-runs-list">
-              {a.recent_runs.slice(0, RECENT_RUNS_LIMIT).map((run, index) => {
-                const line = lastRunLine(run);
-                return line ? <li key={`${run.at}:${run.job ?? index}`}>{line.text}</li> : null;
-              })}
-            </ol>
-          </div>
+          </>
         )}
+        <div className="au-k">{t("auto.deliver")}</div>
+        <div className="au-v au-dl" data-testid="auto-deliver">
+          {deliverParts(a, bots).map((d, i) => (
+            <span key={i} className="au-dl-p">
+              {d.bot ? <Avatar bot={d.bot} size={14} /> : d.source ? <SourceIcon source={d.source} size={13} /> : null}
+              {d.text}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="au-d-card">
+        <div className="au-k">{t("auto.last")}</div>
+        <div className="au-v" data-testid="auto-last">
+          {a.waiting_for_you && (
+            <div data-testid="auto-waiting">{t("routines.waitingForYou")}</div>
+          )}
+          {a.paused && a.paused_reason === "member_removed" && (
+            <div data-testid="auto-off-reason">{t("routines.offMemberRemoved", { member: botName })}</div>
+          )}
+          {a.paused && a.paused_reason === "draft" && (
+            <div data-testid="auto-draft-note">{t("routines.draft.nothingRuns")}</div>
+          )}
+          {!a.paused && a.paused_with_everyone && (
+            <div data-testid="auto-paused-everyone">{t("routines.pausedWithEveryone")}</div>
+          )}
+          {st === "never" || !last ? (
+            t("auto.lastNever")
+          ) : (
+            (() => {
+              const raw = { ...a, paused: false, waiting_for_you: false, paused_with_everyone: false };
+              const ran = statusOf(raw);
+              return <StatusMark a={a} st={ran} text={t("auto.lastLine", { status: statusText(raw, ran), n: a.repeat.completed })} />;
+            })()
+          )}
+          {a.last_error && st === "failed" && !w && <div className="au-errline">{t("auto.lastError", { error: a.last_error })}</div>}
+          {a.recent_runs && a.recent_runs.length > 0 && (
+            <div data-testid="auto-runs">
+              <div className="au-k">
+                {a.recent_runs.length === 1 ? t("routines.runs.one") : t("routines.runs.title", { count: Math.min(a.recent_runs.length, RECENT_RUNS_LIMIT) })}
+              </div>
+              <ol className="au-runs-list" data-testid="auto-runs-list">
+                {a.recent_runs.slice(0, RECENT_RUNS_LIMIT).map((run, index) => {
+                  const line = lastRunLine(run);
+                  return line ? <li key={`${run.at}:${run.job ?? index}`}>{line.text}</li> : null;
+                })}
+              </ol>
+            </div>
+          )}
+        </div>
       </div>
       {confirm ? (
         <div
