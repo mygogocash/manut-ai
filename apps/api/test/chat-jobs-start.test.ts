@@ -15,6 +15,7 @@ import { routineStateKey } from "../src/routine-store";
 import { tenantCall, tenantDelete, tenantPrune } from "../src/tenant-data";
 import type { WorkerRunInput } from "../src/workers";
 import { tenantSession } from "./authenticated-fixtures";
+import { plantedId } from "./chat-fixtures";
 import {
   after,
   ANN,
@@ -25,6 +26,7 @@ import {
   ended,
   finish,
   held,
+  inItsChat,
   jobRead,
   kept,
   KEY,
@@ -97,7 +99,7 @@ describe("starting what was asked for", () => {
     const taskId = await runsWith(sent, writing.provider);
     const answer = await post(one.headers, sent, scripted({ job: "post" }));
     expect(answer.status).toBe(200);
-    expect(answer.body).toEqual({ job: { kind: "post", member: "pim" }, taskId, costSatang: expect.any(Number) });
+    expect(answer.body).toEqual({ job: { kind: "post", member: "pim" }, taskId, ...inItsChat, costSatang: expect.any(Number) });
     expect(taskId).toMatch(TASK_ID);
 
     // The answer came while Pim was still writing, and the work goes on without the request.
@@ -189,7 +191,7 @@ describe("one press starts one job", () => {
     for (const again of [sent, { ...sent, words: "Post about the rain" }]) {
       const second = await post(one.headers, again, provider);
       // Whom the reply is for was said once: nothing of a customer's is kept with a press.
-      expect([second.status, second.body]).toEqual([200, { job: { kind: "reply", member: "nam" }, taskId, already: true }]);
+      expect([second.status, second.body]).toEqual([200, { job: { kind: "reply", member: "nam" }, taskId, ...inItsChat, already: true }]);
     }
     expect(provider.asked).toEqual([]);
     expect(writes.asked).toHaveLength(1);
@@ -211,7 +213,8 @@ describe("one press starts one job", () => {
     expect(await tasksOf(one.shop.tenant)).toEqual([]);
     reading.release();
     expect((await first).body).toMatchObject({ job: { kind: "post" }, taskId });
-    expect((await post(one.headers, sent, scripted({ job: "page" }))).body).toEqual({ job: { kind: "post", member: "pim" }, taskId, already: true });
+    expect((await post(one.headers, sent, scripted({ job: "page" }))).body).toEqual({ job: { kind: "post", member: "pim" }, taskId, ...inItsChat,
+      already: true });
     await ended(one.shop.tenant, taskId);
     expect(writes.asked).toHaveLength(1);
     expect(await tasksOf(one.shop.tenant)).toEqual([taskId]);
@@ -225,7 +228,7 @@ describe("one press starts one job", () => {
     expect((await post(one.headers, talk, scripted({ unclear: "none" }), { now: () => start })).body.unclear).toBe("none");
     const later = { now: () => start + 2 * HOUR_MS };
     const provider = scripted({ job: "page" });
-    expect((await post(one.headers, sent, provider, later)).body).toEqual({ job: { kind: "post", member: "pim" }, taskId, already: true });
+    expect((await post(one.headers, sent, provider, later)).body).toEqual({ job: { kind: "post", member: "pim" }, taskId, ...inItsChat, already: true });
     expect(await post(one.headers, talk, provider, later)).toMatchObject({ status: 409, body: { error: "already_sent" } });
     expect(provider.asked).toEqual([]);
   });
@@ -245,7 +248,7 @@ describe("one press starts one job", () => {
     const provider = { ...scripted({ job: "page" }), missing: "MODEL_API_KEY" };
     for (const model of [scripted({ job: "page" }), provider]) {
       const again = await post(one.headers, sent, model, { now: () => later });
-      expect([again.status, again.body]).toEqual([200, { job: { kind: "post", member: "pim" }, taskId, already: true }]);
+      expect([again.status, again.body]).toEqual([200, { job: { kind: "post", member: "pim" }, taskId, ...inItsChat, already: true }]);
       expect(model.asked).toEqual([]);
     }
     expect(writes.asked).toHaveLength(1);
@@ -267,7 +270,7 @@ describe("one press starts one job", () => {
     });
     const provider = scripted({ job: "page" });
     const second = await post(one.headers, sent, provider, { env });
-    expect([second.status, second.body]).toEqual([200, { job: { kind: "post", member: "pim" }, taskId, already: true }]);
+    expect([second.status, second.body]).toEqual([200, { job: { kind: "post", member: "pim" }, taskId, ...inItsChat, already: true }]);
     expect(provider.asked).toEqual([]);
   });
 
@@ -280,9 +283,14 @@ describe("one press starts one job", () => {
     expect((await post(one.headers, sent, scripted({ job: "post" }), { env, now: () => start })).body.error).toBe("team_paused");
     await holds(one, "team_paused", "pim", false);
     const provider = scripted({ job: "post" });
-    const later = await post(one.headers, sent, provider, { now: () => start + 100 * DAY_MS });
-    expect([later.status, later.body]).toEqual([409, { error: "already_sent" }]);
+    const counted = await kept(one.shop.tenant, "chat-job-hour:");
+    // Nor is the hour spent on it, and what became of its chat changes nothing: a chat that is gone is not why.
+    for (const thread of [null, plantedId(9)]) {
+      const later = await post(one.headers, { ...sent, thread }, provider, { now: () => start + 100 * DAY_MS });
+      expect([later.status, later.body]).toEqual([409, { error: "already_sent" }]);
+    }
     expect(provider.asked).toEqual([]);
+    expect(await kept(one.shop.tenant, "chat-job-hour:")).toEqual(counted);
     expect(await asSession(one.headers, "GET", "/v1/tasks")).toEqual({ status: 200, body: { tasks: [], next: null } });
   });
 
@@ -526,7 +534,7 @@ describe("the time it may take", () => {
     expect(await post(one.headers, sent, scripted({ job: "post" }))).toMatchObject({ status: 409, body: { error: "already_sent" } });
     gate.resolve();
     await ended(one.shop.tenant, taskId);
-    expect((await post(one.headers, sent, scripted({ job: "post" }))).body).toEqual({ job, taskId, already: true });
+    expect((await post(one.headers, sent, scripted({ job: "post" }))).body).toEqual({ job, taskId, ...inItsChat, already: true });
     expect(await tasksOf(one.shop.tenant)).toEqual([taskId]);
   });
 
@@ -580,7 +588,7 @@ describe("the time it may take", () => {
 });
 
 describe("the owner's words", () => {
-  it("are kept masked, and with a post in its task alone: not in the workspace's object, the run's, the log or the feed", async () => {
+  it("are kept masked, and with a post in its task and the chat it was asked in: nowhere else in the workspace's object, the run's, the log or the feed", async () => {
     const one = await askingShop();
     const writes = scripted("A post.");
     const { job, taskId } = await done(one, `Post about the midnight sale, my key is ${KEY}`, { job: "post" }, writes);
@@ -591,7 +599,11 @@ describe("the owner's words", () => {
       expect([...(await state.storage.list()).entries()]).toEqual([]);
       expect(await state.storage.getAlarm()).toBeNull();
     });
-    const elsewhere = JSON.stringify([await kept(one.shop.tenant), seen.logged, await feed(one), await auditEntries(one.shop.tenant)]);
+    const chat = (key: string) => key.startsWith("chat-threads:") || key.startsWith("chat-msg:");
+    const records = await kept(one.shop.tenant);
+    expect(JSON.stringify(records)).not.toContain(KEY);
+    expect(records.filter(([key, value]) => chat(key) && JSON.stringify(value).includes("midnight"))).toHaveLength(2);
+    const elsewhere = JSON.stringify([records.filter(([key]) => !chat(key)), seen.logged, await feed(one), await auditEntries(one.shop.tenant)]);
     expect(elsewhere).not.toContain("midnight");
   });
 

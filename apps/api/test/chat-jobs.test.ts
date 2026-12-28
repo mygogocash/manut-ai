@@ -1,4 +1,4 @@
-import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CHAT_MODEL, isChatPath } from "../src/chat";
 import {
@@ -10,13 +10,14 @@ import {
   messageToAnswer,
   readJobAnswer,
 } from "../src/chat-jobs";
-import { HOUR_MS, JOB_READS_PER_HOUR } from "../src/chat-store";
+import { HOUR_MS, JOB_READS_PER_HOUR, MESSAGES_PER_HOUR } from "../src/chat-store";
 import worker, { type Env } from "../src/index";
 import { ProviderError } from "../src/model-provider";
 import type { InboundMessage } from "../src/pilot-store";
 import { tenantCall, tenantDelete } from "../src/tenant-data";
 import { MAX_TOPIC, memberFor, parseJob } from "../src/workers";
 import { adminFetch } from "./authenticated-fixtures";
+import { objectOf } from "./chat-fixtures";
 import {
   after,
   ANN,
@@ -27,6 +28,7 @@ import {
   finish,
   held,
   hour,
+  inItsChat,
   kept,
   KEY,
   named,
@@ -68,7 +70,7 @@ describe("reading what the owner asked for", () => {
     const provider = scripted({ job: kind });
     const answer = await ask(one, words, provider);
     expect(answer.status).toBe(200);
-    expect(answer.body).toEqual({ job: { kind, member }, taskId: expect.any(String), costSatang: expect.any(Number) });
+    expect(answer.body).toEqual({ job: { kind, member }, taskId: expect.any(String), ...inItsChat, costSatang: expect.any(Number) });
     expect(provider.asked).toHaveLength(1);
   });
 
@@ -257,7 +259,7 @@ describe("which customer a reply is for", () => {
     const answer = await ask(one, WORDS, provider);
     expect(answer.status).toBe(200);
     expect(answer.body).toEqual({ job: { kind: "reply", member: "nam", customer: { name: "น้องพลอย 🌸", messageId: newest } },
-      taskId: expect.any(String), costSatang: expect.any(Number) });
+      taskId: expect.any(String), ...inItsChat, costSatang: expect.any(Number) });
     const asked = JSON.stringify(provider.asked);
     for (const theirs of ["น้องพลอย", "florist", "Phuket", "กี่โมง", "เปิดไหม"]) expect(asked).not.toContain(theirs);
     // and the customer's words are in no part of the answer
@@ -359,6 +361,8 @@ describe("only the workspace's owner, and nothing before every check has passed"
       ["no words", { requestId: good.requestId, expectedShop: good.expectedShop }, invalid],
       ["one field more", { ...good, member: "nam" }, invalid],
       ["a job of the page's own", { ...good, job: { kind: "books_sheet", month: "2026-11" } }, invalid],
+      ["a chat that is none", { ...good, thread: "t1" }, invalid],
+      ["a chat that is no text", { ...good, thread: 7 }, invalid],
       ["a press that is too short", { ...good, requestId: "x".repeat(15) }, invalid],
       ["a press that is too long", { ...good, requestId: "x".repeat(65) }, invalid],
       ["a press with other characters", { ...good, requestId: "press:0123456789abcdef" }, invalid],
@@ -533,10 +537,15 @@ describe("the limits", () => {
     expect(await hour(one.shop.tenant)).toHaveLength(JOB_READS_PER_HOUR);
   });
 
-  it("does not count against the messages of Manut's chat", async () => {
+  it("does not count against the messages of Manut's chat, and is kept in a chat when those are used up", async () => {
     const one = await askingShop();
-    expect((await ask(one, "Post about the sale", scripted({ job: "post" }))).status).toBe(200);
-    expect((await kept(one.shop.tenant, "chat-")).map(([key]) => key)).toEqual([`chat-job-hour:${enc(one.shop.tenant)}`]);
+    expect((await ask(one, "Post about the sale", scripted({ job: "post" }))).body.thread).toBeDefined();
+    expect(await kept(one.shop.tenant, "chat-hour:")).toEqual([]);
+    const full: [string, number[]] = [`chat-hour:${enc(one.shop.tenant)}`, Array.from({ length: MESSAGES_PER_HOUR }, () => Date.now())];
+    await runInDurableObject(objectOf(one.shop.tenant), (_instance, state) => state.storage.put(...full));
+    expect((await ask(one, "Post about the rain", scripted({ job: "post" }))).body.thread).toBeDefined();
+    expect(await kept(one.shop.tenant, "chat-hour:")).toEqual([full]);
+    expect(await hour(one.shop.tenant)).toHaveLength(2);
   });
 
   it("answers the gateway's own refusals with their codes", async () => {
@@ -607,15 +616,19 @@ describe("what is kept", () => {
       return [answer.status, await answer.json()];
     };
     const invalid = [400, { error: "invalid_request" }];
-    for (const body of [{ requestId: id, nowMs: at, words: "Post about the sale" }, { requestId: "short", nowMs: at },
-      { requestId: id, nowMs: "now" }, { nowMs: at }]) {
+    const admitted = { requestId: id, thread: null, nowMs: at };
+    for (const body of [{ ...admitted, words: "Post about the sale" }, { ...admitted, requestId: "short" }, { ...admitted, nowMs: "now" },
+      { ...admitted, requestId: undefined }, { ...admitted, thread: "t1" }, { ...admitted, made: false }]) {
       expect(await store("/chat/jobs/admit", body), JSON.stringify(body)).toEqual(invalid);
     }
     // Without the Worker's own header the object answers no write at all.
-    expect((await store("/chat/jobs/admit", { requestId: id, nowMs: at }, {}))[0]).toBe(403);
+    expect((await store("/chat/jobs/admit", admitted, {}))[0]).toBe(403);
+    expect(await hour(tenant)).toEqual([]);
+    // Nor is a press written whose task is there already: it is not to be read.
+    expect(await store("/chat/jobs/admit", { ...admitted, made: true })).toEqual([200, { counted: false, sentBefore: true }]);
     expect(await hour(tenant)).toEqual([]);
 
-    expect(await store("/chat/jobs/admit", { requestId: id, nowMs: at })).toEqual([200, { counted: true }]);
+    expect(await store("/chat/jobs/admit", admitted)).toEqual([200, { counted: true }]);
     const key = `chat-job-hour:${enc(tenant)}`;
     expect(await kept(tenant, "chat-job-hour:")).toEqual([[key, [{ id, at }]]]);
 
@@ -635,7 +648,9 @@ describe("what is kept", () => {
     expect(await store("/chat/jobs/end", { requestId: id, end: refused })).toEqual([200, { kept: true }]);
     expect(await store("/chat/jobs/end", { requestId: id, end: { unclear: "none" } })).toEqual([200, { kept: false }]);
     expect(await kept(tenant, "chat-job-hour:")).toEqual([[key, [{ id, at, end: refused }]]]);
-    expect(await store("/chat/jobs/admit", { requestId: id, nowMs: at + 1 })).toEqual([200, { counted: false, end: refused }]);
+    for (const made of [{}, { made: true }]) {
+      expect(await store("/chat/jobs/admit", { ...admitted, ...made, nowMs: at + 1 })).toEqual([200, { counted: false, end: refused }]);
+    }
   });
 
   it("leaves with the workspace", async () => {

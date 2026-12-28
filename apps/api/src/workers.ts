@@ -63,6 +63,7 @@ import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import { effectiveActionState, type ActionProposalJSON, type AttemptJSON, type DraftJSON, type TaskDocJSON, type TaskEventJSON } from "./task-object";
 import { readRoutines } from "./routine-setup";
 import { heldFor } from "./routine-store";
+import { JOB_TASK } from "./storage-ids";
 import { TEAM_ROSTER } from "./team-roster";
 import { credStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 import { postUpdate } from "./update-store";
@@ -774,11 +775,8 @@ type WorkerJobsPage = { tenant: string; jobs: WorkerJobEntry[]; next: string | n
 /// object, and one request may make only so many calls to other objects, so the bound stays well inside it.
 const DEFAULT_JOBS = 10;
 const MAX_JOBS = 25;
-/// The ids the runner gives its tasks, which are also all a page's cursor may be. The owner's task list knows a member's job by it
-/// too (task-list.ts).
-export const JOB_TASK = /^worker-task-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/// The page asked for, or null when the cursor is not a job's task id or the size is not a whole number in range.
+/// The page asked for, or null when the cursor is not a job's task id (`JOB_TASK`) or the size is not a whole number in range.
 function jobsQuery(url: URL): { before: string | null; limit: number } | null {
   const before = url.searchParams.get("before");
   const rawLimit = url.searchParams.get("limit");

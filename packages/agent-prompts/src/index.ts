@@ -17,8 +17,9 @@
 // the shop's facts go in fenced between two fixed lines, one fact a line, each marked as a customer's words or the
 // shop's own, and every text is masked by the caller's masker first. There the owner's own words are the only
 // instructions, and the lines Manut AI itself adds (item 102l-5) are never the owner's: a mark after words that Buddy wrote
-// in another conversation and the owner sent on, and a note to Buddy with the newest message. The API keeps neither inside
-// the owner's text, so they are built here, on the way to the model, and nowhere else.
+// in another conversation and the owner sent on, a mark after a request the app gave to the team (item 383c1), and a note to
+// Buddy with the newest message. The API keeps none of them inside the owner's text, so they are built here, on the way to the
+// model, and nowhere else.
 
 import { usable, type Fact, type FactSource, type MemoryState } from "@manut/shop-memory";
 import { answerStylePromptLines, isAnswerLength, weakensApprovals, type AnswerStyle } from "./answerStyle";
@@ -376,6 +377,36 @@ export interface ChatTurn {
   /// never kept, so a later turn carries a line in its place (`attachedLine`) naming what it was. Buddy's answer, which is
   /// kept, is what the conversation remembers of it.
   readonly attached?: ChatAttached;
+  /// A turn of Manut's that says the app gave the owner's request to a member of the team as a job (item 383c1): what the job is
+  /// and whose. Such a turn has no words, and none it might hold are read: Manut did not say it, and a model that read "I gave
+  /// this to Nam" as its own words could say the same later with nothing behind it. The model reads it as a mark after the
+  /// request it is about (`jobMark`).
+  readonly job?: ChatJob;
+}
+
+/// A job the app started from what the owner asked for in the chat (`POST /v1/chat/jobs`): its kind and its member, as the API
+/// names them.
+export interface ChatJob {
+  readonly kind: string;
+  readonly member: string;
+}
+
+/// What each kind of job makes, as the mark says it.
+const JOB_MAKES: Record<string, string> = {
+  reply: "a reply to a customer",
+  post: "a post",
+  page: "a page",
+  price_sheet: "a price list",
+  daily_summary: "a summary of yesterday's sales",
+};
+
+/// The mark after a request the app gave to the team (item 383c1): who has it and what it is, that Manut did not do it, and that
+/// nothing goes out without the owner. A kind or a member this package has no name for is left out, never spelled out. English
+/// in every language, as Manut AI's other lines to the model are.
+function jobMark(job: ChatJob): string {
+  const who = Object.hasOwn(WHO, job.member) ? WHO[job.member as Member].name : "the team";
+  const makes = Object.hasOwn(JOB_MAKES, job.kind) ? `: ${JOB_MAKES[job.kind]}` : "";
+  return `[Manut AI: the app gave the request above to ${who} as a job${makes}. You did not do it and cannot see how it went, which the app shows the owner. Nothing it makes is sent or posted before the owner says yes.]`;
 }
 
 /// A picture or a PDF the owner attached to an earlier message, as a later turn names it: its kind and its name as the API
@@ -546,11 +577,21 @@ function usableFile(file: unknown, mask: (text: string) => string): file is Chat
 /// The thread's turns as the gateway's messages, the owner as `user` and Buddy as `assistant`, each masked, with any empty
 /// turn left out (a refusal can answer with no text) and any Buddy turn before the owner's first, since the gateway takes a
 /// conversation that starts with a `user` turn. An owner's turn that was sent on from another conversation has the mark after
-/// its words. No turn here carries a note: only the newest message does (`newestContent`).
+/// its words, and so has one the app gave to the team as a job, last of all (`jobMark`). No turn here carries a note: only the
+/// newest message does (`newestContent`).
 function chatMessages(turns: readonly ChatTurn[], input: BuddyChatInput): ChatMessage[] {
   const { mask } = input;
   const messages: ChatMessage[] = [];
+  // The owner's message of the turn just before this one, while it is there to be marked: a job's turn says something about that
+  // one alone, so when it was dropped for room, or had nothing to send, the mark is left out with it.
+  let request: ChatMessage | null = null;
   for (const turn of turns) {
+    const above: ChatMessage | null = request;
+    request = null;
+    if (turn.from === "buddy" && turn.job !== undefined) {
+      if (above) above.content += `\n\n${jobMark(turn.job)}`;
+      continue;
+    }
     const words = mask(turn.text);
     if (words.trim() === "") continue;
     if (turn.from === "buddy") {
@@ -566,7 +607,8 @@ function chatMessages(turns: readonly ChatTurn[], input: BuddyChatInput): ChatMe
     if (turn.attached !== undefined && turn.attached !== null && typeof turn.attached === "object") {
       parts.push(attachedLine({ kind: turn.attached.kind === "pdf" ? "pdf" : "image", name: String(turn.attached.name) }, mask));
     }
-    messages.push({ role: "user", content: parts.join("\n\n") });
+    request = { role: "user", content: parts.join("\n\n") };
+    messages.push(request);
   }
   messages.push({ role: "user", content: newestContent(input) });
   return messages;

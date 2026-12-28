@@ -43,7 +43,7 @@
 /// later turn carries a line in the file's place (`attachedLine`). It counts toward the conversation's ten files as a text
 /// file does.
 
-import { buildBuddyChat, type ChatAttached, type ChatFile } from "@manut/agent-prompts";
+import { buildBuddyChat, type ChatAttached, type ChatFile, type ChatJob } from "@manut/agent-prompts";
 import { isCharacterId, sanitizeCharacter, type CharacterProfile } from "@manut/character-agents";
 // The app's one masker for keys (item 113 and item 121), the package the desktop and its shell's twin read too, so a key is
 // masked the same way on every surface.
@@ -59,6 +59,7 @@ import {
   isFileName,
   isMediaFile,
   isSentOnFrom,
+  isThreadTarget,
   MAX_ANSWER_CHARS,
   MAX_FILE_CHARS,
   MAX_FILE_NAME_CHARS,
@@ -69,7 +70,6 @@ import {
   PAGE_MAX,
   THREAD_ID,
   TITLE_REFUSED,
-  COMPANION,
   type KeptFile,
   type KeptMediaFile,
   type KeptTextFile,
@@ -243,10 +243,12 @@ async function attachedFileOf(value: unknown): Promise<KeptTextFile | MediaFile 
   return fileOf(value);
 }
 
+/// One of a thread's earlier messages as the shop's object hands them back with the admit (chat-store.ts, `admit`).
+type KeptTurn = { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile; job?: ChatJob };
+
 /// A kept turn as the prompt builder reads it: a text file goes again, fenced, and a picture or a PDF is named by a line in
 /// its place, never sent again (its bytes were never kept).
-function turnOf(turn: { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile }):
-  { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: ChatFile; attached?: ChatAttached } {
+function turnOf(turn: KeptTurn): Omit<KeptTurn, "file"> & { file?: ChatFile; attached?: ChatAttached } {
   const { file, ...rest } = turn;
   if (file === undefined) return rest;
   return isMediaFile(file) ? { ...rest, attached: { kind: file.kind, name: file.name } } : { ...rest, file };
@@ -259,6 +261,18 @@ export function chatWrite(env: Pick<ChatEnv, "TENANT">, tenant: string, path: st
     headers: { "content-type": "application/json", "x-chat": "1" },
     body: JSON.stringify({ tenant, ...body }),
   });
+}
+
+/// What to answer when the shop's object did not let an exchange through: its own refusal as it gave it, or that the chat could not
+/// be reached. Null when it was let through.
+export async function admitRefusal(admitted: Response | null): Promise<Response | null> {
+  if (!admitted || !ANSWERED.has(admitted.status)) {
+    await admitted?.body?.cancel();
+    return json({ error: "chat_unavailable" }, 503);
+  }
+  if (admitted.status === 200) return null;
+  const retryAfter = admitted.headers.get("retry-after");
+  return json(await admitted.json(), admitted.status, retryAfter ? { "retry-after": retryAfter } : {});
 }
 
 /// Whether the shop has the owner's consent to cloud work: the record job-flow.ts's `consented` reads, read here so the
@@ -341,11 +355,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (!isRecord(body) || !Object.keys(body).every((key) => MESSAGE_KEYS.includes(key)) || !("text" in body)) {
     return json({ error: "invalid_request" }, 400);
   }
-  const thread = body.thread === undefined || body.thread === null ? null : body.thread;
   // `"companion"` sends to the shop's lifelong conversation with Manut (item 342a); chat-store.ts finds its live segment.
-  if (thread !== null && (typeof thread !== "string" || !(THREAD_ID.test(thread) || thread === COMPANION))) {
-    return json({ error: "invalid_request" }, 400);
-  }
+  const thread = body.thread ?? null;
+  if (!isThreadTarget(thread)) return json({ error: "invalid_request" }, 400);
   // `note` and `sentOnFrom` are left out when there is none, never null: a field that is there must be a whole note, or a title.
   if (body.note !== undefined && !isWholeNote(body.note)) return json({ error: "invalid_request" }, 400);
   if (body.characterId !== undefined && !isCharacterId(body.characterId)) return json({ error: "invalid_request" }, 400);
@@ -397,20 +409,12 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   const sentAtMs = now();
   const admitted = await chatWrite(env, caller.shop, "/chat/admit",
     { thread, nowMs: sentAtMs, ...(file !== undefined ? { withFile: true } : {}) }).catch(() => null);
-  if (!admitted || !ANSWERED.has(admitted.status)) {
-    await admitted?.body?.cancel();
-    return json({ error: "chat_unavailable" }, 503);
-  }
-  if (admitted.status !== 200) {
-    const retryAfter = admitted.headers.get("retry-after");
-    return json(await admitted.json(), admitted.status, retryAfter ? { "retry-after": retryAfter } : {});
-  }
+  const refused = await admitRefusal(admitted);
+  if (refused) return refused;
   // The moment the shop's object let the message through to the model (item 343): what the person's "Seen" says, and only
   // ever said of a message the model was then given. A refusal above, or a failed call below, keeps nothing, so no Seen.
   const seenAtMs = Math.max(now(), sentAtMs);
-  const { history } = await admitted.json<
-    { history: { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile }[] }
-  >();
+  const { history } = await admitted!.json<{ history: KeptTurn[] }>();
   const built = buildBuddyChat({
     shop: { name: shop.name },
     memory: { ...emptyState(), facts: facts.facts },
@@ -525,8 +529,9 @@ export function gatewayRefusal(result: Exclude<ModelCallResult, { ok: true }>): 
 }
 
 /// `GET /v1/chat/threads`: the shop's threads, newest first, each companion segment marked `companion: true`. There are at
-/// most 50 task threads and 10 segments, so there is no page. `GET /v1/chat/companion` (item 342a): the companion's live
-/// segment (`current`, null before the first message) and its earlier ones (`earlier`, newest first); it makes nothing.
+/// most 500 task threads and 10 segments, a few hundred bytes each, so there is no page. `GET /v1/chat/companion` (item
+/// 342a): the companion's live segment (`current`, null before the first message) and its earlier ones (`earlier`, newest
+/// first); it makes nothing.
 async function listThreads(request: Request, url: URL, env: ChatEnv, flags: ChatFlags, tenant: string, which: "threads" | "companion"):
   Promise<Response> {
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);

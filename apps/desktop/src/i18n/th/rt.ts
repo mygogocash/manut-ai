@@ -150,6 +150,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.rateLimited": "Manut รับได้สูงสุด {perHour} ข้อความต่อชั่วโมง ลองอีกครั้งตอน {time}",
   "rt.chat.threadFull": "แชตนี้เก็บได้สูงสุด {max} ข้อความ เปิดแชตใหม่เพื่อคุยต่อได้เลย",
   "rt.chat.threadsFull": "พื้นที่ทำงานเก็บแชตกับ Manut ได้สูงสุด {max} แชต ลบสักแชตเพื่อเริ่มแชตใหม่",
+  "rt.chat.chatsFull": "พื้นที่ทำงานเก็บข้อความในทุกแชตกับ Manut รวมกันได้สูงสุด {max} ข้อความ ลบสักแชตเพื่อคุยต่อ",
   "rt.chat.tooLong": "ข้อความถึง Manut ยาวได้ไม่เกิน {max} ตัวอักษร",
   "rt.chat.fileNotText": "Manut อ่านไฟล์ข้อความ รูป PNG, JPEG, WebP และ PDF ได้ แต่ยังอ่าน {name} ไม่ได้ จึงไม่ได้ส่งออกไป",
   "rt.chat.fileEmpty": "{name} ไม่มีข้อความข้างใน จึงไม่ได้ส่งออกไป",

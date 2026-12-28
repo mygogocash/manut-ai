@@ -302,7 +302,11 @@ describe("a refused message", () => {
     [{ status: 403, json: OF("consent_required") }, "consent_required", () => t("rt.chat.consent")],
     [{ status: 429, json: OF("rate_limited", { retryAfter: 1_500, perHour: 60 }) }, "rate_limited", () => t("rt.chat.rateLimited", { perHour: 60, time: dayTime(Date.now() + 1_500_000, Date.now()) })],
     [{ status: 409, json: OF("thread_full", { maxMessages: 1_000 }) }, "thread_full", () => t("rt.chat.threadFull", { max: 1_000 })],
-    [{ status: 409, json: OF("threads_full", { maxThreads: 50 }) }, "threads_full", () => t("rt.chat.threadsFull", { max: 50 })],
+    [{ status: 409, json: OF("threads_full", { maxThreads: 400 }) }, "threads_full", () => t("rt.chat.threadsFull", { max: 400 })],
+    [{ status: 409, json: OF("chats_full", { maxMessages: 40_000 }) }, "chats_full", () => t("rt.chat.chatsFull", { max: 40_000 })],
+    // an answer that does not say how many is said with the API's own numbers (apps/api chat-store.ts)
+    [{ status: 409, json: OF("threads_full") }, "threads_full", () => t("rt.chat.threadsFull", { max: 500 })],
+    [{ status: 409, json: OF("chats_full") }, "chats_full", () => t("rt.chat.chatsFull", { max: 50_000 })],
     [{ status: 400, json: OF("text_too_long", { maxChars: 8_000 }) }, "text_too_long", () => t("rt.chat.tooLong", { max: 8_000 })],
     [{ status: 404, json: OF("not_found") }, "not_found", () => t("rt.chat.disabled")],
     [{ status: 503, json: OF("provider_error", { retryable: true, callId: "call-1" }) }, "provider_error", () => t("rt.chat.unavailable")],

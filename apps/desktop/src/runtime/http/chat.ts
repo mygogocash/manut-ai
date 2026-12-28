@@ -55,7 +55,7 @@ import { TEAM } from "./view";
 
 /** A message to Buddy (`POST`, exactly `{ text }` for a new conversation or `{ thread, text }`). */
 export const CHAT_MESSAGES_PATH = "/v1/chat/messages";
-/** The shop's conversations (`GET`), newest written first, at most 50. */
+/** The shop's conversations (`GET`), newest written first, at most 500 and Buddy's own 10. */
 const CHAT_THREADS_PATH = "/v1/chat/threads";
 /** One conversation and its newest messages (`GET`), oldest first. */
 const chatThreadPath = (id: string) => `${CHAT_THREADS_PATH}/${encodeURIComponent(id)}`;
@@ -73,8 +73,9 @@ export const chatOlderPath = (id: string, before: string) => `${chatThreadPath(i
 
 /** The API's limits (apps/api chat-store.ts), said in the refusals when its answer does not carry them. */
 export const MAX_CHAT_TEXT = 8_000;
-const MAX_THREADS = 50;
+const MAX_THREADS = 500;
 const MAX_THREAD_MESSAGES = 1_000;
+const MAX_CHATS_MESSAGES = 50_000;
 const PER_HOUR = 60;
 /** A text file to Manut (item 238d): its words at most 20,000 characters, its name 120, one a message and ten a conversation. */
 export const MAX_FILE_CHARS = 20_000;
@@ -940,6 +941,8 @@ export class BuddyChat {
         return said(t("rt.chat.threadFull", { max: num(json.maxMessages) ?? MAX_THREAD_MESSAGES }));
       case "threads_full":
         return said(t("rt.chat.threadsFull", { max: num(json.maxThreads) ?? MAX_THREADS }));
+      case "chats_full":
+        return said(t("rt.chat.chatsFull", { max: num(json.maxMessages) ?? MAX_CHATS_MESSAGES }));
       case "text_too_long":
         return said(t("rt.chat.tooLong", { max: num(json.maxChars) ?? MAX_CHAT_TEXT }));
       case "file_too_long":

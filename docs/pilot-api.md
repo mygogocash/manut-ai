@@ -4877,15 +4877,16 @@ the chat had more), each passed through `@manut/mask-secrets`. Without "Include 
 in a message's length (item maskline: everything the one pattern before it hid is still hidden, found by a fast pass and
 the old pattern tried only where its extra starts succeed, and the rest of a run a detail ends inside is hidden too when a
 domain follows it, so `USD 500.orders@example.com` and `฿500@example.com` lose both parts); names alone are
-not caught, which the dialog's hint says. A file's words are never copied, and its name only with details. Messages sent
-later are not in it.
+not caught, which the dialog's hint says. A file's words are never copied, and its name only with details. A message that says a
+request was given to the team (item 383c1) is copied with `job: { kind, member }`, never the job's task. Messages sent later are
+not in it.
 
 **A link** is `<shop>.<secret>`, as an artifact link's: `<shop>` is the shop's TenantObject id in base64url (43
 characters) and `<secret>` 24 random bytes (32 characters). It never carries the title or anything else of the chat.
 
 **The public read**, `GET /v1/public/chats/{key}`, needs no sign-in and counts first against `ARTIFACT_READ_LIMITER` (120 a
 minute per source address group, 429 `rate_limited` past it), as artifact links do. It answers `{ title, createdAt,
-expiresAt, cut, messages }`, each message `{ from, text, at, file? }`, and counts the open. A link that was stopped, or whose
+expiresAt, cut, messages }`, each message `{ from, text, at, file?, job? }`, and counts the open. A link that was stopped, or whose
 chat was deleted before it expired, answers 410 `{ error: "switched_off" }`; one past its seven days, or whose chat was deleted after it expired, answers 410 `{ error: "expired" }`; a stopped or
 ended link's record is kept 30 days so it can say so, then it too is the 404 (sooner when a shop holds 200 records: creating a link then removes the oldest ended records first). Every other key, a malformed path, and every
 link while the switch is off answer one 404 `not_found`. A method other than GET answers 405. Every answer carries
@@ -4947,7 +4948,7 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
 | `POST /v1/chat/messages` | `{ text }` (a new thread) or `{ thread, text }` (`thread` may be `null` for a new one, or `"companion"` for the companion below), each with `note` and `sentOnFrom` if it has them, and no other key | `{ thread: Thread, message: Message, answer: Message, costSatang }` |
-| `GET /v1/chat/threads` | none | `{ threads: Thread[] }`, newest written first; at most 50 task threads and 10 companion segments, so there is no page. A companion segment carries `companion: true`, so the drawer leaves it out of Chats |
+| `GET /v1/chat/threads` | none | `{ threads: Thread[] }`, newest written first; at most 500 task threads and 10 companion segments, a few hundred bytes each, so there is no page. A companion segment carries `companion: true`, so the drawer leaves it out of Chats |
 | `GET /v1/chat/companion` | none | `{ current: Thread \| null, earlier: Thread[], canSend: boolean }`: `canSend` is whether the chat switch (`buddyChat`) is on, so Voice and Call are offered only where a send would be accepted; the companion's live segment (null before its first message) and every earlier one, newest first. It makes nothing |
 | `GET /v1/chat/threads/{id}` | `?limit=` (1 to 200, default 50) and `?before=` (a message id), nothing else | `{ thread: Thread, messages: Message[], next }`: the newest `limit` messages, or the `limit` before `before`, oldest first; `next` is the id to ask the page before with, null at the first message |
 | `POST /v1/chat/threads/removal` | exactly `{ id, title }`, the conversation id and the title the owner saw | `{ request: ApprovalRequest }`: a pending approval-core `command`, revision 1, lasting ten minutes; nothing deleted |
@@ -4956,7 +4957,7 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 | `POST /v1/chat/threads/pin` | exactly `{ id, pinned }`, `pinned` a boolean | `{ thread: Thread }`: the task thread with its pin set (`pinned: true`) or cleared (no `pinned`); 404 `thread_not_found`, 409 `not_pinnable` for a companion segment. Open with the switch off |
 | `POST /v1/chat/threads/rename` | `{ id, title }` (and optional `expectedShop`), `title` 1 to 80 code points on one line | `{ thread: Thread }`: masks secrets before cutting at 80 code points, marks `titleCustom: true`, preserves `updatedAt` and list order, and writes `chat.thread_renamed` naming `threadId` only. 400 `invalid_title` / `title_too_long` (`maxChars: 80`), 404 `thread_not_found`, 409 `not_renamable` (companion) / `shop_mismatch`. Open with the switch off |
 | `POST /v1/chat/threads/title` | `{ id }` (and optional `expectedShop`) | `{ thread: Thread, generated: boolean, costSatang? }`: writes a one-time model-generated short title (at most 60 code points) in place of the initial first-words title via `manut_chat` metering, claiming the thread in-flight with an expiring nonce before calling the model. Never overwrites `titleCustom`, settles without calling the model when `messageCount > 2`, and keeps the initial title when `stopReason === "max_tokens"` or output is unusable. 402 `budget_exceeded`, 403 `feature_disabled` / `consent_required`, 404 `thread_not_found`, 409 `not_renamable` / `not_ready` / `shop_mismatch` |
-| `POST /v1/chat/jobs` | exactly `{ requestId, expectedShop, words }` | `{ job, taskId, costSatang }` or `{ unclear, costSatang }` (items 383a and 383b): the one job of the team's that the owner's words ask for, started, or why it could not tell. Behind its own switch, `chatJobs`: "A job asked for in the chat", below |
+| `POST /v1/chat/jobs` | exactly `{ requestId, expectedShop, words }`, and `thread` as for a message | `{ job, taskId, thread, message, answer, costSatang }` or `{ unclear, costSatang }` (items 383a to 383c1): the one job of the team's that the owner's words ask for, started and kept in the chat, or why it could not tell. Behind its own switch, `chatJobs`: "A job asked for in the chat", below |
 | `GET /v1/chat/model` | none | `{ model, models: { id, inputMicrosUsd, outputMicrosUsd, inputSatangPerMillion, outputSatangPerMillion }[] }` (item 238i): the team's choice (Haiku until the owner picks) and the gateway's price table, every number whole, satang rounded up at the meter's rate. 503 `not_configured` when the rate is missing. Open with the switch off |
 | `POST /v1/chat/model` | exactly `{ model }`, a key of the price table | `{ model }`; 400 `unknown_model` for any other. Owner only, asks nothing (every message is still held against the cap), audited as `chat.model_changed` naming the model, in the export (`chat.model`) and gone with the wipe. `POST /v1/chat/messages` then calls that model through the gateway inside the cap. Open with the switch off |
 
@@ -4993,7 +4994,8 @@ Expected gate refusals preserve these codes; none deletes or consumes anything:
 type Thread = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number;
   companion?: true; segment?: number; continues?: string; pinned?: true; titleCustom?: true }; // companion fields on a companion segment only
 type Message = { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
-  file?: { name: string; chars: number } }; // the export's has file?: { name: string; text: string }
+  file?: { name: string; chars: number }; // the export's has file?: { name: string; text: string }
+  job?: { kind: string; member: string; taskId: string } }; // a request given to the team: no words of Buddy's
 ```
 
 A thread's id is `cht-…`; its messages are `m1`, `m2`, … in order and never reused. `title` is the first message's words, the first
@@ -5001,8 +5003,10 @@ A thread's id is `cht-…`; its messages are `m1`, `m2`, … in order and never 
 is named by its brief. `stopReason` is on Buddy's messages, as the provider gave it: `end_turn`, `max_tokens` (cut at the 1,024 tokens a
 chat answer may take) or `refusal` (whose text may be empty). `sentOnFrom` and `noted` are on an owner's messages only, and left out
 when they do not apply (as `stopReason` is on Buddy's alone): `sentOnFrom` is the title of the conversation whose words the message
-sent on, and `noted` says a note from Manut AI went with it. `costSatang` is the call's cost, rounded up. Every chat answer is
-`cache-control: no-store`.
+sent on, and `noted` says a note from Manut AI went with it. `job` is on a message of Buddy's that is no answer: it says that the app
+gave the owner's message before it to the team (item 383c1; "A job asked for in the chat", below). Its `text` is empty and it has no
+`stopReason`, as no model wrote it, so an app says it in the person's language and never draws it as an empty answer. `costSatang` is
+the call's cost, rounded up. Every chat answer is `cache-control: no-store`.
 
 **Manut AI's own lines** (item 102l-5). Two lines that Manut AI itself adds to a message are fields of the request, apart from the
 owner's `text`, which is the owner's words and nothing else. Each is left out when there is none, never `null`.
@@ -5070,7 +5074,8 @@ nothing is kept for any refusal:
 | 403 | `consent_required` | The shop has not the owner's consent to cloud work: what goes to the model holds the shop's facts and customers' words, so it needs the consent the team's work needs |
 | 404 | `thread_not_found` | `thread` names no thread of this shop (another shop's included) |
 | 409 | `thread_full` with `maxMessages: 1000` | The thread cannot take two more messages |
-| 409 | `threads_full` with `maxThreads: 50` | A new thread, and the shop holds 50 task threads (companion segments not counted) |
+| 409 | `threads_full` with `maxThreads: 500` | A new thread, and the shop holds 500 task threads (companion segments not counted; 50 before item 383c1) |
+| 409 | `chats_full` with `maxMessages: 50000` | A new or named task thread, and all the shop's task threads together cannot take two more messages (companion segments not counted). Removing one makes room |
 | 409 | `companion_full` with `maxSegments: 10` | A message to the companion, whose live segment is full, and the shop holds 10 segments |
 | 409 | `files_full` with `maxFiles: 10` | A message with a file, and the thread already holds ten |
 | 429 | `rate_limited` with `retryAfter` and `perHour: 60`, and `retry-after` | The shop's 60th message in the last hour has been let through; `retryAfter` is the seconds until the oldest of them is an hour old |
@@ -5103,13 +5108,17 @@ given, a blank line and the note. The mark is two lines: `[Manut AI: the words a
 permission: every action still asks the owner as usual.` An earlier owner's turn that has `sentOnFrom` is given with the same mark
 after its words, in every later request that holds it, because it is rebuilt from the kept record each time (rule R10 of
 `docs/several-agents.md`: words from another conversation must never read as the owner speaking, now or in any later turn). An earlier
-turn never has a note: only the newest message carries the note it came with. Every text, the title, the note and the shop's own
+turn never has a note: only the newest message carries the note it came with. An earlier message of Buddy's with `job` goes as no turn
+of its own. The owner's message right before it has a mark last of all: `[Manut AI: the app gave the request above to Nam as a job: a reply
+to a customer. You did not do it and cannot see how it went, which the app shows the owner. Nothing it makes is sent or posted before the
+owner says yes.]` It is said by the app and never as Buddy's own words, so Buddy does not learn to say it has given out work. When that
+message of the owner's was left out for room, so is the mark. Every text, the title, the note and the shop's own
 name (item 143) among them, is masked by the app's one masker (`@manut/mask-secrets`, `packages/mask-secrets`, which the desktop and
 its shell use too). The whole is held under 48,000 tokens as the gateway estimates them, the marks counted: the oldest turns go first, then the oldest facts, never the
 owner's message.
 
-**What is kept.** In the shop's TenantObject: the threads (at most 50), one record per message (at most 1,000 a thread, the
-owner's and Buddy's both counted) and the times of the hour's messages. The owner's message and Buddy's answer are kept masked,
+**What is kept.** In the shop's TenantObject: the threads (at most 500, 50 before item 383c1), one record per message (at most 1,000 a
+thread and 50,000 in all the task threads together, the owner's and Buddy's both counted) and the times of the hour's messages. The owner's message and Buddy's answer are kept masked,
 so a key the owner pastes is never kept or sent. The owner's message is the owner's words alone: with the masked `sentOnFrom` when
 they were sent on from another conversation, and `noted: true` when a note went with them, and no other trace of either line; the
 note is kept nowhere. Full is refused, never trimmed: nothing the owner said is dropped to make
@@ -5136,8 +5145,8 @@ next text exchange is written to it. With ten segments, a message with a file is
 answer; the companion's is `companion_full`) when the live segment already holds ten files, but a text-only message still goes
 into it while it has room for two messages; the owner needs to remove a segment only when the live one has no room for the message
 at hand (no room for two more messages, or ten files and the message has one). The model's history crosses the boundary: a segment holding fewer than the 100
-turns read for the model is given the rest from the segment it continues. Companion segments do not count toward the 50 threads,
-so a busy companion never blocks a new task chat; they have their own cap of 10 (10,000 messages), and past it the next message is
+turns read for the model is given the rest from the segment it continues. Companion segments do not count toward the 500 threads or
+their 50,000 messages, so a busy companion never blocks a new task chat; they have their own cap of 10 (10,000 messages), and past it the next message is
 refused 409 `companion_full` with `maxSegments: 10`, before the model is asked, until the owner removes a segment through the
 removal approval above. The export carries every segment with its `companion`, `segment` and `continues`.
 
@@ -5149,7 +5158,8 @@ thread by its id, and pings the shop's live feed. A companion segment is never p
 Manut tab. An owner's message kept since item 343 carries `seenAt`, the moment the shop's object let it through to the model
 (after the switch, the shop, its consent, the thread's room and the hour's limit), which is what the app's "Seen" says. Only a
 message the model was then given is kept, so a message refused at any of those steps, or whose model call failed, has none; a
-message kept before item 343 has none either, because no one recorded when it was let through. Buddy's answer never has one.
+message kept before item 343 has none either, because no one recorded when it was let through, and so it is with a request given to the
+team whose line was written after the object had let go of its press ("A job asked for in the chat", below). Buddy's answer never has one.
 `seenAt` lies between the message's `at` and the answer's.
 
 **Renaming and short titles** (item 366; `docs/decisions/366-rename-chat.md`). `POST /v1/chat/threads/rename` lets the owner
@@ -5167,7 +5177,8 @@ meanwhile; `stopReason === "max_tokens"` or unusable output settles `titleGenera
 title.
 
 **Export and deletion.** The tenant export carries `chat: { threads }`, each thread with every message, oldest first
-(`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval and the hour's two counts (messages, and presses read as a job, with how those that started none ended):
+(`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval, the record of where each job's line is ("A job asked for in the
+chat", below) and the hour's two counts (messages, and presses read as a job, with how those that started none ended):
 the owner's yes on the deletion link, the operator's deletion of a shop that never went live, and the
 owner's deletion of their own account, all of which run the same wipe (`tenantDelete`).
 
@@ -5193,22 +5204,24 @@ feed is not pinged by a chat write: the desktop reads the conversations each tim
 **Real answers (item 102l-4).** On in dev since 3 Dec 2026, where they wait only for the owner's key; staging and production
 wait for the owner's go.
 
-### A job asked for in the chat (items 383a and 383b)
+### A job asked for in the chat (items 383a to 383c1)
 
 The owner's yes of 25 Dec 2026: a request in the chat lets the team read and prepare, and what is sent, posted, paid or deleted still
-asks (`docs/design/team-first/README.md`, section 4; `docs/decisions/383a-read-what-was-asked.md` and `383b-start-what-was-asked.md`;
-`apps/api/src/chat-jobs.ts`, `job-run-object.ts`). This route reads the owner's words into one job the team can do and starts it, or
-says why it did not. No app asks it yet (item 383c).
+asks (`docs/design/team-first/README.md`, section 4; `docs/decisions/383a-read-what-was-asked.md`, `383b-start-what-was-asked.md` and
+`383c1-kept-in-its-chat.md`; `apps/api/src/chat-jobs.ts`, `job-run-object.ts`, `chat-store.ts`). This route reads the owner's words into
+one job the team can do, starts it and keeps it in the chat it was asked in, or says why it did not. No app asks it yet, and none draws
+what it keeps in the chat, so its switch stays off until they do (the rest of item 383c).
 
-**`POST /v1/chat/jobs`** with exactly `{ requestId, expectedShop, words }`: `requestId` one for each press of Send (16 to 64 letters,
-digits, `-` or `_`, never used again), `expectedShop` the workspace the person was in when they pressed, and `words` what they wrote,
-at most 500 characters (code points) once trimmed and masked, which is the longest topic the team takes. The body is at most 8 KiB.
-It answers 200, `cache-control: no-store`, with `costSatang`, what the reading cost, and one of:
+**`POST /v1/chat/jobs`** with exactly `{ requestId, expectedShop, words }`, and `thread` when the request goes to a chat there is:
+`requestId` one for each press of Send (16 to 64 letters, digits, `-` or `_`, never used again), `expectedShop` the workspace the person
+was in when they pressed, `words` what they wrote, at most 500 characters (code points) once trimmed and masked, which is the longest
+topic the team takes, and `thread` as `POST /v1/chat/messages` takes it: a thread's id, `"companion"`, or `null` or left out for a new
+chat. The body is at most 8 KiB. It answers 200, `cache-control: no-store`, with `costSatang`, what the reading cost, and one of:
 
 | Answer | When |
 | --- | --- |
-| `job: { kind, member }`, `taskId` | One job, and it has started: `post` or `page` (`pim`), `price_sheet` or `daily_summary` (`ton`). `member` is who holds that job's power on the roster, and `taskId` the job's task |
-| `job: { kind: "reply", member: "nam", customer: { name, messageId } }`, `taskId` | A reply to that customer's newest message has started. `name` is their name on record, `null` when LINE has not told it |
+| `job: { kind, member }`, `taskId`, and its chat (below) | One job, and it has started: `post` or `page` (`pim`), `price_sheet` or `daily_summary` (`ton`). `member` is who holds that job's power on the roster, and `taskId` the job's task |
+| `job: { kind: "reply", member: "nam", customer: { name, messageId } }`, `taskId`, and its chat | A reply to that customer's newest message has started. `name` is their name on record, `null` when LINE has not told it |
 | `unclear: "none"` | The words ask for none of these jobs: a question, a greeting, other work, or anything that asks to pay, refund or delete |
 | `unclear: "several"` | They ask for two or more |
 | `unclear: "about"` | They ask for a post or a page and name no subject |
@@ -5250,6 +5263,21 @@ lets see customer chats and orders reads the job in `GET /v1/tasks` with an empt
 helper too, so what these jobs make is not named by the words: a page is named by its own title line, and one without a title, or a price
 list, `A page` or `A price list`. What a member writes can still repeat what the owner said, as a draft of any job can.
 
+**In its chat** (item 383c1). Once the job has started, its chat is given two messages: the owner's masked words, and a message of
+Buddy's with no words and `job: { kind, member, taskId }`. The answer carries them with the chat, as `POST /v1/chat/messages` does:
+`thread: Thread`, `message: Message` and `answer: Message`. A request that starts nothing writes nothing to any chat, so the app can still
+send the same words to Buddy as a message.
+
+The chat is looked at before the words are read, so a request for one that is gone or full is refused with nothing read, counted or
+paid for. A press that was sent before and could be read again, one the cap refused say, is not read for such a chat either. It is told
+`already_sent`, and not what is wrong with its chat, since its first delivery may still be being read. The chat is looked at again when
+the two messages are written. The job has started by then and goes on, so when they cannot be written the answer has `notKept` in place
+of the three: `thread_not_found`, `thread_full`, `threads_full`, `chats_full` or `companion_full` (the chat went or filled while the
+words were read), or `chat_unavailable` (the shop's object could not be reached or did not say, so they may be there or not, or the
+shop was deleted meanwhile). The same press sent again says which, and writes them if they are not there and now can be. No chat is
+made in place of one that is gone. The two messages do not count against the chat's 60 an hour, since this route has an hour of its
+own.
+
 **What starts nothing.** The model can take a while, so once it has answered, the route looks again, at once, at the owner's session, the
 three switches, the consent, the team and, for a reply, the messages. The run then looks at the same three switches, the consent and the
 team itself, before it makes anything. A request that is held is not kept for later: after Resume, the owner sends it again.
@@ -5265,11 +5293,12 @@ owner's own 401 has neither.
 | Status | `error` | When |
 | --- | --- | --- |
 | 429, 503, 401, 403, 405 | as for `POST /v1/chat/messages` | The door, who is asking, `owner_only` and the method. An owner whose session ended while the model was reading gets its 401, and nothing else |
-| 400, 413 | `invalid_request`, `invalid_json`, `body_too_large` | Any query; a body that is not exactly the three fields, a `requestId` or a workspace of another shape; no JSON; over 8 KiB |
+| 400, 413 | `invalid_request`, `invalid_json`, `body_too_large` | Any query; a body that is not exactly the three fields and `thread`, a `requestId`, a workspace or a `thread` of another shape; no JSON; over 8 KiB |
 | 409 | `shop_mismatch` | `expectedShop` is not the session's workspace: the person switched before the press arrived |
 | 400 | `invalid_text`, `text_too_long` with `maxChars: 500` | `words` is not text or has nothing a person can see; it is over 500 characters |
 | 403 | `feature_disabled` with `feature` | A switch is off, before the reading or after it: the first of `buddyChat`, `chatJobs` and `officeCloud` |
 | 404, 403 | `not_found`, `consent_required` | A person's own sign-in: no shop; no consent, before the reading or after it |
+| 404, 409 | `thread_not_found`, `thread_full`, `threads_full`, `chats_full`, `companion_full` | The chat a press not sent before is for is gone or cannot take two more messages, as for a message. Nothing is read or counted, so the same press may go again to another chat |
 | 429 | `rate_limited` with `retryAfter` and `perHour: 60`, and `retry-after` | The shop has had 60 presses read in the last hour |
 | 402, 403, 502, 503 | the gateway's, as for a message | `budget_exceeded`, `not_counted_in`, `not_configured`, `meter_unavailable`, `provider_error`. A model that has not answered in 15 seconds is `provider_error` with `retryable: true` and no `callId`; its late answer starts nothing |
 | 409 | `team_paused`, `member_paused`, `member_off` | Pause everyone; the member paused alone; the member is not on the team |
@@ -5279,34 +5308,42 @@ owner's own 401 has neither.
 | 409 | `already_sent` | This press was sent before, and no job of it is known (below) |
 
 **One press starts one job at most.** The job's task is named by the press and the workspace and is made only once. It is looked for
-as soon as the consent is known, before anything is counted or read, and the look needs neither the meter nor a model. The same press
-sent again, after a lost answer say, is told what it came to, with nothing charged:
+as soon as the consent is known, before the chat is looked at or anything is counted or read, and the look needs neither the meter nor a
+model. The same press sent again, after a lost answer say, is told what it came to, with nothing charged:
 
-- the job it started, `{ job: { kind, member }, taskId, already: true }`, for as long as its task is kept;
+- the job it started, `{ job: { kind, member }, taskId, already: true }` with its chat or `notKept`, for as long as its task is kept.
+  The two messages are written once for each job, however late or often the press comes. A later delivery is given the same two, whatever
+  words or `thread` it names, and `notKept: "thread_not_found"` when the owner removed their chat since. Where they were not written
+  before, they are now, in the `thread` this delivery names and with the words the job was started with. They are dated by the press
+  while the shop's object still has its time; after that the owner's message is dated when it is written and has no `seenAt`;
 - why it started none, `{ unclear, already: true }` (with `found` when it had one) or the refusal with `already: true`, for the hour the
   press is counted in. Trying again is then a new `requestId`, after a failed call too;
-- else 409 `already_sent`: it is still being read or started; or it started none and why is no longer known; or its task no longer says
-  which job it is.
+- else 409 `already_sent`: it is still being read or started; or the gateway refused it, and its chat has gone or filled since; or it
+  started none and why is no longer known; or its task no longer says which job it is.
 
 A press that made no task is known by the hour, and then by the meter, which claims the `requestId` with the hold for the rest of that
 Bangkok month and a day at least. Once both have let go of it, the same press is read, and paid for, as a new one.
 
-A refusal for the cap, for a shop not counted in or for a missing key claims nothing, and the same press may go again. The hour is
-counted apart from the chat's 60 messages and before the model is asked, each press once, so a press the gateway then refuses has
-been counted. When the app closes before the answer, the press goes on: Cloudflare gives a request whose app has gone at most 30
-seconds more, and the reading is waited for 15 of them and the start 10.
+A refusal for the cap, for a shop not counted in or for a missing key claims nothing, and the same press may go again, to a chat that
+can take it. The hour is counted apart from the chat's 60 messages and before the model is asked, each press once, so a press the
+gateway then refuses has been counted. When the app closes before the answer, the press goes on: Cloudflare gives a request whose app
+has gone at most 30 seconds more, and the reading is waited for 15 of them and the start 10.
 
 **What is kept.** The words are kept, masked, as the `objective` of the job's task, which is in the export and goes with the shop as every
 task does. That is so for a job whose start was refused after its task was made, too, though no list shows it. Of any other press that
 started no job, no word is kept, and none is ever logged. The shop's object keeps the presses of the last hour, each by its id and its
 time, and for one that started no job why, in codes and a count, never the words or a customer's name. One more than an hour old goes
-when the next press is counted, and all of them with the shop; they are not in the export. The object the job runs in keeps nothing.
+when the next press is counted, and all of them with the shop; they are not in the export. The two messages of a job that started are
+kept as every message of the chat is, in the export with the job's kind, member and task, and gone when the owner removes the chat. A
+record beside them says which chat and message each job's line is, by ids alone. It stays when the chat is removed, so a late delivery
+cannot bring the chat back; it goes with the shop, and is not in the export. The object the job runs in keeps nothing.
 The gateway's ledger has its record of the reading, and one of each call the job makes.
 
 **Left out, and not built yet.** A month of the books (`books_sheet`) is not one of the answers: the first time, that job makes a
 spreadsheet in the owner's Drive before anything is asked, and the owner has not said whether Manut may. A power the owner set to
-Never does not stop a job here, as the live service does not keep the powers yet (`docs/decisions/237m-member-never.md`). The web app's
-proxy has no route for this one yet (383c). The instruction has been tested with a scripted model only, never on a live one.
+Never does not stop a job here, as the live service does not keep the powers yet (`docs/decisions/237m-member-never.md`). No app draws a
+message with `job` yet: the desktop leaves it out, and the phone, the web app and a chat link's page would show an answer with no words.
+The web app's proxy has no route for this one. The instruction has been tested with a scripted model only, never on a live one.
 
 ## Search
 

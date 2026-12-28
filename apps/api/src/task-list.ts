@@ -25,9 +25,10 @@
 ///   the owner wrote to Manut (workers.ts, `asked`), and that chat is the owner's alone (chat.ts).
 
 import { KNOWN_STATES } from "./task-object";
+import { JOB_TASK } from "./storage-ids";
 import { neverStarted, type ListedTask } from "./task-listing";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
-import { JOB_TASK, readIndex } from "./workers";
+import { readIndex } from "./workers";
 
 /// How many tasks a page looks at when the query does not say, and the most it may ask for.
 const DEFAULT_TASKS = 25;

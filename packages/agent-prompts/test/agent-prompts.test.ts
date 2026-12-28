@@ -683,6 +683,93 @@ describe("Manut's chat on the API", () => {
       }
     });
   });
+
+  describe("a request the app gave to the team as a job (item 383c1)", () => {
+    /// The mark written out in full, as the others here are, so a change to one byte of it fails this file.
+    const markOf = (toWhom: string) =>
+      `[Manut AI: the app gave the request above to ${toWhom}. You did not do it and cannot see how it went, which the app shows the owner. Nothing it makes is sent or posted before the owner says yes.]`;
+    const job = { kind: "reply", member: "nam" };
+
+    it("is said after the owner's words, as Manut AI's own line, and never as something Manut said", () => {
+      const { request } = chatBuilt(chat({
+        history: [
+          { from: "owner", text: "Answer Ploy: the blue one is back" },
+          { from: "buddy", text: "", job },
+          { from: "owner", text: "Thanks" },
+          { from: "buddy", text: "Any time." },
+        ],
+        newest: "Did it go out?",
+      }));
+      expect(request.messages).toEqual([
+        { role: "user", content: `Answer Ploy: the blue one is back\n\n${markOf("Nam as a job: a reply to a customer")}` },
+        { role: "user", content: "Thanks" },
+        { role: "assistant", content: "Any time." },
+        { role: "user", content: "Did it go out?" },
+      ]);
+    });
+
+    it.each([
+      ["reply", "nam", "Nam as a job: a reply to a customer"],
+      ["post", "pim", "Pim as a job: a post"],
+      ["page", "pim", "Pim as a job: a page"],
+      ["price_sheet", "ton", "Ton as a job: a price list"],
+      ["daily_summary", "ton", "Ton as a job: a summary of yesterday's sales"],
+      // A job and a member this package has no name for are never spelled out, whatever the record holds.
+      ["books_sheet", "ton", "Ton as a job"],
+      ["toString", "constructor", "the team as a job"],
+    ])("names %s and %s in words", (kind, member, toWhom) => {
+      const { request } = chatBuilt(chat({ history: [{ from: "owner", text: "Please" }, { from: "buddy", text: "", job: { kind, member } }] }));
+      expect(request.messages[0]).toEqual({ role: "user", content: `Please\n\n${markOf(toWhom)}` });
+    });
+
+    it("goes after the mark of words sent on and after a file, and takes no words the record might hold", () => {
+      const { request } = chatBuilt(chat({ history: [
+        { from: "owner", text: "Post this", sentOnFrom: "Plan the sale", file: { name: "a.txt", text: "ten percent off" } },
+        { from: "buddy", text: "I posted it for you.", job: { kind: "post", member: "pim" } },
+      ] }));
+      const [first, newest] = request.messages;
+      expect(request.messages).toHaveLength(2);
+      expect(first!.content.startsWith("Post this\n\n[Manut AI: the words above came from")).toBe(true);
+      expect(first!.content.endsWith(`${FILE_CLOSE}\n\n${markOf("Pim as a job: a post")}`)).toBe(true);
+      expect(newest!.content).toBe("Which scent sold best?");
+      expect(JSON.stringify(request)).not.toContain("I posted it");
+    });
+
+    it("is left out with the words it is about, and never put after others", () => {
+      const of = (history: BuddyChatInput["history"]) => chatBuilt(chat({ history })).request.messages.slice(0, -1);
+      // Its request was dropped for room, so it comes first.
+      expect(of([{ from: "buddy", text: "", job }, { from: "owner", text: "Hi" }, { from: "buddy", text: "Hello" }]))
+        .toEqual([{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }]);
+      // Its request has nothing left to send.
+      expect(of([{ from: "owner", text: "Hi" }, { from: "owner", text: "  " }, { from: "buddy", text: "", job }]))
+        .toEqual([{ role: "user", content: "Hi" }]);
+      // What stands before it is Manut's, or another job's line.
+      expect(of([{ from: "owner", text: "Hi" }, { from: "buddy", text: "Hello" }, { from: "buddy", text: "", job }]))
+        .toEqual([{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }]);
+      expect(of([{ from: "owner", text: "Hi" }, { from: "buddy", text: "", job }, { from: "buddy", text: "", job: { kind: "post", member: "pim" } }]))
+        .toEqual([{ role: "user", content: `Hi\n\n${markOf("Nam as a job: a reply to a customer")}` }]);
+      // Only a turn of Manut's is such a line: the owner's words go in whatever else their record holds.
+      expect(of([{ from: "owner", text: "Hi" }, { from: "owner", text: "Are you there?", job }]))
+        .toEqual([{ role: "user", content: "Hi" }, { role: "user", content: "Are you there?" }]);
+    });
+
+    it("counts toward the limit, and goes with its request when the oldest turns are dropped", () => {
+      const history = Array.from({ length: 12 }, (_, i) => i % 2
+        ? { from: "buddy" as const, text: "", job } : { from: "owner" as const, text: `Turn ${i} ${"y".repeat(300)}` });
+      const unmarked = history.filter((turn) => turn.from === "owner");
+      const plain = chatBuilt(chat({ history: unmarked }));
+      expect(chatBuilt(chat({ history })).estimatedTokens).toBeGreaterThan(plain.estimatedTokens);
+      const tight = chatBuilt(chat({ history, limitTokens: plain.estimatedTokens }));
+      expect(tight.dropped.turns).toBeGreaterThan(0);
+      expect(tight.estimatedTokens).toBeLessThanOrEqual(plain.estimatedTokens);
+      const stayed = tight.request.messages.slice(0, -1);
+      expect(stayed.length).toBeGreaterThan(0);
+      for (const message of stayed) {
+        expect(message.role).toBe("user");
+        expect(message.content).toMatch(/^Turn \d+ y+\n\n\[Manut AI: the app gave the request above to Nam/);
+      }
+    });
+  });
 });
 
 describe("the owner's note when a job is done again (item 238g)", () => {
