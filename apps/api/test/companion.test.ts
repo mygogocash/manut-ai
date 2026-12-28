@@ -2,7 +2,7 @@ import type { ApprovalRequest } from "@manut/approval-core";
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatRoute } from "../src/chat";
-import { MAX_COMPANION_SEGMENTS, MAX_TASK_MESSAGES, MAX_THREAD_MESSAGES, MAX_THREADS } from "../src/chat-store";
+import { MAX_COMPANION_SEGMENTS, MAX_TASK_FILES, MAX_TASK_FILE_BYTES, MAX_TASK_MESSAGES, MAX_THREAD_MESSAGES, MAX_THREADS } from "../src/chat-store";
 import { ShopFeed } from "../src/feed";
 import worker, { type Env } from "../src/index";
 import type { ChatRequest, ModelProvider } from "../src/model-provider";
@@ -286,6 +286,28 @@ describe("the companion's own cap", () => {
       full(900, { companion: true, segment: 1 }), full(901, { companion: true, segment: 2 })]);
     expect((await message(owner.headers, { text: "A task" })).status).toBe(200);
     expect(await message(owner.headers, { text: "Another" })).toMatchObject({ status: 409, body: { error: "chats_full" } });
+  });
+
+  it("keeps companion files isolated from task-chat file count and byte caps, both ways", async () => {
+    const { shop, owner } = await chattingShop();
+    // Full task file count and byte budget never blocks a companion file send.
+    await plant(shop.tenant, () => [
+      plantedThread(1, { files: MAX_TASK_FILES, fileBytes: MAX_TASK_FILE_BYTES }),
+      plantedThread(900, { companion: true, segment: 1, files: 1, fileBytes: 500 }),
+    ]);
+    expect((await message(owner.headers, { thread: "companion", text: "With file", file: { name: "c.txt", text: "notes" } })).status).toBe(200);
+    expect(await message(owner.headers, { text: "Task blocked", file: { name: "t.txt", text: "notes" } }))
+      .toMatchObject({ status: 409, body: { error: "chat_files_full" } });
+
+    // Companion files do not consume the task-chat file count or byte cap.
+    await plant(shop.tenant, () => [
+      plantedThread(1, { files: MAX_TASK_FILES - 1, fileBytes: MAX_TASK_FILE_BYTES - 10 }),
+      plantedThread(900, { companion: true, segment: 1, files: 10, fileBytes: MAX_TASK_FILE_BYTES }),
+      plantedThread(901, { companion: true, segment: 2, files: 10, fileBytes: MAX_TASK_FILE_BYTES }),
+    ]);
+    expect((await message(owner.headers, { text: "Task fits", file: { name: "t.txt", text: "ok" } })).status).toBe(200);
+    expect(await message(owner.headers, { text: "Task now full", file: { name: "t2.txt", text: "ok" } }))
+      .toMatchObject({ status: 409, body: { error: "chat_files_full" } });
   });
 });
 

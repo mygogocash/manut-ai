@@ -313,6 +313,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const check = session?.account.check;
   const clearSession = session?.account.accountDeleted;
   const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"], gaveTo: appS.companion.gaveTo }), [m.you, f, appS.companion.gaveTo]);
+  const cloudWords = useMemo(() => ({ ...cloudReadsEn, gaveTo: appS.companion.gaveTo }), [appS.companion.gaveTo]);
   // One account check per wave of 401/403 refusals across feed, threads, approvals and companion so simultaneous failures
   // never clear the offline copy or query `/v1/web/shops` twice. Cleared in `finally` so a later refusal checks again.
   const endedOnce = useRef<Promise<boolean> | null>(null);
@@ -2031,7 +2032,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           workspace={workspace}
           thread={page.thread}
           title={cloudThread?.title ?? ""}
-          w={cloudReadsEn}
+          w={cloudWords}
           s={s}
           manut={f["phone.manut"]}
           now={now}

@@ -360,6 +360,49 @@ describe("one press is kept once", () => {
       expect(await chatsOf(one)).toEqual([again.body.thread]);
     });
 
+  it("enforces the stored JobPress thread target when replaying keepJob after an initial keep failure", async () => {
+    const one = await askingShop();
+    const threadA = (await given(one, "First chat")).chat;
+    const threadB = (await given(one, "Second chat")).chat;
+    const comp = (await given(one, "Companion chat", { job: "daily_summary" }, "companion")).chat;
+    const failKeep = failingWhere("TENANT", (request) => new URL(request.url).pathname === "/chat/jobs/keep", false);
+
+    // 1. Job started in threadA whose initial keepJob failed refuses replays targeting threadB, a new chat, or companion.
+    const sentA = press(one, POST_WORDS, threadA.id);
+    const firstA = await post(one.headers, sentA, scripted({ job: "post" }), { env: failKeep });
+    expect(firstA.body).toMatchObject({ notKept: "chat_unavailable" });
+    for (const wrong of [threadB.id, null, "companion", comp.id]) {
+      const replay = await post(one.headers, { ...sentA, thread: wrong }, scripted({ job: "page" }));
+      expect(replay.body, String(wrong)).toMatchObject({ already: true, taskId: firstA.body.taskId, notKept: "thread_mismatch" });
+    }
+    expect(await linesOf(one, threadB.id)).toHaveLength(2);
+    expect(await linesOf(one, comp.id)).toHaveLength(2);
+    expect(await chatsOf(one)).toHaveLength(3);
+    // Replaying with the original threadA target writes the line cleanly.
+    const okA = await post(one.headers, sentA, scripted({ job: "page" }));
+    expect(okA.body).toMatchObject({ already: true, thread: { id: threadA.id, messageCount: 4 }, message: { id: "m3", text: POST_WORDS } });
+
+    // 2. Job started for a new chat (thread: null) refuses replays targeting an existing task thread or companion.
+    const sentNew = press(one, "Make a price list", null);
+    const firstNew = await post(one.headers, sentNew, scripted({ job: "price_sheet" }), { env: failKeep });
+    expect(firstNew.body).toMatchObject({ notKept: "chat_unavailable" });
+    for (const wrong of [threadA.id, "companion"]) {
+      const replay = await post(one.headers, { ...sentNew, thread: wrong }, scripted({ job: "page" }));
+      expect(replay.body, String(wrong)).toMatchObject({ already: true, taskId: firstNew.body.taskId, notKept: "thread_mismatch" });
+    }
+    const okNew = await post(one.headers, sentNew, scripted({ job: "page" }));
+    expect(okNew.body).toMatchObject({ already: true, thread: { messageCount: 2 }, message: { text: "Make a price list" } });
+
+    // 3. Job started in companion normalizes "companion" and companion segment ids together, rejecting task threads.
+    const sentComp = press(one, "Write a page about mangoes", "companion");
+    const firstComp = await post(one.headers, sentComp, scripted({ job: "page" }), { env: failKeep });
+    expect(firstComp.body).toMatchObject({ notKept: "chat_unavailable" });
+    expect((await post(one.headers, { ...sentComp, thread: threadB.id }, scripted({ job: "post" }))).body)
+      .toMatchObject({ already: true, taskId: firstComp.body.taskId, notKept: "thread_mismatch" });
+    const okComp = await post(one.headers, { ...sentComp, thread: comp.id }, scripted({ job: "post" }));
+    expect(okComp.body).toMatchObject({ already: true, thread: { id: comp.id, messageCount: 4 }, message: { text: "Write a page about mangoes" } });
+  });
+
   it("finds it when it was written and only the answer was lost, and writes it no second time", async () => {
     const one = await askingShop();
     const sent = press(one, POST_WORDS);

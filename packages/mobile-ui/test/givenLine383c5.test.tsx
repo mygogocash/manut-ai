@@ -17,6 +17,7 @@ import {
   ManutThread,
   offlineReadOf,
   openCompanion,
+  practiceBackend,
   taskThreadsOf,
   threadPageOf,
   threadPresenceOf,
@@ -25,9 +26,11 @@ import {
   type CloudRequest,
   type CloudWorkspace,
   type ManutThreadApi,
+  type MobileHost,
   type NeedsRead,
 } from "../src";
 import { Drawer } from "../src/frame/Drawer";
+import { PhoneFrame } from "../src/frame";
 import { MoreHub } from "../src/more/MoreHub";
 import { DataPage } from "../src/controls/DataPage";
 import { MobileHostProvider } from "../src/host";
@@ -278,6 +281,56 @@ describe("given-work line rendering in ManutThread and CloudPages (item 383c5)",
     const compGiven = screen.getByTestId("cloud-given");
     expect(compGiven.textContent).toContain("Manut gave this to Pim");
     expect(compView.container.querySelectorAll("article.pc-bubbled")).toHaveLength(0);
+    compView.unmount();
+  });
+
+  it("renders Thai gaveTo live inside PhoneFrame CloudChatPage matching offline Thai copy", async () => {
+    const prefs = createMemoryPrefsStore();
+    const host: MobileHost = {
+      prefs,
+      YourMac: () => null,
+      cloud: {
+        send: async (r) => {
+          if (r.path === "/v1/web/shops") return { status: 200, body: { shops: [WS] } };
+          if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1, companion: true }, earlier: [], canSend: true } };
+          if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { thread: { id: "cmp-1" }, messages: [], next: null } };
+          if (r.path === "/v1/web/chat/threads") {
+            return { status: 200, body: { threads: [{ id: "cht-thai-1", title: "Post about mangoes", createdAt: iso(1), updatedAt: iso(2), messageCount: 2 }] } };
+          }
+          if (r.path === "/v1/web/chat/threads/cht-thai-1") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-thai-1" },
+                messages: [
+                  { id: "m1", from: "owner", text: "Post about mangoes", at: iso(1) },
+                  { id: "m2", from: "buddy", text: "", at: iso(2), job: { kind: "social_post", member: "pim", taskId: "tsk-1" } },
+                ],
+                next: null,
+              },
+            };
+          }
+          if (r.path === "/v1/web/approvals") return { status: 200, body: { state: r.query?.state, approvals: [] } };
+          if (r.path === "/v1/web/feed") return { status: 200, body: { posts: [], next: null } };
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    const frame = render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame s={appStrings("th")} words={phoneWords} backend={practiceBackend({ paired: false })} practice={false} clock={() => T0 + 600_000} />
+      </MobileHostProvider>,
+    );
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: phoneWords.frame["phone.menu"] });
+    const row = await within(drawer).findByTestId("phone-cloud-chat");
+    fireEvent.click(within(row).getByRole("button", { name: /^Post about mangoes/ }));
+    const given = await screen.findByTestId("cloud-given");
+    expect(given.textContent).toContain("Manut มอบงานนี้ให้ Pim");
+    expect(given.textContent).not.toContain("Manut gave this to Pim");
+    frame.unmount();
   });
 });
 

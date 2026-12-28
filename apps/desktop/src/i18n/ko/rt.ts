@@ -163,6 +163,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.oneFile": "Manut can read one file a message. Send the others in messages of their own.",
   "rt.chat.fileGone": "The file was not attached any more, so nothing was sent. Attach it again.",
   "rt.chat.filesFull": "This conversation already has {max} files: start a new one.",
+  "rt.chat.chatFilesFull": "워크스페이스에는 Manut와의 채팅을 모두 합쳐 파일을 최대 {max}개까지 둘 수 있어요. 파일이 있는 채팅을 하나 지우고 다시 첨부해 주세요.",
   "rt.chat.fileRefused": "The API did not take this file, so Manut did not answer.",
   "rt.chat.fileHeic": "{name}을(를) 여기서 JPEG로 바꾸지 못해 아무것도 보내지 않았어요. JPEG나 PNG로 저장해서 첨부해 주세요.",
   "rt.chat.mediaTooBig": "그림과 PDF는 최대 {max} MB예요. 아무것도 보내지 않았어요.",

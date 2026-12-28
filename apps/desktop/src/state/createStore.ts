@@ -21,6 +21,7 @@ import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
 import { requestNewChat } from "../app/newChat";
 import { draftGen, draftShop, setDraftShop, shopOf } from "../app/draftScope";
+import { recordDurableThread } from "../app/durableThreads";
 import { isThreadPendingDelete, notifyBeforeShopSwitch, notifyThreadGone } from "../threads/pendingDelete";
 import {
   armChatgptOffer,
@@ -555,9 +556,17 @@ export interface Actions {
  *  (`capabilities`) is asked for nothing beyond the protocol every runtime speaks. */
 export type BridgeLike = Pick<RuntimeAdapter, "connect" | "request" | "onAny" | "onStatus"> & Partial<Pick<RuntimeAdapter, "capabilities">>;
 
+export interface PendingThreadRestore {
+  bot: string;
+  shop?: string;
+  thread: string;
+}
+
 export interface Store {
   /** Settles once init has put back what was saved before a restart (or found nothing to put back). */
   resumed: Promise<void>;
+  /** Saved own chat held when startup could not verify workspace/thread availability because of a transient read failure (item 383c4e). */
+  pendingThreadRestore(): PendingThreadRestore | null;
   getState(): AppState;
   /** State plus actions, one stable object per state version (for useSyncExternalStore). */
   getSnapshot(): AppState & Actions;
@@ -687,6 +696,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  with the workspace it was held in, even when that workspace is shown again by the time its files are read (item 375). A switch the
    *  runtime refused shows no other workspace, and counts nothing. */
   let shopSwitches = 0;
+  // Saved own-chat restore target held while startup workspace/thread lookups were inconclusive due to transient read failure.
+  let deferredRestore: { bot: string; shop?: string; thread: string; ui: Ui; moves: number } | null = null;
   // Per-bot sequence for `models.options` reads, so a late answer never overwrites a newer read in the same workspace.
   const modelReq = new Map<string, number>();
   // Per-chat send sequence: drops older refused retry files once a newer send begins or completes in the same chat.
@@ -759,6 +770,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // nothing after it (`sendHeld` compares `shopSwitches`), so the same member's held message in the workspace shown now does not wait on it.
     if (a.type === "drafts.cleared" || a.type === "shop.switched") {
       pendingFirstRunRename = null;
+      deferredRestore = null;
       if (a.type === "shop.switched") {
         shopSwitches += 1;
         dropRetryFilesForWorkspace();
@@ -1864,7 +1876,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       const r = await threadReq("thread.list", { bot });
       dispatch({ type: "threads", bot, threads: r.threads });
-      for (const row of r.threads) threadRoute(bot, row.thread);
+      for (const row of r.threads) {
+        if (row.link && row.link.chat !== row.thread) {
+          recordDurableThread(row.link.workspace, bot, row.thread, row.link.chat);
+        }
+        threadRoute(bot, row.thread);
+      }
     } catch {
       /* an offline bot, or a bridge without threads: the bot row shows none */
     }
@@ -2008,7 +2025,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           // a thread the bot opened itself (or another window made): the list re-reads; so does a row held without its link, a
           // prepared chat whose first message just gave it an id to be linked by (item 331b)
           else {
-            if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link)) void loadThreads(tev.bot);
+            const hadLink = (state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link);
+            if (tev.event === "thread.added" && tev.link) {
+              if (tev.link.chat !== tev.thread) recordDurableThread(tev.link.workspace, tev.bot, tev.thread, tev.link.chat);
+              const known = (state.threads[tev.bot] ?? []).find((r) => r.thread === tev.thread);
+              if (known && (!known.link || known.link.workspace !== tev.link.workspace || known.link.chat !== tev.link.chat)) {
+                dispatch({ type: "thread.upsert", bot: tev.bot, row: { ...known, link: tev.link } });
+              }
+            }
+            if (!hadLink) void loadThreads(tev.bot);
             // A new conversation gets a name. The end of its first turn asks for one as well, and one is asked for once; a conversation whose
             // answer came after its main chat was left is told of here alone (runtime/http/chat.ts `placeOf`).
             if (tev.event === "thread.added" && tev.title) void maybeAutoTitle(tev.bot, tev.thread);
@@ -2096,7 +2121,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (wantThread && first) {
           const stillWaiting = state.ui === bootUi && shopMoves === bootMoves;
           const sameShop = state.shops.loaded && (back?.shop ?? null) === state.shops.current;
-          const hasThread = (state.threads[first] ?? []).some((r) => r.thread === wantThread);
+          const threadsLoaded = first in state.threads;
+          const hasThread = threadsLoaded && (state.threads[first] ?? []).some((r) => r.thread === wantThread);
           if (stillWaiting && sameShop && hasThread) {
             const opened = await loadThread(first, wantThread);
             const stillListed =
@@ -2107,6 +2133,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             } else if (stillListed && state.ui === bootUi && shopMoves === bootMoves) {
               dispatch({ type: "ui.thread", bot: first, thread: wantThread }, false);
             }
+          } else if (stillWaiting && (!state.shops.loaded || (sameShop && !threadsLoaded))) {
+            // Transient shops.list or thread.list failure: stay on Home in UI, but keep the saved thread for the
+            // restart snapshot until the person navigates, switches workspaces, signs out, or a later read confirms absence.
+            deferredRestore = {
+              bot: first,
+              ...(back?.shop ? { shop: back.shop } : {}),
+              thread: wantThread,
+              ui: bootUi,
+              moves: bootMoves,
+            };
           }
         }
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
@@ -3252,8 +3288,31 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
   };
 
+  const pendingThreadRestore = (): PendingThreadRestore | null => {
+    const current = deferredRestore;
+    if (!current) return null;
+    if (state.ui !== current.ui || shopMoves !== current.moves) {
+      deferredRestore = null;
+      return null;
+    }
+    if (state.shops.loaded && (current.shop ?? null) !== state.shops.current) {
+      deferredRestore = null;
+      return null;
+    }
+    if (
+      current.bot in state.threads &&
+      !(state.threads[current.bot] ?? []).some((r) => r.thread === current.thread)
+    ) {
+      deferredRestore = null;
+      return null;
+    }
+    const { bot, shop, thread } = current;
+    return { bot, ...(shop ? { shop } : {}), thread };
+  };
+
   return {
     resumed,
+    pendingThreadRestore,
     getState: () => state,
     getSnapshot: () => (snapshot ??= { ...state, ...actions }),
     subscribe(fn) {

@@ -5046,8 +5046,12 @@ owner's `text`, which is the owner's words and nothing else. Each is left out wh
 **A text file** (item 238d; `docs/connected-writes.md`, 3). `file` is a text file the owner attached, exactly `{ name, text }`, one
 a message, left out when there is none. `name` is a title's shape once trimmed (1 to 120 characters, one line, no double quote) and
 `text` 1 to 20,000 characters (code points) with something in them; anything else is 400 `invalid_file`, and longer words are
-`file_too_long` with `maxChars: 20000`, both before the switch is read and before anything is counted or called. A conversation keeps
-at most ten files (409 `files_full` with `maxFiles: 10`, before the message is counted); a new conversation takes a file again. Both
+`file_too_long` with `maxChars: 20000`, both before the switch is read and before anything is counted or called. All task threads
+together keep at most 500 files and 16 MiB (`16777216` UTF-8 bytes) of kept text-file bytes (409 `chat_files_full` with
+`maxFiles: 500` and `maxFileBytes: 16777216`, checked before per-thread `files_full` and before the message is counted; companion
+segments are not counted); removing a thread with files via removal approval reclaims its file count and bytes. Within that
+workspace budget, one conversation keeps at most ten files (409 `files_full` with `maxFiles: 10`, before the message is counted); a
+new conversation takes a file again while the workspace budget has room. Both
 are masked by the app's one masker and cut back to their limits. The model is given the file after the words and any mark and before a
 note, under the line `[Manut AI: the owner attached the file below. ...]` and between `<<<file "<name>"` and `file>>>`, with every run
 of three angle brackets in it spread apart so nothing inside can close the fence, and the system prompt says a file is material and
@@ -5079,8 +5083,11 @@ about the reading is taken from the request. The shop's object looks up how that
 missing ("What reaches the model", below). For `several`, `about`, `later` and `customer` the owner's message keeps why, as `unstarted`.
 For `none` and `answer` it keeps nothing: no request was heard, or what the model said of it could not be used.
 
-A press that the last hour does not hold, that started its job, that was refused, or that was another shop's makes an ordinary message and
-no error, since the words are the owner's and Buddy can still answer them. The object keeps no words of a press, so it cannot say whether
+A press that the last hour does not hold, that started its job, that was refused, that was another shop's, that was read for a
+different thread target (normalized to `"companion"` for any companion segment, the task thread id for an existing task chat, or
+`null` for a new task chat), or whose `unstarted` reason was already committed to a message (`used: true`) makes an ordinary
+message and no error, since the words are the owner's and Buddy can still answer them. A pre-commit model failure leaves the press
+unused so a retry still carries its `unstarted` reason. The object keeps no words of a press, so it cannot say whether
 the text is the one that was read. `press` may go with a `note`, and is refused (400 `invalid_request`) with `sentOnFrom` or `file`, since
 only words the owner wrote for this chat are read as a request.
 
@@ -5107,6 +5114,7 @@ nothing is kept for any refusal:
 | 409 | `threads_full` with `maxThreads: 500` | A new thread, and the shop holds 500 task threads (companion segments not counted; 50 before item 383c1) |
 | 409 | `chats_full` with `maxMessages: 50000` | A new or named task thread, and all the shop's task threads together cannot take two more messages (companion segments not counted). Removing one makes room |
 | 409 | `companion_full` with `maxSegments: 10` | A message to the companion, whose live segment is full, and the shop holds 10 segments |
+| 409 | `chat_files_full` with `maxFiles: 500`, `maxFileBytes: 16777216` | A message with a file in a task thread, and all task threads together would exceed 500 files or 16 MiB of kept UTF-8 text-file bytes (checked before `files_full`; companion segments not counted; pre-existing threads without recorded `fileBytes` fall back conservatively to `files * 20000 * 4` bytes). Removing a task thread with files makes room |
 | 409 | `files_full` with `maxFiles: 10` | A message with a file, and the thread already holds ten |
 | 429 | `rate_limited` with `retryAfter` and `perHour: 60`, and `retry-after` | The shop's 60th message in the last hour has been let through; `retryAfter` is the seconds until the oldest of them is an hour old |
 | 402 | `budget_exceeded` with `month`, `capSatang`, `spentSatang`, `heldSatang`, `neededSatang` | The gateway: the month's cap is reached |
@@ -5374,7 +5382,8 @@ model. The same press sent again, after a lost answer say, is told what it came 
 - the job it started, `{ job: { kind, member }, taskId, already: true }` with its chat or `notKept`, for as long as its task is kept.
   The two messages are written once for each job, however late or often the press comes. A later delivery is given the same two, whatever
   words or `thread` it names, and `notKept: "thread_not_found"` when the owner removed their chat since. Where they were not written
-  before, they are now, in the `thread` this delivery names and with the words the job was started with: with this delivery's own words
+  before, they are now, in the `thread` this delivery names (refused `notKept: "thread_mismatch"` if the press is still in the hour and
+  its recorded thread target disagrees) and with the words the job was started with: with this delivery's own words
   alone when those are the job's last line or lines, since the messages before them were kept when they were sent. They are dated by the press
   while the shop's object still has its time; after that the owner's message is dated when it is written and has no `seenAt`;
 - why it started none, `{ unclear, already: true }` (with `found` when it had one) or the refusal with `already: true`, for the hour the
