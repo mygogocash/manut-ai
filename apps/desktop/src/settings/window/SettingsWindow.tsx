@@ -5,6 +5,7 @@
 // test can draw the frame without the pages and a page can be drawn without the frame.
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import "./window.css";
+import "../settingsU9.css";
 import { t } from "../../i18n";
 import { composing } from "../../lib/ime";
 import { CloseIcon, IconButton } from "../../ui";
