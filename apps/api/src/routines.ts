@@ -96,6 +96,8 @@ export type RoutineEnv = TenantDataEnv & JobFlowEnv & PeopleEnv & PilotEnv & {
   OFFICE_ROUTINES?: string;
   OFFICE_EXTERNAL_WRITES?: string;
   OWNER_LINE?: string;
+  BUDDY_CHAT?: string;
+  CHAT_JOBS?: string;
 };
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -831,17 +833,21 @@ async function answerQuestion(env: RoutineEnv, tenant: string, body: Record<stri
 // ---------------------------------------------------------------------------
 
 /// The switches a run reads: the same rule as index.ts's `featureFlags`, a dynamic record over the environment's
-/// default, for the three this needs. The clocks run inside the schedule object, where index.ts is not.
+/// default, for those this needs. The clocks run inside the schedule object, and a job asked for in the chat inside its own
+/// (job-run-object.ts), where index.ts is not.
 /// `ownerLine` is read only for a night reply the allowance leaves for the owner, whose card goes to the owner on LINE as
-/// any proposed reply's does; left out, no card is sent.
-type RunFlags = { officeCloud: boolean; officeRoutines: boolean; officeExternalWrites: boolean; ownerLine?: boolean };
+/// any proposed reply's does; left out, no card is sent. The chat's two are read only for a job asked for there.
+type RunFlags = { officeCloud: boolean; officeRoutines: boolean; officeExternalWrites: boolean; ownerLine?: boolean;
+  buddyChat?: boolean; chatJobs?: boolean };
 
-async function runFlags(env: RoutineEnv): Promise<RunFlags> {
+export async function runFlags(env: RoutineEnv): Promise<Required<RunFlags>> {
   const defaults: Required<RunFlags> = {
     officeCloud: env.OFFICE_CLOUD === "1",
     officeRoutines: env.OFFICE_ROUTINES === "1",
     officeExternalWrites: env.OFFICE_EXTERNAL_WRITES === "1",
     ownerLine: env.OWNER_LINE === "1",
+    buddyChat: env.BUDDY_CHAT === "1",
+    chatJobs: env.CHAT_JOBS === "1",
   };
   try {
     const response = await authCall(env, "/flags");
@@ -852,7 +858,8 @@ async function runFlags(env: RoutineEnv): Promise<RunFlags> {
     const dynamic = await response.json<Partial<Record<keyof RunFlags, unknown>>>();
     const pick = (key: keyof RunFlags) => (typeof dynamic[key] === "boolean" ? dynamic[key] : defaults[key]);
     return { officeCloud: pick("officeCloud"), officeRoutines: pick("officeRoutines"),
-      officeExternalWrites: pick("officeExternalWrites"), ownerLine: pick("ownerLine") };
+      officeExternalWrites: pick("officeExternalWrites"), ownerLine: pick("ownerLine"), buddyChat: pick("buddyChat"),
+      chatJobs: pick("chatJobs") };
   } catch {
     return defaults;
   }

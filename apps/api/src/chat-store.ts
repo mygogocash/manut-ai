@@ -14,7 +14,9 @@
 /// - `chat-hour:<tenant>`: when each of the last hour's messages was let through to the model gateway, at most
 ///   MESSAGES_PER_HOUR times.
 /// - `chat-job-hour:<tenant>`: which presses of the last hour were let through to be read as a job (chat-jobs.ts, item 383a),
-///   each by its id and its time, at most JOB_READS_PER_HOUR of them. Nothing else is kept of a reading.
+///   each by its id and its time, at most JOB_READS_PER_HOUR of them, and how one that started no job ended (item 383b), in codes
+///   (`JobEnd`), so a second delivery of it is told the same. Nothing of the words or of a customer is kept of a reading, and a job
+///   a press started is found by its task instead.
 ///
 /// Full is refused, never trimmed. A shop with MAX_THREADS threads is refused a new one (409 `threads_full`), and a thread
 /// that cannot take two more messages is refused the next (409 `thread_full`): nothing the owner said is ever dropped to
@@ -207,6 +209,12 @@ export type MessageView = {
 /// A message as the tenant export carries it: as it is read back, but with a text file's words. A picture or a PDF is its
 /// name and measure, as it is read back, since nothing more of it was kept.
 type ExportedMessage = Omit<MessageView, "file"> & { file?: KeptFile };
+
+/// How a press of Send that was read as a job ended when it started none (item 383b): why it could not be told, with how many
+/// customers there were to choose from, or the refusal, with the status it was answered with, the switch it named and the job it
+/// was for.
+export type JobEnd = { unclear: string; found?: number } | { error: string; status: number; feature?: string; kind?: string };
+type JobPress = { id: string; at: number; end?: JobEnd };
 
 const enc = encodeURIComponent;
 const keys = {
@@ -447,7 +455,9 @@ function companionOf(kv: SyncKvStorage, tenant: string): { current: ThreadView |
 /// - `GET /chat/export?tenant=`: every thread with every message, for the tenant export;
 /// - `GET /chat/model?tenant=` and `POST /chat/model` with `{ model }`: the shop's choice of Buddy's model (item 238i);
 /// - `POST /chat/pin` with `{ thread, pinned }`: the owner's pin on a task thread (item 343);
-/// - `POST /chat/jobs/admit` with `{ requestId, nowMs }`: whether one more press may be read as a job (item 383a);
+/// - `POST /chat/jobs/admit` with `{ requestId, nowMs }`: whether one more press may be read as a job (item 383a), or how a press
+///   the hour already holds ended when it started none;
+/// - `POST /chat/jobs/end` with `{ requestId, end }`: keeps how such a press ended, once (item 383b, `JobEnd`);
 /// - `POST /chat/admit`, `POST /chat/commit` and the removal steps `/chat/removal`, `/chat/removal/decision`, `/chat/delete`,
 ///   the Worker's writes with its `x-chat` header. The last consumes an exact settled approval; there is no direct delete.
 export async function chatTenantRoute(storage: DurableObjectStorage, request: Request, url: URL): Promise<Response> {
@@ -511,6 +521,16 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       }
       const { requestId, nowMs } = body as { requestId: string; nowMs: number };
       answer = storage.transactionSync(() => admitJobRead(storage.kv, tenant, requestId, nowMs));
+      break;
+    }
+    case "/chat/jobs/end": {
+      const end = jobEndOf(body.end);
+      if (!isRequestKey(body.requestId) || end === null ||
+          !Object.keys(body).every((key) => ["tenant", "requestId", "end"].includes(key))) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      const { requestId } = body as { requestId: string };
+      answer = storage.transactionSync(() => endJobRead(storage.kv, tenant, requestId, end));
       break;
     }
     case "/chat/commit": {
@@ -643,14 +663,47 @@ function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: numb
 }
 
 /// Whether one more press of Send may be read as a job, which is then counted in the hour. A press is counted once: its second
-/// delivery is let through here uncounted, and the meter refuses it by the same id before anything is held or sent
-/// (model-meter.ts, `already_sent`). A press refused here never reaches the gateway.
+/// delivery is let through here uncounted, with how the first one ended when that is kept, and otherwise the meter refuses it by the
+/// same id before anything is held or sent (model-meter.ts, `already_sent`). A press refused here never reaches the gateway.
 function admitJobRead(kv: SyncKvStorage, tenant: string, requestId: string, nowMs: number): Answer {
-  const hour = (kv.get<{ id: string; at: number }[]>(keys.jobHour(tenant)) ?? []).filter((one) => one.at > nowMs - HOUR_MS);
-  if (hour.some((one) => one.id === requestId)) return { status: 200, body: { counted: false } };
+  const hour = (kv.get<JobPress[]>(keys.jobHour(tenant)) ?? []).filter((one) => one.at > nowMs - HOUR_MS);
+  const known = hour.find((one) => one.id === requestId);
+  if (known) return { status: 200, body: { counted: false, ...(known.end ? { end: known.end } : {}) } };
   if (hour.length >= JOB_READS_PER_HOUR) return hourFull(hour[0]!.at, nowMs, JOB_READS_PER_HOUR);
   kv.put(keys.jobHour(tenant), [...hour, { id: requestId, at: nowMs }]);
   return { status: 200, body: { counted: true } };
+}
+
+/// Keeps how a press ended, once: the first end stands. A press the hour has let go of, or whose workspace was wiped since, is
+/// not written back.
+function endJobRead(kv: SyncKvStorage, tenant: string, requestId: string, end: JobEnd): Answer {
+  const hour = kv.get<JobPress[]>(keys.jobHour(tenant)) ?? [];
+  const press = hour.find((one) => one.id === requestId);
+  if (!press || press.end) return { status: 200, body: { kept: false } };
+  kv.put(keys.jobHour(tenant), hour.map((one) => (one === press ? { ...one, end } : one)));
+  return { status: 200, body: { kept: true } };
+}
+
+/// A code as the routes answer one (`team_paused`), or a switch's name (`officeCloud`): never a sentence.
+const END_CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+/// How a press ended, checked: codes, a status that is a refusal's and a count, or null for anything else, so nothing a person
+/// wrote can be kept with a press.
+function jobEndOf(value: unknown): JobEnd | null {
+  if (!isRecord(value)) return null;
+  const only = (...names: string[]) => Object.keys(value).every((key) => names.includes(key));
+  const code = (one: unknown): one is string => typeof one === "string" && END_CODE.test(one);
+  if (value.unclear !== undefined) {
+    const { unclear, found } = value;
+    if (!only("unclear", "found") || !code(unclear)) return null;
+    if (found === undefined) return { unclear };
+    return typeof found === "number" && Number.isSafeInteger(found) && found >= 0 ? { unclear, found } : null;
+  }
+  const { error, status, feature, kind } = value;
+  if (!only("error", "status", "feature", "kind") || !code(error)) return null;
+  if (typeof status !== "number" || !Number.isInteger(status) || status < 400 || status > 599) return null;
+  if ((feature !== undefined && !code(feature)) || (kind !== undefined && !code(kind))) return null;
+  return { error, status, ...(feature !== undefined ? { feature } : {}), ...(kind !== undefined ? { kind } : {}) };
 }
 
 /// The refusal of a full hour: it has room again once its oldest entry is an hour old.

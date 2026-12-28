@@ -2,9 +2,9 @@
 /// drafts a reply to a customer's message, Pim drafts a post about a topic an operator gives, and Ton writes the owner a
 /// short summary of yesterday's sales from the order payments the shop has recorded, or asks to append a month of the
 /// shop's books to the owner's Google Sheet. An operator starts each job from the console (`POST /v1/admin/workers/run`,
-/// below), and the owner an append from their own session (`POST /v1/google/books`, google-connect.ts); the runner does
-/// the rest. The console reads the jobs back through `GET /v1/admin/workers/drafts` (`readJobs`, below): a read of the
-/// tasks the runner made, which writes nothing.
+/// below), and the owner an append from their own session (`POST /v1/google/books`, google-connect.ts) and any other job by
+/// asking Manut for it in the chat (`POST /v1/chat/jobs`, chat-jobs.ts); the runner does the rest. The console reads the jobs back
+/// through `GET /v1/admin/workers/drafts` (`readJobs`, below): a read of the tasks the runner made, which writes nothing.
 ///
 /// Pim also writes a page, and Ton a price list as a sheet (item 237q3), each kept privately in the workspace's Library
 /// through the port's `keepMade` once per attempt (made-jobs.ts, made-store.ts), with a short draft on the task naming it.
@@ -20,7 +20,7 @@
 /// 1. The switches and the owner's consent (the job flow's gate), then what the job names: the shop, and for a reply
 ///    the message. Nothing is created for a job that cannot run.
 /// 2. A task for the job, in the shop's index so export and deletion find it, and an attempt on it for the member
-///    asked, which the log names the operator as starting.
+///    asked, which the log says who started: the operator, or the owner.
 /// 3. The member's permissions (@manut/member-grants `decide`), before anything else in the attempt. A job that is
 ///    another member's is passed on: the handover is reported on the task, the attempt ends done, and the member whose
 ///    job it is gets an attempt of its own on the same task. A reply whose connection the shop no longer has ends
@@ -54,7 +54,7 @@ import {
   type WorkerPort,
 } from "./job-flow";
 import { readWorkspaceAnswerStyle } from "./answer-style";
-import { madeNameOf, pageFromAnswer, sheetFromAnswer } from "./made-jobs";
+import { madeNameOf, pageFromAnswer, sheetFromAnswer, titleOfPage } from "./made-jobs";
 import type { MadeBody } from "./made-store";
 import { usableFacts } from "./memory";
 import { operatorIdentity } from "./pilot";
@@ -170,14 +170,21 @@ export type WorkerRunInput = {
   job: WorkerJob;
   /// Who started the job, for the log: the operator, by their Access identity, or the owner.
   startedBy: AuditActor;
+  /// The owner asked for this job in the chat, in these words (item 383b, chat-jobs.ts): already masked, and at most MAX_TOPIC
+  /// characters. They are the goal on the job's task, so the owner reads there what they said, and nobody else does: a helper's list
+  /// leaves them out (task-list.ts), and what the job makes is not named by them (`keepWhatWasMade`). The member is given them as the
+  /// owner's: as what a post, a page or a price list is about (the job's topic is then these words), and for a reply or the day's
+  /// summary beside the job (@manut/agent-prompts, `ownerAsk`). A job done again carries them on (`jobToRedo`).
+  asked?: { words: string };
   /// The job done again on its own task (item 238g, jobs-redo.ts): the task, the day its job is about (Ton's summary is of
   /// the day it first ran for, not of yesterday again), and the owner's note, which the model reads as the owner's words.
   /// No new task is made: the run is a new attempt on this one. With no note it is the owner's Try this step again (item
   /// 237o2, jobs-next.ts), whose first claim is made only `after` the attempt the owner pressed it on (`startAttempt`).
   again?: { taskId: string; day: string; note?: string; after?: { attemptId: string; press: string } };
-  /// The owner's Start it again (item 237o2, jobs-next.ts): the job as a new run on a new task, with the id the press recorded
-  /// and the day the stopped job was about, so the stopped one is kept as it was.
-  fresh?: { taskId: string; day: string };
+  /// The job as a new run on a new task whose id the caller chose, so that one press can never make two: the owner's Start it again
+  /// (item 237o2, jobs-next.ts), with the id the press recorded and the day the stopped job was about, so the stopped one is kept
+  /// as it was; and a job asked for in the chat (item 383b), whose id is made from the press and whose day is the usual one.
+  fresh?: { taskId: string; day?: string };
   /// The routine runner's own job: its routine's run posts how it ended to Manut's feed (routine-store.ts), so the job does
   /// not post a second line about the same work.
   quiet?: true;
@@ -198,10 +205,16 @@ export type WorkerRun =
   | Refused;
 
 /// What the job reads before anything is created for it.
-type Inputs = { shop: PilotShopRecord; message: InboundMessage | null; day: string; note?: string };
+type Inputs = { shop: PilotShopRecord; message: InboundMessage | null; day: string; note?: string; asked?: { words: string } };
+
+export type WorkerRunOptions = JobOptions & {
+  /// Called once, when the job's first attempt is claimed: from then on the job has started, however it ends. A run that is
+  /// refused never calls it. It lets a caller say that a job started before it is done (job-run-object.ts).
+  started?: () => void;
+};
 
 /// Runs one job for a shop. See the module note for the order of things.
-export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options: JobOptions): Promise<WorkerRun> {
+export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRunOptions): Promise<WorkerRun> {
   const run = await runJob(env, input, options);
   // Manut's feed says how a job that started ended, from the member who did it (update-store.ts): its task's id, and a
   // failure's code, never the draft. A refusal started nothing and says nothing there, and an ask is in Needs you already.
@@ -214,7 +227,7 @@ export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options:
   return run;
 }
 
-async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: JobOptions): Promise<WorkerRun> {
+async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRunOptions): Promise<WorkerRun> {
   const { tenant, job } = input;
   const refused = await workGate(env, tenant, options.flags, false);
   if (refused) return refused;
@@ -228,11 +241,11 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: JobOption
     if (read === null) return { ok: false, status: 404, error: "message_not_found" };
     message = read;
   }
-  const { again, fresh } = input;
-  const inputs: Inputs = { shop, message, day: again ? again.day : fresh ? fresh.day : bangkokYesterday(Date.now()),
-    ...(again?.note !== undefined ? { note: again.note } : {}) };
+  const { again, fresh, asked } = input;
+  const inputs: Inputs = { shop, message, day: (again ?? fresh)?.day ?? bangkokYesterday(Date.now()),
+    ...(again?.note !== undefined ? { note: again.note } : {}), ...(asked ? { asked } : {}) };
   const taskId = again ? again.taskId : fresh ? fresh.taskId : `worker-task-${crypto.randomUUID()}`;
-  if (!again && !(await createTask(env, tenant, taskId, job, inputs.day))) {
+  if (!again && !(await createTask(env, tenant, taskId, job, inputs.day, asked))) {
     return { ok: false, status: 503, error: "task_unavailable" };
   }
 
@@ -255,6 +268,7 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: JobOption
       }
       return { ok: true, taskId, member, ...by, outcome: "failed", reason: started.error };
     }
+    if (passedFrom === undefined) options.started?.();
     const worked = await work(env, workerPort(env, started.job, options), member, job, inputs, passedFrom !== undefined);
     if (worked.outcome === "done") return { ok: true, taskId, member, ...by, outcome: "done", draft: worked.draft };
     if (worked.outcome === "failed" && (worked.reason === "team_paused" || worked.reason === "member_off" || worked.reason === "member_paused")) {
@@ -381,9 +395,10 @@ async function work(
       const payments = await readPayments(env, tenant);
       if (!payments) return fail("payments_unavailable");
       const summary = dailySummary(entriesOf(payments), inputs.day);
-      // A quiet day needs no model, but a redo's note may ask for something the fixed line cannot give (the summary in Thai, say), so a
-      // job done again with a note goes on to the model.
-      if (summary.sales.count === 0 && summary.refunds.count === 0 && summary.flags.length === 0 && inputs.note === undefined) {
+      // A quiet day needs no model, but the owner's own words, a redo's note or a request in the chat, may ask for something the
+      // fixed line cannot give (the summary in Thai, say), so a job that has them goes on to the model.
+      if (summary.sales.count === 0 && summary.refunds.count === 0 && summary.flags.length === 0 && inputs.note === undefined &&
+          !inputs.asked) {
         return keep(`No sales were recorded on ${inputs.day}.`, { about });
       }
       promptJob = { member: "ton", numbers: numbersOf(summary) };
@@ -404,6 +419,8 @@ async function work(
     // The owner's note on a job done again: the owner's words, masked by the app's one masker, in the system prompt and never
     // in a customer's message (@manut/agent-prompts).
     ...(inputs.note !== undefined ? { ownerNote: inputs.note, mask: maskSecrets } : {}),
+    // What the owner asked for in the chat, for a job whose topic does not carry it already.
+    ...(inputs.asked && !("topic" in job) ? { ownerAsk: inputs.asked.words, mask: maskSecrets } : {}),
     ...(answerStyle.style.updatedAt !== null ? { answerStyle: answerStyle.style, mask: maskSecrets } : {}),
   });
   if (!built.ok) return fail(built.reason);
@@ -416,7 +433,9 @@ async function work(
   const spent = await port.report([{ type: "spend", tokens: usage.inputTokens + usage.outputTokens,
     model: WORKER_MODEL, costSatang }]);
   if (!spent.ok) return fail(spent.error, spent);
-  if (job.kind === "page" || job.kind === "price_sheet") return keepWhatWasMade(port, job, answered.value, { fail, keep });
+  if (job.kind === "page" || job.kind === "price_sheet") {
+    return keepWhatWasMade(port, job, inputs.asked !== undefined, answered.value, { fail, keep });
+  }
   return keep(answered.value.text, { ...(about ? { about } : {}), ...(send ? { send } : {}) });
 }
 
@@ -452,10 +471,12 @@ export function characterContextForWorker(
 /// reason as a code (made-jobs.ts). The draft is the control plane's own words and the item's name, never the page or the
 /// sheet, so the job list stays small and the item has one home. Should the draft or the end fail after the keep, the item
 /// stays kept (it is the owner's to delete) and the job fails with that code; a job done again keeps a new item.
-async function keepWhatWasMade(port: WorkerPort, job: Extract<WorkerJob, { kind: "page" | "price_sheet" }>,
+///
+/// An item is named by the job's topic. The topic of a job the owner asked for in the chat (`asked`) is what they wrote to Manut,
+/// which only they may read, while a helper they let see the team's work reads the Library's names. So that item is named by
+/// itself: a page by its own title, and one without a title, or a price list, by what it is.
+async function keepWhatWasMade(port: WorkerPort, job: Extract<WorkerJob, { kind: "page" | "price_sheet" }>, asked: boolean,
   answer: { text: string; stopReason: string }, steps: Pick<Steps, "fail" | "keep">): Promise<Worked> {
-  const name = madeNameOf(job.topic);
-  if (name === null) return steps.fail("invalid_job");
   const cut = answer.stopReason === "max_tokens";
   let body: MadeBody;
   if (job.kind === "page") {
@@ -469,6 +490,9 @@ async function keepWhatWasMade(port: WorkerPort, job: Extract<WorkerJob, { kind:
     if (cut || !sheet.ok) return steps.fail(cut ? "sheet_too_large" : (sheet as { reason: string }).reason);
     body = sheet.body;
   }
+  const name = asked ? (body.format === "markdown" ? titleOfPage(body.text) : null) ?? (job.kind === "page" ? TITLE_PAGE : TITLE_PRICES)
+    : madeNameOf(job.topic);
+  if (name === null) return steps.fail("invalid_job");
   const kept = await port.keepMade({ kind: job.kind === "page" ? "page" : "sheet", name, body });
   if (!kept.ok) return steps.fail(kept.error, kept);
   const what = job.kind === "page" ? "page" : "price list";
@@ -663,7 +687,7 @@ function topicOf(objective: string, head: string, tail: string): string {
 const REPLY_GOAL = "Draft a reply to a customer's message for the owner to read.";
 const REPLY_ID_HEAD = " Message id: ";
 
-function kindOfTitle(title: unknown): WorkerJob["kind"] | null {
+export function kindOfTitle(title: unknown): WorkerJob["kind"] | null {
   if (title === TITLE_REPLY) return "reply";
   if (title === TITLE_POST) return "post";
   if (title === TITLE_PAGE) return "page";
@@ -674,10 +698,15 @@ function kindOfTitle(title: unknown): WorkerJob["kind"] | null {
 
 /// The job's own task, indexed for the shop before it is created, as `POST /v1/tasks` and the pilot's reply task are,
 /// so export and deletion always find it. It stays a draft: its attempts carry the work, and what they leave is drafts.
-/// The title and objective say what the job is and never quote a customer.
-async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: WorkerJob, day: string):
-  Promise<boolean> {
-  const named = {
+/// The title and objective say what the job is and never quote a customer. A job the owner asked for in the chat has their own words
+/// as its objective, and `asked` says so and keeps what a job done again needs besides them.
+async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: WorkerJob, day: string,
+  asked?: { words: string }): Promise<boolean> {
+  const named = asked ? {
+    title: taskTitle(job, day),
+    objective: asked.words,
+    asked: job.kind === "reply" ? { messageId: job.messageId } : {},
+  } : {
     title: taskTitle(job, day),
     objective: job.kind === "reply" ? `${REPLY_GOAL}${REPLY_ID_HEAD}${job.messageId}`
       : job.kind === "post" ? `${POST_GOAL_HEAD}${job.topic}${POST_GOAL_TAIL}`
@@ -695,7 +724,7 @@ async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: 
     const created = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request("https://task/", {
       method: "PUT",
       headers: { "content-type": "application/json", "x-task-id": taskId, "x-tenant": tenant,
-        "x-route": "POST /v1/admin/workers/run", "x-create-only": "1" },
+        "x-route": "POST /v1/admin/workers/run", "x-create-only": "1", ...(asked ? { "x-asked": "1" } : {}) },
       body: JSON.stringify({ id: taskId, ...named, state: "draft", location: "cloud", funding: "cloudBYOK",
         criteria: [], updatedAt: new Date().toISOString(), tenantId: tenant }),
     }));
@@ -745,8 +774,9 @@ type WorkerJobsPage = { tenant: string; jobs: WorkerJobEntry[]; next: string | n
 /// object, and one request may make only so many calls to other objects, so the bound stays well inside it.
 const DEFAULT_JOBS = 10;
 const MAX_JOBS = 25;
-/// The ids the runner gives its tasks, which are also all a page's cursor may be.
-const JOB_TASK = /^worker-task-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/// The ids the runner gives its tasks, which are also all a page's cursor may be. The owner's task list knows a member's job by it
+/// too (task-list.ts).
+export const JOB_TASK = /^worker-task-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /// The page asked for, or null when the cursor is not a job's task id or the size is not a whole number in range.
 function jobsQuery(url: URL): { before: string | null; limit: number } | null {
@@ -806,8 +836,9 @@ async function readJob(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId:
 /// task cannot be read.
 ///
 /// `newest` is the attempt that has the job now, as it is kept (its fence left out), and `actions` the states of the exact actions
-/// the task asked for: what the owner's next step reads (item 237o2, `nextOffers`).
-export type JobToRedo = { entry: WorkerJobEntry; job: WorkerJob | null; day: string;
+/// the task asked for: what the owner's next step reads (item 237o2, `nextOffers`). `asked` is the owner's own words, for a job they
+/// asked for in the chat, which every run of it is given.
+export type JobToRedo = { entry: WorkerJobEntry; job: WorkerJob | null; day: string; asked?: { words: string };
   newest: Omit<AttemptJSON, "fence">; actions: ActionProposalJSON["state"][] };
 
 export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string, nowMs: number):
@@ -832,6 +863,7 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
   const entry = jobOf(taskId, exported, nowMs);
   const title = exported.task?.title ?? "";
   const objective = exported.task?.objective ?? "";
+  const asked = exported.task?.asked;
   if (!entry) return null;
   // The day a summary is about is in its title; any other job keeps the day it started, which nothing reads.
   const day = entry.job === "daily_summary" ? title.slice(TITLE_SUMMARY.length) : entry.at.slice(0, 10);
@@ -840,7 +872,8 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
     case "reply": {
       // The id the task's objective keeps, else the newest draft that names the message it answers, of any attempt (a task made
       // before the objective kept it). Only the exact sentence is read, so an objective a client edited names nothing.
-      const kept = objective.startsWith(`${REPLY_GOAL}${REPLY_ID_HEAD}`)
+      // A reply asked for in the chat has the owner's words there, and keeps the id beside them.
+      const kept = asked ? asked.messageId ?? "" : objective.startsWith(`${REPLY_GOAL}${REPLY_ID_HEAD}`)
         ? objective.slice(REPLY_GOAL.length + REPLY_ID_HEAD.length) : "";
       const named = kept.length > 0 ? kept : [...(exported.drafts ?? [])]
         .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
@@ -853,7 +886,7 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
     case "price_sheet": {
       const head = entry.job === "post" ? POST_GOAL_HEAD : entry.job === "page" ? PAGE_GOAL_HEAD : PRICES_GOAL_HEAD;
       const tails = entry.job === "post" ? [POST_GOAL_TAIL] : [MADE_GOAL_TAIL, MADE_GOAL_TAIL_BEFORE];
-      const topic = tails.map((tail) => topicOf(objective, head, tail)).find((kept) => kept.length > 0) ?? "";
+      const topic = asked ? objective : tails.map((tail) => topicOf(objective, head, tail)).find((kept) => kept.length > 0) ?? "";
       job = topic.length > 0 && [...topic].length <= MAX_TOPIC && madeNameOf(topic) !== null
         ? { kind: entry.job, topic } : null;
       break;
@@ -869,7 +902,8 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
   const last = claimOrder(exported.events ?? [], exported.attempts ?? []).ordered.at(-1);
   if (!last) return null;
   const { fence: _fence, ...newest } = last;
-  return { entry, job, day, newest, actions: (exported.actions ?? []).map((action) => effectiveActionState(action, nowMs)) };
+  return { entry, job, day, ...(asked ? { asked: { words: objective } } : {}), newest,
+    actions: (exported.actions ?? []).map((action) => effectiveActionState(action, nowMs)) };
 }
 
 /// A task's attempts in the order they were claimed, with each claim's place and time. The task keeps them by random id, and

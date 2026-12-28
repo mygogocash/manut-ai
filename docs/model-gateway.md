@@ -266,7 +266,7 @@ const result = await callModel(env, tenant, "manut_chat", {
 
 The HTTP routes that make a model call are few, and each is the shop's owner's alone: Buddy's chat, `POST /v1/chat/messages`
 (item 102l-1; `docs/pilot-api.md`, "Chat"), a chat's title, `POST /v1/chat/threads/title` (item 366), what the owner asks
-for in the chat read into a job, `POST /v1/chat/jobs` (item 383a), and Buddy's hosted allowance (item 304). Everything
+for in the chat read into a job and started, `POST /v1/chat/jobs` (items 383a and 383b), and Buddy's hosted allowance (item 304). Everything
 else calls `callModel` in code, as the Phase 4 workers do. The rule was that a route would let anyone holding the
 operator key spend money from outside, and the chat's three keep what it protected:
 
@@ -278,7 +278,8 @@ operator key spend money from outside, and the chat's three keep what it protect
   Dec 2026); it needs the shop's consent to cloud work; and it allows 60
   messages an hour per shop, so even the owner's session cannot run up calls faster than a person types. Reading a job has
   a second switch of its own (`chatJobs`, on nowhere) and an hour of 60 of its own.
-- It sends, posts, pays, deletes and starts nothing: Buddy only talks, and a reading only says which job was asked for.
+- It sends, posts, pays and deletes nothing. Buddy only talks, and a job asked for starts one of the members' own, whose calls are
+  metered as the team's work under the same cap, and which only prepares.
 
 Each message is one call, held and settled like any other, so the shop's ledger shows one record per message, and one more
 for a title and for each press read as a job. A new route

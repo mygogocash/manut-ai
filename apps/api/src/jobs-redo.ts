@@ -5,7 +5,8 @@
 /// same job again, with the owner's note. The API rebuilds the job from its own task (`jobToRedo`, workers.ts, read as the
 /// console's job list reads it), and runs it as `runWorker` runs any job, as a new attempt of its member on the same task, with
 /// the owner named as starting it. The note reaches the model as the owner's words, masked, in the member's system prompt
-/// (@manut/agent-prompts, `ownerNote`), while a customer's words stay fenced as a customer's. Like the owner's ask for a month
+/// (@manut/agent-prompts, `ownerNote`), while a customer's words stay fenced as a customer's. A job the owner asked for in the chat is
+/// given their first words again beside the note (item 383b). Like the owner's ask for a month
 /// of the books (`POST /v1/google/books`), it answers the run's result: the draft, or why it failed.
 ///
 /// No approval is asked: it starts work the owner asked for, a run only drafts, and anything that would leave the app still asks
@@ -82,7 +83,7 @@ export async function jobsRedoRoute(request: Request, url: URL, env: JobsRedoEnv
   const found = await jobToRedo(env, tenant, taskId, Date.now());
   if (found === undefined) return json({ error: "task_unavailable" }, 503);
   if (found === null) return json({ error: "not_found" }, 404);
-  const { entry, job, day, actions } = found;
+  const { entry, job, day, asked, actions } = found;
   // An unconfirmed external action may already have gone out, so redo is blocked until reconciled to prevent duplicates (#1156).
   if (actions.includes("unknown")) {
     return json({ error: "unconfirmed" }, 409);
@@ -105,7 +106,7 @@ export async function jobsRedoRoute(request: Request, url: URL, env: JobsRedoEnv
   if (held) return json({ error: held }, 409);
 
   const run = await runWorker(env, { tenant, member: entry.member, job, startedBy: ownerActor(caller),
-    again: { taskId, day, note } }, { flags: options.flags, ...(options.provider ? { provider: options.provider } : {}) });
+    ...(asked ? { asked } : {}), again: { taskId, day, note } }, { flags: options.flags, ...(options.provider ? { provider: options.provider } : {}) });
   if (!run.ok) return json({ error: run.error, ...(run.feature ? { feature: run.feature } : {}) }, run.status);
   const { ok: _ok, ...answer } = run;
   return json(answer);
