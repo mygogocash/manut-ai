@@ -30,7 +30,6 @@ import { usePlace } from "../palette/places";
 import { memberName } from "../lib/lead";
 import "./mission.css";
 import "./teamTiles.css";
-import "./teamU5.css";
 import { t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
@@ -98,6 +97,7 @@ import {
   type AccessTransition,
   type HelperAccessSnapshot,
 } from "./helperAccess";
+import "./teamU5.css";
 import {
   activeSpecialistOrigin,
   clearSpecialistOrigin,

@@ -251,27 +251,6 @@ export function MemberPageView({
               <span data-testid="member-status">
                 <Tag tone={statusTag.tone}>{statusTag.word}</Tag>
               </span>
-              {/* One polite region, there before anything is in it, so a change of what the member is doing is said once and the page's
-                  opening says nothing. How long the turn has run moves with the clock, so it is beside the region and not in it. */}
-              <div className="mem-line" data-kind={detail?.kind ?? "none"} data-testid="member-line">
-                <div role="status" aria-live="polite" className="mem-said">
-                  {detail?.words && (
-                    <span className="words" data-testid="member-line-words">
-                      {detail.kind === "asks" ? <AskLine text={detail.words} /> : detail.words}
-                    </span>
-                  )}
-                  {reason && (
-                    <span className="why" data-testid="member-why">
-                      {t("member.why", { reason })}
-                    </span>
-                  )}
-                </div>
-                {detail?.meta && (
-                  <span className="when" data-testid="member-line-meta">
-                    {detail.meta}
-                  </span>
-                )}
-              </div>
             </div>
             <div className="u5-mem-acts">
               {canMessageMember ? (
@@ -294,6 +273,28 @@ export function MemberPageView({
                 </Button>
               )}
             </div>
+          </div>
+
+          {/* One polite region, there before anything is in it, so a change of what the member is doing is said once and the page's
+              opening says nothing. How long the turn has run moves with the clock, so it is beside the region and not in it. */}
+          <div className="mem-line u5-mem-line" data-kind={detail?.kind ?? "none"} data-testid="member-line">
+            <div role="status" aria-live="polite" className="mem-said">
+              {detail?.words && (
+                <span className="words" data-testid="member-line-words">
+                  {detail.kind === "asks" ? <AskLine text={detail.words} /> : detail.words}
+                </span>
+              )}
+              {reason && (
+                <span className="why" data-testid="member-why">
+                  {t("member.why", { reason })}
+                </span>
+              )}
+            </div>
+            {detail?.meta && (
+              <span className="when" data-testid="member-line-meta">
+                {detail.meta}
+              </span>
+            )}
           </div>
 
           <div
@@ -325,7 +326,13 @@ export function MemberPageView({
           </div>
 
           {activeTab === "work" && (
-            <>
+            <div
+              id={`${tabPrefix}-panel-work`}
+              role="tabpanel"
+              aria-labelledby={`${tabPrefix}-tab-work`}
+              className="u5-panel"
+              data-testid="member-panel-work"
+            >
               {specialist && (history?.label || history?.currentWork || history?.lastUpdateAt !== null || origin || history?.leadName) && (
                 <section className="u5-card" data-testid="member-specialist-context">
                   {history?.label && (
@@ -410,13 +417,7 @@ export function MemberPageView({
 
               {powersBlock}
 
-              <section
-                id={`${tabPrefix}-panel-work`}
-                role="tabpanel"
-                aria-labelledby={`${tabPrefix}-tab-work`}
-                className="u5-card"
-                data-testid="member-panel-work"
-              >
+              <section className="u5-card">
                 {/* tabIndex -1: Try again hands the focus to this heading before it is removed (CodeRabbit on #849) */}
                 <h2 className="mem-h" tabIndex={-1} data-testid="member-jobs-h">
                   {t("member.jobs")}
@@ -463,7 +464,7 @@ export function MemberPageView({
                   </ul>
                 )}
               </section>
-            </>
+            </div>
           )}
 
           {activeTab === "style" && (

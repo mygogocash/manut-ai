@@ -10,7 +10,7 @@
 // saves from anywhere in the editor, Enter in the name too; Esc closes, or answers the question Keep editing.
 import { useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ACCESSORIES, CAST_HEADS, HEAD_DEFAULT_ACCESSORY, MANUT_LOOK, SWATCHES, headForLegacyLook, isCastHead, lookOf, type Accessory, type CastHead } from "@manut/faces";
+import { ACCESSORIES, CAST_HEADS, HEAD_DEFAULT_ACCESSORY, LEGACY_ACCESSORY_HEAD, MANUT_LOOK, SWATCHES, headForLegacyLook, isCastHead, lookOf, type Accessory, type CastHead } from "@manut/faces";
 import { t, tx, type Key } from "../i18n";
 import { composing, holdImeEnter } from "../lib/ime";
 import { memberName } from "../lib/lead";
@@ -102,14 +102,22 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
     () =>
       ACCESSORIES.map((a) => ({
         a,
-        look: lookOf({
-          colour: draft.colour,
-          accessory: a,
-          ...(draft.head && isCastHead(draft.head) ? { head: draft.head } : {}),
-          ...(a === "none" ? { plain: true } : {}),
-        }),
+        look:
+          a === "none"
+            ? lookOf({
+                colour: draft.colour,
+                accessory: "none",
+                head: activeHead,
+                plain: true,
+              })
+            : lookOf({
+                colour: draft.colour,
+                accessory: a,
+                head: LEGACY_ACCESSORY_HEAD[a],
+                plain: false,
+              }),
       })),
-    [draft.colour, draft.head],
+    [draft.colour, activeHead],
   );
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -174,11 +182,23 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
     setError(null);
   };
   const pickAccessory = (accessory: Accessory) => {
-    setDraft((d) => ({
-      ...d,
-      accessory,
-      plain: accessory === "none",
-    }));
+    setDraft((d) => {
+      if (accessory === "none") {
+        const head = d.head && isCastHead(d.head) ? d.head : headForLegacyLook(d.colour, d.accessory).head;
+        return {
+          ...d,
+          head,
+          accessory: "none",
+          plain: true,
+        };
+      }
+      return {
+        ...d,
+        head: LEGACY_ACCESSORY_HEAD[accessory],
+        accessory,
+        plain: false,
+      };
+    });
     setError(null);
   };
   const toggleWear = () => {

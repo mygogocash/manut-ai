@@ -65,7 +65,7 @@
   color: var(--aui-ink);
   font-size: var(--fs-13);
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.5;
   cursor: pointer;
   transition: background-color var(--tr-hover), border-color var(--tr-hover), color var(--tr-hover);
 }
@@ -199,7 +199,7 @@
 }
 .le-acc-l {
   font-size: var(--fs-13);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--muted);
   text-align: center;
 }

@@ -56,7 +56,7 @@
 }
 .mpage .tt[data-status] .tt-name {
   font-size: var(--fs-15);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--aui-ink);
 }
 .mpage .tt[data-status] .tt-role {
@@ -70,7 +70,7 @@
 }
 .mpage .tt[data-status] .tt-asof {
   font-size: var(--fs-13);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .mpage .tt[data-status] .tt-status .k-tag {
   padding: 2px 10px;
@@ -123,7 +123,7 @@
 }
 .mpage .u5-pause-dialog h3 {
   font-size: 19px;
-  line-height: 1.45;
+  line-height: 1.5;
   font-weight: 500;
   color: var(--aui-ink);
 }
@@ -219,9 +219,12 @@
 .mpage .u5-mem-name {
   margin: 0;
   font-size: 24px;
-  line-height: 1.35;
+  line-height: 1.5;
   font-weight: 500;
   color: var(--aui-ink);
+}
+.mpage .u5-mem-line {
+  line-height: 1.5;
 }
 .mpage .u5-mem-acts {
   display: flex;

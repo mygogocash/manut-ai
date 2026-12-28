@@ -6,7 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CAST_HEADS, type FacePick } from "@manut/faces";
+import { CAST_HEADS, LEGACY_ACCESSORY_HEAD, parsePick, type FacePick } from "@manut/faces";
 import { setLang } from "../i18n";
 import type { Bot } from "../lib/protocol";
 import type { JobRow, TeamState } from "../runtime/mission";
@@ -133,7 +133,11 @@ describe("U5 Member profile tabs and keyboard navigation", () => {
     act(() => root.render(<MemberPageView {...props} />));
     expect(host.querySelector('[data-testid="member-hero"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="member-edit-look"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="member-panel-work"]')).not.toBeNull();
+    const workPanel = host.querySelector<HTMLElement>('[role="tabpanel"][data-testid="member-panel-work"]');
+    expect(workPanel).not.toBeNull();
+    // All Work tab content (permissions summary + recent jobs) lives inside the Work tabpanel (U5-4).
+    expect(workPanel?.querySelector('[data-testid="member-powers"]')).not.toBeNull();
+    expect(workPanel?.querySelector('[data-testid="member-jobs-h"]')).not.toBeNull();
 
     const tablist = host.querySelector<HTMLElement>('[data-testid="member-tabs"]')!;
     const workTab = host.querySelector<HTMLButtonElement>('[data-testid="member-tab-work"]')!;
@@ -295,6 +299,45 @@ describe("U5 LookEditor Cast heads, plain toggle, and allow-list validation (N4-
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(preview.getAttribute("aria-label")).toBe("Nam, peach, with glasses");
   });
+
+  it("renders distinct accessory thumbnails and keeps head, label, and parsePick round-trips aligned when picking accessories (U5-1)", () => {
+    act(() => root.render(<LookEditorCard member="nam" onClose={noop} onSaved={noop} />));
+
+    // Each non-"none" accessory thumbnail draws its mapped Cast head rather than duplicating the current head.
+    for (const [acc, expectedHead] of Object.entries(LEGACY_ACCESSORY_HEAD)) {
+      const radio = host.querySelector<HTMLInputElement>(`[data-testid="look-thing-${acc}"]`);
+      const svg = radio?.parentElement?.querySelector("svg");
+      expect(svg?.getAttribute("data-head"), `thumbnail for ${acc}`).toBe(expectedHead);
+    }
+
+    // Picking Cap on Mali switches head to kit, draws kit's cap, announces "with a cap", and round-trips through parsePick.
+    const capRadio = host.querySelector<HTMLInputElement>('[data-testid="look-thing-cap"]')!;
+    act(() => capRadio.click());
+    const preview = host.querySelector<HTMLElement>('[data-testid="look-preview"]')!;
+    expect(preview.getAttribute("aria-label")).toBe("Nam, peach, with a cap");
+    expect(preview.querySelector("svg")?.getAttribute("data-head")).toBe("kit");
+    expect(host.querySelector<HTMLInputElement>('[data-testid="look-head-kit"]')?.checked).toBe(true);
+    const capPick = pickFromDraft({ colour: "peach", accessory: "cap", head: "kit", plain: false, name: "Nam" });
+    expect(parsePick(capPick)).toEqual(capPick);
+
+    // Picking Bow tie maps to arm, preserves bowtie on round-trip through parsePick, and draws arm.
+    const bowtieRadio = host.querySelector<HTMLInputElement>('[data-testid="look-thing-bowtie"]')!;
+    act(() => bowtieRadio.click());
+    expect(preview.getAttribute("aria-label")).toBe("Nam, peach, with a bow tie");
+    expect(preview.querySelector("svg")?.getAttribute("data-head")).toBe("arm");
+    expect(host.querySelector<HTMLInputElement>('[data-testid="look-head-arm"]')?.checked).toBe(true);
+    const bowtiePick = pickFromDraft({ colour: "peach", accessory: "bowtie", head: "arm", plain: false, name: "Nam" });
+    expect(parsePick(bowtiePick)).toEqual(bowtiePick);
+
+    // Picking None keeps the current head (arm) plain and round-trips cleanly through parsePick.
+    const noneRadio = host.querySelector<HTMLInputElement>('[data-testid="look-thing-none"]')!;
+    act(() => noneRadio.click());
+    expect(preview.getAttribute("aria-label")).toBe("Nam, peach");
+    expect(preview.querySelector("svg")?.getAttribute("data-head")).toBe("arm");
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="look-plain-toggle"]')?.getAttribute("aria-checked")).toBe("false");
+    const nonePick = pickFromDraft({ colour: "peach", accessory: "none", head: "arm", plain: true, name: "Nam" });
+    expect(parsePick(nonePick)).toEqual(nonePick);
+  });
 });
 
 describe("U5 CSS semantic token, 13px floor, and hygiene contract", () => {
@@ -304,9 +347,10 @@ describe("U5 CSS semantic token, 13px floor, and hygiene contract", () => {
   ] as const;
 
   for (const [name, css] of sheets) {
-    it(`${name} uses no font-size under 13px, no hardcoded corner radii, no raw linear(), and no --aui-yes`, () => {
+    it(`${name} uses no font-size under 13px, no Thai-clipping 1.35/1.45 line-height, no hardcoded corner radii, no raw linear(), and no --aui-yes`, () => {
       expect(css).not.toMatch(/var\(--fs-(?:9|10|11|12)(?:-\d)?\)/);
       expect(css).not.toMatch(/font-size:\s*(?:[0-9]|1[0-7])(?:\.\d+)?px/);
+      expect(css).not.toMatch(/line-height:\s*(?:1\.35|1\.45)\b/);
       expect(css).not.toMatch(/\blinear\(/);
       expect(css).not.toMatch(/--aui-(?:on-)?yes\b/);
       expect(css).not.toMatch(/@font-face/i);
