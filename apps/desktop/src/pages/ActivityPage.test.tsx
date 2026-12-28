@@ -162,6 +162,8 @@ describe("the activity log as the canvas draws it", () => {
     expect(html).toMatch(/<span class="tag">Changed<\/span>/);
     // the events before the seven days are not in the list
     expect(text).not.toContain("You added the Accounting portal sign-in to the vault");
+    // each day groups its events inside a U6 surface card
+    expect(html).toContain('class="u6-act-card"');
   });
 });
 

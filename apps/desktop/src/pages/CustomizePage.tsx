@@ -19,6 +19,7 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { MenuIcon as EntryIcon } from "../ui/MenuIcon";
 import "./customize.css";
+import "./libraryU6.css";
 import { t } from "../i18n";
 import { can } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
@@ -87,6 +88,279 @@ const Band = ({ left, right }: { left: string; right: string }) => (
 
 // ---- what the team knows ------------------------------------------------------------------------------------------------
 
+/** A standing rule of the business read by every team member (U6 Rules): stored per workspace on this computer and
+ *  never able to loosen any ask-first approval boundary. */
+export interface BusinessRule {
+  readonly id: string;
+  readonly text: string;
+}
+
+export type BusinessRulesAsk =
+  | { kind: "add"; draft: string }
+  | { kind: "edit"; id: string; draft: string }
+  | { kind: "remove"; id: string };
+
+export interface BusinessRulesUi {
+  readonly ask: BusinessRulesAsk | null;
+  readonly error: string | null;
+}
+
+export type BusinessRulesAction =
+  | { type: "openAdd" }
+  | { type: "edit"; id: string; text: string }
+  | { type: "removeAsk"; id: string }
+  | { type: "draft"; text: string }
+  | { type: "error"; message: string }
+  | { type: "cancel" }
+  | { type: "reset" };
+
+export const BUSINESS_RULES_START: BusinessRulesUi = { ask: null, error: null };
+const BUSINESS_RULES_KEY = "manut.businessRules.v1";
+
+/** Normalizes rule text so duplicate checks match regardless of extra spaces or letter case. */
+export function normalizeRuleText(text: string): string {
+  return text.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function businessRulesReduce(state: BusinessRulesUi, action: BusinessRulesAction): BusinessRulesUi {
+  switch (action.type) {
+    case "openAdd":
+      return { ask: { kind: "add", draft: "" }, error: null };
+    case "edit":
+      return { ask: { kind: "edit", id: action.id, draft: action.text }, error: null };
+    case "removeAsk":
+      return { ask: { kind: "remove", id: action.id }, error: null };
+    case "draft":
+      if (!state.ask || (state.ask.kind !== "add" && state.ask.kind !== "edit")) return state;
+      return { ...state, ask: { ...state.ask, draft: action.text }, error: null };
+    case "error":
+      return { ...state, error: action.message };
+    case "cancel":
+    case "reset":
+      return BUSINESS_RULES_START;
+  }
+}
+
+/** Reads workspace-scoped business rules from local storage; returns an empty list on missing or malformed data. */
+export function readBusinessRules(shop: string | null, storage?: Pick<Storage, "getItem"> | null): BusinessRule[] {
+  const store = storage === undefined ? (typeof localStorage === "undefined" ? null : localStorage) : storage;
+  if (!store) return [];
+  const key = shop ?? "local";
+  try {
+    const raw = store.getItem(BUSINESS_RULES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+    const list = (parsed as Record<string, unknown>)[key];
+    if (!Array.isArray(list)) return [];
+    const out: BusinessRule[] = [];
+    for (const item of list) {
+      if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" && typeof (item as { text?: unknown }).text === "string") {
+        const text = (item as { text: string }).text.trim();
+        if (text) out.push({ id: (item as { id: string }).id, text });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Saves workspace-scoped business rules without disturbing other workspaces' saved lists. */
+export function saveBusinessRules(shop: string | null, rules: readonly BusinessRule[], storage?: Pick<Storage, "getItem" | "setItem"> | null): void {
+  const store = storage === undefined ? (typeof localStorage === "undefined" ? null : localStorage) : storage;
+  if (!store) return;
+  const key = shop ?? "local";
+  try {
+    const raw = store.getItem(BUSINESS_RULES_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    const all: Record<string, BusinessRule[]> =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...(parsed as Record<string, BusinessRule[]>) } : {};
+    all[key] = [...rules];
+    store.setItem(BUSINESS_RULES_KEY, JSON.stringify(all));
+  } catch {
+    // Storage may be unavailable or full; the in-memory list for the current session remains authoritative.
+  }
+}
+
+export interface BusinessRulesPaneProps {
+  readonly items: readonly BusinessRule[];
+  readonly ui: BusinessRulesUi;
+  readonly dispatch: (a: BusinessRulesAction) => void;
+  readonly onSaveAdd: () => void;
+  readonly onSaveEdit: (id: string) => void;
+  readonly onConfirmRemove: (id: string) => void;
+}
+
+/** Pure, hook-free Business rules section: numbered standing rules with Add, Edit, Remove confirmation and the
+ *  ask-first guardrail banner stating rules never loosen approvals. */
+export function BusinessRulesSection({ r }: { r: BusinessRulesPaneProps }) {
+  const { items, ui, dispatch } = r;
+  const cancel = () => dispatch({ type: "cancel" });
+  const keys = formKeys(cancel);
+  const addDraft = ui.ask?.kind === "add" ? ui.ask.draft : "";
+  const addReady = addDraft.trim().length > 0;
+  return (
+    <section className="u6-rules" aria-labelledby="business-rules-title" data-testid="business-rules">
+      <div className="u6-rules-head">
+        <div>
+          <h2 className="u6-rules-title" id="business-rules-title">
+            {t("customize.rules.title")}
+          </h2>
+          <p className="u6-rules-hint">{t("customize.rules.hint")}</p>
+        </div>
+        {ui.ask?.kind !== "add" && (
+          <button type="button" className="btn dark" onClick={() => dispatch({ type: "openAdd" })} data-testid="rule-add-open">
+            <Icon name="plus" />
+            {t("customize.rules.add")}
+          </button>
+        )}
+      </div>
+      {ui.error && (
+        <p className="msg err" role="alert" data-testid="rule-error">
+          {ui.error}
+        </p>
+      )}
+      {ui.ask?.kind === "add" && (
+        <form
+          className="u6-rule-form"
+          data-testid="rule-add-form"
+          onKeyDown={keys}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (addReady) r.onSaveAdd();
+          }}
+        >
+          <div className="grow">
+            <label className="vh" htmlFor="rule-add-input">
+              {t("customize.rules.label")}
+            </label>
+            <input
+              id="rule-add-input"
+              className="input"
+              type="text"
+              value={addDraft}
+              autoFocus
+              placeholder={t("customize.rules.placeholder")}
+              onChange={(e) => dispatch({ type: "draft", text: e.target.value })}
+              data-testid="rule-add-input"
+            />
+          </div>
+          <button type="submit" className="btn dark" disabled={!addReady} data-testid="rule-add-save">
+            {t("memory.save")}
+          </button>
+          <button type="button" className="btn" onClick={cancel} data-testid="rule-add-cancel">
+            {t("memory.cancel")}
+          </button>
+        </form>
+      )}
+      {items.length === 0 ? (
+        <p className="u6-rule-empty" data-testid="business-rules-empty">
+          {t("customize.rules.empty")}
+        </p>
+      ) : (
+        <ol className="u6-rules-list" data-testid="business-rules-list">
+          {items.map((rule, index) => {
+            const editing = ui.ask?.kind === "edit" && ui.ask.id === rule.id ? ui.ask : null;
+            const removing = ui.ask?.kind === "remove" && ui.ask.id === rule.id;
+            if (editing) {
+              const saveReady = editing.draft.trim().length > 0 && editing.draft.trim() !== rule.text.trim();
+              return (
+                <li key={rule.id} className="u6-rule-row" data-testid="business-rule" data-rule={rule.id}>
+                  <span className="u6-rule-num">{index + 1}</span>
+                  <form
+                    className="grow u6-rule-acts"
+                    data-testid="rule-edit-form"
+                    onKeyDown={keys}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (saveReady) r.onSaveEdit(rule.id);
+                    }}
+                  >
+                    <label className="vh" htmlFor={`rule-edit-${rule.id}`}>
+                      {t("customize.rules.label")}
+                    </label>
+                    <input
+                      id={`rule-edit-${rule.id}`}
+                      className="input grow"
+                      type="text"
+                      value={editing.draft}
+                      autoFocus
+                      onChange={(e) => dispatch({ type: "draft", text: e.target.value })}
+                      data-testid="rule-edit-input"
+                    />
+                    <button type="submit" className="btn dark" disabled={!saveReady} data-testid="rule-edit-save">
+                      {t("memory.save")}
+                    </button>
+                    <button type="button" className="btn" onClick={cancel} data-testid="rule-edit-cancel">
+                      {t("memory.cancel")}
+                    </button>
+                  </form>
+                </li>
+              );
+            }
+            if (removing) {
+              return (
+                <li key={`${rule.id}-ask`} className="u6-rule-row" data-testid="business-rule" data-rule={rule.id} onKeyDown={keys}>
+                  <span className="u6-rule-num">{index + 1}</span>
+                  <div className="grow">
+                    <div className="strong">
+                      <Words text={rule.text} />
+                    </div>
+                    <p className="mut small" data-testid="rule-remove-question">
+                      {t("customize.rules.removeAsk")}
+                    </p>
+                  </div>
+                  <div className="u6-rule-acts">
+                    <button type="button" className="btn danger solid" onClick={() => r.onConfirmRemove(rule.id)} data-testid="rule-remove-yes">
+                      {t("customize.rules.removeYes")}
+                    </button>
+                    <button type="button" className="btn" autoFocus onClick={cancel} data-testid="rule-remove-keep">
+                      {t("memory.keep")}
+                    </button>
+                  </div>
+                </li>
+              );
+            }
+            return (
+              <li key={rule.id} className="u6-rule-row" data-testid="business-rule" data-rule={rule.id}>
+                <span className="u6-rule-num">{index + 1}</span>
+                <div className="grow strong">
+                  <Words text={rule.text} />
+                </div>
+                <div className="u6-rule-acts">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => dispatch({ type: "edit", id: rule.id, text: rule.text })}
+                    aria-label={`${t("customize.rules.edit")}: ${rule.text}`}
+                    data-testid="rule-edit"
+                  >
+                    {t("customize.rules.edit")}
+                  </button>
+                  <button
+                    type="button"
+                    className="lk"
+                    onClick={() => dispatch({ type: "removeAsk", id: rule.id })}
+                    aria-label={`${t("customize.rules.remove")}: ${rule.text}`}
+                    data-testid="rule-remove"
+                  >
+                    {t("customize.rules.remove")}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <div className="u6-ban info" role="note" data-testid="business-rules-guard">
+        <Icon name="shield-check" />
+        <span className="u6-ban-w">{t("customize.rules.guard")}</span>
+      </div>
+    </section>
+  );
+}
+
 /** What the memory half needs of the page that draws it: the runtime's word on the facts, what the page itself holds (the open
  *  question, the Remember box, a request on its way), and what each button does. */
 export interface MemoryPaneProps {
@@ -104,6 +378,8 @@ export interface MemoryPaneProps {
   onForget: (id: string) => void;
   /** Try again, after a read that failed in a way the app did not word for people */
   onRetry?: () => void;
+  /** Workspace business rules drawn below memory for the owner (U6 Rules); absent draws no rules section */
+  rules?: BusinessRulesPaneProps;
 }
 
 /** Which list a row is in, which says what it offers (groupFacts in memory.ts): the team's facts (Correct, Forget), what waits
@@ -286,9 +562,13 @@ function MemoryPane(p: MemoryPaneProps) {
             <LoadFailed details={state.message} onRetry={p.onRetry ?? (() => {})} testId="memory-failed" />
           ))}
         {state.kind === "ready" && state.value.length === 0 && <Empty icon={<MenuIcon row="customize" />} title={t("customize.emptyTitle")} text={t("customize.emptyText")} testId="customize-empty" />}
-        {known.map((f) => (
-          <FactRow key={f.id} fact={f} p={p} kind="known" />
-        ))}
+        {known.length > 0 && (
+          <div className="u6-fact-list">
+            {known.map((f) => (
+              <FactRow key={f.id} fact={f} p={p} kind="known" />
+            ))}
+          </div>
+        )}
       </div>
       {/* Two facts that disagree, each pair shown together and neither used until the owner picks (item 237w). */}
       {pairs.length > 0 && (
@@ -305,25 +585,31 @@ function MemoryPane(p: MemoryPaneProps) {
       {check.length > 0 && (
         <div className="part" data-testid="memory-check">
           <Band left={t("memory.check.title")} right={t("memory.check.note")} />
-          {check.map((f) => (
-            <FactRow key={f.id} fact={f} p={p} kind="check" />
-          ))}
+          <div className="u6-fact-list">
+            {check.map((f) => (
+              <FactRow key={f.id} fact={f} p={p} kind="check" />
+            ))}
+          </div>
         </div>
       )}
       {waiting.length > 0 && (
         <div className="part" data-testid="memory-waiting">
           <Band left={t("memory.waiting")} right={t("memory.waitingNote")} />
-          {waiting.map((f) => (
-            <FactRow key={f.id} fact={f} p={p} kind="waiting" />
-          ))}
+          <div className="u6-fact-list">
+            {waiting.map((f) => (
+              <FactRow key={f.id} fact={f} p={p} kind="waiting" />
+            ))}
+          </div>
         </div>
       )}
       {overruled.length > 0 && (
         <div className="part" data-testid="memory-overruled">
           <Band left={t("memory.overruled.title")} right={t("memory.overruled.note")} />
-          {overruled.map((f) => (
-            <FactRow key={f.id} fact={f} p={p} kind="overruled" />
-          ))}
+          <div className="u6-fact-list">
+            {overruled.map((f) => (
+              <FactRow key={f.id} fact={f} p={p} kind="overruled" />
+            ))}
+          </div>
         </div>
       )}
       {/* Facts the team keeps and does not use for their words (item 378), each with the reason and Forget. Nothing here is
@@ -331,9 +617,11 @@ function MemoryPane(p: MemoryPaneProps) {
       {notUsed.length > 0 && (
         <div className="part" data-testid="memory-not-used">
           <Band left={t("memory.notUsed.title")} right={t("memory.notUsed.note")} />
-          {notUsed.map((f) => (
-            <FactRow key={f.id} fact={f} p={p} kind="notUsed" />
-          ))}
+          <div className="u6-fact-list">
+            {notUsed.map((f) => (
+              <FactRow key={f.id} fact={f} p={p} kind="notUsed" />
+            ))}
+          </div>
         </div>
       )}
       {state.kind === "ready" && (
@@ -355,6 +643,7 @@ function MemoryPane(p: MemoryPaneProps) {
           </button>
         </form>
       )}
+      {state.kind === "ready" && p.rules && <BusinessRulesSection r={p.rules} />}
     </div>
   );
 }
@@ -913,6 +1202,9 @@ export function CustomizePage() {
   const [rows, setRows] = useState<Load<Listed<RoutineRow>>>(LOADING);
   const [memoryUi, memoryDispatch] = useReducer(memoryReduce, MEMORY_START);
   const [routinesUi, routinesDispatch] = useReducer(routinesReduce, ROUTINES_START);
+  // Workspace-scoped standing business rules (U6 Rules): reset cleanly whenever the active workspace changes.
+  const [businessRules, setBusinessRules] = useState<BusinessRule[]>(() => readBusinessRules(viewing));
+  const [businessRulesUi, businessRulesDispatch] = useReducer(businessRulesReduce, BUSINESS_RULES_START);
   // Item 237t: the words box and its card, and Run it again. Each request takes a turn, and a workspace switch drops every turn on
   // its way, so an answer for the last workspace never lands on this one (rules 1 and 5).
   const [wordsUi, wordsDispatch] = useReducer(wordsReduce, WORDS_START);
@@ -946,6 +1238,8 @@ export function CustomizePage() {
     setRows(LOADING);
     memoryDispatch({ type: "reset" });
     routinesDispatch({ type: "reset" });
+    setBusinessRules(readBusinessRules(viewing));
+    businessRulesDispatch({ type: "reset" });
     wordsDispatch({ type: "reset" });
     wordsTurns.current.drop();
     wordsReads.current.reset();
@@ -1325,6 +1619,41 @@ export function CustomizePage() {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [night, rows]);
 
+  const saveNewRule = () => {
+    if (businessRulesUi.ask?.kind !== "add") return;
+    const text = businessRulesUi.ask.draft.trim();
+    if (!text) return;
+    const norm = normalizeRuleText(text);
+    if (businessRules.some((r) => normalizeRuleText(r.text) === norm)) {
+      businessRulesDispatch({ type: "error", message: t("customize.rules.duplicate") });
+      return;
+    }
+    const next: BusinessRule[] = [...businessRules, { id: crypto.randomUUID(), text }];
+    setBusinessRules(next);
+    saveBusinessRules(viewingRef.current, next);
+    businessRulesDispatch({ type: "cancel" });
+  };
+  const saveEditedRule = (id: string) => {
+    if (businessRulesUi.ask?.kind !== "edit" || businessRulesUi.ask.id !== id) return;
+    const text = businessRulesUi.ask.draft.trim();
+    if (!text) return;
+    const norm = normalizeRuleText(text);
+    if (businessRules.some((r) => r.id !== id && normalizeRuleText(r.text) === norm)) {
+      businessRulesDispatch({ type: "error", message: t("customize.rules.duplicate") });
+      return;
+    }
+    const next = businessRules.map((r) => (r.id === id ? { ...r, text } : r));
+    setBusinessRules(next);
+    saveBusinessRules(viewingRef.current, next);
+    businessRulesDispatch({ type: "cancel" });
+  };
+  const confirmRemoveRule = (id: string) => {
+    const next = businessRules.filter((r) => r.id !== id);
+    setBusinessRules(next);
+    saveBusinessRules(viewingRef.current, next);
+    businessRulesDispatch({ type: "cancel" });
+  };
+
   const memory: MemoryPaneProps = {
     state: itemsOf(facts),
     ui: memoryUi,
@@ -1342,6 +1671,14 @@ export function CustomizePage() {
       const at = viewingRef.current;
       setFacts(LOADING);
       void readFacts().then((r) => viewingRef.current === at && setFacts(r));
+    },
+    rules: {
+      items: businessRules,
+      ui: businessRulesUi,
+      dispatch: businessRulesDispatch,
+      onSaveAdd: saveNewRule,
+      onSaveEdit: saveEditedRule,
+      onConfirmRemove: confirmRemoveRule,
     },
   };
   const memberNames = Object.fromEntries(s.bots.map((b) => [b.name, b.display_name]));

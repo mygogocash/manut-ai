@@ -12,7 +12,20 @@ import type { MemoryFact } from "../runtime/memory";
 import type { RoutineRow } from "../runtime/routines";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { HELPED_SHOP, OWN_SHOP } from "../runtime/mock/shops";
-import { CustomizeView, type MemoryPaneProps, type RoutinesPaneProps, type WordsPaneProps } from "./CustomizePage";
+import {
+  BUSINESS_RULES_START,
+  CustomizeView,
+  businessRulesReduce,
+  normalizeRuleText,
+  readBusinessRules,
+  saveBusinessRules,
+  type BusinessRule,
+  type BusinessRulesPaneProps,
+  type BusinessRulesUi,
+  type MemoryPaneProps,
+  type RoutinesPaneProps,
+  type WordsPaneProps,
+} from "./CustomizePage";
 import { WORDS_START, type WordsUi } from "./routineWords";
 import { pinComputerZone } from "../lib/zone";
 import { LOADING, type Load } from "./load";
@@ -1416,6 +1429,116 @@ describe("item 237t: the card, the last run and Run it again, as drawn", () => {
         "routines.runs.unknown",
       ] as const) {
         expect(t(k, { member: "Ton", sent: 2, total: 3, when: "10:00", count: 10 }).trim(), `${l}:${k}`).not.toBe("");
+      }
+    }
+  });
+});
+
+describe("business rules (U6 Rules)", () => {
+  const rulesProps = (items: BusinessRule[], ui: Partial<BusinessRulesUi> = {}, over: Partial<BusinessRulesPaneProps> = {}): BusinessRulesPaneProps => ({
+    items,
+    ui: { ...BUSINESS_RULES_START, ...ui },
+    dispatch: noop,
+    onSaveAdd: noop,
+    onSaveEdit: noop,
+    onConfirmRemove: noop,
+    ...over,
+  });
+
+  it("shows the empty state and the ask-first safety guardrail banner when ready", () => {
+    const html = draw(memoryPane(ready([]), { rules: rulesProps([]) }), routinesPane(ready([])));
+    expect(html).toContain('data-testid="business-rules"');
+    expect(words(between(html, "business-rules"))).toContain("Business rules");
+    expect(words(between(html, "business-rules-empty"))).toContain("No business rules yet.");
+    expect(words(between(html, "business-rules-guard"))).toContain(
+      "Rules cannot change what asks you first. Sending, posting, paying and deleting still ask you every time.",
+    );
+  });
+
+  it("stays hidden while memory is loading or unavailable (for example, in a helper workspace)", () => {
+    const loading = draw(memoryPane(LOADING, { rules: rulesProps([]) }), routinesPane(ready([])));
+    expect(loading).not.toContain('data-testid="business-rules"');
+    const helper = draw(memoryPane({ kind: "unavailable", code: "owner_only", message: "Owner only." }, { rules: rulesProps([]) }), routinesPane(ready([])));
+    expect(helper).not.toContain('data-testid="business-rules"');
+  });
+
+  it("lists numbered rules with Edit and Remove, and supports add, edit and remove confirmation states", () => {
+    const items: BusinessRule[] = [
+      { id: "r1", text: "Never discount prices without asking" },
+      { id: "r2", text: "Deposit half on orders over 1,000 baht" },
+    ];
+    const listed = draw(memoryPane(ready([]), { rules: rulesProps(items) }), routinesPane(ready([])));
+    expect(count(listed, 'data-testid="business-rule"')).toBe(2);
+    expect(words(between(listed, "business-rules-list"))).toContain("1 Never discount prices without asking");
+    expect(words(between(listed, "business-rules-list"))).toContain("2 Deposit half on orders over 1,000 baht");
+
+    const adding = draw(memoryPane(ready([]), { rules: rulesProps(items, { ask: { kind: "add", draft: "Pack with bubble wrap" } }) }), routinesPane(ready([])));
+    expect(adding).toContain('data-testid="rule-add-form"');
+    expect(adding).toContain('value="Pack with bubble wrap"');
+
+    const editing = draw(memoryPane(ready([]), { rules: rulesProps(items, { ask: { kind: "edit", id: "r1", draft: "Ask before any discount" } }) }), routinesPane(ready([])));
+    expect(editing).toContain('data-testid="rule-edit-form"');
+    expect(editing).toContain('value="Ask before any discount"');
+
+    const removing = draw(memoryPane(ready([]), { rules: rulesProps(items, { ask: { kind: "remove", id: "r1" } }) }), routinesPane(ready([])));
+    expect(words(between(removing, "rule-remove-question"))).toContain("Remove this rule? The team will stop following it.");
+    expect(removing).toContain('data-testid="rule-remove-yes"');
+    expect(removing).toContain('data-testid="rule-remove-keep"');
+  });
+
+  it("isolates saved rules per workspace and tolerates malformed or refusing storage", () => {
+    const bag = new Map<string, string>();
+    const store = {
+      getItem: (k: string) => bag.get(k) ?? null,
+      setItem: (k: string, v: string) => void bag.set(k, v),
+    };
+    saveBusinessRules("ws-a", [{ id: "1", text: "Rule A" }], store);
+    saveBusinessRules("ws-b", [{ id: "2", text: "Rule B" }], store);
+    expect(readBusinessRules("ws-a", store)).toEqual([{ id: "1", text: "Rule A" }]);
+    expect(readBusinessRules("ws-b", store)).toEqual([{ id: "2", text: "Rule B" }]);
+    expect(readBusinessRules("ws-c", store)).toEqual([]);
+
+    // Malformed JSON and throwing storage never throw.
+    bag.set("manut.businessRules.v1", "{bad-json");
+    expect(readBusinessRules("ws-a", store)).toEqual([]);
+    const refusing = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("quota");
+      },
+    };
+    expect(readBusinessRules("ws-a", refusing)).toEqual([]);
+    expect(() => saveBusinessRules("ws-a", [{ id: "1", text: "Rule A" }], refusing)).not.toThrow();
+
+    // Reducer transitions and normalization.
+    expect(normalizeRuleText("  No   Discounts ")).toBe("no discounts");
+    let st = businessRulesReduce(BUSINESS_RULES_START, { type: "openAdd" });
+    st = businessRulesReduce(st, { type: "draft", text: "Keep receipts" });
+    st = businessRulesReduce(st, { type: "error", message: "Duplicate" });
+    expect(st).toEqual({ ask: { kind: "add", draft: "Keep receipts" }, error: "Duplicate" });
+    expect(businessRulesReduce(st, { type: "cancel" })).toEqual(BUSINESS_RULES_START);
+  });
+
+  it("carries every business rule string across all five locales", () => {
+    for (const l of LANGS) {
+      setLang(l);
+      for (const k of [
+        "customize.rules.title",
+        "customize.rules.hint",
+        "customize.rules.add",
+        "customize.rules.label",
+        "customize.rules.placeholder",
+        "customize.rules.empty",
+        "customize.rules.edit",
+        "customize.rules.remove",
+        "customize.rules.removeAsk",
+        "customize.rules.removeYes",
+        "customize.rules.guard",
+        "customize.rules.duplicate",
+      ] as const) {
+        expect(t(k).trim(), `${l}:${k}`).not.toBe("");
       }
     }
   });
