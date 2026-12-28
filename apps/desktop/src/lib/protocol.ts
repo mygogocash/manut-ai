@@ -958,6 +958,8 @@ export type BridgeEvent =
       /** The shop it comes from, when the runtime is one person's view of several shops: the card names it, and what the
        *  card offers follows the person's role there. */
       shop?: AskShop;
+      /** Optional grouping id for up to three LINE replies prepared together by one member for different customers (item 383d). */
+      batch_id?: string;
       /** Seconds, when it was asked, when the runtime knows: the card keeps it, so asks from several shops sort by it. */
       asked_at?: number;
       /** The person may not decide it at that shop (a helper, and money, a public post, a payment or a command), but may

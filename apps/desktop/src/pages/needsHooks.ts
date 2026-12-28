@@ -236,7 +236,7 @@ export function useStillCards(root: RefObject<HTMLElement | null>, waiting: Read
  *  changed, the notice that they may not be, the line that says the ask was asked again), the card of a send that was refused, the one line of
  *  an ask that is over, or the card itself while it waits. The first three take a lost focus themselves (AskChange.tsx), but later than the
  *  page does. The page does not scroll for it: what takes the place is where the control was, and the person may have read on. */
-const PLACES = ['[data-testid="card-change-words"]', '[data-testid="card-change-revoked"] button', '[data-testid="card-asked-again"]', '[data-testid="card-send-failed"]', '[data-testid="card-line"]', STOP];
+const PLACES = ['[data-testid="card-change-words"]', '[data-testid="card-change-revoked"] button', '[data-testid="card-asked-again"]', '[data-testid="card-send-failed"]', '[data-testid="card-batch-summary"]', '[data-testid="card-line"]', STOP];
 
 /** A row that goes, a regroup, or a card that changes under the focus leaves it on nothing. Keep what had it until the new list is committed,
  *  including the extra render when the card needs its group opened. A normal blur (including leaving Try again) cancels restoration. A card that

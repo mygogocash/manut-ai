@@ -179,6 +179,10 @@ export type ActionProposalJSON = {
   /// approval-core's `allowanceCovers` to read. Only the runner sets it (`x-routines`, `proposeAction`); a reply proposed
   /// any other way has none, so no allowance can ever cover it.
   claim?: ReplyClaim;
+  /// Optional grouping identifier stamped on up to three LINE replies prepared together by one team member for
+  /// different customers (item 383d). Copied into `ReplyDetail` for display grouping only; every reply remains its own
+  /// independent approval-core request and settles individually once.
+  batchId?: string;
   /// The team member who asked this action's request, as the shop's approval lookup named it when the request opened
   /// (item 373, approval-index.ts `POST /approvals/asked`): the asking attempt's executor, or the member whose routine
   /// claimed a night reply, and null when no member asked it. A removal ends the request by it, so a night reply stays

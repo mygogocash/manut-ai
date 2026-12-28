@@ -156,6 +156,98 @@
   -webkit-mask-image: linear-gradient(to top, transparent, #000 calc(4 * 1.55 * var(--fs-15)));
   mask-image: linear-gradient(to top, transparent, #000 calc(4 * 1.55 * var(--fs-15)));
 }
+/* Grouped reply card (item 383d): up to three replies prepared together by one member for different customers,
+   each in its own inset panel with the customer name and exact words shown whole. */
+.card-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.card-batch-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  min-width: 0;
+}
+.card-batch-item .card-msg {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.card-batch-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.card-batch-recipient {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.card-batch-change {
+  flex: none;
+}
+.card-batch-item-closed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  min-width: 0;
+}
+.card-batch-item-closed.ok .card-batch-ic {
+  color: var(--aui-success);
+}
+.card-batch-item-closed.err {
+  color: var(--aui-danger);
+}
+.card-batch-ic {
+  flex: none;
+  font-size: var(--fs-12);
+}
+.card-batch-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.card-batch-summary-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.card-batch-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}
+.card-batch-summary-row.ok .card-batch-ic {
+  color: var(--aui-success);
+}
+.card-batch-summary-row.err .card-batch-status {
+  color: var(--aui-danger);
+}
+.card-batch-summary-who {
+  font-weight: 500;
+  color: var(--ink);
+}
+.card-batch-followup {
+  margin-top: 10px;
+}
 /* The words take the focus when they open, which is where a keyboard reads on from. */
 .card-msg-words:focus {
   outline: 0;

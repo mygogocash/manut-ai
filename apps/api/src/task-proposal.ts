@@ -25,6 +25,15 @@ import type { ActionProposalJSON, HashedActionFields, ProposalFields, ReplyClaim
 /// owner-approved LINE reply (docs/pilot-api.md).
 const ACTION_ALLOWLIST = new Set(["linear.issue.create", LINE_PUSH_OPERATION]);
 
+/// Maximum number of replies that may share one `batchId` on a task (item 383d).
+export const MAX_REPLY_BATCH_SIZE = 3;
+const REPLY_BATCH_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/// Validates a grouped-reply `batchId` (item 383d), or returns null for anything else.
+export function replyBatchIdOf(value: unknown): string | null {
+  return typeof value === "string" && REPLY_BATCH_ID.test(value) ? value : null;
+}
+
 /// A claim as the runner sends it, or null for anything else: exactly its four fields, each of its type.
 export function replyClaimOf(value: unknown): ReplyClaim | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
@@ -222,6 +231,8 @@ function replyRequest(action: ActionProposalJSON): NewApprovalRequest {
       recipient: action.recipients?.[0] ?? null,
       text: lineReplyText(action.payload),
       payloadHash: action.payloadHash,
+      // Optional batch id for up to three replies prepared together by one member for different customers (item 383d).
+      ...(action.batchId ? { batchId: action.batchId } : {}),
       // The runner's claim, when it made one, beside the exact text it is about (item 237j).
       ...action.claim,
     },
