@@ -2,8 +2,22 @@
 // the keyboard covers, whether the screen is a tablet's, one finger's swipe, and the note that a Mac is back.
 import type { MacRemote, Machines, MacView } from "@manut/machine-client";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { StrictMode, useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLOCK_MS, TABLET, useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "../src/frame/hooks";
+import {
+  CLOCK_MS,
+  TABLET,
+  useBackOnline,
+  useKeyboardInset,
+  useNow,
+  useSheetDrag,
+  useSheetExit,
+  useSheetLeaving,
+  useSwipe,
+  useWide,
+  type SheetDragDirection,
+} from "../src/frame/hooks";
+import { SHEET_CLOSE_MS, SHEET_GLIDE_MS } from "../src/frame/model";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -303,5 +317,392 @@ describe("a Mac that is back", () => {
     step(machines({ phase: "unpaired", failed: null }));
     step(null);
     expect(back).not.toHaveBeenCalled();
+  });
+});
+
+describe("interactive sheet and drawer drag (useSheetDrag, M3)", () => {
+  function stubRect(el: Element, rect: Partial<DOMRect>) {
+    const full: DOMRect = {
+      top: 0,
+      left: 0,
+      right: rect.width ?? 400,
+      bottom: rect.height ?? 400,
+      width: rect.width ?? 400,
+      height: rect.height ?? 400,
+      x: rect.left ?? 0,
+      y: rect.top ?? 0,
+      toJSON: () => ({}),
+      ...rect,
+    };
+    return vi.spyOn(el, "getBoundingClientRect").mockReturnValue(full);
+  }
+
+  function SheetHarness({
+    direction = "down",
+    enabled = true,
+    onComplete,
+    now,
+    from,
+    withScroller = true,
+  }: {
+    direction?: SheetDragDirection;
+    enabled?: boolean;
+    onComplete: () => void;
+    now?: () => number;
+    from?: (x: number, y: number) => boolean;
+    withScroller?: boolean;
+  }) {
+    const surface = useRef<HTMLDivElement>(null);
+    const scrim = useRef<HTMLDivElement>(null);
+    const handle = useRef<HTMLDivElement>(null);
+    const scroller = useRef<HTMLDivElement>(null);
+    const drag = useSheetDrag({
+      direction,
+      surface,
+      scrim,
+      handle: direction === "down" ? handle : undefined,
+      scroller: direction === "down" && withScroller ? scroller : undefined,
+      enabled,
+      from,
+      onComplete,
+      now,
+    });
+    return (
+      <div data-testid="host" {...(direction === "right-edge" ? drag : {})}>
+        <div ref={scrim} data-testid="scrim" />
+        <div ref={surface} data-testid="surface" {...(direction === "right-edge" ? {} : drag)}>
+          <div ref={handle} data-testid="handle">
+            Header
+          </div>
+          <div ref={scroller} data-testid="scroller">
+            <button type="button" data-testid="inner-btn">
+              Row
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  it("follows the finger 1:1 downward, rubber-bands upward, returns at 44% with Glide, and completes at 46%", () => {
+    vi.useFakeTimers();
+    let t = 0;
+    const onComplete = vi.fn();
+    render(<SheetHarness onComplete={onComplete} now={() => t} />);
+    const surface = screen.getByTestId("surface");
+    const scrim = screen.getByTestId("scrim");
+    const handle = screen.getByTestId("handle");
+    stubRect(surface, { width: 400, height: 400 });
+    stubRect(handle, { top: 0, bottom: 48, width: 400, height: 48 });
+
+    // 44% slow drag (176 / 400 = 0.44): follows 1:1, does not close, springs back with Glide.
+    fireEvent.pointerDown(handle, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+    t = 200;
+    fireEvent.pointerMove(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 160 });
+    expect(surface.getAttribute("data-motion")).toBe("drag");
+    expect(surface.style.transform).toBe("translateY(60px)");
+    expect(Number(scrim.style.opacity)).toBeCloseTo(1 - 60 / 400, 3);
+
+    t = 700;
+    fireEvent.pointerMove(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 276 });
+    expect(surface.style.transform).toBe("translateY(176px)");
+
+    // Pause before lifting so velocity is 0 (pure distance check at 44%).
+    t = 900;
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 276 });
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(surface.getAttribute("data-motion")).toBe("return");
+    expect(surface.style.transform).toBe("");
+    act(() => {
+      vi.advanceTimersByTime(SHEET_GLIDE_MS + 50);
+    });
+    expect(surface.getAttribute("data-motion")).toBeNull();
+
+    // Rubber-band when pulled upward past rest on the handle: gives way less than raw travel.
+    t = 1000;
+    fireEvent.pointerDown(handle, { pointerId: 2, pointerType: "touch", clientX: 100, clientY: 200, button: 0 });
+    t = 1050;
+    fireEvent.pointerMove(window, { pointerId: 2, pointerType: "touch", clientX: 100, clientY: 120 });
+    const match = /translateY\((-?[\d.]+)px\)/.exec(surface.style.transform);
+    expect(match).not.toBeNull();
+    const upOffset = Number(match![1]);
+    expect(upOffset).toBeLessThan(0);
+    expect(Math.abs(upOffset)).toBeLessThan(40);
+    t = 1200;
+    fireEvent.pointerUp(window, { pointerId: 2, pointerType: "touch", clientX: 100, clientY: 120 });
+    expect(onComplete).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(SHEET_GLIDE_MS + 50);
+    });
+
+    // 46% slow drag (184 / 400 = 0.46): completes cleanly.
+    t = 2000;
+    fireEvent.pointerDown(handle, { pointerId: 3, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+    t = 2500;
+    fireEvent.pointerMove(window, { pointerId: 3, pointerType: "touch", clientX: 100, clientY: 284 });
+    expect(surface.style.transform).toBe("translateY(184px)");
+    t = 2700;
+    fireEvent.pointerUp(window, { pointerId: 3, pointerType: "touch", clientX: 100, clientY: 284 });
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes on a flick faster than 0.5 px/ms even when dragged well under 45%", () => {
+    let t = 0;
+    const onComplete = vi.fn();
+    render(<SheetHarness onComplete={onComplete} now={() => t} />);
+    const surface = screen.getByTestId("surface");
+    const handle = screen.getByTestId("handle");
+    stubRect(surface, { width: 400, height: 400 });
+    stubRect(handle, { top: 0, bottom: 48, width: 400, height: 48 });
+
+    // 60px (only 15% of 400px) in 60ms = 1.0 px/ms > 0.5 px/ms -> flick closes.
+    fireEvent.pointerDown(handle, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+    t = 30;
+    fireEvent.pointerMove(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 130 });
+    t = 60;
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 160 });
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("never closes on pointercancel or when interrupted by a second finger, and glides back to rest", () => {
+    let t = 0;
+    const onComplete = vi.fn();
+    render(<SheetHarness onComplete={onComplete} now={() => t} />);
+    const surface = screen.getByTestId("surface");
+    const handle = screen.getByTestId("handle");
+    stubRect(surface, { width: 400, height: 400 });
+    stubRect(handle, { top: 0, bottom: 48, width: 400, height: 48 });
+
+    // pointercancel past 60% never closes.
+    fireEvent.pointerDown(handle, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+    t = 200;
+    fireEvent.pointerMove(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 360 });
+    expect(surface.style.transform).toBe("translateY(260px)");
+    fireEvent.pointerCancel(window, { pointerId: 1, pointerType: "touch" });
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 360 });
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(surface.getAttribute("data-motion")).toBe("return");
+    expect(surface.style.transform).toBe("");
+
+    // Second finger landing while primary finger is past 60% aborts safely back to rest and never closes.
+    t = 500;
+    fireEvent.pointerDown(handle, { pointerId: 4, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+    t = 650;
+    fireEvent.pointerMove(window, { pointerId: 4, pointerType: "touch", clientX: 100, clientY: 350 });
+    fireEvent.pointerDown(window, { pointerId: 5, pointerType: "touch", clientX: 200, clientY: 200, button: 0 });
+    fireEvent.pointerUp(window, { pointerId: 4, pointerType: "touch", clientX: 100, clientY: 360 });
+    fireEvent.pointerUp(window, { pointerId: 5, pointerType: "touch", clientX: 200, clientY: 360 });
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(surface.getAttribute("data-motion")).toBe("return");
+  });
+
+  it("lets a drag that begins in scrolled text scroll the sheet instead of dragging or closing it", () => {
+    let t = 0;
+    const onComplete = vi.fn();
+    render(<SheetHarness onComplete={onComplete} now={() => t} />);
+    const surface = screen.getByTestId("surface");
+    const handle = screen.getByTestId("handle");
+    const scroller = screen.getByTestId("scroller");
+    stubRect(surface, { width: 400, height: 400 });
+    stubRect(handle, { top: 0, bottom: 48, width: 400, height: 48 });
+
+    // Scrolled down: dragging down inside scroller does NOT move or close the sheet.
+    scroller.scrollTop = 60;
+    fireEvent.pointerDown(scroller, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 160, button: 0 });
+    t = 50;
+    fireEvent.pointerMove(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 380 });
+    expect(surface.style.transform).toBe("");
+    expect(surface.getAttribute("data-motion")).toBeNull();
+    t = 100;
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 380 });
+    expect(onComplete).not.toHaveBeenCalled();
+
+    // Dragging the fixed handle while the list is scrolled still follows and closes.
+    t = 200;
+    fireEvent.pointerDown(handle, { pointerId: 2, pointerType: "touch", clientX: 100, clientY: 20, button: 0 });
+    t = 250;
+    fireEvent.pointerMove(window, { pointerId: 2, pointerType: "touch", clientX: 100, clientY: 240 });
+    expect(surface.style.transform).toBe("translateY(220px)");
+    t = 300;
+    fireEvent.pointerUp(window, { pointerId: 2, pointerType: "touch", clientX: 100, clientY: 240 });
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("tracks modal drawers 1:1 horizontally on close and edge-open and skips bounce under reduced motion", () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q.includes("prefers-reduced-motion"),
+      media: q,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    let t = 0;
+    const onOpen = vi.fn();
+    render(<SheetHarness direction="right-edge" onComplete={onOpen} now={() => t} from={(x) => x <= 24} />);
+    const host = screen.getByTestId("host");
+    const surface = screen.getByTestId("surface");
+    stubRect(surface, { width: 300, height: 700 });
+
+    // Edge swipe right 100px (< 45% of 300px = 135px), slow: tracks 1:1 from -300 -> -200, then snaps straight back with no Glide under reduced motion.
+    fireEvent.pointerDown(host, { pointerId: 1, pointerType: "touch", clientX: 10, clientY: 300, button: 0 });
+    t = 400;
+    fireEvent.pointerMove(window, { pointerId: 1, pointerType: "touch", clientX: 110, clientY: 302 });
+    expect(surface.style.transform).toBe("translateX(-200px)");
+    t = 600;
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 110, clientY: 302 });
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(surface.getAttribute("data-motion")).toBeNull();
+    expect(surface.style.transform).toBe("");
+
+    // Edge swipe right 150px (50% > 45%): completes and opens drawer.
+    t = 1000;
+    fireEvent.pointerDown(host, { pointerId: 2, pointerType: "touch", clientX: 10, clientY: 300, button: 0 });
+    t = 1400;
+    fireEvent.pointerMove(window, { pointerId: 2, pointerType: "touch", clientX: 160, clientY: 300 });
+    expect(surface.style.transform).toBe("translateX(-150px)");
+    t = 1600;
+    fireEvent.pointerUp(window, { pointerId: 2, pointerType: "touch", clientX: 160, clientY: 300 });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts cleanly when disabled mid-drag without calling onComplete", () => {
+    let t = 0;
+    const onComplete = vi.fn();
+    const view = render(<SheetHarness enabled onComplete={onComplete} now={() => t} />);
+    const surface = screen.getByTestId("surface");
+    const handle = screen.getByTestId("handle");
+    stubRect(surface, { width: 400, height: 400 });
+    stubRect(handle, { top: 0, bottom: 48, width: 400, height: 48 });
+
+    fireEvent.pointerDown(handle, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+    t = 100;
+    fireEvent.pointerMove(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 320 });
+    expect(surface.style.transform).toBe("translateY(220px)");
+
+    // Sheet becomes busy / modal opens mid-drag.
+    view.rerender(<SheetHarness enabled={false} onComplete={onComplete} now={() => t} />);
+    expect(surface.style.transform).toBe("");
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 350 });
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+});
+
+describe("useSheetExit and useSheetLeaving (<= 250 ms close slide)", () => {
+  it("slides out within SHEET_CLOSE_MS, answers double-close once, and closes immediately under reduced motion", () => {
+    vi.useFakeTimers();
+    const close = vi.fn();
+    function Box() {
+      const surface = useRef<HTMLDivElement>(null);
+      const scrim = useRef<HTMLDivElement>(null);
+      const { closing, requestClose } = useSheetExit(surface, scrim, { close });
+      return (
+        <>
+          <div ref={scrim} data-testid="scrim" />
+          <div ref={surface} data-testid="surface" data-closing={closing || undefined} />
+          <button type="button" data-testid="close-btn" onClick={requestClose}>
+            Close
+          </button>
+        </>
+      );
+    }
+    const view = render(<Box />);
+    fireEvent.click(screen.getByTestId("close-btn"));
+    fireEvent.click(screen.getByTestId("close-btn"));
+    expect(screen.getByTestId("surface").getAttribute("data-motion")).toBe("close");
+    expect(close).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(SHEET_CLOSE_MS);
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    // Under reduced motion, closes synchronously on the same tick.
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q.includes("prefers-reduced-motion"),
+      media: q,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const instant = vi.fn();
+    function InstantBox() {
+      const surface = useRef<HTMLDivElement>(null);
+      const scrim = useRef<HTMLDivElement>(null);
+      const { requestClose } = useSheetExit(surface, scrim, { close: instant });
+      return (
+        <>
+          <div ref={scrim} />
+          <div ref={surface} />
+          <button type="button" data-testid="close-instant" onClick={requestClose}>
+            Close
+          </button>
+        </>
+      );
+    }
+    render(<InstantBox />);
+    fireEvent.click(screen.getByTestId("close-instant"));
+    expect(instant).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a leaving snapshot for SHEET_CLOSE_MS, bumps seq on reopen, and drops immediately when dropNow is true", () => {
+    vi.useFakeTimers();
+    const initial: { current: { id: string } | null; dropNow: boolean } = { current: { id: "a" }, dropNow: false };
+    const { result, rerender } = renderHook(
+      (props: { current: { id: string } | null; dropNow: boolean }) => useSheetLeaving(props.current, props.dropNow),
+      { initialProps: initial },
+    );
+    expect(result.current.value).toEqual({ id: "a" });
+    expect(result.current.leaving).toBe(false);
+    const seq1 = result.current.seq;
+
+    // Closing enters leaving for at most SHEET_CLOSE_MS.
+    rerender({ current: null, dropNow: false });
+    expect(result.current.value).toEqual({ id: "a" });
+    expect(result.current.leaving).toBe(true);
+    expect(result.current.seq).toBe(seq1);
+
+    // Reopening during leaving immediately replaces with fresh seq.
+    rerender({ current: { id: "b" }, dropNow: false });
+    expect(result.current.value).toEqual({ id: "b" });
+    expect(result.current.leaving).toBe(false);
+    expect(result.current.seq).toBe(seq1 + 1);
+
+    // Closing with dropNow (sign-out / workspace switch / AskSheet) drops immediately.
+    rerender({ current: null, dropNow: true });
+    expect(result.current.value).toBeNull();
+    expect(result.current.leaving).toBe(false);
+  });
+
+  it("stays pure under React StrictMode double-renders without losing the leaving snapshot or looping on inline objects", () => {
+    vi.useFakeTimers();
+    const initial: { current: { id: string } | null; dropNow: boolean } = { current: { id: "a" }, dropNow: false };
+    const { result, rerender } = renderHook(
+      (props: { current: { id: string } | null; dropNow: boolean }) => useSheetLeaving(props.current, props.dropNow),
+      { initialProps: initial, wrapper: StrictMode },
+    );
+    expect(result.current.value).toEqual({ id: "a" });
+    expect(result.current.leaving).toBe(false);
+
+    // Fresh object reference while open updates the committed snapshot without triggering an extra state transition.
+    rerender({ current: { id: "a-fresh" }, dropNow: false });
+    expect(result.current.value).toEqual({ id: "a-fresh" });
+    expect(result.current.leaving).toBe(false);
+
+    // Closing under StrictMode invokes render twice before commit and must still preserve the snapshot.
+    rerender({ current: null, dropNow: false });
+    expect(result.current.value).toEqual({ id: "a-fresh" });
+    expect(result.current.leaving).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(SHEET_CLOSE_MS);
+    });
+    expect(result.current.value).toBeNull();
+    expect(result.current.leaving).toBe(false);
+
+    // Reopening from closed, then closing again under StrictMode preserves the new snapshot cleanly.
+    rerender({ current: { id: "b" }, dropNow: false });
+    expect(result.current.value).toEqual({ id: "b" });
+    expect(result.current.leaving).toBe(false);
+    rerender({ current: null, dropNow: false });
+    expect(result.current.value).toEqual({ id: "b" });
+    expect(result.current.leaving).toBe(true);
   });
 });

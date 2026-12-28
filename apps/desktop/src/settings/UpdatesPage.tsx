@@ -227,10 +227,26 @@ function ChannelRow() {
 function ChannelControl({ channel, onChannel }: { channel: UpdateChannel; onChannel: (channel: UpdateChannel) => void }) {
   const run = useRowSave();
   const [asking, setAsking] = useState(false);
+  const answered = useRef(false);
   // `setUpdateChannel` drops a choice that the storage will not take, and the channel is read back from the storage, so a dropped choice
   // reads back as the old channel: the row says "Couldn't save" and the control stays on what is kept, where it said "Saved" for a
   // channel that did not change (CodeRabbit on #478). The control follows what is kept in either case.
   const choose = (next: UpdateChannel) => kept(() => setUpdateChannel(next), updateChannel, next, onChannel);
+  const openAsk = () => {
+    answered.current = false;
+    setAsking(true);
+  };
+  const cancelAsk = () => {
+    if (answered.current) return;
+    answered.current = true;
+    setAsking(false);
+  };
+  const confirmAsk = () => {
+    if (answered.current) return;
+    answered.current = true;
+    setAsking(false);
+    run(() => choose("nightly"));
+  };
   return (
     <>
       <Modes
@@ -241,38 +257,29 @@ function ChannelControl({ channel, onChannel }: { channel: UpdateChannel; onChan
           const next = parseChannel(v);
           const what = pickChannel(channel, next);
           if (what === "set") return choose(next);
-          if (what === "ask") setAsking(true);
+          if (what === "ask") openAsk();
           return NO_CHANGE;
         }}
         testId="update-channel-seg"
       />
-      {asking && (
-        <ConfirmDialog
-          title={t("set.alphaAskTitle")}
-          testId="alpha-ask"
-          onCancel={() => setAsking(false)}
-          buttons={(primary) => (
-            <>
-              <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={() => setAsking(false)} data-testid="alpha-ask-no">
-                {t("set.alphaAskNo")}
-              </button>
-              <button
-                type="button"
-                className="upd-dlg-btn"
-                onClick={() => {
-                  setAsking(false);
-                  run(() => choose("nightly"));
-                }}
-                data-testid="alpha-ask-yes"
-              >
-                {t("set.alphaAskYes")}
-              </button>
-            </>
-          )}
-        >
-          {t("set.alphaAskBody")}
-        </ConfirmDialog>
-      )}
+      <ConfirmDialog
+        open={asking}
+        title={t("set.alphaAskTitle")}
+        testId="alpha-ask"
+        onCancel={cancelAsk}
+        buttons={(primary) => (
+          <>
+            <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={cancelAsk} data-testid="alpha-ask-no">
+              {t("set.alphaAskNo")}
+            </button>
+            <button type="button" className="upd-dlg-btn" onClick={confirmAsk} data-testid="alpha-ask-yes">
+              {t("set.alphaAskYes")}
+            </button>
+          </>
+        )}
+      >
+        {t("set.alphaAskBody")}
+      </ConfirmDialog>
     </>
   );
 }

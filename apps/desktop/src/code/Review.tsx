@@ -18,6 +18,7 @@
 // page, so the panel under a lane's row (`Review`) and the lane's top bar (LaneStep.tsx, item 167e) walk the very same steps and a
 // test walks them without a page.
 import "./review.css";
+import "./codeU8.css";
 import { Button } from "@manut/ui-kit";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { t, type Key } from "../i18n";

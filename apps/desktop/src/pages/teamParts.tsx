@@ -2,7 +2,8 @@
 // roles, the load and offline states, the top bar's buttons and the small pieces under them. TeamView in TeamPage.tsx calls the
 // `member…`, `team…` and `suggested…` functions below as plain functions, not as elements, because the page's tests read the
 // element tree TeamView returns and so need the tile, the menu and the grid to be in it.
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { isHexColor } from "@manut/faces";
 import { Banner, Button, Skeleton, Tag } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { useRestart } from "../sidebar/restart";
@@ -10,7 +11,7 @@ import { AskLine } from "../sidebar/Needs";
 import { RestartLine } from "../sidebar/RestartLine";
 import { NewThreadIcon } from "../threads/NewThreadIcon";
 import { Avatar } from "../ui";
-import { faceState } from "../ui/face";
+import { faceState, memberLook } from "../ui/face";
 import { Icon } from "../ui/icons";
 import { pauseWords } from "./pause";
 import type { TeamState } from "../runtime/mission";
@@ -18,6 +19,7 @@ import type { MemberAction } from "./team";
 import { columnsOf, memberAsOfLine, nextTile, MANY_MEMBERS, nameKey, TILE_TONE, tileName, tileSentence, tileWord, tileDetail, type TileDetail } from "./teamTiles";
 import type { TeamAddProps, TeamPauseProps } from "./TeamPage";
 import type { TeamRow } from "./teamRows";
+import "./teamU5.css";
 
 /** The three dots of the More button. */
 function MoreGlyph() {
@@ -305,12 +307,14 @@ export interface TileContext {
   twice: Set<string>;
   /** true when the team page is showing cached offline data and per-member timestamps should be shown */
   offline?: boolean;
+  /** validated hex tint per member from their active look (falls back to memberLook) */
+  tints?: ReadonlyMap<string, string>;
   onMenu?: (name: string | null) => void;
 }
 
   /** One member's tile: the face, the name, the role, the status and what is going on, opening the member's own page, with the menu
    *  beside it. A plain function, so the elements are the view's own. */
-function memberTile(m: TeamRow, { menu, joined, now, twice, offline, onMenu }: TileContext) {
+function memberTile(m: TeamRow, { menu, joined, now, twice, offline, tints, onMenu }: TileContext) {
     const open = menu === m.name && !!m.menu?.length;
     const restarts = !!m.menu?.some((a) => a.action === "restart" || a.action === "start");
     const detail = tileDetail(m.line, now);
@@ -329,8 +333,10 @@ function memberTile(m: TeamRow, { menu, joined, now, twice, offline, onMenu }: T
       ...(fresh ? { word: t("team.s.joined") } : {}),
       ...(signInText || asOfText ? { extra: [signInText, asOfText] } : {}),
     });
+    const rawTint = tints?.get(m.name) ?? memberLook(m.name).ground;
+    const tileStyle = isHexColor(rawTint) ? ({ "--u5-tint": rawTint } as CSSProperties) : undefined;
     return (
-      <li key={m.name} className="tt" data-flip={m.name} data-status={m.status} data-testid={`team-row-${m.name}`}>
+      <li key={m.name} className="tt" style={tileStyle} data-flip={m.name} data-status={m.status} data-testid={`team-row-${m.name}`}>
         {/* the tile reads as one sentence, and opens the member; its face says its own status, the word beside it (a member just added waves while it is at rest) */}
         <button type="button" className="tt-main" onClick={m.open} aria-label={sentence} data-tile="" data-member={m.name} data-testid={`team-${m.name}`}>
           <Avatar bot={m.name} size={44} state={(fresh ? "join" : faceState(m.status)) ?? undefined} />

@@ -1,4 +1,5 @@
 import { t } from "../../i18n";
+import { Icon } from "../../ui/icons";
 import { endWords, type TurnEnd } from "./turnEnd";
 
 /** The line after a turn that was stopped or failed (turnEnd.ts). A stopped turn gets the one quiet line the system's own notes
@@ -15,7 +16,10 @@ export function TurnEndLine({ end, member, onRetry }: { end: TurnEnd; member: bo
   }
   return (
     <div className="turn-failed" data-testid="turn-failed">
-      <span>{words}</span>
+      <span className="turn-failed-ic" aria-hidden="true">
+        <Icon name="circle-x" />
+      </span>
+      <span className="turn-failed-words">{words}</span>
       {onRetry && (
         <button type="button" className="turn-retry" onClick={onRetry} title={t("cmp.regenTip")} data-testid="turn-retry">
           {t("ans.tryAgain")}

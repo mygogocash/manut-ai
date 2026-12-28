@@ -83,10 +83,178 @@ describe("Bypass's card in a chat with Buddy", () => {
     expect(document.activeElement).toBe(cancel);
     await act(async () => cancel.click());
     expect(onCancel).toHaveBeenCalledTimes(1);
+    // Same-open duplicate cancel or Escape does not fire again.
+    await key("Escape");
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    // Closing and reopening resets the single-answer guard so Escape cancels once.
+    await act(async () => {
+      root.render(
+        <SkipCard open={false} agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+          <ChatSkipLines box={{ ...BOX, servers: { names: ["github"], more: false } }} home="/Users/you" />
+        </SkipCard>,
+      );
+    });
+    await act(async () => {
+      root.render(
+        <SkipCard open agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+          <ChatSkipLines box={{ ...BOX, servers: { names: ["github"], more: false } }} home="/Users/you" />
+        </SkipCard>,
+      );
+    });
     await key("Escape");
     expect(onCancel).toHaveBeenCalledTimes(2);
     expect(onConfirm).not.toHaveBeenCalled();
-    await act(async () => on.click());
+
+    // Reopening again allows Turn on to confirm once, ignoring a second click in the same tick.
+    await act(async () => {
+      root.render(
+        <SkipCard open={false} agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+          <ChatSkipLines box={{ ...BOX, servers: { names: ["github"], more: false } }} home="/Users/you" />
+        </SkipCard>,
+      );
+    });
+    await act(async () => {
+      root.render(
+        <SkipCard open agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+          <ChatSkipLines box={{ ...BOX, servers: { names: ["github"], more: false } }} home="/Users/you" />
+        </SkipCard>,
+      );
+    });
+    await act(async () => {
+      const btn = document.querySelector<HTMLButtonElement>('[data-testid="skip-card-on"]')!;
+      btn.click();
+      btn.click();
+    });
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers once on same-tick double click, ignores presses while leaving, and resets cleanly when reopened", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    try {
+      await act(async () => {
+        root.render(
+          <SkipCard open agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      await act(async () => {
+        const confirmBtn = document.querySelector<HTMLButtonElement>('[data-testid="skip-card-on"]')!;
+        const cancelBtn = document.querySelector<HTMLButtonElement>('[data-testid="skip-card-cancel"]')!;
+        confirmBtn.click();
+        confirmBtn.click();
+        cancelBtn.click();
+      });
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(onCancel).not.toHaveBeenCalled();
+
+      // Transition to leaving: presses on the fading dialog do nothing.
+      await act(async () => {
+        root.render(
+          <SkipCard open={false} agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-testid="skip-card-on"]')?.click();
+        document.querySelector<HTMLButtonElement>('[data-testid="skip-card-cancel"]')?.click();
+      });
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(onCancel).not.toHaveBeenCalled();
+
+      // Reopen mid-fade: single-answer guard resets so Cancel answers once.
+      await act(async () => {
+        vi.advanceTimersByTime(50);
+      });
+      await act(async () => {
+        root.render(
+          <SkipCard open agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      await act(async () => {
+        const cancelBtn = document.querySelector<HTMLButtonElement>('[data-testid="skip-card-cancel"]')!;
+        cancelBtn.click();
+        cancelBtn.click();
+      });
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("fades inert for 150ms when closed with open={false}, releases focus and Escape at once, reopens cleanly, and skips fade under reduced motion", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    try {
+      const opener = document.createElement("button");
+      opener.type = "button";
+      document.body.append(opener);
+      opener.focus();
+
+      await act(async () => {
+        root.render(
+          <SkipCard open agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      expect(document.activeElement).toBe(document.querySelector('[data-testid="skip-card-cancel"]'));
+
+      // Closing returns focus immediately while keeping the inert leaving ghost for 150ms.
+      await act(async () => {
+        root.render(
+          <SkipCard open={false} agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      expect(document.activeElement).toBe(opener);
+      expect(document.querySelector('[data-testid="skip-card"]')).toBeNull();
+      const leaving = document.querySelector<HTMLElement>('[data-testid="skip-card-leaving"]');
+      expect(leaving?.hasAttribute("data-leaving")).toBe(true);
+      await key("Escape");
+      expect(onCancel).not.toHaveBeenCalled();
+
+      // Reopen while still fading: mounts fresh without being removed by the old timer.
+      await act(async () => {
+        vi.advanceTimersByTime(60);
+      });
+      await act(async () => {
+        root.render(
+          <SkipCard open agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      expect(document.querySelector('[data-testid="skip-card"]')).not.toBeNull();
+      expect(document.querySelector('[data-testid="skip-card-leaving"]')).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(document.querySelector('[data-testid="skip-card"]')).not.toBeNull();
+
+      // Reduced motion removes immediately on close.
+      vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(prefers-reduced-motion: reduce)" }));
+      await act(async () => {
+        root.render(
+          <SkipCard open={false} agent="claude" mode="bypassPermissions" scope="chat" onCancel={onCancel} onConfirm={onConfirm}>
+            <ChatSkipLines box={BOX} home="/Users/you" />
+          </SkipCard>,
+        );
+      });
+      expect(document.querySelector('[data-testid="skip-card"]')).toBeNull();
+      expect(document.querySelector('[data-testid="skip-card-leaving"]')).toBeNull();
+      opener.remove();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 });

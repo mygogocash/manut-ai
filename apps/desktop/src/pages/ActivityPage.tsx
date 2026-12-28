@@ -8,6 +8,7 @@
 // 237b): the page sends a name and the text, never a path. A host with no save command says "not yet", a failed save says so.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import "./mission.css";
+import "./libraryU6.css";
 import { hhmm, monthDay } from "../app/time";
 import { memberName } from "../lib/lead";
 import { t, type Key } from "../i18n";
@@ -616,6 +617,7 @@ export function ActivityView(p: ActivityViewProps) {
                   <span>{band.label}</span>
                   {band.date && <span>{band.date}</span>}
                 </div>
+                <div className="u6-act-card">
                 {d.events.map((e) => {
                   const st = statusTag(e.status);
                   const on = e.id === sel?.id;
@@ -645,6 +647,7 @@ export function ActivityView(p: ActivityViewProps) {
                     </div>
                   );
                 })}
+                </div>
               </section>
             );
           })}

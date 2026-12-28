@@ -12,7 +12,22 @@ import type { MemoryFact } from "../runtime/memory";
 import type { RoutineRow } from "../runtime/routines";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { HELPED_SHOP, OWN_SHOP } from "../runtime/mock/shops";
-import { CustomizeView, type MemoryPaneProps, type RoutinesPaneProps, type WordsPaneProps } from "./CustomizePage";
+import {
+  BUSINESS_RULES_START,
+  CustomizeView,
+  MAX_RULE_LEN,
+  businessRulesReduce,
+  focusRuleAfterClose,
+  normalizeRuleText,
+  readBusinessRules,
+  saveBusinessRules,
+  type BusinessRule,
+  type BusinessRulesPaneProps,
+  type BusinessRulesUi,
+  type MemoryPaneProps,
+  type RoutinesPaneProps,
+  type WordsPaneProps,
+} from "./CustomizePage";
 import { WORDS_START, type WordsUi } from "./routineWords";
 import { pinComputerZone } from "../lib/zone";
 import { LOADING, type Load } from "./load";
@@ -1416,6 +1431,174 @@ describe("item 237t: the card, the last run and Run it again, as drawn", () => {
         "routines.runs.unknown",
       ] as const) {
         expect(t(k, { member: "Ton", sent: 2, total: 3, when: "10:00", count: 10 }).trim(), `${l}:${k}`).not.toBe("");
+      }
+    }
+  });
+});
+
+describe("business rules (U6 Rules)", () => {
+  const rulesProps = (items: BusinessRule[], ui: Partial<BusinessRulesUi> = {}, over: Partial<BusinessRulesPaneProps> = {}): BusinessRulesPaneProps => ({
+    items,
+    ui: { ...BUSINESS_RULES_START, ...ui },
+    dispatch: noop,
+    onSaveAdd: noop,
+    onSaveEdit: noop,
+    onConfirmRemove: noop,
+    ...over,
+  });
+
+  it("shows the honest local-only empty state and the ask-first safety guardrail banner when ready", () => {
+    const html = draw(memoryPane(ready([]), { rules: rulesProps([]) }), routinesPane(ready([])));
+    expect(html).toContain('data-testid="business-rules"');
+    expect(words(between(html, "business-rules"))).toContain("Business rules");
+    expect(words(between(html, "business-rules"))).toContain("Saved on this computer for now.");
+    expect(words(between(html, "business-rules-empty"))).toContain("No business rules saved on this computer yet.");
+    expect(words(between(html, "business-rules-guard"))).toContain(
+      "Rules cannot change what asks you first. Sending, posting, paying and deleting still ask you every time.",
+    );
+  });
+
+  it("stays hidden while memory is loading or unavailable (for example, in a helper workspace)", () => {
+    const loading = draw(memoryPane(LOADING, { rules: rulesProps([]) }), routinesPane(ready([])));
+    expect(loading).not.toContain('data-testid="business-rules"');
+    const helper = draw(memoryPane({ kind: "unavailable", code: "owner_only", message: "Owner only." }, { rules: rulesProps([]) }), routinesPane(ready([])));
+    expect(helper).not.toContain('data-testid="business-rules"');
+  });
+
+  it("lists numbered rules with Edit and Remove, enforces maxLength, and supports add, edit, remove confirmation and error alert states", () => {
+    const items: BusinessRule[] = [
+      { id: "r1", text: "Never discount prices without asking" },
+      { id: "r2", text: "Deposit half on orders over 1,000 baht" },
+    ];
+    const listed = draw(memoryPane(ready([]), { rules: rulesProps(items) }), routinesPane(ready([])));
+    expect(count(listed, 'data-testid="business-rule"')).toBe(2);
+    expect(words(between(listed, "business-rules-list"))).toContain("1 Never discount prices without asking");
+    expect(words(between(listed, "business-rules-list"))).toContain("2 Deposit half on orders over 1,000 baht");
+
+    const adding = draw(memoryPane(ready([]), { rules: rulesProps(items, { ask: { kind: "add", draft: "Pack with bubble wrap" } }) }), routinesPane(ready([])));
+    expect(adding).toContain('data-testid="rule-add-form"');
+    expect(adding).toContain('value="Pack with bubble wrap"');
+    expect(adding).toContain(`maxLength="${MAX_RULE_LEN}"`);
+
+    const editing = draw(memoryPane(ready([]), { rules: rulesProps(items, { ask: { kind: "edit", id: "r1", draft: "Ask before any discount" } }) }), routinesPane(ready([])));
+    expect(editing).toContain('data-testid="rule-edit-form"');
+    expect(editing).toContain('value="Ask before any discount"');
+    expect(editing).toContain(`maxLength="${MAX_RULE_LEN}"`);
+
+    const removing = draw(memoryPane(ready([]), { rules: rulesProps(items, { ask: { kind: "remove", id: "r1" } }) }), routinesPane(ready([])));
+    expect(words(between(removing, "rule-remove-question"))).toContain("Remove this rule from this computer? You can add it again any time.");
+    expect(removing).toContain('data-testid="rule-remove-yes"');
+    expect(removing).toContain('data-testid="rule-remove-keep"');
+
+    const refused = draw(memoryPane(ready([]), { rules: rulesProps(items, { error: t("customize.rules.saveFailed") }) }), routinesPane(ready([])));
+    expect(refused).toMatch(/role="alert"[^>]*data-testid="rule-error"|data-testid="rule-error"[^>]*role="alert"/);
+    expect(words(between(refused, "rule-error"))).toContain("Could not save this rule on this computer.");
+  });
+
+  it("isolates saved rules per workspace, guards prototype keys, caps rule length, and reports storage write refusal", () => {
+    const bag = new Map<string, string>();
+    const store = {
+      getItem: (k: string) => bag.get(k) ?? null,
+      setItem: (k: string, v: string) => void bag.set(k, v),
+    };
+    expect(saveBusinessRules("ws-a", [{ id: "1", text: "Rule A" }], store)).toBe(true);
+    expect(saveBusinessRules("ws-b", [{ id: "2", text: "Rule B" }], store)).toBe(true);
+    expect(readBusinessRules("ws-a", store)).toEqual([{ id: "1", text: "Rule A" }]);
+    expect(readBusinessRules("ws-b", store)).toEqual([{ id: "2", text: "Rule B" }]);
+    expect(readBusinessRules("ws-c", store)).toEqual([]);
+    // Prototype-key safety: non-own keys like __proto__ and constructor never read from Object.prototype.
+    expect(readBusinessRules("__proto__", store)).toEqual([]);
+    expect(readBusinessRules("constructor", store)).toEqual([]);
+    expect(readBusinessRules("toString", store)).toEqual([]);
+
+    // Oversized stored rules above MAX_RULE_LEN are dropped on read.
+    bag.set("manut.businessRules.v1", JSON.stringify({ "ws-a": [{ id: "ok", text: "Valid rule" }, { id: "long", text: "x".repeat(MAX_RULE_LEN + 1) }] }));
+    expect(readBusinessRules("ws-a", store)).toEqual([{ id: "ok", text: "Valid rule" }]);
+
+    // Malformed JSON never throws, and unavailable or refusing storage returns false so the UI can alert the owner.
+    bag.set("manut.businessRules.v1", "{bad-json");
+    expect(readBusinessRules("ws-a", store)).toEqual([]);
+    expect(saveBusinessRules("ws-a", [{ id: "1", text: "Rule A" }], null)).toBe(false);
+    const refusing = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("storage full");
+      },
+    };
+    expect(readBusinessRules("ws-a", refusing)).toEqual([]);
+    expect(saveBusinessRules("ws-a", [{ id: "1", text: "Rule A" }], refusing)).toBe(false);
+
+    // Reducer transitions including closeWithError and normalization.
+    expect(normalizeRuleText("  No   Discounts ")).toBe("no discounts");
+    let st = businessRulesReduce(BUSINESS_RULES_START, { type: "openAdd" });
+    st = businessRulesReduce(st, { type: "draft", text: "Keep receipts" });
+    st = businessRulesReduce(st, { type: "error", message: "Duplicate" });
+    expect(st).toEqual({ ask: { kind: "add", draft: "Keep receipts" }, error: "Duplicate" });
+    expect(businessRulesReduce(st, { type: "closeWithError", message: "Save failed" })).toEqual({ ask: null, error: "Save failed" });
+    expect(businessRulesReduce(st, { type: "cancel" })).toEqual(BUSINESS_RULES_START);
+  });
+
+  it("restores keyboard focus cleanly when closing Add, Edit, or Remove confirmation", () => {
+    const focused: string[] = [];
+    const makeEl = (name: string) => ({ focus: () => void focused.push(name) });
+    const rowControls: Record<string, Record<string, ReturnType<typeof makeEl>>> = {
+      r1: {
+        '[data-testid="rule-edit"]': makeEl("r1-edit"),
+        '[data-testid="rule-remove"]': makeEl("r1-remove"),
+      },
+    };
+    const scope = {
+      querySelector: (sel: string) => {
+        if (sel === '[data-testid="rule-add-open"]') return makeEl("add-open");
+        const m = /^\[data-rule="([^"]+)"\]$/.exec(sel);
+        if (m && rowControls[m[1]]) {
+          const map = rowControls[m[1]];
+          return { querySelector: (sub: string) => map[sub] ?? null };
+        }
+        return null;
+      },
+    };
+    vi.stubGlobal("document", {
+      querySelector: (sel: string) => (sel === '[data-testid="business-rules"]' ? scope : null),
+    });
+    vi.stubGlobal("requestAnimationFrame", (fn: () => void) => {
+      fn();
+      return 1;
+    });
+    try {
+      focusRuleAfterClose({ kind: "add", draft: "" }, "cancel");
+      focusRuleAfterClose({ kind: "edit", id: "r1", draft: "x" }, "cancel");
+      focusRuleAfterClose({ kind: "remove", id: "r1" }, "cancel");
+      focusRuleAfterClose({ kind: "remove", id: "r1" }, "removed");
+      focusRuleAfterClose({ kind: "edit", id: "missing", draft: "x" }, "saved");
+      expect(focused).toEqual(["add-open", "r1-edit", "r1-remove", "add-open", "add-open"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("carries every business rule string across all five locales", () => {
+    for (const l of LANGS) {
+      setLang(l);
+      for (const k of [
+        "customize.rules.title",
+        "customize.rules.hint",
+        "customize.rules.add",
+        "customize.rules.label",
+        "customize.rules.placeholder",
+        "customize.rules.empty",
+        "customize.rules.edit",
+        "customize.rules.remove",
+        "customize.rules.removeAsk",
+        "customize.rules.removeYes",
+        "customize.rules.guard",
+        "customize.rules.duplicate",
+        "customize.rules.tooLong",
+        "customize.rules.saveFailed",
+      ] as const) {
+        expect(t(k, { max: MAX_RULE_LEN }).trim(), `${l}:${k}`).not.toBe("");
       }
     }
   });

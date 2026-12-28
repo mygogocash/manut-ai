@@ -7,4 +7,19 @@ export const customize = {
   // Customize › Connections: this Mac as one of the workspace's outposts (src/pages/OutpostPane.tsx, src/runtime/http/outpost.ts)
   "customize.tab.memory": "Memory and routines",
   "customize.tab.connections": "Connections",
+  // Business rules (U6): workspace-wide standing guidance saved locally for now, never loosening ask-first approvals
+  "customize.rules.title": "Business rules",
+  "customize.rules.hint": "Saved on this computer for now. These rules will apply to your team automatically once team-rule syncing is connected.",
+  "customize.rules.add": "Add rule",
+  "customize.rules.label": "Rule for your team",
+  "customize.rules.placeholder": "For example: Never discount prices without asking",
+  "customize.rules.empty": "No business rules saved on this computer yet. Add one now so it is ready once team-rule syncing is connected.",
+  "customize.rules.edit": "Edit",
+  "customize.rules.remove": "Remove",
+  "customize.rules.removeAsk": "Remove this rule from this computer? You can add it again any time.",
+  "customize.rules.removeYes": "Remove rule",
+  "customize.rules.guard": "Rules cannot change what asks you first. Sending, posting, paying and deleting still ask you every time.",
+  "customize.rules.duplicate": "Your team already has this rule.",
+  "customize.rules.tooLong": "Keep a rule under {max} characters.",
+  "customize.rules.saveFailed": "Could not save this rule on this computer. Your change is kept for now, but it may not stay after you close the app.",
 };

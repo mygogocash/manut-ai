@@ -1,5 +1,6 @@
-// The phone's share sheet for a cloud chat (item 331d; docs/decisions/331d-share-link-rest.md): a motionless `.pf-sheet.mo-fade`
-// as RemoveChatSheet.tsx and AskSheet.tsx are (shellCss.test.ts rule 4).
+// The phone's share sheet for a cloud chat (item 331d; docs/decisions/331d-share-link-rest.md): renders with
+// `.pf-sheet.pf-drag-sheet.mo-fade` so it follows the finger 1:1 on drag, springs back with Glide below 45% / 0.5 px/ms,
+// and slides down in at most 250 ms on close (unlike AskSheet.tsx, which uses `.pf-sheet` alone and stays still).
 //
 // Opening it asks the server for the share ask (`chatLinkAsk`, through `ChatShareApi`) and shows exactly what its yes allows:
 // the title the link will show, how many messages it carries, whether amounts and names are in it, and who may open it for
@@ -7,13 +8,13 @@
 // is said only when that answer carries the link's address. A lost answer is "we could not confirm": the sheet reads the open
 // links again before offering anything, and a second answer names the same ask, which the server settles once.
 import { Button, Pulse } from "@manut/ui-kit";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CloudShareAsk } from "../cloud/client";
 import type { ChatShareApi, ShareDone } from "../cloud/shareChat";
 import { fill } from "../strings/frame";
 import { shareChatEn, type ShareChatWords } from "../strings/shareChat";
 import { keepTab } from "./AskSheet";
-import { useSwipe } from "./hooks";
+import { useSheetDrag, useSheetExit } from "./hooks";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -44,6 +45,10 @@ export interface ShareChatSheetProps {
   onSessionEnded?: (reason: "signed_out" | "session_ended") => void;
   /** Where focus goes on close when the opener is gone or inert. */
   fallbackFocus?: () => HTMLElement | null;
+  /** Controlled leaving flag set by `PhoneFrame` during the <= 250 ms slide-down exit. */
+  leaving?: boolean | undefined;
+  /** Called when a controlled leaving transition ends early on `transitionend`. */
+  onExited?: (() => void) | undefined;
   close: () => void;
 }
 
@@ -56,16 +61,30 @@ function lastsOf(w: ShareChatWords, ms: number): string {
   return fill(w.lastsHours, { count: Math.max(1, Math.round(ms / HOUR_MS)) });
 }
 
-export function ShareChatSheet({ chat, workspace, api, online, words: w = shareChatEn, onSessionEnded, fallbackFocus, close }: ShareChatSheetProps) {
+export function ShareChatSheet({ chat, workspace, api, online, words: w = shareChatEn, onSessionEnded, fallbackFocus, leaving, onExited, close }: ShareChatSheetProps) {
   const [phase, setPhase] = useState<SharePhase>({ kind: "asking" });
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const box = useRef<HTMLElement>(null);
+  const scrim = useRef<HTMLDivElement>(null);
+  const grab = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const linkField = useRef<HTMLInputElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const restoredFocusRef = useRef(false);
+  const leavingInitRef = useRef(leaving === true);
   const base = useId();
   const titleId = `${base}-title`;
   const detailId = `${base}-detail`;
+
+  const { closing, closingRef, requestClose } = useSheetExit(box, scrim, { leaving, close, onExited });
+  const isLeaving = () => closing || closingRef.current;
+  const blockClosingEvent = (e: { preventDefault(): void; stopPropagation(): void }) => {
+    if (!isLeaving()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
   // A late answer after close, unmount, a workspace switch or a new ask changes nothing: every step takes the generation
   // before its first await and drops its result unless that generation is still the latest (rule 1).
@@ -105,36 +124,65 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
   };
 
   const shut = () => {
-    if (busyRef.current !== null) return;
+    if (busyRef.current !== null || isLeaving()) return;
     genRef.current += 1;
-    closeRef.current();
+    requestClose();
   };
-  const swipe = useSwipe((way) => {
-    if (way === "down") shut();
+  const drag = useSheetDrag({
+    direction: "down",
+    surface: box,
+    scrim,
+    scroller: body,
+    handle: grab,
+    enabled: busy === null && !closing,
+    onComplete: shut,
   });
 
+  const restoreFocusOnce = useCallback(() => {
+    if (restoredFocusRef.current) return;
+    const usable = (el: HTMLElement | null | undefined): el is HTMLElement =>
+      !!el?.isConnected && !el.closest("[inert], [hidden]") && !(el instanceof HTMLButtonElement && el.disabled);
+    if (usable(openerRef.current)) {
+      restoredFocusRef.current = true;
+      openerRef.current.focus();
+      return;
+    }
+    const fallback = fallbackRef.current?.();
+    if (usable(fallback)) {
+      restoredFocusRef.current = true;
+      fallback.focus();
+    }
+  }, []);
+
   // Focus the sheet as it opens, so a screen reader reads the title and what would be shared first, and give focus back to
-  // the opener on every close, or to the host's fallback when the opener is gone.
+  // the opener as soon as closing begins (or on unmount if still needed).
   useEffect(() => {
     liveRef.current = true;
     const sheetEl = box.current;
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    sheetEl?.focus();
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    restoredFocusRef.current = false;
+    if (!leavingInitRef.current) sheetEl?.focus();
     return () => {
       liveRef.current = false;
       genRef.current += 1;
-      const usable = (el: HTMLElement | null | undefined): el is HTMLElement =>
-        !!el?.isConnected && !el.closest("[inert], [hidden]") && !(el instanceof HTMLButtonElement && el.disabled);
-      if (usable(before)) before.focus();
-      else {
-        const fallback = fallbackRef.current?.();
-        if (usable(fallback)) fallback.focus();
+      if (
+        !restoredFocusRef.current &&
+        (document.activeElement === null || document.activeElement === document.body || sheetEl?.contains(document.activeElement))
+      ) {
+        restoreFocusOnce();
       }
     };
-  }, []);
+  }, [restoreFocusOnce]);
+
+  useLayoutEffect(() => {
+    if (!closing) return;
+    genRef.current += 1;
+    restoreFocusOnce();
+  }, [closing, restoreFocusOnce]);
 
   /** Opens a new ask (and reads the chat's open links beside it, for a lost answer to compare with). */
   const askNow = () => {
+    if (isLeaving()) return;
     const mine = ++genRef.current;
     busyRef.current = null;
     setBusy(null);
@@ -160,11 +208,12 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
   const askRef = useRef(askNow);
   askRef.current = askNow;
   useEffect(() => {
+    if (leaving) return;
     askRef.current();
     return () => {
       genRef.current += 1;
     };
-  }, [chat.id, workspace, api]);
+  }, [chat.id, workspace, api, leaving]);
 
   /** After a lost answer: read the chat's open links again and compare them with before the decision. */
   const check = async (ask: CloudShareAsk, mine: number) => {
@@ -184,7 +233,7 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
   };
 
   const decide = async (approve: boolean) => {
-    if (busyRef.current !== null || !onlineRef.current || phase.kind !== "shown") return;
+    if (isLeaving() || busyRef.current !== null || !onlineRef.current || phase.kind !== "shown") return;
     const mine = genRef.current;
     const { ask } = phase;
     const kind: Busy = approve ? "confirm" : "decline";
@@ -252,12 +301,13 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
   };
 
   const checkAgain = () => {
-    if (phase.kind !== "unknown" || phase.checking) return;
+    if (isLeaving() || phase.kind !== "unknown" || phase.checking) return;
     keepFocusInSheet();
     void check(phase.ask, genRef.current);
   };
 
   const copy = async (url: string) => {
+    if (isLeaving()) return;
     const mine = genRef.current;
     let copied = false;
     try {
@@ -279,12 +329,21 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
 
   return (
     <>
-      <div className="pf-scrim pf-sheet-scrim mo-fade" data-open aria-hidden="true" onClick={shut} data-testid="phone-share-scrim" />
+      <div
+        ref={scrim}
+        className="pf-scrim pf-sheet-scrim mo-fade"
+        data-open={!closing || undefined}
+        aria-hidden="true"
+        onClick={closing ? undefined : shut}
+        data-testid="phone-share-scrim"
+      />
       <section
         ref={box}
-        className="pf-sheet mo-fade"
+        className="pf-sheet pf-drag-sheet mo-fade"
         role="dialog"
-        aria-modal="true"
+        aria-modal={!closing || undefined}
+        aria-hidden={closing || undefined}
+        inert={closing || undefined}
         aria-labelledby={titleId}
         aria-describedby={detailId}
         aria-busy={sending || undefined}
@@ -292,15 +351,20 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
         data-testid="phone-share-sheet"
         data-chat={chat.id}
         data-phase={phase.kind}
+        onClickCapture={blockClosingEvent}
+        onKeyDownCapture={blockClosingEvent}
+        onPointerDownCapture={blockClosingEvent}
         onKeyDown={(e) => {
+          if (isLeaving()) return;
           if (e.key === "Escape") {
             e.stopPropagation();
             shut();
           } else keepTab(e, box.current);
         }}
+        {...drag}
       >
-        <div className="pf-sheet-grab" aria-hidden="true" {...swipe} />
-        <div className="pf-sheet-body">
+        <div ref={grab} className="pf-sheet-grab" aria-hidden="true" data-testid="phone-share-grab" />
+        <div ref={body} className="pf-sheet-body">
           <div className="pf-sheet-ask">
             <h2 id={titleId} className="pf-sheet-title">
               {title}
@@ -364,9 +428,9 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
             <>
               <Button
                 kind="primary"
-                busy={busy === "confirm"}
+                busy={!closing && busy === "confirm"}
                 busyLabel={w.confirming}
-                disabled={!online || (sending && busy !== "confirm")}
+                disabled={closing || !online || (sending && busy !== "confirm")}
                 onClick={() => void decide(true)}
                 testId="phone-share-confirm"
               >
@@ -374,9 +438,9 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
               </Button>
               <Button
                 kind="secondary"
-                busy={busy === "decline"}
+                busy={!closing && busy === "decline"}
                 busyLabel={w.declining}
-                disabled={!online || (sending && busy !== "decline")}
+                disabled={closing || !online || (sending && busy !== "decline")}
                 onClick={() => void decide(false)}
                 testId="phone-share-decline"
               >
@@ -385,21 +449,21 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
             </>
           )}
           {phase.kind === "made" && (
-            <Button kind="primary" onClick={() => void copy(phase.url)} testId="phone-share-copy">
+            <Button kind="primary" disabled={closing} onClick={() => void copy(phase.url)} testId="phone-share-copy">
               {w.copy}
             </Button>
           )}
           {phase.kind === "unknown" && (
-            <Button kind="secondary" busy={phase.checking} busyLabel={w.checking} onClick={checkAgain} testId="phone-share-check">
+            <Button kind="secondary" disabled={closing} busy={!closing && phase.checking} busyLabel={w.checking} onClick={checkAgain} testId="phone-share-check">
               {w.checkAgain}
             </Button>
           )}
           {(phase.kind === "changed" || (phase.kind === "failed" && phase.askAgain)) && (
-            <Button kind="secondary" disabled={!online} onClick={() => askNow()} testId="phone-share-ask-again">
+            <Button kind="secondary" disabled={closing || !online} onClick={() => askNow()} testId="phone-share-ask-again">
               {w.askAgain}
             </Button>
           )}
-          <Button kind="quiet" disabled={sending} onClick={shut} testId="phone-share-later">
+          <Button kind="quiet" disabled={closing || sending} onClick={shut} testId="phone-share-later">
             {phase.kind === "shown" || phase.kind === "asking" ? w.later : w.close}
           </Button>
         </div>

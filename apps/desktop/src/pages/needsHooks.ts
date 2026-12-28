@@ -4,7 +4,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { answeredToday, answersVersion, nextDayStartIn, subscribeAnswers } from "../app/answers";
 import { OPENED_HOLD_MS } from "../chat/cards/MessageBox";
+import {
+  foldCardElement,
+  readMotionTokens,
+  safeAnimate,
+  sanitiseFoldGhost,
+  SLIDE_ANIM_ID,
+  SLIDE_GRACE_MS,
+  SLIDE_OFFSET_ATTR,
+  translateYOf,
+  type CardMotionTokens,
+} from "../chat/cards/Cards.slot";
 import { kitAnswered } from "../code/kitAsks";
+import { prefersReducedMotion } from "../lib/reducedMotion";
 import { workspaceZone } from "../lib/zone";
 import { getStore, type AppState, type Ask } from "../state/store";
 import { arrange, askRowKey, asksRead, holdEnded, keysAreTheirs, memberKey, movedFrom, movedTo, stepOf, type Arrangement, type Asker, type AsksRead, type Held, type OpenAsk } from "./needsStates";
@@ -145,70 +157,421 @@ const MOVED = "data-moved";
 /** A card no further than this from where it was, in px, has not moved: a zoomed window rounds a place differently from one time to the next. */
 const SAME_PLACE = 1;
 
-/** How far down the list a card is, by the list itself. `offsetTop` counts from the nearest ancestor that places what is in it, and the page's
- *  body is one only while it fades in, so it changed as the fade ended though nothing had moved, and the first press on the page was lost. */
-const placeIn = (list: HTMLElement, card: HTMLElement): number => card.getBoundingClientRect().top - list.getBoundingClientRect().top;
+/** How far down the list a card rests in layout, without counting any running translateY transform on the card.
+ *  Uses getBoundingClientRect relative to the list (not offsetTop, whose offsetParent shifts when the page body's
+ *  arrival fade finishes) and subtracts the card's active vertical transform so a mid-slide measurement never sees
+ *  a sliding card as having moved again or restarts its hold. */
+export const placeIn = (list: HTMLElement, card: HTMLElement): number =>
+  card.getBoundingClientRect().top - translateYOf(card) - list.getBoundingClientRect().top;
 
-/** No press lands on a card in the moment after it moved under the pointer, first came, or began to ask something else (item 380d). An answer
- *  closes its card to one line and the next card comes up into its place, so the second press of a double click, or a press that was on its way
- *  as an earlier answer landed, would say yes to an ask nobody had read. For as long as a long message is held after it opens
- *  (`OPENED_HOLD_MS`) such a press does nothing: every card is held when an ask ends, since a page scrolled to its end moves the cards above it
- *  too, and otherwise the ones that moved or ask something else now (needsStates.ts `askTurn`).
+interface HoldRecord {
+  gen: number;
+  anim: Animation | null;
+  slideTimer: ReturnType<typeof setTimeout> | null;
+  holdTimer: ReturnType<typeof setTimeout> | null;
+  sliding: boolean;
+}
+
+interface ElementSnap {
+  readonly source: HTMLElement;
+  readonly preClone: HTMLElement | null;
+  readonly width: number;
+  readonly height: number;
+  readonly radius: string;
+  readonly turn: string | undefined;
+}
+
+interface LiSnap {
+  main: ElementSnap | null;
+  followup: ElementSnap | null;
+}
+
+const OPEN_MAIN_CARD = '.need-ask > .card:not([data-testid="card-batch-summary"]):not([data-testid="card-send-failed"])';
+const OPEN_FOLLOWUP_CARD = '.card-batch-followup > .card:not([data-testid="card-send-failed"])';
+const SETTLED_MAIN_TARGET = '[data-testid="card-line"], [data-testid="card-batch-summary"]';
+
+function consumeSlideOffset(li: HTMLElement): number {
+  const raw = li.getAttribute(SLIDE_OFFSET_ATTR);
+  if (raw === null) return 0;
+  li.removeAttribute(SLIDE_OFFSET_ATTR);
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function scrollPortOf(list: HTMLElement): { scrollTop: number; top: number } {
+  let el: HTMLElement | null = list.parentElement;
+  while (el) {
+    const oy = typeof getComputedStyle === "function" ? getComputedStyle(el).overflowY : "";
+    if (oy === "auto" || oy === "scroll" || oy === "overlay") {
+      return { scrollTop: el.scrollTop, top: el.getBoundingClientRect().top };
+    }
+    el = el.parentElement;
+  }
+  const scroller = list.ownerDocument.scrollingElement;
+  return { scrollTop: scroller ? scroller.scrollTop : 0, top: 0 };
+}
+
+/** True when a grouped batch row had at least one more reply transition to ended than on the previous render. */
+function hasMoreEnded(prev: string | undefined, next: string | undefined): boolean {
+  if (prev === undefined || next === undefined || prev === next) return false;
+  const count = (s: string) => s.split("|").filter((part) => part === "ended").length;
+  return count(next) > count(prev);
+}
+
+/** No press lands on a card while it slides or in the moment after it stops, first came, or began to ask something else
+ *  (items 380d and M2). An answered card folds to its one line in Move time (360 ms) and the waiting cards below glide up
+ *  into the space with Move and no bounce. Throughout the slide, and for `OPENED_HOLD_MS` (700 ms) after the slide ends
+ *  or is cancelled (never from when it began), pointer presses and number keys do nothing on those cards while their
+ *  buttons stay visibly fainter via `data-moved`. Every card is held when an ask ends, since a page scrolled to its end
+ *  moves the cards above it too, and otherwise the ones that moved or ask something else now (needsStates.ts `askTurn`).
  *
- *  Only a press that aims at a place is held: a pointer's, and a number key, which answers whichever card has the focus. Enter and Space
- *  press the one button the person put the focus on, wherever it has gone since. A key held down is one press, as on the card itself, so what
- *  it repeats never reaches the next card. Text being typed, an open menu and a dialog keep their keys.
+ *  Only a press that aims at a place is held: a pointer's, and a number key, which answers whichever card has the focus.
+ *  Enter and Space press the one button the person put the focus on, wherever it has gone since. A key held down is one
+ *  press, as on the card itself, so what it repeats never reaches the next card. Text being typed, an open menu and a
+ *  dialog keep their keys.
  *
- *  `waiting` is what each row that still waits asks, by the row's key. The mark is on the element, not in the page's state, so nothing is drawn
- *  again for it. */
-export function useStillCards(root: RefObject<HTMLElement | null>, waiting: ReadonlyMap<string, string>) {
-  const seenAs = useRef(new WeakMap<HTMLElement, { readonly place: number; readonly turn: string | undefined }>());
-  const timers = useRef(new Map<HTMLElement, ReturnType<typeof setTimeout>>());
+ *  `waiting` is what each row that still waits asks, by the row's key. The mark is on the element, not in the page's
+ *  state, so nothing is drawn again for it. If an animation is missing or fails, the hold still runs on a timer. */
+export function useStillCards(root: RefObject<HTMLElement | null>, waiting: ReadonlyMap<string, string>, workspace?: string) {
+  const seenAs = useRef(new WeakMap<HTMLElement, { readonly place: number; readonly height: number; readonly turn: string | undefined }>());
+  const holds = useRef(new Map<HTMLElement, HoldRecord>());
+  const cardSnaps = useRef(new WeakMap<HTMLElement, LiSnap>());
+  const foldCleanups = useRef(new Set<() => void>());
+  const lastListTop = useRef<number | null>(null);
   const asks = useRef(waiting);
-  const look = useCallback(
-    (every = false) => {
-      const list = root.current;
-      if (!list) return;
-      for (const li of list.querySelectorAll<HTMLElement>(CARD)) {
-        const place = placeIn(list, li);
-        const turn = asks.current.get(li.dataset.ask ?? "");
-        const was = seenAs.current.get(li);
-        if (!every && was && was.turn === turn && Math.abs(place - was.place) <= SAME_PLACE) continue;
-        seenAs.current.set(li, { place, turn });
-        li.setAttribute(MOVED, "");
-        clearTimeout(timers.current.get(li));
-        timers.current.set(
-          li,
-          setTimeout(() => {
-            li.removeAttribute(MOVED);
-            timers.current.delete(li);
-          }, OPENED_HOLD_MS),
-        );
+
+  const clearFolds = useCallback(() => {
+    for (const clean of [...foldCleanups.current]) clean();
+    foldCleanups.current.clear();
+  }, []);
+
+  const cancelHoldWork = (rec: HoldRecord) => {
+    if (rec.slideTimer !== null) {
+      clearTimeout(rec.slideTimer);
+      rec.slideTimer = null;
+    }
+    if (rec.holdTimer !== null) {
+      clearTimeout(rec.holdTimer);
+      rec.holdTimer = null;
+    }
+    if (rec.anim) {
+      const anim = rec.anim;
+      rec.anim = null;
+      try {
+        anim.cancel();
+      } catch {
+        // Ignore already-cancelled animations during interruption or unmount.
+      }
+    }
+    rec.sliding = false;
+  };
+
+  const ensureHold = (li: HTMLElement): HoldRecord => {
+    let rec = holds.current.get(li);
+    if (!rec) {
+      rec = { gen: 0, anim: null, slideTimer: null, holdTimer: null, sliding: false };
+      holds.current.set(li, rec);
+    }
+    return rec;
+  };
+
+  const armHoldTimer = useCallback((li: HTMLElement, rec: HoldRecord, gen: number) => {
+    if (rec.holdTimer !== null) clearTimeout(rec.holdTimer);
+    rec.holdTimer = setTimeout(() => {
+      if (rec.gen !== gen) return;
+      rec.holdTimer = null;
+      li.removeAttribute(MOVED);
+      holds.current.delete(li);
+    }, OPENED_HOLD_MS);
+  }, []);
+
+  const holdStill = useCallback(
+    (li: HTMLElement) => {
+      const rec = ensureHold(li);
+      const gen = (rec.gen += 1);
+      cancelHoldWork(rec);
+      li.setAttribute(MOVED, "");
+      armHoldTimer(li, rec, gen);
+    },
+    [armHoldTimer],
+  );
+
+  const slideAndHold = useCallback(
+    (li: HTMLElement, dy: number, tokens: CardMotionTokens) => {
+      const rec = ensureHold(li);
+      const gen = (rec.gen += 1);
+      cancelHoldWork(rec);
+      li.setAttribute(MOVED, "");
+      rec.sliding = true;
+
+      const finishSlide = () => {
+        if (rec.gen !== gen || !rec.sliding) return;
+        rec.sliding = false;
+        const stray = rec.anim;
+        rec.anim = null;
+        if (rec.slideTimer !== null) {
+          clearTimeout(rec.slideTimer);
+          rec.slideTimer = null;
+        }
+        if (stray && stray.playState === "running") {
+          try {
+            stray.cancel();
+          } catch {
+            // Ignore animations that already settled before the timer fired.
+          }
+        }
+        armHoldTimer(li, rec, gen);
+      };
+
+      const anim = safeAnimate(
+        li,
+        [{ transform: `translateY(${dy}px)` }, { transform: "none" }],
+        { duration: tokens.moveMs, easing: tokens.moveEasing, fill: "none" },
+        tokens.plainEasing,
+      );
+      if (!anim) {
+        finishSlide();
+        return;
+      }
+      anim.id = SLIDE_ANIM_ID;
+      rec.anim = anim;
+
+      if (typeof anim.finished?.then === "function") {
+        // Fallback timer guarantees the post-slide hold always starts even if a WAAPI finished promise never settles.
+        rec.slideTimer = setTimeout(finishSlide, tokens.moveMs + SLIDE_GRACE_MS);
+        void anim.finished.then(finishSlide, finishSlide);
+      } else {
+        rec.slideTimer = setTimeout(finishSlide, tokens.moveMs);
       }
     },
-    [root],
+    [armHoldTimer],
   );
+
+  const captureSnaps = useCallback((list: HTMLElement, forceGroupedClone = false) => {
+    for (const li of list.querySelectorAll<HTMLElement>(CARD)) {
+      const turn = asks.current.get(li.dataset.ask ?? "");
+      const prev = cardSnaps.current.get(li);
+      const mainEl = li.querySelector<HTMLElement>(OPEN_MAIN_CARD);
+      let main: ElementSnap | null = null;
+      if (mainEl) {
+        const rect = mainEl.getBoundingClientRect();
+        if (rect.height > 0 && rect.width > 0) {
+          const isGroupedCard = mainEl.dataset.testid === "card-grouped-reply";
+          const radius = typeof getComputedStyle === "function" ? getComputedStyle(mainEl).borderRadius : "";
+          const prevMain = prev?.main;
+          const prevClone = prevMain?.preClone ?? null;
+          const reuseClone =
+            isGroupedCard &&
+            !forceGroupedClone &&
+            prevClone !== null &&
+            prevMain?.source === mainEl &&
+            prevMain.turn === turn &&
+            Math.abs(prevMain.height - rect.height) <= SAME_PLACE &&
+            Math.abs(prevMain.width - rect.width) <= SAME_PLACE;
+          main = {
+            source: mainEl,
+            // GroupedReplyCard reuses its outer div element when flipping to its summary, so pre-clone its open visual state.
+            preClone: isGroupedCard ? (reuseClone ? prevClone : sanitiseFoldGhost(mainEl)) : null,
+            width: rect.width,
+            height: rect.height,
+            radius,
+            turn,
+          };
+        }
+      }
+
+      const followupEl = li.querySelector<HTMLElement>(OPEN_FOLLOWUP_CARD);
+      let followup: ElementSnap | null = null;
+      if (followupEl) {
+        const rect = followupEl.getBoundingClientRect();
+        if (rect.height > 0 && rect.width > 0) {
+          const radius = typeof getComputedStyle === "function" ? getComputedStyle(followupEl).borderRadius : "";
+          followup = { source: followupEl, preClone: null, width: rect.width, height: rect.height, radius, turn };
+        }
+      }
+
+      cardSnaps.current.set(li, { main, followup });
+    }
+  }, []);
+
+  const look = useCallback(
+    (every = false, forceGroupedClone = false) => {
+      const list = root.current;
+      if (!list) return;
+      const reduced = prefersReducedMotion();
+      const tokens = readMotionTokens(list.ownerDocument);
+      const listRect = list.getBoundingClientRect();
+      const prevListTop = lastListTop.current;
+      const anchorShift = prevListTop === null ? 0 : listRect.top - prevListTop;
+      lastListTop.current = listRect.top;
+      const port = scrollPortOf(list);
+      let foldedAbove = false;
+      let offscreenShrunk = 0;
+
+      for (const li of list.querySelectorAll<HTMLElement>(CARD)) {
+        const savedOffset = consumeSlideOffset(li);
+        const currentTy = translateYOf(li);
+        const liRect = li.getBoundingClientRect();
+        const place = liRect.top - currentTy - listRect.top;
+        const height = liRect.height;
+        const turn = asks.current.get(li.dataset.ask ?? "");
+        const was = seenAs.current.get(li);
+        const priorOffset = currentTy + savedOffset;
+        const prevBottom = prevListTop !== null && was ? prevListTop + was.place + was.height : null;
+        const wasAbovePort =
+          port.scrollTop > 0 &&
+          ((prevBottom !== null && prevBottom <= port.top + SAME_PLACE) || (was !== undefined && liRect.bottom <= port.top + SAME_PLACE));
+
+        // Fold any visible open card inside this row that just settled to its line (or completed batch summary).
+        const snap = cardSnaps.current.get(li);
+        if (snap && !reduced && tokens.moveMs > 0) {
+          const hasOpenEditor = li.querySelector('[data-testid="card-change-words"]') !== null;
+          const isEnded = li.querySelector('[data-testid="needs-ended"]') !== null;
+          if (snap.main && !hasOpenEditor && isEnded) {
+            const target = li.querySelector<HTMLElement>(SETTLED_MAIN_TARGET);
+            const stillOpenMain = li.querySelector<HTMLElement>(OPEN_MAIN_CARD);
+            if (target && !stillOpenMain) {
+              foldedAbove = true;
+              if (!wasAbovePort) {
+                const ghost = snap.main.preClone ?? sanitiseFoldGhost(snap.main.source);
+                let clean: (() => void) | null = null;
+                clean = foldCardElement({
+                  host: list,
+                  ghost,
+                  oldWidth: snap.main.width,
+                  oldHeight: snap.main.height,
+                  oldRadius: snap.main.radius,
+                  target,
+                  tokens,
+                  onDone: () => {
+                    if (clean) foldCleanups.current.delete(clean);
+                  },
+                });
+                if (clean) foldCleanups.current.add(clean);
+              }
+            }
+          }
+          if (snap.followup && !hasOpenEditor) {
+            const followupBox = li.querySelector<HTMLElement>(".card-batch-followup");
+            const followupLine = followupBox?.querySelector<HTMLElement>('[data-testid="card-line"]');
+            const followupStillOpen = followupBox?.querySelector<HTMLElement>('.card:not([data-testid="card-send-failed"])');
+            if (followupLine && !followupStillOpen) {
+              foldedAbove = true;
+              if (!wasAbovePort) {
+                const ghost = sanitiseFoldGhost(snap.followup.source);
+                let clean: (() => void) | null = null;
+                clean = foldCardElement({
+                  host: list,
+                  ghost,
+                  oldWidth: snap.followup.width,
+                  oldHeight: snap.followup.height,
+                  oldRadius: snap.followup.radius,
+                  target: followupLine,
+                  tokens,
+                  onDone: () => {
+                    if (clean) foldCleanups.current.delete(clean);
+                  },
+                });
+                if (clean) foldCleanups.current.add(clean);
+              }
+            }
+          }
+        }
+
+        const layoutDy = was ? was.place - place : 0;
+        const movedInLayout = was !== undefined && Math.abs(layoutDy) > SAME_PLACE;
+        const turnChanged = was !== undefined && was.turn !== turn;
+        const needsResume = Math.abs(savedOffset) > SAME_PLACE;
+        const isNew = was === undefined;
+
+        if (!every && !isNew && !movedInLayout && !turnChanged && !needsResume) {
+          if (was && Math.abs(was.height - height) > SAME_PLACE) {
+            seenAs.current.set(li, { place, height, turn });
+            if (wasAbovePort && was.height > height) offscreenShrunk += was.height - height;
+          }
+          continue;
+        }
+
+        seenAs.current.set(li, { place, height, turn });
+
+        // Subtract browser scroll-anchoring compensation (whether already applied or pending for off-screen rows that
+        // just shrank above the scrollport) so a card pinned on screen by scroll anchoring never gets a spurious slide.
+        let visualDy = 0;
+        if (movedInLayout || needsResume) {
+          const effectiveAnchor = layoutDy > 0 ? Math.max(Math.max(0, anchorShift), Math.min(port.scrollTop, offscreenShrunk)) : 0;
+          const compensated = layoutDy > 0 ? Math.max(0, layoutDy - effectiveAnchor) : layoutDy;
+          visualDy = compensated + priorOffset;
+        }
+
+        if (wasAbovePort && was && was.height - height > SAME_PLACE) {
+          offscreenShrunk += was.height - height;
+        }
+
+        const existing = holds.current.get(li);
+        // Only glide waiting asks upward when an ask above them ended/folded (or resuming such a slide); downward shifts
+        // from headers, notices, or an open editor stay still in place and are still held via data-moved.
+        if (visualDy > SAME_PLACE && (every || needsResume || foldedAbove) && !reduced && tokens.moveMs > 0) {
+          slideAndHold(li, visualDy, tokens);
+        } else if (existing?.sliding && !reduced && tokens.moveMs > 0) {
+          // Still sliding (for example, words changed mid-slide): stay marked held so the full 700 ms begins when the slide stops.
+          li.setAttribute(MOVED, "");
+        } else {
+          holdStill(li);
+        }
+      }
+
+      captureSnaps(list, forceGroupedClone);
+    },
+    [root, slideAndHold, holdStill, captureSnaps],
+  );
+
+  // Clear in-flight fold ghosts when switching workspaces so nothing from an earlier workspace lingers.
   useLayoutEffect(() => {
-    const ended = [...asks.current.keys()].some((key) => !waiting.has(key));
+    clearFolds();
+    lastListTop.current = null;
+  }, [workspace, clearFolds]);
+
+  useLayoutEffect(() => {
+    const ended = [...asks.current.entries()].some(([key, prevTurn]) => !waiting.has(key) || hasMoreEnded(prevTurn, waiting.get(key)));
     asks.current = waiting;
     look(ended);
   });
+
   useEffect(() => {
-    const held = timers.current;
+    const held = holds.current;
     const el = root.current;
     // a card can grow without the page being drawn: its editor opens, a font arrives, the window is made narrower
     const seen = !el || typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => look());
     if (el) seen?.observe(el);
+    // A card can also flip between open and settled summary on its own local state (such as GroupedReplyCard clearing
+    // busy after its last reply settles) without re-rendering NeedsPage; observe card subtree mutations so folds and
+    // slides fire before paint and without waiting for a later page render. Ignore direct list-level ghost insertions.
+    const mutated =
+      !el || typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver((records) => {
+            if (records.some((r) => r.target instanceof Element && r.target.closest(CARD) !== null)) look();
+          });
+    if (el) mutated?.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-testid"] });
+    // Keep the list's last viewport top fresh across user scrolls so scroll-anchoring detection never sees a manual scroll.
+    const onScroll = () => {
+      if (root.current) lastListTop.current = root.current.getBoundingClientRect().top;
+    };
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       seen?.disconnect();
-      // each mark goes with its timer: were this to run again over the same cards, they would stay held for good
-      for (const [li, timer] of held) {
-        clearTimeout(timer);
+      mutated?.disconnect();
+      document.removeEventListener("scroll", onScroll, { capture: true });
+      clearFolds();
+      // each mark goes with its timers and animations: were this to run again over the same cards, they would stay held for good
+      for (const [li, rec] of held) {
+        rec.gen += 1;
+        cancelHoldWork(rec);
         li.removeAttribute(MOVED);
       }
       held.clear();
     };
-  }, [look, root]);
+  }, [look, root, clearFolds]);
   const hold = (e: React.SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -217,7 +580,7 @@ export function useStillCards(root: RefObject<HTMLElement | null>, waiting: Read
     onClickCapture: (e: React.MouseEvent<HTMLElement>) => {
       // a click no pointer made (Enter or Space on a button) counts none
       if (e.detail === 0 || !(e.target instanceof Element) || e.target.closest("[role='dialog'], [role='alertdialog'], dialog")) return;
-      look();
+      look(false, true);
       if (e.target.closest(`${CARD}[${MOVED}]`)) hold(e);
     },
     onKeyDownCapture: (e: React.KeyboardEvent<HTMLElement>) => {
@@ -226,7 +589,7 @@ export function useStillCards(root: RefObject<HTMLElement | null>, waiting: Read
       const number = /^\d$/.test(e.key);
       // Space on the card itself scrolls the page, and goes on doing so while it is held
       if (!card || !(number || ((e.key === "Enter" || e.key === " ") && e.target.closest("button, a[href], summary")))) return;
-      look();
+      look(false, true);
       if (e.repeat || (number && card.hasAttribute(MOVED))) hold(e);
     },
   };

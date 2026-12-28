@@ -7,8 +7,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen, openHistory } from "./start";
+import { chatOpen, openHistory, settingsFromMenu } from "./start";
 import { ARRIVING_MS } from "../src/lib/firstPaint";
+import { LEAVE_MS } from "../src/ui/leave";
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -70,24 +71,25 @@ const release = (root: Locator) =>
  *  - the driver's own timer (firstPaint.ts removes `mo-rise`, `mo-fade` and `arriving` ARRIVING_MS after an arrival, in
  *    wall-clock time, whatever the animation clock says), which is kept and run by `release` instead.
  *  `now` is for a page that is already open; `onLoad` is for one about to be opened. */
-async function freezeClock(page: Page, when: "now" | "onLoad" = "now") {
+async function freezeClock(page: Page, when: "now" | "onLoad" = "now", holdMs: number[] = [ARRIVING_MS]) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Animation.enable");
   await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
-  const keep = (ms: number) => {
+  const keep = (delays: number[]) => {
     const w = window as unknown as { __held: (() => void)[]; setTimeout: typeof setTimeout };
     w.__held = [];
     const real = w.setTimeout.bind(window);
     w.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
-      if (delay === ms && typeof fn === "function") {
+      if (typeof delay === "number" && delays.includes(delay) && typeof fn === "function") {
         w.__held.push(() => fn(...args));
         return 0;
       }
       return real(fn, delay, ...args);
     }) as typeof setTimeout;
   };
-  if (when === "onLoad") await page.addInitScript(keep, ARRIVING_MS);
-  else await page.evaluate(keep, ARRIVING_MS);
+  if (when === "onLoad") await page.addInitScript(keep, holdMs);
+  else await page.evaluate(keep, holdMs);
+  return cdp;
 }
 
 const opacity = (row: Locator) => row.evaluate((el) => Number(getComputedStyle(el).opacity));
@@ -265,5 +267,161 @@ test.describe("lists arrive once", () => {
     await page.getByTestId("menu-needs").click();
     await expect(page.getByTestId("needs-row").first()).toBeVisible();
     await frames(page, "page-needs", "li[data-ask]", "needs-dark");
+  });
+
+  test("History remove fades the row inert in place while neighbours slide up with Move, and Undo restores it", async ({ page }) => {
+    const titles = ["Late parcels", "The 12.12 teaser", "Check the books"];
+    await begin(page, "light", false, async () => {
+      await mock("mock.threads", {
+        bot: "kami",
+        threads: titles.map((title, i) => ({ title, ago: 60 * (i + 1) })),
+      });
+    });
+    await openHistory(page);
+    const hist = page.getByTestId("page-history");
+    await expect(hist.getByTestId("history-row")).toHaveCount(3);
+    await still(page);
+
+    // Freeze animation clock and LEAVE_MS so the leaving ghost and Move slide stay deterministic.
+    const cdp = await freezeClock(page, "now", [ARRIVING_MS, LEAVE_MS]);
+    const firstLi = hist.locator(".hist-li").first();
+    await firstLi.hover();
+    await firstLi.getByTestId("row-more").click();
+    await page.getByTestId("row-archive").click();
+
+    // Live rows drop to 2 immediately while the removed row fades inert out of layout.
+    await expect(hist.getByTestId("history-row")).toHaveCount(2);
+    const ghost = hist.getByTestId("history-row-leaving");
+    await expect(ghost).toHaveCount(1);
+    await expect(ghost).toHaveAttribute("data-leaving", "");
+    await expect(ghost).toHaveAttribute("aria-hidden", "true");
+    await expect(ghost).toHaveAttribute("inert", "");
+    expect(await ghost.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
+
+    // Neighbours slide up with Move (360ms).
+    const slideDur = await hist.locator(".hist-li").first().evaluate((el) => {
+      const a = el.getAnimations().find((x) => !(x instanceof CSSAnimation));
+      return Number(a?.effect?.getComputedTiming().duration ?? 0);
+    });
+    expect(slideDur).toBe(360);
+
+    // Hold ghost at start and end to confirm fade in place (opacity 1 -> 0, no vertical travel).
+    await hold(hist, "start");
+    expect(await opacity(ghost)).toBeGreaterThan(0.9);
+    if (DIR) await page.screenshot({ path: join(DIR, "history-leave-start.png") });
+    await hold(hist, "end");
+    expect(await opacity(ghost)).toBeLessThan(0.05);
+    if (DIR) await page.screenshot({ path: join(DIR, "history-leave-end.png") });
+
+    await release(hist);
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await expect(ghost).toHaveCount(0);
+    await still(page);
+
+    // Undo puts the removed row back in its exact original place.
+    await page.getByTestId("row-undo").click();
+    await expect(hist.getByTestId("history-row")).toHaveCount(3);
+    await expect(hist.getByTestId("history-row").nth(0)).toContainText("Late parcels");
+    await expect(hist.getByTestId("history-row").nth(1)).toContainText("The 12.12 teaser");
+    await expect(hist.getByTestId("history-row").nth(2)).toContainText("Check the books");
+    await expect(ghost).toHaveCount(0);
+  });
+
+  test("two quick removes in History take two different rows cleanly", async ({ page }) => {
+    const titles = ["Late parcels", "The 12.12 teaser", "Check the books"];
+    await begin(page, "light", false, async () => {
+      await mock("mock.threads", {
+        bot: "kami",
+        threads: titles.map((title, i) => ({ title, ago: 60 * (i + 1) })),
+      });
+    });
+    await openHistory(page);
+    const hist = page.getByTestId("page-history");
+    await expect(hist.getByTestId("history-row")).toHaveCount(3);
+    await still(page);
+
+    // First remove, then immediately archive the new first row while the first slide is still in flight.
+    const li0 = hist.locator(".hist-li").first();
+    await li0.hover();
+    await li0.getByTestId("row-more").click();
+    await page.getByTestId("row-archive").click();
+    await expect(hist.getByTestId("history-row")).toHaveCount(2);
+
+    const next0 = hist.locator(".hist-li").first();
+    await next0.hover();
+    await next0.getByTestId("row-more").click();
+    await page.getByTestId("row-archive").click();
+
+    await expect(hist.getByTestId("history-row")).toHaveCount(1);
+    await expect(hist.getByTestId("history-row").first()).toContainText("Check the books");
+    await still(page);
+    await expect(hist.getByTestId("history-row-leaving")).toHaveCount(0);
+    expect(await hist.locator(".hist-li").first().evaluate((el) => getComputedStyle(el).transform)).toBe("none");
+  });
+
+  test("History remove and Undo go at once under reduced motion", async ({ page }) => {
+    const titles = ["Late parcels", "The 12.12 teaser", "Check the books"];
+    await begin(page, "light", true, async () => {
+      await mock("mock.threads", {
+        bot: "kami",
+        threads: titles.map((title, i) => ({ title, ago: 60 * (i + 1) })),
+      });
+    });
+    await openHistory(page);
+    const hist = page.getByTestId("page-history");
+    await expect(hist.getByTestId("history-row")).toHaveCount(3);
+
+    const firstLi = hist.locator(".hist-li").first();
+    await firstLi.hover();
+    await firstLi.getByTestId("row-more").click();
+    await page.getByTestId("row-archive").click();
+
+    await expect(hist.getByTestId("history-row")).toHaveCount(2);
+    await expect(hist.getByTestId("history-row-leaving")).toHaveCount(0);
+    expect(await arrivals(hist)).toBe(0);
+
+    await page.getByTestId("row-undo").click();
+    await expect(hist.getByTestId("history-row")).toHaveCount(3);
+    await expect(hist.getByTestId("history-row-leaving")).toHaveCount(0);
+  });
+
+  test("ConfirmDialog fades inert on close while releasing focus at once, and skips fade under reduced motion", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.assign(globalThis, { __manutAlphaKey: true });
+    });
+    await begin(page, "light", false);
+    await settingsFromMenu(page);
+    await page.getByTestId("settings-nav-updates").click();
+    await still(page);
+
+    const cdp = await freezeClock(page, "now", [ARRIVING_MS, LEAVE_MS]);
+    const alphaRadio = page.getByTestId("update-channel-seg").getByRole("radio", { name: "Alpha (early builds)" });
+    await alphaRadio.click();
+    await expect(page.getByTestId("alpha-ask")).toBeVisible();
+    await expect(page.getByTestId("alpha-ask-no")).toBeFocused();
+
+    // Closing via Escape releases focus back to Alpha immediately while the veil fades inert.
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("alpha-ask")).toHaveCount(0);
+    await expect(alphaRadio).toBeFocused();
+    const leavingVeil = page.getByTestId("alpha-ask-veil-leaving");
+    await expect(leavingVeil).toHaveCount(1);
+    await expect(leavingVeil).toHaveAttribute("data-leaving", "");
+    await expect(leavingVeil).toHaveAttribute("inert", "");
+    await expect(leavingVeil).toHaveAttribute("aria-hidden", "true");
+    expect(await leavingVeil.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
+
+    await release(page.locator("body"));
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await expect(leavingVeil).toHaveCount(0);
+
+    // Under reduced motion, closing removes the dialog immediately with no leaving veil.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await alphaRadio.click();
+    await expect(page.getByTestId("alpha-ask")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("alpha-ask")).toHaveCount(0);
+    await expect(leavingVeil).toHaveCount(0);
+    await expect(alphaRadio).toBeFocused();
   });
 });

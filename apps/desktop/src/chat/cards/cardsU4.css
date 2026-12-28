@@ -1,0 +1,509 @@
+/* U4 Approvals Look and Fact Order (NeedsYou, ApproveEdit, ApproveLong, ApprovePost, ApproveMoney, ApproveBatch,
+   ApproveAfter, ApproveHelper; LINE approval cards stay behind their existing feature switch).
+   Layered in its own stylesheet imported last after cards.css and needs.css for deterministic Vite CSS cascade order.
+   Needs-page overrides intentionally scope with .mpage[data-testid="page-needs"] (+0,1,0 specificity over needs.css's
+   .mpage) so they still win when lazy-loaded NeedsPage.tsx injects needs.css after eager cardsU4.css.
+   Follows all New Look CSS rules: semantic --rad-* tokens only, 13px floor, line-height 1.5 for Thai-capable text,
+   @media (hover: hover) around every :hover rule, no raw easing curves or timings, and no overrides of button press
+   or M2 data-moved hold transitions. */
+
+/* ---- Outer card geometry, shadow, and concentric panels -------------------------------------- */
+.card {
+  gap: 13px;
+  padding: 18px 20px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  box-shadow: var(--aui-shadow-card);
+  line-height: 1.5;
+}
+
+.card:focus-within {
+  border-color: var(--aui-border-strong);
+  box-shadow: var(--aui-shadow-card), 0 0 0 2px var(--aui-border);
+}
+
+.card.card-failed {
+  border-color: color-mix(in srgb, var(--aui-danger) 42%, var(--aui-border));
+}
+
+/* ---- Card header: actor 30% portrait + title + who/since + optional owner-only tag ----------- */
+.card .card-head {
+  align-items: center;
+  gap: 12px;
+}
+
+.card .card-head .ui-av {
+  border-radius: 30%;
+}
+
+.card .card-head .ui-av.round {
+  border-radius: 50%;
+}
+
+.card .card-head-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.card .card-head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.card .card-title {
+  line-height: 1.45;
+  color: var(--aui-ink);
+}
+
+.card .card-who,
+.card .card-shop,
+.card .card-member,
+.card .card-recipient,
+.card .card-since,
+.card .card-note,
+.card .card-err,
+.card .card-asked {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.card .card-owner-tag {
+  flex: none;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* ---- Inner message, command, files, and plan panels (concentric 16px inside 28px card) ------- */
+.card .card-msg {
+  padding: 12px 16px;
+  border-radius: var(--rad);
+  background: var(--soft);
+  gap: 4px;
+}
+
+.card .card-msg-how {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  color: var(--aui-muted);
+}
+
+/* Keep 1.55 synchronized with cards.css .clip and .cut six-line max-height math so exact 6-line messages never clip. */
+.card .card-msg-words {
+  font-size: var(--fs-15);
+  line-height: 1.55;
+  color: var(--aui-ink);
+}
+
+.card .card-cmd,
+.card .card-files {
+  border-radius: var(--rad);
+  border-color: var(--aui-border);
+  background: var(--soft);
+  font-size: var(--fs-13);
+  line-height: 1.6;
+}
+
+.card .card-cmd.whole {
+  font-size: var(--fs-15);
+  line-height: 1.55;
+  border-left-color: var(--aui-border-strong);
+}
+
+.card .card-cwd,
+.card .card-risk {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.card .card-risk {
+  padding: 2px 10px;
+  border-radius: var(--rad-pill);
+}
+
+.card .card-plan,
+.card .card-passed,
+.card.th-route .th-route-q {
+  border-radius: var(--rad);
+  background: var(--soft);
+  line-height: 1.5;
+}
+
+.card.th-route .th-route-text {
+  line-height: 1.5;
+}
+
+/* ---- Structured facts block: recipient and amount above the buttons -------------------------- */
+.card .card-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+
+.card .card-fact {
+  display: grid;
+  grid-template-columns: minmax(76px, 108px) minmax(0, 1fr);
+  gap: 4px 10px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.card .card-fact-k {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  color: var(--aui-muted);
+}
+
+.card .card-fact-v {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  color: var(--aui-ink);
+  overflow-wrap: anywhere;
+}
+
+.card .card-num,
+.rv-dialog .card-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+/* ---- Grouped replies (ApproveBatch, preserving #1340 rules and per-reply Change) ------------- */
+.card.card-batch .card-batch-list {
+  gap: 10px;
+}
+
+.card.card-batch .card-batch-item {
+  padding: 12px 16px;
+  border-radius: var(--rad);
+  background: var(--soft);
+  gap: 6px;
+}
+
+/* Keep MessageBox flush inside each grouped-reply inset panel rather than inheriting .card .card-msg padding. */
+.card.card-batch .card-batch-item .card-msg {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.card.card-batch .card-batch-recipient {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  color: var(--aui-muted);
+  font-weight: 500;
+}
+
+.card.card-batch .card-batch-change {
+  min-height: 44px;
+  padding: 6px 14px;
+  font-size: var(--fs-13);
+}
+
+.card.card-batch-summary .card-batch-summary-rows {
+  gap: 0;
+}
+
+.card.card-batch-summary .card-batch-summary-row {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--aui-border);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.card.card-batch-summary .card-batch-summary-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.card.card-batch-summary .card-batch-ic,
+.card.card-batch .card-batch-ic {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+/* ---- Inline edit and helper note fields (ApproveEdit, ApproveHelper) ------------------------- */
+.card .card-in {
+  border-radius: var(--rad);
+  border-color: var(--aui-border-strong);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-15);
+  line-height: 1.55;
+}
+
+.card .card-in:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+  border-color: var(--aui-focus);
+}
+
+.card .card-change .card-pass-in {
+  min-height: 108px;
+  padding: 12px 14px;
+  font-family: var(--font-read);
+}
+
+/* ---- Action buttons: pill hierarchy matching the design system, preserving M0 press ---------- */
+.card .card-acts {
+  gap: 8px;
+}
+
+.card .card-btn {
+  min-height: 44px;
+  padding: 6px 16px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+.card .card-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .card .card-details-s:hover {
+    color: var(--aui-ink);
+  }
+}
+
+/* ---- Settled receipt lines (ApproveAfter) ---------------------------------------------------- */
+.card-line {
+  line-height: 1.5;
+}
+
+.card-line .line-ic {
+  font-size: var(--fs-13);
+}
+
+.card-line .line-t {
+  line-height: 1.5;
+}
+
+/* ---- Focused review dialog (ApproveMoney / ApprovePost / ApproveEdit / ApproveHelper) -------- */
+.rv-dialog {
+  padding: 22px 24px;
+  border-radius: var(--rad-xl);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-overlay);
+  color: var(--aui-ink);
+  box-shadow: var(--aui-shadow-card);
+  line-height: 1.5;
+}
+
+.rv-dialog .rv-title {
+  line-height: 1.4;
+}
+
+.rv-dialog .rv-cue,
+.rv-dialog .rv-note {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.rv-dialog .rv-meta {
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad);
+  background: var(--soft);
+  padding: 12px 16px;
+  gap: 8px;
+}
+
+.rv-dialog .rv-row {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.rv-dialog .rv-body {
+  border-radius: var(--rad);
+  border-color: var(--aui-border);
+  background: var(--soft);
+  padding: 12px 16px;
+}
+
+.rv-dialog .rv-label {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.rv-dialog .rv-words {
+  font-family: var(--font-read);
+  font-size: var(--fs-15);
+  line-height: 1.6;
+}
+
+/* ---- Needs you page frame (NeedsYou, ApproveAfter, ApproveHelper) ---------------------------- */
+.mpage[data-testid="page-needs"] .col.needs-col {
+  gap: 18px;
+  padding: 24px 20px 40px;
+}
+
+.mpage[data-testid="page-needs"] .needs-count {
+  font-size: var(--fs-15);
+  line-height: 1.5;
+  color: var(--aui-muted);
+}
+
+.mpage[data-testid="page-needs"] .needs-foot {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  color: var(--aui-muted);
+}
+
+.mpage[data-testid="page-needs"] .need-ask > .card {
+  border-radius: var(--rad-xl);
+  padding: 20px;
+  gap: 14px;
+}
+
+.mpage[data-testid="page-needs"] .need-ask > .card-line {
+  border-radius: var(--rad);
+  padding: 4px 2px;
+  line-height: 1.5;
+}
+
+.mpage[data-testid="page-needs"] .need-ask > .card-line .line-t {
+  line-height: 1.5;
+}
+
+.mpage[data-testid="page-needs"] .need {
+  border-radius: var(--rad-xl);
+  border-color: var(--aui-border);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+  padding: 20px;
+}
+
+.mpage[data-testid="page-needs"] .need code.act {
+  border-radius: var(--rad);
+  border-color: var(--aui-border);
+  background: var(--soft);
+  font-size: var(--fs-13);
+  line-height: 1.6;
+}
+
+.mpage[data-testid="page-needs"] .need code.act.quote {
+  font-size: var(--fs-15);
+  line-height: 1.55;
+  border-left-color: var(--aui-border-strong);
+}
+
+.mpage[data-testid="page-needs"] .need-who {
+  line-height: 1.5;
+}
+
+.mpage[data-testid="page-needs"] .need-acts .btn {
+  border-radius: var(--rad-pill);
+  padding: 6px 16px;
+  line-height: 1.5;
+}
+
+.mpage[data-testid="page-needs"] .need-group-h {
+  border-radius: var(--rad-lg);
+  border-color: var(--aui-border);
+  padding: 10px 16px;
+  line-height: 1.5;
+}
+
+.mpage[data-testid="page-needs"] .need-group-who,
+.mpage[data-testid="page-needs"] .need-group-n {
+  line-height: 1.5;
+}
+
+/* ---- Narrow 390px viewports and data-text="largest" readability ------------------------------ */
+@media (max-width: 600px) {
+  .card {
+    max-width: 100%;
+    padding: 16px;
+  }
+
+  .card:has(.card-plan) {
+    width: 100%;
+  }
+
+  .card .card-head {
+    align-items: flex-start;
+  }
+
+  .card .card-fact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .card.card-batch .card-batch-item-head {
+    flex-wrap: wrap;
+  }
+
+  .mpage[data-testid="page-needs"] .col.needs-col {
+    padding: 16px 14px 28px;
+    gap: 14px;
+  }
+
+  .mpage[data-testid="page-needs"] .need-ask > .card,
+  .mpage[data-testid="page-needs"] .need {
+    padding: 16px;
+  }
+
+  .rv-dialog {
+    padding: 18px 16px;
+  }
+
+  .rv-dialog .rv-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+[data-text="largest"] .card .card-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+[data-text="largest"] .card .card-fact {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+[data-text="largest"] .card.card-batch .card-batch-item-head {
+  flex-wrap: wrap;
+}
+
+[data-text="largest"] .rv-dialog .rv-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+@media (forced-colors: active) {
+  .card,
+  .card .card-msg,
+  .card .card-owner-tag,
+  .rv-dialog {
+    border: 1px solid CanvasText;
+  }
+}

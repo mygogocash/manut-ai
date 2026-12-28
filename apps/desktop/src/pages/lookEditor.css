@@ -1,24 +1,35 @@
-/* The look editor (item 322, LookEditor.tsx): the update confirm's card (sidebar.css .upd-dlg), wider, with the face large on
-   the left and the choices on the right, as the team flow draws it. A swatch is the colour's ground with its figure at the
-   centre, so both of the pair show; hovering one rings it in the line colour and the chosen one is ringed in ink, the ring
-   set off from the swatch by the card's own colour. Each thing is a small face wearing it, in the colour chosen. */
+/* The look editor (item 322, upgraded in N4 + U5 MemberLook): spacious modal card with the member's portrait large on the
+   left, and on the right the Cast head style, the colours of the fixed set, the things it may wear and its name. A swatch
+   is the colour's ground with its figure at the centre; hovering rings it in the line colour and the chosen one is ringed in
+   ink. Uses only shared semantic tokens (--rad-*, --fs-13+, 30% portrait radius, --tr-hover). */
 .le {
-  width: min(560px, calc(100vw - 48px));
+  width: min(640px, calc(100vw - 48px));
+  border-radius: var(--rad-xl);
+  padding: 22px 24px;
 }
 .le-body {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 20px;
+  gap: 22px;
   align-items: start;
-  margin: 10px 0 0;
+  margin: 12px 0 0;
+}
+.le-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border-radius: var(--rad-xl);
+  background: var(--soft);
+  border: 1px solid var(--aui-border);
 }
 .le-face {
-  margin-top: 4px;
   border-radius: 30%;
 }
 .le-side {
   display: grid;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
 }
 .le-set {
@@ -30,15 +41,94 @@
 .le-set > legend,
 .le-lbl {
   padding: 0;
-  margin: 0 0 6px;
-  font-size: var(--fs-12);
+  margin: 0 0 8px;
+  font-size: var(--fs-13-5);
   font-weight: 600;
+  line-height: 1.5;
   color: var(--ink);
+}
+.le-head-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.le-plain-toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 12px;
+  border-radius: var(--rad-pill);
+  border: 1px solid var(--aui-border-strong);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color var(--tr-hover), border-color var(--tr-hover), color var(--tr-hover);
+}
+.le-plain-toggle:hover:not(:disabled) {
+  background: var(--hov);
+}
+.le-plain-toggle.le-on {
+  background: var(--aui-primary);
+  border-color: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+.le-plain-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.le-plain-toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.le-heads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.le-head {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border-radius: var(--rad-lg);
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: border-color var(--tr-hover), background-color var(--tr-hover);
+}
+.le-head:hover {
+  border-color: var(--line-strong);
+  background: var(--hov);
+}
+.le-head:has(> input:checked) {
+  border-color: var(--ink);
+}
+.le-head > input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.le-head-f {
+  border-radius: 30%;
+}
+.le-head > input:focus-visible ~ .le-head-f {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
 }
 .le-sws {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 .le-sw,
 .le-acc {
@@ -60,8 +150,8 @@
 }
 .le-dot {
   display: block;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: radial-gradient(circle, var(--sw-fg) 0 26%, var(--sw) 28%);
   box-shadow: 0 0 0 2px var(--pop), 0 0 0 3px transparent;
@@ -75,25 +165,30 @@
 }
 .le-sw > input:focus-visible + .le-dot,
 .le-acc > input:focus-visible ~ .le-acc-l {
-  outline: 2px solid var(--line-strong);
+  outline: 2px solid var(--focus);
   outline-offset: 4px;
 }
 .le-accs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  gap: 6px;
 }
 .le-acc {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 6px 2px;
-  border-radius: var(--r);
-  transition: background-color var(--tr-hover);
+  gap: 5px;
+  padding: 8px 4px;
+  border-radius: var(--rad-lg);
+  border: 1px solid transparent;
+  transition: background-color var(--tr-hover), border-color var(--tr-hover);
 }
 .le-acc:hover {
   background: var(--hov);
+}
+.le-acc:has(> input:checked) {
+  background: var(--soft);
+  border-color: var(--aui-border-strong);
 }
 .le-acc-f {
   border-radius: 30%;
@@ -103,7 +198,8 @@
   box-shadow: 0 0 0 2px var(--pop), 0 0 0 4px var(--ink);
 }
 .le-acc-l {
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
+  line-height: 1.5;
   color: var(--muted);
   text-align: center;
 }
@@ -112,29 +208,47 @@
   font-weight: 600;
 }
 .le-set:disabled .le-sw,
-.le-set:disabled .le-acc {
+.le-set:disabled .le-acc,
+.le-set:disabled .le-head {
   cursor: default;
 }
-.le-set:disabled .le-acc:hover {
+.le-set:disabled .le-acc:hover,
+.le-set:disabled .le-head:hover {
   background: none;
+  border-color: transparent;
 }
 .le-name {
   display: grid;
   gap: 0;
 }
+.le-name-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.le-count {
+  font-size: var(--fs-13);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .le-in {
   width: 100%;
-  min-height: 32px;
-  padding: 0 10px;
-  border-radius: var(--r);
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: var(--rad);
   border: 1px solid var(--aui-border-strong);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
 }
 .le-in:focus {
   outline: none;
   border-color: var(--ink);
+}
+.le-in:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 /* a name this runtime cannot change yet (LookEditor.tsx `renames`): shown as it is, never looking like a field to type in,
    with why below it */
@@ -144,23 +258,24 @@
   color: var(--muted);
 }
 .le-hint {
-  margin-top: 5px;
-  font-size: var(--fs-12);
+  margin-top: 6px;
+  font-size: var(--fs-13);
+  line-height: 1.5;
   color: var(--muted);
 }
-/* the member's id in the hint, in the mono face as Settings' own hint sets it (settings.css .be-hint code), with no chip: the
-   base chip's colour hardly shows on the card in either theme, which left only its padding, read as spaces around the word */
+/* the member's id in the hint, in the mono face as Settings' own hint sets it (settings.css .be-hint code), with no chip */
 .le-hint code {
   padding: 0;
   background: none;
   font-family: var(--mono);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   color: var(--ink);
 }
 .le-why,
 .le-err {
   margin: 12px 0 0;
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
+  line-height: 1.5;
   color: var(--muted);
 }
 .le-err {
@@ -188,9 +303,18 @@
   flex: 1 1 100%;
   color: var(--ink);
 }
-@media (max-width: 520px) {
+@media (max-width: 560px) {
+  .le {
+    padding: 18px 16px;
+  }
   .le-body {
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;
+  }
+  .le-side {
+    width: 100%;
+  }
+  .le-accs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
