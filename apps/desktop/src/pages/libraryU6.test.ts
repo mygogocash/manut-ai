@@ -10,11 +10,19 @@ const CSS = readFileSync(join(PAGES, "libraryU6.css"), "utf8");
 const STRIPPED = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
 
 describe("libraryU6.css hygiene and wiring", () => {
-  it("uses semantic radius variables only (no hardcoded border-radius px literals)", () => {
+  it("uses semantic radius variables only (no hardcoded border-radius px literals or px fallbacks > 3px)", () => {
     const radii = [...STRIPPED.matchAll(/border-radius\s*:\s*([^;]+);/g)].map((m) => m[1].trim());
     expect(radii.length).toBeGreaterThan(10);
     for (const val of radii) {
-      expect(val).toMatch(/^(?:0|50%|var\(--rad(?:-[a-z]+)?(?:,\s*[^)]+)?\))$/);
+      expect(val).toMatch(
+        /^(?:0|50%|var\(--rad(?:-[a-z]+)?(?:,\s*(?:var\(--rad(?:-[a-z]+)?\)|\d+(?:\.\d+)?px))?\))$/,
+      );
+      const pxFallback = /var\((--rad(?:-[a-z]+)?),\s*(\d+(?:\.\d+)?)px\)/.exec(val);
+      if (pxFallback) {
+        const [, token, px] = pxFallback;
+        const allowedPill = token === "--rad-pill" && Number(px) === 999;
+        expect(allowedPill || Number(px) <= 3, val).toBe(true);
+      }
     }
   });
 
@@ -28,6 +36,11 @@ describe("libraryU6.css hygiene and wiring", () => {
     expect(STRIPPED).not.toMatch(/\bcubic-bezier\s*\(/);
     expect(STRIPPED).not.toMatch(/--aui-(?:on-)?yes\b/);
     expect(CSS).not.toMatch(/manut[\s-]?sans/i);
+  });
+
+  it("overrides light-theme veil specificity and gates button hover states behind @media (hover: hover)", () => {
+    expect(STRIPPED).toMatch(/\[data-theme="light"\]\s+\.imp-veil\s*\{[^}]*background:\s*var\(--glass-scrim\)/);
+    expect(STRIPPED).toMatch(/@media\s*\(hover:\s*hover\)\s*\{[\s\S]*\.imp-btn:hover:not\(:disabled\)[\s\S]*\.imp-btn\.primary:hover:not\(:disabled\)/);
   });
 
   it("is imported by ArtifactsPage, CustomizePage, ActivityPage, and ImportPast", () => {

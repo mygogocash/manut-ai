@@ -111,10 +111,12 @@ export type BusinessRulesAction =
   | { type: "removeAsk"; id: string }
   | { type: "draft"; text: string }
   | { type: "error"; message: string }
+  | { type: "closeWithError"; message: string }
   | { type: "cancel" }
   | { type: "reset" };
 
 export const BUSINESS_RULES_START: BusinessRulesUi = { ask: null, error: null };
+export const MAX_RULE_LEN = 240;
 const BUSINESS_RULES_KEY = "manut.businessRules.v1";
 
 /** Normalizes rule text so duplicate checks match regardless of extra spaces or letter case. */
@@ -135,13 +137,35 @@ export function businessRulesReduce(state: BusinessRulesUi, action: BusinessRule
       return { ...state, ask: { ...state.ask, draft: action.text }, error: null };
     case "error":
       return { ...state, error: action.message };
+    case "closeWithError":
+      return { ask: null, error: action.message };
     case "cancel":
     case "reset":
       return BUSINESS_RULES_START;
   }
 }
 
-/** Reads workspace-scoped business rules from local storage; returns an empty list on missing or malformed data. */
+/** Restores keyboard focus cleanly inside the Business rules section once an Add, Edit, or Remove form closes. */
+export function focusRuleAfterClose(ask: BusinessRulesAsk | null, outcome: "cancel" | "saved" | "removed"): void {
+  if (!ask || typeof document === "undefined") return;
+  const move = () => {
+    const scope = document.querySelector<HTMLElement>('[data-testid="business-rules"]');
+    if (!scope) return;
+    const addOpen = () => scope.querySelector<HTMLElement>('[data-testid="rule-add-open"]');
+    if (ask.kind === "add" || outcome === "removed") {
+      addOpen()?.focus();
+      return;
+    }
+    const esc = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(ask.id) : ask.id.replace(/["\\]/g, "\\$&");
+    const row = scope.querySelector<HTMLElement>(`[data-rule="${esc}"]`);
+    const targetTestId = ask.kind === "remove" ? "rule-remove" : "rule-edit";
+    (row?.querySelector<HTMLElement>(`[data-testid="${targetTestId}"]`) ?? addOpen())?.focus();
+  };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(move);
+  else move();
+}
+
+/** Reads workspace-scoped business rules from local storage; returns an empty list on missing, prototype, or malformed data. */
 export function readBusinessRules(shop: string | null, storage?: Pick<Storage, "getItem"> | null): BusinessRule[] {
   const store = storage === undefined ? (typeof localStorage === "undefined" ? null : localStorage) : storage;
   if (!store) return [];
@@ -151,13 +175,14 @@ export function readBusinessRules(shop: string | null, storage?: Pick<Storage, "
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+    if (!Object.hasOwn(parsed, key)) return [];
     const list = (parsed as Record<string, unknown>)[key];
     if (!Array.isArray(list)) return [];
     const out: BusinessRule[] = [];
     for (const item of list) {
       if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" && typeof (item as { text?: unknown }).text === "string") {
         const text = (item as { text: string }).text.trim();
-        if (text) out.push({ id: (item as { id: string }).id, text });
+        if (text && [...text].length <= MAX_RULE_LEN) out.push({ id: (item as { id: string }).id, text });
       }
     }
     return out;
@@ -166,20 +191,26 @@ export function readBusinessRules(shop: string | null, storage?: Pick<Storage, "
   }
 }
 
-/** Saves workspace-scoped business rules without disturbing other workspaces' saved lists. */
-export function saveBusinessRules(shop: string | null, rules: readonly BusinessRule[], storage?: Pick<Storage, "getItem" | "setItem"> | null): void {
+/** Saves workspace-scoped business rules without disturbing other workspaces' saved lists. Returns false when storage
+ *  is unavailable or refuses the write so the caller can alert the owner honestly. */
+export function saveBusinessRules(shop: string | null, rules: readonly BusinessRule[], storage?: Pick<Storage, "getItem" | "setItem"> | null): boolean {
   const store = storage === undefined ? (typeof localStorage === "undefined" ? null : localStorage) : storage;
-  if (!store) return;
+  if (!store) return false;
   const key = shop ?? "local";
   try {
     const raw = store.getItem(BUSINESS_RULES_KEY);
     const parsed = raw ? (JSON.parse(raw) as unknown) : null;
-    const all: Record<string, BusinessRule[]> =
-      parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...(parsed as Record<string, BusinessRule[]>) } : {};
+    const all = Object.create(null) as Record<string, BusinessRule[]>;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (Array.isArray(v)) all[k] = v as BusinessRule[];
+      }
+    }
     all[key] = [...rules];
     store.setItem(BUSINESS_RULES_KEY, JSON.stringify(all));
+    return true;
   } catch {
-    // Storage may be unavailable or full; the in-memory list for the current session remains authoritative.
+    return false;
   }
 }
 
@@ -196,7 +227,11 @@ export interface BusinessRulesPaneProps {
  *  ask-first guardrail banner stating rules never loosen approvals. */
 export function BusinessRulesSection({ r }: { r: BusinessRulesPaneProps }) {
   const { items, ui, dispatch } = r;
-  const cancel = () => dispatch({ type: "cancel" });
+  const cancel = () => {
+    const closing = ui.ask;
+    dispatch({ type: "cancel" });
+    focusRuleAfterClose(closing, "cancel");
+  };
   const keys = formKeys(cancel);
   const addDraft = ui.ask?.kind === "add" ? ui.ask.draft : "";
   const addReady = addDraft.trim().length > 0;
@@ -240,6 +275,7 @@ export function BusinessRulesSection({ r }: { r: BusinessRulesPaneProps }) {
               className="input"
               type="text"
               value={addDraft}
+              maxLength={MAX_RULE_LEN}
               autoFocus
               placeholder={t("customize.rules.placeholder")}
               onChange={(e) => dispatch({ type: "draft", text: e.target.value })}
@@ -285,6 +321,7 @@ export function BusinessRulesSection({ r }: { r: BusinessRulesPaneProps }) {
                       className="input grow"
                       type="text"
                       value={editing.draft}
+                      maxLength={MAX_RULE_LEN}
                       autoFocus
                       onChange={(e) => dispatch({ type: "draft", text: e.target.value })}
                       data-testid="rule-edit-input"
@@ -1621,8 +1658,13 @@ export function CustomizePage() {
 
   const saveNewRule = () => {
     if (businessRulesUi.ask?.kind !== "add") return;
-    const text = businessRulesUi.ask.draft.trim();
+    const closing = businessRulesUi.ask;
+    const text = closing.draft.trim();
     if (!text) return;
+    if ([...text].length > MAX_RULE_LEN) {
+      businessRulesDispatch({ type: "error", message: t("customize.rules.tooLong", { max: MAX_RULE_LEN }) });
+      return;
+    }
     const norm = normalizeRuleText(text);
     if (businessRules.some((r) => normalizeRuleText(r.text) === norm)) {
       businessRulesDispatch({ type: "error", message: t("customize.rules.duplicate") });
@@ -1630,13 +1672,19 @@ export function CustomizePage() {
     }
     const next: BusinessRule[] = [...businessRules, { id: crypto.randomUUID(), text }];
     setBusinessRules(next);
-    saveBusinessRules(viewingRef.current, next);
-    businessRulesDispatch({ type: "cancel" });
+    const saved = saveBusinessRules(viewingRef.current, next);
+    businessRulesDispatch(saved ? { type: "cancel" } : { type: "closeWithError", message: t("customize.rules.saveFailed") });
+    focusRuleAfterClose(closing, "saved");
   };
   const saveEditedRule = (id: string) => {
     if (businessRulesUi.ask?.kind !== "edit" || businessRulesUi.ask.id !== id) return;
-    const text = businessRulesUi.ask.draft.trim();
+    const closing = businessRulesUi.ask;
+    const text = closing.draft.trim();
     if (!text) return;
+    if ([...text].length > MAX_RULE_LEN) {
+      businessRulesDispatch({ type: "error", message: t("customize.rules.tooLong", { max: MAX_RULE_LEN }) });
+      return;
+    }
     const norm = normalizeRuleText(text);
     if (businessRules.some((r) => r.id !== id && normalizeRuleText(r.text) === norm)) {
       businessRulesDispatch({ type: "error", message: t("customize.rules.duplicate") });
@@ -1644,14 +1692,17 @@ export function CustomizePage() {
     }
     const next = businessRules.map((r) => (r.id === id ? { ...r, text } : r));
     setBusinessRules(next);
-    saveBusinessRules(viewingRef.current, next);
-    businessRulesDispatch({ type: "cancel" });
+    const saved = saveBusinessRules(viewingRef.current, next);
+    businessRulesDispatch(saved ? { type: "cancel" } : { type: "closeWithError", message: t("customize.rules.saveFailed") });
+    focusRuleAfterClose(closing, "saved");
   };
   const confirmRemoveRule = (id: string) => {
+    const closing = businessRulesUi.ask;
     const next = businessRules.filter((r) => r.id !== id);
     setBusinessRules(next);
-    saveBusinessRules(viewingRef.current, next);
-    businessRulesDispatch({ type: "cancel" });
+    const saved = saveBusinessRules(viewingRef.current, next);
+    businessRulesDispatch(saved ? { type: "cancel" } : { type: "closeWithError", message: t("customize.rules.saveFailed") });
+    focusRuleAfterClose(closing, "removed");
   };
 
   const memory: MemoryPaneProps = {
