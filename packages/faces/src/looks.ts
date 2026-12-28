@@ -190,7 +190,12 @@ export function parsePick(v: unknown): FacePick | null {
   if (head !== undefined) {
     if (!isCastHead(head)) return null;
     if (accessory !== undefined && !isAccessory(accessory)) return null;
-    const resolvedAccessory: Accessory = plain === true ? "none" : (accessory ?? HEAD_DEFAULT_ACCESSORY[head]);
+    const resolvedAccessory: Accessory =
+      plain === true
+        ? "none"
+        : head === "arm" && accessory === "bowtie"
+          ? "bowtie"
+          : HEAD_DEFAULT_ACCESSORY[head];
     return { colour, accessory: resolvedAccessory, head, ...(plain !== undefined ? { plain } : {}) };
   }
   if (!isAccessory(accessory)) return null;

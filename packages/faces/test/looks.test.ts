@@ -195,7 +195,13 @@ describe("legacy saved-look carry-over and forward/backward compatibility", () =
     expect(parsePick({ colour: "sky", accessory: "cap", extra: 1 })).toEqual({ colour: "sky", accessory: "cap" });
     expect(parsePick({ colour: "rose", head: "nok" })).toEqual({ colour: "rose", accessory: "glasses", head: "nok" });
     expect(parsePick({ colour: "rose", head: "nok", plain: true })).toEqual({ colour: "rose", accessory: "none", head: "nok", plain: true });
+    expect(parsePick({ colour: "rose", accessory: "glasses", head: "nok", plain: true })).toEqual({ colour: "rose", accessory: "none", head: "nok", plain: true });
     expect(parsePick({ colour: "butter", accessory: "bowtie", head: "arm" })).toEqual({ colour: "butter", accessory: "bowtie", head: "arm" });
+    // Mismatched accessories on head-based looks normalize to the head's default accessory for older builds (bowtie stays only for arm).
+    expect(parsePick({ colour: "peach", accessory: "cap", head: "mali" })).toEqual({ colour: "peach", accessory: "headset", head: "mali" });
+    expect(parsePick({ colour: "sky", accessory: "bowtie", head: "kit" })).toEqual({ colour: "sky", accessory: "cap", head: "kit" });
+    expect(parsePick({ colour: "butter", accessory: "cap", head: "arm" })).toEqual({ colour: "butter", accessory: "coin", head: "arm" });
+    expect(parsePick({ colour: "mint", accessory: "none", head: "nok" })).toEqual({ colour: "mint", accessory: "glasses", head: "nok" });
     for (const bad of [
       null,
       "sky",
