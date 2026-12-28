@@ -404,7 +404,9 @@ describe("ShareChatSheet", () => {
     fireEvent.keyDown(yes, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(later);
     fireEvent.keyDown(box, { key: "Escape" });
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(box.getAttribute("data-motion")).toBe("close");
+    expect(document.activeElement).toBe(opener);
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     view.unmount();
     expect(document.activeElement).toBe(opener);
     opener.remove();

@@ -2,9 +2,10 @@
 // in it can reach a Mac action that stays on the machine or answer an ask. The Macs are a stand-in whose every other
 // method throws, so a row that called one would fail here.
 import type { Machines } from "@manut/machine-client";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { SHEET_CLOSE_MS } from "../src/frame/model";
 import type { HostSettings, SettingsPrefs } from "../src/settings/model";
 import { SettingsSheet } from "../src/settings/SettingsSheet";
 import { SETTINGS_WORD_KEYS } from "../src/settings/words";
@@ -76,14 +77,26 @@ describe("the sheet", () => {
   });
 
   it("closes from its close button, Escape, a tap on the scrim and a swipe down on its top, and only closes", () => {
+    vi.useFakeTimers();
     const { machines, notifyOn, notifyOff } = macs();
-    const { close } = draw({}, machines);
-    fireEvent.click(screen.getByTestId("settings-close"));
-    fireEvent.keyDown(document, { key: "Escape" });
-    fireEvent.click(screen.getByTestId("settings-scrim"));
-    fireEvent.pointerDown(screen.getByText("Settings"), { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
-    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 104, clientY: 220 });
-    expect(close).toHaveBeenCalledTimes(4);
+    for (const how of ["button", "escape", "scrim", "swipe"] as const) {
+      const { close, unmount } = draw({}, machines);
+      if (how === "button") fireEvent.click(screen.getByTestId("settings-close"));
+      if (how === "escape") fireEvent.keyDown(document, { key: "Escape" });
+      if (how === "scrim") fireEvent.click(screen.getByTestId("settings-scrim"));
+      if (how === "swipe") {
+        fireEvent.pointerDown(screen.getByText("Settings"), { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+        fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 104, clientY: 220 });
+      }
+      expect(sheet().getAttribute("data-motion"), how).toBe("close");
+      // A second close trigger while sliding out answers once.
+      fireEvent.keyDown(document, { key: "Escape" });
+      act(() => {
+        vi.advanceTimersByTime(SHEET_CLOSE_MS);
+      });
+      expect(close, how).toHaveBeenCalledTimes(1);
+      unmount();
+    }
     expect(notifyOn).not.toHaveBeenCalled();
     expect(notifyOff).not.toHaveBeenCalled();
   });
@@ -122,20 +135,30 @@ describe("the sheet", () => {
       observer.disconnect();
     }
     expect(sawSheet).toBe(true);
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(sheet().getAttribute("data-motion")).toBe("close");
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   });
 
   it("closes from a swipe down on the fixed header even when the list is scrolled, but not from one inside the scrolled list", () => {
+    vi.useFakeTimers();
     const { close } = draw();
     const list = sheet().querySelector<HTMLElement>(".pm-scroll")!;
     list.scrollTop = 80;
     // jsdom lays nothing out: the header is given the first 60px of the sheet, as it has on a phone.
     vi.spyOn(sheet().querySelector("header")!, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 60, left: 0, right: 400, width: 400, height: 60, x: 0, y: 0, toJSON: () => ({}) });
-    fireEvent.pointerDown(screen.getByText("Settings"), { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 30, button: 0 });
-    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 104, clientY: 160 });
-    expect(close).toHaveBeenCalledTimes(1);
     fireEvent.pointerDown(list, { pointerId: 2, pointerType: "touch", clientX: 100, clientY: 300, button: 0 });
     fireEvent.pointerUp(window, { pointerId: 2, pointerType: "touch", clientX: 104, clientY: 430 });
+    expect(sheet().getAttribute("data-motion")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(SHEET_CLOSE_MS);
+    });
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.pointerDown(screen.getByText("Settings"), { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 30, button: 0 });
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 104, clientY: 160 });
+    expect(sheet().getAttribute("data-motion")).toBe("close");
+    act(() => {
+      vi.advanceTimersByTime(SHEET_CLOSE_MS);
+    });
     expect(close).toHaveBeenCalledTimes(1);
   });
 

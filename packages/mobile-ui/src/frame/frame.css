@@ -924,6 +924,112 @@
   text-align: center;
 }
 
+/* ---- interactive sheet and drawer motion (M3) -----------------------------------------------------------------------
+   Settings (.pf-modal-sheet), Share and Remove chat (.pf-drag-sheet), and the modal side drawer (.pf-drawer.modal)
+   follow the finger 1:1 while dragged, return smoothly with Glide (var(--tr-glide)), and slide away in at most 250 ms
+   (var(--tr-slide)). AskSheet (.pf-sheet alone, without .pf-drag-sheet) is left out so approval buttons stay still and
+   never move under a thumb. Keeping these rules here avoids editing settings.css while still taking precedence over its
+   base rules regardless of stylesheet import order. */
+.pf-drawer.modal[data-motion="drag"] {
+  transition: none;
+  box-shadow: var(--sh);
+}
+.pf-drawer.modal[data-motion="drag"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: 0;
+  width: 48px;
+  background: var(--glass-bg);
+  pointer-events: none;
+}
+.pf-drawer.modal[data-motion="return"] {
+  transition: transform var(--tr-glide);
+}
+.pf-drawer.modal[data-motion="return"][data-open="true"] {
+  transform: translateX(0);
+}
+.pf-drawer.modal[data-motion="return"][data-open="false"] {
+  transform: translateX(-100%);
+}
+.pf-scrim[data-motion="drag"] {
+  transition: none;
+}
+.pf-scrim[data-motion="return"] {
+  transition: opacity var(--tr-glide);
+}
+.pf-scrim[data-motion="close"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--tr-slide);
+}
+
+.pf-modal-sheet[data-motion="drag"],
+.pf-modal-sheet[data-open][data-motion="drag"] {
+  transition: none;
+}
+.pf-modal-sheet[data-motion="drag"]::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 48px;
+  background: var(--main);
+  pointer-events: none;
+}
+.pf-modal-sheet[data-open][data-motion="return"] {
+  transform: translateY(0);
+  transition: transform var(--tr-glide);
+}
+.pf-modal-sheet[data-motion="close"] {
+  transform: translateY(100%);
+  pointer-events: none;
+  transition: transform var(--tr-slide);
+}
+.pf-modal-scrim[data-motion="drag"],
+.pf-modal-scrim[data-open][data-motion="drag"] {
+  transition: none;
+}
+.pf-modal-scrim[data-open][data-motion="return"] {
+  opacity: 1;
+  transition: opacity var(--tr-glide);
+}
+.pf-modal-scrim[data-motion="close"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--tr-slide);
+}
+
+.pf-drag-sheet {
+  max-height: calc(100vh - 48px - var(--pf-kb, 0px));
+  max-height: calc(100dvh - 48px - var(--pf-kb, 0px));
+  touch-action: pan-y pinch-zoom;
+}
+.pf-drag-sheet[data-motion="drag"] {
+  transition: none;
+}
+.pf-drag-sheet[data-motion="drag"]::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 48px;
+  background: var(--aui-overlay);
+  pointer-events: none;
+}
+.pf-drag-sheet[data-motion="return"] {
+  transform: translateY(0);
+  transition: transform var(--tr-glide);
+}
+.pf-drag-sheet[data-motion="close"] {
+  transform: translateY(100%);
+  pointer-events: none;
+  transition: transform var(--tr-slide);
+}
+
 /* ---- what the person asked of their phone (item 339) ----------------------------------------------------------------- */
 /* Less transparency: the drawer and the joined pill are solid, and nothing blurs. */
 @media (prefers-reduced-transparency: reduce) {
@@ -931,6 +1037,9 @@
     background: var(--side);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+  }
+  .pf-drawer.modal[data-motion="drag"]::before {
+    background: var(--side);
   }
   .pf-join {
     background: var(--aui-overlay);

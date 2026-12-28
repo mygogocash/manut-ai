@@ -1,12 +1,14 @@
-// Motionless approval sheet for removing a cloud chat (item 339b; docs/pilot-api.md, "Chat", "Removal approvals"):
-// renders inside `.pf-sheet.mo-fade` (Arrive in place with zero travel, matching AskSheet.tsx and shellCss.test.ts rule 4).
+// Interactive bottom sheet for removing a cloud chat (item 339b; docs/pilot-api.md, "Chat", "Removal approvals"):
+// renders with `.pf-sheet.pf-drag-sheet.mo-fade` so it follows the finger 1:1 on drag, springs back with Glide when let go
+// short of 45% / 0.5 px/ms, and slides down in at most 250 ms on close (unlike AskSheet.tsx, which uses `.pf-sheet` alone
+// and stays still so approval buttons never move under a thumb).
 //
 // Opening the sheet runs step 1 (`api.open`) to fetch an approval-core request naming the exact chat title; nothing is deleted
 // until the owner presses Remove chat (step 2 approve -> step 3 remove). Keep it settles step 2 as declined and leaves the
-// chat intact. Answer later, Escape, tapping the scrim and swiping down close the sheet without answering, except while a
-// decision or deletion is in flight.
+// chat intact. Answer later, Escape, tapping the scrim, and dragging down mean Cancel (never Remove) and close the sheet
+// without answering, except while a decision or deletion is in flight.
 import { Button, Pulse } from "@manut/ui-kit";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   isTerminalRemovalCode,
   type ChatRemovalApi,
@@ -17,7 +19,7 @@ import {
 import { fill } from "../strings/frame";
 import { removeChatEn, type RemoveChatWords } from "../strings/removeChat";
 import { keepTab } from "./AskSheet";
-import { useSwipe } from "./hooks";
+import { useSheetDrag, useSheetExit } from "./hooks";
 
 type Phase =
   | { readonly kind: "opening" }
@@ -72,6 +74,10 @@ export interface RemoveChatSheetProps {
   onSessionEnded?: (reason?: "signed_out" | "session_ended") => void;
   /** Host-provided focus target when closing after the original opener disappeared or went inert. */
   fallbackFocus?: () => HTMLElement | null;
+  /** Controlled leaving flag set by `PhoneFrame` during the <= 250 ms slide-down exit. */
+  leaving?: boolean | undefined;
+  /** Called when a controlled leaving transition ends early on `transitionend`. */
+  onExited?: (() => void) | undefined;
   /** Closes the sheet without removing the chat. */
   close: () => void;
 }
@@ -90,15 +96,25 @@ export function RemoveChatSheet({
   onBackgroundUncertain,
   onSessionEnded,
   fallbackFocus,
+  leaving,
+  onExited,
   close,
 }: RemoveChatSheetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "opening" });
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLElement>(null);
+  const scrim = useRef<HTMLDivElement>(null);
+  const grab = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const restoredFocusRef = useRef(false);
+  const leavingInitRef = useRef(leaving === true);
   const base = useId();
   const titleId = `${base}-title`;
   const detailId = `${base}-detail`;
+
+  const { closing, requestClose } = useSheetExit(box, scrim, { leaving, close, onExited });
 
   // Generation and mount guards ensure a late answer after close, unmount or workspace switch changes nothing.
   const liveRef = useRef(true);
@@ -139,47 +155,81 @@ export function RemoveChatSheet({
 
   const sending = busy !== null;
   const shut = () => {
-    if (busyRef.current !== null) return;
+    if (busyRef.current !== null || closing) return;
     genRef.current += 1;
-    close();
+    requestClose();
   };
-  const swipe = useSwipe((way) => {
-    if (way === "down") shut();
+  // Dragging down follows the finger 1:1 and only ever cancels (`shut`), never confirms or removes the chat.
+  const drag = useSheetDrag({
+    direction: "down",
+    surface: box,
+    scrim,
+    scroller: body,
+    handle: grab,
+    enabled: !sending && !closing,
+    onComplete: shut,
   });
 
+  const restoreFocusOnce = useCallback(() => {
+    if (restoredFocusRef.current) return;
+    const sheetEl = box.current;
+    const ownerDoc = sheetEl?.ownerDocument ?? document;
+    const before = openerRef.current;
+    const canRestore =
+      before?.isConnected &&
+      !before.closest("[inert], [hidden]") &&
+      before.getAttribute("aria-hidden") !== "true" &&
+      !(before instanceof HTMLButtonElement && before.disabled);
+    if (canRestore) {
+      restoredFocusRef.current = true;
+      before.focus();
+      return;
+    }
+    const fallback = fallbackFocusRef.current?.() ?? null;
+    if (fallback?.isConnected && !fallback.closest("[inert], [hidden]")) {
+      restoredFocusRef.current = true;
+      fallback.focus();
+      return;
+    }
+    const surviving = findSurvivingControl(ownerDoc, sheetEl);
+    if (surviving) {
+      restoredFocusRef.current = true;
+      surviving.focus();
+    }
+  }, []);
+
   // Focus the sheet container as it opens so screen readers announce the title and exact chat name before the buttons, and
-  // return focus to the opener on unmount when connected and non-inert, else to the host fallback or a surviving control.
+  // return focus to the opener (or fallback) as soon as closing begins, or on unmount if still needed.
   useEffect(() => {
     liveRef.current = true;
     const sheetEl = box.current;
     const ownerDoc = sheetEl?.ownerDocument ?? document;
-    const before = ownerDoc.activeElement instanceof HTMLElement ? ownerDoc.activeElement : null;
-    sheetEl?.focus();
+    openerRef.current = ownerDoc.activeElement instanceof HTMLElement ? ownerDoc.activeElement : null;
+    restoredFocusRef.current = false;
+    if (!leavingInitRef.current) sheetEl?.focus();
     return () => {
       liveRef.current = false;
       genRef.current += 1;
-      const canRestore =
-        before?.isConnected &&
-        !before.closest("[inert], [hidden]") &&
-        before.getAttribute("aria-hidden") !== "true" &&
-        !(before instanceof HTMLButtonElement && before.disabled);
-      if (canRestore) {
-        before.focus();
-        return;
+      if (
+        !restoredFocusRef.current &&
+        (ownerDoc.activeElement === null || ownerDoc.activeElement === ownerDoc.body || sheetEl?.contains(ownerDoc.activeElement))
+      ) {
+        restoreFocusOnce();
       }
-      const fallback = fallbackFocusRef.current?.() ?? null;
-      if (fallback?.isConnected && !fallback.closest("[inert], [hidden]")) {
-        fallback.focus();
-        return;
-      }
-      findSurvivingControl(ownerDoc, sheetEl)?.focus();
     };
-  }, []);
+  }, [restoreFocusOnce]);
+
+  useLayoutEffect(() => {
+    if (!closing) return;
+    genRef.current += 1;
+    restoreFocusOnce();
+  }, [closing, restoreFocusOnce]);
 
   // Step 1: open the exact approval-core request on mount (and whenever the target chat identity or workspace changes).
   const chatId = chat.id;
   const chatTitle = chat.title;
   useEffect(() => {
+    if (leaving) return;
     const mine = ++genRef.current;
     busyRef.current = null;
     setBusy(null);
@@ -215,7 +265,7 @@ export function RemoveChatSheet({
     return () => {
       genRef.current += 1;
     };
-  }, [api, chatId, chatTitle, workspace, w]);
+  }, [api, chatId, chatTitle, workspace, w, leaving]);
 
   async function confirm() {
     if (busyRef.current !== null || !onlineRef.current || phase.kind !== "ready") return;
@@ -371,13 +421,13 @@ export function RemoveChatSheet({
           return;
         }
         if (isTerminalRemovalCode(decided.code)) {
-          close();
+          requestClose();
           return;
         }
         setError(sayFailure(w, decided));
         return;
       }
-      close();
+      requestClose();
     } catch {
       if (!liveRef.current || genRef.current !== mine) return;
       keepFocusInSheet();
@@ -395,12 +445,21 @@ export function RemoveChatSheet({
 
   return (
     <>
-      <div className="pf-scrim pf-sheet-scrim mo-fade" data-open aria-hidden="true" onClick={shut} data-testid="phone-remove-scrim" />
+      <div
+        ref={scrim}
+        className="pf-scrim pf-sheet-scrim mo-fade"
+        data-open={!closing || undefined}
+        aria-hidden="true"
+        onClick={shut}
+        data-testid="phone-remove-scrim"
+      />
       <section
         ref={box}
-        className="pf-sheet mo-fade"
+        className="pf-sheet pf-drag-sheet mo-fade"
         role="dialog"
-        aria-modal="true"
+        aria-modal={!closing || undefined}
+        aria-hidden={closing || undefined}
+        inert={closing || undefined}
         aria-labelledby={titleId}
         aria-describedby={detailId}
         aria-busy={sending || undefined}
@@ -408,6 +467,7 @@ export function RemoveChatSheet({
         data-testid="phone-remove-sheet"
         data-chat={chat.id}
         onKeyDown={(e) => {
+          if (closing) return;
           if (e.key === "Escape") {
             e.stopPropagation();
             shut();
@@ -415,9 +475,10 @@ export function RemoveChatSheet({
             keepTab(e, box.current);
           }
         }}
+        {...drag}
       >
-        <div className="pf-sheet-grab" aria-hidden="true" data-testid="phone-remove-grab" {...swipe} />
-        <div className="pf-sheet-body">
+        <div ref={grab} className="pf-sheet-grab" aria-hidden="true" data-testid="phone-remove-grab" />
+        <div ref={body} className="pf-sheet-body">
           <div className="pf-sheet-ask">
             <h2 id={titleId} className="pf-sheet-title">
               {phase.kind === "done" ? w.removed : w.sheetTitle}

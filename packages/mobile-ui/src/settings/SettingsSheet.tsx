@@ -1,7 +1,9 @@
 // Settings (item 340, Screen 5 of the mobile redesign; the reference is the owner's `6e1ad332`): an iOS page sheet over the
-// shell, `.pf-modal-sheet`, the only sheet that slides, and it slides by `var(--tr-slide)` alone (settings.css, rule 4 of
-// test/shellCss.test.ts). Swiping down on its top, or the close button, or Escape, closes it. Closing only closes: nothing
-// is sent, and nothing a person was asked is answered by it (an ask has its own sheet, `.pf-sheet`, which never moves).
+// shell, `.pf-modal-sheet`, which along with Share and Remove chat (`.pf-drag-sheet`) follows the finger 1:1, springs back
+// on Glide (`--tr-glide`) below the dismiss threshold, and slides down in at most 250 ms (`--tr-slide`, frame.css and
+// settings.css, rule 4 of test/shellCss.test.ts). Swiping down, the close button, the scrim, or Escape closes it. Closing
+// only closes: nothing is sent, and nothing a person was asked is answered by it (an approval has its own sheet, `.pf-sheet`
+// alone in AskSheet.tsx, which stays still so approval buttons never move under a thumb).
 //
 // Rows are inset-grouped, and each is drawn only where it works now. Everything is read from what the host and the shared
 // list of Macs already hold, so opening Settings asks for nothing. The one control that reaches beyond this phone is the
@@ -14,7 +16,7 @@ import { formatMoney } from "@manut/format";
 import { Button, CheckIcon, Segmented, Switch } from "@manut/ui-kit";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keepTab } from "../frame/AskSheet";
-import { useSwipe } from "../frame/hooks";
+import { useSheetDrag, useSheetExit } from "../frame/hooks";
 import { ChevronIcon, CloseIcon, InfoIcon } from "../frame/icons";
 import type { MacStrings } from "../strings/mac";
 import { fill } from "../strings/frame";
@@ -32,6 +34,10 @@ export interface SettingsSheetProps {
   machines: Machines | null;
   /** In Practice mode, the way out of it, where there is one. Practice mode shows Exit Practice in place of Sign out. */
   practice?: { exit?: (() => void) | undefined } | null;
+  /** Controlled leaving flag set by `PhoneFrame` during the <= 250 ms slide-down exit so the sheet stays inert while sliding out. */
+  leaving?: boolean | undefined;
+  /** Called when a controlled leaving transition ends early on `transitionend`. */
+  onExited?: (() => void) | undefined;
   close: () => void;
 }
 
@@ -78,40 +84,68 @@ function Group({ title, id, children, note }: { title?: string | undefined; id: 
   );
 }
 
-export function SettingsSheet({ words: w, m, host, machines, practice, close }: SettingsSheetProps) {
+export function SettingsSheet({ words: w, m, host, machines, practice, leaving, onExited, close }: SettingsSheetProps) {
   const id = useId();
   const sheet = useRef<HTMLDivElement>(null);
+  const scrim = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const restoredRef = useRef(false);
+  const leavingInitRef = useRef(leaving === true);
   const [open, setOpen] = useState(false);
   const [about, setAbout] = useState(false);
 
-  // The sheet comes up on the one panel move (`--tr-slide`): drawn below the screen first, then let up on the next frame. With
-  // reduced motion it is simply there. The focus goes to its close button, and returns to where it was when it closes, so a
-  // screen reader says where it is and a keyboard is not lost.
+  const { closing, requestClose } = useSheetExit(sheet, scrim, { leaving, close, onExited });
+
+  // The sheet comes up on `--tr-slide`: drawn below the screen first, then let up on the next frame. With reduced motion
+  // it is simply there. Focus goes to its close button on open and returns to the opener as soon as closing begins (or on
+  // unmount if the host kept the opener inert until removal), so keyboard users and screen readers never lose their place.
   useLayoutEffect(() => {
+    const sheetEl = sheet.current;
     const was = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    sheet.current?.querySelector<HTMLElement>("[data-testid=settings-close]")?.focus({ preventScroll: true });
+    openerRef.current = was;
+    restoredRef.current = false;
+    if (!leavingInitRef.current) {
+      sheetEl?.querySelector<HTMLElement>("[data-testid=settings-close]")?.focus({ preventScroll: true });
+    }
     const frame = requestAnimationFrame(() => setOpen(true));
     return () => {
       cancelAnimationFrame(frame);
-      if (was?.isConnected) was.focus({ preventScroll: true });
+      if (
+        !restoredRef.current &&
+        was?.isConnected &&
+        !was.closest("[inert], [hidden]") &&
+        (document.activeElement === null || document.activeElement === document.body || sheetEl?.contains(document.activeElement))
+      ) {
+        restoredRef.current = true;
+        was.focus({ preventScroll: true });
+      }
     };
   }, []);
-  useEscape(true, close);
 
-  // Down from the top closes it, as a page sheet does. A drag inside the list is the list's own scroll, so it closes the sheet only
-  // while the list is at its top; the fixed header is not the list, so a drag that starts on it closes the sheet wherever the list is.
-  const head = useRef<HTMLElement>(null);
-  const swipe = useSwipe(
-    (way) => {
-      if (way === "down") close();
-    },
-    (_x, y) => {
-      const bar = head.current?.getBoundingClientRect();
-      if (bar && y >= bar.top && y <= bar.bottom) return true;
-      return (scroller.current?.scrollTop ?? 0) <= 0;
-    },
-  );
+  useLayoutEffect(() => {
+    if (!closing || restoredRef.current) return;
+    const was = openerRef.current;
+    if (was?.isConnected && !was.closest("[inert], [hidden]")) {
+      restoredRef.current = true;
+      was.focus({ preventScroll: true });
+    }
+  }, [closing]);
+
+  useEscape(!closing, requestClose);
+
+  // Follow the finger 1:1 from the fixed header anywhere, or from the list once scrolled to its top; release past 45% or
+  // flick > 0.5 px/ms to close, otherwise spring back with Glide.
+  const drag = useSheetDrag({
+    direction: "down",
+    surface: sheet,
+    scrim,
+    scroller,
+    handle: head,
+    enabled: !closing,
+    onComplete: requestClose,
+  });
 
   const prefs = host.prefs;
   const dark = prefs ? isDark(prefs.theme) : false;
@@ -134,20 +168,31 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
 
   return (
     <>
-      <div className="pf-modal-scrim" data-open={open || undefined} onClick={close} aria-hidden="true" data-testid="settings-scrim" />
+      <div
+        ref={scrim}
+        className="pf-modal-scrim"
+        data-open={(open && !closing) || undefined}
+        onClick={closing ? undefined : requestClose}
+        aria-hidden="true"
+        data-testid="settings-scrim"
+      />
       <div
         ref={sheet}
         className="pf-modal-sheet"
         role="dialog"
-        aria-modal="true"
+        aria-modal={!closing || undefined}
+        aria-hidden={closing || undefined}
+        inert={closing || undefined}
         aria-labelledby={`${id}-title`}
-        data-open={open || undefined}
+        data-open={(open && !closing) || undefined}
         data-testid="settings-sheet"
-        onKeyDown={(e) => keepTab(e, sheet.current)}
-        {...swipe}
+        onKeyDown={(e) => {
+          if (!closing) keepTab(e, sheet.current);
+        }}
+        {...drag}
       >
         <header ref={head} className="pm-head">
-          <Button kind="icon" label={w["phone.set.close"]} className="ps-round" onClick={close} testId="settings-close">
+          <Button kind="icon" label={w["phone.set.close"]} className="ps-round" disabled={closing} onClick={requestClose} testId="settings-close">
             <CloseIcon />
           </Button>
           <h2 className="pm-title" id={`${id}-title`}>

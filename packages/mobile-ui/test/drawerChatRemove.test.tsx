@@ -940,7 +940,8 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
       if (how === "escape") fireEvent.keyDown(screen.getByTestId("phone-remove-sheet"), { key: "Escape" });
       if (how === "scrim") fireEvent.click(screen.getByTestId("phone-remove-scrim"));
       if (how === "swipe") swipeDown(screen.getByTestId("phone-remove-grab"));
-      expect(close, how).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("phone-remove-sheet").getAttribute("data-motion"), how).toBe("close");
+      await waitFor(() => expect(close, how).toHaveBeenCalledTimes(1));
       expect(decide, how).not.toHaveBeenCalled();
       expect(remove, how).not.toHaveBeenCalled();
       view.unmount();
@@ -1063,7 +1064,7 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
     expect(screen.getByTestId("phone-remove-offline").textContent).toBe(removeChatEn.offline);
     expect(screen.getByTestId<HTMLButtonElement>("phone-remove-later").disabled).toBe(false);
     fireEvent.click(screen.getByTestId("phone-remove-later"));
-    expect(close).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   });
 
   it("supports a full keyboard-only flow from opener through Tab/Escape restoration and keyboard activation", async () => {
