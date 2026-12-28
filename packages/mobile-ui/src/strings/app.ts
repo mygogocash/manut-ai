@@ -136,6 +136,8 @@ export type AppStrings = {
     passOnFailed: string;
     /// Under the person's message the server let through to the model (item 343): never on a timer, never assumed.
     seen: string;
+    /// A line where Manut handed a request to a team member (item 383c5).
+    gaveTo: (who: string) => string;
     /// The composer's + and its sheet (item 343).
     attach: AttachWords;
   };
@@ -267,6 +269,7 @@ export type AppStrings = {
     messages: string;
     cut: string;
     earlier: string;
+    gaveTo: (who: string) => string;
   };
 };
 
@@ -713,6 +716,7 @@ export const en: AppStrings = {
     passOnBadNote: "Write a note of up to 500 characters.",
     passOnFailed: "It could not be passed on just now. Try again in a moment.",
     seen: "Seen",
+    gaveTo: (who) => `Manut gave this to ${who}`,
     attach: attachEn,
   },
 
@@ -845,6 +849,7 @@ export const en: AppStrings = {
     messages: "Messages",
     cut: "This answer was cut short.",
     earlier: "Show earlier messages",
+    gaveTo: (who) => `Manut gave this to ${who}`,
   },
 };
 
