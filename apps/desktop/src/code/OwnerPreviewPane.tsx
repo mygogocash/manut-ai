@@ -22,6 +22,7 @@ import { usePreviewVault, vaultCheck } from "./previewVault";
 import { useMovedVersion, withMoved } from "./secretMove";
 import { isOwnerPreviewOpen, toggleOwnerPreview, useOwnerPreviewState } from "./ownerPreviewState";
 import { OwnerPreview } from "./ownerLane";
+import "./codeU8.css";
 import type { NoneWhy } from "@manut/preview-command";
 
 /** Maps a non-startable plan reason to plain owner words without naming package.json or scripts. */

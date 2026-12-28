@@ -26,6 +26,7 @@ import { SessionRunning } from "../running/SessionRunning";
 import { handWords } from "../chat/parts/boxWords";
 import { CostLine } from "../chat/parts/Header";
 import "./lanepane.css";
+import "./codeU8.css";
 import { LaneFiles } from "./LaneFiles";
 import { runSamples } from "./runSamples";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
