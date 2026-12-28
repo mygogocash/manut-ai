@@ -202,6 +202,21 @@ describe("the chips' page", () => {
     }
     expect(DICT.ja["onb.makeErr"]).not.toBe(DICT.en["onb.makeErr"]);
   });
+
+  it("shows the split-panel step progress bar and the ask-first safety promise before entering Home (U2)", () => {
+    const nameHtml = draw("name");
+    expect(nameHtml).toContain('class="frun-split"');
+    expect(nameHtml).toContain('data-testid="frun-step-bar"');
+    expect(words(nameHtml)).toContain("Step 1 of 2");
+
+    const aboutHtml = draw("about");
+    expect(aboutHtml).toContain('data-testid="frun-step-bar"');
+    expect(words(aboutHtml)).toContain("Step 2 of 2");
+    expect(aboutHtml).toContain('data-testid="frun-safe"');
+    for (const id of ["msg", "post", "pay", "del"]) {
+      expect(aboutHtml, id).toContain(`data-testid="frun-safe-${id}"`);
+    }
+  });
 });
 
 describe("the setup on the app's store", () => {

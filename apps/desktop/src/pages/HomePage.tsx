@@ -19,8 +19,9 @@ import { HomeBox } from "./HomeBox";
 import { HomeNotifyPrompt } from "../settings/NotifyStatus";
 import "./home.css";
 import "./menuPages.css";
+import "./homeU2.css";
 import { t } from "../i18n";
-import type { ShopRow } from "../lib/protocol";
+import type { Bot, ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
 import { memberName } from "../lib/lead";
 import { getStore, selectSidebarBots, useStore, viewedShopName, type Refusal } from "../state/store";
@@ -29,6 +30,7 @@ import { useConnection } from "../app/connection";
 import { rememberHomeFocus } from "./homeFocus";
 import { HomeLists, useRecentWork } from "./HomeLists";
 import { HomeNews } from "./HomeNews";
+import { useSharedPause } from "./pauseShared";
 import { homeBot } from "../sidebar/menu";
 import { can } from "../runtime";
 import { setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
@@ -39,7 +41,21 @@ import { StarterCards, type Starters } from "./StarterCards";
 import { greeting } from "./greeting";
 import { helloLine, helloStarters } from "./firstHello";
 import { HOME_BOX, recipientOf, recipients, startedHere, startersOf, type RecipientKey, type Started } from "./home";
+import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
+
+const PEEK_MAX = 6;
+
+/** Orders up to six listed team members for the opening-row faces above the ask box, placing the lead (Manut) near the center. */
+export function peekMembers(listed: readonly Bot[], lead: string | null): readonly Bot[] {
+  const shown = listed.slice(0, PEEK_MAX);
+  if (shown.length < 3 || !lead) return shown;
+  const idx = shown.findIndex((b) => b.name === lead);
+  if (idx < 0) return shown;
+  const others = shown.filter((_, i) => i !== idx);
+  const mid = Math.floor(others.length / 2);
+  return [...others.slice(0, mid), shown[idx], ...others.slice(mid)];
+}
 
 export interface HomeViewProps {
   /** The page's h1: the part of the day and the person's name (greeting.ts), worked out when the screen opens, so it does
@@ -59,6 +75,10 @@ export interface HomeViewProps {
   trouble?: boolean;
   /** Optional quiet notification pre-prompt shown only after a background notification tried to ring without OS permission. */
   notifyPrompt?: ReactNode;
+  /** Decorative team faces peeking above the ask box on normal and first-run Home (omitted when paused, offline, or helping). */
+  peek?: ReactNode;
+  /** True on the first chat after first-run setup (HomeFirst), styling the two starter cards prominently. */
+  hello?: boolean;
   /** Chat is switched off for this person: one sentence and who to ask, in place of the box (the flow's "No permission").
    *  No runtime says so yet, so the app never sets it; the screen is drawn for when one does. */
   chatOff?: { owner: string } | null;
@@ -75,6 +95,8 @@ export interface HomeViewProps {
   drafts?: ReactNode;
   /** What waits for the person and who is at work now (HomeLists.tsx), under the drafts; each is there only while it has something to show. */
   lists?: ReactNode;
+  /** Optional offline-available actions shown below the lists when disconnected (HomeOffline). */
+  offlineSection?: ReactNode;
   /** the newest jobs that the lists over it do not have, each opening its page; the part is not drawn without any */
   recent?: RecentRow[];
   onSeeHistory?: () => void;
@@ -105,7 +127,7 @@ export function HomeView(p: HomeViewProps) {
             </div>
           )}
           {p.notifyPrompt}
-          <div className="nc-hero">
+          <div className="nc-hero" data-hello={p.hello ? "true" : undefined}>
             {/* The greeting is the heading and the news a paragraph, drawn as one running text. The news comes and goes, so its room is kept
                 (home.css) and the box under it stays where the hand is. */}
             <div className="nc-say" data-room={p.news !== undefined && !p.helped ? "true" : undefined}>
@@ -133,6 +155,7 @@ export function HomeView(p: HomeViewProps) {
               </div>
             ) : (
               <>
+                {p.peek}
                 {/* The chat's own box (item 248); its first chip says who gets the ask (item 382b). */}
                 {p.box}
                 {/* A send that left the person here says it went, once, and opens what it started (item 95). One that the runtime did not take
@@ -156,6 +179,7 @@ export function HomeView(p: HomeViewProps) {
           </div>
           {p.drafts}
           {p.lists}
+          {p.offlineSection}
 
           {/* The flow's Empty: a new workspace has no Recent work row. */}
           {p.recent && p.recent.length > 0 && (
@@ -221,6 +245,9 @@ export function HomePage() {
   // between retries, is not offline yet, though the box's Send waits for it
   const conn = useConnection();
   const offline = conn.offline;
+  const pause = useSharedPause(s.shops.current);
+  const paused = !!pause?.paused && !helped;
+  const peeked = !paused && !offline && !helped ? peekMembers(listed, home) : [];
 
   // The first chat after a first run says hello once (firstHello.ts). It is read when the page opens, so a send, or leaving Home,
   // can end it without the page changing under the person's eyes before then.
@@ -240,6 +267,18 @@ export function HomePage() {
       offline={offline}
       trouble={conn.trouble}
       notifyPrompt={<HomeNotifyPrompt />}
+      hello={!!hello}
+      peek={
+        peeked.length > 0 ? (
+          <div className="nc-peek" aria-hidden="true" data-testid="home-peek">
+            {peeked.map((b, i) => (
+              <span key={b.name} className={`nc-peek-slot nc-peek-slot-${i}`}>
+                <Avatar bot={b.name} size={74} />
+              </span>
+            ))}
+          </div>
+        ) : undefined
+      }
       box={
         <HomeBox
           to={to}
@@ -247,6 +286,7 @@ export function HomePage() {
           onTo={pickTo}
           after={after}
           away={conn.away}
+          paused={paused}
           onBegin={() => {
             setStarted(null);
             getStore().actions.endHello();
@@ -277,6 +317,39 @@ export function HomePage() {
       // the box takes the words, and the focus with the cursor at their end, as any text the app puts in a chat's box
       onStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words })}
       lists={s.shops.switching === null && <HomeLists lead={home} list={jobList} helping={!!helped} />}
+      offlineSection={
+        offline ? (
+          <section className="part" aria-labelledby="home-offline-keep-h" data-testid="home-offline-keep">
+            <div className="band">
+              <h2 id="home-offline-keep-h">{t("home.offlineKeep")}</h2>
+            </div>
+            <ul className="rows">
+              <li className="hrow">
+                <span className="nc-offline-sq" aria-hidden="true">
+                  <Icon name="message" size={18} />
+                </span>
+                <span className="grow">
+                  <span className="l1">
+                    <span className="hsay">{t("home.offlineChats")}</span>
+                  </span>
+                  <span className="l2">{t("home.offlineChatsSub")}</span>
+                </span>
+                <button
+                  type="button"
+                  className="hopen"
+                  onClick={() => {
+                    rememberHomeFocus(currentShopId, "home-offline-history");
+                    s.openPage("history");
+                  }}
+                  data-testid="home-offline-history"
+                >
+                  <span className="btn">{t("home.open")}</span>
+                </button>
+              </li>
+            </ul>
+          </section>
+        ) : undefined
+      }
       helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
       recent={recentRows(recent, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}
       onSeeHistory={() => {

@@ -1,0 +1,558 @@
+/* U2 First-run and onboarding polish (Welcome, Code, Rehearse, FirstName, FirstWork, FirstSafe).
+   Layered in its own stylesheet so N1-owned CSS files (onboarding.css, firstrun.css, firstRunAsk.css,
+   practiceRehearsal.css) stay untouched with zero merge conflicts. Uses only semantic radius, colour,
+   font, motion and type-scale tokens (--rad-*, --fs-*, --lh-*, --tr-*) and gates every :hover rule
+   inside @media (hover: hover). */
+
+/* ---- Split-panel first-run frame ------------------------------------------------------------- */
+.frun.frun-u2 {
+  background: var(--main);
+  color: var(--ink);
+}
+
+.frun-split {
+  display: flex;
+  flex: 1 0 auto;
+  min-height: 100%;
+  width: 100%;
+}
+
+.frun-aside {
+  width: min(460px, 40vw);
+  flex: none;
+  padding: 36px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  background: var(--aui-subtle);
+  color: var(--aui-ink);
+  border-right: 1px solid var(--aui-border);
+}
+
+[data-theme="light"] .frun-aside {
+  background: var(--mark-ground);
+  color: var(--face-ink);
+  border-right-color: transparent;
+}
+
+[data-theme="light"] .frun-aside.frun-aside-work {
+  background: var(--face-ploy-ground);
+  color: var(--face-ink);
+}
+
+[data-theme="light"] .frun-aside.frun-aside-rehearse {
+  background: var(--face-mali-ground);
+  color: var(--face-ink);
+}
+
+.frun-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-17);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.frun-aside-title {
+  margin: 8px 0 0;
+  font-size: var(--fs-greeting);
+  line-height: var(--lh-greeting);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.frun-aside-title:lang(th) {
+  letter-spacing: 0;
+}
+
+.frun-aside-lead {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  max-width: 36ch;
+}
+
+[data-theme="light"] .frun-aside-lead {
+  color: var(--face-ink);
+}
+
+.frun-step-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.frun-step-label {
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  font-variant-numeric: tabular-nums;
+}
+
+.frun-step-track {
+  height: 8px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-border);
+  overflow: hidden;
+  display: flex;
+}
+
+[data-theme="light"] .frun-aside .frun-step-track {
+  background: rgba(17, 17, 16, 0.14);
+}
+
+.frun-step-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--rad-pill);
+  background: var(--aui-ink);
+}
+
+[data-theme="light"] .frun-aside .frun-step-fill {
+  background: var(--face-ink);
+}
+
+.frun-step-half {
+  width: 50%;
+}
+
+.frun-step-full {
+  width: 100%;
+}
+
+.frun-cast {
+  margin-top: auto;
+  padding-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.frun-cast .ui-av {
+  box-shadow: var(--aui-shadow-card);
+}
+
+.frun-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 40px 44px;
+}
+
+/* ---- Welcome screen -------------------------------------------------------------------------- */
+.frun.welcome .frun-split {
+  margin-block: 0;
+}
+
+.frun.welcome .frun-aside .wlock {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--fs-figure);
+  line-height: var(--lh-figure);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.frun.welcome .frun-aside .tagline {
+  margin: 8px 0 0;
+  max-width: 24ch;
+  text-align: left;
+  font-size: var(--fs-greeting);
+  line-height: var(--lh-greeting);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+
+.frun.welcome .frun-aside .tagline:lang(th) {
+  letter-spacing: 0;
+}
+
+.frun.welcome .frun-main .frun-welcome-body {
+  width: 100%;
+  max-width: 500px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 18px;
+}
+
+.frun.welcome .ways {
+  max-width: none;
+  margin-top: 0;
+  gap: 14px;
+}
+
+.frun .way {
+  padding: 20px 22px;
+  border-radius: var(--rad-xl);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+  gap: 12px;
+}
+
+.frun .way h2 {
+  font-size: var(--fs-17);
+  line-height: var(--lh-cut, 1.5);
+  font-weight: 500;
+}
+
+.frun .way > p {
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.frun .btn {
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.frun .btn.big {
+  min-height: 46px;
+  padding: 0 22px;
+  font-size: var(--fs-15);
+  border-radius: var(--rad-pill);
+}
+
+.frun .pr-entry {
+  border-radius: var(--rad-pill);
+}
+
+.frun .lk {
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.frun .fnote {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.frun.welcome .frun-welcome-body > .fnote {
+  text-align: center;
+}
+
+.frun .langs {
+  margin-top: 2px;
+}
+
+.frun .fchip {
+  padding: 6px 14px;
+  font-size: var(--fs-14);
+  line-height: var(--lh-thai-wrap, 1.4);
+  background: var(--aui-surface);
+}
+
+/* ---- Code / email sign-in inside Connected card (Code.html) ---------------------------------- */
+.frun .way .dev-in {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--rad);
+  border: 1px solid var(--aui-border-strong);
+  background: var(--aui-surface);
+  font-size: var(--fs-15);
+}
+
+.frun .way .dev-code {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.14em;
+  text-align: center;
+}
+
+.frun .way .st-note {
+  padding: 10px 14px;
+  border-radius: var(--rad-lg);
+  background: var(--bluebg);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* ---- Name & Work steps (FirstName.html, FirstWork.html) -------------------------------------- */
+.frun .frun-main .col {
+  width: 100%;
+  max-width: 560px;
+  margin: 0;
+  padding: 0;
+  gap: 20px;
+}
+
+.frun .col h1 {
+  font-size: var(--fs-figure);
+  line-height: var(--lh-said);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.frun .col h1:lang(th) {
+  letter-spacing: 0;
+}
+
+.frun .lead {
+  font-size: var(--fs-15);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.frun .field > label,
+.frun .lab {
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.frun .input {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--rad);
+  font-size: var(--fs-15);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.frun .help {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.frun .fprev {
+  padding: 10px 14px;
+  border-radius: var(--rad-lg);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  gap: 10px;
+}
+
+.frun .fprev .fav {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--face-arm-ground);
+  color: var(--face-ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+
+.frun .fprev .fname {
+  font-size: var(--fs-15);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* ---- FirstSafe card (FirstSafe.html) --------------------------------------------------------- */
+.frun-safe {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.frun-safe-h {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.frun-safe-list {
+  margin: 0;
+  padding: 4px 16px;
+  list-style: none;
+  border-radius: var(--rad-xl);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+}
+
+.frun-safe-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--aui-border);
+}
+
+.frun-safe-row:last-child {
+  border-bottom: 0;
+}
+
+.frun-safe-sq {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--rad-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--face-ink);
+}
+
+.frun-safe-mali {
+  background: var(--face-mali-ground);
+}
+
+.frun-safe-ploy {
+  background: var(--face-ploy-ground);
+}
+
+.frun-safe-arm {
+  background: var(--face-arm-ground);
+}
+
+.frun-safe-rose {
+  background: var(--face-t1-ground);
+}
+
+.frun-safe-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.frun-safe-title {
+  display: block;
+  font-size: var(--fs-15);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+
+.frun-safe-line {
+  display: block;
+  font-size: var(--fs-13-5);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.frun-safe-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: var(--rad-pill);
+  background: var(--warnbg);
+  color: var(--aui-warning);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: var(--lh-cut, 1.5);
+  white-space: nowrap;
+}
+
+/* ---- Practice Rehearsal (Rehearse.html) ------------------------------------------------------ */
+.frun.pr-screen .pr-col {
+  width: 100%;
+  max-width: 580px;
+  margin: 0;
+  padding: 0;
+}
+
+.pr-wrap .pr-card,
+.pr-wrap .pr-panel {
+  border-radius: var(--rad-xl);
+  border-color: var(--aui-border);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+  padding: 18px 20px;
+}
+
+.pr-wrap .pr-meta {
+  align-items: center;
+}
+
+.pr-wrap .pr-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pr-wrap .pr-who > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pr-wrap .pr-incoming blockquote,
+.pr-wrap .pr-preview {
+  border-radius: var(--rad);
+  background: var(--soft);
+  border-color: var(--aui-border);
+  font-size: var(--fs-15);
+  line-height: var(--lh-reading);
+}
+
+.pr-wrap .pr-textarea {
+  border-radius: var(--rad);
+  border-color: var(--aui-border-strong);
+  background: var(--aui-surface);
+  font-size: var(--fs-15);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.pr-wrap .pr-actions .k-btn,
+.pr-wrap .pr-foot .k-btn {
+  border-radius: var(--rad-pill);
+}
+
+.pr-wrap .pr-rev,
+.pr-wrap .pr-meta-k,
+.pr-wrap .pr-channel,
+.pr-wrap .pr-hint,
+.pr-wrap .pr-count {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* ---- Narrow / phone viewports (<= 860px & 390px) --------------------------------------------- */
+@media (max-width: 860px) {
+  .frun-split {
+    flex-direction: column;
+  }
+
+  .frun-aside {
+    width: 100%;
+    padding: 24px 20px 20px;
+    gap: 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--aui-border);
+  }
+
+  .frun-aside-title,
+  .frun.welcome .frun-aside .tagline {
+    font-size: var(--fs-figure);
+    line-height: var(--lh-said);
+  }
+
+  .frun-cast {
+    padding-top: 8px;
+  }
+
+  .frun-main {
+    padding: 24px 18px 36px;
+    justify-content: flex-start;
+  }
+
+  .frun-safe-row {
+    flex-wrap: wrap;
+  }
+}
+
+@media (forced-colors: active) {
+  .frun-safe-tag {
+    border: 1px solid CanvasText;
+  }
+}

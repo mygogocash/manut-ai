@@ -8,7 +8,7 @@ import { setLang } from "../i18n";
 import { clearDrafts, setDraft } from "../app/drafts";
 import type { AgentBox, Bot } from "../lib/protocol";
 import { getStore } from "../state/store";
-import { HomeView, type HomeViewProps } from "./HomePage";
+import { HomeView, peekMembers, type HomeViewProps } from "./HomePage";
 import { HomeBox, type HomeBoxProps } from "./HomeBox";
 import { DraftsView, draftWords, type DraftRow } from "./HomeDrafts";
 import { HOME_BOX, type Recipient } from "./home";
@@ -169,6 +169,32 @@ describe("the new-chat screen (item 324)", () => {
     expect(html).not.toContain("฿");
     expect(html).not.toContain("planp");
     for (const w of ["Sales", "Content", "Books", "Stock", "Updates", "Careful", "Routines"]) expect(text, w).not.toContain(w);
+  });
+
+  it("renders optional opening-row team faces above the box, marks first-run hello, and hides faces when chat is switched off (U2)", () => {
+    const html = draw({ peek: <div className="nc-peek" aria-hidden="true" data-testid="home-peek" />, hello: true });
+    expect(html).toContain('data-hello="true"');
+    expect(html.indexOf('data-testid="home-peek"')).toBeGreaterThan(0);
+    expect(html.indexOf('data-testid="home-peek"')).toBeLessThan(html.indexOf('data-testid="the-box"'));
+    // When chat is switched off, neither the faces nor the box renders.
+    const off = draw({ peek: <div data-testid="home-peek" />, chatOff: { owner: "Fronk" } });
+    expect(off).not.toContain('data-testid="home-peek"');
+  });
+
+  it("centers the lead member in the opening-row faces list up to six members (U2)", () => {
+    const mk = (name: string): Bot => ({ name, display_name: name, is_default: name === "buddy", model: "", provider: "", description: "", status: "online", running: false });
+    const team = ["buddy", "nam", "pim", "ton", "kit", "nok", "extra"].map(mk);
+    expect(peekMembers(team, "buddy").map((b) => b.name)).toEqual(["nam", "pim", "buddy", "ton", "kit", "nok"]);
+    expect(peekMembers(team.slice(0, 2), "buddy").map((b) => b.name)).toEqual(["buddy", "nam"]);
+    expect(peekMembers(team.slice(0, 4), null).map((b) => b.name)).toEqual(["buddy", "nam", "pim", "ton"]);
+  });
+
+  it("keeps homeU2.css free of hardcoded corner radii, raw linear(), yes tokens, and restricted font names", () => {
+    const css = readFileSync(new URL("./homeU2.css", import.meta.url), "utf8");
+    expect(css).not.toMatch(/border-radius:\s*\d+px/i);
+    expect(css).not.toMatch(/linear\(/i);
+    expect(css).not.toMatch(/--aui-(?:on-)?yes\b/);
+    expect(css).not.toMatch(/manut[\s-]?sans/i);
   });
 });
 
@@ -362,6 +388,14 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     expect(tagOf(drawBox(), "attach")).toContain('aria-label="Add context"');
     expect(tagOf(drawBox({ to: KIT }), "attach")).not.toContain('aria-label="Add context"');
     expect(drawBox({ to: KIT })).not.toContain('data-testid="model-pill"');
+  });
+
+  it("uses the paused placeholder when everyone is paused so the person knows they can draft ahead (U2)", () => {
+    getStore().dispatch({ type: "bots", bots: team() });
+    const paused = drawBox({ paused: true });
+    expect(tagOf(paused, "composer")).toContain('placeholder="Draft ahead. Your team starts when you resume."');
+    const active = drawBox({ paused: false });
+    expect(tagOf(active, "composer")).toContain('placeholder="What needs doing?"');
   });
 
   it("is the same component, not a copy: Home draws the Composer and declares no field of its own", () => {

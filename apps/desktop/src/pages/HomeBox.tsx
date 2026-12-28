@@ -39,6 +39,7 @@ import { getSessions } from "../sessions/sessions";
 import { startNextLane } from "../code/NextStep";
 import { HOME_BOX, liveLevel, newChatBox, sendAsk, type Recipient, type RecipientKey, type Sent } from "./home";
 import { WhoGets } from "./WhoGets";
+import "./homeU2.css";
 
 export interface HomeBoxProps {
   /** who gets an ask, and so where it goes; null while there is nobody to take it */
@@ -52,6 +53,8 @@ export interface HomeBoxProps {
   /** No connection (item 324, the flow's Offline; app/connection.ts): the box still takes words, kept as this box's draft, and
    *  Send waits for the connection, with a chip that says so once the app is offline. */
   away?: Away;
+  /** Pause everyone holds (HomePaused): the placeholder reminds the person they can draft ahead until they resume. */
+  paused?: boolean;
   /** a send begins: the line that said where the last one went is no longer news */
   onBegin?: () => void;
   /** an ask left the box: where to (and what went wrong there, `Sent.refused`), its words, and whether the person stayed on Home (Cmd+Enter, or
@@ -71,7 +74,7 @@ let retained: (() => void) | null = null;
 type HeldPick = { readonly level: string; readonly token: object };
 const heldKey = (shop: string, bot: string) => `${shop}\u0000${bot}`;
 
-export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, onSent }: HomeBoxProps) {
+export function HomeBox({ to, recipients, onTo, after, away = false, paused = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
   const route = to?.route ?? null;
   // the member the ask goes to; none for a lane on this Mac, which is no member's chat
@@ -265,7 +268,7 @@ export function HomeBox({ to, recipients, onTo, after, away = false, onBegin, on
         canSend={!!route}
         // the bar's chip says who gets it, so the words in the empty box ask only what; the field is read as "Message Manut" (the
         // Composer's own name for it)
-        placeholder={t("nc.ph")}
+        placeholder={paused ? t("home.pausedPh") : t("nc.ph")}
         // a lane opens whichever key sends it, so its tooltip says where it starts and nothing of Cmd+Enter
         sendTitle={
           lane

@@ -24,4 +24,8 @@ export const home = {
   "home.started": "Sent to {name}: {words}",
   "home.open": "Open",
   "home.brand": "Manut AI",
+  "home.pausedPh": "Draft ahead. Your team starts when you resume.",
+  "home.offlineKeep": "Still available offline",
+  "home.offlineChats": "Read past chats",
+  "home.offlineChatsSub": "Chats kept on this computer",
 };
