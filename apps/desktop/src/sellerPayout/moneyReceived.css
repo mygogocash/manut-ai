@@ -3,9 +3,9 @@
 .mp-section {
   margin-top: 20px;
   padding: 18px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface, var(--bg));
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface, var(--bg));
   color: var(--ink);
   min-width: 0;
   box-sizing: border-box;
@@ -46,7 +46,7 @@
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--rad-pill);
   font-size: var(--fs-12);
   font-weight: 500;
   background: var(--aui-subtle, rgba(128, 128, 128, 0.14));
@@ -78,8 +78,8 @@
 .mp-banner {
   margin: 10px 0;
   padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
+  border-radius: var(--rad-sm);
+  border: 1px solid var(--line);
   font-size: var(--fs-13);
   line-height: 1.45;
 }
@@ -119,7 +119,7 @@
 .mp-block {
   margin-top: 18px;
   padding-top: 14px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
 }
 
 .mp-block-title {
@@ -141,8 +141,8 @@
   gap: 4px;
   width: 100%;
   padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-sm);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -192,7 +192,7 @@
 .mp-table th,
 .mp-table td {
   padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
@@ -212,7 +212,7 @@
 .mp-link-btn {
   padding: 2px 4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--rad-xs);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -228,7 +228,7 @@
 }
 
 .mp-loss {
-  color: var(--bad, #dc2626);
+  color: var(--aui-danger, #c62f35);
   font-weight: 600;
 }
 
@@ -236,7 +236,7 @@
   display: inline-block;
   margin-top: 4px;
   padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: var(--rad-xs);
   font-size: var(--fs-12);
   background: var(--aui-subtle, rgba(128, 128, 128, 0.14));
   color: var(--muted);
@@ -245,8 +245,8 @@
 .mp-cost-form {
   margin-top: 10px;
   padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-sm);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -269,8 +269,8 @@
   width: 100%;
   box-sizing: border-box;
   padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-sm);
   background: var(--bg);
   color: var(--ink);
   font-size: var(--fs-13);
@@ -279,8 +279,8 @@
 .mp-drill {
   margin-top: 16px;
   padding: 14px;
-  border: 2px solid var(--border);
-  border-radius: 12px;
+  border: 2px solid var(--line);
+  border-radius: var(--rad);
   background: var(--bg);
 }
 
@@ -296,7 +296,7 @@
   margin: 10px 0;
   padding: 12px;
   border: 1px solid rgba(220, 38, 38, 0.4);
-  border-radius: 10px;
+  border-radius: var(--rad-sm);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -313,8 +313,8 @@
 .mp-empty-box {
   margin-top: 12px;
   padding: 16px;
-  border: 1px dashed var(--border);
-  border-radius: 10px;
+  border: 1px dashed var(--line);
+  border-radius: var(--rad-sm);
 }
 
 @media (max-width: 560px) {
@@ -366,8 +366,8 @@
 
 .mp-parcel-card {
   padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-sm);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -399,8 +399,8 @@
 .mp-pre {
   margin: 8px 0;
   padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-sm);
   background: var(--aui-subtle, rgba(128, 128, 128, 0.08));
   font-family: inherit;
   font-size: var(--fs-13);

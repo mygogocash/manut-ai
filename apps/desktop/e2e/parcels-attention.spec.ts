@@ -263,3 +263,122 @@ test("stops calling anything late after 24 hours and fits 390px cleanly in Thai"
   );
   expect(overflow).toBeLessThanOrEqual(2);
 });
+
+for (const lang of ["en", "th"] as const) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`renders Money received and Parcels without header/button overlap in ${lang} (${theme})`, async ({
+      page,
+    }, testInfo) => {
+      const now = Date.now();
+      const freshOrders = {
+        status: "ok",
+        fileName: "shopee-orders-today.xlsx",
+        fileModifiedAtMs: now - 2 * HOUR_MS,
+        mapId: "shopee-orders-v1",
+        mapVersion: 1,
+        marketplace: "shopee",
+        fileKind: "orders",
+        checked: false,
+        source: "https://example.invalid/shopee-orders",
+        sheetName: "orders",
+        otherSheets: [],
+        rowCount: 2,
+        unmappedHeaders: [],
+        hasExplicitPayoutTotal: false,
+        paidOrders: [],
+        orderLines: [
+          {
+            marketplace: "shopee",
+            orderId: "SHP-SEND-1",
+            sku: "SKU-1",
+            productName: "Mug",
+            quantity: 1,
+            grossSatang: 29_000,
+            sellerDiscountSatang: 0,
+            orderStatus: "To Ship",
+            shipByAt: now + 6 * HOUR_MS,
+            carrier: "Flash Express",
+            trackingNumber: "FL-1001",
+          },
+          {
+            marketplace: "shopee",
+            orderId: "SHP-UNPAID-3",
+            sku: "SKU-3",
+            productName: "Plate",
+            quantity: 1,
+            grossSatang: 40_000,
+            sellerDiscountSatang: 0,
+            orderStatus: "Delivered",
+            shippedAt: now - 18 * DAY_MS,
+            deliveredAt: now - 15 * DAY_MS,
+            carrier: "J&T Express",
+            trackingNumber: "JT-3003",
+          },
+        ],
+      };
+
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.addInitScript(
+        ({ language, mode, ord }) => {
+          localStorage.setItem("manut.lang", language);
+          localStorage.setItem("manut.theme", mode);
+          localStorage.removeItem("manut.side.hidden");
+          (window as unknown as Record<string, unknown>).__manutMockSellerFiles = {
+            queue: [ord],
+            calls: [],
+          };
+        },
+        { language: lang, mode: theme, ord: freshOrders },
+      );
+
+      await page.goto("/");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await openMenuPage(page, "artifacts");
+
+      const money = page.getByTestId("money-received-section");
+      const parcels = page.getByTestId("parcels-attention-section");
+      await expect(money).toBeVisible();
+      await expect(parcels).toBeVisible();
+
+      await page.getByTestId("parcels-read-orders").click();
+      await expect(page.getByTestId("parcels-item-to_send_24h-SHP-SEND-1")).toBeVisible();
+
+      for (const testId of ["money-received-section", "parcels-attention-section"] as const) {
+        const overlaps = await page.getByTestId(testId).evaluate((sec) => {
+          const items = [...sec.querySelectorAll<HTMLElement>(".mp-head h2, .mp-head .mp-ton-badge, .mp-actions button")];
+          const rects = items
+            .map((el) => ({ label: el.textContent?.trim() ?? "", r: el.getBoundingClientRect() }))
+            .filter((x) => x.r.width > 0 && x.r.height > 0);
+          const hits: string[] = [];
+          for (let i = 0; i < rects.length; i++) {
+            for (let j = i + 1; j < rects.length; j++) {
+              const a = rects[i].r;
+              const b = rects[j].r;
+              if (a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1) {
+                hits.push(`${rects[i].label} <> ${rects[j].label}`);
+              }
+            }
+          }
+          return hits;
+        });
+        expect(overlaps, `${testId} ${lang} ${theme}`).toEqual([]);
+      }
+
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow).toBeLessThanOrEqual(2);
+
+      await money.scrollIntoViewIfNeeded();
+      await testInfo.attach(`money-${lang}-${theme}.png`, {
+        body: await money.screenshot(),
+        contentType: "image/png",
+      });
+      await parcels.scrollIntoViewIfNeeded();
+      await testInfo.attach(`parcels-${lang}-${theme}.png`, {
+        body: await parcels.screenshot(),
+        contentType: "image/png",
+      });
+    });
+  }
+}
