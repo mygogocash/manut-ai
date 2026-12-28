@@ -56,7 +56,7 @@
   justify-content: center;
   gap: 7px;
   min-height: 44px;
-  padding: 0 18px;
+  padding: 8px 18px;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-pill);
   background: var(--aui-surface);

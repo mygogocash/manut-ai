@@ -83,6 +83,11 @@ export function CanvasHost({
     listAppliedSeq.current = listStartSeq.current;
   }, [shop]);
 
+  // Reset DeskMany whenever the active chat drops below two jobs so reopening tabs later starts on single-job view.
+  useEffect(() => {
+    if (!showTabs) setManyOpen(false);
+  }, [showTabs]);
+
   useEffect(() => {
     if (!showTabs || switchingShop) return;
     const gen = ++tabMetaGen.current;
@@ -242,60 +247,62 @@ export function CanvasHost({
       onOtherKey={onOtherKey}
     >
       {showTabs && (
-        <div
-          className="cv-tabs"
-          role="tablist"
-          aria-label={t("canvas.tabs")}
-          data-testid="canvas-tabs"
-          onFocus={(e) => {
-            tabsHadFocus.current = true;
-            tabsCanvasRef.current = e.currentTarget.closest<HTMLElement>('[data-testid="canvas"]');
-          }}
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget)) {
-              tabsHadFocus.current = false;
-              tabsCanvasRef.current = null;
-            }
-          }}
-        >
-          {tabs.map((tab, i) => {
-            const selected = !showMany && tab.id === canvas.job;
-            const working = tab.stage === "working" || tab.stage === "approved";
-            const tag = tab.stage ? canvasTag(tab.stage) : null;
-            const label = tab.title ?? t("canvas.tabJob", { n: i + 1 });
-            return (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  tabButtons.current[tab.id] = el;
-                }}
-                type="button"
-                role="tab"
-                id={`cv-tab-${tab.id}`}
-                className="cv-tab"
-                aria-selected={selected}
-                aria-controls="cv-tabpanel"
-                aria-label={tag ? t("canvas.tabLabel", { title: label, status: t(tag.word) }) : label}
-                tabIndex={selected || (showMany && i === 0) ? 0 : -1}
-                data-stage={tab.stage ?? undefined}
-                data-testid={`canvas-tab-${tab.id}`}
-                onClick={() => {
-                  setManyOpen(false);
-                  selectTab(i, false);
-                }}
-                onKeyDown={(e) => {
-                  const next = nextTabIndex(i, tabs.length, e.key);
-                  if (next === null) return;
-                  e.preventDefault();
-                  setManyOpen(false);
-                  selectTab(next, true);
-                }}
-              >
-                {working && <span className="cv-tab-dot mo-loading" aria-hidden="true" />}
-                <span className="cv-tab-label">{label}</span>
-              </button>
-            );
-          })}
+        <div className="cv-tabs-bar">
+          <div
+            className="cv-tabs"
+            role="tablist"
+            aria-label={t("canvas.tabs")}
+            data-testid="canvas-tabs"
+            onFocus={(e) => {
+              tabsHadFocus.current = true;
+              tabsCanvasRef.current = e.currentTarget.closest<HTMLElement>('[data-testid="canvas"]');
+            }}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) {
+                tabsHadFocus.current = false;
+                tabsCanvasRef.current = null;
+              }
+            }}
+          >
+            {tabs.map((tab, i) => {
+              const selected = !showMany && tab.id === canvas.job;
+              const working = tab.stage === "working" || tab.stage === "approved";
+              const tag = tab.stage ? canvasTag(tab.stage) : null;
+              const label = tab.title ?? t("canvas.tabJob", { n: i + 1 });
+              return (
+                <button
+                  key={tab.id}
+                  ref={(el) => {
+                    tabButtons.current[tab.id] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`cv-tab-${tab.id}`}
+                  className="cv-tab"
+                  aria-selected={selected}
+                  aria-controls={showMany ? undefined : "cv-tabpanel"}
+                  aria-label={tag ? t("canvas.tabLabel", { title: label, status: t(tag.word) }) : label}
+                  tabIndex={selected || (showMany && i === 0) ? 0 : -1}
+                  data-stage={tab.stage ?? undefined}
+                  data-testid={`canvas-tab-${tab.id}`}
+                  onClick={() => {
+                    setManyOpen(false);
+                    selectTab(i, false);
+                  }}
+                  onKeyDown={(e) => {
+                    const next = nextTabIndex(i, tabs.length, e.key);
+                    if (next === null) return;
+                    e.preventDefault();
+                    setManyOpen(false);
+                    selectTab(next, true);
+                  }}
+                >
+                  {working && <span className="cv-tab-dot mo-loading" aria-hidden="true" />}
+                  <span className="cv-tab-label">{label}</span>
+                </button>
+              );
+            })}
+          </div>
           {manyAllowed && (
             <button
               type="button"
@@ -322,6 +329,7 @@ export function CanvasHost({
             s.openCanvas({ kind: tab.kind, job: tab.id });
           }}
           onViewOne={() => setManyOpen(false)}
+          onClose={() => s.closeCanvas()}
         />
       ) : (
         /* One wrapper in both cases, so tabs appearing or disappearing never remounts JobCanvas (an open Replay or correction form

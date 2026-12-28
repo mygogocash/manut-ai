@@ -81,14 +81,21 @@
 }
 
 /* The job canvas: optional multi-job tabs, header, then the body that scrolls, then the box. */
+.cv-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px 0 20px;
+  border-bottom: 1px solid var(--aui-border);
+  flex: none;
+}
 .cv-tabs {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 14px 0 20px;
-  border-bottom: 1px solid var(--aui-border);
   overflow-x: auto;
-  flex: none;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .cv-tab {
   display: inline-flex;
@@ -155,7 +162,7 @@
   border-bottom: 1px solid var(--aui-border);
 }
 .window.side-hidden .canvas.over .cv-head,
-.window.side-hidden .canvas.over .cv-tabs {
+.window.side-hidden .canvas.over .cv-tabs-bar {
   padding-left: 56px;
 }
 .cv-head-face {
@@ -629,6 +636,7 @@
 /* Multi-member split desk (DeskMany, gated OFF by default until item 385d). */
 .dm-toggle {
   margin-left: auto;
+  margin-bottom: 6px;
   flex: none;
   min-height: 30px;
   padding: 0 12px;

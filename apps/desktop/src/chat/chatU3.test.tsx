@@ -67,19 +67,28 @@ describe("U3 self-contained five-locale copy", () => {
 describe("U3 stylesheet hygiene and deterministic cascade order", () => {
   const U3_SHEETS = ["./chatU3.css", "./suggest/suggest.css", "./given/given.css", "../canvas/canvas.css"];
 
-  it("imports chatU3.css last in Chat.tsx and ThreadChat.tsx for deterministic CSS cascade", () => {
-    for (const rel of ["./Chat.tsx", "../threads/ThreadChat.tsx"]) {
-      const src = readRel(rel);
-      const imports = [...src.matchAll(/^import\s.+;$/gm)].map((m) => m[0]);
-      expect(imports.at(-1), rel).toMatch(/chatU3\.css["'];$/);
-    }
+  it("imports chat.css first and ThreadChat + chatU3.css last in Chat.tsx and ThreadChat.tsx for deterministic CSS cascade", () => {
+    const chatImports = [...readRel("./Chat.tsx").matchAll(/^import\s.+;$/gm)].map((m) => m[0]);
+    expect(chatImports[0]).toMatch(/["']\.\/chat\.css["'];$/);
+    expect(chatImports.at(-2)).toMatch(/ThreadChat["'];$/);
+    expect(chatImports.at(-1)).toMatch(/["']\.\/chatU3\.css["'];$/);
+
+    const threadImports = [...readRel("../threads/ThreadChat.tsx").matchAll(/^import\s.+;$/gm)].map((m) => m[0]);
+    const threadChatCss = threadImports.findIndex((line) => /["']\.\.\/chat\/chat\.css["'];$/.test(line));
+    const threadBaseCss = threadImports.findIndex((line) => /["']\.\/threads\.css["'];$/.test(line));
+    expect(threadChatCss).toBeGreaterThanOrEqual(0);
+    expect(threadBaseCss).toBeGreaterThanOrEqual(0);
+    expect(threadImports.at(-1)).toMatch(/["']\.\.\/chat\/chatU3\.css["'];$/);
+    expect(threadChatCss).toBeLessThan(threadImports.length - 1);
+    expect(threadBaseCss).toBeLessThan(threadImports.length - 1);
   });
 
-  it("uses no >3px radius fallbacks, no approval yes token, and gates every :hover rule inside @media (hover: hover)", () => {
+  it("uses no >3px radius fallbacks, no var(--fs-12), no approval yes token, and gates every :hover rule inside @media (hover: hover)", () => {
     for (const rel of U3_SHEETS) {
       const css = readRel(rel).replace(/\/\*[\s\S]*?\*\//g, "");
       expect(css, `${rel} no pixel radius fallback`).not.toMatch(/var\(--rad[^,)]*,\s*(?:[4-9]|\d{2,})px\)/);
       expect(css, `${rel} no --aui-yes`).not.toMatch(/--aui-(?:on-)?yes\b/);
+      expect(css, `${rel} no var(--fs-12)`).not.toMatch(/var\(--fs-12\b/);
       // Remove @media (hover: hover) blocks before checking for any stray top-level :hover rule.
       const withoutHoverMedia = css.replace(/@media\s*\(hover:\s*hover\)\s*\{[\s\S]*?\n\}/g, "");
       expect(withoutHoverMedia, `${rel} hover gated`).not.toMatch(/:hover\b/);
@@ -327,22 +336,31 @@ describe("DeskMany multi-member split switch (OFF by default until item 385d)", 
     expect(q("desk-many")).toBeNull();
   });
 
-  it("renders DeskMany when explicitly opted in, opens a member's desk on click, and resets on workspace switch", async () => {
+  it("renders DeskMany with valid WAI-ARIA tablist siblings, accessible labels, close button, and resets on !showTabs or workspace switch", async () => {
     act(() => root.render(<CanvasHost deskManyEnabled />));
     await settle();
 
+    const tablist = q("canvas-tabs")!;
     const toggle = q("desk-many-toggle")!;
     expect(toggle).not.toBeNull();
+    expect(tablist.contains(toggle)).toBe(false);
+    expect(tablist.parentElement?.contains(toggle)).toBe(true);
+    expect(q("canvas-tab-j-nam")?.getAttribute("aria-controls")).toBe("cv-tabpanel");
     expect(q("desk-many")).toBeNull();
 
     act(() => toggle.click());
     await settle();
 
     expect(q("desk-many")).not.toBeNull();
+    expect(q("canvas-tab-j-nam")?.getAttribute("aria-controls")).toBeNull();
     expect(q("desk-many-title")?.textContent).toBe("Team working together");
     expect(q("desk-many-count")?.textContent).toBe("2 tasks in this chat");
     const cards = host.querySelectorAll<HTMLElement>('[data-testid="desk-many-card"]');
     expect(cards).toHaveLength(2);
+    const namCard = [...cards].find((c) => c.dataset.job === "j-nam")!;
+    expect(namCard.getAttribute("aria-label")).toContain("Nam");
+    expect(namCard.getAttribute("aria-label")).toContain("Reply to waiting customers");
+    expect(namCard.getAttribute("aria-label")).toContain("Working");
 
     // Selecting Pim's card returns cleanly to Pim's single-member desk.
     const pimCard = [...cards].find((c) => c.dataset.job === "j-pim")!;
@@ -351,7 +369,68 @@ describe("DeskMany multi-member split switch (OFF by default until item 385d)", 
     expect(q("desk-many")).toBeNull();
     expect(getStore().getState().ui.canvas).toEqual({ kind: "draft", job: "j-pim" });
 
-    // Reopen DeskMany, then switch workspace -> DeskMany closes cleanly so prior shop state never leaks.
+    // Reopen DeskMany, then drop below 2 jobs (!showTabs) -> manyOpen resets so returning to 2 jobs opens single-job view.
+    act(() => q("desk-many-toggle")!.click());
+    await settle();
+    expect(q("desk-many")).not.toBeNull();
+    act(() => {
+      getStore().dispatch({
+        type: "chat.opened",
+        bot: "buddy",
+        now: Date.UTC(2026, 11, 28, 9, 3),
+        res: {
+          session_id: "s-1",
+          running: false,
+          model: "m",
+          provider: "p",
+          reasoning: "",
+          messages: [
+            { id: "m1", role: "user", text: "Single job only", ts: Date.UTC(2026, 11, 28, 9, 0) / 1000 },
+            { id: "m3", role: "assistant", text: "Started for Pim", ts: Date.UTC(2026, 11, 28, 9, 1) / 1000, job: { id: "j-pim", draft: true, who: "Pim" } },
+          ],
+        },
+      });
+    });
+    await settle();
+    expect(q("canvas-tabs")).toBeNull();
+    expect(q("desk-many")).toBeNull();
+
+    // Bring back 2 jobs: should stay in single-job view (not stale DeskMany).
+    act(() => {
+      getStore().dispatch({
+        type: "chat.opened",
+        bot: "buddy",
+        now: Date.UTC(2026, 11, 28, 9, 4),
+        res: {
+          session_id: "s-1",
+          running: false,
+          model: "m",
+          provider: "p",
+          reasoning: "",
+          messages: [
+            { id: "m1", role: "user", text: "Prepare seasonal launch", ts: Date.UTC(2026, 11, 28, 9, 0) / 1000 },
+            { id: "m2", role: "assistant", text: "Started for Nam", ts: Date.UTC(2026, 11, 28, 9, 0) / 1000 + 1, job: { id: "j-nam", draft: false, who: "Nam" } },
+            { id: "m3", role: "assistant", text: "Started for Pim", ts: Date.UTC(2026, 11, 28, 9, 1) / 1000, job: { id: "j-pim", draft: true, who: "Pim" } },
+          ],
+        },
+      });
+    });
+    await settle();
+    expect(q("canvas-tabs")).not.toBeNull();
+    expect(q("desk-many")).toBeNull();
+
+    // Reopen DeskMany, then close directly via DeskMany's header close button (for narrow overlays).
+    act(() => q("desk-many-toggle")!.click());
+    await settle();
+    const closeBtn = q("canvas-close")!;
+    expect(closeBtn).not.toBeNull();
+    act(() => closeBtn.click());
+    await settle();
+    expect(getStore().getState().ui.canvas).toBeNull();
+
+    // Reopen canvas & DeskMany, then switch workspace -> DeskMany closes cleanly so prior shop state never leaks.
+    act(() => getStore().actions.openCanvas({ kind: "job", job: "j-nam" }));
+    await settle();
     act(() => q("desk-many-toggle")!.click());
     await settle();
     expect(q("desk-many")).not.toBeNull();

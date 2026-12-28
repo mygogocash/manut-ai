@@ -8,7 +8,6 @@ import { Composer } from "./parts/Composer";
 import { promptsOf } from "./parts/promptHistory";
 import { t } from "../i18n";
 import { answersOnSend, can, runtimeKind } from "../runtime";
-import { ThreadChat } from "../threads/ThreadChat";
 import { BuddyMayReach } from "../jobs/MayReach";
 import { AgentBoxAi, AgentBoxLevel, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
@@ -26,6 +25,7 @@ import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 import { RouteStatusBar } from "./RouteStatusBar";
 import { useCharacters } from "../runtime/characters";
 import { picksTeamModel } from "./model/teamModel";
+import { ThreadChat } from "../threads/ThreadChat";
 import "./chatU3.css";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding

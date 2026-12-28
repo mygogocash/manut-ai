@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { u3Text } from "../chat/u3Copy";
 import type { Bot } from "../lib/protocol";
 import { memberName } from "../lib/lead";
-import { Avatar } from "../ui";
+import { Avatar, IconButton } from "../ui";
 import { Icon } from "../ui/icons";
 import { canvasTag } from "./steps";
 import type { CanvasTab } from "./tabs";
@@ -24,9 +24,10 @@ export interface DeskManyProps {
   bots: readonly Bot[];
   onSelect: (tab: CanvasTab) => void;
   onViewOne: () => void;
+  onClose?: () => void;
 }
 
-export function DeskMany({ tabs, bots, onSelect, onViewOne }: DeskManyProps) {
+export function DeskMany({ tabs, bots, onSelect, onViewOne, onClose }: DeskManyProps) {
   return (
     <section className="dm-wrap" aria-label={u3Text("u3.deskMany.title")} data-testid="desk-many">
       <header className="cv-head dm-head">
@@ -45,6 +46,11 @@ export function DeskMany({ tabs, bots, onSelect, onViewOne }: DeskManyProps) {
             {u3Text("u3.deskMany.singleView")}
           </Button>
         </div>
+        {onClose && (
+          <IconButton label={t("canvas.close")} className="cv-close" onClick={onClose} data-testid="canvas-close">
+            <Icon name="x" />
+          </IconButton>
+        )}
       </header>
       <div className="cv-body dm-body">
         <ul className="dm-list" data-testid="desk-many-list">
@@ -54,12 +60,13 @@ export function DeskMany({ tabs, bots, onSelect, onViewOne }: DeskManyProps) {
             const title = tab.title ?? t("canvas.tabJob", { n: i + 1 });
             const tag = tab.stage ? canvasTag(tab.stage) : null;
             const faceState = tab.stage === "working" || tab.stage === "approved" ? "work" : tab.stage === "proposed" ? "ask" : undefined;
+            const cardLabel = [u3Text("u3.deskMany.openMember", { name }), title, tag ? t(tag.word) : null].filter(Boolean).join(", ");
             return (
               <li key={tab.id}>
                 <button
                   type="button"
                   className="dm-card"
-                  aria-label={u3Text("u3.deskMany.openMember", { name })}
+                  aria-label={cardLabel}
                   onClick={() => onSelect(tab)}
                   data-testid="desk-many-card"
                   data-job={tab.id}

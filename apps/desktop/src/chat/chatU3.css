@@ -5,7 +5,7 @@
    every :hover rule inside @media (hover: hover). */
 
 /* ---- Chat header (ChatNew, ChatOne, ChatSplit, overlapping thread faces #1336) --------------- */
-.head {
+.head:has(.who-btn) {
   min-height: 52px;
   padding-inline: 20px;
   gap: 10px;
@@ -23,14 +23,14 @@
   }
 }
 
-.head .head-title,
+.head:has(.who-btn) .head-title,
 .th-head .th-head-title {
   font-size: var(--fs-15);
   font-weight: 600;
   line-height: var(--lh-cut, 1.5);
 }
 
-.head .head-cost,
+.head:has(.who-btn) .head-cost,
 .th-head .head-cost {
   font-family: var(--font-num);
   font-size: var(--fs-13);
@@ -49,7 +49,6 @@
   font-size: var(--fs-14);
   font-weight: 500;
   line-height: var(--lh-cut, 1.5);
-  transition: background-color var(--tr-hover), border-color var(--tr-hover);
 }
 
 @media (hover: hover) {
@@ -102,11 +101,14 @@
 }
 
 .th-head .th-faces .th-faces-more {
+  min-width: 28px;
+  width: auto;
+  padding-inline: 5px;
   border-radius: 30%;
   background: var(--soft);
   color: var(--aui-ink);
   font-family: var(--font-num);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   font-weight: 600;
   line-height: var(--lh-cut, 1.5);
 }
@@ -345,14 +347,9 @@
 .pane .cw .composer {
   padding: 14px 16px 12px 18px;
   border-radius: var(--rad-xl);
-  border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
   gap: 10px;
-}
-
-.pane .cw .composer:focus-within {
-  border-color: var(--aui-border-strong);
 }
 
 .pane .cw .composer .att-plus {
@@ -362,7 +359,7 @@
 
 /* ---- Narrow window (390px) and Largest text safety ------------------------------------------- */
 @media (max-width: 600px) {
-  .head {
+  .head:has(.who-btn) {
     padding-inline: 12px;
     gap: 6px;
   }
@@ -385,7 +382,7 @@
   }
 }
 
-[data-text="largest"] .head,
+[data-text="largest"] .head:has(.who-btn),
 [data-text="largest"] .th-head {
   min-height: 60px;
 }
