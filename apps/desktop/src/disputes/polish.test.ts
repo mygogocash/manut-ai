@@ -168,4 +168,26 @@ describe("own-key wording polish validation and payload hygiene", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
+
+  it("ignores non-fatal near_limit warning events and completes the wording polish stream", async () => {
+    const facts = ["สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป"];
+    const payload = buildPolishPayload(facts, "SHP-WARN-001");
+    const host: Pick<OwnKeyHost, "ownKeyChat" | "ownKeyStop"> = {
+      async ownKeyChat(_provider, _system, _lines, onEvent: (ev: KeyEvent) => void) {
+        queueMicrotask(() => {
+          onEvent({ event: "warning", kind: "near_limit" });
+          onEvent({ event: "delta", text: "สินค้าที่ได้รับคืนไม่ตรงกับรายการที่จัดส่งออกไปตามข้อเท็จจริง" });
+          onEvent({ event: "done" });
+        });
+        return 77;
+      },
+      async ownKeyStop() {},
+    };
+
+    const res = await startOwnKeyPolish(host, "gemini", payload).promise;
+    expect(res).toEqual({
+      ok: true,
+      text: "สินค้าที่ได้รับคืนไม่ตรงกับรายการที่จัดส่งออกไปตามข้อเท็จจริง",
+    });
+  });
 });

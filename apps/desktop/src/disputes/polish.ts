@@ -346,6 +346,10 @@ export function startOwnKeyPolish(
       }
       return;
     }
+    if (ev.event === "warning") {
+      // An 80% spending-cap warning does not stop an in-flight wording polish reply.
+      return;
+    }
     if (ev.event === "done") {
       const checked = validatePolishedStatement(payload.factSentences, buffer);
       if (checked.ok) finish({ ok: true, text: checked.text });
