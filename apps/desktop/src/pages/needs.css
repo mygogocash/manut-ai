@@ -180,9 +180,40 @@
 /* ---- The page's states (item 362; docs/design/redesign/flows/approvals.md, "Needs you") ---------------------------------- */
 
 /* The column is a place the focus can be put (tabindex -1: after Try again took its banner away, or with nothing waiting), not a
-   control, so it draws no ring of its own. */
+   control, so it draws no ring of its own. Position relative anchors folding card ghosts without altering layout. */
+.mpage .col.needs-col {
+  position: relative;
+}
 .mpage .col.needs-col:focus {
   outline: 0;
+}
+
+/* While a card slides into place and for the 0.7 s press guard after it stops (`data-moved`), draw its buttons fainter
+   for exactly as long as the hold lasts without ever dimming what is being asked. Solid and secondary buttons stay at
+   >= 3.5:1 text contrast (0.62) and quiet buttons stay at >= 3.26:1 (0.75) in both light and dark themes. Resting
+   opacity transitions live inside :where() so motion.css's :hover and :active press-down rules keep higher specificity. */
+:where(.mpage li[data-ask] .card-btn, .mpage li[data-ask] .need-acts .btn, .mpage li[data-ask] .card-acts .k-btn) {
+  transition: var(--tr-button), opacity var(--tr-fade-in);
+}
+:where(.mpage li[data-ask] .iv-chip) {
+  transition: opacity var(--tr-fade-in);
+}
+.mpage li[data-ask][data-moved] :is(.card-btn, .iv-chip, .need-acts .btn, .card-acts .k-btn):not(:disabled) {
+  opacity: 0.62;
+  cursor: default;
+  transition: none;
+}
+.mpage li[data-ask][data-moved] .card-btn.quiet:not(:disabled) {
+  opacity: 0.75;
+}
+.mpage li[data-ask][data-moved] :is(.card-btn, .need-acts .btn, .card-acts .k-btn):active {
+  scale: none;
+}
+
+/* A reply that splits out of a grouped card as a card of its own fades in where it stands without moving. */
+.mpage .need-ask .card-batch-followup {
+  --rise-by: 0px;
+  animation: var(--anim-arrive);
 }
 
 /* Loading: two cards' shapes in the card's own box, three lines each (who asks, what is asked, the action), 16px apart like the cards.

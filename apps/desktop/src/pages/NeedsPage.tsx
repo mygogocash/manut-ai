@@ -621,7 +621,7 @@ export function NeedsPage() {
       );
     }
   }
-  const still = useStillCards(col, waitingTurns);
+  const still = useStillCards(col, waitingTurns, workspace);
 
   const otherShop = s.shops.list.find((r) => r.id !== workspace) ?? null;
   const accessProps: AccessChangedNoticeProps | undefined =
