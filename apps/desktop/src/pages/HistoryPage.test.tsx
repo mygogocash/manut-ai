@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // HistoryPage leaving rows: 150ms inert fade in place, quick double removes, undo mid-fade, scope reset, cap, and reduced motion (M1).
-import { act, useRef } from "react";
+import { act, StrictMode, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
@@ -157,6 +157,30 @@ describe("HistoryPage leaving rows", () => {
     const many = Array.from({ length: MAX_LEAVING_HISTORY_ROWS + 1 }, (_, i) => row(`t${i}`, `Chat ${i}`));
     act(() => root.render(<Harness days={[{ key: "today", label: "Today", date: null, rows: many }]} scope="shop1|0||all" />));
     act(() => root.render(<Harness days={[]} scope="shop1|0||all" />));
+    expect(leavingRows()).toHaveLength(MAX_LEAVING_HISTORY_ROWS);
+
+    act(() => {
+      vi.advanceTimersByTime(LEAVE_MS);
+    });
+    expect(leavingRows()).toHaveLength(0);
+  });
+
+  it("keeps leaving row timers clean and bounded under React StrictMode", () => {
+    const many = Array.from({ length: MAX_LEAVING_HISTORY_ROWS + 2 }, (_, i) => row(`s${i}`, `Strict ${i}`));
+    act(() =>
+      root.render(
+        <StrictMode>
+          <Harness days={[{ key: "today", label: "Today", date: null, rows: many }]} scope="shop1|0||all" />
+        </StrictMode>,
+      ),
+    );
+    act(() =>
+      root.render(
+        <StrictMode>
+          <Harness days={[]} scope="shop1|0||all" />
+        </StrictMode>,
+      ),
+    );
     expect(leavingRows()).toHaveLength(MAX_LEAVING_HISTORY_ROWS);
 
     act(() => {

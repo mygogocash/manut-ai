@@ -343,6 +343,7 @@ export function useLeavingHistoryRows(
   paneRef: RefObject<HTMLDivElement | null>,
 ): readonly LeavingHistoryRow[] {
   const [leaving, setLeaving] = useState<LeavingHistoryRow[]>([]);
+  const leavingRef = useRef<LeavingHistoryRow[]>([]);
   const prevRef = useRef<{ scope: string; rows: Map<string, HistoryRowView> } | null>(null);
   const rectsRef = useRef<Map<string, { top: number; left: number; width: number; height: number }>>(new Map());
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -382,7 +383,10 @@ export function useLeavingHistoryRows(
 
     if (!prev || prev.scope !== scope) {
       clearAllTimers();
-      setLeaving((cur) => (cur.length ? [] : cur));
+      if (leavingRef.current.length > 0) {
+        leavingRef.current = [];
+        setLeaving([]);
+      }
       measureCurrent();
       return;
     }
@@ -402,7 +406,10 @@ export function useLeavingHistoryRows(
     const dur = fadeOutMs();
     if (dur <= 0) {
       clearAllTimers();
-      setLeaving((cur) => (cur.length ? [] : cur));
+      if (leavingRef.current.length > 0) {
+        leavingRef.current = [];
+        setLeaving([]);
+      }
     } else if (removed.length > 0) {
       const pane = paneRef.current;
       const removedKeys = new Set<string>();
@@ -413,35 +420,41 @@ export function useLeavingHistoryRows(
         const dy = flipOffset(pane, row.key);
         const id = ++seqRef.current;
         added.push({ id, row, rect: { ...base, top: base.top + dy } });
-        const prior = timersRef.current.get(row.key);
+      }
+      const kept = leavingRef.current.filter((x) => !curr.has(x.row.key) && !removedKeys.has(x.row.key));
+      const merged = [...kept, ...added];
+      const overflow = merged.length > MAX_LEAVING_HISTORY_ROWS ? merged.slice(0, merged.length - MAX_LEAVING_HISTORY_ROWS) : [];
+      const next = merged.length > MAX_LEAVING_HISTORY_ROWS ? merged.slice(-MAX_LEAVING_HISTORY_ROWS) : merged;
+      const nextIds = new Set(next.map((x) => x.id));
+      for (const item of overflow) {
+        const h = timersRef.current.get(item.row.key);
+        if (h !== undefined) {
+          clearTimeout(h);
+          timersRef.current.delete(item.row.key);
+        }
+      }
+      for (const item of added) {
+        if (!nextIds.has(item.id)) continue;
+        const prior = timersRef.current.get(item.row.key);
         if (prior !== undefined) clearTimeout(prior);
         timersRef.current.set(
-          row.key,
+          item.row.key,
           setTimeout(() => {
-            timersRef.current.delete(row.key);
-            setLeaving((cur) => cur.filter((x) => x.id !== id));
+            timersRef.current.delete(item.row.key);
+            const remaining = leavingRef.current.filter((x) => x.id !== item.id);
+            leavingRef.current = remaining;
+            setLeaving(remaining);
           }, dur),
         );
       }
-      setLeaving((cur) => {
-        const kept = cur.filter((x) => !curr.has(x.row.key) && !removedKeys.has(x.row.key));
-        const merged = [...kept, ...added];
-        if (merged.length <= MAX_LEAVING_HISTORY_ROWS) return merged;
-        const dropped = merged.slice(0, merged.length - MAX_LEAVING_HISTORY_ROWS);
-        for (const item of dropped) {
-          const h = timersRef.current.get(item.row.key);
-          if (h !== undefined) {
-            clearTimeout(h);
-            timersRef.current.delete(item.row.key);
-          }
-        }
-        return merged.slice(-MAX_LEAVING_HISTORY_ROWS);
-      });
+      leavingRef.current = next;
+      setLeaving(next);
     } else {
-      setLeaving((cur) => {
-        const next = cur.filter((x) => !curr.has(x.row.key));
-        return next.length === cur.length ? cur : next;
-      });
+      const next = leavingRef.current.filter((x) => !curr.has(x.row.key));
+      if (next.length !== leavingRef.current.length) {
+        leavingRef.current = next;
+        setLeaving(next);
+      }
     }
 
     measureCurrent();
