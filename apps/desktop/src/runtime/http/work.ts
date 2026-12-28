@@ -126,10 +126,10 @@ function tookOf(task: ShopTask): number | null {
 }
 
 /** Whether nothing of a stopped task went out, for certain: each action it asked for is known never to have left, and the read could make
- *  out every action the API answered. */
+ *  out every action the API answered. Fails closed when raw.actions is absent or not an array. */
 function noneLeft(task: ShopTask): boolean {
-  const answered = isObj(task.raw) && Array.isArray(task.raw.actions) ? task.raw.actions.length : 0;
-  return task.actions.length >= answered && task.actions.every((a) => STAYED.has(a.state));
+  if (!isObj(task.raw) || !Array.isArray(task.raw.actions)) return false;
+  return task.actions.length === task.raw.actions.length && task.actions.every((a) => STAYED.has(a.state));
 }
 
 function jobRowOf(task: ShopTask, s: ShopSnapshot, waiting: Set<string>): JobRow & { steps: JobStep[] } {
