@@ -72,7 +72,7 @@ describe("tokens.css against packages/ui-kit/tokens.json", () => {
     }
   });
 
-  it("uses public OFL Mitr for Manut sans/read, Geist for numeric figures, preserves system and CJK fallbacks, and has zero Manut Sans references", () => {
+  it("uses public OFL Mitr for Manut sans/read, Geist for numeric figures, preserves system and CJK fallbacks, and has zero private font references", () => {
     const names = (v: string) => v.split(",").map((s) => s.trim().replace(/"/g, ""));
     const defaultStack = names(dark["--font"]);
     expect(defaultStack.slice(0, 2)).toEqual(["Mitr", "IBM Plex Sans Thai"]);
@@ -107,7 +107,7 @@ describe("tokens.css against packages/ui-kit/tokens.json", () => {
     expect(serif["--font"]).toContain("var(--font-cjk)");
     expect(serif["--type-fit"]).toBe("1");
 
-    // Each family the tokens name is declared in fonts.css, with zero remote URLs, zero Manut Sans references, and every url() resolving to a bundled file.
+    // Each family the tokens name is declared in fonts.css, with zero remote URLs, zero private font references, and every url() resolving to a bundled file.
     for (const family of ["Mitr", "Geist", "Geist Mono", "IBM Plex Sans Thai", "Source Serif 4"]) expect(FONTS, family).toContain(`font-family: "${family}";`);
     expect(FONTS).not.toMatch(/https?:/);
     expect(FONTS).not.toMatch(/manut[\s-]?sans/i);

@@ -5382,7 +5382,8 @@ model. The same press sent again, after a lost answer say, is told what it came 
 - the job it started, `{ job: { kind, member }, taskId, already: true }` with its chat or `notKept`, for as long as its task is kept.
   The two messages are written once for each job, however late or often the press comes. A later delivery is given the same two, whatever
   words or `thread` it names, and `notKept: "thread_not_found"` when the owner removed their chat since. Where they were not written
-  before, they are now, in the `thread` this delivery names and with the words the job was started with: with this delivery's own words
+  before, they are now, in the `thread` this delivery names (refused `notKept: "thread_mismatch"` if the press is still in the hour and
+  its recorded thread target disagrees) and with the words the job was started with: with this delivery's own words
   alone when those are the job's last line or lines, since the messages before them were kept when they were sent. They are dated by the press
   while the shop's object still has its time; after that the owner's message is dated when it is written and has no `seenAt`;
 - why it started none, `{ unclear, already: true }` (with `found` when it had one) or the refusal with `already: true`, for the hour the
