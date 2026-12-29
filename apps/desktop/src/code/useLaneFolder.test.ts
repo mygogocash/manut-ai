@@ -3,13 +3,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LaneFolder, LaneReview } from "./laneFolder";
 import { READ_GAP_MS } from "./laneFolder";
 
-const hooks = vi.hoisted(() => ({ slots: [] as any[], cursor: 0, effects: [] as (() => void)[] }));
+const hooks = vi.hoisted(() => ({
+  slots: [] as any[],
+  cursor: 0,
+  effects: [] as (() => void)[],
+  deferUpdates: false,
+  queuedUpdates: [] as (() => void)[],
+}));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
     const i = hooks.cursor++;
     if (!(i in hooks.slots)) hooks.slots[i] = initial;
-    return [hooks.slots[i], (next: unknown) => { hooks.slots[i] = typeof next === "function" ? next(hooks.slots[i]) : next; }];
+    return [
+      hooks.slots[i],
+      (next: unknown) => {
+        const apply = () => {
+          hooks.slots[i] = typeof next === "function" ? next(hooks.slots[i]) : next;
+        };
+        if (hooks.deferUpdates) hooks.queuedUpdates.push(apply);
+        else apply();
+      },
+    ];
   },
   useRef: (initial: unknown) => {
     const i = hooks.cursor++;
@@ -34,7 +49,17 @@ function render<T>(hook: () => T): T {
   return result;
 }
 
-beforeEach(() => { hooks.slots = []; hooks.effects = []; vi.useFakeTimers(); });
+function flushUpdates(count = hooks.queuedUpdates.length): void {
+  hooks.queuedUpdates.splice(0, count).forEach((apply) => apply());
+}
+
+beforeEach(() => {
+  hooks.slots = [];
+  hooks.effects = [];
+  hooks.deferUpdates = false;
+  hooks.queuedUpdates = [];
+  vi.useFakeTimers();
+});
 afterEach(() => { hooks.slots.forEach((slot) => slot?.cleanup?.()); vi.useRealTimers(); });
 
 const folder: LaneFolder = { files: [{ path: "a.ts", kind: "update", lines: ["+old"], added: 1, removed: 0 }], moreFiles: 0 };
@@ -208,18 +233,18 @@ describe("a session in the developer's own folder (item 249)", () => {
     expect(render(useOwn)).toMatchObject({ got: folder, failed: true });
   });
 
-  it("keeps what a lane's folder showed when a later read says nothing, as it always has", async () => {
+  it("keeps what a lane's folder showed when a later read says nothing, without claiming settled", async () => {
     const read = vi.fn<() => Promise<LaneFolder | null>>().mockResolvedValueOnce(folder).mockResolvedValueOnce(null);
     const host = { laneDiff: read as () => Promise<LaneFolder> };
     let mark = "first";
     const useLane = () => useLaneFolder("/lane", mark, host);
     render(useLane);
     await vi.advanceTimersByTimeAsync(READ_GAP_MS);
-    expect(render(useLane).got).toBe(folder);
+    expect(render(useLane)).toMatchObject({ got: folder, failed: false, settled: true });
     mark = "changed";
     render(useLane);
     await vi.advanceTimersByTimeAsync(READ_GAP_MS);
-    expect(render(useLane)).toMatchObject({ got: folder, failed: false });
+    expect(render(useLane)).toMatchObject({ got: folder, failed: false, settled: false });
     expect(read).toHaveBeenCalledTimes(2);
   });
 
@@ -228,6 +253,193 @@ describe("a session in the developer's own folder (item 249)", () => {
     const useOwn = () => useLaneFolder("/Users/fon/.manut/lanes/shop/fix", "same", host, SINCE);
     render(useOwn);
     await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
-    expect(render(useOwn)).toMatchObject({ got: null, failed: true });
+    expect(render(useOwn)).toMatchObject({ got: null, failed: true, settled: false });
+  });
+});
+
+describe("settled folder-read state across throttle windows and in-flight pokes", () => {
+  it("is immediately settled when no folder is read, and stays unsettled until the initial read completes (even on null)", async () => {
+    const host = { laneDiff: vi.fn<() => Promise<LaneFolder | null>>() };
+    const useNone = () => useLaneFolder(null, "m0", host);
+    expect(render(useNone)).toMatchObject({ got: null, busy: false, failed: false, settled: true });
+    expect(host.laneDiff).not.toHaveBeenCalled();
+
+    hooks.slots = [];
+    hooks.effects = [];
+    let finish!: (got: LaneFolder | null) => void;
+    host.laneDiff.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const useNullHost = () => useLaneFolder("/lane", "m0", host);
+    expect(render(useNullHost)).toMatchObject({ got: null, settled: false });
+    expect(render(useNullHost)).toMatchObject({ got: null, busy: true, settled: false });
+    finish(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(useNullHost)).toMatchObject({ got: null, busy: false, failed: false, settled: true });
+  });
+
+  it("stays unsettled across the entire READ_GAP_MS throttle window after mark changes, including mark bounce-back, until the throttled read completes", async () => {
+    const updated: LaneFolder = { files: [{ path: "b.ts", kind: "add", lines: ["+new"], added: 1, removed: 0 }], moreFiles: 0 };
+    const host = {
+      laneDiff: vi.fn<() => Promise<LaneFolder | null>>().mockResolvedValueOnce(folder).mockResolvedValueOnce(updated),
+    };
+    let mark = "run|1.0.0";
+    const useRead = () => useLaneFolder("/lane", mark, host);
+
+    render(useRead);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(useRead)).toMatchObject({ got: folder, busy: false, settled: true });
+
+    // Mark moves inside the 1s throttle window -> settled flips false immediately even though busy is false and old folder is still shown.
+    await vi.advanceTimersByTimeAsync(200);
+    mark = "run|2.0.1";
+    expect(render(useRead)).toMatchObject({ got: folder, busy: false, settled: false });
+
+    // Even if mark bounces back to the earlier string before the timer fires, the queued read is still pending.
+    await vi.advanceTimersByTimeAsync(200);
+    mark = "run|1.0.0";
+    expect(render(useRead)).toMatchObject({ got: folder, busy: false, settled: false });
+
+    // Still unsettled just before READ_GAP_MS elapses.
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS - 450);
+    expect(host.laneDiff).toHaveBeenCalledTimes(1);
+    expect(render(useRead)).toMatchObject({ got: folder, busy: false, settled: false });
+
+    // Once READ_GAP_MS elapses and the throttled read resolves, got updates and settled flips true.
+    await vi.advanceTimersByTimeAsync(50);
+    expect(host.laneDiff).toHaveBeenCalledTimes(2);
+    expect(render(useRead)).toMatchObject({ got: updated, busy: false, settled: true });
+  });
+
+  it("stays unsettled if mark moves while a read is already in flight until the follow-up read completes", async () => {
+    const mid: LaneFolder = { files: [{ path: "mid.ts", kind: "update", lines: ["+mid"], added: 1, removed: 0 }], moreFiles: 0 };
+    const latest: LaneFolder = { files: [{ path: "latest.ts", kind: "update", lines: ["+latest"], added: 1, removed: 0 }], moreFiles: 0 };
+    let resolveFirst!: (got: LaneFolder | null) => void;
+    let resolveSecond!: (got: LaneFolder | null) => void;
+    const host = {
+      laneDiff: vi.fn<() => Promise<LaneFolder | null>>()
+        .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
+        .mockImplementationOnce(() => new Promise((r) => { resolveSecond = r; })),
+    };
+    let mark = "run|1.0.1";
+    const useRead = () => useLaneFolder("/lane", mark, host);
+
+    render(useRead);
+    expect(render(useRead)).toMatchObject({ busy: true, settled: false });
+
+    // Mark moves to turn.end while first read is still awaiting.
+    mark = "idle|1.1.1";
+    expect(render(useRead)).toMatchObject({ busy: true, settled: false });
+
+    // First read resolves: folder shows mid, but settled MUST stay false because the follow-up read for idle|1.1.1 hasn't completed.
+    resolveFirst(mid);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(useRead)).toMatchObject({ got: mid, busy: false, settled: false });
+
+    // After READ_GAP_MS, follow-up read runs and resolves -> settled flips true.
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(host.laneDiff).toHaveBeenCalledTimes(2);
+    expect(render(useRead)).toMatchObject({ got: mid, busy: true, settled: false });
+    resolveSecond(latest);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(useRead)).toMatchObject({ got: latest, busy: false, settled: true });
+  });
+
+  it("resets settled on dir switch, tracks useLaneReview on toggle, and recovers settled after failed retry", async () => {
+    const folderB: LaneFolder = { files: [{ path: "b.ts", kind: "add", lines: ["+b"], added: 1, removed: 0 }], moreFiles: 0 };
+    let resolveB!: (got: LaneFolder | null) => void;
+    const host = {
+      laneDiff: vi.fn<(d: string) => Promise<LaneFolder | null>>()
+        .mockResolvedValueOnce(folder)
+        .mockImplementationOnce(() => new Promise((r) => { resolveB = r; }))
+        .mockRejectedValueOnce(new Error("git lock"))
+        .mockResolvedValueOnce(folderB),
+    };
+    let dir = "/lane-a";
+    let mark = "m1";
+    const useRead = () => useLaneFolder(dir, mark, host);
+
+    render(useRead);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(useRead)).toMatchObject({ got: folder, settled: true });
+
+    // Switching dir immediately flips settled false before the new folder read finishes.
+    dir = "/lane-b";
+    expect(render(useRead)).toMatchObject({ got: null, settled: false });
+    resolveB(folderB);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(useRead)).toMatchObject({ got: folderB, settled: true });
+
+    // Failure keeps settled false; retry recovers settled true once the read resolves cleanly.
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    mark = "m2";
+    render(useRead);
+    await vi.advanceTimersByTimeAsync(0);
+    const failed = render(useRead);
+    expect(failed).toMatchObject({ got: folderB, failed: true, settled: false });
+
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    failed.retry();
+    expect(render(useRead)).toMatchObject({ busy: true, failed: true, settled: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(useRead)).toMatchObject({ got: folderB, busy: false, failed: false, settled: true });
+
+    // useLaneReview on toggle: off -> settled: true, on -> unsettled until review resolves -> settled: true, off -> settled: true.
+    hooks.slots = [];
+    hooks.effects = [];
+    let resolveReview!: (got: LaneReview | null) => void;
+    const reviewHost = {
+      laneReview: vi.fn<() => Promise<LaneReview | null>>().mockImplementationOnce(() => new Promise((r) => { resolveReview = r; })),
+    };
+    let on = false;
+    const useRev = () => useLaneReview("/lane-a", "m1", on, reviewHost);
+    expect(render(useRev)).toMatchObject({ got: null, settled: true });
+    on = true;
+    expect(render(useRev)).toMatchObject({ got: null, settled: false });
+    resolveReview(review);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(useRev)).toMatchObject({ got: review, settled: true });
+    on = false;
+    expect(render(useRev)).toMatchObject({ settled: true });
+  });
+
+  it("snapshots completion flags synchronously before deferred React state updaters run, and preserves failure on stale null lane reads", async () => {
+    let rejectSecond!: (err: Error) => void;
+    let resolveThird!: (got: LaneFolder | null) => void;
+    const host = {
+      laneDiff: vi.fn<() => Promise<LaneFolder | null>>()
+        .mockResolvedValueOnce(folder)
+        .mockImplementationOnce(() => new Promise((_, rej) => { rejectSecond = rej; }))
+        .mockImplementationOnce(() => new Promise((res) => { resolveThird = res; })),
+    };
+    let mark = "m1";
+    const useRead = () => useLaneFolder("/lane", mark, host);
+
+    render(useRead);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(useRead)).toMatchObject({ got: folder, failed: false, settled: true });
+
+    // Start read #2 after READ_GAP_MS, advance another READ_GAP_MS while it is still pending, then poke mark -> m3 (`again = true`).
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    mark = "m2";
+    render(useRead);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    mark = "m3";
+    render(useRead);
+
+    // Defer React setState updaters: read #2 rejects -> fail() + busy(false) enqueue updaters -> folderReader synchronously
+    // starts read #3 (resetting attemptFailed = false) before read #2's deferred busy(false) updater executes.
+    hooks.deferUpdates = true;
+    rejectSecond(new Error("git busy"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.laneDiff).toHaveBeenCalledTimes(3);
+
+    // Flush all deferred updaters: read #2's failure MUST NOT be cleared by read #3's synchronous attemptFailed reset.
+    hooks.deferUpdates = false;
+    flushUpdates();
+    expect(render(useRead)).toMatchObject({ got: folder, failed: true, busy: true, settled: false });
+
+    // If read #3 returns null on a lane that already has a prior folder, failed stays true and settled stays false.
+    resolveThird(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(useRead)).toMatchObject({ got: folder, failed: true, busy: false, settled: false });
   });
 });
