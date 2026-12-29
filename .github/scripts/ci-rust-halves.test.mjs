@@ -205,6 +205,52 @@ describe("the macOS halves of the Rust tests", () => {
     }
   });
 
+  it("reserves all CPU slots exclusively on macOS for the two live Vision OCR tests in c6_tests.rs", () => {
+    const nextestToml = readFileSync(nextestConfigPath, "utf8");
+    const c6TestsRs = readFileSync(
+      join(root, "apps", "desktop", "src-tauri", "src", "computer", "c6_tests.rs"),
+      "utf8",
+    );
+
+    // Split on TOML table headers so platform, filter, and threads-required are verified together on one override.
+    const overrideBlocks = nextestToml
+      .split(/(?=^\[)/m)
+      .filter((section) => /^\[\[profile\.ci\.overrides\]\]\r?\n/.test(section));
+    assert.ok(overrideBlocks.length >= 1, "nextest.toml defines at least one [[profile.ci.overrides]] block");
+
+    const visionTests = [
+      "sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap",
+      "clean_window_comes_back_unpainted_in_look_and_snap",
+    ];
+    const macosVisionOverride = overrideBlocks.find(
+      (block) =>
+        /^platform = 'cfg\(target_os = "macos"\)'$/m.test(block) &&
+        /^threads-required = "num-cpus"$/m.test(block) &&
+        /^filter = '([^']+)'$/m.test(block),
+    );
+    assert.ok(
+      macosVisionOverride,
+      'nextest.toml defines a macOS-only [[profile.ci.overrides]] block with threads-required = "num-cpus" and a filter',
+    );
+
+    const filterMatch = macosVisionOverride.match(/^filter = '([^']+)'$/m);
+    assert.ok(filterMatch, "macOS Vision override defines a single-quoted filter expression");
+    const filterTerms = filterMatch[1].split("|").map((term) => term.trim());
+    assert.deepEqual(
+      filterTerms,
+      visionTests.map((name) => `test(=computer::c6_tests::${name})`),
+      "macOS Vision override filter matches only the exact two live Vision OCR tests",
+    );
+
+    for (const name of visionTests) {
+      assert.match(
+        c6TestsRs,
+        new RegExp(`^#\\[test\\](?:\\r?\\n#\\[[^\\n]+\\])*\\r?\\nfn ${name}\\(\\)`, "m"),
+        `c6_tests.rs must keep #[test] fn ${name}() matching nextest.toml's override filter`,
+      );
+    }
+  });
+
   it("refuses an unknown HALF value without running tests", () => {
     const bad = runHalf("unexpected");
     assert.notEqual(bad.status, 0);
