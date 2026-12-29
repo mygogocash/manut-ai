@@ -490,11 +490,35 @@ export interface OwnFolder {
   since: number;
 }
 
-/** Untruncated signature of every file currently in the lane diff. */
+/** Untruncated signature of every file currently in the lane diff, including rename source, special diff note,
+ *  line counts, diff hash, and any truncated file count beyond the folder read cap (`moreFiles`). */
 export function diffSignatureOf(
-  files: readonly Pick<DiffFile, "path" | "diffHash" | "kind" | "added" | "removed">[],
+  files: readonly Pick<DiffFile, "path" | "diffHash" | "kind" | "added" | "removed" | "from" | "note">[],
+  moreFiles = 0,
 ): string {
-  return files.map((f) => `${f.path}:${f.diffHash ?? `${f.kind}:${f.added}:${f.removed}`}`).join("|");
+  const filePart = files
+    .map((f) => `${f.path}:${f.kind}:${f.from ?? ""}:${f.note ?? ""}:${f.added}:${f.removed}:${f.diffHash ?? ""}`)
+    .join("|");
+  return moreFiles > 0 ? `${filePart}#more:${moreFiles}` : filePart;
+}
+
+/** Derive the revision token and fail-closed staleness flag passed to `reconcileTestRun`.
+ *  Marks `:pending` while an active folder read has not settled, and forces `stale: true` when an active
+ *  folder read fails so disk state cannot be trusted unverified. */
+export function repairSignalOf(opts: {
+  diffDir: string | null;
+  folderFailed: boolean;
+  folderSettled: boolean;
+  diffSig: string;
+  reloads: number;
+  testsStale: boolean;
+}): { revision: string; stale: boolean } {
+  const pending = Boolean(opts.diffDir && !opts.folderSettled);
+  const stale = opts.testsStale || Boolean(opts.diffDir && opts.folderFailed);
+  return {
+    revision: buildRepairRevision({ diffSig: opts.diffSig, reloads: opts.reloads, pending }),
+    stale,
+  };
 }
 
 /** The own folder of the session `rec`: where it works when it has no folder of a lane's, and when it began in seconds (the session
@@ -613,7 +637,8 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
     onReload: () => setReloads((n) => n + 1),
     design,
   };
-  const diffSig = useMemo(() => diffSignatureOf(files), [files]);
+  const moreFiles = folder?.moreFiles ?? 0;
+  const diffSig = useMemo(() => diffSignatureOf(files, moreFiles), [files, moreFiles]);
   const currentRev = useMemo(
     () => `rev:${mark || "0"}:${reloads}:${diffSig ? diffSig.slice(0, 24) : "clean"}`,
     [diffSig, mark, reloads],
@@ -658,20 +683,30 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   }, [chatKey]);
   const lastTest = testsSnap.last;
   const lastSummary = lastTest ? t(lastTest.say.key, lastTest.say.vars) : "";
-  const repairPending = Boolean(diffDir && !folderRead.settled);
-  const repairRev = useMemo(
-    () => buildRepairRevision({ diffSig, reloads, pending: repairPending }),
-    [diffSig, reloads, repairPending],
+  const { failed: folderFailed, settled: folderSettled } = folderRead;
+  const repairSignal = useMemo(
+    () =>
+      repairSignalOf({
+        diffDir,
+        folderFailed,
+        folderSettled,
+        diffSig,
+        reloads,
+        testsStale: testsSnap.stale,
+      }),
+    [diffDir, folderFailed, folderSettled, diffSig, reloads, testsSnap.stale],
   );
+  const repairRevRef = useRef(repairSignal.revision);
+  repairRevRef.current = repairSignal.revision;
   useEffect(() => {
     if (!lastTest) return;
     reconcileTestRun(chatKey, {
       last: lastTest,
-      stale: testsSnap.stale,
-      revision: repairRev,
+      stale: repairSignal.stale,
+      revision: repairSignal.revision,
       summaryText: lastSummary,
     });
-  }, [chatKey, lastTest, testsSnap.stale, repairRev, lastSummary]);
+  }, [chatKey, lastTest, repairSignal.stale, repairSignal.revision, lastSummary]);
   const failures = useMemo(
     () => extractTestFailures(lastTest, sourceRoot),
     [lastTest, sourceRoot],
@@ -709,7 +744,7 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
             scriptName: res.script.name,
             command: res.script.commands.join(" && "),
             laneDir: res.folder,
-            revision: repairRev,
+            revision: repairRevRef.current,
             requestedAt: Date.now(),
             afterRunAt: testsSnap.last?.at ?? 0,
           });

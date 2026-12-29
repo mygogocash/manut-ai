@@ -41,7 +41,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor, diffSignatureOf } = await import("./LanePane");
+const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor, diffSignatureOf, repairSignalOf } = await import("./LanePane");
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = ["sk", "FAKE0000000000000000TEST"].join("-");
@@ -1396,7 +1396,7 @@ describe("the commit message's box (items 262 and 262b)", () => {
 });
 
 describe("test-repair revision stability and full-diff change detection", () => {
-  it("decouples repair revision from turn.end changeMark flips while detecting edits in later files past 24 chars", () => {
+  it("keeps verdicts across running -> idle + :pending re-read -> settled unchanged, and flips stale on disk edits or failed folder reads", () => {
     const runningChat = {
       turn: {} as never,
       items: [
@@ -1426,21 +1426,59 @@ describe("test-repair revision stability and full-diff change detection", () => 
     const secondA = { ...PROMPTPAY, path: "apps/desktop/src/promptpay-qr.ts", diffHash: "hash-second-a" };
     const secondB = { ...PROMPTPAY, path: "apps/desktop/src/promptpay-qr.ts", diffHash: "hash-second-b" };
 
-    const sigA = diffSignatureOf([first, secondA]);
-    const sigB = diffSignatureOf([first, secondB]);
+    const sigA = diffSignatureOf([first, secondA], 0);
+    const sigB = diffSignatureOf([first, secondB], 0);
     expect(sigA.slice(0, 24)).toBe(sigB.slice(0, 24));
     expect(sigA).not.toBe(sigB);
 
-    const revRun = buildRepairRevision({ diffSig: sigA, reloads: 0, pending: false });
-    const revIdle = buildRepairRevision({ diffSig: sigA, reloads: 0, pending: false });
-    const revEditedSecond = buildRepairRevision({ diffSig: sigB, reloads: 0, pending: false });
-    expect(revIdle).toBe(revRun);
-    expect(revEditedSecond).not.toBe(revRun);
-
-    // Reconcile failure -> turn.end -> edit in 2nd file beyond char 24.
     const tests = laneTests(feed(ran("pnpm test", false, FAIL1)));
-    expect(reconcileTestRun("agent:pane-rev", { last: tests.last, stale: tests.stale, revision: revRun, summaryText: "1 failed" }).verdict).toBe("initial_failure");
-    expect(reconcileTestRun("agent:pane-rev", { last: tests.last, stale: tests.stale, revision: revIdle, summaryText: "1 failed" }).verdict).toBe("initial_failure");
-    expect(reconcileTestRun("agent:pane-rev", { last: tests.last, stale: tests.stale, revision: revEditedSecond, summaryText: "1 failed" }).verdict).toBe("stale");
+
+    // 1. Settled failure recorded while turn is running, then turn.end triggers a :pending background re-read and settles unchanged.
+    const runSettled = repairSignalOf({ diffDir: DIR, folderFailed: false, folderSettled: true, diffSig: sigA, reloads: 0, testsStale: tests.stale });
+    const idleRereading = repairSignalOf({ diffDir: DIR, folderFailed: false, folderSettled: false, diffSig: sigA, reloads: 0, testsStale: tests.stale });
+    const idleSettledSame = repairSignalOf({ diffDir: DIR, folderFailed: false, folderSettled: true, diffSig: sigA, reloads: 0, testsStale: tests.stale });
+    expect(idleRereading.revision).toBe(`${runSettled.revision}:pending`);
+    expect(idleSettledSame).toEqual(runSettled);
+
+    expect(reconcileTestRun("agent:pane-unchanged", { last: tests.last, ...runSettled, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun("agent:pane-unchanged", { last: tests.last, ...idleRereading, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun("agent:pane-unchanged", { last: tests.last, ...idleSettledSame, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+
+    // 2. If a 2nd file past 24 chars changed on disk during the re-read, settling flips stale.
+    const idleSettledEdited = repairSignalOf({ diffDir: DIR, folderFailed: false, folderSettled: true, diffSig: sigB, reloads: 0, testsStale: tests.stale });
+    expect(reconcileTestRun("agent:pane-unchanged", { last: tests.last, ...idleSettledEdited, summaryText: "1 failed" }).verdict).toBe("stale");
+
+    // 3. Failed folderRead fails closed immediately (forces stale: true even while testsSnap.stale is false and folderSettled is false).
+    const readFailed = repairSignalOf({ diffDir: DIR, folderFailed: true, folderSettled: false, diffSig: sigA, reloads: 0, testsStale: false });
+    expect(readFailed.stale).toBe(true);
+    expect(reconcileTestRun("agent:pane-read-failed", { last: tests.last, ...runSettled, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun("agent:pane-read-failed", { last: tests.last, ...readFailed, summaryText: "1 failed" }).verdict).toBe("stale");
+
+    // Without a diffDir, folderFailed does not force staleness.
+    expect(repairSignalOf({ diffDir: null, folderFailed: true, folderSettled: false, diffSig: sigA, reloads: 0, testsStale: false })).toEqual({
+      revision: buildRepairRevision({ diffSig: sigA, reloads: 0, pending: false }),
+      stale: false,
+    });
+  });
+
+  it("includes note, rename source (from), kind, and truncated moreFiles count in diffSignatureOf", () => {
+    const emptyDiffHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const base = { path: "assets/logo.png", kind: "update" as const, added: 0, removed: 0, diffHash: emptyDiffHash };
+
+    const sigPlain = diffSignatureOf([base], 0);
+    const sigBinary = diffSignatureOf([{ ...base, note: "binary" as const }], 0);
+    const sigTooLarge = diffSignatureOf([{ ...base, note: "too_large" as const }], 0);
+    const sigLeftOut = diffSignatureOf([{ ...base, note: "left_out" as const }], 0);
+    const sigRenamed = diffSignatureOf([{ ...base, from: "assets/old-logo.png" }], 0);
+    const sigDeleted = diffSignatureOf([{ ...base, kind: "delete" as const }], 0);
+    const sigMore1 = diffSignatureOf([base], 1);
+    const sigMore4 = diffSignatureOf([base], 4);
+
+    const unique = new Set([sigPlain, sigBinary, sigTooLarge, sigLeftOut, sigRenamed, sigDeleted, sigMore1, sigMore4]);
+    expect(unique.size).toBe(8);
+
+    // Empty diff with 0 moreFiles stays empty (maps to :clean), while non-zero moreFiles is non-empty.
+    expect(diffSignatureOf([], 0)).toBe("");
+    expect(diffSignatureOf([], 2)).not.toBe("");
   });
 });

@@ -304,9 +304,7 @@ function repairReloadOf(rev: string): string | null {
 }
 
 function hasReloadMismatch(prevRev: string, nextRev: string): boolean {
-  const prev = repairReloadOf(prevRev);
-  const next = repairReloadOf(nextRev);
-  return prev !== null && next !== null && prev !== next;
+  return repairReloadOf(prevRev) !== repairReloadOf(nextRev);
 }
 
 /** Build a deterministic revision token for test-repair verification from actual diff state and preview reloads,
@@ -341,43 +339,40 @@ export function reconcileTestRun(chatKey: string, obs: ObservedRunInput): TestRe
   const obsPending = obs.revision.endsWith(PENDING_REV_SUFFIX);
   const reloadChanged = Boolean(existing && hasReloadMismatch(existing.revision, obs.revision));
 
-  // Upgrade placeholder revisions (`:pending` while a folder read settles, or `:clean` on initial hydration)
-  // only when the run is live, non-stale, and preview reloads have not changed.
-  const hydratedFromClean = Boolean(
+  // One-time upgrade from a `:pending` placeholder strictly when the folder read settles (`!obsPending`),
+  // the run is live and non-stale, and preview reloads have not changed. Settled `:clean` revisions never
+  // upgrade to dirty diffs, and `:pending -> :pending` never overwrites the stored revision.
+  const hydratedFromPending = Boolean(
     existing &&
       !existing.stale &&
       !obs.stale &&
       !last.replayed &&
       !reloadChanged &&
-      existing.revision !== obs.revision &&
-      (existingPending ||
-        (existing.revision.endsWith(CLEAN_REV_SUFFIX) &&
-          !obsPending &&
-          !obs.revision.endsWith(CLEAN_REV_SUFFIX))),
+      existingPending &&
+      !obsPending,
   );
 
-  // While a background folder re-read runs (for example after `turn.end` or pane remount), keep an already-settled
-  // revision intact rather than falsely marking stale or downgrading it to `:pending`. Stale/replayed/reload signals
-  // still fail closed immediately, and once the read settles any real diff change marks stale.
+  // While a folder read is pending (initial settle, background re-read after `turn.end`, or pane remount),
+  // hold the stored revision intact rather than falsely marking stale or overwriting it. Stale (including
+  // failed folder reads), replayed, and reload-mismatch signals still fail closed immediately, and once the
+  // read settles (`!obsPending`) strict revision equality catches any external or shell edits.
   const awaitingSettledRead = Boolean(
     existing &&
-      !existing.stale &&
       !obs.stale &&
       !last.replayed &&
       !reloadChanged &&
-      !existingPending &&
       obsPending,
   );
 
   const revisionMoved = Boolean(
-    existing && existing.revision !== obs.revision && !hydratedFromClean && !awaitingSettledRead,
+    existing && existing.revision !== obs.revision && !hydratedFromPending && !awaitingSettledRead,
   );
   const isStaleNow = Boolean(existing?.stale) || obs.stale || Boolean(last.replayed) || revisionMoved;
 
-  // If this exact run is already recorded, upgrade placeholder revisions on folder hydration,
-  // hold settled revisions during background re-reads, or mark stale when files changed or revision moved.
+  // If this exact run is already recorded, upgrade `:pending` once on settle, hold during pending reads,
+  // or mark stale when files changed, folder verification failed, or revision moved.
   if (existing) {
-    if (hydratedFromClean) {
+    if (hydratedFromPending) {
       const upgraded = cur.records.map((r) => (r.runKey === runKey ? { ...r, revision: obs.revision } : r));
       const nextInit =
         cur.initialFailure && cur.initialFailure.runKey === runKey

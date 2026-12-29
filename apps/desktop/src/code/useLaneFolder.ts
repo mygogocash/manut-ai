@@ -49,17 +49,21 @@ function useFolderRead<T>(dir: string | null, mark: string, read: (dir: string) 
     targetSeq.current += 1;
     if (!dir || !on) return;
     let attemptFailed = false;
+    let attemptGotNothing = false;
     let completedMark: string | null = null;
     let completedSeq = 0;
     const sameScope = (was: FolderReadState<T> | null): FolderReadState<T> | null =>
-      was && was.dir === dir && was.dependsOn === dependsOn && was.since === since ? was : null;
+      was && was.dir === dir && Object.is(was.dependsOn, dependsOn) && was.since === since ? was : null;
     const r = folderReader(
       async () => {
         const readMark = lastMark.current;
         const readSeq = targetSeq.current;
         attemptFailed = false;
+        attemptGotNothing = false;
         try {
-          return await read(dir);
+          const got = await read(dir);
+          if (got === null) attemptGotNothing = true;
+          return got;
         } catch (err) {
           attemptFailed = true;
           throw err;
@@ -121,18 +125,27 @@ function useFolderRead<T>(dir: string | null, mark: string, read: (dir: string) 
           }),
         busy: (reading) => {
           busy.current = reading;
+          // Snapshot mutable closure variables synchronously before enqueueing the React state updater so a
+          // deferred updater never reads values overwritten by an immediately queued follow-up read.
+          const okDone = !reading && !attemptFailed;
+          const gotNothing = attemptGotNothing;
+          const doneMark = completedMark;
+          const doneSeq = completedSeq;
           setState((was) => {
             const keep = sameScope(was);
-            const okDone = !reading && !attemptFailed;
+            // When a lane read (`since === undefined`) returns `null` after a real folder snapshot was already shown,
+            // `got` retains the older snapshot unverified for `doneMark`, so keep it unsettled and preserve any prior failure.
+            const staleNullOnLane = since === undefined && gotNothing && keep !== null && keep.got !== null;
+            const canSettle = okDone && !staleNullOnLane;
             return {
               dir,
               dependsOn,
               since,
               got: keep ? keep.got : null,
-              failed: okDone ? false : Boolean(keep?.failed),
+              failed: canSettle ? false : Boolean(keep?.failed),
               busy: reading,
-              settledMark: okDone ? completedMark : (keep?.settledMark ?? null),
-              settledSeq: okDone ? completedSeq : (keep?.settledSeq ?? 0),
+              settledMark: canSettle ? doneMark : (keep?.settledMark ?? null),
+              settledSeq: canSettle ? doneSeq : (keep?.settledSeq ?? 0),
             };
           });
         },
@@ -154,7 +167,7 @@ function useFolderRead<T>(dir: string | null, mark: string, read: (dir: string) 
     targetSeq.current += 1;
     reader.current?.poke();
   }, [mark]);
-  const here = state !== null && state.dir === dir && state.dependsOn === dependsOn && state.since === since;
+  const here = state !== null && state.dir === dir && Object.is(state.dependsOn, dependsOn) && state.since === since;
   const settled =
     !dir || !on
       ? true
