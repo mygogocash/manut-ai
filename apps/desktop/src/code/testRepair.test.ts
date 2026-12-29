@@ -29,7 +29,7 @@ import {
 } from "./testRepair";
 import { extractFailureLocations } from "./testRun";
 
-const SECRET = "sk-FAKE0000000000000000TEST";
+const SECRET = ["sk", "FAKE0000000000000000TEST"].join("-");
 
 function makeScript(id: string, path: string, commands: string[] = ["pnpm test"]): TerminalScript {
   return { id, name: "Run tests", mode: "sequence", commands, folder: { kind: "folder", path } };

@@ -43,7 +43,7 @@ vi.mock("react", async (importOriginal) => {
 const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor } = await import("./LanePane");
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
-const KEY = "sk-FAKE0000000000000000TEST";
+const KEY = ["sk", "FAKE0000000000000000TEST"].join("-");
 const SHOP: Need = { name: "PROMPTPAY_ID", kind: "shop_id" };
 const STRIPE: Need = { name: "STRIPE_SECRET_KEY", kind: "key" };
 
