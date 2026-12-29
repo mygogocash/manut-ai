@@ -205,6 +205,165 @@ describe("the macOS halves of the Rust tests", () => {
     }
   });
 
+  it("reserves all CPU slots exclusively on macOS for the two live Vision OCR tests in c6_tests.rs", () => {
+    const nextestToml = readFileSync(nextestConfigPath, "utf8");
+    const c6TestsRs = readFileSync(
+      join(root, "apps", "desktop", "src-tauri", "src", "computer", "c6_tests.rs"),
+      "utf8",
+    );
+
+    const sections = nextestToml.split(/(?=^\[)/m);
+    const profileCi = sections.find((section) => /^\[profile\.ci\]\r?\n/.test(section));
+    assert.ok(profileCi, "nextest.toml defines [profile.ci]");
+    assert.doesNotMatch(
+      profileCi,
+      /^\s*test-threads\s*=/m,
+      '[profile.ci] must leave test-threads unset so threads-required = "num-cpus" reserves every slot',
+    );
+    const profileDefault = sections.find((section) => /^\[profile\.default\]\r?\n/.test(section));
+    if (profileDefault) {
+      assert.doesNotMatch(
+        profileDefault,
+        /^\s*test-threads\s*=/m,
+        "[profile.default] must not set test-threads inherited by [profile.ci]",
+      );
+    }
+
+    const parseOverrideEntries = (section) => {
+      const entries = new Map();
+      for (const raw of section.split(/\r?\n/).slice(1)) {
+        const line = raw.trim();
+        if (!line || line.startsWith("#")) continue;
+        const eq = line.indexOf("=");
+        assert.ok(eq > 0, `unexpected non-key line inside [[profile.ci.overrides]]: ${line}`);
+        const key = line.slice(0, eq).trim();
+        const value = line.slice(eq + 1).trim();
+        assert.ok(!entries.has(key), `duplicate key "${key}" inside [[profile.ci.overrides]]`);
+        entries.set(key, value);
+      }
+      return entries;
+    };
+
+    const platformAppliesToMacos = (platform) => {
+      if (platform === undefined) return true;
+      // Only explicitly non-macOS platform guards can be ruled out; any other expression is treated fail-closed as
+      // potentially matching macOS.
+      if (
+        platform === `'cfg(target_os = "linux")'` ||
+        platform === `'cfg(target_os = "windows")'` ||
+        platform === `'cfg(not(target_os = "macos"))'` ||
+        platform === `"cfg(target_os = 'linux')"` ||
+        platform === `"cfg(target_os = 'windows')"` ||
+        platform === `"cfg(not(target_os = 'macos'))"`
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const parseExactTestFilterTerms = (filter) => {
+      const match = filter.match(/^'([^']+)'$/) ?? filter.match(/^"([^"]+)"$/);
+      if (!match) return null;
+      const terms = match[1].split("|").map((term) => term.trim());
+      if (terms.length === 0 || !terms.every((term) => /^test\(=[A-Za-z0-9_:.-]+\)$/.test(term))) {
+        return null;
+      }
+      return terms;
+    };
+
+    const filterAppliesToTest = (filter, fullTestName) => {
+      if (filter === undefined) return true;
+      const exactTerms = parseExactTestFilterTerms(filter);
+      // Fail closed: any non-exact filter expression (substring, regex, package, all(), etc.) may match the test.
+      if (!exactTerms) return true;
+      return exactTerms.includes(`test(=${fullTestName})`);
+    };
+
+    const overrideBlocks = sections
+      .filter((section) => /^\[\[profile\.ci\.overrides\]\]\r?\n/.test(section))
+      .map(parseOverrideEntries);
+    assert.ok(overrideBlocks.length >= 1, "nextest.toml defines at least one [[profile.ci.overrides]] block");
+
+    const visionTests = [
+      "sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap",
+      "clean_window_comes_back_unpainted_in_look_and_snap",
+    ];
+    const expectedFilterTerms = visionTests.map((name) => `test(=computer::c6_tests::${name})`);
+
+    // Cargo-nextest applies overrides in first-match-wins order per setting. Inspect all blocks in order so an earlier
+    // matching override cannot silently shadow `threads-required = "num-cpus"`, and verify no extra keys sneak in.
+    for (const name of visionTests) {
+      const fullTestName = `computer::c6_tests::${name}`;
+      const firstThreadsOverride = overrideBlocks.find(
+        (entries) =>
+          entries.has("threads-required") &&
+          platformAppliesToMacos(entries.get("platform")) &&
+          filterAppliesToTest(entries.get("filter"), fullTestName),
+      );
+      assert.ok(
+        firstThreadsOverride,
+        `nextest.toml must define a macOS-applicable [[profile.ci.overrides]] setting threads-required for ${fullTestName}`,
+      );
+      assert.deepEqual(
+        [...firstThreadsOverride.keys()].sort(),
+        ["filter", "platform", "threads-required"],
+        `macOS Vision override for ${fullTestName} must contain only platform, filter, and threads-required keys`,
+      );
+      assert.equal(
+        firstThreadsOverride.get("platform"),
+        `'cfg(target_os = "macos")'`,
+        `macOS Vision override for ${fullTestName} must be strictly macOS-only`,
+      );
+      assert.equal(
+        firstThreadsOverride.get("threads-required"),
+        '"num-cpus"',
+        `first applicable macOS threads-required override for ${fullTestName} must reserve "num-cpus"`,
+      );
+      assert.deepEqual(
+        parseExactTestFilterTerms(firstThreadsOverride.get("filter") ?? ""),
+        expectedFilterTerms,
+        "macOS Vision override filter must match only the exact two live Vision OCR tests",
+      );
+    }
+
+    const c6Lines = c6TestsRs.split(/\r?\n/);
+    for (const name of visionTests) {
+      const fnDeclRe = new RegExp(`^(?:pub(?:\\([^)]*\\))?\\s+)?fn\\s+${name}\\s*\\(`);
+      const matches = [];
+      for (let i = 0; i < c6Lines.length; i += 1) {
+        if (fnDeclRe.test(c6Lines[i].trim())) matches.push(i);
+      }
+      assert.equal(matches.length, 1, `c6_tests.rs must define fn ${name}() exactly once`);
+
+      // Read the full contiguous attribute block immediately above `fn <name>()` (walking past blank lines and line
+      // comments up to the prior item boundary so attributes placed above doc comments are also inspected).
+      const attrLines = [];
+      for (let i = matches[0] - 1; i >= 0; i -= 1) {
+        const trimmed = c6Lines[i].trim();
+        if (!trimmed || trimmed.startsWith("//")) continue;
+        if (/[{};]$/.test(trimmed) && !trimmed.startsWith("#[")) break;
+        attrLines.push(trimmed);
+      }
+      attrLines.reverse();
+
+      assert.ok(attrLines.includes("#[test]"), `c6_tests.rs fn ${name}() must carry #[test]`);
+      assert.ok(
+        !attrLines.some((line) => /^#\[ignore(?:\b|\s*=)/.test(line)),
+        `c6_tests.rs fn ${name}() must not carry #[ignore]`,
+      );
+      assert.ok(
+        !attrLines.some((line) => line === "#[cfg(any())]" || line === '#[cfg(not(target_os = "macos"))]'),
+        `c6_tests.rs fn ${name}() must not be disabled by cfg(any()) or cfg(not(target_os = "macos"))`,
+      );
+      for (const line of attrLines) {
+        assert.ok(
+          line === "#[test]" || line === '#[cfg(target_os = "macos")]',
+          `c6_tests.rs fn ${name}() has unexpected attribute "${line}" (expected only #[test] or #[cfg(target_os = "macos")])`,
+        );
+      }
+    }
+  });
+
   it("refuses an unknown HALF value without running tests", () => {
     const bad = runHalf("unexpected");
     assert.notEqual(bad.status, 0);
