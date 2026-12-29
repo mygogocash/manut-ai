@@ -12,12 +12,12 @@
 //!
 //! Lifted from Orca (`native/computer-use-macos`, MIT): the lock check (`SessionLockProbe.swift`, the session
 //! dictionary's `CGSSessionScreenIsLocked`), the window's number through `_AXUIElementGetWindow` looked up at run time
-//! (`AccessibilityWindowIdentity.swift`), the picture through `CGWindowListCreateImage` with the window alone and its
-//! frame left out (`main.swift`, `captureImage`), and which windows count (`main.swift`, `candidate`: the normal
-//! level, at least 48 points each way, not see-through).
+//! (`AccessibilityWindowIdentity.swift`), single-window capture via ScreenCaptureKit (`capture.rs`), and which windows
+//! count (`main.swift`, `candidate`: the normal level, at least 48 points each way, not see-through).
 
 use std::ffi::{c_void, CString};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
@@ -28,13 +28,15 @@ use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 use core_foundation::url::CFURL;
 
+use super::capture::{macos as sck, RgbaFrame};
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{clean, App, Desk, Focus, Handle, Node, Place, Win, MAX_DEPTH, MAX_NODES, SECURE};
+use super::room::{clean, App, Desk, Focus, Handle, MenuShortcut, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE, MAX_DEPTH, MAX_NODES, MENU_DEPTH, NO_FOCUS, SECURE};
+use super::stop::{UserEventKind, EVENT_TAG};
+use super::vision::macos as vision_mac;
 
 type AXUIElementRef = *const c_void;
 /// `AXError`: 0 is success (`AXError.h`).
 type AXError = i32;
-type CGImageRef = *const c_void;
 type CGEventRef = *const c_void;
 
 #[repr(C)]
@@ -58,6 +60,13 @@ struct CGRect {
     size: CGSize,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CFRange {
+    location: isize,
+    length: isize,
+}
+
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrusted() -> u8;
@@ -65,27 +74,42 @@ extern "C" {
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
     fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
     fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: *mut CFTypeRef) -> AXError;
+    fn AXUIElementIsAttributeSettable(element: AXUIElementRef, attribute: CFStringRef, settable: *mut u8) -> AXError;
     fn AXUIElementSetAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: CFTypeRef) -> AXError;
+    fn AXUIElementCopyParameterizedAttributeValue(
+        element: AXUIElementRef,
+        parameterized_attribute: CFStringRef,
+        parameter: CFTypeRef,
+        result: *mut CFTypeRef,
+    ) -> AXError;
     fn AXUIElementPerformAction(element: AXUIElementRef, action: CFStringRef) -> AXError;
     fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout_in_seconds: f32) -> AXError;
+    fn AXValueCreate(the_type: u32, value_ptr: *const c_void) -> CFTypeRef;
     fn AXValueGetValue(value: CFTypeRef, the_type: u32, value_ptr: *mut c_void) -> u8;
 }
 
-/// `kAXValueTypeCGPoint` and `kAXValueTypeCGSize` (`AXValue.h`).
+/// `kAXValueTypeCGPoint`, `kAXValueTypeCGSize`, `kAXValueTypeCGRect`, and `kAXValueTypeCFRange` (`AXValue.h`).
 const AX_POINT: u32 = 1;
 const AX_SIZE: u32 = 2;
+const AX_RECT: u32 = 3;
+const AX_CFRANGE: u32 = 4;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFArrayRef;
-    fn CGWindowListCreateImage(screen_bounds: CGRect, list_option: u32, window_id: u32, image_option: u32) -> CGImageRef;
     fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect) -> bool;
     fn CGEventCreateKeyboardEvent(source: *const c_void, virtual_key: u16, key_down: bool) -> CGEventRef;
+    fn CGEventCreateMouseEvent(source: *const c_void, mouse_type: u32, pos: CGPoint, button: u32) -> CGEventRef;
+    fn CGEventCreateScrollWheelEvent2(source: *const c_void, units: u32, wheel_count: u32, wheel1: i32, wheel2: i32, wheel3: i32) -> CGEventRef;
+    fn CGEventSetLocation(event: CGEventRef, location: CGPoint);
     fn CGEventSetFlags(event: CGEventRef, flags: u64);
+    fn CGEventSetIntegerValueField(event: CGEventRef, field: u32, value: i64);
+    fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
+    fn CGEventPost(tap: u32, event: CGEventRef);
     fn CGEventPostToPid(pid: i32, event: CGEventRef);
-    static CGRectNull: CGRect;
+    static kCGWindowNumber: CFStringRef;
     static kCGWindowLayer: CFStringRef;
     static kCGWindowOwnerPID: CFStringRef;
     static kCGWindowOwnerName: CFStringRef;
@@ -240,26 +264,16 @@ fn read_symbolic_hot_keys() -> Vec<(u16, u32)> {
     out
 }
 
-#[link(name = "ImageIO", kind = "framework")]
-extern "C" {
-    fn CGImageDestinationCreateWithData(data: *mut c_void, kind: CFStringRef, count: usize, options: CFDictionaryRef) -> *const c_void;
-    fn CGImageDestinationAddImage(dest: *const c_void, image: CGImageRef, properties: CFDictionaryRef);
-    fn CGImageDestinationFinalize(dest: *const c_void) -> bool;
-}
-
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
-    fn CFDataCreateMutable(allocator: *const c_void, capacity: isize) -> *mut c_void;
     fn CFRelease(cf: *const c_void);
 }
 
 /// `kCGWindowListOptionAll` (0) with `kCGWindowListExcludeDesktopElements` (1 << 4): every window, the desktop's aside.
 const LIST_ALL: u32 = 1 << 4;
-/// `kCGWindowListOptionIncludingWindow`: the one window named.
-const LIST_ONE: u32 = 1 << 3;
-/// `kCGWindowImageBoundsIgnoreFraming` with `kCGWindowImageNominalResolution`: the window without its shadow, one pixel
-/// a point, which keeps a picture small enough for the agent.
-const IMAGE_OPTIONS: u32 = 1 | (1 << 4);
+/// `kCGWindowListOptionOnScreenOnly` (1 << 0) with `kCGWindowListExcludeDesktopElements` (1 << 4): visible on-screen
+/// windows only, front-to-back, so minimized or other-Space windows never masquerade as occluding a point.
+const LIST_ON_SCREEN: u32 = (1 << 0) | (1 << 4);
 /// The largest picture sent.
 const PICTURE_BYTES: usize = 6 * 1024 * 1024;
 
@@ -299,8 +313,29 @@ impl Ax {
     }
 
     fn elements(&self, name: &str) -> Vec<Ax> {
-        let Some(arr) = self.attr(name).and_then(|v| v.downcast::<CFArray>()) else { return Vec::new() };
-        arr.iter().filter(|p| !p.is_null()).map(|p| Ax(unsafe { CFType::wrap_under_get_rule(*p) })).collect()
+        self.elements_checked(name).unwrap_or_default()
+    }
+
+    /// Reads an array-valued AX attribute, distinguishing genuinely absent/empty attributes (`kAXErrorAttributeUnsupported`
+    /// `-25205`, `kAXErrorNoValue` `-25212`) from real read errors (e.g. `kAXErrorCannotComplete` `-25204` timeout or
+    /// busy app) so callers can fail closed instead of treating an unreadable subtree as empty.
+    fn elements_checked(&self, name: &str) -> Result<Vec<Ax>, i32> {
+        const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+        const AX_ERROR_NO_VALUE: i32 = -25212;
+        let key = CFString::new(name);
+        let mut v: CFTypeRef = std::ptr::null();
+        let err = unsafe { AXUIElementCopyAttributeValue(self.ptr(), key.as_concrete_TypeRef(), &mut v) };
+        if err == AX_ERROR_ATTRIBUTE_UNSUPPORTED || err == AX_ERROR_NO_VALUE {
+            return Ok(Vec::new());
+        }
+        if err != 0 || v.is_null() {
+            return Err(if err != 0 { err } else { -1 });
+        }
+        let cf = unsafe { CFType::wrap_under_create_rule(v) };
+        let Some(arr) = cf.downcast::<CFArray>() else {
+            return Err(-1);
+        };
+        Ok(arr.iter().filter(|p| !p.is_null()).map(|p| Ax(unsafe { CFType::wrap_under_get_rule(*p) })).collect())
     }
 
     fn element(&self, name: &str) -> Option<Ax> {
@@ -308,12 +343,98 @@ impl Ax {
         Some(Ax(v))
     }
 
-    /// An `AXValue` attribute (`AXPosition`, `AXSize`) as the structure it wraps.
+    /// Reads an element-valued AX attribute, distinguishing genuinely absent attributes (`kAXErrorAttributeUnsupported`
+    /// `-25205`, `kAXErrorNoValue` `-25212`) from real AX read errors (e.g. `kAXErrorCannotComplete` `-25204` timeout or
+    /// busy app) so callers can fail closed instead of treating an unreadable menu bar as empty.
+    fn element_checked(&self, name: &str) -> Result<Option<Ax>, i32> {
+        const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+        const AX_ERROR_NO_VALUE: i32 = -25212;
+        let key = CFString::new(name);
+        let mut v: CFTypeRef = std::ptr::null();
+        let err = unsafe { AXUIElementCopyAttributeValue(self.ptr(), key.as_concrete_TypeRef(), &mut v) };
+        if err == AX_ERROR_ATTRIBUTE_UNSUPPORTED || err == AX_ERROR_NO_VALUE {
+            return Ok(None);
+        }
+        if err != 0 || v.is_null() {
+            return Err(if err != 0 { err } else { -1 });
+        }
+        Ok(Some(Ax(unsafe { CFType::wrap_under_create_rule(v) })))
+    }
+
+    /// An `AXValue` attribute (`AXPosition`, `AXSize`, `AXSelectedTextRange`) as the structure it wraps.
     fn value<T: Copy>(&self, name: &str, kind: u32, empty: T) -> Option<T> {
         let v = self.attr(name)?;
         let mut out = empty;
         let ok = unsafe { AXValueGetValue(v.as_CFTypeRef(), kind, &mut out as *mut T as *mut c_void) };
         (ok != 0).then_some(out)
+    }
+
+    fn is_settable(&self, name: &str) -> bool {
+        let key = CFString::new(name);
+        let mut settable: u8 = 0;
+        let err = unsafe { AXUIElementIsAttributeSettable(self.ptr(), key.as_concrete_TypeRef(), &mut settable) };
+        err == 0 && settable != 0
+    }
+
+    fn selected_range(&self) -> Option<CFRange> {
+        self.value("AXSelectedTextRange", AX_CFRANGE, CFRange { location: 0, length: 0 })
+    }
+
+    fn set_selected_range(&self, range: CFRange) -> Result<(), AXError> {
+        let ptr = unsafe { AXValueCreate(AX_CFRANGE, &range as *const CFRange as *const c_void) };
+        if ptr.is_null() {
+            return Err(-25200);
+        }
+        let val = unsafe { CFType::wrap_under_create_rule(ptr) };
+        let err = unsafe { AXUIElementSetAttributeValue(self.ptr(), CFString::new("AXSelectedTextRange").as_concrete_TypeRef(), val.as_CFTypeRef()) };
+        if err == 0 { Ok(()) } else { Err(err) }
+    }
+
+    /// Screen bounds (`AXBoundsForRange`) for a UTF-16 `CFRange`, rounded outward to whole Quartz points.
+    fn bounds_for_range(&self, location: usize, length: usize) -> Option<[i64; 4]> {
+        let range = CFRange { location: isize::try_from(location).ok()?, length: isize::try_from(length).ok()? };
+        let param_ptr = unsafe { AXValueCreate(AX_CFRANGE, &range as *const CFRange as *const c_void) };
+        if param_ptr.is_null() {
+            return None;
+        }
+        let param = unsafe { CFType::wrap_under_create_rule(param_ptr) };
+        let mut out_ptr: CFTypeRef = std::ptr::null();
+        let err = unsafe {
+            AXUIElementCopyParameterizedAttributeValue(
+                self.ptr(),
+                CFString::new("AXBoundsForRange").as_concrete_TypeRef(),
+                param.as_CFTypeRef(),
+                &mut out_ptr,
+            )
+        };
+        if err != 0 || out_ptr.is_null() {
+            return None;
+        }
+        let out = unsafe { CFType::wrap_under_create_rule(out_ptr) };
+        let mut rect = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 0.0, height: 0.0 } };
+        let ok = unsafe { AXValueGetValue(out.as_CFTypeRef(), AX_RECT, &mut rect as *mut CGRect as *mut c_void) };
+        const MAX_COORD: f64 = 1_000_000.0;
+        if ok == 0
+            || !rect.origin.x.is_finite()
+            || !rect.origin.y.is_finite()
+            || !rect.size.width.is_finite()
+            || !rect.size.height.is_finite()
+            || rect.origin.x.abs() > MAX_COORD
+            || rect.origin.y.abs() > MAX_COORD
+            || rect.size.width <= 0.0
+            || rect.size.height <= 0.0
+            || rect.size.width > MAX_COORD
+            || rect.size.height > MAX_COORD
+        {
+            return None;
+        }
+        let x0 = rect.origin.x.floor() as i64;
+        let y0 = rect.origin.y.floor() as i64;
+        let x1 = (rect.origin.x + rect.size.width).ceil() as i64;
+        let y1 = (rect.origin.y + rect.size.height).ceil() as i64;
+        let w = x1.checked_sub(x0)?;
+        let h = y1.checked_sub(y0)?;
+        (w > 0 && h > 0).then_some([x0, y0, w, h])
     }
 
     /// Its position and size on screen in whole points: `AXPosition` is global, from the top-left of the screen with the
@@ -454,80 +575,6 @@ fn bundle_in(path: &str) -> String {
         .unwrap_or_default()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// macOS's own prompts are not all apps: SecurityAgent (a password prompt) and the Touch ID and password prompt
-    /// (`coreautha`) are `.bundle`s, and their bundle identifiers are what the refused list names.
-    #[test]
-    fn a_prompt_in_any_kind_of_bundle_reads_its_bundle_identifier() {
-        let d = std::env::temp_dir().join(format!("mc-bundle-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        for (bundle, exe, id) in [("SecurityAgent.bundle", "SecurityAgent", "com.apple.SecurityAgent"), ("coreautha.bundle", "coreautha", "com.apple.LocalAuthentication.UIAgent"), ("TextEdit.app", "TextEdit", "com.apple.TextEdit"), ("Helper.xpc", "Helper", "com.example.helper"), ("งาน.app", "App", "com.example.thai"), ("日本語.app", "App", "com.example.ja")] {
-            let root = d.join(bundle).join("Contents");
-            std::fs::create_dir_all(root.join("MacOS")).unwrap();
-            std::fs::write(root.join("Info.plist"), format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>")).unwrap();
-            assert_eq!(bundle_in(&root.join("MacOS").join(exe).to_string_lossy()), id, "{bundle}");
-        }
-        // a program in no bundle, a leading-dot folder, or a single non-ASCII name without an extension has none and never panics
-        assert_eq!(bundle_in("/usr/bin/python3"), "");
-        assert_eq!(bundle_in("/Applications/.app/Contents/MacOS/app"), "");
-        assert_eq!(bundle_in("/Applications/งาน/Contents/MacOS/app"), "");
-        let _ = std::fs::remove_dir_all(&d);
-        // and on this Mac, the two prompts' own bundles, as macOS ships them (read from their Info.plist, nothing run)
-        for (path, id) in [
-            ("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent", "com.apple.SecurityAgent"),
-            ("/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha", "com.apple.LocalAuthentication.UIAgent"),
-        ] {
-            if std::path::Path::new(path).exists() {
-                assert_eq!(bundle_in(path), id);
-            }
-        }
-    }
-
-    /// The stand-in layouts are this Mac's own: each is read again here through the calls the desk uses, from the
-    /// layouts macOS ships (read only: nothing is typed, posted or switched), and the layout in use reads whole. A test
-    /// is not a UI application, so the header lets it call these off the main thread, one thread at a time.
-    #[test]
-    fn the_stand_in_layouts_are_the_ones_this_mac_reads() {
-        use crate::computer::stand::{DVORAK, DVORAK_QWERTY_CMD, FRENCH, THAI, US};
-        extern "C" {
-            static kTISPropertyInputSourceID: CFStringRef;
-        }
-        let tables: [(&str, &[(u16, Option<char>, Option<char>)]); 5] = [
-            ("com.apple.keylayout.US", &US),
-            ("com.apple.keylayout.French", &FRENCH),
-            ("com.apple.keylayout.Dvorak", &DVORAK),
-            ("com.apple.keylayout.DVORAK-QWERTYCMD", &DVORAK_QWERTY_CMD),
-            ("com.apple.keylayout.Thai", &THAI),
-        ];
-        for (id, table) in tables {
-            let key = unsafe { CFString::wrap_under_get_rule(kTISPropertyInputSourceID) };
-            let filter = CFDictionary::from_CFType_pairs(&[(key, CFString::new(id).as_CFType())]);
-            let list = unsafe { TISCreateInputSourceList(filter.as_concrete_TypeRef(), 1) };
-            assert!(!list.is_null(), "{id}");
-            let list: CFArray = unsafe { CFArray::wrap_under_create_rule(list) };
-            let source = *list.iter().next().unwrap_or_else(|| panic!("{id} is not installed"));
-            assert_eq!(layout_of(source).unwrap().keys, table, "{id}");
-        }
-        let kb = read_keyboard().expect("the layout in use");
-        assert_eq!(kb.current.keys.len(), char_codes().count());
-        assert!(!kb.current.name.is_empty());
-    }
-
-    /// macOS's own shortcuts, read as the snapshot's key is checked against them (snap.rs): this Mac's are read by the
-    /// same call, which asks nothing, and come as key codes with Carbon's modifier bits (on this Mac on 27 Nov 2026,
-    /// 234 of them, ⌘⇧3 as key 20 with 768 among those turned on). A test is not a UI application, so it calls the read
-    /// itself, off the main thread, one thread at a time.
-    #[test]
-    fn this_macs_own_shortcuts_are_read_without_asking() {
-        let keys = read_symbolic_hot_keys();
-        assert!(!keys.is_empty(), "macOS turns some on by default (Spotlight, the screenshots)");
-        assert!(keys.iter().all(|(_, mods)| *mods < 1 << 24), "{keys:?}");
-    }
-}
-
 /// `_AXUIElementGetWindow`, which HIServices exports without declaring: the window number of a window element, found
 /// at run time as Orca does, so a macOS without it only loses pictures.
 type GetWindow = unsafe extern "C" fn(AXUIElementRef, *mut u32) -> AXError;
@@ -539,31 +586,46 @@ fn get_window() -> Option<GetWindow> {
     (!sym.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, GetWindow>(sym) })
 }
 
-/// A PNG of `image`, through ImageIO.
-fn png(image: CGImageRef) -> Result<Vec<u8>, String> {
-    unsafe {
-        let data = CFDataCreateMutable(std::ptr::null(), 0);
-        if data.is_null() {
-            return Err("no memory for the picture".into());
-        }
-        let data = CFData::wrap_under_create_rule(data as *const _);
-        let kind = CFString::new("public.png");
-        let dest = CGImageDestinationCreateWithData(data.as_concrete_TypeRef() as *mut c_void, kind.as_concrete_TypeRef(), 1, std::ptr::null());
-        if dest.is_null() {
-            return Err("the picture could not be made".into());
-        }
-        CGImageDestinationAddImage(dest, image, std::ptr::null());
-        let done = CGImageDestinationFinalize(dest);
-        CFRelease(dest);
-        if !done {
-            return Err("the picture could not be made".into());
-        }
-        Ok(data.bytes().to_vec())
-    }
+/// `kCGEventSourceUserData` (`CGEventTypes.h`): carries [`EVENT_TAG`] on every input event Manut AI posts itself.
+const EVENT_SOURCE_USER_DATA: u32 = 42;
+/// `kCGMouseEventWindowUnderMousePointer` and `kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent`
+/// (`CGEventTypes.h`): resolve the target window of global mouse/scroll events when `NSEvent.windowNumber` is 0.
+const MOUSE_EVENT_WINDOW_UNDER_POINTER: u32 = 91;
+const MOUSE_EVENT_WINDOW_UNDER_POINTER_CAN_HANDLE: u32 = 92;
+/// `kCGHIDEventTap` (`CGEventTypes.h`): used for pointer input and releasing stuck keys or buttons on Stop.
+const HID_EVENT_TAP: u32 = 0;
+/// `kCGScrollEventUnitLine` (`CGEventTypes.h`).
+const CG_SCROLL_UNIT_LINE: u32 = 1;
+/// `kCGEventLeftMouseDown`, `kCGEventLeftMouseUp`, `kCGEventRightMouseUp`, `kCGEventMouseMoved`, `kCGEventOtherMouseUp`.
+const CG_LEFT_MOUSE_DOWN: u32 = 1;
+const CG_LEFT_MOUSE_UP: u32 = 2;
+const CG_RIGHT_MOUSE_UP: u32 = 4;
+const CG_MOUSE_MOVED: u32 = 5;
+const CG_OTHER_MOUSE_UP: u32 = 26;
+/// Modifier virtual key codes (`HIToolbox/Events.h`): Command, Shift, Option, Control.
+const MODIFIER_KEY_CODES: [u16; 4] = [0x37, 0x38, 0x3A, 0x3B];
+/// Escape virtual key code (`HIToolbox/Events.h`: `kVK_Escape`, layout-independent).
+const ESCAPE_KEY_CODE: u16 = 0x35;
+/// Device-independent modifier bits of `NSEventModifierFlags` (CapsLock, Shift, Control, Option, Command, Function).
+const NS_MODIFIER_MASK: u64 = (1 << 16) | (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 23);
+/// Global `NSEvent` mask: Left/Right/OtherMouseDown, MouseMoved, KeyDown, FlagsChanged, ScrollWheel.
+const GLOBAL_MONITOR_MASK: u64 = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 10) | (1 << 12) | (1 << 22) | (1 << 25);
+/// Local `NSEvent` mask: KeyDown only, so Esc twice inside Manut AI's own windows stops a busy job without touching TCC.
+const LOCAL_MONITOR_MASK: u64 = 1 << 10;
+
+/// Keys and mouse buttons currently held down by Manut AI, so Stop / take over can release every one of them.
+#[derive(Default)]
+struct HeldInput {
+    /// `(pid, virtual_key_code)` pairs whose key-down has been posted and whose key-up has not finished yet.
+    keys: Vec<(i32, u16)>,
+    /// Mouse buttons (`0` left, `1` right, `2` middle) currently held down, with their last point.
+    buttons: Vec<(u32, CGPoint)>,
 }
 
 /// The Mac.
-pub struct Mac;
+pub struct Mac {
+    held: Mutex<HeldInput>,
+}
 
 impl Mac {
     /// The desk, with the accessibility API's wait for another app's answer set for this process (two seconds), so an
@@ -572,7 +634,7 @@ impl Mac {
         if let Some(sys) = Ax::created(unsafe { AXUIElementCreateSystemWide() }) {
             unsafe { AXUIElementSetMessagingTimeout(sys.ptr(), 2.0) };
         }
-        Mac
+        Mac { held: Mutex::new(HeldInput::default()) }
     }
 
     fn app(pid: i32) -> Option<Ax> {
@@ -669,15 +731,46 @@ impl Desk for Mac {
         Ok(app.elements("AXWindows").iter().map(|w| w.string("AXTitle").unwrap_or_default()).collect())
     }
 
+    fn window_numbers(&self, pid: i32) -> Result<Vec<Option<u32>>, String> {
+        let app = Mac::app(pid).ok_or("the app cannot be reached")?;
+        let arr = app
+            .attr("AXWindows")
+            .and_then(|v| v.downcast::<CFArray>())
+            .ok_or("could not read the app's windows")?;
+        Ok(arr
+            .iter()
+            .filter(|p| !p.is_null())
+            .map(|p| window_number(&Ax(unsafe { CFType::wrap_under_get_rule(*p) })))
+            .collect())
+    }
+
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> {
+        self.tree_checked(pid, window).map(|(nodes, _)| nodes)
+    }
+
+    fn tree_checked(&self, pid: i32, window: usize) -> Result<(Vec<Node>, bool), String> {
         let root = Mac::window(pid, window)?;
         let mut out = Vec::new();
+        let mut complete = true;
         let mut stack = vec![(root, 0usize)];
         while let Some((el, depth)) = stack.pop() {
             if out.len() >= MAX_NODES {
+                complete = false;
                 break;
             }
-            let children = if depth < MAX_DEPTH { el.elements("AXChildren") } else { Vec::new() };
+            let children = match el.elements_checked("AXChildren") {
+                Ok(c) if depth < MAX_DEPTH => c,
+                Ok(c) => {
+                    if !c.is_empty() {
+                        complete = false;
+                    }
+                    Vec::new()
+                }
+                Err(_) => {
+                    complete = false;
+                    Vec::new()
+                }
+            };
             if let Some(n) = el.node(depth) {
                 out.push(n);
             }
@@ -685,24 +778,92 @@ impl Desk for Mac {
                 stack.push((c, depth + 1));
             }
         }
-        Ok(out)
+        Ok((out, complete))
     }
 
-    fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String> {
+    fn capture_rgba(&self, pid: i32, window: usize) -> Result<Option<RgbaFrame>, String> {
         let win = Mac::window(pid, window)?;
         get_window().ok_or("this macOS does not say which window it is")?;
         let id = window_number(&win).ok_or("this window has no picture (it may be minimized)")?;
-        let image = unsafe { CGWindowListCreateImage(CGRectNull, LIST_ONE, id, IMAGE_OPTIONS) };
-        if image.is_null() {
-            return Err("macOS gave no picture of this window".into());
+        sck::capture_window_rgba(id, None).map(Some)
+    }
+
+    fn capture_rgba_within(&self, pid: i32, window: usize, budget: std::time::Duration) -> Result<Option<RgbaFrame>, String> {
+        let win = Mac::window(pid, window)?;
+        get_window().ok_or("this macOS does not say which window it is")?;
+        let id = window_number(&win).ok_or("this window has no picture (it may be minimized)")?;
+        sck::capture_window_rgba_within(id, None, budget).map(Some)
+    }
+
+    fn capture_rgba_by_number(&self, pid: i32, target_wid: u32) -> Result<Option<(RgbaFrame, u32)>, String> {
+        get_window().ok_or("this macOS does not say which window it is")?;
+        let app = Mac::app(pid).ok_or("the app cannot be reached")?;
+        let belongs = app.elements("AXWindows").iter().any(|w| window_number(w) == Some(target_wid));
+        if !belongs {
+            return Err("that window is no longer open".into());
         }
-        let out = png(image);
-        unsafe { CFRelease(image) };
-        let out = out?;
+        let frame = sck::capture_window_rgba(target_wid, None)?;
+        Ok(Some((frame, target_wid)))
+    }
+
+    fn window_at_point(&self, x: f64, y: f64) -> Option<(i32, u32)> {
+        let list = unsafe { CGWindowListCopyWindowInfo(LIST_ON_SCREEN, 0) };
+        if list.is_null() {
+            return None;
+        }
+        let list: CFArray = unsafe { CFArray::wrap_under_create_rule(list) };
+        for p in list.iter() {
+            if p.is_null() {
+                continue;
+            }
+            let d: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(*p as CFDictionaryRef) };
+            let num = |k: CFStringRef| d.find(unsafe { CFString::wrap_under_get_rule(k) }).and_then(|v| v.downcast::<CFNumber>());
+            let layer = num(unsafe { kCGWindowLayer }).and_then(|n| n.to_i64()).unwrap_or(0);
+            let alpha = num(unsafe { kCGWindowAlpha }).and_then(|n| n.to_f64()).unwrap_or(1.0);
+            if layer < 0 || alpha <= 0.01 {
+                continue;
+            }
+            let Some(pid) = num(unsafe { kCGWindowOwnerPID }).and_then(|n| n.to_i64()) else { continue };
+            let Some(wid) = num(unsafe { kCGWindowNumber }).and_then(|n| n.to_i64()) else { continue };
+            let hit = d
+                .find(unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) })
+                .and_then(|v| v.downcast::<CFDictionary>())
+                .map(|b| {
+                    let mut r = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 0.0, height: 0.0 } };
+                    let read = unsafe { CGRectMakeWithDictionaryRepresentation(b.as_concrete_TypeRef(), &mut r) };
+                    read && r.size.width > 0.0 && r.size.height > 0.0
+                        && x >= r.origin.x
+                        && x < r.origin.x + r.size.width
+                        && y >= r.origin.y
+                        && y < r.origin.y + r.size.height
+                })
+                .unwrap_or(false);
+            if hit {
+                return Some((pid as i32, wid as u32));
+            }
+        }
+        None
+    }
+
+    fn encode_png(&self, frame: &RgbaFrame) -> Result<Vec<u8>, String> {
+        let out = sck::rgba_to_png_macos(frame)?;
         if out.len() > PICTURE_BYTES {
             return Err("the picture is too large to send".into());
         }
         Ok(out)
+    }
+
+    fn text_bounds(&self, handle: &Handle, utf16_start: usize, utf16_len: usize) -> Option<[i64; 4]> {
+        ax(handle)?.bounds_for_range(utf16_start, utf16_len)
+    }
+
+    fn scan_picture_links(&self, frame: &RgbaFrame, budget: std::time::Duration) -> Result<Vec<[f64; 4]>, String> {
+        vision_mac::scan_links_in_frame(frame, budget)
+    }
+
+    fn can_insert_text(&self, handle: &Handle) -> bool {
+        let Some(el) = ax(handle) else { return false };
+        el.is_settable("AXSelectedTextRange") && el.is_settable("AXSelectedText") && el.string("AXValue").is_some()
     }
 
     fn again(&self, handle: &Handle) -> Option<Node> {
@@ -731,19 +892,6 @@ impl Desk for Mac {
 
     fn window_of(&self, handle: &Handle) -> Option<Win> {
         ax(handle)?.window_facts()
-    }
-
-    fn snapshot(&self, place: &Place) -> Result<Vec<u8>, String> {
-        let id = place.window.ok_or("the window has no number")?;
-        let [x, y, w, h] = place.frame.ok_or("the control has no frame")?;
-        let rect = CGRect { origin: CGPoint { x: x as f64, y: y as f64 }, size: CGSize { width: w as f64, height: h as f64 } };
-        let image = unsafe { CGWindowListCreateImage(rect, LIST_ONE, id, IMAGE_OPTIONS) };
-        if image.is_null() {
-            return Err("macOS gave no picture of the control".into());
-        }
-        let out = png(image);
-        unsafe { CFRelease(image) };
-        out
     }
 
     fn focus(&self, pid: i32) -> Option<Focus> {
@@ -790,23 +938,371 @@ impl Desk for Mac {
         if err == 0 { Ok(()) } else { Err(ax_error(err, "the typing")) }
     }
 
+    /// Appends `text` at the end of `handle` via `AXSelectedTextRange` (UTF-16 units) + `AXSelectedText` ONLY
+    /// (adapted from Freefall's `Executor.swift::axType` step 1; never falls back to overwriting `AXValue`). Both
+    /// attributes must be settable, the live value must still equal `expected_before` (and match `AXNumberOfCharacters`
+    /// when exposed), and the person's prior selection is always put back afterwards.
+    fn type_text(&self, handle: &Handle, _pid: i32, expected_before: &str, text: &str) -> Result<(), String> {
+        let el = ax(handle).ok_or("not a control of this Mac")?;
+        if !el.is_settable("AXSelectedTextRange") || !el.is_settable("AXSelectedText") {
+            return Err(INSERT_NOT_SETTABLE.into());
+        }
+        let existing = el.string("AXValue").ok_or("Computer use could not read the field's current text before appending.")?;
+        if existing != expected_before {
+            return Err(APPEND_HELD_CHANGED.into());
+        }
+        let end_utf16 = existing.encode_utf16().count();
+        if let Some(num_chars) = el
+            .attr("AXNumberOfCharacters")
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|n| n.to_i64())
+        {
+            if usize::try_from(num_chars).ok() != Some(end_utf16) {
+                return Err(INSERT_NOT_SETTABLE.into());
+            }
+        }
+        let saved = el.selected_range();
+        struct RestoreSelection<'a> {
+            el: &'a Ax,
+            saved: Option<CFRange>,
+        }
+        impl Drop for RestoreSelection<'_> {
+            fn drop(&mut self) {
+                if let Some(r) = self.saved {
+                    let _ = self.el.set_selected_range(r);
+                }
+            }
+        }
+        let _restore = RestoreSelection { el, saved };
+
+        let end_range = CFRange {
+            location: isize::try_from(end_utf16).map_err(|_| "the field is too long to append to")?,
+            length: 0,
+        };
+        el.set_selected_range(end_range).map_err(|err| ax_error(err, "moving the caret to the end"))?;
+        // Verify the caret actually moved to the UTF-16 end so we never overwrite a selection or insert mid-text.
+        if el.selected_range() != Some(end_range) {
+            return Err(INSERT_NOT_SETTABLE.into());
+        }
+        let v = CFString::new(text);
+        let err = unsafe { AXUIElementSetAttributeValue(el.ptr(), CFString::new("AXSelectedText").as_concrete_TypeRef(), v.as_CFTypeRef()) };
+        if err == 0 { Ok(()) } else { Err(ax_error(err, "appending text")) }
+    }
+
+    fn scroll(&self, _pid: i32, x: f64, y: f64, dx: i32, dy: i32) -> Result<(), String> {
+        let pos = CGPoint { x, y };
+        // Position the pointer at the target point with a tagged move event so the scroll lands inside the target pane.
+        let mv = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_MOUSE_MOVED, pos, 0) };
+        if !mv.is_null() {
+            unsafe {
+                CGEventSetIntegerValueField(mv, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+                CGEventPost(HID_EVENT_TAP, mv);
+                CFRelease(mv);
+            }
+        }
+        // In CoreGraphics, positive wheel1 scrolls UP and negative wheel1 scrolls DOWN; negate our `dy`/`dx`.
+        let ev = unsafe { CGEventCreateScrollWheelEvent2(std::ptr::null(), CG_SCROLL_UNIT_LINE, 2, -dy, -dx, 0) };
+        if ev.is_null() {
+            return Err("macOS could not make the scroll event".into());
+        }
+        unsafe {
+            CGEventSetLocation(ev, pos);
+            CGEventSetIntegerValueField(ev, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+            CGEventPost(HID_EVENT_TAP, ev);
+            CFRelease(ev);
+        }
+        Ok(())
+    }
+
+    fn click_at(&self, _pid: i32, x: f64, y: f64) -> Result<(), String> {
+        let pos = CGPoint { x, y };
+        let mv = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_MOUSE_MOVED, pos, 0) };
+        if !mv.is_null() {
+            unsafe {
+                CGEventSetIntegerValueField(mv, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+                CGEventPost(HID_EVENT_TAP, mv);
+                CFRelease(mv);
+            }
+        }
+        let down = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_LEFT_MOUSE_DOWN, pos, 0) };
+        if down.is_null() {
+            return Err("macOS could not make the mouse click".into());
+        }
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).buttons.push((0, pos));
+        unsafe {
+            CGEventSetIntegerValueField(down, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+            CGEventPost(HID_EVENT_TAP, down);
+            CFRelease(down);
+        }
+        let up = unsafe { CGEventCreateMouseEvent(std::ptr::null(), CG_LEFT_MOUSE_UP, pos, 0) };
+        if up.is_null() {
+            // Keep button 0 tracked in `held.buttons` so Stop / release_held can release it.
+            return Err(format!("macOS could not release the mouse button, so it may still be held. {}", super::stop::UNCLEAR_GUIDANCE));
+        }
+        unsafe {
+            CGEventSetIntegerValueField(up, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+            CGEventPost(HID_EVENT_TAP, up);
+            CFRelease(up);
+        }
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).buttons.retain(|(b, _)| *b != 0);
+        Ok(())
+    }
+
     fn keyboard(&self) -> Result<Keyboard, String> {
         on_main(read_keyboard).flatten().ok_or_else(|| "macOS did not say which keyboard layout is in use, so no key is pressed.".into())
     }
 
     fn key(&self, pid: i32, chord: &Chord, code: u16) -> Result<(), String> {
+        // Defense in depth at the Mac event boundary: never post a key unless the target app is currently active,
+        // never post into a terminal emulator or a focused password field, and always use `CGEventPostToPid` (never
+        // `CGEventPost`, which targets whichever app happens to be active).
+        if self.front() != Some(pid) {
+            return Err("Another app is in front now, so the key was not pressed. Look again and ask again.".into());
+        }
+        let path = path_of(pid);
+        let bundle = bundle_of(pid, &path);
+        if super::room::is_key_refused_terminal(&bundle, &path) {
+            return Err("Computer use never sends keys or paste shortcuts to terminal apps; use Manut AI's terminal tool instead.".into());
+        }
+        let Some(focus) = self.focus(pid) else {
+            return Err(NO_FOCUS.into());
+        };
+        if focus.control.as_ref().is_some_and(|(n, _)| super::room::Room::tidy(n.clone()).secure()) {
+            return Err("The keyboard is in a password field, and computer use never types into one.".into());
+        }
         for down in [true, false] {
             let e = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), code, down) };
             if e.is_null() {
+                if !down {
+                    // Key-down was already posted: keep (pid, code) in `held.keys` so Stop / release_held can still
+                    // release it, and tell the caller the outcome is unclear.
+                    return Err(format!("macOS could not release the key press, so the key may still be held. {}", super::stop::UNCLEAR_GUIDANCE));
+                }
                 return Err("macOS could not make the key press".into());
+            }
+            if down {
+                self.held.lock().unwrap_or_else(|e| e.into_inner()).keys.push((pid, code));
             }
             unsafe {
                 CGEventSetFlags(e, chord.flags());
+                // Tag every event Manut AI posts so the input monitor never mistakes our own keys (including Esc) for
+                // the person's.
+                CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG);
                 CGEventPostToPid(pid, e);
                 CFRelease(e);
             }
+            if !down {
+                self.held.lock().unwrap_or_else(|e| e.into_inner()).keys.retain(|k| *k != (pid, code));
+            }
         }
         Ok(())
+    }
+
+    fn activate(&self, pid: i32) -> Result<(), String> {
+        let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .ok_or("the app cannot be reached")?;
+        // Cooperative activation only (empty options, NEVER the deprecated ActivateIgnoringOtherApps): on macOS 14+,
+        // `activateFromApplication:options:` explicitly names Manut AI as the yielding app so a third app can never be
+        // stolen on a race; on older macOS, `activateWithOptions(empty)` is strictly cooperative.
+        let opts = objc2_app_kit::NSApplicationActivationOptions::empty();
+        let can_from: objc2::runtime::Bool =
+            unsafe { objc2::msg_send![&*app, respondsToSelector: objc2::sel!(activateFromApplication:options:)] };
+        let ok = if can_from.as_bool() {
+            let current = objc2_app_kit::NSRunningApplication::currentApplication();
+            app.activateFromApplication_options(&current, opts)
+        } else {
+            app.activateWithOptions(opts)
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err("macOS did not bring the app to the front.".into())
+        }
+    }
+
+    fn menu_item_shortcut(&self, pid: i32, path: &[String]) -> Option<MenuShortcut> {
+        if path.len() < 2 {
+            return None;
+        }
+        let app = Mac::app(pid)?;
+        let mut here = app.element("AXMenuBar")?;
+        let mut enabled = true;
+        for (i, title) in path.iter().enumerate() {
+            let item = here
+                .elements("AXChildren")
+                .into_iter()
+                .find(|c| c.string("AXTitle").is_some_and(|t| clean(&t).trim() == title.trim()))?;
+            enabled = enabled && item.boolean("AXEnabled") != Some(false);
+            if i + 1 == path.len() {
+                let cmd_char = item.string("AXMenuItemCmdChar").filter(|s| !s.is_empty());
+                let virtual_key = item
+                    .attr("AXMenuItemCmdVirtualKey")
+                    .and_then(|v| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_i64())
+                    .and_then(|n| u16::try_from(n).ok());
+                let modifiers = item
+                    .attr("AXMenuItemCmdModifiers")
+                    .and_then(|v| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_i64())
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(0);
+                return Some(MenuShortcut {
+                    path: path.iter().map(|s| clean(s).trim().to_string()).collect(),
+                    enabled,
+                    cmd_char,
+                    virtual_key,
+                    modifiers,
+                });
+            }
+            here = item.elements("AXChildren").into_iter().next()?;
+        }
+        None
+    }
+
+    fn menu_shortcuts(&self, pid: i32) -> (Vec<MenuShortcut>, bool) {
+        const MAX_MENU_ITEMS: usize = 500;
+        let Some(app) = Mac::app(pid) else { return (Vec::new(), true) };
+        let bar = match app.element_checked("AXMenuBar") {
+            Ok(Some(bar)) => bar,
+            // App genuinely has no menu bar (`kAXErrorAttributeUnsupported` / `kAXErrorNoValue`).
+            Ok(None) => return (Vec::new(), false),
+            // Busy/unreadable menu bar: fail closed as truncated so modified shortcuts never bypass menu safety checks.
+            Err(_) => return (Vec::new(), true),
+        };
+        let mut out = Vec::new();
+        let mut visited = 0usize;
+        let mut truncated = false;
+
+        fn walk(
+            menu: &Ax,
+            prefix: &[String],
+            parent_enabled: bool,
+            out: &mut Vec<MenuShortcut>,
+            visited: &mut usize,
+            truncated: &mut bool,
+        ) {
+            let children = match menu.elements_checked("AXChildren") {
+                Ok(c) => c,
+                Err(_) => {
+                    *truncated = true;
+                    return;
+                }
+            };
+            for item in children {
+                let title = item.string("AXTitle").map(|t| clean(&t).trim().to_string()).unwrap_or_default();
+                // Do not count empty separator lines against the item cap.
+                if title.is_empty() {
+                    continue;
+                }
+                if *visited >= MAX_MENU_ITEMS {
+                    *truncated = true;
+                    return;
+                }
+                *visited += 1;
+                let item_enabled = parent_enabled && item.boolean("AXEnabled") != Some(false);
+                let mut path = prefix.to_vec();
+                path.push(title);
+                let sub_children = match item.elements_checked("AXChildren") {
+                    Ok(c) => c,
+                    Err(_) => {
+                        *truncated = true;
+                        continue;
+                    }
+                };
+                if let Some(submenu) = sub_children.into_iter().next() {
+                    if path.len() < MENU_DEPTH {
+                        walk(&submenu, &path, item_enabled, out, visited, truncated);
+                    } else {
+                        // A submenu exists deeper than `MENU_DEPTH`: mark truncated instead of treating it as a leaf.
+                        *truncated = true;
+                    }
+                } else {
+                    let cmd_char = item.string("AXMenuItemCmdChar").filter(|s| !s.is_empty());
+                    let virtual_key = item
+                        .attr("AXMenuItemCmdVirtualKey")
+                        .and_then(|v| v.downcast::<CFNumber>())
+                        .and_then(|n| n.to_i64())
+                        .and_then(|n| u16::try_from(n).ok());
+                    let modifiers = item
+                        .attr("AXMenuItemCmdModifiers")
+                        .and_then(|v| v.downcast::<CFNumber>())
+                        .and_then(|n| n.to_i64())
+                        .and_then(|n| u32::try_from(n).ok())
+                        .unwrap_or(0);
+                    out.push(MenuShortcut { path, enabled: item_enabled, cmd_char, virtual_key, modifiers });
+                }
+            }
+        }
+
+        let bar_items = match bar.elements_checked("AXChildren") {
+            Ok(c) => c,
+            Err(_) => return (out, true),
+        };
+        for bar_item in bar_items {
+            // Walk the Apple menu too so `room.rs` refuses any shortcut bound to an Apple menu item instead of
+            // falling through to `Target::Key`.
+            let top_title = bar_item.string("AXTitle").map(|t| clean(&t).trim().to_string()).unwrap_or_default();
+            if top_title.is_empty() {
+                continue;
+            }
+            let top_enabled = bar_item.boolean("AXEnabled") != Some(false);
+            match bar_item.elements_checked("AXChildren") {
+                Ok(children) => {
+                    if let Some(menu) = children.into_iter().next() {
+                        walk(&menu, &[top_title], top_enabled, &mut out, &mut visited, &mut truncated);
+                    }
+                }
+                Err(_) => {
+                    truncated = true;
+                }
+            }
+        }
+        (out, truncated)
+    }
+
+    fn release_held(&self) {
+        let (keys, buttons) = {
+            let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            (std::mem::take(&mut h.keys), std::mem::take(&mut h.buttons))
+        };
+        for (pid, code) in keys {
+            let e = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), code, false) };
+            if !e.is_null() {
+                unsafe {
+                    CGEventSetFlags(e, 0);
+                    CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+                    CGEventPostToPid(pid, e);
+                    CFRelease(e);
+                }
+            }
+            // Also post key-up for standard modifier keys to that process so no modifier stays stuck.
+            for mcode in MODIFIER_KEY_CODES {
+                let m = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), mcode, false) };
+                if !m.is_null() {
+                    unsafe {
+                        CGEventSetFlags(m, 0);
+                        CGEventSetIntegerValueField(m, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+                        CGEventPostToPid(pid, m);
+                        CFRelease(m);
+                    }
+                }
+            }
+        }
+        for (button, pos) in buttons {
+            let mouse_type = match button {
+                1 => CG_RIGHT_MOUSE_UP,
+                2 => CG_OTHER_MOUSE_UP,
+                _ => CG_LEFT_MOUSE_UP,
+            };
+            let e = unsafe { CGEventCreateMouseEvent(std::ptr::null(), mouse_type, pos, button) };
+            if !e.is_null() {
+                unsafe {
+                    CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG);
+                    CGEventPost(HID_EVENT_TAP, e);
+                    CFRelease(e);
+                }
+            }
+        }
     }
 
     fn menu(&self, pid: i32, path: &[String]) -> Result<(), String> {
@@ -830,5 +1326,342 @@ impl Desk for Mac {
             here = item.elements("AXChildren").into_iter().next().ok_or_else(|| format!("“{title}” has no menu under it."))?;
         }
         Err("No menu item was named.".into())
+    }
+}
+
+/// Callback invoked on observed user input: `(kind, tag, timestamp_s, event_pid, event_window)`.
+pub type InputCallback = Arc<dyn Fn(UserEventKind, i64, f64, Option<i32>, Option<u32>) + Send + Sync>;
+
+/// Observes user keyboard and mouse input on macOS through AppKit's `NSEvent` monitors
+/// (`addGlobalMonitorForEventsMatchingMask:handler:` and `addLocalMonitorForEventsMatchingMask:handler:`), which use the
+/// existing Accessibility permission (`AXIsProcessTrusted`) and never add Input Monitoring.
+///
+/// Installed on the main thread only while at least one computer-use chat is attached and Accessibility is granted, and
+/// removed when the last chat detaches.
+pub struct InputMonitor {
+    /// Opaque `NSEvent` monitor handles as raw addresses so they can be removed on the main thread on Drop.
+    handles: Arc<Mutex<Vec<usize>>>,
+    /// Keeps the Objective-C blocks alive until `removeMonitor:` runs.
+    _blocks: Arc<Mutex<Vec<Box<dyn std::any::Any + Send>>>>,
+}
+
+/// `NSEventType` -> `UserEventKind` mapping (`AppKit/NSEvent.h`).
+fn classify_nsevent(ty: usize, key_code: u16, flags: u64) -> Option<UserEventKind> {
+    match ty {
+        1 | 3 | 25 => Some(UserEventKind::MouseDown),
+        2 | 4 | 26 => Some(UserEventKind::MouseUp),
+        5 => Some(UserEventKind::MouseMove),
+        10 => Some(UserEventKind::KeyDown { escape: key_code == ESCAPE_KEY_CODE }),
+        11 => Some(UserEventKind::KeyUp),
+        12 => Some(UserEventKind::FlagsChanged { flags: Some(flags & NS_MODIFIER_MASK) }),
+        22 => Some(UserEventKind::Scroll),
+        _ => None,
+    }
+}
+
+/// Resolves the window number for an `NSEvent`: prefers a positive `windowNumber`, falling back to `CGEvent`'s
+/// window-under-pointer fields for global mouse/scroll events whose `NSEvent.windowNumber` is 0.
+fn resolve_event_window(ns_window: isize, cg_handle_window: i64, cg_under_window: i64) -> Option<u32> {
+    u32::try_from(ns_window)
+        .ok()
+        .filter(|&n| n > 0)
+        .or_else(|| u32::try_from(cg_handle_window).ok().filter(|&n| n > 0))
+        .or_else(|| u32::try_from(cg_under_window).ok().filter(|&n| n > 0))
+}
+
+fn global_monitor_enabled_from(val: Option<&str>) -> bool {
+    val == Some("1")
+}
+
+/// Global `NSEvent` monitoring across other apps stays off by default until real-Mac verification (owner check 19 in
+/// `docs/computer-use.md`) confirms macOS does not prompt for Input Monitoring when only Accessibility is granted.
+/// Set `MANUT_COMPUTER_GLOBAL_MONITOR=1` when running owner check 19; the in-process local monitor always runs safely.
+fn global_monitor_enabled() -> bool {
+    let v = std::env::var("MANUT_COMPUTER_GLOBAL_MONITOR").ok();
+    global_monitor_enabled_from(v.as_deref())
+}
+
+/// Non-blocking read of the frontmost app's pid on the main thread through `NSWorkspace`.
+unsafe fn frontmost_pid() -> Option<i32> {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+    if ws.is_null() {
+        return None;
+    }
+    let app: *mut AnyObject = msg_send![ws, frontmostApplication];
+    if app.is_null() {
+        return None;
+    }
+    let pid: i32 = msg_send![app, processIdentifier];
+    (pid > 0).then_some(pid)
+}
+
+unsafe fn dispatch_nsevent(ev: &objc2::runtime::AnyObject, local: bool, holds_pointer: &AtomicBool, cb: &InputCallback) {
+    use objc2::msg_send;
+    let ty: usize = msg_send![ev, type];
+    // Fast-path: ignore MouseMove with one relaxed atomic load when Manut does not hold the real OS pointer, avoiding
+    // any ObjC/mutex work on the main thread during normal cursor movement.
+    if ty == 5 && !holds_pointer.load(Ordering::Relaxed) {
+        return;
+    }
+    let key_code: u16 = if ty == 10 || ty == 11 { msg_send![ev, keyCode] } else { 0 };
+    let flags: u64 = if ty == 12 {
+        let f: usize = msg_send![ev, modifierFlags];
+        f as u64
+    } else {
+        0
+    };
+    let Some(kind) = classify_nsevent(ty, key_code, flags) else { return };
+    let cg: CGEventRef = msg_send![ev, CGEvent];
+    let tag = if !cg.is_null() { CGEventGetIntegerValueField(cg, EVENT_SOURCE_USER_DATA) } else { 0 };
+    let t: f64 = msg_send![ev, timestamp];
+    let win_num: isize = msg_send![ev, windowNumber];
+    let is_pointer_event = matches!(kind, UserEventKind::MouseDown | UserEventKind::MouseUp | UserEventKind::MouseMove | UserEventKind::Scroll);
+    let (cg_handle_win, cg_under_win) = if win_num <= 0 && is_pointer_event && !cg.is_null() {
+        (CGEventGetIntegerValueField(cg, MOUSE_EVENT_WINDOW_UNDER_POINTER_CAN_HANDLE), CGEventGetIntegerValueField(cg, MOUSE_EVENT_WINDOW_UNDER_POINTER))
+    } else {
+        (0, 0)
+    };
+    let event_window = resolve_event_window(win_num, cg_handle_win, cg_under_win);
+    // For global mouse/scroll events where CGEvent gave us the exact window under the pointer, do not fall back to
+    // frontmost_pid() (which may still be another app on a click into a background worked window).
+    let event_pid = if local {
+        Some(std::process::id() as i32)
+    } else if is_pointer_event && event_window.is_some() {
+        None
+    } else {
+        frontmost_pid()
+    };
+    cb(kind, tag, t, event_pid, event_window);
+}
+
+impl InputMonitor {
+    /// Installs the in-process local `NSEvent` monitor (for Esc twice inside Manut AI's own windows) and, when enabled
+    /// for real-Mac verification (`MANUT_COMPUTER_GLOBAL_MONITOR=1`), the global `NSEvent` monitor for other apps.
+    /// Returns `None` if Accessibility is not granted.
+    pub fn start(holds_pointer: Arc<AtomicBool>, cb: InputCallback) -> Option<InputMonitor> {
+        if !accessibility_granted() {
+            return None;
+        }
+        let handles: Arc<Mutex<Vec<usize>>> = Arc::new(Mutex::new(Vec::new()));
+        let blocks: Arc<Mutex<Vec<Box<dyn std::any::Any + Send>>>> = Arc::new(Mutex::new(Vec::new()));
+        let h_install = handles.clone();
+        let b_install = blocks.clone();
+        let install_global = global_monitor_enabled();
+        struct InstallJob {
+            holds_pointer: Arc<AtomicBool>,
+            cb: InputCallback,
+            install_global: bool,
+            handles: Arc<Mutex<Vec<usize>>>,
+            blocks: Arc<Mutex<Vec<Box<dyn std::any::Any + Send>>>>,
+        }
+        extern "C" fn install_on_main(ctx: *mut c_void) {
+            use block2::RcBlock;
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send};
+            use std::ptr::NonNull;
+            // SAFETY: `ctx` was created by `Box::into_raw` below and runs once on the main queue.
+            let job = unsafe { Box::from_raw(ctx as *mut InstallJob) };
+            let mut hs = job.handles.lock().unwrap_or_else(|e| e.into_inner());
+            let mut bs = job.blocks.lock().unwrap_or_else(|e| e.into_inner());
+            struct SendBlock<T>(T);
+            // SAFETY: monitor blocks are only dropped after `removeMonitor:` on the main queue.
+            unsafe impl<T> Send for SendBlock<T> {}
+            if job.install_global {
+                let cb_global = job.cb.clone();
+                let hp_global = job.holds_pointer.clone();
+                let global_block = RcBlock::new(move |ev: NonNull<AnyObject>| {
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        // SAFETY: AppKit passes a valid NSEvent pointer for the duration of the handler.
+                        unsafe { dispatch_nsevent(ev.as_ref(), false, &hp_global, &cb_global) };
+                    }));
+                });
+                let g_ptr: *mut AnyObject = unsafe {
+                    msg_send![class!(NSEvent), addGlobalMonitorForEventsMatchingMask: GLOBAL_MONITOR_MASK, handler: &*global_block]
+                };
+                if !g_ptr.is_null() {
+                    hs.push(g_ptr as usize);
+                }
+                bs.push(Box::new(SendBlock(global_block)));
+            }
+            let cb_local = job.cb;
+            let hp_local = job.holds_pointer;
+            let local_block = RcBlock::new(move |ev: NonNull<AnyObject>| -> *mut AnyObject {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    unsafe { dispatch_nsevent(ev.as_ref(), true, &hp_local, &cb_local) };
+                }));
+                ev.as_ptr()
+            });
+            let l_ptr: *mut AnyObject = unsafe {
+                msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: LOCAL_MONITOR_MASK, handler: &*local_block]
+            };
+            if !l_ptr.is_null() {
+                hs.push(l_ptr as usize);
+            }
+            bs.push(Box::new(SendBlock(local_block)));
+        }
+        let ctx = Box::into_raw(Box::new(InstallJob { holds_pointer, cb, install_global, handles: h_install, blocks: b_install })) as *mut c_void;
+        if unsafe { libc::pthread_main_np() } == 1 {
+            install_on_main(ctx);
+        } else {
+            unsafe { dispatch_async_f(&_dispatch_main_q, ctx, install_on_main) };
+        }
+        Some(InputMonitor { handles, _blocks: blocks })
+    }
+}
+
+impl Drop for InputMonitor {
+    fn drop(&mut self) {
+        struct RemoveJob {
+            handles: Arc<Mutex<Vec<usize>>>,
+            blocks: Arc<Mutex<Vec<Box<dyn std::any::Any + Send>>>>,
+        }
+        extern "C" fn remove_on_main(ctx: *mut c_void) {
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send};
+            let job = unsafe { Box::from_raw(ctx as *mut RemoveJob) };
+            let ptrs = std::mem::take(&mut *job.handles.lock().unwrap_or_else(|e| e.into_inner()));
+            for addr in ptrs {
+                let ptr = addr as *mut AnyObject;
+                if !ptr.is_null() {
+                    let _: () = unsafe { msg_send![class!(NSEvent), removeMonitor: ptr] };
+                }
+            }
+            job.blocks.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+        let ctx = Box::into_raw(Box::new(RemoveJob { handles: self.handles.clone(), blocks: self._blocks.clone() })) as *mut c_void;
+        if unsafe { libc::pthread_main_np() } == 1 {
+            remove_on_main(ctx);
+        } else {
+            unsafe { dispatch_async_f(&_dispatch_main_q, ctx, remove_on_main) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// macOS's own prompts are not all apps: SecurityAgent (a password prompt) and the Touch ID and password prompt
+    /// (`coreautha`) are `.bundle`s, and their bundle identifiers are what the refused list names.
+    #[test]
+    fn a_prompt_in_any_kind_of_bundle_reads_its_bundle_identifier() {
+        let d = std::env::temp_dir().join(format!("mc-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for (bundle, exe, id) in [("SecurityAgent.bundle", "SecurityAgent", "com.apple.SecurityAgent"), ("coreautha.bundle", "coreautha", "com.apple.LocalAuthentication.UIAgent"), ("TextEdit.app", "TextEdit", "com.apple.TextEdit"), ("Helper.xpc", "Helper", "com.example.helper"), ("งาน.app", "App", "com.example.thai"), ("日本語.app", "App", "com.example.ja")] {
+            let root = d.join(bundle).join("Contents");
+            std::fs::create_dir_all(root.join("MacOS")).unwrap();
+            std::fs::write(root.join("Info.plist"), format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>")).unwrap();
+            assert_eq!(bundle_in(&root.join("MacOS").join(exe).to_string_lossy()), id, "{bundle}");
+        }
+        // a program in no bundle, a leading-dot folder, or a single non-ASCII name without an extension has none and never panics
+        assert_eq!(bundle_in("/usr/bin/python3"), "");
+        assert_eq!(bundle_in("/Applications/.app/Contents/MacOS/app"), "");
+        assert_eq!(bundle_in("/Applications/งาน/Contents/MacOS/app"), "");
+        let _ = std::fs::remove_dir_all(&d);
+        // and on this Mac, the two prompts' own bundles, as macOS ships them (read from their Info.plist, nothing run)
+        for (path, id) in [
+            ("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent", "com.apple.SecurityAgent"),
+            ("/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha", "com.apple.LocalAuthentication.UIAgent"),
+        ] {
+            if std::path::Path::new(path).exists() {
+                assert_eq!(bundle_in(path), id);
+            }
+        }
+    }
+
+    /// The stand-in layouts are this Mac's own: each is read again here through the calls the desk uses, from the
+    /// layouts macOS ships (read only: nothing is typed, posted or switched), and the layout in use reads whole. A test
+    /// is not a UI application, so the header lets it call these off the main thread, one thread at a time.
+    #[test]
+    fn the_stand_in_layouts_are_the_ones_this_mac_reads() {
+        use crate::computer::stand::{DVORAK, DVORAK_QWERTY_CMD, FRENCH, THAI, US};
+        extern "C" {
+            static kTISPropertyInputSourceID: CFStringRef;
+        }
+        let tables: [(&str, &[(u16, Option<char>, Option<char>)]); 5] = [
+            ("com.apple.keylayout.US", &US),
+            ("com.apple.keylayout.French", &FRENCH),
+            ("com.apple.keylayout.Dvorak", &DVORAK),
+            ("com.apple.keylayout.DVORAK-QWERTYCMD", &DVORAK_QWERTY_CMD),
+            ("com.apple.keylayout.Thai", &THAI),
+        ];
+        for (id, table) in tables {
+            let key = unsafe { CFString::wrap_under_get_rule(kTISPropertyInputSourceID) };
+            let filter = CFDictionary::from_CFType_pairs(&[(key, CFString::new(id).as_CFType())]);
+            let list = unsafe { TISCreateInputSourceList(filter.as_concrete_TypeRef(), 1) };
+            assert!(!list.is_null(), "{id}");
+            let list: CFArray = unsafe { CFArray::wrap_under_create_rule(list) };
+            let source = *list.iter().next().unwrap_or_else(|| panic!("{id} is not installed"));
+            assert_eq!(layout_of(source).unwrap().keys, table, "{id}");
+        }
+        let kb = read_keyboard().expect("the layout in use");
+        assert_eq!(kb.current.keys.len(), char_codes().count());
+        assert!(!kb.current.name.is_empty());
+    }
+
+    /// macOS's own shortcuts, read as the snapshot's key is checked against them (snap.rs): this Mac's are read by the
+    /// same call, which asks nothing, and come as key codes with Carbon's modifier bits (on this Mac on 27 Nov 2026,
+    /// 234 of them, ⌘⇧3 as key 20 with 768 among those turned on). A test is not a UI application, so it calls the read
+    /// itself, off the main thread, one thread at a time.
+    #[test]
+    fn this_macs_own_shortcuts_are_read_without_asking() {
+        let keys = read_symbolic_hot_keys();
+        assert!(!keys.is_empty(), "macOS turns some on by default (Spotlight, the screenshots)");
+        assert!(keys.iter().all(|(_, mods)| *mods < 1 << 24), "{keys:?}");
+    }
+
+    #[test]
+    fn classifies_nsevent_types_and_monitor_masks_accurately() {
+        assert_eq!(classify_nsevent(1, 0, 0), Some(UserEventKind::MouseDown));
+        assert_eq!(classify_nsevent(3, 0, 0), Some(UserEventKind::MouseDown));
+        assert_eq!(classify_nsevent(25, 0, 0), Some(UserEventKind::MouseDown));
+        assert_eq!(classify_nsevent(2, 0, 0), Some(UserEventKind::MouseUp));
+        assert_eq!(classify_nsevent(5, 0, 0), Some(UserEventKind::MouseMove));
+        assert_eq!(classify_nsevent(10, ESCAPE_KEY_CODE, 0), Some(UserEventKind::KeyDown { escape: true }));
+        assert_eq!(classify_nsevent(10, 0, 0), Some(UserEventKind::KeyDown { escape: false }));
+        assert_eq!(classify_nsevent(11, 0, 0), Some(UserEventKind::KeyUp));
+        assert_eq!(classify_nsevent(12, 0, NS_MODIFIER_MASK | 0xFF), Some(UserEventKind::FlagsChanged { flags: Some(NS_MODIFIER_MASK) }));
+        assert_eq!(classify_nsevent(22, 0, 0), Some(UserEventKind::Scroll));
+        assert_eq!(classify_nsevent(99, 0, 0), None);
+        // Every subscribed bit maps cleanly to a known event type.
+        for bit in [1u64, 3, 5, 10, 12, 22, 25] {
+            assert_ne!(GLOBAL_MONITOR_MASK & (1 << bit), 0, "missing bit {bit}");
+        }
+        assert_eq!(LOCAL_MONITOR_MASK, 1 << 10);
+    }
+
+    #[test]
+    fn resolves_window_under_pointer_when_nsevent_window_number_is_zero() {
+        assert_eq!(resolve_event_window(42, 99, 77), Some(42));
+        assert_eq!(resolve_event_window(0, 99, 77), Some(99));
+        assert_eq!(resolve_event_window(-1, 0, 77), Some(77));
+        assert_eq!(resolve_event_window(0, 0, 0), None);
+        assert_eq!(resolve_event_window(0, -5, -1), None);
+    }
+
+    #[test]
+    fn global_input_monitor_stays_off_until_explicitly_enabled() {
+        // Without MANUT_COMPUTER_GLOBAL_MONITOR=1, the unverified global monitor stays off so no user sees an
+        // unexpected Input Monitoring prompt before real-Mac verification (owner check 19) passes.
+        assert!(!global_monitor_enabled_from(None));
+        assert!(!global_monitor_enabled_from(Some("0")));
+        assert!(!global_monitor_enabled_from(Some("true")));
+        assert!(global_monitor_enabled_from(Some("1")));
+    }
+
+    #[test]
+    fn mac_key_tags_posted_events_and_keeps_held_key_on_keyup_failure() {
+        let src = include_str!("mac.rs").split("#[cfg(test)]\nmod tests").next().unwrap();
+        let start = src.rfind("fn key(&self, pid: i32").unwrap();
+        let end = src[start..].find("fn activate(&self, pid: i32)").unwrap();
+        let key_fn = &src[start..start + end];
+        assert!(key_fn.contains("self.front() != Some(pid)"), "Mac::key must check target app is active before posting");
+        assert!(key_fn.contains("CGEventPostToPid(pid, e)"), "Mac::key must post strictly via CGEventPostToPid");
+        assert!(!key_fn.contains("CGEventPost("), "Mac::key must NEVER call CGEventPost");
+        assert!(key_fn.contains("CGEventSetIntegerValueField(e, EVENT_SOURCE_USER_DATA, EVENT_TAG)"), "Mac::key must tag events");
+        assert!(key_fn.contains("UNCLEAR_GUIDANCE"), "key-up creation failure must report unclear outcome");
+        assert!(key_fn.contains("may still be held"), "key-up failure must warn key may remain held");
     }
 }

@@ -1,0 +1,88 @@
+/* Small floating bar shown while a computer use job runs (ComputerRunBar.tsx, item 407). */
+.cr-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  z-index: 62;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(520px, calc(100vw - 32px));
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-bubble);
+  background: var(--pop);
+  color: var(--ink);
+  box-shadow: var(--pop-shadow);
+  font-size: var(--fs-13);
+  line-height: 1.4;
+  --rise-by: 0px;
+  animation: var(--anim-arrive);
+}
+
+.cr-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.cr-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cr-doing {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.cr-hint {
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+
+/* Emergency Stop matches the kit's .k-btn.k-danger fill (4.9:1 white-on-red contrast in both light and dark themes). */
+.cr-stop {
+  --cr-stop-bg: color-mix(in srgb, var(--aui-red) 88%, #000);
+  flex: none;
+  padding: 5px 12px;
+  border: 1px solid var(--cr-stop-bg);
+  border-radius: var(--rad-sm);
+  background: var(--cr-stop-bg);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--tr-hover-out), border-color var(--tr-hover-out);
+}
+
+@media (hover: hover) {
+  .cr-stop:hover:not(:disabled) {
+    --cr-stop-bg: color-mix(in srgb, var(--aui-red) 80%, #000);
+    transition: background var(--tr-hover), border-color var(--tr-hover);
+  }
+}
+
+.cr-stop:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.cr-stop:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.cr-bar-paused {
+  border-color: var(--aui-warning);
+}

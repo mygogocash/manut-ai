@@ -58,7 +58,10 @@ describe("the block a snapshot puts in the box", () => {
     expect(text).toContain("The window holds more than this; only the first part was read.");
     expect(text).toContain("No picture was taken: Screen capture is off, or macOS gave none.");
     expect(text).not.toContain("Keys or passwords hidden");
-    expect(snapshotDraft(snap({ picture: "iVBORw0KGgo=" }))).toContain("A picture of the window is in the box too. It is not masked.");
+    expect(snapshotDraft(snap({ picture: "iVBORw0KGgo=" }))).toContain("A picture of the window is in the box too, with password fields, sensitive numbers and approval links painted over.");
+    expect(snapshotDraft(snap({ noPicture: true, noPictureWhy: "picture link check took longer than 1 second, so no picture was sent." }))).toContain(
+      "No picture was taken: picture link check took longer than 1 second, so no picture was sent.",
+    );
   });
 
   it("keeps the window's own backticks inside the block", () => {
@@ -94,9 +97,10 @@ describe("what the shell took, read on the page", () => {
     expect(readTaken({ kind: "needs", what: "accessibility" })).toEqual({ kind: "needs", what: "accessibility" });
     expect(readTaken({ kind: "refused", app: "System Settings", ownPage: false })).toEqual({ kind: "refused", app: "System Settings", ownPage: false });
     expect(readTaken({ kind: "nothing", why: "locked" })).toEqual({ kind: "nothing", why: "locked" });
-    const s = readTaken({ ...snap(), window: "Bank‮.rtf", picture: "not base64!" }) as AppSnapshot;
+    const s = readTaken({ ...snap(), window: "Bank‮.rtf", picture: "not base64!", noPicture: true, noPictureWhy: "link\u202E check timed out" }) as AppSnapshot;
     expect(s.window).toBe("Bank.rtf");
     expect(s.picture).toBeUndefined();
+    expect(s.noPictureWhy).toBe("link check timed out");
     for (const bad of [null, [], "x", { kind: "needs", what: "screen" }, { kind: "nothing", why: "other" }, { kind: "refused" }, { kind: "snapshot", app: "", text: "" }, { kind: "snapshot", app: "A", text: "x".repeat(10_001) }, { kind: "send" }]) {
       expect(readTaken(bad), JSON.stringify(bad)).toBeNull();
     }

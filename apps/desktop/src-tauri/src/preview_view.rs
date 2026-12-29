@@ -28,6 +28,13 @@ pub(crate) fn scale_png(bytes: &[u8], max_side: u32) -> Result<(Vec<u8>, u32, u3
     Ok((raster.bytes, raster.width, raster.height))
 }
 
+/// Encodes a live `CGImageRef` as PNG bytes through `preview_view::mac`'s single ImageIO declaration (reused by
+/// `computer/capture.rs`, item 408).
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn encode_cgimage_png(image: *const std::ffi::c_void) -> Result<Vec<u8>, String> {
+    mac::encode_cgimage_png(image)
+}
+
 /// This fixed label has no capability and is refused explicitly by the shell's caller guard.
 pub const LABEL: &str = "preview-view";
 const MAX_BYTES: usize = 4 * 1024 * 1024;

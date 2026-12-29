@@ -35,6 +35,7 @@ import { ALLOW_LABEL, buttonId, checkApprovalStatus, EXPIRED_LABEL, expiredLabel
 import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
 import { helpedShop, shopAskLines } from "../../lib/shops";
 import { accessFor, barredWords, cachedHelperPlace, deriveStoreAccessSnapshot, type HelperAccessSnapshot } from "../../pages/helperAccess";
+import { askTurn } from "../../pages/needsStates";
 import { riskOf } from "./risk";
 import { plainAsk } from "./plain";
 import { t } from "../../i18n";
@@ -1366,7 +1367,11 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
     clearAskNote(item.request_id);
     try {
       // Approve on a notification settles through this same call (respond.ts), so there is one way an approval is answered.
-      const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card", barred: barredNow });
+      const e = await settleApproval(getStore(), bot, item, choice, undefined, {
+        from: "card",
+        barred: barredNow,
+        seen: (live) => (choice === "deny" || askTurn(live) === askTurn(item) ? null : "changed"),
+      });
       if (pickGen.current !== mine) return;
       // the rule is kept only once the ask itself was taken: an approval covers this one ask, the rule the next ones
       const rule = keep && !e ? kit?.always : null;
@@ -1581,7 +1586,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
         </div>
       )}
       {!plain.reworded && cwdLine}
-      {!changing && <CardFacts recipient={safeRecipient} amountSatang={item.amountSatang} />}
+      <CardFacts recipient={safeRecipient} amountSatang={item.amountSatang} />
       {passed && (
         <div className="card-passed" data-testid="card-passed">
           <div className="card-passed-h">{passed.title}</div>

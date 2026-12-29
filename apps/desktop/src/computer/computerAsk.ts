@@ -3,9 +3,9 @@
 // commands. computer.ts re-exports it.
 import type { ComputerAsk } from "../lib/protocol";
 
-/** What a computer use card can be about: a first look at an app, or one of the four actions (typing is `set` into an
- *  empty field, or `replace` for a field that holds anything). */
-const ACTS: readonly ComputerAsk["act"][] = ["look", "click", "set", "replace", "key", "menu"];
+/** What a computer use card can be about: a first look at an app, or one of the actions (typing is `set` into an
+ *  empty field, `append` to add at the end without replacing, or `replace` for a field that holds anything). */
+const ACTS: readonly ComputerAsk["act"][] = ["look", "click", "set", "append", "replace", "key", "menu", "scroll"];
 
 /** Invisible format characters (Unicode's general category Cf: bidi overrides and isolates, zero-width spaces). The
  *  shell takes them out of what an app says and refuses text to type that holds any (room.rs `clean`); the page takes
@@ -29,6 +29,10 @@ export function computerAsk(v: unknown): ComputerAsk | null {
   // typing that replaces what a field holds is drawn only with how much it holds, and that count rides on nothing else
   const replaces = typeof c.replaces === "number" && Number.isInteger(c.replaces) && c.replaces >= 1 ? c.replaces : undefined;
   if ((c.act === "replace") !== (replaces !== undefined) || (c.act !== "replace" && c.replaces !== undefined)) return null;
+  if (c.rich !== undefined && typeof c.rich !== "boolean") return null;
+  const rich = c.act === "replace" && c.rich === true ? true : undefined;
+  if (c.bringsFront !== undefined && typeof c.bringsFront !== "boolean") return null;
+  const bringsFront = c.act === "key" && c.bringsFront === true ? true : undefined;
   // a picture that is not a small base64 PNG is left out: the card is whole without it
   const picture = typeof c.picture === "string" && c.picture.length <= PICTURE_CHARS && BASE64.test(c.picture) ? c.picture : undefined;
   return {
@@ -40,6 +44,8 @@ export function computerAsk(v: unknown): ComputerAsk | null {
     ...(text(c.keys) !== undefined ? { keys: text(c.keys) } : {}),
     ...(menu ? { menu } : {}),
     ...(replaces !== undefined ? { replaces } : {}),
+    ...(rich ? { rich } : {}),
+    ...(bringsFront ? { bringsFront } : {}),
     ...(picture ? { picture } : {}),
   };
 }
