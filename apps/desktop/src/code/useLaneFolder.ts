@@ -13,38 +13,128 @@ import { useEffect, useRef, useState } from "react";
 import { getHost } from "../sessions/host";
 import { folderReader, type LaneFolder, type LaneReview, type ReadsLaneFolder, type ReadsLaneReview } from "./laneFolder";
 
-/** What a read of the folder gave: the newest answer, and whether the newest try failed (so a person is told it could not be read
- *  rather than left waiting). A failed try keeps the answer before it. */
+/** What a read of the folder gave: the newest answer, whether the newest try failed (so a person is told it could not be read
+ *  rather than left waiting), and whether a read covering the current `mark` has completed cleanly. A failed try keeps the answer
+ *  before it. */
 export interface FolderRead<T> {
   got: T | null;
   failed: boolean;
   busy: boolean;
+  settled: boolean;
   retry: () => void;
 }
 
+interface FolderReadState<T> {
+  dir: string;
+  dependsOn: unknown;
+  since: number | undefined;
+  got: T | null;
+  failed: boolean;
+  busy: boolean;
+  settledMark: string | null;
+  settledSeq: number;
+}
+
 function useFolderRead<T>(dir: string | null, mark: string, read: (dir: string) => Promise<T | null>, on: boolean, dependsOn: unknown, since?: number): FolderRead<T> {
-  const [state, setState] = useState<{ dir: string; got: T | null; failed: boolean; busy: boolean } | null>(null);
+  const [state, setState] = useState<FolderReadState<T> | null>(null);
   const reader = useRef<ReturnType<typeof folderReader> | null>(null);
   const busy = useRef(false);
   const lastMark = useRef(mark);
+  const targetSeq = useRef(0);
   useEffect(() => {
     setState(null);
     reader.current = null;
     busy.current = false;
     lastMark.current = mark;
+    targetSeq.current += 1;
     if (!dir || !on) return;
+    let attemptFailed = false;
+    let completedMark: string | null = null;
+    let completedSeq = 0;
+    const sameScope = (was: FolderReadState<T> | null): FolderReadState<T> | null =>
+      was && was.dir === dir && was.dependsOn === dependsOn && was.since === since ? was : null;
     const r = folderReader(
-      () => read(dir),
-      (got) => setState({ dir, got, failed: false, busy: true }),
+      async () => {
+        const readMark = lastMark.current;
+        const readSeq = targetSeq.current;
+        attemptFailed = false;
+        try {
+          return await read(dir);
+        } catch (err) {
+          attemptFailed = true;
+          throw err;
+        } finally {
+          if (!attemptFailed) {
+            completedMark = readMark;
+            completedSeq = readSeq;
+          }
+        }
+      },
+      (got) =>
+        setState((was) => {
+          const keep = sameScope(was);
+          return {
+            dir,
+            dependsOn,
+            since,
+            got,
+            failed: false,
+            busy: true,
+            settledMark: keep ? keep.settledMark : null,
+            settledSeq: keep ? keep.settledSeq : 0,
+          };
+        }),
       {
         // The developer's own folder that has nothing to read now (it is no repository any more, or git cannot be found) is no longer the
         // list that was read, so the pane goes back to the chat's events. A lane's folder is always there: a read that says nothing, or
         // fails, keeps what was shown.
-        nothing: since === undefined ? undefined : () => setState({ dir, got: null, failed: false, busy: true }),
-        fail: () => setState((was) => ({ dir, got: was && was.dir === dir ? was.got : null, failed: true, busy: true })),
+        nothing:
+          since === undefined
+            ? undefined
+            : () =>
+                setState((was) => {
+                  const keep = sameScope(was);
+                  return {
+                    dir,
+                    dependsOn,
+                    since,
+                    got: null,
+                    failed: false,
+                    busy: true,
+                    settledMark: keep ? keep.settledMark : null,
+                    settledSeq: keep ? keep.settledSeq : 0,
+                  };
+                }),
+        fail: () =>
+          setState((was) => {
+            const keep = sameScope(was);
+            return {
+              dir,
+              dependsOn,
+              since,
+              got: keep ? keep.got : null,
+              failed: true,
+              busy: true,
+              settledMark: keep ? keep.settledMark : null,
+              settledSeq: keep ? keep.settledSeq : 0,
+            };
+          }),
         busy: (reading) => {
           busy.current = reading;
-          setState((was) => ({ dir, got: was && was.dir === dir ? was.got : null, failed: was?.dir === dir && was.failed, busy: reading }));
+          setState((was) => {
+            const keep = sameScope(was);
+            const okDone = !reading && !attemptFailed;
+            return {
+              dir,
+              dependsOn,
+              since,
+              got: keep ? keep.got : null,
+              failed: okDone ? false : Boolean(keep?.failed),
+              busy: reading,
+              settledMark: okDone ? completedMark : (keep?.settledMark ?? null),
+              settledSeq: okDone ? completedSeq : (keep?.settledSeq ?? 0),
+            };
+          });
         },
       },
     );
@@ -61,17 +151,30 @@ function useFolderRead<T>(dir: string | null, mark: string, read: (dir: string) 
   useEffect(() => {
     if (lastMark.current === mark) return;
     lastMark.current = mark;
+    targetSeq.current += 1;
     reader.current?.poke();
   }, [mark]);
-  const here = state && state.dir === dir;
+  const here = state !== null && state.dir === dir && state.dependsOn === dependsOn && state.since === since;
+  const settled =
+    !dir || !on
+      ? true
+      : Boolean(
+          here &&
+            !state.busy &&
+            !state.failed &&
+            state.settledMark === mark &&
+            state.settledSeq === targetSeq.current,
+        );
   return {
     got: here ? state.got : null,
     failed: here ? state.failed : false,
     busy: here ? state.busy : false,
+    settled,
     retry: () => {
       if (busy.current || !reader.current) return;
       busy.current = true;
-      setState((was) => was ? { ...was, busy: true } : was);
+      targetSeq.current += 1;
+      setState((was) => (was ? { ...was, busy: true } : was));
       reader.current.poke();
     },
   };

@@ -10,11 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DICT, LANGS, setLang } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
 import { getStore } from "../state/store";
-import type { LaneReview } from "./laneFolder";
+import { changeMark, type LaneReview } from "./laneFolder";
 import type { PaneScopes } from "./PaneDiff";
 import { newestFirst } from "./changes";
 import { emptyLane, laneTests, noteLane, type LaneRecord } from "./lane";
 import { isLaneChat } from "./laneStore";
+import { buildRepairRevision, clearAllTestRepairState, reconcileTestRun } from "./testRepair";
 import type { LanePreviewProps } from "./LanePreview";
 import type { Need } from "./preview";
 import { diffKey, OPEN_FILES, setViewed } from "./viewedDiff";
@@ -40,7 +41,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor } = await import("./LanePane");
+const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor, diffSignatureOf } = await import("./LanePane");
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = ["sk", "FAKE0000000000000000TEST"].join("-");
@@ -124,7 +125,10 @@ const html = (p: LanePaneProps) => renderToString(createElement(LanePaneView, p)
 const words = (p: LanePaneProps) => withoutTags(html(p).replace(/<!-- -->/g, "")).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
 beforeEach(() => scrolled.mockClear());
-afterEach(() => setLang("en"));
+afterEach(() => {
+  setLang("en");
+  clearAllTestRepairState();
+});
 
 describe("which chats are a lane's", () => {
   it("are the coding sessions that run as a chat in the app, and no other", () => {
@@ -1388,5 +1392,55 @@ describe("the commit message's box (items 262 and 262b)", () => {
   it("is not drawn when titles are off or the session has no folder", () => {
     expect(commitWordsFor("/home/dev/shop", host, false)).toBeUndefined();
     expect(commitWordsFor(null, host, true)).toBeUndefined();
+  });
+});
+
+describe("test-repair revision stability and full-diff change detection", () => {
+  it("decouples repair revision from turn.end changeMark flips while detecting edits in later files past 24 chars", () => {
+    const runningChat = {
+      turn: {} as never,
+      items: [
+        {
+          kind: "activity" as const,
+          id: "a1",
+          ts: 1,
+          turn: { id: "t1", startedAt: 1, status: "", steps: [{ id: "s1", name: "patch", detail: "", startedAt: 1, diff: [CHECKOUT] }], skills: [], streaming: "" },
+        },
+      ],
+    };
+    const idleChat = {
+      turn: null,
+      items: [
+        {
+          kind: "activity" as const,
+          id: "a1",
+          ts: 1,
+          turn: { id: "t1", startedAt: 1, endedAt: 2, status: "", steps: [{ id: "s1", name: "patch", detail: "", startedAt: 1, diff: [CHECKOUT] }], skills: [], streaming: "" },
+        },
+      ],
+    };
+    // changeMark must still move on turn.end so folder re-reads continue working.
+    expect(changeMark(runningChat)).not.toBe(changeMark(idleChat));
+
+    const first = { ...CHECKOUT, path: "apps/desktop/src/checkout-screen.tsx", diffHash: "hash-first-stable" };
+    const secondA = { ...PROMPTPAY, path: "apps/desktop/src/promptpay-qr.ts", diffHash: "hash-second-a" };
+    const secondB = { ...PROMPTPAY, path: "apps/desktop/src/promptpay-qr.ts", diffHash: "hash-second-b" };
+
+    const sigA = diffSignatureOf([first, secondA]);
+    const sigB = diffSignatureOf([first, secondB]);
+    expect(sigA.slice(0, 24)).toBe(sigB.slice(0, 24));
+    expect(sigA).not.toBe(sigB);
+
+    const revRun = buildRepairRevision({ diffSig: sigA, reloads: 0, pending: false });
+    const revIdle = buildRepairRevision({ diffSig: sigA, reloads: 0, pending: false });
+    const revEditedSecond = buildRepairRevision({ diffSig: sigB, reloads: 0, pending: false });
+    expect(revIdle).toBe(revRun);
+    expect(revEditedSecond).not.toBe(revRun);
+
+    // Reconcile failure -> turn.end -> edit in 2nd file beyond char 24.
+    const tests = laneTests(feed(ran("pnpm test", false, FAIL1)));
+    expect(reconcileTestRun("agent:pane-rev", { last: tests.last, stale: tests.stale, revision: revRun, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun("agent:pane-rev", { last: tests.last, stale: tests.stale, revision: revIdle, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun("agent:pane-rev", { last: tests.last, stale: tests.stale, revision: revEditedSecond, summaryText: "1 failed" }).verdict).toBe("stale");
   });
 });
