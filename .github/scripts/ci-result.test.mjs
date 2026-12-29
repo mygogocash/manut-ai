@@ -68,7 +68,7 @@ describe("ci.yml's result job, the check main requires (item 194)", () => {
     assert.ok(needs, "the result job says what it needs");
     assert.deepEqual(needs[1].split(",").map((s) => s.trim()).sort(), [...others].sort());
     assert.equal(jobIds.at(-1), "result");
-    assert.ok(others.length >= 10, `ci.yml's jobs were read (${others.join(", ")})`);
+    assert.ok(others.length >= 8, `ci.yml's jobs were read (${others.join(", ")})`);
   });
 
   it("passes when every job passed or was skipped, a skipped matrix job among them", () => {
@@ -134,35 +134,42 @@ describe("ci.yml's result job reads each area's flag beside its job's state (ite
     return [...condition.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)/g)].map((m) => m[1]);
   }
   // Read without asserting, so a job that breaks the rule fails the test that says so and not the whole file.
-  const areaOf = Object.fromEntries(gated.map((id) => [id, areasRead(id)[0]]));
+  const areaOf = Object.fromEntries(gated.map((id) => [id, areasRead(id)]));
 
   /** `needs` as GitHub gives it to a run where What changed answered true for the areas in `on` and false for the
-   *  rest, and each job went as it should: passed when its area is on, skipped when it is off. `results` changes
-   *  single jobs. */
+   *  rest, and each job went as it should: passed when any of its areas is on, skipped when all are off. `results`
+   *  changes single jobs. */
   const answered = (on, results = {}) => ({
     changes: { result: "success", outputs: Object.fromEntries(AREAS.map((area) => [area, String(on.includes(area))])) },
-    ...Object.fromEntries(gated.map((id) => [id, { result: results[id] ?? (on.includes(areaOf[id]) ? "success" : "skipped"), outputs: {} }])),
+    ...Object.fromEntries(gated.map((id) => [id, { result: results[id] ?? (areaOf[id].some((area) => on.includes(area)) ? "success" : "skipped"), outputs: {} }])),
   });
 
-  it("has each job wait on one area's flag, each area waited on, and each flag passed on from the script by its own name", () => {
+  it("has each job wait on valid area flag(s), each area waited on, and each flag passed on from the script by its own name", () => {
+    assert.deepEqual(areaOf["static-and-unit"], ["typecheck", "packages", "web"]);
     for (const id of gated) {
-      const read = areasRead(id);
-      assert.equal(read.length, 1, `${id}'s if reads one area of What changed (it reads ${read.join(", ") || "none"})`);
-      assert.ok(AREAS.includes(read[0]), `${id}'s area, ${read[0]}, is one that changed-areas.mjs answers`);
+      const read = areaOf[id];
+      if (id === "static-and-unit") {
+        assert.equal(read.length, 3, `${id}'s if reads typecheck, packages and web`);
+      } else {
+        assert.equal(read.length, 1, `${id}'s if reads one area of What changed (it reads ${read.join(", ") || "none"})`);
+      }
+      for (const area of read) {
+        assert.ok(AREAS.includes(area), `${id}'s area, ${area}, is one that changed-areas.mjs answers`);
+      }
     }
     const changes = jobText("changes");
     for (const area of AREAS) {
-      assert.ok(gated.some((id) => areaOf[id] === area), `a job waits on ${area}`);
+      assert.ok(gated.some((id) => areaOf[id].includes(area)), `a job waits on ${area}`);
       // the flag the jobs and the result read from What changed's outputs is the one changed-areas.mjs printed for it
       assert.match(changes, new RegExp(`^ {6}${area}: \\$\\{\\{ steps\\.areas\\.outputs\\.${area} \\}\\}$`, "m"), `What changed passes ${area} on as ${area}`);
     }
   });
 
   for (const area of AREAS) {
-    it(`${area}: a job skipped while ${area} is true fails the result, and one skipped while it is false passes`, () => {
-      const jobs = gated.filter((id) => areaOf[id] === area);
+    it(`${area}: a job skipped while ${area} is true fails the result, and one skipped while its areas are false passes`, () => {
+      const jobs = gated.filter((id) => areaOf[id].includes(area));
       assert.ok(jobs.length > 0, `a job waits on ${area}`);
-      // the run as it should go: this area's jobs ran and every other job was skipped for its own false flag, which
+      // the run as it should go: this area's jobs ran and every other job was skipped for its own false flags, which
       // passes although one area is true
       assert.equal(run(answered([area])).status, 0, `${area} on and every other area off, each job as it should go`);
       for (const job of jobs) {
@@ -170,8 +177,9 @@ describe("ci.yml's result job reads each area's flag beside its job's state (ite
         assert.equal(out.status, 1, `${job} skipped`);
         assert.match(out.stdout, new RegExp(`^::error::${job} skipped although ${area} is true$`, "m"));
       }
-      // every other area true and this one false: its jobs skipped is what that run looks like
-      assert.equal(run(answered(AREAS.filter((each) => each !== area))).status, 0, `${area} off and every other area on, its jobs skipped`);
+      // every other area outside this job's own areas true and this job's areas false: its jobs skipped passes
+      const offForJobs = new Set(jobs.flatMap((job) => areaOf[job]));
+      assert.equal(run(answered(AREAS.filter((each) => !offForJobs.has(each)))).status, 0, `${area}'s job areas off and every other area on, its jobs skipped`);
     });
   }
 
@@ -181,17 +189,19 @@ describe("ci.yml's result job reads each area's flag beside its job's state (ite
     const main = run(answered(AREAS, { rust: "skipped" }), true);
     assert.equal(main.status, 1);
     assert.match(main.stdout, /^::error::rust skipped although rust is true$/m);
+    const multi = run(answered(["typecheck", "web"], { "static-and-unit": "skipped" }));
+    assert.equal(multi.status, 1);
+    assert.match(multi.stdout, /^::error::static-and-unit skipped although typecheck, web is true$/m);
     const two = run(answered(AREAS, { api: "failure", rust: "skipped" }));
     assert.equal(two.status, 1);
     assert.match(two.stdout, /^::error::api failure, rust skipped although rust is true$/m);
   });
 });
 
-// The lint job (item 208, the owner, 2 Dec 2026: "please maximize Bun, oxlint, orbstack for our project"). The test above
-// holds the result job's `needs` to every job in the file, so a lint job left out of it fails there; these hold the
-// other way round, so the gate cannot be dropped together with its entry in `needs` without a test saying so, and
-// cannot be kept in name while it can no longer fail.
-describe("ci.yml's lint job, which the result job waits for (item 208)", () => {
+// The static-and-unit job consolidates typecheck, lint (item 208), package tests, and web/phone tests onto one checkout
+// and workspace install. The tests below pin its result-job wiring, step-level area gates, fail-closed execution, and
+// preserved @manut/phone test step.
+describe("ci.yml's static-and-unit job, which runs typecheck, lint, web/phone and package tests (item 208)", () => {
   /** A job's text: from its key to the next job's, or the end of the jobs map. */
   function jobText(id) {
     const starts = [...jobsText.matchAll(JOB_KEY)].map((m) => ({ id: m[2], at: m.index }));
@@ -200,38 +210,40 @@ describe("ci.yml's lint job, which the result job waits for (item 208)", () => {
     return jobsText.slice(starts[i].at, starts[i + 1]?.at ?? jobsText.length);
   }
 
-  it("is waited for by the result job, so a lint that failed fails CI result and is named", () => {
+  it("is waited for by the result job, so a failure or cancel fails CI result and is named", () => {
     const needs = resultJob().match(/^ {4}needs: \[(.*)\]$/m);
-    assert.ok(needs?.[1].split(",").map((s) => s.trim()).includes("lint"), "the result job needs lint");
+    assert.ok(needs?.[1].split(",").map((s) => s.trim()).includes("static-and-unit"), "the result job needs static-and-unit");
     for (const result of ["failure", "cancelled"]) {
-      const out = run({ ...each("success"), lint: { result, outputs: {} } });
+      const out = run({ ...each("success"), "static-and-unit": { result, outputs: {} } });
       assert.equal(out.status, 1, result);
-      assert.match(out.stdout, new RegExp(`::error::lint ${result}`));
+      assert.match(out.stdout, new RegExp(`::error::static-and-unit ${result}`));
     }
-    // a lint skipped because no file it reads changed is a pass, as for every other job (changed-areas.mjs), but not into
-    // main, where every job runs
-    assert.equal(run({ ...each("success"), lint: { result: "skipped", outputs: {} } }).status, 0);
-    assert.equal(run({ ...each("success"), lint: { result: "skipped", outputs: {} } }, true).status, 1);
+    // skipped because none of its areas changed is a pass, as for every other job, but not into main, where every job runs
+    assert.equal(run({ ...each("success"), "static-and-unit": { result: "skipped", outputs: {} } }).status, 0);
+    assert.equal(run({ ...each("success"), "static-and-unit": { result: "skipped", outputs: {} } }, true).status, 1);
   });
 
-  it("installs the workspace, then runs the repository's own `pnpm lint`, and nothing lets the job pass when that fails", () => {
-    const job = jobText("lint");
+  it("installs the workspace, then runs typecheck, lint, package tests, and web + phone tests with no error swallowing", () => {
+    const job = jobText("static-and-unit");
     // type-aware rules read the installed packages' types, so the install comes first, as in every other job
     const setup = /^ {6}- uses: \.\/\.github\/actions\/setup-workspace$/m.exec(job);
-    const lint = /^ {6}- run: pnpm lint( .*)?$/m.exec(job);
+    const lintStep = /^ {6}- name: Lint\n {8}if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.typecheck == 'true' \}\}\n {8}run: pnpm lint( .*)?$/m.exec(job);
     assert.ok(setup, "the job sets the workspace up");
-    assert.ok(lint, "the job runs pnpm lint");
-    assert.ok(setup.index < lint.index, "the install comes before the lint");
+    assert.ok(lintStep, "the job runs pnpm lint gated on typecheck");
+    assert.ok(setup.index < lintStep.index, "the install comes before the lint");
+    assert.match(job, /- name: Typecheck\n {8}if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.typecheck == 'true' \}\}\n {8}run: pnpm typecheck\n/);
+    assert.match(job, /- name: Package tests\n {8}if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.packages == 'true' \}\}\n {8}run: pnpm --filter "\.\/packages\/\*" --if-present test\n/);
+    assert.match(job, /- name: Web and phone tests\n {8}if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.web == 'true' \}\}\n {8}run: \|\n {10}pnpm --filter @manut\/web test\n {10}pnpm --filter @manut\/phone test\n/);
     // a gate that cannot fail is no gate: no step swallows an exit code, and no flag turns diagnostics off
     assert.doesNotMatch(job, /continue-on-error/);
     assert.doesNotMatch(job, /\|\| *(true|:)/);
-    assert.doesNotMatch(lint[0], /--silent/);
+    assert.doesNotMatch(job, /--silent/);
   });
 
-  it("waits for the first job, reads the type check's area (changed-areas.test.mjs says why that is enough) and has a timeout", () => {
-    const job = jobText("lint");
+  it("waits for the first job, gates on typecheck/packages/web, and has a timeout", () => {
+    const job = jobText("static-and-unit");
     assert.match(job, /^ {4}needs: changes$/m);
-    assert.match(job, /^ {4}if: needs\.changes\.outputs\.typecheck == 'true'$/m);
+    assert.match(job, /^ {4}if: needs\.changes\.outputs\.typecheck == 'true' \|\| needs\.changes\.outputs\.packages == 'true' \|\| needs\.changes\.outputs\.web == 'true'$/m);
     assert.match(job, /^ {4}timeout-minutes: \d+$/m);
   });
 
