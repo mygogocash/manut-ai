@@ -24,7 +24,28 @@ export type DeskKey =
   | "desk.chatWorking.live"
   | "desk.chatWorking.next"
   | "desk.doneLine.open"
-  | "desk.question.notApproval";
+  | "desk.question.notApproval"
+  | "desk.pageKind.message"
+  | "desk.pageKind.facts"
+  | "desk.pageKind.payments"
+  | "desk.pageKind.draft"
+  | "desk.pageKind.made"
+  | "desk.pageKind.approval"
+  | "desk.pageKind.member_ask"
+  | "desk.pages.label"
+  | "desk.sources.label"
+  | "desk.sources.lines"
+  | "desk.sources.usedLine"
+  | "desk.sources.masked"
+  | "desk.memberAsk.region"
+  | "desk.memberAsk.asked"
+  | "desk.memberAsk.open"
+  | "desk.memberAsk.hide"
+  | "desk.memberAsk.waiting"
+  | "desk.memberAsk.done"
+  | "desk.memberAsk.failed"
+  | "desk.memberAsk.stopped"
+  | "desk.memberAsk.notApproval";
 
 export const DESK_COPY: Record<Lang, Record<DeskKey, string>> = {
   en: {
@@ -49,6 +70,27 @@ export const DESK_COPY: Record<Lang, Record<DeskKey, string>> = {
     "desk.chatWorking.next": "{who} is working. Anything you type now will be read next.",
     "desk.doneLine.open": "Open desk",
     "desk.question.notApproval": "Your answer helps the team continue. Anything sent, posted, or paid still asks on a card first.",
+    "desk.pageKind.message": "Customer message",
+    "desk.pageKind.facts": "Confirmed facts",
+    "desk.pageKind.payments": "Recorded payments",
+    "desk.pageKind.draft": "Draft reply",
+    "desk.pageKind.made": "Library item",
+    "desk.pageKind.approval": "Approval request",
+    "desk.pageKind.member_ask": "Team question",
+    "desk.pages.label": "Pages from this job",
+    "desk.sources.label": "Built from",
+    "desk.sources.lines": "{n} marked",
+    "desk.sources.usedLine": "Used in reply",
+    "desk.sources.masked": "Private details masked",
+    "desk.memberAsk.region": "Questions between team members",
+    "desk.memberAsk.asked": "{from} asked {to}",
+    "desk.memberAsk.open": "See what was said",
+    "desk.memberAsk.hide": "Hide",
+    "desk.memberAsk.waiting": "Waiting for {to}",
+    "desk.memberAsk.done": "Answered",
+    "desk.memberAsk.failed": "Could not answer",
+    "desk.memberAsk.stopped": "Stopped",
+    "desk.memberAsk.notApproval": "Messages between team members never approve sending, posting, or paying.",
   },
   th: {
     "desk.page.label": "หน้าที่กำลังดูอยู่",
@@ -72,6 +114,27 @@ export const DESK_COPY: Record<Lang, Record<DeskKey, string>> = {
     "desk.chatWorking.next": "{who} กำลังทำงาน ข้อความที่พิมพ์ตอนนี้จะถูกอ่านถัดไป",
     "desk.doneLine.open": "เปิดโต๊ะงาน",
     "desk.question.notApproval": "คำตอบนี้ช่วยให้ทีมทำงานต่อ หากต้องส่ง โพสต์ หรือจ่ายเงิน จะมีการ์ดถามคุณก่อนเสมอ",
+    "desk.pageKind.message": "ข้อความลูกค้า",
+    "desk.pageKind.facts": "ข้อมูลที่ยืนยันแล้ว",
+    "desk.pageKind.payments": "บันทึกการชำระเงิน",
+    "desk.pageKind.draft": "ร่างคำตอบ",
+    "desk.pageKind.made": "ผลงานในคลัง",
+    "desk.pageKind.approval": "คำขออนุมัติ",
+    "desk.pageKind.member_ask": "คำถามในทีม",
+    "desk.pages.label": "หน้าต่างๆ ในงานนี้",
+    "desk.sources.label": "อ้างอิงจาก",
+    "desk.sources.lines": "ทำเครื่องหมาย {n} จุด",
+    "desk.sources.usedLine": "ใช้ในคำตอบ",
+    "desk.sources.masked": "ซ่อนข้อมูลส่วนตัวไว้แล้ว",
+    "desk.memberAsk.region": "การถามกันในทีม",
+    "desk.memberAsk.asked": "{from} ถาม {to}",
+    "desk.memberAsk.open": "ดูข้อความที่คุยกัน",
+    "desk.memberAsk.hide": "ซ่อน",
+    "desk.memberAsk.waiting": "รอ {to} ตอบ",
+    "desk.memberAsk.done": "ตอบแล้ว",
+    "desk.memberAsk.failed": "ตอบไม่ได้",
+    "desk.memberAsk.stopped": "หยุดแล้ว",
+    "desk.memberAsk.notApproval": "ข้อความระหว่างคนในทีมไม่ถือเป็นการอนุมัติให้ส่ง โพสต์ หรือจ่ายเงิน",
   },
   ja: {
     "desk.page.label": "いま見ている内容",
@@ -95,6 +158,27 @@ export const DESK_COPY: Record<Lang, Record<DeskKey, string>> = {
     "desk.chatWorking.next": "{who} が作業中です。いま入力した内容は次に読まれます。",
     "desk.doneLine.open": "作業画面を開く",
     "desk.question.notApproval": "ここでの回答は作業を進めるためのものです。送信・投稿・支払いは必ず別のカードで確認します。",
+    "desk.pageKind.message": "お客様メッセージ",
+    "desk.pageKind.facts": "確認済みの情報",
+    "desk.pageKind.payments": "記録済みの支払い",
+    "desk.pageKind.draft": "返信の下書き",
+    "desk.pageKind.made": "ライブラリの項目",
+    "desk.pageKind.approval": "確認リクエスト",
+    "desk.pageKind.member_ask": "チーム内の確認",
+    "desk.pages.label": "この作業で見たページ",
+    "desk.sources.label": "根拠",
+    "desk.sources.lines": "{n} 箇所を参照",
+    "desk.sources.usedLine": "返信に使用",
+    "desk.sources.masked": "個人情報は伏せられています",
+    "desk.memberAsk.region": "メンバー同士の確認",
+    "desk.memberAsk.asked": "{from} が {to} に確認",
+    "desk.memberAsk.open": "やり取りを見る",
+    "desk.memberAsk.hide": "閉じる",
+    "desk.memberAsk.waiting": "{to} の返答待ち",
+    "desk.memberAsk.done": "返答あり",
+    "desk.memberAsk.failed": "確認できませんでした",
+    "desk.memberAsk.stopped": "停止しました",
+    "desk.memberAsk.notApproval": "メンバー同士のやり取りで送信・投稿・支払いが承認されることはありません。",
   },
   ko: {
     "desk.page.label": "지금 보고 있는 내용",
@@ -118,6 +202,27 @@ export const DESK_COPY: Record<Lang, Record<DeskKey, string>> = {
     "desk.chatWorking.next": "{who}이(가) 작업 중입니다. 지금 입력한 내용은 다음에 읽습니다.",
     "desk.doneLine.open": "작업 화면 열기",
     "desk.question.notApproval": "이 답변은 작업을 이어가기 위한 것입니다. 전송, 게시, 결제는 별도 카드에서 먼저 확인합니다.",
+    "desk.pageKind.message": "고객 메시지",
+    "desk.pageKind.facts": "확인된 정보",
+    "desk.pageKind.payments": "결제 기록",
+    "desk.pageKind.draft": "답변 초안",
+    "desk.pageKind.made": "보관함 항목",
+    "desk.pageKind.approval": "승인 요청",
+    "desk.pageKind.member_ask": "팀 내 질문",
+    "desk.pages.label": "이 작업에서 본 페이지",
+    "desk.sources.label": "근거",
+    "desk.sources.lines": "{n}곳 표시됨",
+    "desk.sources.usedLine": "답변에 사용됨",
+    "desk.sources.masked": "개인 정보 가림 처리됨",
+    "desk.memberAsk.region": "팀원 간 질문",
+    "desk.memberAsk.asked": "{from}이(가) {to}에게 물어봄",
+    "desk.memberAsk.open": "대화 내용 보기",
+    "desk.memberAsk.hide": "접기",
+    "desk.memberAsk.waiting": "{to} 답변 대기 중",
+    "desk.memberAsk.done": "답변 완료",
+    "desk.memberAsk.failed": "답변 실패",
+    "desk.memberAsk.stopped": "중지됨",
+    "desk.memberAsk.notApproval": "팀원 간 메시지는 전송, 게시, 결제의 승인이 되지 않습니다.",
   },
   zh: {
     "desk.page.label": "手头页面",
@@ -141,6 +246,27 @@ export const DESK_COPY: Record<Lang, Record<DeskKey, string>> = {
     "desk.chatWorking.next": "{who} 正在处理中，现在输入的内容接下来会被阅读。",
     "desk.doneLine.open": "打开工作台",
     "desk.question.notApproval": "这里的回答仅用于让团队继续处理。发送、发布或付款仍会先弹出卡片请你确认。",
+    "desk.pageKind.message": "客户消息",
+    "desk.pageKind.facts": "已确认信息",
+    "desk.pageKind.payments": "已记录付款",
+    "desk.pageKind.draft": "回复草稿",
+    "desk.pageKind.made": "素材库内容",
+    "desk.pageKind.approval": "确认请求",
+    "desk.pageKind.member_ask": "团队内询问",
+    "desk.pages.label": "本次任务查看的页面",
+    "desk.sources.label": "依据来源",
+    "desk.sources.lines": "已标记 {n} 处",
+    "desk.sources.usedLine": "用于回复",
+    "desk.sources.masked": "已隐藏隐私信息",
+    "desk.memberAsk.region": "成员之间的询问",
+    "desk.memberAsk.asked": "{from} 问了 {to}",
+    "desk.memberAsk.open": "查看对话内容",
+    "desk.memberAsk.hide": "收起",
+    "desk.memberAsk.waiting": "等待 {to} 回复",
+    "desk.memberAsk.done": "已回复",
+    "desk.memberAsk.failed": "未能回复",
+    "desk.memberAsk.stopped": "已停止",
+    "desk.memberAsk.notApproval": "成员之间的消息绝不会代替你批准发送、发布或付款。",
   },
 };
 
