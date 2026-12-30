@@ -15,6 +15,8 @@ import {
   usageBarPercent,
 } from "./OwnKeyLimits";
 import { BuddyAiView, OwnKeySpendList } from "./BuddyAiPage";
+import { KeyPasteGuard } from "../chat/keyBox/KeyPasteGuard";
+import { askFreeGeminiPii, clearFreeGeminiPii, FreeGeminiPiiCard } from "../chat/keyBox/FreeGeminiPiiCard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,7 +83,7 @@ describe("parseBahtToSatang & formatSatangAsBahtInput (integer-only baht math)",
     expect(parseBahtToSatang("50.00")).toBe(5000);
     expect(parseBahtToSatang("1,000.25")).toBe(100025);
     expect(parseBahtToSatang("฿ 50.00")).toBe(5000);
-    expect(parseBahtToSatang("1000000")).toBe(MAX_CAP_SATANG);
+    expect(parseBahtToSatang("10000000")).toBe(MAX_CAP_SATANG);
   });
 
   it("rejects negative numbers, more than 2 decimals, trailing dots, bad grouping, non-digits, and amounts above MAX_CAP_SATANG", () => {
@@ -93,7 +95,7 @@ describe("parseBahtToSatang & formatSatangAsBahtInput (integer-only baht math)",
     expect(parseBahtToSatang("1e2")).toBeNull();
     expect(parseBahtToSatang("฿")).toBeNull();
     expect(parseBahtToSatang("abc")).toBeNull();
-    expect(parseBahtToSatang("1000000.01")).toBeNull();
+    expect(parseBahtToSatang("10000000.01")).toBeNull();
   });
 
   it("formats whole integer satang back to two-decimal baht strings and clamps progress percentages", () => {
@@ -211,5 +213,48 @@ describe("OwnKeySpendList strict separation from service-paid spend", () => {
     expect(text).toContain("Could not read your own-key usage right now.");
     expect(text).not.toContain("฿0");
     expect(text).not.toContain("No own-key spend recorded");
+  });
+});
+
+describe("U11 approval-style chat guard cards", () => {
+  it("KeyPasteGuard renders masked preview and where-keys-belong facts above action buttons", async () => {
+    await act(async () => {
+      root.render(
+        <KeyPasteGuard
+          maskedText="check this ••••"
+          onInsertHidden={() => {}}
+          onDismiss={() => {}}
+          onOpenKeyBox={() => {}}
+        />,
+      );
+    });
+    const card = el.querySelector('[data-testid="chat-paste-key-guard"]');
+    expect(card?.getAttribute("role")).toBe("alert");
+    expect(el.querySelector('[data-testid="paste-guard-preview"]')?.textContent).toBe("check this ••••");
+    expect(card?.textContent).toContain("What would go");
+    expect(card?.textContent).toContain("Where keys belong");
+  });
+
+  it("FreeGeminiPiiCard renders what-would-go and sent-to facts above Cancel and Send anyway", async () => {
+    clearFreeGeminiPii();
+    await act(async () => {
+      root.render(<FreeGeminiPiiCard chatKey="u11-pii" />);
+    });
+    let decided: boolean | null = null;
+    await act(async () => {
+      void askFreeGeminiPii("u11-pii", ["phone"]).then((ok) => {
+        decided = ok;
+      });
+    });
+    const card = el.querySelector('[data-testid="free-gemini-pii-guard"]');
+    expect(card?.getAttribute("role")).toBe("alert");
+    expect(card?.textContent).toContain("What would go");
+    expect(card?.textContent).toContain("Sent to");
+    expect(el.querySelector('[data-testid="free-gemini-pii-to"]')?.textContent).toContain("Google Gemini (free tier)");
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="free-gemini-pii-cancel"]')?.click();
+    });
+    expect(decided).toBe(false);
+    clearFreeGeminiPii();
   });
 });

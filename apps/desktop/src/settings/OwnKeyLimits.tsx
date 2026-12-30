@@ -51,7 +51,7 @@ export function parseBahtToSatang(raw: string): number | undefined | null {
   const groupedMatch = /^(\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?$/.exec(stripped);
   const match = plainMatch ?? groupedMatch;
   if (!match) return null;
-  const wholeDigits = match[1]!.replaceAll(",", "");
+  const wholeDigits = match[1].replaceAll(",", "");
   const fracDigits = (match[2] ?? "").padEnd(2, "0");
   const total = BigInt(wholeDigits) * 100n + BigInt(fracDigits);
   if (total < 0n || total > BigInt(MAX_CAP_SATANG)) return null;

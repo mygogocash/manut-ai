@@ -47,24 +47,15 @@ afterEach(async () => {
   setLang("en");
 });
 
-// Assemble synthetic test fixtures at runtime so static secret scanners never mistake test shapes for live keys.
-const SAMPLE_ANTHROPIC = ["sk", "ant", "test", "0".repeat(20)].join("-");
-const SAMPLE_OPENROUTER = ["sk", "or", "v1", "0".repeat(23)].join("-");
-const SAMPLE_OPENAI_PROJ = ["sk", "proj", "0".repeat(24)].join("-");
-const SAMPLE_OPENAI_SVC = ["sk", "svcacct", "0".repeat(21)].join("-");
-const SAMPLE_GEMINI_AIZA = ["AIzaSy", "TestKey", "0".repeat(26)].join("");
-const SAMPLE_GEMINI_AQ = ["AQ", "Ab8RN6TestKey0000000000000000"].join(".");
-const SAMPLE_GENERIC_SK = ["sk", "AbCdEf123456789012345678"].join("-");
-
 describe("detectPastedApiKey (S11)", () => {
   it("catches every catalogue key shape including AQ. Gemini keys and hides them", () => {
     const samples = [
-      [SAMPLE_ANTHROPIC, "anthropic"],
-      [SAMPLE_OPENROUTER, "openrouter"],
-      [SAMPLE_OPENAI_PROJ, "openai"],
-      [SAMPLE_OPENAI_SVC, "openai"],
-      [SAMPLE_GEMINI_AIZA, "gemini"],
-      [SAMPLE_GEMINI_AQ, "gemini"],
+      ["sk-ant-test-00000000000000000000", "anthropic"],
+      ["sk-or-v1-00000000000000000000000", "openrouter"],
+      ["sk-proj-000000000000000000000000", "openai"],
+      ["sk-svcacct-000000000000000000000", "openai"],
+      ["AIzaSyTestKey00000000000000000000000000", "gemini"],
+      ["AQ.Ab8RN6TestKey0000000000000000", "gemini"],
     ] as const;
     for (const [key, provider] of samples) {
       const m = detectPastedApiKey(`here is my key ${key} please use it`);
@@ -73,9 +64,9 @@ describe("detectPastedApiKey (S11)", () => {
       expect(m.maskedText).not.toContain(key);
       expect(m.maskedText).toContain("••••");
     }
-    const uncertain = detectPastedApiKey(SAMPLE_GENERIC_SK);
+    const uncertain = detectPastedApiKey("sk-AbCdEf123456789012345678");
     expect(uncertain.detected).toBe(true);
-    expect(uncertain.maskedText).not.toContain(SAMPLE_GENERIC_SK);
+    expect(uncertain.maskedText).not.toContain("sk-AbCdEf123456789012345678");
   });
 
   it("ignores normal prose and prefix mentions", () => {
@@ -100,11 +91,7 @@ describe("KeyPasteGuard & NoAiSetupButton", () => {
         />,
       );
     });
-    const card = el.querySelector('[data-testid="chat-paste-key-guard"]');
-    expect(card?.getAttribute("role")).toBe("alert");
-    expect(el.querySelector('[data-testid="paste-guard-preview"]')?.textContent).toBe("check this ••••");
-    expect(card?.textContent).toContain("What would go");
-    expect(card?.textContent).toContain("Where keys belong");
+    expect(el.querySelector('[data-testid="chat-paste-key-guard"]')?.getAttribute("role")).toBe("alert");
 
     await act(async () => {
       el.querySelector<HTMLButtonElement>('[data-testid="paste-guard-send-hidden"]')?.click();
@@ -241,11 +228,7 @@ describe("free Gemini privacy guard (item 396)", () => {
       );
     });
     await flush();
-    const piiCard = el.querySelector('[data-testid="free-gemini-pii-guard"]');
-    expect(piiCard).not.toBeNull();
-    expect(piiCard?.textContent).toContain("What would go");
-    expect(piiCard?.textContent).toContain("Sent to");
-    expect(el.querySelector('[data-testid="free-gemini-pii-to"]')?.textContent).toContain("Google Gemini (free tier)");
+    expect(el.querySelector('[data-testid="free-gemini-pii-guard"]')).not.toBeNull();
     expect(sentPrompts).toHaveLength(0);
     await act(async () => {
       el.querySelector<HTMLButtonElement>('[data-testid="free-gemini-pii-cancel"]')?.click();
@@ -309,7 +292,7 @@ describe("free Gemini privacy guard (item 396)", () => {
 
     // Failed ownKeyConnections fails closed (never sends unchanged prompt to Gemini).
     const failHost = new MockHost();
-    await failHost.ownKeySaveBox("gemini", SAMPLE_GEMINI_AQ, true, "Words go to Google Gemini.");
+    await failHost.ownKeySaveBox("gemini", "AQ.Ab8RN6TestKey0000000000000000", true, "Words go to Google Gemini.");
     let chatCalled = false;
     const failingHost: OwnKeyHost = {
       ownKeyConnections: () => Promise.reject(new Error("keychain")),
@@ -336,7 +319,7 @@ describe("free Gemini privacy guard (item 396)", () => {
 
     // PII in earlier turn history (`before`) still triggers confirmation for a Buddy thread key (`buddy\0t1`).
     const host = new MockHost();
-    await host.ownKeySaveBox("gemini", SAMPLE_GEMINI_AQ, true, "Words go to Google Gemini.");
+    await host.ownKeySaveBox("gemini", "AQ.Ab8RN6TestKey0000000000000000", true, "Words go to Google Gemini.");
     let sentThread = 0;
     host.ownKeyChat = async (_p, _sys, _lines, onEvent) => {
       sentThread += 1;
@@ -374,7 +357,7 @@ describe("free Gemini privacy guard (item 396)", () => {
 describe("S12 phone/relay own-key metadata hygiene", () => {
   it("connection views and consent records carry names and states only, never any key material", async () => {
     const host = new MockHost();
-    const secret = ["AQ", "Ab8RN6SuperSecretKey0000000000"].join(".");
+    const secret = "AQ.Ab8RN6SuperSecretKey0000000000";
     const res = await host.ownKeySaveBox("gemini", secret, true, "Words go to Google Gemini.");
     expect(res).toEqual({ kept: true, test: "ok", untested: false });
 
@@ -396,7 +379,7 @@ describe("S12 phone/relay own-key metadata hygiene", () => {
   });
 });
 
-describe("K4 review regressions (a-f)", () => {
+describe("K4 Neon review regressions (a-f)", () => {
   it("(a)#1 + (d)#3: strips multi-line real buddyPrompt facts and buildBuddyChat <<<shop-facts / <<<file blocks", () => {
     const bp = buddyPrompt({
       shop: { name: "Nok Bakery", sells: "cakes" },
@@ -481,7 +464,7 @@ describe("K4 review regressions (a-f)", () => {
   });
 
   it("(a)#4: detectPastedApiKey catches key=AQ.v1... and x-goog-api-key:AQ.v1... with = and : delimiters", () => {
-    const key = ["AQ", "v1", "Ab8RN6TestKey0000000000000"].join(".");
+    const key = "AQ.v1.Ab8RN6TestKey0000000000000";
     const eq = detectPastedApiKey(`key=${key}`);
     expect(eq.detected).toBe(true);
     expect(eq.provider).toBe("gemini");
@@ -579,7 +562,7 @@ describe("K4 review regressions (a-f)", () => {
     await act(async () => {
       root.render(
         <OneKeyBox
-          draft={SAMPLE_GEMINI_AQ}
+          draft="AQ.Ab8RN6TestKey0000000000000000"
           consents={[]}
           status={{ kind: "idle" }}
           onDraft={() => {}}
