@@ -2,7 +2,7 @@
 // todo list (PlanList) and its thinking (ThinkingText). The adapters send all three in one agent-neutral shape
 // (`tool.diff`, `plan`, `thinking.text`); an agent that sends none of them shows none of these.
 import { Button } from "@manut/ui-kit";
-import { memo, useId, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { useClock } from "../../app/clock";
 import { elapsed } from "../../app/time";
 import type { DiffFile, PlanItem } from "../../lib/protocol";
@@ -331,7 +331,7 @@ export function parseThinkingText(raw: string, explicitRedacted = false): Parsed
   }
   const rsAt = cleaned.lastIndexOf("\u001e");
   if (rsAt >= 0) {
-    const tail = cleaned.slice(rsAt);
+    const tail = cleaned.slice(rsAt).trimEnd();
     if (tail.length >= 2 && REDACTED_MARKER_HEAD.startsWith(tail)) {
       redacted = true;
       cleaned = cleaned.slice(0, rsAt);
@@ -341,8 +341,85 @@ export function parseThinkingText(raw: string, explicitRedacted = false): Parsed
   return { visible: cleaned.trim(), redacted };
 }
 
+/** Maximum per-turn thinking timer snapshots retained in RAM across chat switches (never written to storage). */
+export const MAX_THINK_TIMERS = 200;
+
+export interface ThinkTimer {
+  wasLive: boolean;
+  segmentStart: number | null;
+  accumulatedMs: number;
+  everLive: boolean;
+  everPaused: boolean;
+}
+
+const thinkTimerMap = new Map<string, ThinkTimer>();
+
+export const recallThinkTimer = (key: string): ThinkTimer | undefined => thinkTimerMap.get(key);
+
+export function rememberThinkTimer(key: string, next: ThinkTimer): void {
+  thinkTimerMap.delete(key);
+  thinkTimerMap.set(key, next);
+  while (thinkTimerMap.size > MAX_THINK_TIMERS) {
+    const oldest = thinkTimerMap.keys().next().value;
+    if (oldest === undefined) break;
+    thinkTimerMap.delete(oldest);
+  }
+}
+
+export const resetThinkTimers = (): void => thinkTimerMap.clear();
+export const thinkTimerCount = (): number => thinkTimerMap.size;
+
+/** Pure transition for a thinking row's elapsed timer so render never mutates refs or module caches. */
+export function nextThinkTimer(
+  prev: ThinkTimer | undefined,
+  input: { live: boolean; effectiveNow: number; startedAt?: number },
+): { timer: ThinkTimer; settledNow: boolean } {
+  const { live, effectiveNow, startedAt } = input;
+  if (!prev) {
+    const initialStart = live ? (startedAt !== undefined && startedAt <= effectiveNow ? startedAt : effectiveNow) : null;
+    return {
+      timer: {
+        wasLive: live,
+        segmentStart: initialStart,
+        accumulatedMs: 0,
+        everLive: live,
+        everPaused: false,
+      },
+      settledNow: false,
+    };
+  }
+  if (live && !prev.wasLive) {
+    const canUseStartedAt = !prev.everPaused && prev.accumulatedMs === 0 && startedAt !== undefined && startedAt <= effectiveNow;
+    return {
+      timer: {
+        ...prev,
+        wasLive: true,
+        everLive: true,
+        segmentStart: canUseStartedAt ? startedAt : effectiveNow,
+      },
+      settledNow: false,
+    };
+  }
+  if (!live && prev.wasLive) {
+    const added = prev.segmentStart !== null ? Math.max(0, effectiveNow - prev.segmentStart) : 0;
+    return {
+      timer: {
+        ...prev,
+        wasLive: false,
+        segmentStart: null,
+        accumulatedMs: prev.accumulatedMs + added,
+        everPaused: true,
+      },
+      settledNow: true,
+    };
+  }
+  return { timer: prev, settledNow: false };
+}
+
 export interface ThinkingTextProps {
   text: string;
+  /** Optional stable chat+turn key (`${bot}\0${turn.id}`) so switching chats preserves accumulated thinking duration. */
+  turnKey?: string;
   /** True while thinking is actively streaming; drives the live elapsed timer and auto-expand until answer or end. */
   live?: boolean;
   /** Shared live clock timestamp (ms) from Activity; when omitted while `live` is true, subscribes to `useClock(true)`. */
@@ -358,7 +435,15 @@ export interface ThinkingTextProps {
 /** What the agent thought: streams open with a live elapsed timer while thinking, auto-folds once the answer begins or
  *  the turn completes (unless the person explicitly opened it), and explains clearly when the provider kept part of the
  *  reasoning hidden. */
-export function ThinkingText({ text, live = false, now: nowProp, startedAt, durationMs, redacted: redactedProp = false }: ThinkingTextProps) {
+export function ThinkingText({
+  text,
+  turnKey,
+  live = false,
+  now: nowProp,
+  startedAt,
+  durationMs,
+  redacted: redactedProp = false,
+}: ThinkingTextProps) {
   const { visible, redacted } = parseThinkingText(text, redactedProp);
   const hasContent = !!visible || redacted;
   // `null` follows the automatic lifecycle (open while live, auto-fold once thinking pauses or ends);
@@ -374,41 +459,62 @@ export function ThinkingText({ text, live = false, now: nowProp, startedAt, dura
   // hidden tool/wait intervals are never billed to thinking duration and hidden completions never settle at 0s.
   const effectiveNow =
     typeof document !== "undefined" && document.visibilityState === "hidden" ? Math.max(clockNow, Date.now()) : clockNow;
+  // Standalone callers without `turnKey` keep timer state in a local ref; Activity passes `turnKey` so state survives
+  // chat switches in the bounded RAM-only map without ever writing to disk/localStorage.
+  const localTimerRef = useRef<ThinkTimer | undefined>(undefined);
+  const latestTimerRef = useRef<ThinkTimer | undefined>(undefined);
+  const latestNowRef = useRef<number>(effectiveNow);
+  const announcedThisMountRef = useRef(false);
 
-  const initialStart = live ? (startedAt !== undefined && startedAt <= effectiveNow ? startedAt : effectiveNow) : null;
-  const timerRef = useRef<{
-    wasLive: boolean;
-    segmentStart: number | null;
-    accumulatedMs: number;
-    everLive: boolean;
-    announcedDone: boolean;
-  }>({
-    wasLive: live,
-    segmentStart: initialStart,
-    accumulatedMs: 0,
-    everLive: live,
-    announcedDone: false,
-  });
+  const prevTimer = turnKey ? recallThinkTimer(turnKey) : localTimerRef.current;
+  const activeLive = live && hasContent;
+  const { timer, settledNow } = nextThinkTimer(prevTimer, { live: activeLive, effectiveNow, startedAt });
+  const { wasLive, segmentStart, accumulatedMs, everLive, everPaused } = timer;
+  const shouldPersistTimer = hasContent && (activeLive || prevTimer !== undefined);
 
-  if (live && !timerRef.current.wasLive) {
-    timerRef.current.wasLive = true;
-    timerRef.current.everLive = true;
-    timerRef.current.segmentStart =
-      !timerRef.current.announcedDone && timerRef.current.accumulatedMs === 0 && startedAt !== undefined && startedAt <= effectiveNow
-        ? startedAt
-        : effectiveNow;
-  } else if (!live && timerRef.current.wasLive) {
-    if (timerRef.current.segmentStart !== null) {
-      timerRef.current.accumulatedMs += Math.max(0, effectiveNow - timerRef.current.segmentStart);
-      timerRef.current.segmentStart = null;
-    }
-    timerRef.current.wasLive = false;
-    timerRef.current.announcedDone = true;
-  }
+  // Track the latest rendered clock instant so unmount banking matches the clock epoch without mutating refs in render.
+  useEffect(() => {
+    latestNowRef.current = effectiveNow;
+  }, [effectiveNow]);
+
+  // Commit timer transitions in an effect (never mutating shared caches during render, and never polluting the
+  // bounded cache with cold historical turns that were never watched live).
+  useEffect(() => {
+    if (!shouldPersistTimer) return;
+    const committed: ThinkTimer = { wasLive, segmentStart, accumulatedMs, everLive, everPaused };
+    latestTimerRef.current = committed;
+    if (settledNow) announcedThisMountRef.current = true;
+    if (turnKey) rememberThinkTimer(turnKey, committed);
+    else localTimerRef.current = committed;
+  }, [shouldPersistTimer, turnKey, wasLive, segmentStart, accumulatedMs, everLive, everPaused, settledNow]);
+
+  // If the row unmounts while still live (e.g. switching chats away mid-thought), bank elapsed time up to unmount so
+  // an unseen card wait while away can never be billed to thinking duration on remount. StrictMode replay restores
+  // `latestTimerRef.current` in setup so dev double-invocation stays transparent.
+  useEffect(() => {
+    if (!turnKey) return;
+    if (latestTimerRef.current) rememberThinkTimer(turnKey, latestTimerRef.current);
+    return () => {
+      const cur = recallThinkTimer(turnKey);
+      if (cur?.wasLive && cur.segmentStart !== null) {
+        const endNow =
+          typeof document !== "undefined" && document.visibilityState === "hidden"
+            ? Math.max(latestNowRef.current, Date.now())
+            : latestNowRef.current;
+        rememberThinkTimer(turnKey, {
+          ...cur,
+          wasLive: false,
+          segmentStart: null,
+          accumulatedMs: cur.accumulatedMs + Math.max(0, endNow - cur.segmentStart),
+          everPaused: true,
+        });
+      }
+    };
+  }, [turnKey]);
 
   const open = hasContent && (manual !== null ? manual === "open" : live);
   // Return keyboard focus to the toggle button if auto-fold closes while focus was inside the scrollable body.
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!open && bodyFocusedRef.current) {
       bodyFocusedRef.current = false;
       toggleRef.current?.focus();
@@ -418,10 +524,8 @@ export function ThinkingText({ text, live = false, now: nowProp, startedAt, dura
   if (!hasContent) return null;
 
   const activeMs =
-    live && timerRef.current.segmentStart !== null
-      ? timerRef.current.accumulatedMs + Math.max(0, effectiveNow - timerRef.current.segmentStart)
-      : timerRef.current.accumulatedMs;
-  const settledMs = durationMs !== undefined ? Math.max(0, durationMs) : timerRef.current.everLive ? timerRef.current.accumulatedMs : undefined;
+    live && timer.segmentStart !== null ? timer.accumulatedMs + Math.max(0, effectiveNow - timer.segmentStart) : timer.accumulatedMs;
+  const settledMs = durationMs !== undefined ? Math.max(0, durationMs) : timer.everLive ? timer.accumulatedMs : undefined;
 
   const headLabel = live
     ? t(redacted ? "think.redactedLabel" : "think.label")
@@ -429,9 +533,9 @@ export function ThinkingText({ text, live = false, now: nowProp, startedAt, dura
       ? t(redacted ? "think.forRedacted" : "think.for", { t: elapsed(settledMs) })
       : t(redacted ? "think.redactedLabel" : "think.label");
 
-  // Announce completion politely ONCE when a watched thinking phase finishes; stay silent on every live tick and on
-  // cold renders from history so screen readers are never spammed.
-  const politeStatus = !live && timerRef.current.announcedDone ? headLabel : "";
+  // Announce completion politely ONCE when a watched thinking phase finishes on this mount; stay silent on every live
+  // tick, on cold renders from history, and when remounting after switching back to a chat.
+  const politeStatus = !live && (settledNow || announcedThisMountRef.current) ? headLabel : "";
 
   const bodyFocusHandlers = {
     onFocusCapture: () => {

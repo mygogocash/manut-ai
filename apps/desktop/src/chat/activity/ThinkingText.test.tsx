@@ -8,8 +8,16 @@ import { DICT, LANGS, setLang, t } from "../../i18n";
 import type { BridgeEvent } from "../../lib/protocol";
 import { resetCodeView, setCodeView } from "../../code/codeView";
 import { initialState, reduce, type ActivityItem, type AppState } from "../../state/store";
-import Activity from "./Activity.slot";
-import { parseThinkingText, REDACTED_THINKING_MARKER, ThinkingText } from "./Work";
+import Activity, { MAX_THINK_TRACK, rememberThinkTrack, resetThinkTrack, thinkTrackCount } from "./Activity.slot";
+import {
+  MAX_THINK_TIMERS,
+  parseThinkingText,
+  REDACTED_THINKING_MARKER,
+  rememberThinkTimer,
+  resetThinkTimers,
+  ThinkingText,
+  thinkTimerCount,
+} from "./Work";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -58,6 +66,8 @@ beforeEach(() => {
   setLang("en");
   resetCodeView();
   setCodeView("developer");
+  resetThinkTrack();
+  resetThinkTimers();
 });
 
 afterEach(() => {
@@ -65,6 +75,8 @@ afterEach(() => {
   vi.useRealTimers();
   setLang("en");
   resetCodeView();
+  resetThinkTrack();
+  resetThinkTimers();
 });
 
 describe("parseThinkingText", () => {
@@ -86,12 +98,18 @@ describe("parseThinkingText", () => {
     });
   });
 
-  it("recognises and strips a truncated trailing redacted marker and stray RS chars cleanly", () => {
+  it("recognises and strips a truncated trailing redacted marker, trailing spaces, and stray RS chars cleanly", () => {
     const truncated = `Long \u001e reasoning text${REDACTED_THINKING_MARKER.slice(0, 8)}`;
     const parsed = parseThinkingText(truncated);
     expect(parsed).toEqual({ visible: "Long  reasoning text", redacted: true });
     expect(parsed.visible).not.toContain("\u001e");
     expect(parsed.visible).not.toContain("manut:redacted");
+
+    // Trailing whitespace after a truncated sentinel must never leak raw prefix text like "manut:r".
+    const padded = "Reasoning.\u001emanut:r   ";
+    const parsedPadded = parseThinkingText(padded);
+    expect(parsedPadded).toEqual({ visible: "Reasoning.", redacted: true });
+    expect(parsedPadded.visible).not.toContain("manut:r");
   });
 });
 
@@ -362,6 +380,115 @@ describe("Activity integration: auto-fold on answer start, multi-segment timing,
       vi.advanceTimersByTime(2_000);
     });
     expect(el.querySelector('[data-testid="thinking-elapsed"]')?.textContent).toBe("2s");
+  });
+
+  it("preserves prior thinking duration and never bills pre-tool wait time across chat switch unmount and remount", () => {
+    let s = feed(initialState(), [
+      { ev: { event: "turn.start", bot: BOT }, at: T0 },
+      { ev: { event: "thinking", bot: BOT, text: "Checking plan." }, at: T0 },
+    ]);
+    const el1 = mount(<Activity bot={BOT} item={activityOf(s)} live waiting={false} />);
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(el1.querySelector('[data-testid="thinking-elapsed"]')?.textContent).toBe("2s");
+
+    // Pre-tool clarify card arrives at T0 + 2s -> pauses thinking at 2s.
+    s = feed(s, [{ ev: { event: "clarify.request", bot: BOT, request_id: "q2", question: "Pick env?" }, at: T0 + 2_000 }]);
+    mount(<Activity bot={BOT} item={activityOf(s)} live waiting />);
+    expect(el1.querySelector('[data-testid="thinking-toggle"]')?.getAttribute("aria-expanded")).toBe("false");
+    expect(el1.querySelector('[data-testid="thinking-toggle"]')?.textContent).toContain("Thought for 2s");
+
+    // Person switches away to another chat (unmounts Activity + ThinkingText) during a long 10s wait.
+    unmount();
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+
+    // Card is answered (`doneWaiting` resets t.status to "") and person switches back (remounts Activity).
+    s = reduce(s, { type: "clarify.resolved", bot: BOT, request_id: "q2", answer: "staging" });
+    const el2 = mount(<Activity bot={BOT} item={activityOf(s)} live waiting={false} />);
+    expect(el2.querySelector('[data-testid="thinking-toggle"]')?.getAttribute("aria-expanded")).toBe("false");
+    expect(el2.querySelector('[data-testid="thinking-toggle"]')?.textContent).toContain("Thought for 2s");
+    expect(el2.querySelector('[data-testid="thinking-elapsed"]')).toBeNull();
+    // Switching back to a paused row must not emit a duplicate polite screen-reader announcement.
+    expect(el2.querySelector('[data-testid="thinking-status"]')?.textContent).toBe("");
+
+    // Fresh thinking arrives after the wait -> resumes from 2s (NOT 12s!), ticks 3s to 5s, and settles at 5s.
+    s = feed(s, [{ ev: { event: "thinking", bot: BOT, text: " Using staging." }, at: T0 + 12_000 }]);
+    mount(<Activity bot={BOT} item={activityOf(s)} live waiting={false} />);
+    expect(el2.querySelector('[data-testid="thinking-toggle"]')?.getAttribute("aria-expanded")).toBe("true");
+    expect(el2.querySelector('[data-testid="thinking-elapsed"]')?.textContent).toBe("2s");
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    expect(el2.querySelector('[data-testid="thinking-elapsed"]')?.textContent).toBe("5s");
+
+    s = feed(s, [{ ev: { event: "delta", bot: BOT, text: "Ready." }, at: T0 + 15_000 }]);
+    mount(<Activity bot={BOT} item={activityOf(s)} live waiting={false} />);
+    expect(el2.querySelector('[data-testid="thinking-toggle"]')?.getAttribute("aria-expanded")).toBe("false");
+    expect(el2.querySelector('[data-testid="thinking-toggle"]')?.textContent).toContain("Thought for 5s");
+  });
+
+  it("banks live thinking on mid-thought chat switch so an off-screen wait is never billed", () => {
+    let s = feed(initialState(), [
+      { ev: { event: "turn.start", bot: BOT }, at: T0 },
+      { ev: { event: "thinking", bot: BOT, text: "Starting analysis." }, at: T0 },
+    ]);
+    const el1 = mount(<Activity bot={BOT} item={activityOf(s)} live waiting={false} />);
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(el1.querySelector('[data-testid="thinking-elapsed"]')?.textContent).toBe("2s");
+
+    // Person switches chats away while thinking is still live; a wait happens off-screen for 10s.
+    unmount();
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    s = feed(s, [{ ev: { event: "thinking", bot: BOT, text: " Continuing." }, at: T0 + 12_000 }]);
+    const el2 = mount(<Activity bot={BOT} item={activityOf(s)} live waiting={false} />);
+    expect(el2.querySelector('[data-testid="thinking-toggle"]')?.getAttribute("aria-expanded")).toBe("true");
+    // Preserves the 2s banked before unmount and does NOT bill the 10s away interval.
+    expect(el2.querySelector('[data-testid="thinking-elapsed"]')?.textContent).toBe("2s");
+  });
+
+  it("isolates per-turn RAM caches by chat key, skips cold history entries, and enforces bounded LRU caps", () => {
+    // Two chats with identical turn ids must never share cached thinking durations.
+    const withSharedId = (item: ActivityItem): ActivityItem => ({ ...item, turn: { ...item.turn, id: "shared-t1" } });
+    let s = feed(initialState(), [
+      { ev: { event: "turn.start", bot: "agent:s1" }, at: T0 },
+      { ev: { event: "thinking", bot: "agent:s1", text: "Chat 1 thinking." }, at: T0 },
+      { ev: { event: "turn.start", bot: "agent:s2" }, at: T0 },
+      { ev: { event: "thinking", bot: "agent:s2", text: "Chat 2 thinking." }, at: T0 },
+    ]);
+    mount(<Activity bot="agent:s1" item={withSharedId(activityOf(s, "agent:s1"))} live />);
+    act(() => {
+      vi.advanceTimersByTime(4_000);
+    });
+    s = feed(s, [{ ev: { event: "turn.end", bot: "agent:s1", outcome: "done" }, at: T0 + 4_000 }]);
+    mount(<Activity bot="agent:s1" item={withSharedId(activityOf(s, "agent:s1"))} live={false} />);
+
+    unmount();
+    const trackBeforeCold = thinkTrackCount();
+    const timerBeforeCold = thinkTimerCount();
+    const s2Done = feed(s, [{ ev: { event: "turn.end", bot: "agent:s2", outcome: "done" }, at: T0 + 4_000 }]);
+    const el2 = mount(<Activity bot="agent:s2" item={withSharedId(activityOf(s2Done, "agent:s2"))} live={false} />);
+    // Chat 2 was never watched live, so it must NOT inherit Chat 1's "Thought for 4s" or pollute either cache.
+    expect(el2.querySelector('[data-testid="thinking-toggle"]')?.textContent).toContain("Thinking");
+    expect(el2.querySelector('[data-testid="thinking-toggle"]')?.textContent).not.toContain("Thought for");
+    expect(thinkTrackCount()).toBe(trackBeforeCold);
+    expect(thinkTimerCount()).toBe(timerBeforeCold);
+
+    // Verify both RAM maps stay strictly bounded at their named caps (limit + 5).
+    for (let i = 0; i < MAX_THINK_TRACK + 5; i++) {
+      rememberThinkTrack(`bot\0t-${i}`, { thinkingLen: i, stepCount: 0, resumed: false, everWaited: false, answeredAtStep: -1 });
+    }
+    expect(thinkTrackCount()).toBe(MAX_THINK_TRACK);
+    for (let i = 0; i < MAX_THINK_TIMERS + 5; i++) {
+      rememberThinkTimer(`bot\0t-${i}`, { wasLive: false, segmentStart: null, accumulatedMs: i, everLive: true, everPaused: true });
+    }
+    expect(thinkTimerCount()).toBe(MAX_THINK_TIMERS);
   });
 });
 
