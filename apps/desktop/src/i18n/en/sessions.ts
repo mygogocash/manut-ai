@@ -30,4 +30,11 @@ export const sessions = {
   "sessions.locationPickFailed": "Could not open the folder picker. Your current folder stayed unchanged.",
   "sessions.changeLocation": "Choose another folder",
   "sessions.machineThis": "This Mac",
+  "sessions.atFiles": "Files in this folder",
+  "sessions.atFilesReading": "Looking up files in this folder…",
+  "sessions.atFilesEmpty": "No matching file in this folder",
+  "sessions.atFilesFailed": "Couldn't read files in this folder",
+  "sessions.nextPromptLabel": "Suggested next prompt",
+  "sessions.nextPromptTip": "Fill the message box without sending",
+  "sessions.nextPromptDismiss": "Dismiss suggested prompt",
 };

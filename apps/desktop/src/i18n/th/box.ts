@@ -53,4 +53,13 @@ export const box: Record<keyof typeof en, string> = {
   "box.keys.queue": "Enter ส่งเมื่อคำตอบนี้เสร็จ · {mod}Enter ส่งเข้าไปตอนนี้เลย",
   "box.keys.steer": "Enter ส่งเข้าไปในคำตอบนี้เลย · {mod}Enter รอให้ตอบเสร็จก่อน",
   "box.keys.noSteer": "{agent} จะรับเมื่อคำตอบนี้เสร็จ ทั้ง Enter และ {mod}Enter",
+  "box.sendKey": "ส่งข้อความด้วย",
+  "box.sendKeyEnter": "Enter",
+  "box.sendKeyCmd": "{mod}Enter",
+  "box.sendKeyHint": "เลือกปุ่มที่ใช้ส่งข้อความ ถ้าใช้ Enter ให้กด Shift+Enter เพื่อขึ้นบรรทัดใหม่ ถ้าใช้ {mod}Enter การกด Enter จะขึ้นบรรทัดใหม่",
+  "box.keys.cmdQueue": "{mod}Enter ส่งเมื่อคำตอบนี้เสร็จ · {mod}Shift+Enter ส่งเข้าไปตอนนี้เลย",
+  "box.keys.cmdSteer": "{mod}Enter ส่งเข้าไปในคำตอบนี้เลย · {mod}Shift+Enter รอให้ตอบเสร็จก่อน",
+  "box.keys.cmdNoSteer": "{agent} จะรับเมื่อคำตอบนี้เสร็จ ด้วย {mod}Enter",
+  "box.quoteReply": "ตอบกลับ",
+  "box.quoteReplyTip": "อ้างอิงข้อความที่เลือกไว้เหนือช่องพิมพ์เพื่อตอบกลับ",
 };

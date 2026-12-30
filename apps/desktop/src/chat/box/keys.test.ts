@@ -7,15 +7,22 @@ import {
   AFTER_SEND_KEY,
   FOLLOW_UP_KEY,
   FOLLOW_UP_USUAL,
+  POST_IME_WINDOW_MS,
+  SEND_MODE_KEY,
   afterSend,
+  createPostImeShortcutGuard,
+  editShortcutKey,
+  enterIntent,
   followUp,
   followUpPlan,
   keysCaption,
   pickedFollowUp,
   reloadBoxKeys,
   sendKey,
+  sendMode,
   setAfterSend,
   setFollowUp,
+  setSendMode,
   stashKey,
   staysHome,
   whileRunning,
@@ -188,5 +195,108 @@ describe("an open chat while its answer runs: wait for it, or add it now", () =>
     expect(noSteer.enterMode).toBe("queue");
     expect(noSteer.cmdMode).toBe("queue");
     expect(noSteer.caption).toContain("DSH");
+  });
+});
+
+describe("send key preference: Enter to send (default) vs Cmd/Ctrl+Enter to send", () => {
+  it("defaults to Enter sending and Shift+Enter inserting a newline", () => {
+    withStorage();
+    reloadBoxKeys();
+    expect(sendMode()).toBe("enter");
+    expect(enterIntent(key("Enter"), "enter", true)).toEqual({ kind: "send", key: "enter" });
+    expect(enterIntent(key("Enter", { metaKey: true }), "enter", true)).toEqual({ kind: "send", key: "cmd" });
+    expect(enterIntent(key("Enter", { shiftKey: true }), "enter", true)).toEqual({ kind: "newline" });
+    expect(enterIntent(key("Enter", { altKey: true }), "enter", true)).toBeNull();
+    expect(enterIntent(key("Enter", { ctrlKey: true }), "enter", true)).toBeNull();
+    expect(enterIntent(key("Enter", { isComposing: true }), "enter", true)).toBeNull();
+    expect(enterIntent(key("Enter", { keyCode: 229 }), "enter", true)).toBeNull();
+  });
+
+  it("in cmd mode, plain Enter and Shift+Enter insert a newline, Cmd/Ctrl+Enter sends, and Cmd/Ctrl+Shift+Enter does the alternate", () => {
+    expect(enterIntent(key("Enter"), "cmd", true)).toEqual({ kind: "newline" });
+    expect(enterIntent(key("Enter", { shiftKey: true }), "cmd", true)).toEqual({ kind: "newline" });
+    expect(enterIntent(key("Enter", { metaKey: true }), "cmd", true)).toEqual({ kind: "send", key: "enter" });
+    expect(enterIntent(key("Enter", { metaKey: true, shiftKey: true }), "cmd", true)).toEqual({ kind: "send", key: "cmd" });
+    expect(enterIntent(key("Enter", { ctrlKey: true }), "cmd", true)).toBeNull();
+    // Non-Mac uses Ctrl+Enter and Ctrl+Shift+Enter
+    expect(enterIntent(key("Enter", { ctrlKey: true }), "cmd", false)).toEqual({ kind: "send", key: "enter" });
+    expect(enterIntent(key("Enter", { ctrlKey: true, shiftKey: true }), "cmd", false)).toEqual({ kind: "send", key: "cmd" });
+    expect(enterIntent(key("Enter", { metaKey: true }), "cmd", false)).toBeNull();
+    // IME composing never submits or triggers newline intent
+    expect(enterIntent(key("Enter", { metaKey: true, isComposing: true }), "cmd", true)).toBeNull();
+    expect(enterIntent(key("Enter", { keyCode: 229 }), "cmd", true)).toBeNull();
+  });
+
+  it("persists cmd mode to storage, removes storage on default, and falls back safely on invalid values", () => {
+    const m = withStorage();
+    reloadBoxKeys();
+    expect(sendMode()).toBe("enter");
+    setSendMode("cmd");
+    expect(m.get(SEND_MODE_KEY)).toBe("cmd");
+    reloadBoxKeys();
+    expect(sendMode()).toBe("cmd");
+    setSendMode("enter");
+    expect(m.has(SEND_MODE_KEY)).toBe(false);
+    m.set(SEND_MODE_KEY, "spacebar");
+    reloadBoxKeys();
+    expect(sendMode()).toBe("enter");
+  });
+
+  it("updates running-turn captions when sendMode is cmd across all 5 languages", () => {
+    expect(keysCaption(true, "Kami", "queue", true, "cmd")).toBe("⌘Enter sends it when this answer is done · ⌘Shift+Enter adds it now");
+    expect(keysCaption(true, "Kami", "steer", true, "cmd")).toBe("⌘Enter adds it to this answer now · ⌘Shift+Enter waits until it is done");
+    expect(keysCaption(false, "Buddy", "steer", true, "cmd")).toBe("Buddy takes it when this answer is done, with ⌘Enter");
+    expect(keysCaption(true, "Kami", "queue", false, "cmd")).toBe("Ctrl+Enter sends it when this answer is done · Ctrl+Shift+Enter adds it now");
+
+    const plan = followUpPlan({ target: "Claude Code", steers: true, pref: "queue", mac: true, sendMode: "cmd" });
+    expect(plan.caption).toContain("⌘Enter");
+    expect(plan.caption).toContain("⌘Shift+Enter");
+    expect(plan.interrupts).toBe(false);
+  });
+});
+
+describe("post-IME edit shortcut classification and recovery", () => {
+  it("recognizes Cmd/Ctrl+V, A, Z, and Shift+Z across Latin and non-Latin layouts", () => {
+    // Mac Command shortcuts on Korean, Thai, and Latin layouts
+    expect(editShortcutKey(key("v", { metaKey: true, code: "KeyV" }), true)).toBe("paste");
+    expect(editShortcutKey(key("ㅍ", { metaKey: true, code: "KeyV" }), true)).toBe("paste");
+    expect(editShortcutKey(key("ฮ", { metaKey: true, code: "KeyV" }), true)).toBe("paste");
+    expect(editShortcutKey(key("ㅁ", { metaKey: true, code: "KeyA" }), true)).toBe("selectAll");
+    expect(editShortcutKey(key("ฟ", { metaKey: true, code: "KeyA" }), true)).toBe("selectAll");
+    expect(editShortcutKey(key("ㅋ", { metaKey: true, code: "KeyZ" }), true)).toBe("undo");
+    expect(editShortcutKey(key("ผ", { metaKey: true, code: "KeyZ" }), true)).toBe("undo");
+    expect(editShortcutKey(key("ㅋ", { metaKey: true, shiftKey: true, code: "KeyZ" }), true)).toBe("redo");
+    // Non-Mac Ctrl shortcuts
+    expect(editShortcutKey(key("v", { ctrlKey: true, code: "KeyV" }), false)).toBe("paste");
+    expect(editShortcutKey(key("a", { ctrlKey: true, code: "KeyA" }), false)).toBe("selectAll");
+    expect(editShortcutKey(key("z", { ctrlKey: true, code: "KeyZ" }), false)).toBe("undo");
+    expect(editShortcutKey(key("z", { ctrlKey: true, shiftKey: true, code: "KeyZ" }), false)).toBe("redo");
+    // Rejects wrong OS modifier or extra Alt
+    expect(editShortcutKey(key("v", { ctrlKey: true, code: "KeyV" }), true)).toBeNull();
+    expect(editShortcutKey(key("v", { metaKey: true, code: "KeyV" }), false)).toBeNull();
+    expect(editShortcutKey(key("v", { metaKey: true, altKey: true, code: "KeyV" }), true)).toBeNull();
+    // Active composition outside recovery window returns null
+    expect(editShortcutKey(key("v", { metaKey: true, code: "KeyV", isComposing: true }), true)).toBeNull();
+  });
+
+  it("recovers first-press shortcuts immediately after compositionend even with stale keyCode 229 or isComposing", () => {
+    let now = 500;
+    const guard = createPostImeShortcutGuard(() => now);
+
+    guard.onCompositionStart();
+    // Still composing: never fire
+    expect(guard.classify(key("v", { metaKey: true, code: "KeyV", isComposing: true }), true)).toBeNull();
+
+    guard.onCompositionEnd();
+    // Immediately after compositionend, even stale isComposing / keyCode 229 / Process key recovers on first press
+    expect(guard.classify(key("Process", { metaKey: true, code: "KeyV", keyCode: 229, isComposing: true }), true)).toBe("paste");
+    expect(guard.classify(key("ㅁ", { metaKey: true, code: "KeyA", keyCode: 229, isComposing: true }), true)).toBe("selectAll");
+    expect(guard.classify(key("ㅋ", { metaKey: true, code: "KeyZ", keyCode: 229, isComposing: true }), true)).toBe("undo");
+
+    // Once past POST_IME_WINDOW_MS, a genuine isComposing event is respected again
+    now += POST_IME_WINDOW_MS + 10;
+    expect(guard.classify(key("v", { metaKey: true, code: "KeyV", isComposing: true }), true)).toBeNull();
+    // Non-composing shortcuts still work
+    expect(guard.classify(key("v", { metaKey: true, code: "KeyV" }), true)).toBe("paste");
   });
 });

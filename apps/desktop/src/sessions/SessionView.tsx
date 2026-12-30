@@ -6,10 +6,10 @@
 // read-only too. A chat agent's composer takes files as the bot chat's does (paste, the + menu, a drop on the chat),
 // in a draft too; a file dropped or pasted on a terminal is saved and its path typed at the prompt. A TERMINALS session
 // can split with up to three others on any side (SplitView: ⌘D / ⌘⇧D in its terminal, or a TERMINALS row dragged onto it).
-import { pickLaneFile } from "../code/fileStore";
+import { pickLaneFile, useFiles } from "../code/fileStore";
 import { useLimitOffer, WaitingRow } from "../chat/box/LaterRows";
 import { sourceName } from "../code/laneBranch";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { getStore, asksIn, useStore, type Chat, type OutFile } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
 import { Timeline } from "../chat/parts/Timeline";
@@ -17,8 +17,13 @@ import { Composer } from "../chat/parts/Composer";
 import { CheckIcon } from "../chat/model/CheckIcon";
 import "../chat/model/model.css";
 import "../code/codeU8.css";
+import "./sessionBox.css";
 import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon, capsuleOf } from "../ui";
 import { composing } from "../lib/ime";
+import { createPostImeShortcutGuard, enterIntent, recoverPostImeShortcut, useSendMode } from "../chat/box/keys";
+import { AtFilePicker } from "./AtFilePicker";
+import { fileMentionAt, matchWorkspaceFiles, putFileMention } from "./atFiles";
+import { stepPanelEscape } from "./sessionEscape";
 import { modeHint, modeLabel, modesOf, queueOff, skipsEveryAsk, steersOf, usageText } from "./controls";
 import { SkipCard } from "../chat/box/SkipCard";
 import { ModelMenu } from "../chat/box/ModelMenu";
@@ -39,7 +44,7 @@ import { boxStops, KeptHistory } from "./KeptHistory";
 import { activeAccountForAgent, classifyRecoveryState } from "./recoveryState";
 import { RecoveryBanner } from "./RecoveryBanner";
 import { handWords } from "../chat/parts/boxWords";
-import { setDraft } from "../app/drafts";
+import { getDraft, onDraftChange, setDraft } from "../app/drafts";
 import { agentDef, agentLabel, asksFirst, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec, isShell } from "./agents";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
@@ -71,7 +76,8 @@ import { SecretNeed } from "../code/SecretNeed";
 import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
 import { paneWidthIn, useWorkspaceSizes, type SizeScope } from "../code/workspaceSizes";
-import { usePane } from "../code/paneState";
+import { paneState, togglePane, usePane } from "../code/paneState";
+import { setTermPreviewOpen } from "../code/termPreviewPane";
 import { LaneHeadTags } from "../code/LaneStep";
 import { LaneSplitTop } from "../code/LaneSplitTop";
 import { useCodeView, type CodeView } from "../code/codeView";
@@ -191,6 +197,164 @@ function TerminalPaneBody({ rec, splits }: { rec: SessionRec; splits?: boolean }
   );
 }
 
+/** Wraps a coding chat's Composer with workspace-confined `@` file mentions, SendMode newline handling,
+ *  and first-press post-IME shortcut recovery. */
+function SessionComposerWrap({
+  workspaceDir,
+  enabled,
+  children,
+}: {
+  workspaceDir: string | null;
+  enabled: boolean;
+  children: ReactNode;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const sendPref = useSendMode();
+  const imeGuard = useMemo(() => createPostImeShortcutGuard(), []);
+  const [frag, setFrag] = useState<{ start: number; caret: number; query: string } | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+
+  // Drop mention state whenever the opened folder changes so paths from an earlier folder never linger.
+  useEffect(() => {
+    setFrag(null);
+    setDismissed(null);
+    setActive(0);
+  }, [workspaceDir]);
+
+  const fragKey = frag ? `${frag.start}:${frag.query}` : null;
+  const wantFiles = enabled && Boolean(workspaceDir) && frag !== null && fragKey !== dismissed;
+  const files = useFiles(workspaceDir, workspaceDir ?? "", wantFiles);
+
+  const items = useMemo(
+    () => (wantFiles && frag ? matchWorkspaceFiles(workspaceDir, files.files?.paths ?? [], frag.query, files.recent) : []),
+    [wantFiles, workspaceDir, files.files?.paths, files.recent, frag],
+  );
+  const open = wantFiles && (items.length > 0 || files.reading || files.failed || Boolean(files.files));
+  const activeIndex = items.length ? Math.min(active, items.length - 1) : 0;
+
+  useEffect(() => {
+    setActive(0);
+  }, [fragKey]);
+
+  const syncFromTextarea = (el: HTMLTextAreaElement | null) => {
+    if (!enabled || !workspaceDir || !el || el.disabled) {
+      setFrag(null);
+      return;
+    }
+    if (wrapRef.current?.querySelector('[data-testid="command-picker"], [data-testid="mention-picker"], [data-testid="skill-picker"], [data-testid="thread-picker"]')) {
+      setFrag(null);
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    if (start === null || end === null || start !== end) {
+      setFrag(null);
+      return;
+    }
+    const found = fileMentionAt(el.value, start);
+    setFrag(found ? { start: found.start, caret: start, query: found.query } : null);
+  };
+
+  const pickFile = (path: string) => {
+    const el = wrapRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]');
+    if (!el || !frag) return;
+    const next = putFileMention(el.value, frag.start, frag.caret, path, workspaceDir);
+    if (!next) return;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    setter?.call(el, next.text);
+    el.setSelectionRange(next.caret, next.caret);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    setFrag(null);
+    setDismissed(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+    });
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className="ss-composer-wrap"
+      onCompositionStartCapture={() => imeGuard.onCompositionStart()}
+      onCompositionEndCapture={(e) => {
+        imeGuard.onCompositionEnd();
+        if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") syncFromTextarea(e.target);
+      }}
+      onInput={(e) => {
+        if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") syncFromTextarea(e.target);
+      }}
+      onSelect={(e) => {
+        if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") syncFromTextarea(e.target);
+      }}
+      onKeyUp={(e) => {
+        if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") syncFromTextarea(e.target);
+      }}
+      onBlur={(e) => {
+        if (!(e.relatedTarget instanceof Node) || !wrapRef.current?.contains(e.relatedTarget)) setFrag(null);
+      }}
+      onKeyDownCapture={(e) => {
+        if (!(e.target instanceof HTMLTextAreaElement) || e.target.dataset.testid !== "composer") return;
+        const mac = isMac();
+        const editAction = imeGuard.classify(e, mac);
+        if (
+          editAction &&
+          imeGuard.isWithinRecoveryWindow() &&
+          (e.keyCode === 229 || e.key === "Process" || e.nativeEvent.isComposing)
+        ) {
+          if (editAction === "selectAll" || editAction === "undo" || editAction === "redo") {
+            if (recoverPostImeShortcut(e.target, editAction)) {
+              e.preventDefault();
+              return;
+            }
+          }
+        }
+        if (open && !composing(e)) {
+          if (items.length > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            e.preventDefault();
+            e.stopPropagation();
+            setActive((cur) => (e.key === "ArrowDown" ? (cur + 1) % items.length : (cur - 1 + items.length) % items.length));
+            return;
+          }
+          if (items.length > 0 && (e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            const chosen = items[activeIndex];
+            if (chosen) pickFile(chosen);
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setDismissed(fragKey);
+            return;
+          }
+        }
+        if (sendPref === "cmd" && !open && !wrapRef.current?.querySelector('.sk-pop, [role="listbox"]')) {
+          const intent = enterIntent(e, "cmd", mac);
+          if (intent?.kind === "newline" && !e.shiftKey) {
+            // Stop before Composer's onKeyDown so plain Enter inserts a newline natively instead of submitting.
+            e.stopPropagation();
+          }
+        }
+      }}
+    >
+      {open && (
+        <AtFilePicker
+          items={items}
+          active={activeIndex}
+          reading={files.reading}
+          failed={files.failed}
+          onPick={pickFile}
+          onHover={setActive}
+        />
+      )}
+      {children}
+    </div>
+  );
+}
+
 /** A session's chat. While its lane is in its own window (item 163g) the chat and its box are there, and this is the placeholder where
  *  they were: the lane has one transcript and one box, never two. */
 function ChatPane(props: { rec: SessionRec; chatKey: string }) {
@@ -261,11 +425,20 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
   const commands = ss.live[rec.id]?.commands?.length ? ss.live[rec.id].commands : undefined;
   // the agent's predicted next message, when the person turned suggestions on and this agent can give one (lib/suggest.ts)
   const suggestion = useSuggestion(chatKey);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const draftEmpty = useSyncExternalStore(
+    onDraftChange,
+    () => !getDraft(chatKey).trim(),
+    () => !getDraft(chatKey).trim(),
+  );
   const limitOffer = useLimitOffer(chatKey, rec);
   // one working agent in a lane: while the chat this one is linked with by Continue with works there, the box holds (item 97)
   const laneWait = useLaneWait(rec);
+  const workspaceDir = rec.lane?.dir || rec.cwd || null;
+  const asking = asksIn(s, chatKey).length > 0;
+  const showFollowUp = Boolean(suggestion && draftEmpty && rec.status === "running" && !rec.historyMissing && !chat?.turn && !laneWait && !asking);
   return (
-    <div className="pane ss-chat" data-pane={chatKey} data-testid="session-chat">
+    <div ref={paneRef} className="pane ss-chat" data-pane={chatKey} data-testid="session-chat">
       {/* why the lane is here when its window could not be opened, did not come up or was closed (item 163g) */}
       <LaneDisplayNote laneId={rec.id} />
       <Timeline
@@ -295,16 +468,58 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
       {/* a message kept to send when this chat's account resets (item 95) */}
       <WaitingRow chatKey={chatKey} />
       {/* a secret Kit's change reads that the project keeps no value for: asked here, kept in the keychain (item 293b) */}
-      {takesFiles && <SecretNeed key={`${chatKey}\n${rec.lane?.dir || rec.cwd || ""}`} chat={chatKey} folder={rec.lane?.dir || rec.cwd || null} />}
+      {takesFiles && <SecretNeed key={`${chatKey}\n${workspaceDir ?? ""}`} chat={chatKey} folder={workspaceDir} />}
+      {/* Post-turn coding starter prompt stays outside the textarea as a clickable chip that fills the draft without auto-sending. */}
+      {showFollowUp && suggestion && (
+        <div
+          className="ss-next-prompt"
+          role="group"
+          aria-label={t("sessions.nextPromptLabel")}
+          data-testid="session-follow-up-chip"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !composing(e)) {
+              e.preventDefault();
+              e.stopPropagation();
+              paneRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus();
+            }
+          }}
+        >
+          <button
+            type="button"
+            className="ss-next-prompt-chip"
+            title={t("sessions.nextPromptTip")}
+            data-testid="session-follow-up-use"
+            onClick={() => {
+              clearSuggestion(chatKey);
+              getStore().dispatch({ type: "ui.draft", bot: chatKey, text: suggestion });
+            }}
+          >
+            <Icon name="sparkle" />
+            <span className="ss-next-prompt-text">{suggestion}</span>
+          </button>
+          <button
+            type="button"
+            className="ss-next-prompt-x"
+            aria-label={t("sessions.nextPromptDismiss")}
+            title={t("sessions.nextPromptDismiss")}
+            data-testid="session-follow-up-dismiss"
+            onClick={() => {
+              clearSuggestion(chatKey);
+              paneRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus();
+            }}
+          >
+            <Icon name="x" />
+          </button>
+        </div>
+      )}
+      <SessionComposerWrap workspaceDir={workspaceDir} enabled={takesFiles && rec.status === "running" && !rec.historyMissing}>
       <Composer
         key={chatKey}
         bot={bot}
         running={recovery.allowStop && boxStops(!!chat?.turn, rec.reconnecting)}
-        asking={asksIn(s, chatKey).length > 0}
+        asking={asking}
         offline={rec.status !== "running" || !!rec.historyMissing}
         offlineText={offlineText}
-        suggestion={suggestion}
-        onSuggestionTaken={() => clearSuggestion(chatKey)}
         onSend={(t, how) => {
           clearSuggestion(chatKey);
           void getSessions().send(rec.id, t, how);
@@ -319,8 +534,8 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         onStop={() => void getSessions().interrupt(rec.id)}
         commands={commands}
         // Add context: a folder is named by its path (the dial reads one outside the project as blocked, with Allow this
-        // folder on the Code page), the `/` menu is the agent's own; a coding chat mentions no teammate
-        onFolder={takesFiles ? () => getSessions().pickFolder(rec.lane?.dir || rec.cwd) : undefined}
+        // folder on the Code page), the `/` menu is the agent's own; `@` mentions files strictly inside this chat's folder
+        onFolder={takesFiles ? () => getSessions().pickFolder(workspaceDir ?? "") : undefined}
         actions={!!commands}
         rows
         // the microphone and voice mode (item 81): voice mode talks with this session's agent, its asks on their cards
@@ -347,6 +562,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         // a note or another chat's context made under another account of this agent is not sent here (item 97)
         scope={chatScope(chatKey, null, rec, null)}
       />
+      </SessionComposerWrap>
     </div>
   );
 }
@@ -414,6 +630,26 @@ function LaneSplit({
       onBlur={(e) => {
         if (e.relatedTarget instanceof Node && !(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-testid="owner-preview-pane"]'))) {
           focusInOwnerPreview.current = false;
+        }
+      }}
+      onKeyDownCapture={(e) => {
+        if (e.key !== "Escape") return;
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target) return;
+        const ownerPane = target.closest<HTMLElement>('[data-testid="owner-preview-pane"]');
+        if (ownerPane) {
+          stepPanelEscape(e, ownerPane, closeOwnerPreview);
+          return;
+        }
+        const lanePane = target.closest<HTMLElement>('[data-testid="lane-pane"]');
+        if (lanePane) {
+          stepPanelEscape(e, lanePane, () => {
+            const fallback =
+              document.querySelector<HTMLElement>('[data-testid="lane-pane-toggle"]:not(:disabled)') ??
+              document.querySelector<HTMLElement>('[data-testid="session-chat"] [data-testid="composer"]');
+            fallback?.focus();
+            if (!paneState().hidden) togglePane();
+          });
         }
       }}
     >
@@ -763,6 +999,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
       </div>
       <OwnApprovals agent={rec.agent} />
       <ContinueLines rec={rec} />
+      <SessionComposerWrap workspaceDir={rec.cwd || null} enabled={mode === "chat" && live && Boolean(rec.cwd)}>
       <Composer
         key={key}
         waitNote={laneWait}
@@ -792,6 +1029,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
         foot={<Context rec={rec} account={account} />}
         scope={chatScope(key, null, rec, accounts.groups)}
       />
+      </SessionComposerWrap>
     </div>
   );
 }
@@ -1376,17 +1614,31 @@ export function SessionView() {
             </>
           );
         return termPreview ? (
-          <TerminalLaneSplit
-            previewKey={termPreview.key}
-            laneDir={termPreview.dir}
-            away={termAway}
-            onRestoreFocus={() => termPreviewToggleRef.current?.focus()}
-            // the toggle is disabled while the terminal is in another window, so focus goes to an enabled header control or
-            // falls back to a surviving button in the moved-terminal placeholder
-            onAwayFocus={() => focusTerminalAwayFallback(termPreviewToggleRef.current)}
+          <div
+            style={{ display: "contents" }}
+            onKeyDownCapture={(e) => {
+              if (e.key !== "Escape") return;
+              const target = e.target instanceof Element ? e.target : null;
+              const termPane = target?.closest<HTMLElement>('[data-testid="terminal-preview-pane"]') ?? null;
+              if (!termPane) return;
+              stepPanelEscape(e, termPane, () => {
+                termPreviewToggleRef.current?.focus();
+                setTermPreviewOpen(termPreview.key, false);
+              });
+            }}
           >
-            {body}
-          </TerminalLaneSplit>
+            <TerminalLaneSplit
+              previewKey={termPreview.key}
+              laneDir={termPreview.dir}
+              away={termAway}
+              onRestoreFocus={() => termPreviewToggleRef.current?.focus()}
+              // the toggle is disabled while the terminal is in another window, so focus goes to an enabled header control or
+              // falls back to a surviving button in the moved-terminal placeholder
+              onAwayFocus={() => focusTerminalAwayFallback(termPreviewToggleRef.current)}
+            >
+              {body}
+            </TerminalLaneSplit>
+          </div>
         ) : (
           body
         );

@@ -29,4 +29,11 @@ export const sessions: Record<keyof typeof en, string> = {
   "sessions.locationPickFailed": "เปิดหน้าต่างเลือกโฟลเดอร์ไม่ได้ โฟลเดอร์ปัจจุบันยังคงเหมือนเดิม",
   "sessions.changeLocation": "เลือกโฟลเดอร์อื่น",
   "sessions.machineThis": "Mac เครื่องนี้",
+  "sessions.atFiles": "ไฟล์ในโฟลเดอร์นี้",
+  "sessions.atFilesReading": "กำลังค้นหาไฟล์ในโฟลเดอร์นี้…",
+  "sessions.atFilesEmpty": "ไม่พบไฟล์ที่ตรงกันในโฟลเดอร์นี้",
+  "sessions.atFilesFailed": "อ่านรายชื่อไฟล์ในโฟลเดอร์นี้ไม่ได้",
+  "sessions.nextPromptLabel": "ข้อความถัดไปที่แนะนำ",
+  "sessions.nextPromptTip": "ใส่ลงในช่องพิมพ์โดยยังไม่ส่ง",
+  "sessions.nextPromptDismiss": "ซ่อนข้อความที่แนะนำ",
 };

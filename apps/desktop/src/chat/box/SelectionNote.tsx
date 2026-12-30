@@ -104,18 +104,26 @@ export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey
     setOpen(null);
     if (focusBox) onDone?.();
   };
-  const add = () => {
-    if (!open) return;
+  const commit = (picked: Picked, noteText: string) => {
     const revEl = rootRef.current()?.querySelector<HTMLElement>("[data-revision]") ?? rootRef.current()?.closest<HTMLElement>("[data-revision]");
     const anchorRev = target?.revision ?? revEl?.dataset.revision ?? undefined;
-    const meta = anchorRev || open.at ? { anchorRev: anchorRev ?? "local", anchorStatus: "valid" as const } : undefined;
-    const chip = noteChip(open.text, note, scope, undefined, open.at, meta);
+    const meta = anchorRev || picked.at ? { anchorRev: anchorRev ?? "local", anchorStatus: "valid" as const } : undefined;
+    const chip = noteChip(picked.text, noteText, scope, undefined, picked.at, meta);
     if (!chip) return close(true);
-    if ((target ? target.into(chip) : carry(chatKey, chip)) === "notes") return setFull(true);
-    if (!target && open.at) recordReviewNote(chatKey, chip, { kind: "code", rev: meta?.anchorRev });
+    if ((target ? target.into(chip) : carry(chatKey, chip)) === "notes") {
+      setOpen(picked);
+      setNote(noteText);
+      setFull(true);
+      return;
+    }
+    if (!target && picked.at) recordReviewNote(chatKey, chip, { kind: "code", rev: meta?.anchorRev });
     document.getSelection()?.removeAllRanges();
     setSel(null);
     close(true);
+  };
+  const add = () => {
+    if (!open) return;
+    commit(open, note);
   };
 
   const at = open ?? sel;
@@ -129,18 +137,44 @@ export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey
   return createPortal(
     <div className="sn-at" style={{ left, top }} data-testid="note-at" data-side={under ? "bottom" : "top"}>
       {!open && (
-        <button
-          ref={trigger}
-          type="button"
-          className="sn-add"
-          title={t("carry.addTip", { key: isMac() ? "⌘⇧N" : "Ctrl+Shift+N" })}
-          // pressing it must not drop the selection it is for
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => sel && start(sel)}
-          data-testid="note-add"
+        <span
+          style={{ display: "inline-flex", gap: "4px" }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !composing(e)) {
+              e.preventDefault();
+              e.stopPropagation();
+              document.getSelection()?.removeAllRanges();
+              setSel(null);
+              onDone?.();
+            }
+          }}
         >
-          {t("carry.add")}
-        </button>
+          {!target && (
+            <button
+              type="button"
+              className="sn-add"
+              title={t("box.quoteReplyTip")}
+              // pressing it must not drop the selection it is for
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => sel && commit(sel, "")}
+              data-testid="note-reply"
+            >
+              {t("box.quoteReply")}
+            </button>
+          )}
+          <button
+            ref={trigger}
+            type="button"
+            className="sn-add"
+            title={t("carry.addTip", { key: isMac() ? "⌘⇧N" : "Ctrl+Shift+N" })}
+            // pressing it must not drop the selection it is for
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => sel && start(sel)}
+            data-testid="note-add"
+          >
+            {t("carry.add")}
+          </button>
+        </span>
       )}
       <Popover open={!!open} onClose={(why) => close(why === "escape")} side={under ? "bottom" : "top"} align="left" width={280} label={t("carry.add")} className="sn-pop">
         <form

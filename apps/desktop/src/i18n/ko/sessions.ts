@@ -30,4 +30,11 @@ export const sessions: Record<keyof typeof en, string> = {
   "sessions.locationPickFailed": "폴더 선택 창을 열지 못했습니다. 현재 폴더는 그대로 유지됩니다.",
   "sessions.changeLocation": "다른 폴더 선택",
   "sessions.machineThis": "이 Mac",
+  "sessions.atFiles": "이 폴더의 파일",
+  "sessions.atFilesReading": "이 폴더의 파일을 찾는 중…",
+  "sessions.atFilesEmpty": "이 폴더에 일치하는 파일이 없습니다",
+  "sessions.atFilesFailed": "이 폴더의 파일을 읽지 못했습니다",
+  "sessions.nextPromptLabel": "추천 다음 메시지",
+  "sessions.nextPromptTip": "보내지 않고 입력창에 채웁니다",
+  "sessions.nextPromptDismiss": "추천 메시지 닫기",
 };

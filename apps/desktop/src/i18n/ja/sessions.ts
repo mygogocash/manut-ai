@@ -30,4 +30,11 @@ export const sessions: Record<keyof typeof en, string> = {
   "sessions.locationPickFailed": "フォルダ選択を開けませんでした。現在のフォルダは変更されていません。",
   "sessions.changeLocation": "別のフォルダを選ぶ",
   "sessions.machineThis": "このMac",
+  "sessions.atFiles": "このフォルダ内のファイル",
+  "sessions.atFilesReading": "このフォルダ内のファイルを確認しています…",
+  "sessions.atFilesEmpty": "このフォルダ内に一致するファイルはありません",
+  "sessions.atFilesFailed": "このフォルダのファイルを読み込めませんでした",
+  "sessions.nextPromptLabel": "次のプロンプト候補",
+  "sessions.nextPromptTip": "送信せずに入力欄へ入れます",
+  "sessions.nextPromptDismiss": "候補を閉じる",
 };
