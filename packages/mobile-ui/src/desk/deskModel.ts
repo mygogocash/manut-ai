@@ -81,7 +81,7 @@ function maskMultiline(raw: string | null | undefined): string {
   return maskSecrets(raw).trim();
 }
 
-/** Collapses consecutive identical step reports while preserving original indices for lookback.
+/** Collapses consecutive identical step reports while preserving original indices and distinct sources/snapshots.
  *  With one known step, returns strictly one entry. */
 export function dedupePhoneDeskSteps(steps: readonly PhoneDeskStep[]): DeduplicatedPhoneStep[] {
   const out: DeduplicatedPhoneStep[] = [];
@@ -90,9 +90,11 @@ export function dedupePhoneDeskSteps(steps: readonly PhoneDeskStep[]): Deduplica
     const prev = out.length > 0 ? out[out.length - 1]!.step : null;
     if (
       prev &&
-      prev.words.trim() === cur.words.trim() &&
+      safeLine(prev.words) === safeLine(cur.words) &&
       prev.state === cur.state &&
-      (prev.time ?? null) === (cur.time ?? null)
+      (prev.time ?? null) === (cur.time ?? null) &&
+      (prev.source ?? null) === (cur.source ?? null) &&
+      (prev.snapshot ?? null) === (cur.snapshot ?? null)
     ) {
       continue;
     }
@@ -286,7 +288,7 @@ export function phoneDeskDoneSummary(stepCount: number, words: DeskSheetWords): 
   return fill(words.doneSummaryMany, { count: stepCount });
 }
 
-/** Builds a truthful `PhoneDeskSnapshot` from a paired-Mac chat view without fabricating steps. */
+/** Builds a truthful `PhoneDeskSnapshot` from a paired-Mac chat view without fabricating steps or unconfirmed claims. */
 export function deskSnapshotFromChat(input: {
   readonly chat: string;
   readonly title: string;
@@ -295,6 +297,8 @@ export function deskSnapshotFromChat(input: {
   readonly messages: readonly MessageView[];
   readonly asks: readonly AskView[];
   readonly stopped?: boolean;
+  /** Pass true ONLY when the runtime explicitly confirms Stop landed before anything was sent. */
+  readonly unsent?: boolean;
   readonly locale?: string | null;
 }): PhoneDeskSnapshot {
   const memberId = chatMemberId(input.chat);
@@ -309,8 +313,17 @@ export function deskSnapshotFromChat(input: {
         ? "waiting"
         : "done";
 
-  const lastUser = [...input.messages].reverse().find((m) => m.role === "user");
-  const lastAssistant = [...input.messages].reverse().find((m) => m.role !== "user");
+  let lastUserIdx = -1;
+  let lastAssistantIdx = -1;
+  for (let i = 0; i < input.messages.length; i += 1) {
+    if (input.messages[i]!.role === "user") lastUserIdx = i;
+    else lastAssistantIdx = i;
+  }
+  const lastUser = lastUserIdx >= 0 ? input.messages[lastUserIdx]! : undefined;
+  const lastAssistant = lastAssistantIdx >= 0 ? input.messages[lastAssistantIdx]! : undefined;
+  // Never label a previous turn's completed reply as the current turn's active draft or page in hand.
+  const hasCurrentTurnReply = lastAssistant !== undefined && (lastUserIdx < 0 || lastAssistantIdx > lastUserIdx);
+  const activeAssistant = stage === "done" ? lastAssistant : hasCurrentTurnReply ? lastAssistant : undefined;
   const openAsk = input.asks.find((a) => a.open);
   const stepClean = input.step ? safeLine(input.step) : null;
 
@@ -320,7 +333,7 @@ export function deskSnapshotFromChat(input: {
       id: "step-current",
       words: stepClean,
       state: stage === "working" ? "working" : stage === "stopped" ? "stopped" : "done",
-      snapshot: lastAssistant?.text ?? lastUser?.text ?? null,
+      snapshot: activeAssistant?.text ?? lastUser?.text ?? null,
     });
   } else if (stage === "done" && lastAssistant?.text.trim()) {
     steps.push({
@@ -331,15 +344,18 @@ export function deskSnapshotFromChat(input: {
     });
   }
 
+  const safeAskPlan =
+    openAsk?.kind === "approval" && !openAsk.keyed && !openAsk.hidden ? (openAsk.plan ?? null) : null;
+
   return {
     member: face,
     name,
     stage,
     title: safeLine(input.title) || name,
     stepText: stepClean,
-    draft: openAsk?.kind === "approval" ? (openAsk.plan ?? null) : lastAssistant?.text ?? null,
+    draft: safeAskPlan ?? activeAssistant?.text ?? null,
     summary: stage === "done" && lastAssistant ? safeLine(lastAssistant.text) : null,
-    unsent: Boolean(input.stopped),
+    unsent: input.unsent === true,
     liveService: false,
     steps,
   };

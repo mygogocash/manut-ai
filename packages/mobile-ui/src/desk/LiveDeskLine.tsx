@@ -4,6 +4,7 @@
 // - Once stopped or finished, `DeskDoneLine` shows one quiet line that reopens the desk sheet to inspect steps/sources.
 // - Strictly navigation-only: never answers an ask or sends anything.
 import { MemberFace } from "../frame/Face";
+import { faceIdForMember, safeLine } from "../screens/home/teamHomeModel";
 import type { DeskSheetWords } from "../strings/deskSheet";
 import {
   dedupePhoneDeskSteps,
@@ -24,8 +25,10 @@ export function LiveDeskLine({
   onOpen: () => void;
   testId?: string;
 }) {
+  const who = safeLine(desk.name) || "Manut";
+  const face = faceIdForMember(desk.member);
   const line = phoneDeskLiveLine(desk, words);
-  const aria = `${desk.name}, ${line.statusWord}, ${line.text}. ${words.openDesk}`;
+  const aria = `${who}, ${line.statusWord}, ${line.text}. ${words.openDesk}`;
   return (
     <button
       type="button"
@@ -36,12 +39,12 @@ export function LiveDeskLine({
       data-stage={desk.stage}
       data-busy={line.busy ? "true" : "false"}
     >
-      <MemberFace member={desk.member} state={line.faceState} size={24} />
+      <MemberFace member={face} state={line.faceState} size={24} />
       <span className="dk-live-body">
         <span className="dk-live-head">
           {line.dot && <span className={`dk-dot ${line.dot}`} aria-hidden="true" />}
           <span className="dk-live-status">{line.statusWord}</span>
-          <span className="dk-live-who">{desk.name}</span>
+          <span className="dk-live-who">{who}</span>
         </span>
         <span className="dk-live-text">{line.text}</span>
       </span>
@@ -64,11 +67,13 @@ export function DeskDoneLine({
   onOpen: () => void;
   testId?: string;
 }) {
+  const who = safeLine(desk.name) || "Manut";
+  const face = faceIdForMember(desk.member);
   const steps = dedupePhoneDeskSteps(desk.steps);
   const count = phoneDeskDoneSummary(steps.length, words);
   const line = phoneDeskLiveLine(desk, words);
   const detail = [line.text, count].filter(Boolean).join(" · ");
-  const aria = `${desk.name}, ${line.statusWord}, ${detail}. ${words.openDesk}`;
+  const aria = `${who}, ${line.statusWord}, ${detail}. ${words.openDesk}`;
   return (
     <button
       type="button"
@@ -79,7 +84,7 @@ export function DeskDoneLine({
       data-stage={desk.stage}
       data-busy="false"
     >
-      <MemberFace member={desk.member} state="idle" size={22} />
+      <MemberFace member={face} state="idle" size={22} />
       <span className="dk-done-text">
         <span className="dk-done-status">{line.statusWord}</span>
         {detail && <span className="dk-done-detail">{` · ${detail}`}</span>}

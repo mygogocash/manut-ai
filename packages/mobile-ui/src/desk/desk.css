@@ -4,8 +4,9 @@
 .dk-live-line,
 .dk-done-btn {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
@@ -67,7 +68,8 @@
   overflow-wrap: anywhere;
 }
 .dk-live-open {
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 100%;
   color: var(--mut);
   font-size: var(--fs-13);
   font-weight: 500;
@@ -102,6 +104,11 @@
   background: var(--aui-warning);
 }
 
+/* Desk scrim sits strictly above modal drawer (40), strictly below .dk-sheet (42), and strictly below AskSheet (50/51). */
+.pf-scrim.dk-scrim {
+  z-index: 41;
+}
+
 /* Bottom sheet container (paired with .pf-drag-sheet for finger-following Glide/Slide motion). */
 .dk-sheet {
   position: fixed;
@@ -112,9 +119,14 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  width: 100%;
+  max-width: 560px;
   max-height: calc(100vh - 48px - var(--pf-kb, 0px));
   max-height: calc(100dvh - 48px - var(--pf-kb, 0px));
-  padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  margin: 0 auto;
+  padding: 0 max(16px, env(safe-area-inset-right, 0px))
+    calc(16px + max(0px, env(safe-area-inset-bottom, 0px) - var(--pf-kb, 0px)))
+    max(16px, env(safe-area-inset-left, 0px));
   border-top: 1px solid var(--line);
   border-radius: var(--rad-lg) var(--rad-lg) 0 0;
   background: var(--aui-overlay);
@@ -122,13 +134,22 @@
   box-shadow: var(--sh);
   outline: none;
 }
+.dk-drag-head {
+  flex: none;
+  touch-action: none;
+}
+.dk-grab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+}
 .dk-grab {
   flex: none;
   width: 36px;
   height: 4px;
-  margin: 0 auto 2px;
   border-radius: var(--rad-pill);
-  background: var(--line);
+  background: var(--aui-border-strong);
 }
 .dk-header {
   flex: none;
@@ -161,11 +182,13 @@
 }
 .dk-status-line {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   color: var(--mut);
   font-size: var(--fs-13);
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .dk-header-acts {
   flex: none;
@@ -179,7 +202,7 @@
   justify-content: center;
   gap: 6px;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 6px 12px;
   border: 1px solid var(--line);
   border-radius: var(--rad-pill);
   background: var(--soft);
@@ -187,15 +210,20 @@
   font-size: var(--fs-13);
   font-weight: 600;
   line-height: 1.45;
+  overflow-wrap: anywhere;
   transition: background-color var(--tr-hover);
 }
 @media (hover: hover) {
-  .dk-stop-btn:hover {
+  .dk-stop-btn:hover:not(:disabled) {
     background: var(--hov);
   }
 }
-.dk-stop-btn:active {
+.dk-stop-btn:active:not(:disabled) {
   background: var(--hov);
+}
+.dk-stop-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 .dk-stop-btn:focus-visible {
   outline: 2px solid var(--aui-focus);
@@ -258,6 +286,7 @@
   font-size: var(--fs-13);
   font-weight: 600;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .dk-page-source {
   color: var(--mut);
@@ -269,7 +298,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: var(--rad-pill);
   background: var(--bg);
@@ -277,6 +306,7 @@
   font-size: var(--fs-13);
   font-weight: 500;
   line-height: 1.45;
+  overflow-wrap: anywhere;
   transition: background-color var(--tr-hover);
 }
 @media (hover: hover) {

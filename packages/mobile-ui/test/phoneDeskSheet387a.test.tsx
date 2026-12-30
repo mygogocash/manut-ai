@@ -5,6 +5,8 @@
 // - `LiveDeskLine` + `DeskDoneLine` + `DeskSheet` UI & `ChatPage` integration:
 //   one live line above the composer box, sliding `.pf-drag-sheet` (never `.pf-sheet`), Page in hand first,
 //   lookback + "Back to now", Stop, truthful stopped state, focus return on close, zero Approve/Decline buttons.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { MacRemote, MacView, OpenChat } from "@manut/machine-client";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -112,7 +114,7 @@ describe("five-language phone desk sheet strings (item 387a Part 2)", () => {
 describe("phone desk pure model (item 387a Part 2)", () => {
   const words = DESK_SHEET_WORDS.en;
 
-  it("deduplicates consecutive identical steps and keeps strictly one row for one known step", () => {
+  it("deduplicates consecutive identical steps, preserves changed source/snapshot, and keeps strictly one row for one known step", () => {
     const one = dedupePhoneDeskSteps([{ id: "1", words: "Reading prices", state: "working", time: "10:00" }]);
     expect(one).toHaveLength(1);
     expect(one[0]?.rawIndex).toBe(0);
@@ -126,6 +128,14 @@ describe("phone desk pure model (item 387a Part 2)", () => {
       ["Reading prices", 0],
       ["Writing draft", 2],
     ]);
+
+    // Distinct source or snapshot is never dropped even when words/state/time match.
+    const distinct = dedupePhoneDeskSteps([
+      { id: "1", words: "Reading sheet", state: "done", source: "Prices A", snapshot: "100" },
+      { id: "2", words: "Reading sheet", state: "done", source: "Prices B", snapshot: "120" },
+    ]);
+    expect(distinct).toHaveLength(2);
+    expect(distinct[1]?.step.source).toBe("Prices B");
   });
 
   it("derives Page in hand for live, lookback, waiting, done, and stopped states, masking secrets", () => {
@@ -211,20 +221,64 @@ describe("phone desk pure model (item 387a Part 2)", () => {
     expect(phoneDeskDoneSummary(3, words)).toBe("3 steps");
   });
 
-  it("builds a desk snapshot from paired-Mac chat state without inventing steps", () => {
+  it("builds a desk snapshot truthfully: never fabricates unsent on Stop, never labels a prior-turn reply as current draft, and hides keyed/hidden ask plans (H2)", () => {
     const snap = deskSnapshotFromChat({
       chat: "agent:7",
       title: "Fix menu prices",
       state: "working",
       step: "Comparing last year's rates",
-      messages: [{ id: "m1", role: "user", text: "Update prices", ts: 100 }],
+      messages: [
+        { id: "m1", role: "user", text: "Old request", ts: 50 },
+        { id: "m2", role: "assistant", text: "Old completed reply from last turn", ts: 60 },
+        { id: "m3", role: "user", text: "Update prices for Friday", ts: 100 },
+      ],
       asks: [],
     });
     expect(snap.member).toBe("kit");
     expect(snap.name).toBe("Kit");
     expect(snap.stage).toBe("working");
+    expect(snap.draft).toBeNull();
     expect(snap.steps).toHaveLength(1);
     expect(snap.steps[0]?.words).toBe("Comparing last year's rates");
+    expect(snap.steps[0]?.snapshot).toBe("Update prices for Friday");
+
+    // Stopped without explicit unsent proof must NOT fabricate "Stopped. Nothing was sent".
+    const stoppedUnproven = deskSnapshotFromChat({
+      chat: "agent:7",
+      title: "Fix menu prices",
+      state: "done",
+      step: null,
+      messages: [{ id: "m1", role: "user", text: "Update prices", ts: 100 }],
+      asks: [],
+      stopped: true,
+    });
+    expect(stoppedUnproven.stage).toBe("stopped");
+    expect(stoppedUnproven.unsent).toBe(false);
+    expect(phoneDeskHeadline(stoppedUnproven, [], words).text).toBe("Stopped");
+
+    // Keyed/hidden approval ask plan is never exposed as desk draft.
+    const keyedSnap = deskSnapshotFromChat({
+      chat: "agent:7",
+      title: "Run deploy",
+      state: "needs_you",
+      step: null,
+      messages: [{ id: "m1", role: "user", text: "Deploy", ts: 100 }],
+      asks: [
+        {
+          kind: "approval",
+          id: "a1",
+          revision: 1,
+          open: true,
+          ts: 110,
+          title: "Run command",
+          command: "",
+          keyed: true,
+          plan: "Sensitive plan",
+          offers: [],
+        },
+      ],
+    });
+    expect(keyedSnap.draft).toBeNull();
   });
 });
 
@@ -301,6 +355,142 @@ describe("LiveDeskLine, DeskDoneLine, and DeskSheet UI (item 387a Part 2)", () =
     expect(screen.queryByTestId("phone-desk-stop")).toBeNull();
   });
 
+  it("stacks DeskSheet scrim strictly below .dk-sheet and strictly below AskSheet across loaded stylesheets (B1)", () => {
+    const deskCss = readFileSync(resolve(__dirname, "../src/desk/desk.css"), "utf8");
+    const frameCss = readFileSync(resolve(__dirname, "../src/frame/frame.css"), "utf8");
+    const zOf = (css: string, selector: string) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = new RegExp(`${escaped}\\s*\\{[^}]*z-index:\\s*(\\d+)`).exec(css);
+      return match ? Number(match[1]) : null;
+    };
+    const dkScrimZ = zOf(deskCss, ".pf-scrim.dk-scrim");
+    const dkSheetZ = zOf(deskCss, ".dk-sheet");
+    const askScrimZ = zOf(frameCss, ".pf-sheet-scrim");
+    expect(dkScrimZ).not.toBeNull();
+    expect(dkSheetZ).not.toBeNull();
+    expect(askScrimZ).not.toBeNull();
+    expect(dkScrimZ!).toBeLessThan(dkSheetZ!);
+    expect(dkSheetZ!).toBeLessThan(askScrimZ!);
+
+    render(<DeskSheet desk={sampleDesk()} words={words} open onClose={vi.fn()} />);
+    const scrim = screen.getByTestId("phone-desk-scrim");
+    expect(scrim.classList.contains("dk-scrim")).toBe(true);
+    expect(scrim.classList.contains("pf-modal-scrim")).toBe(false);
+  });
+
+  it("masks secrets in desk.name and normalizes unknown desk.member for direct component callers (M1)", () => {
+    const body = "Xy8z".repeat(8);
+    const token = ["sk", body].join("-");
+    const rawDesk = sampleDesk({ name: `Agent ${token}`, member: "unknown-id" });
+    render(
+      <>
+        <LiveDeskLine desk={rawDesk} words={words} onOpen={vi.fn()} />
+        <DeskDoneLine desk={{ ...rawDesk, stage: "stopped" }} words={words} onOpen={vi.fn()} />
+        <DeskSheet desk={rawDesk} words={words} open onClose={vi.fn()} />
+      </>,
+    );
+    for (const id of ["phone-live-desk-line", "phone-desk-title"] as const) {
+      const el = screen.getByTestId(id);
+      expect(el.textContent).toContain("••••");
+      expect(el.textContent).not.toContain(body.slice(0, 12));
+    }
+    const doneAria = screen.getByTestId("phone-desk-done-line").getAttribute("aria-label") ?? "";
+    expect(doneAria).toContain("••••");
+    expect(doneAria).not.toContain(body.slice(0, 12));
+    expect(screen.getByTestId("phone-live-desk-line").querySelector("[data-face=manut]")).not.toBeNull();
+  });
+
+  it("supports keyboard Tab/Shift+Tab trapping, document Escape, safe Stop/Back-to-now focus, and never steals focus from another dialog (H4/M1)", () => {
+    const onStop = vi.fn();
+    const onClose = vi.fn();
+    const fallbackFocus = vi.fn();
+    const trigger = document.createElement("button");
+    trigger.textContent = "Open desk";
+    document.body.append(trigger);
+    trigger.focus();
+
+    const { rerender, unmount } = render(
+      <DeskSheet
+        desk={sampleDesk()}
+        words={words}
+        open
+        canStop
+        onStop={onStop}
+        fallbackFocus={fallbackFocus}
+        onClose={onClose}
+      />,
+    );
+    const sheet = screen.getByTestId("phone-desk-sheet");
+    expect(document.activeElement).toBe(sheet);
+
+    // Tab wrap from last focusable back to first; Shift+Tab wrap from first to last.
+    const focusables = [...sheet.querySelectorAll<HTMLElement>("button:not([disabled])")];
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    last.focus();
+    fireEvent.keyDown(sheet, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    first.focus();
+    fireEvent.keyDown(sheet, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+
+    // Clicking Back to now moves focus inside the sheet instead of dropping to document.body.
+    fireEvent.click(screen.getByTestId("phone-desk-step-0"));
+    const backBtn = screen.getByTestId("phone-desk-back-to-now");
+    backBtn.focus();
+    fireEvent.click(backBtn);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(sheet.contains(document.activeElement)).toBe(true);
+
+    // Clicking Stop moves focus off Stop to Close before Stop disables/unmounts.
+    const stopBtn = screen.getByTestId("phone-desk-stop");
+    stopBtn.focus();
+    fireEvent.click(stopBtn);
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(screen.getByTestId("phone-desk-close"));
+
+    // Document-level Escape closes via useEscape even when focus is inside the sheet.
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // If another dialog (e.g. AskSheet) already took focus before DeskSheet closes, cleanup must NOT steal it.
+    const askButton = document.createElement("button");
+    askButton.textContent = "Allow once";
+    document.body.append(askButton);
+    askButton.focus();
+    rerender(
+      <DeskSheet
+        desk={sampleDesk()}
+        words={words}
+        open={false}
+        canStop
+        onStop={onStop}
+        fallbackFocus={fallbackFocus}
+        onClose={onClose}
+      />,
+    );
+    expect(document.activeElement).toBe(askButton);
+    expect(fallbackFocus).not.toHaveBeenCalled();
+
+    // When opener unmounts before close while focus is inside the sheet, fallbackFocus runs.
+    trigger.focus();
+    rerender(
+      <DeskSheet
+        desk={sampleDesk()}
+        words={words}
+        open
+        canStop
+        onStop={onStop}
+        fallbackFocus={fallbackFocus}
+        onClose={onClose}
+      />,
+    );
+    trigger.remove();
+    unmount();
+    expect(fallbackFocus).toHaveBeenCalledTimes(1);
+    askButton.remove();
+  });
+
   it("closes via Close, scrim tap, and Escape, returning focus to trigger without calling onStop", () => {
     const onStop = vi.fn();
     const onClose = vi.fn();
@@ -316,7 +506,7 @@ describe("LiveDeskLine, DeskDoneLine, and DeskSheet UI (item 387a Part 2)", () =
 
     fireEvent.click(screen.getByTestId("phone-desk-close"));
     fireEvent.click(screen.getByTestId("phone-desk-scrim"));
-    fireEvent.keyDown(screen.getByTestId("phone-desk-sheet"), { key: "Escape" });
+    fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(3);
     expect(onStop).not.toHaveBeenCalled();
 
@@ -327,15 +517,26 @@ describe("LiveDeskLine, DeskDoneLine, and DeskSheet UI (item 387a Part 2)", () =
 });
 
 describe("ChatPage integration (item 387a Part 2)", () => {
-  function openView(over: Partial<OpenChat["view"]> = {}, extra: { link?: "live" | "down"; stopNote?: OpenChat["stopNote"] } = {}): MacView {
+  function openView(
+    over: Partial<OpenChat["view"]> = {},
+    extra: {
+      link?: "live" | "down";
+      stopNote?: OpenChat["stopNote"];
+      loaded?: boolean;
+      current?: boolean;
+      partial?: true;
+      cleared?: boolean;
+    } = {},
+  ): MacView {
     const link = extra.link ?? "live";
     return {
       phase: "paired",
       link,
       down: link === "down" ? "lost" : null,
       confirmedAt: NOW,
-      cleared: false,
+      cleared: extra.cleared ?? false,
       forgotten: false,
+      ...(extra.partial ? { partial: true } : {}),
       chats: [],
       listed: link === "live",
       open: {
@@ -351,8 +552,8 @@ describe("ChatPage integration (item 387a Part 2)", () => {
         asks: new Map(),
         stopping: false,
         stopNote: extra.stopNote ?? null,
-        loaded: true,
-        current: link === "live",
+        loaded: extra.loaded ?? true,
+        current: extra.current ?? link === "live",
         asOf: NOW,
         slow: false,
       },
@@ -365,7 +566,7 @@ describe("ChatPage integration (item 387a Part 2)", () => {
     } as unknown as MacView;
   }
 
-  it("renders LiveDeskLine above the composer box while working on a live Mac and opens DeskSheet on tap", () => {
+  it("renders LiveDeskLine above the composer box, marks ChatPage siblings inert when DeskSheet opens, and closes cleanly", () => {
     const stop = vi.fn(async () => undefined);
     const remote = {
       view: openView(),
@@ -377,33 +578,129 @@ describe("ChatPage integration (item 387a Part 2)", () => {
 
     // Live line sits inside footer above the composer box.
     const foot = document.querySelector<HTMLElement>("footer.pf-foot")!;
+    const scroll = document.querySelector<HTMLElement>(".pc-scroll")!;
     const liveLine = within(foot).getByTestId("phone-live-desk-line");
     expect(liveLine.textContent).toContain("Working");
     expect(liveLine.textContent).toContain("Comparing last year's rates");
     expect(screen.queryByTestId("phone-desk-sheet")).toBeNull();
+    expect(foot.hasAttribute("inert")).toBe(false);
 
-    // Tapping opens the member desk bottom sheet with Stop and Page in hand.
+    // Tapping opens the member desk bottom sheet, marks siblings inert, and supports Stop.
     fireEvent.click(liveLine);
     const sheet = screen.getByTestId("phone-desk-sheet");
     expect(sheet).toBeTruthy();
+    expect(foot.hasAttribute("inert")).toBe(true);
+    expect(scroll.hasAttribute("inert")).toBe(true);
     expect(within(sheet).getByTestId("phone-desk-title").textContent).toBe("Kit");
     expect(within(sheet).getByTestId("phone-desk-stop")).toBeTruthy();
     fireEvent.click(within(sheet).getByTestId("phone-desk-stop"));
     expect(stop).toHaveBeenCalledTimes(1);
 
-    // Closing dismisses the sheet cleanly.
+    // Closing dismisses the sheet and removes inert.
     fireEvent.click(within(sheet).getByTestId("phone-desk-close"));
     expect(screen.queryByTestId("phone-desk-sheet")).toBeNull();
+    expect(foot.hasAttribute("inert")).toBe(false);
+    expect(scroll.hasAttribute("inert")).toBe(false);
   });
 
-  it("hides LiveDeskLine when the Mac link is down (fail-closed honesty)", () => {
-    const remote = {
-      view: openView({}, { link: "down" }),
-      may: () => false,
-      stop: vi.fn(async () => undefined),
-    } as unknown as MacRemote;
+  it("hides LiveDeskLine and DeskDoneLine fail-closed on offline, catchingUp (!current), unloaded, partial, and cleared states (H1)", () => {
+    const cases: Array<{ label: string; view: MacView }> = [
+      { label: "link down", view: openView({}, { link: "down" }) },
+      { label: "catchingUp (!current)", view: openView({}, { link: "live", current: false }) },
+      { label: "unloaded", view: openView({}, { link: "live", loaded: false }) },
+      { label: "partial", view: openView({}, { link: "live", partial: true }) },
+      { label: "cleared", view: openView({}, { link: "live", cleared: true }) },
+      { label: "offline after stop", view: openView({ state: "done" }, { link: "down", stopNote: "stopped" }) },
+    ];
+    for (const c of cases) {
+      const remote = { view: c.view, may: () => true, stop: vi.fn(async () => undefined) } as unknown as MacRemote;
+      const { unmount } = render(
+        <ChatPage s={s} words={f} remote={remote} place={{ host: "mac0", chat: "agent:7" }} now={NOW} />,
+      );
+      expect(screen.queryByTestId("phone-live-desk-line"), c.label).toBeNull();
+      expect(screen.queryByTestId("phone-desk-done-line"), c.label).toBeNull();
+      unmount();
+    }
+  });
 
-    render(<ChatPage s={s} words={f} remote={remote} place={{ host: "mac0", chat: "agent:7" }} now={NOW} />);
+  it("closes DeskSheet on approval arrival, chat/host switch, or link drop, never auto-reopens on reconnect, and recovers focus when LiveDeskLine unmounts (H4)", () => {
+    const mkRemote = (v: MacView) => ({ view: v, may: () => true, stop: vi.fn(async () => undefined) }) as unknown as MacRemote;
+    const { rerender } = render(
+      <ChatPage s={s} words={f} remote={mkRemote(openView())} place={{ host: "mac0", chat: "agent:7" }} now={NOW} />,
+    );
+
+    // 1. Open DeskSheet, then drop link -> closes; reconnect -> MUST NOT auto-reopen!
+    fireEvent.click(screen.getByTestId("phone-live-desk-line"));
+    expect(screen.getByTestId("phone-desk-sheet")).toBeTruthy();
+    rerender(
+      <ChatPage
+        s={s}
+        words={f}
+        remote={mkRemote(openView({}, { link: "down" }))}
+        place={{ host: "mac0", chat: "agent:7" }}
+        now={NOW}
+      />,
+    );
+    expect(screen.queryByTestId("phone-desk-sheet")).toBeNull();
+    rerender(
+      <ChatPage s={s} words={f} remote={mkRemote(openView())} place={{ host: "mac0", chat: "agent:7" }} now={NOW} />,
+    );
+    expect(screen.queryByTestId("phone-desk-sheet")).toBeNull();
+
+    // 2. Open DeskSheet, then an approval arrives -> closes synchronously with zero overlap.
+    fireEvent.click(screen.getByTestId("phone-live-desk-line"));
+    expect(screen.getByTestId("phone-desk-sheet")).toBeTruthy();
+    rerender(
+      <ChatPage
+        s={s}
+        words={f}
+        remote={mkRemote(
+          openView({
+            asks: [
+              {
+                kind: "approval",
+                id: "ask-1",
+                revision: 1,
+                open: true,
+                ts: NOW / 1000,
+                title: "Send invoice",
+                command: "send",
+                offers: [],
+              },
+            ],
+          }),
+        )}
+        place={{ host: "mac0", chat: "agent:7" }}
+        now={NOW}
+      />,
+    );
+    expect(screen.queryByTestId("phone-desk-sheet")).toBeNull();
+
+    // 3. Open DeskSheet, then switch host with same chat id -> closes.
+    rerender(
+      <ChatPage s={s} words={f} remote={mkRemote(openView())} place={{ host: "mac0", chat: "agent:7" }} now={NOW} />,
+    );
+    fireEvent.click(screen.getByTestId("phone-live-desk-line"));
+    expect(screen.getByTestId("phone-desk-sheet")).toBeTruthy();
+    rerender(
+      <ChatPage s={s} words={f} remote={mkRemote(openView())} place={{ host: "mac1", chat: "agent:7" }} now={NOW} />,
+    );
+    expect(screen.queryByTestId("phone-desk-sheet")).toBeNull();
+
+    // 4. Focusing LiveDeskLine when turn finishes (working -> done) moves focus off document.body.
+    const liveBtn = screen.getByTestId("phone-live-desk-line");
+    liveBtn.focus();
+    expect(document.activeElement).toBe(liveBtn);
+    rerender(
+      <ChatPage
+        s={s}
+        words={f}
+        remote={mkRemote(openView({ state: "done", step: null }))}
+        place={{ host: "mac1", chat: "agent:7" }}
+        now={NOW}
+      />,
+    );
     expect(screen.queryByTestId("phone-live-desk-line")).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
   });
 });

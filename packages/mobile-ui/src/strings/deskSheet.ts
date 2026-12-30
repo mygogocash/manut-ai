@@ -35,7 +35,6 @@ export interface DeskSheetWords {
   readonly typedRead: string;
   readonly doneSummaryOne: string;
   readonly doneSummaryMany: string;
-  readonly questionNotApproval: string;
 }
 
 export const DESK_SHEET_WORDS: Readonly<Record<DeskSheetLang, DeskSheetWords>> = {
@@ -63,12 +62,11 @@ export const DESK_SHEET_WORDS: Readonly<Record<DeskSheetLang, DeskSheetWords>> =
     stoppedStatus: "Stopped",
     typedLiveHint: "{who} reads new messages after this job.",
     typedLiveQueued: "{who} will read this after this job.",
-    typedNextHint: "{who} will read this next.",
+    typedNextHint: "{who} reads new messages next.",
     typedNextQueued: "{who} will read this next.",
     typedRead: "{who} has read this.",
     doneSummaryOne: "1 step",
     doneSummaryMany: "{count} steps",
-    questionNotApproval: "Your answer helps the team continue. Anything sent, posted, or paid still asks on a card first.",
   },
   th: {
     lang: "th",
@@ -94,12 +92,11 @@ export const DESK_SHEET_WORDS: Readonly<Record<DeskSheetLang, DeskSheetWords>> =
     stoppedStatus: "หยุดแล้ว",
     typedLiveHint: "{who} จะอ่านข้อความใหม่หลังจบงานนี้",
     typedLiveQueued: "{who} จะอ่านข้อความนี้หลังจบงานนี้",
-    typedNextHint: "{who} จะอ่านข้อความนี้เป็นลำดับถัดไป",
+    typedNextHint: "{who} จะอ่านข้อความใหม่เป็นลำดับถัดไป",
     typedNextQueued: "{who} จะอ่านข้อความนี้เป็นลำดับถัดไป",
     typedRead: "{who} อ่านข้อความนี้แล้ว",
     doneSummaryOne: "1 ขั้น",
     doneSummaryMany: "{count} ขั้น",
-    questionNotApproval: "คำตอบนี้ช่วยให้ทีมทำงานต่อ หากต้องส่ง โพสต์ หรือจ่ายเงิน จะมีการ์ดถามคุณก่อนเสมอ",
   },
   ja: {
     lang: "ja",
@@ -125,12 +122,11 @@ export const DESK_SHEET_WORDS: Readonly<Record<DeskSheetLang, DeskSheetWords>> =
     stoppedStatus: "停止済み",
     typedLiveHint: "新しいメッセージはこの作業の後に {who} が読みます。",
     typedLiveQueued: "{who} はこの作業の後にこれを読みます。",
-    typedNextHint: "{who} は次にこれを読みます。",
+    typedNextHint: "新しいメッセージは次に {who} が読みます。",
     typedNextQueued: "{who} は次にこれを読みます。",
     typedRead: "{who} はこれを読みました。",
     doneSummaryOne: "1 件の手順",
     doneSummaryMany: "{count} 件の手順",
-    questionNotApproval: "ここでの回答は作業を進めるためのものです。送信・投稿・支払いは必ず別のカードで確認します。",
   },
   ko: {
     lang: "ko",
@@ -156,12 +152,11 @@ export const DESK_SHEET_WORDS: Readonly<Record<DeskSheetLang, DeskSheetWords>> =
     stoppedStatus: "중지됨",
     typedLiveHint: "새 메시지는 이 작업이 끝난 뒤 {who}이(가) 읽습니다.",
     typedLiveQueued: "{who}이(가) 이 작업이 끝난 뒤 읽습니다.",
-    typedNextHint: "{who}이(가) 다음에 읽습니다.",
+    typedNextHint: "새 메시지는 다음에 {who}이(가) 읽습니다.",
     typedNextQueued: "{who}이(가) 다음에 읽습니다.",
     typedRead: "{who}이(가) 읽었습니다.",
     doneSummaryOne: "1단계",
     doneSummaryMany: "{count}단계",
-    questionNotApproval: "이 답변은 작업을 이어가기 위한 것입니다. 전송, 게시, 결제는 별도 카드에서 먼저 확인합니다.",
   },
   zh: {
     lang: "zh",
@@ -187,12 +182,11 @@ export const DESK_SHEET_WORDS: Readonly<Record<DeskSheetLang, DeskSheetWords>> =
     stoppedStatus: "已停止",
     typedLiveHint: "新消息会在本次任务完成后由 {who} 阅读。",
     typedLiveQueued: "{who} 会在本次任务完成后阅读这条消息。",
-    typedNextHint: "{who} 接下来会阅读这条消息。",
+    typedNextHint: "新消息接下来会由 {who} 阅读。",
     typedNextQueued: "{who} 接下来会阅读这条消息。",
     typedRead: "{who} 已阅读。",
     doneSummaryOne: "1 步",
     doneSummaryMany: "{count} 步",
-    questionNotApproval: "这里的回答仅用于让团队继续处理。发送、发布或付款仍会先弹出卡片请你确认。",
   },
 };
 
