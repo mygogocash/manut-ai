@@ -3,7 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLang } from "../../i18n";
+import { setLang, t } from "../../i18n";
 import type { ApprovalChoice } from "../../lib/protocol";
 import { getStore, useStore, type ApprovalItem } from "../../state/store";
 import { resetAskDisplay } from "../../windows/askDisplay";
@@ -685,5 +685,35 @@ describe("GroupedReplyCard", () => {
     });
     expect(byId("card-batch-summary")!.textContent).toContain("All 2 sent");
     expect(byId("card-check-status")).toBeNull();
+  });
+
+  it("stays grouped when a language switch rewords only the LINE wrapper, and still flags a tampered command (item 380e)", async () => {
+    const w1 = "Yes, we deliver in 2 days.";
+    const w2 = "We open at 8:00 tomorrow.";
+    const connReply = (id: string, recipient: string, text: string, command: string, how: string): Over =>
+      replyEv(id, recipient, text, { words: undefined, revision: undefined, copy_text: text, command, how });
+    showBatch([
+      connReply("r1", "Khun Anong", w1, t("rt.op.linePush", { text: w1 }, "en"), t("rt.op.linePushHow", undefined, "en")),
+      connReply("r2", "Khun Beam", w2, t("rt.op.linePush", { text: w2 }, "en"), t("rt.op.linePushHow", undefined, "en")),
+    ]);
+    expect(byId("card-grouped-reply")).not.toBeNull();
+
+    // Switching to Thai with the exact translated wrapper keeps the card open and grouped.
+    act(() => {
+      setLang("th");
+      store().dispatch({ type: "ui.lang", lang: "th" });
+    });
+    tell(connReply("r1", "Khun Anong", w1, t("rt.op.linePush", { text: w1 }, "th"), t("rt.op.linePushHow", undefined, "th")));
+    tell(connReply("r2", "Khun Beam", w2, t("rt.op.linePush", { text: w2 }, "th"), t("rt.op.linePushHow", undefined, "th")));
+    expect(byId("card-grouped-reply")).not.toBeNull();
+    expect(byId("card-grouped-reply")!.textContent).not.toContain(t("card.batch.skippedChanged", undefined, "th"));
+
+    // A non-translation command change during a language switch is still flagged as externally changed.
+    act(() => {
+      setLang("ja");
+      store().dispatch({ type: "ui.lang", lang: "ja" });
+    });
+    tell(connReply("r1", "Khun Anong", w1, "DIFFERENT COMMAND", t("rt.op.linePushHow", undefined, "ja")));
+    expect(byId("card-grouped-reply")!.textContent).toContain(t("card.batch.skippedChanged", undefined, "ja"));
   });
 });
