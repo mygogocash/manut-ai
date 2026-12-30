@@ -390,6 +390,13 @@ export function ManutThread(props: ManutThreadProps) {
     setClearEpoch((n) => n + 1);
   }, []);
 
+  // Purge any leftover tab drafts belonging to another person as soon as any workspace identifies the active account,
+  // even when this person is only a helper and owns no companion workspace.
+  const activePerson = shop?.you ?? props.shops.find((w) => w.you)?.you ?? null;
+  useEffect(() => {
+    if (activePerson) purgeOtherPersonCompanionDrafts(activePerson);
+  }, [activePerson]);
+
   // Track active signed-in presence and clear drafts immediately on deliberate sign-out.
   useEffect(() => {
     if (props.signedOut) {
@@ -543,6 +550,7 @@ function Thread({
   // Why the last read of earlier messages failed. The messages already read stay; the button reads again, and scrolling
   // alone does not, so a failing read is not repeated on every scroll event.
   const [olderWhy, setOlderWhy] = useState<CompanionRefusal | null>(null);
+  const [olderResetAt, setOlderResetAt] = useState<number | undefined>(undefined);
   const [pending, setPending] = useState<readonly Pending[]>([]);
   // The text file going with the next message (item 343), in memory only until it is sent.
   const [file, setFile] = useState<Attachment | null>(null);
@@ -759,6 +767,7 @@ function Thread({
     setSwitch(null);
     setLoadingOlder(false);
     setOlderWhy(null);
+    setOlderResetAt(undefined);
     void openCompanion(api, shopId).then((read) => {
       if (gone || !mounted.current) return;
       if (read.ok) {
@@ -956,11 +965,15 @@ function Thread({
     }
     setLoadingOlder(true);
     setOlderWhy(null);
+    setOlderResetAt(undefined);
     void readOlder(api, shopId, was).then((read) => {
       if (!mounted.current || seq !== openSeq.current) return;
       if (!read.ok) {
         setLoadingOlder(false);
         setOlderWhy(read.why);
+        const resetAt =
+          read.resetAt ?? (read.retryAfter !== undefined ? nowRef.current + read.retryAfter * 1000 : undefined);
+        setOlderResetAt(resetAt);
         if (read.why === "signed_out" || read.why === "session_ended") {
           endSession(read.why);
         } else if (read.why === "owner_only") ownerOnly();
@@ -1013,10 +1026,11 @@ function Thread({
     }
     const sendCharId = again ? again.characterId : (characterId || undefined);
     const fromComposer = useComposerFile && !again;
+    const typedText = fromComposer ? text : sendText;
     if (fromComposer) {
-      inFlightSendRef.current = { key, text: sendText, hasFile: withFile !== null, fromComposer: true };
+      inFlightSendRef.current = { key, text: typedText, hasFile: withFile !== null, fromComposer: true };
       if (draftScopeRef.current) {
-        writeCompanionDraft(draftScopeRef.current, withFile ? { text: sendText, hadFile: true } : { text: sendText });
+        writeCompanionDraft(draftScopeRef.current, withFile ? { text: typedText, hadFile: true } : { text: typedText });
       }
     } else if (again) {
       inFlightSendRef.current = { key, text: sendText, hasFile: withFile !== null, fromComposer: false };
@@ -1058,14 +1072,16 @@ function Thread({
             // Definite refusal: restore typed draft text into the composer when the person has not started typing something
             // else, and keep the draft in tab-scoped sessionStorage (never storing attached file bytes).
             if (fromComposer && draftTextRef.current === "") {
-              restoredFromKeyRef.current = key;
-              draftTextRef.current = sendText;
-              setRestoreDraft({ seq: ++restoreSeq.current, text: sendText });
+              if (typedText !== "") {
+                restoredFromKeyRef.current = key;
+                draftTextRef.current = typedText;
+                setRestoreDraft({ seq: ++restoreSeq.current, text: typedText });
+              }
               if (draftScopeRef.current) {
-                writeCompanionDraft(draftScopeRef.current, withFile ? { text: sendText, hadFile: true } : { text: sendText });
+                writeCompanionDraft(draftScopeRef.current, withFile ? { text: typedText, hadFile: true } : { text: typedText });
               }
             } else if (draftScopeRef.current && draftTextRef.current === "") {
-              writeCompanionDraft(draftScopeRef.current, withFile ? { text: sendText, hadFile: true } : { text: sendText });
+              writeCompanionDraft(draftScopeRef.current, withFile ? { text: typedText, hadFile: true } : { text: typedText });
             }
           }
           if (stale) return;
@@ -1312,7 +1328,7 @@ function Thread({
               </button>
               {olderWhy && (
                 <p className="hint pf-flat" role="status" data-testid="companion-earlier-why">
-                  {olderWhy === "offline" ? w.olderOffline : w.why[olderWhy]}
+                  {olderWhy === "offline" ? w.olderOffline : refusalLine(s, safetyWords, olderWhy, olderResetAt, now)}
                 </p>
               )}
             </div>
