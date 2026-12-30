@@ -105,6 +105,7 @@ import { mfeed } from "./th/mfeed";
 import { mode } from "./th/mode";
 import { move } from "./th/move";
 import { mp } from "./th/mp";
+import { mpow } from "./th/mpow";
 import { nav } from "./th/nav";
 import { nc } from "./th/nc";
 import { needs } from "./th/needs";
@@ -321,6 +322,7 @@ export const th: Record<Key, string> = {
   ...mode,
   ...move,
   ...mp,
+  ...mpow,
   ...nav,
   ...nc,
   ...needs,

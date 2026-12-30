@@ -154,12 +154,17 @@ describe("U5 Member profile tabs and keyboard navigation", () => {
     });
     expect(host.querySelector('[data-testid="member-panel-powers"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="member-powers-safety"]')).not.toBeNull();
-    // Powers stay strictly read-only with no select, checkbox, or switch controls.
+    // No select, checkbox, or switch controls; read powers never render any control.
     expect(host.querySelectorAll("select, input[type=checkbox], [role=switch]")).toHaveLength(0);
-    // Write power (reply_customers) never renders "Can do directly".
+    const readRow = host.querySelector('[data-testid="member-power-read_orders"]')!;
+    expect(readRow.textContent).toContain("Nam can read orders.");
+    expect(readRow.querySelectorAll("button, select, input, [role=radio], [role=radiogroup], [role=switch]")).toHaveLength(0);
+    // Write power (reply_customers) shows a plain sentence and never renders "Can do directly" or "Allowed".
     const replyRow = host.querySelector('[data-testid="member-power-reply_customers"]')!;
+    expect(replyRow.textContent).toContain("Nam asks you first before replying to customers.");
     expect(replyRow.textContent).not.toContain("Can do directly");
-    expect(replyRow.textContent).toContain("Always asks first");
+    expect(replyRow.textContent).not.toContain("Allowed");
+    expect(replyRow.textContent).toContain("Asks first");
 
     act(() => {
       tablist.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));

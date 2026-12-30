@@ -106,6 +106,7 @@ import { move } from "./en/move";
 import { mfeed } from "./en/mfeed";
 import { alwoffer } from "./en/alwoffer";
 import { mp } from "./en/mp";
+import { mpow } from "./en/mpow";
 import { nav } from "./en/nav";
 import { nc } from "./en/nc";
 import { needs } from "./en/needs";
@@ -322,6 +323,7 @@ export const en = {
   ...mfeed,
   ...alwoffer,
   ...mp,
+  ...mpow,
   ...nav,
   ...nc,
   ...needs,

@@ -3,9 +3,51 @@ import { DEFAULT_ROSTER, type Capability, type Roster } from "./roster";
 /// What a person can say a member may do with one power: do it without asking, ask first, or never.
 export type PowerAnswer = "allowed" | "ask" | "never";
 
+/// The two answers a person may choose for a write power (sending, posting, paying, deleting or running a command):
+/// ask first or never. Allowed is never an option for a write.
+export type WriteChoice = "ask" | "never";
+
+/// The exact choices offered for any write power, in display order: Asks first and Never, never Allowed.
+export const WRITE_CHOICES: readonly WriteChoice[] = Object.freeze(["ask", "never"]);
+
 /// The capabilities of one member, in the order the roster lists them; none for a member the roster does not have.
 export function powersOf(member: string, roster: Roster = DEFAULT_ROSTER): readonly Capability[] {
   return roster.find((m) => m.id === member)?.capabilities ?? [];
+}
+
+/// The choices a screen may offer as a control for `c` today (item 386a):
+/// - A write power (sending, posting, paying, deleting, commands) offers ONLY `Asks first` and `Never`.
+/// - A read power offers no control (`[]`), because nothing in the app runs a read by its power yet.
+export function offeredChoices(c: Capability): readonly WriteChoice[] {
+  return c.access === "write" ? WRITE_CHOICES : [];
+}
+
+/// One power of a member with its effective answer and the exact controls a screen may show for it.
+export interface MemberPowerState {
+  readonly capability: Capability;
+  readonly answer: PowerAnswer;
+  readonly choices: readonly WriteChoice[];
+  readonly hasControl: boolean;
+}
+
+/// Each power of `member` in roster order with its effective answer and offered controls (`offeredChoices`).
+/// Writes offer only `["ask", "never"]` (`hasControl: true`) and never answer `"allowed"`; reads always stay
+/// `"allowed"` with `[]` (`hasControl: false`), because nothing runs a read by its power yet.
+export function memberPowerStates(
+  member: string,
+  choices?: unknown,
+  roster: Roster = DEFAULT_ROSTER,
+): readonly MemberPowerState[] {
+  return powersOf(member, roster).map((capability) => {
+    const offered = offeredChoices(capability);
+    const answer: PowerAnswer = capability.access === "read" ? "allowed" : chosenAnswer(capability, choices);
+    return {
+      capability,
+      answer,
+      choices: offered,
+      hasControl: offered.length > 0,
+    };
+  });
 }
 
 /// What a member does with a power today, when everything it needs is connected: a read is allowed, a write asks first. It is

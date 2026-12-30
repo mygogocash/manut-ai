@@ -39,12 +39,13 @@ describe("the member's page", () => {
     expect(has(html, "member-page")).toBe(true);
     expect(words(html.slice(html.indexOf('data-testid="member-role"')))).toContain("Customer replies");
     expect(has(html, "member-status")).toBe(true);
-    // a read is allowed, a write asks first; nothing here is a control that changes one
+    // plain sentences for every power: reads have no control, writes ask first, and nothing here renders a select or checkbox
     expect(has(html, "member-power-read_orders")).toBe(true);
-    expect(words(html)).toContain("Read orders Allowed");
-    expect(words(html)).toContain("Reply to customers Asks first");
+    expect(words(html)).toContain("Nam can read orders.");
+    expect(words(html)).toContain("Nam asks you first before replying to customers.");
     expect(html).not.toContain("<select");
     expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain('role="switch"');
     expect(has(html, "member-job")).toBe(true);
     expect(words(html)).toContain("Job a");
   });
