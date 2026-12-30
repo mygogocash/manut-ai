@@ -171,6 +171,11 @@
   line-height: var(--lh-cut, 1.5);
   overflow-wrap: anywhere;
 }
+.gv-done-title::before {
+  content: "·";
+  margin-right: 10px;
+  color: var(--aui-muted);
+}
 .dk-chat-working {
   flex: none;
   padding: 6px 20px;

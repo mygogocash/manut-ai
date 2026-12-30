@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 // Member's desk and around-the-desk tests (items 384a and 384d):
 // - Five-locale copy parity and wording hygiene (deskCopy.ts)
-// - Auto-open once when work starts, stay closed once dismissed (deskAutoOpen.ts + Timeline + CanvasHost)
-// - Page in hand, colleague headline, finished-step lookback + Back to now, and one known step = one step row
-// - True stopped state ("Stopped. Nothing was sent" only when unsent, never busy)
+// - Auto-open once when work starts, stay closed once dismissed, sign-out reset via forgetShop, workspace-switch guard,
+//   multi-fresh-job non-shadowing, and composer focus retention (initial auto-open AND auto-open over an already-mounted canvas)
+// - Page in hand (no raw developer tool strings), colleague headline (no duplicate step/summary/stopped rows),
+//   finished-step lookback + Back to now + clearing lookback on non-done step click + visible deduped step numbers
+// - Defense-in-depth maskSecrets across deskPageInHand, deskHeadline, and deskDoneTitle
+// - Truthful typed-while-working copy: never claims "{who} has read this." on Stop/fail/pause/proposed or live service,
+//   accurate recipient attribution (`job.askTo`), and `"approved"` stage alignment
 // - Completed one-line chat summary that reopens the desk
 // - DESK_MANY_ENABLED stays strictly false
-// - Around the desk (384d): questions to press with own words + non-approval boundary, draft results beside chat,
-//   and truthful live-service vs Practice copy for messages typed while a member works
+// - Around the desk (384d): pressable questions with Other + non-approval boundary (covering send/post/pay/delete)
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -15,17 +18,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Cards from "../chat/cards/Cards.slot";
 import { Timeline } from "../chat/parts/Timeline";
 import { setLang, type Lang } from "../i18n";
-import type { Bot, ChatOpenResult } from "../lib/protocol";
+import type { Bot } from "../lib/protocol";
 import { REPLAY_START, WRONG_START } from "../pages/jobActions";
 import * as runtime from "../runtime";
+import { forgetShop } from "../runtime/http";
 import type { Job, JobRow } from "../runtime/mission";
 import { getStore, type ClarifyItem } from "../state/store";
 import { CanvasHost } from "./CanvasHost";
 import { DESK_MANY_ENABLED, isDeskManyEnabled } from "./DeskMany";
-import { JobView } from "./JobCanvas";
-import { isDeskDismissed, markDeskAutoOpened, markDeskDismissed, resetDeskAutoOpen, shouldAutoOpenDesk } from "./deskAutoOpen";
+import { JobCanvas, JobView } from "./JobCanvas";
+import {
+  clearDeskAutoOpenPending,
+  isDeskAutoOpenPending,
+  isDeskDismissed,
+  markDeskAutoOpened,
+  markDeskDismissed,
+  resetDeskAutoOpen,
+  shouldAutoOpenDesk,
+} from "./deskAutoOpen";
 import { DESK_COPY, deskText, type DeskKey } from "./deskCopy";
-import { chatWorkingNotice, dedupeKnownSteps, deskHeadline, deskPageInHand, deskTypedNotice } from "./deskState";
+import { chatWorkingNotice, dedupeKnownSteps, deskDoneTitle, deskHeadline, deskPageInHand, deskTypedNotice } from "./deskState";
 import { canvasSteps } from "./steps";
 import { resetStopQueue } from "./stopQueue";
 
@@ -131,33 +143,43 @@ describe("deskCopy five-locale parity and wording rules (384a + 384d)", () => {
   });
 });
 
-describe("deskAutoOpen state rules (384a rule 1)", () => {
+describe("deskAutoOpen state rules and sign-out reset (384a rule 1)", () => {
   afterEach(() => resetDeskAutoOpen());
 
-  it("allows auto-open once per workspace/job and stays closed after dismiss", () => {
+  it("allows auto-open once per workspace/job, stays closed after dismiss, avoids dangling markers, and clears on forgetShop", async () => {
     expect(shouldAutoOpenDesk("shop-a", "job-1")).toBe(true);
-    markDeskAutoOpened("shop-a", "job-1");
+    markDeskAutoOpened("shop-a", "job-1", true);
     expect(shouldAutoOpenDesk("shop-a", "job-1")).toBe(false);
+    expect(isDeskAutoOpenPending("shop-a", "job-1")).toBe(true);
+    clearDeskAutoOpenPending("shop-a", "job-1");
+    expect(isDeskAutoOpenPending("shop-a", "job-1")).toBe(false);
     expect(isDeskDismissed("shop-a", "job-1")).toBe(false);
 
-    // Another workspace with the same job id is isolated.
-    expect(shouldAutoOpenDesk("shop-b", "job-1")).toBe(true);
+    // Passing didOpen = false records opened state without leaving a dangling pending focus marker.
+    markDeskAutoOpened("shop-b", "job-1", false);
+    expect(shouldAutoOpenDesk("shop-b", "job-1")).toBe(false);
+    expect(isDeskAutoOpenPending("shop-b", "job-1")).toBe(false);
 
     markDeskDismissed("shop-a", "job-1");
     expect(isDeskDismissed("shop-a", "job-1")).toBe(true);
     expect(shouldAutoOpenDesk("shop-a", "job-1")).toBe(false);
 
     // markDeskAutoOpened never downgrades a dismissal.
-    markDeskAutoOpened("shop-a", "job-1");
+    markDeskAutoOpened("shop-a", "job-1", false);
     expect(isDeskDismissed("shop-a", "job-1")).toBe(true);
 
-    resetDeskAutoOpen("shop-a");
+    // Sign-out / account switch via forgetShop clears all workspace state and pending focus markers.
+    markDeskAutoOpened("shop-c", "job-2", true);
+    expect(isDeskAutoOpenPending("shop-c", "job-2")).toBe(true);
+    await forgetShop();
+    expect(isDeskDismissed("shop-a", "job-1")).toBe(false);
     expect(shouldAutoOpenDesk("shop-a", "job-1")).toBe(true);
     expect(shouldAutoOpenDesk("shop-b", "job-1")).toBe(true);
+    expect(isDeskAutoOpenPending("shop-c", "job-2")).toBe(false);
   });
 });
 
-describe("deskState and JobView invariants (384a + 384d)", () => {
+describe("deskState, secret masking, and JobView invariants (384a + 384d)", () => {
   const noop = () => {};
 
   afterEach(() => {
@@ -171,11 +193,40 @@ describe("deskState and JobView invariants (384a + 384d)", () => {
     expect(isDeskManyEnabled(false)).toBe(false);
   });
 
-  it("shows one known step as strictly one step row and avoids repeating duplicate step rows", () => {
-    const oneStepJob = makeJob({
+  it("masks secrets across deskPageInHand, deskHeadline, and deskDoneTitle (defense-in-depth)", () => {
+    const fakeSecret = ["sk", "proj", "1234567890abcdefghijklmnop1234567890"].join("-");
+    const leakyJob = makeJob({
+      title: `Sync with ${fakeSecret}`,
+      summary: `Found token ${fakeSecret} in notes`,
+      goal: `Use ${fakeSecret}`,
       trace: [
         {
-          tool: "worker.run",
+          tool: "messages.read",
+          found: `Saw ${fakeSecret}`,
+          ms: 200,
+          costSatang: 0,
+          tokens: null,
+          result: "running",
+          saw: `Header Authorization: Bearer ${fakeSecret}`,
+        },
+      ],
+    });
+
+    const page = deskPageInHand(leakyJob, "Nam", null);
+    const headline = deskHeadline(leakyJob, dedupeKnownSteps(canvasSteps(leakyJob)), "Nam", page);
+    const doneTitle = deskDoneTitle({ title: leakyJob.title, stage: "checked" });
+
+    expect(page.content).not.toContain(fakeSecret);
+    expect(headline.text ?? "").not.toContain(fakeSecret);
+    expect(doneTitle ?? "").not.toContain(fakeSecret);
+  });
+
+  it("shows one known step as strictly one step row, omits raw tool IDs from DeskPage, and never duplicates step/summary text", () => {
+    const oneStepJob = makeJob({
+      summary: "",
+      trace: [
+        {
+          tool: "email.send × 3",
           found: "Checked waiting messages",
           ms: 400,
           costSatang: 0,
@@ -220,20 +271,26 @@ describe("deskState and JobView invariants (384a + 384d)", () => {
 
     expect(html.split('data-testid="canvas-step"').length - 1).toBe(1);
     expect(html).toContain('data-testid="desk-page"');
+    // Raw developer tool string stays out of the user-facing DeskPage card.
+    expect(html).not.toContain("email.send × 3");
     // Single step already holds the exact finding line, so no duplicated headline row is added.
     expect(html).not.toContain('data-testid="desk-headline"');
 
-    // Consecutive duplicate reports from a runtime collapse into one step row.
+    // Consecutive duplicate reports from a runtime collapse into one step row, and deduped lookback uses visible step number.
     const dupJob = makeJob({
       trace: [
-        { tool: "worker.run", found: "Checked waiting messages", ms: 400, costSatang: 0, tokens: null, result: "running" },
-        { tool: "worker.run", found: "Checked waiting messages", ms: 400, costSatang: 0, tokens: null, result: "running" },
+        { tool: "worker.run", found: "Checked waiting messages", ms: 400, costSatang: 0, tokens: null, result: "pass" },
+        { tool: "worker.run", found: "Checked waiting messages", ms: 400, costSatang: 0, tokens: null, result: "pass" },
+        { tool: "worker.run", found: "Prepared draft", ms: 300, costSatang: 0, tokens: null, result: "pass", saw: "Draft text" },
       ],
     });
-    expect(dedupeKnownSteps(canvasSteps(dupJob))).toHaveLength(1);
+    const deduped = dedupeKnownSteps(canvasSteps(dupJob));
+    expect(deduped).toHaveLength(2);
+    const lookback = deskPageInHand(dupJob, "Nam", deduped[1].rawIndex, 2);
+    expect(lookback.heading).toBe("Looking back at step 2");
   });
 
-  it("renders Page in hand, colleague headline, lookback with Back to now, and truthful stopped state", () => {
+  it("renders Page in hand, distinct colleague headline, lookback with Back to now, and single truthful stopped line", () => {
     const working = makeJob();
     const liveHtml = renderToStaticMarkup(
       <JobView
@@ -272,55 +329,16 @@ describe("deskState and JobView invariants (384a + 384d)", () => {
     expect(liveHtml).toContain('data-busy="true"');
     expect(liveHtml).toContain("Order #402 ships tomorrow morning with tracking.");
     expect(liveHtml).toContain('data-testid="desk-headline"');
-    expect(liveHtml).toContain("Writing reply for Ploy");
+    expect(liveHtml).toContain("Working on waiting customer questions.");
+    // Summary already appears as the colleague headline, so it is not duplicated below the steps.
+    expect(liveHtml).not.toContain('data-testid="job-summary"');
     expect(liveHtml.split('data-testid="canvas-step"').length - 1).toBe(2);
 
-    // Lookback on step 0 shows that step's snapshot and offers "Back to now".
-    const lookback = deskPageInHand(working, "Nam", 0);
-    expect(lookback.mode).toBe("lookback");
-    expect(lookback.busy).toBe(false);
-    expect(lookback.content).toBe("Customer Ploy asked when order #402 ships.");
-    const lookbackHtml = renderToStaticMarkup(
-      <JobView
-        load={{ kind: "ready", value: working }}
-        kind="job"
-        onKind={noop}
-        who="Nam"
-        nowMs={NOW}
-        onClose={noop}
-        onNeeds={noop}
-        onPauseAll={noop}
-        openStep={0}
-        onStep={noop}
-        lookbackStep={0}
-        onLookbackStep={noop}
-        allSteps={false}
-        onAllSteps={noop}
-        hood={false}
-        onHood={noop}
-        panel={null}
-        onPanel={noop}
-        wrong={WRONG_START}
-        onWrong={noop}
-        onTell={noop}
-        onRemember={noop}
-        replay={REPLAY_START}
-        onReplay={noop}
-        onOpenReplay={noop}
-        onAsk={async () => true}
-        onCopy={noop}
-        copy="idle"
-        onCopyDraft={noop}
-        copyDraft="idle"
-      />,
-    );
-    expect(lookbackHtml).toContain('data-testid="desk-back-to-now"');
-    expect(lookbackHtml).toContain("Back to now");
-    expect(lookbackHtml).toContain("Customer Ploy asked when order #402 ships.");
-
-    // Stopped job with unsent: true says "Stopped. Nothing was sent" and never looks busy.
+    // Stopped job with unsent: true says "Stopped. Nothing was sent" ONCE (not repeated in DeskPage heading) and never looks busy.
     const stoppedUnsent = makeJob({ stage: "cancelled", unsent: true });
-    const hUnsent = deskHeadline(stoppedUnsent, dedupeKnownSteps(canvasSteps(stoppedUnsent)), "Nam");
+    const stoppedPage = deskPageInHand(stoppedUnsent, "Nam", null);
+    const hUnsent = deskHeadline(stoppedUnsent, dedupeKnownSteps(canvasSteps(stoppedUnsent)), "Nam", stoppedPage);
+    expect(stoppedPage.heading).toBe("Last page in hand");
     expect(hUnsent.text).toBe("Stopped. Nothing was sent");
     expect(hUnsent.stopped).toBe(true);
     const stoppedHtml = renderToStaticMarkup(
@@ -356,7 +374,7 @@ describe("deskState and JobView invariants (384a + 384d)", () => {
       />,
     );
     expect(stoppedHtml).toContain('data-busy="false"');
-    expect(stoppedHtml).toContain("Stopped. Nothing was sent");
+    expect(stoppedHtml.split("Stopped. Nothing was sent").length - 1).toBe(1);
     expect(stoppedHtml).not.toContain("dk-live-dot");
 
     // Stopped job without unsent certainty says "Stopped" only.
@@ -364,13 +382,22 @@ describe("deskState and JobView invariants (384a + 384d)", () => {
     expect(deskHeadline(stoppedUncertain, dedupeKnownSteps(canvasSteps(stoppedUncertain)), "Nam").text).toBe("Stopped");
   });
 
-  it("uses true words for messages typed while a member works on live service vs Practice (384d)", () => {
+  it("uses true words for messages typed while a member works and never fabricates read receipts on live service (384d)", () => {
+    // Live service when askTo is the same member
     expect(deskTypedNotice({ working: true, liveService: true, who: "Nam", phase: "idle" })).toBe("Nam reads new messages after this job.");
     expect(deskTypedNotice({ working: true, liveService: true, who: "Nam", phase: "queued" })).toBe("Nam will read this after this job.");
-    expect(deskTypedNotice({ working: false, liveService: true, who: "Nam", phase: "read" })).toBe("Nam has read this.");
-    expect(deskTypedNotice({ working: false, liveService: true, who: "Nam", phase: "idle" })).toBeNull();
+    // Live service never claims "{who} has read this." even if phase were "read"
+    expect(deskTypedNotice({ working: false, liveService: true, who: "Nam", phase: "read" })).toBeNull();
+    // Live service when askTo routes to Manut (separate thread) attributes recipient accurately
+    expect(deskTypedNotice({ working: true, liveService: true, who: "Nam", askWho: "Manut", phase: "idle" })).toBe(
+      "New notes go to Manut in a new chat. Nam finishes this job first.",
+    );
+    expect(deskTypedNotice({ working: true, liveService: true, who: "Nam", askWho: "Manut", phase: "queued" })).toBe(
+      "Sent to Manut in a new chat. Nam finishes this job first.",
+    );
 
-    expect(deskTypedNotice({ working: true, liveService: false, who: "Nam", phase: "idle" })).toBe("Nam will read this next.");
+    // Practice mode: empty composer says "reads new messages next", after send says "will read this next", completed says "has read this".
+    expect(deskTypedNotice({ working: true, liveService: false, who: "Nam", phase: "idle" })).toBe("Nam reads new messages next.");
     expect(deskTypedNotice({ working: true, liveService: false, who: "Nam", phase: "queued" })).toBe("Nam will read this next.");
     expect(deskTypedNotice({ working: false, liveService: false, who: "Nam", phase: "read" })).toBe("Nam has read this.");
 
@@ -379,10 +406,11 @@ describe("deskState and JobView invariants (384a + 384d)", () => {
   });
 });
 
-describe("mounted auto-open-once, stay-closed, completed chat summary, and question cards (384a + 384d)", () => {
+describe("mounted auto-open focus preservation, lookback clearing, Stop-never-reads, and question cards (384a + 384d)", () => {
   let host: HTMLDivElement;
   let root: Root;
   let listedJobs: JobRow[] = [];
+  let jobById: Record<string, Job> = {};
 
   const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const settle = () =>
@@ -395,6 +423,7 @@ describe("mounted auto-open-once, stay-closed, completed chat summary, and quest
     resetDeskAutoOpen();
     resetStopQueue();
     listedJobs = [];
+    jobById = { [JOB_ID]: makeJob() };
     const store = getStore();
     store.dispatch({ type: "conn", status: "open" });
     store.dispatch({ type: "bots", bots: TEAM });
@@ -402,7 +431,7 @@ describe("mounted auto-open-once, stay-closed, completed chat summary, and quest
     store.dispatch({ type: "select", bot: "buddy" });
     store.dispatch({ type: "ui.thread", bot: "buddy", thread: "cht-desk" });
     vi.spyOn(store.actions, "missionJobs").mockImplementation(async () => ({ jobs: listedJobs }));
-    vi.spyOn(store.actions, "missionJob").mockImplementation(async () => makeJob());
+    vi.spyOn(store.actions, "missionJob").mockImplementation(async (id) => jobById[id] ?? makeJob({ id }));
     host = document.createElement("div");
     host.className = "stage on";
     document.body.append(host);
@@ -423,85 +452,198 @@ describe("mounted auto-open-once, stay-closed, completed chat summary, and quest
     vi.restoreAllMocks();
   });
 
-  it("auto-opens the desk once when fresh work starts in an active chat, stays closed after close, and folds to one summary line when done", async () => {
+  it("preserves chat composer focus on initial auto-open AND auto-open over an already-mounted canvas, while manual Watch focuses the canvas", async () => {
     const store = getStore();
-    const initialMessages: ChatOpenResult["messages"] = [{ id: "m1", role: "user", text: "Check delivery questions", ts: S - 10 }];
+    const fakeComposer = document.createElement("textarea");
+    fakeComposer.setAttribute("data-testid", "chat-composer-focus-probe");
+    document.body.append(fakeComposer);
+
+    try {
+      store.dispatch({
+        type: "chat.opened",
+        bot: CHAT,
+        now: NOW,
+        res: { session_id: "cht-desk", running: false, model: "m", provider: "p", reasoning: "", messages: [{ id: "m1", role: "user", text: "Hello", ts: S - 10 }] },
+      });
+
+      act(() =>
+        root.render(
+          <>
+            <Timeline bot={MANUT_CHAT} />
+            <CanvasHost />
+          </>,
+        ),
+      );
+      await settle();
+      fakeComposer.focus();
+      expect(document.activeElement).toBe(fakeComposer);
+
+      // Fresh work starts -> desk auto-opens once WITHOUT stealing focus from the chat composer.
+      listedJobs = [{ id: JOB_ID, title: "Replies about delivery dates", bot: "nam", stage: "working", at: S }];
+      act(() => {
+        store.dispatch({ type: "local.user", bot: CHAT, id: "local-1", text: "Reply to Ploy", now: NOW });
+        store.dispatch({
+          type: "send.ok",
+          bot: CHAT,
+          id: "local-1",
+          now: NOW,
+          given: {
+            line: { id: "cht-desk/m2", role: "assistant", text: "", ts: S, job: { id: JOB_ID, draft: false }, given: { kind: "reply", member: "nam" } },
+          },
+        });
+      });
+      await settle();
+
+      expect(store.getState().ui.canvas).toEqual({ kind: "job", job: JOB_ID });
+      expect(document.activeElement).toBe(fakeComposer);
+
+      // A second fresh job auto-opens while the canvas is ALREADY mounted -> focus STILL stays in the chat composer.
+      const JOB_2 = "desk-job-2";
+      jobById[JOB_2] = makeJob({ id: JOB_2, title: "Draft post", bot: "pim" });
+      listedJobs = [
+        ...listedJobs,
+        { id: JOB_2, title: "Draft post", bot: "pim", stage: "working", at: S + 1 },
+      ];
+      act(() => {
+        store.dispatch({ type: "local.user", bot: CHAT, id: "local-2", text: "Write post", now: NOW + 1000 });
+        store.dispatch({
+          type: "send.ok",
+          bot: CHAT,
+          id: "local-2",
+          now: NOW + 1000,
+          given: {
+            line: { id: "cht-desk/m3", role: "assistant", text: "", ts: S + 1, job: { id: JOB_2, draft: false }, given: { kind: "post", member: "pim" } },
+          },
+        });
+      });
+      await settle();
+
+      expect(store.getState().ui.canvas).toEqual({ kind: "job", job: JOB_2 });
+      expect(document.activeElement).toBe(fakeComposer);
+
+      // Closing the desk keeps it closed across polls; manual Watch click DOES move focus into the canvas.
+      act(() => q("canvas-close")!.click());
+      await settle();
+      expect(store.getState().ui.canvas).toBeNull();
+      expect(isDeskDismissed("shop-a", JOB_2)).toBe(true);
+
+      act(() => store.dispatch({ type: "bots", bots: [...TEAM] }));
+      await settle();
+      expect(store.getState().ui.canvas).toBeNull();
+
+      // Click Watch on the first line -> manual open moves focus into the canvas pane.
+      const watchBtn = host.querySelector<HTMLElement>('[data-job="desk-job-1"] [data-testid="given-way"]')!;
+      act(() => watchBtn.click());
+      await settle();
+      expect(store.getState().ui.canvas).toEqual({ kind: "job", job: JOB_ID });
+      expect(q("canvas")?.contains(document.activeElement)).toBe(true);
+
+      // Close, then finish both jobs -> compact one-line summary stays in chat and chat working notice clears.
+      act(() => q("canvas-close")!.click());
+      await settle();
+      listedJobs = [
+        { id: JOB_ID, title: "Replies about delivery dates", bot: "nam", stage: "checked", at: S + 25, tookSeconds: 25 },
+        { id: JOB_2, title: "Draft post", bot: "pim", stage: "checked", at: S + 26, tookSeconds: 20 },
+      ];
+      act(() => store.dispatch({ type: "bots", bots: [...TEAM] }));
+      await settle();
+
+      expect(host.querySelector<HTMLElement>('[data-job="desk-job-1"]')?.dataset.ended).toBe("true");
+      expect(q("given-done-title")?.textContent).toBe("Replies about delivery dates");
+      expect(q("given-time")?.textContent).toBe("Took 25 seconds");
+      expect(q("chat-working-notice")).toBeNull();
+    } finally {
+      fakeComposer.remove();
+    }
+  });
+
+  it("skips auto-open while switching workspaces and never lets a later dismissed fresh job shadow an earlier unopened fresh job", async () => {
+    const store = getStore();
+    const JOB_A = "fresh-a";
+    const JOB_B = "fresh-b";
+    markDeskDismissed("shop-a", JOB_B);
+
+    listedJobs = [
+      { id: JOB_A, title: "First job", bot: "nam", stage: "working", at: S },
+      { id: JOB_B, title: "Second dismissed job", bot: "pim", stage: "working", at: S + 1 },
+    ];
     store.dispatch({
       type: "chat.opened",
       bot: CHAT,
       now: NOW,
-      res: { session_id: "cht-desk", running: false, model: "m", provider: "p", reasoning: "", messages: initialMessages },
+      res: { session_id: "cht-desk", running: false, model: "m", provider: "p", reasoning: "", messages: [] },
     });
-
-    act(() =>
-      root.render(
-        <>
-          <Timeline bot={MANUT_CHAT} />
-          <CanvasHost />
-        </>,
-      ),
-    );
-    await settle();
-    expect(store.getState().ui.canvas).toBeNull();
-
-    // Fresh work starts from the user's request -> desk opens automatically once.
-    listedJobs = [{ id: JOB_ID, title: "Replies about delivery dates", bot: "nam", stage: "working", at: S }];
+    // Start switching workspace before adding fresh jobs -> must NOT auto-open mid-switch.
+    store.dispatch({ type: "shops.switching", to: "shop-b" });
     act(() => {
-      store.dispatch({ type: "local.user", bot: CHAT, id: "local-1", text: "Reply to Ploy", now: NOW });
+      store.dispatch({ type: "local.user", bot: CHAT, id: "u-a", text: "First", now: NOW });
       store.dispatch({
         type: "send.ok",
         bot: CHAT,
-        id: "local-1",
+        id: "u-a",
         now: NOW,
-        given: {
-          line: {
-            id: "cht-desk/m2",
-            role: "assistant",
-            text: "",
-            ts: S,
-            job: { id: JOB_ID, draft: false },
-            given: { kind: "reply", member: "nam" },
-          },
-        },
+        given: { line: { id: "cht-desk/ga", role: "assistant", text: "", ts: S, job: { id: JOB_A, draft: false }, given: { kind: "reply", member: "nam" } } },
+      });
+      store.dispatch({ type: "local.user", bot: CHAT, id: "u-b", text: "Second", now: NOW + 1000 });
+      store.dispatch({
+        type: "send.ok",
+        bot: CHAT,
+        id: "u-b",
+        now: NOW + 1000,
+        given: { line: { id: "cht-desk/gb", role: "assistant", text: "", ts: S + 1, job: { id: JOB_B, draft: false }, given: { kind: "post", member: "pim" } } },
       });
     });
-    await settle();
 
-    expect(store.getState().ui.canvas).toEqual({ kind: "job", job: JOB_ID });
-    expect(q("canvas")).not.toBeNull();
-    expect(q("desk-page")).not.toBeNull();
-    expect(q("chat-working-notice")).not.toBeNull();
-
-    // User closes the desk -> stays closed even when bots/jobs update.
-    act(() => q("canvas-close")!.click());
-    await settle();
-    expect(store.getState().ui.canvas).toBeNull();
-    expect(isDeskDismissed("shop-a", JOB_ID)).toBe(true);
-
-    act(() => store.dispatch({ type: "bots", bots: [...TEAM] }));
+    act(() => root.render(<Timeline bot={MANUT_CHAT} />));
     await settle();
     expect(store.getState().ui.canvas).toBeNull();
 
-    // Explicit Watch press reopens the desk.
-    act(() => q("given-way")!.click());
+    // Once switching completes, JOB_A (unopened) auto-opens even though JOB_B (later, dismissed) follows it.
+    act(() => store.dispatch({ type: "shops.switching", to: null }));
     await settle();
-    expect(store.getState().ui.canvas).toEqual({ kind: "job", job: JOB_ID });
+    expect(store.getState().ui.canvas).toEqual({ kind: "job", job: JOB_A });
+  });
 
-    // Close again, then complete the job -> compact one-line summary stays in chat with title + took time, and reopens desk.
-    act(() => q("canvas-close")!.click());
+  it("clears lookbackStep when clicking a non-done step after a finished step, and never claims read on Stop or failed transitions", async () => {
+    const store = getStore();
+    let currentJob = makeJob({ stage: "working" });
+    vi.spyOn(store.actions, "missionJob").mockImplementation(async () => currentJob);
+    vi.spyOn(store.actions, "missionStop").mockImplementation(async (job) => {
+      currentJob = makeJob({ stage: "cancelled", unsent: true });
+      return { job, already: false };
+    });
+    vi.spyOn(store.actions, "newThreadWith").mockResolvedValue({ thread: "t-ask-1", refused: null });
+
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: JOB_ID }} />));
     await settle();
-    listedJobs = [{ id: JOB_ID, title: "Replies about delivery dates", bot: "nam", stage: "checked", at: S + 25, tookSeconds: 25 }];
+
+    // Click finished step 0 -> lookback opens; then click active step 1 -> lookback clears cleanly.
+    const stepButtons = host.querySelectorAll<HTMLButtonElement>('[data-testid="canvas-step"] button');
+    expect(stepButtons).toHaveLength(2);
+    act(() => stepButtons[0].click());
+    await settle();
+    expect(q("desk-back-to-now")).not.toBeNull();
+    expect(q("desk-page")?.dataset.mode).toBe("lookback");
+
+    act(() => stepButtons[1].click());
+    await settle();
+    expect(q("desk-back-to-now")).toBeNull();
+    expect(q("desk-page")?.dataset.mode).toBe("live");
+
+    // Verify approved stage also displays the working notice.
+    currentJob = makeJob({ stage: "approved" });
     act(() => store.dispatch({ type: "bots", bots: [...TEAM] }));
     await settle();
 
-    expect(q("given-line")?.dataset.ended).toBe("true");
-    expect(q("given-done-title")?.textContent).toBe("Replies about delivery dates");
-    expect(q("given-time")?.textContent).toBe("Took 25 seconds");
-    expect(q("chat-working-notice")).toBeNull();
-
-    act(() => q("given-way")!.click());
+    // Stop the job while a note was queued -> NEVER falsely claims "Nam has read this."
+    currentJob = makeJob({ stage: "working" });
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: JOB_ID }} />));
     await settle();
-    expect(store.getState().ui.canvas).toEqual({ kind: "job", job: JOB_ID });
+    expect(q("desk-typed-notice")?.textContent).toBe("Nam reads new messages next.");
+    act(() => q("job-stop")!.click());
+    await settle();
+    expect(q("desk-typed-notice")).toBeNull();
+    expect(host.textContent).not.toContain("has read this");
   });
 
   it("shows live-service truthful notice in chat while a member works on http runtime (384d)", async () => {
@@ -563,10 +705,9 @@ describe("mounted auto-open-once, stay-closed, completed chat summary, and quest
     act(() => root.render(<Cards bot={CHAT} item={liveItem} />));
     await settle();
 
-    // Non-approval boundary is shown clearly on the question card.
-    expect(q("card-question-boundary")?.textContent).toContain("Anything sent, posted, or paid still asks on a card first.");
+    // Non-approval boundary explicitly covers sending, posting, paying, and deleting.
+    expect(q("card-question-boundary")?.textContent).toContain("Anything sent, posted, paid, or deleted still asks on a card first.");
 
-    // Choices and "Other…" for one's own words are both present.
     const buttons = [...host.querySelectorAll<HTMLButtonElement>(".iv-chip")];
     expect(buttons.map((b) => b.textContent)).toEqual([
       expect.stringContaining("Same-day courier"),
@@ -574,7 +715,6 @@ describe("mounted auto-open-once, stay-closed, completed chat summary, and quest
       expect.stringContaining("Other"),
     ]);
 
-    // Clicking a choice settles only clarify, never approval.
     act(() => buttons[0].click());
     await settle();
     expect(clarifySpy).toHaveBeenCalledTimes(1);

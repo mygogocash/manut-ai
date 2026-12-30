@@ -8,7 +8,7 @@ import type { Job } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
 import { threadKey } from "../threads/types";
 import { CanvasPane } from "./CanvasPane";
-import { consumeDeskAutoOpened, markDeskDismissed } from "./deskAutoOpen";
+import { clearDeskAutoOpenPending, isDeskAutoOpenPending, markDeskDismissed } from "./deskAutoOpen";
 import { DESK_MANY_ENABLED, DeskMany, isDeskManyEnabled } from "./DeskMany";
 import { JobCanvas, type CanvasEscapeControl } from "./JobCanvas";
 import { u3Text } from "../chat/u3Copy";
@@ -183,14 +183,12 @@ export function CanvasHost({
 
   const activeJobId = canvas?.job ?? null;
   const stopQueueVer = useStopQueueVersion();
-  // Capture once when a canvas transitions from closed -> open whether it opened automatically, so an auto-opened desk
-  // beside the chat does not steal keyboard focus away from the chat's box.
-  const autoFocusRef = useRef(true);
-  const prevCanvasJob = useRef<string | null>(null);
-  if (activeJobId !== prevCanvasJob.current) {
-    autoFocusRef.current = activeJobId ? !consumeDeskAutoOpened(shop, activeJobId) : true;
-    prevCanvasJob.current = activeJobId;
-  }
+  // Pure read during render (no render-phase mutation): whether this `(shop, job)` opened automatically so CanvasPane
+  // preserves chat-box focus; cleared in a commit effect keyed on both `shop` and `activeJobId`.
+  const autoOpened = activeJobId !== null && isDeskAutoOpenPending(shop, activeJobId);
+  useEffect(() => {
+    if (activeJobId) clearDeskAutoOpenPending(shop, activeJobId);
+  }, [shop, activeJobId]);
 
   const tabs = useMemo(() => (showTabs ? orderCanvasTabs(chatRefs, tabMeta) : []), [showTabs, chatRefs, tabMeta]);
   const bgAlerts = useMemo(
@@ -253,7 +251,7 @@ export function CanvasHost({
         s.closeCanvas();
       }}
       inert={inert}
-      autoFocus={autoFocusRef.current}
+      autoFocus={!autoOpened}
       shows={showMany ? `many:${refsKey}` : `${canvas.kind}:${canvas.job}`}
       onOver={report}
       onEscape={onEscape}
