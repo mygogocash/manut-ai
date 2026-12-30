@@ -1182,10 +1182,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 
-## Freefall (items 407 and 408)
+## Freefall (items 393, 407 and 408)
 
 Source: <https://github.com/walidboulanouar/freefall> at commit `b619728`. Adapted in
-`apps/desktop/src-tauri/src/computer/` (`stop.rs`, `capture.rs`, `privacy.rs`, `settle.rs`).
+`apps/desktop/src-tauri/src/computer/` (`places.json`, `places.rs`, `stop.rs`, `capture.rs`, `privacy.rs`, `settle.rs`).
 
 ```
 MIT License
@@ -1212,9 +1212,10 @@ SOFTWARE.
 ```
 
 
-## Opensky (item 408)
+## Opensky (items 392 and 408)
 
 Source: <https://github.com/saadkamal/opensky> at commit `6b91746`. Adapted in
+`packages/step-risk/src/words.json`, `apps/desktop/src-tauri/src/computer/risk.rs`, and
 `apps/desktop/src-tauri/src/computer/outcome.rs`.
 
 ```
