@@ -453,6 +453,7 @@ describe("mounted auto-open focus preservation, lookback clearing, Stop-never-re
   });
 
   it("preserves chat composer focus on initial auto-open AND auto-open over an already-mounted canvas, while manual Watch focuses the canvas", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
     const store = getStore();
     const fakeComposer = document.createElement("textarea");
     fakeComposer.setAttribute("data-testid", "chat-composer-focus-probe");
@@ -558,6 +559,7 @@ describe("mounted auto-open focus preservation, lookback clearing, Stop-never-re
   });
 
   it("skips auto-open while switching workspaces and never lets a later dismissed fresh job shadow an earlier unopened fresh job", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
     const store = getStore();
     const JOB_A = "fresh-a";
     const JOB_B = "fresh-b";
