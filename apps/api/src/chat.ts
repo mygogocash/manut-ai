@@ -49,6 +49,7 @@
 /// later turn carries a line in the file's place (`attachedLine`). It counts toward the conversation's ten files as a text
 /// file does.
 
+import { encodeHistoryEntry, HISTORY_VERSION, type HistoryEnded, type HistoryEntryV1 } from "@manut/agent-events";
 import { buildBuddyChat, hasUnstartedMark, type ChatAttached, type ChatFile, type ChatJob, type ChatUnstarted } from "@manut/agent-prompts";
 import { isCharacterId, sanitizeCharacter, type CharacterProfile } from "@manut/character-agents";
 // The app's one masker for keys (item 113 and item 121), the package the desktop and its shell's twin read too, so a key is
@@ -481,7 +482,13 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   // The thread went or filled while Buddy answered: the call is in the ledger, and the answer was not kept.
   if (kept.status !== 200) return json({ ...(await kept.json<object>()), callId: answered.callId }, kept.status);
   const exchange = await kept.json<{ thread: ThreadView; message: MessageView; answer: MessageView }>();
-  return json({ ...exchange, costSatang: answered.costSatang });
+  // Transitional dual payload (item 400): emit `entries` alongside `message`/`answer` while web/phone and older
+  // desktop builds still read the legacy fields; drop legacy fields once every client reads `entries` exclusively.
+  const entries = [
+    messageViewToHistoryEntry(exchange.thread.id, exchange.message),
+    messageViewToHistoryEntry(exchange.thread.id, exchange.answer, model),
+  ].filter((e): e is Record<string, unknown> => e !== null);
+  return json({ ...exchange, entries, costSatang: answered.costSatang });
 }
 
 /// The model Buddy answers this shop with (item 238i): the owner's choice when it is one the gateway still prices, else the
@@ -591,7 +598,73 @@ async function readThread(request: Request, url: URL, env: ChatEnv, tenant: stri
   const query = new URLSearchParams({ tenant, id });
   if (before !== null) query.set("before", before);
   if (limit !== null) query.set("limit", limit);
-  return answered(await tenantCall(env, tenant, `/chat/thread?${query.toString()}`).catch(() => null));
+  const res = await tenantCall(env, tenant, `/chat/thread?${query.toString()}`).catch(() => null);
+  if (!res || (res.status !== 200 && res.status !== 404)) {
+    await res?.body?.cancel();
+    return json({ error: "chat_unavailable" }, 503);
+  }
+  const body = await res.json<unknown>();
+  if (res.status === 200 && isRecord(body) && isRecord(body.thread) && typeof body.thread.id === "string" && Array.isArray(body.messages)) {
+    const threadId = body.thread.id;
+    // Transitional dual payload (item 400): keep `messages` alongside `entries` until all web/phone/desktop readers
+    // consume `entries` alone.
+    const entries = (body.messages as MessageView[])
+      .map((m) => messageViewToHistoryEntry(threadId, m))
+      .filter((e): e is Record<string, unknown> => e !== null);
+    return json({ ...body, entries }, 200);
+  }
+  return json(body, res.status);
+}
+
+function historyEndedOf(stopReason: string | undefined): HistoryEnded {
+  if (stopReason === "max_tokens") return "cut";
+  if (stopReason === "refusal") return "failed";
+  return "whole";
+}
+
+function modelMakerOf(modelName: string): string {
+  if (modelName.startsWith("claude-")) return "anthropic";
+  if (modelName.startsWith("gpt-")) return "openai";
+  if (modelName.startsWith("gemini-")) return "google";
+  return "manut";
+}
+
+/// Maps one stored server `MessageView` onto the shared `HistoryEntryV1` wire contract on the way out (item 400),
+/// without changing what TenantObject stores. A job-given message with no text emits `what.type: "job"` so a generic
+/// `HistoryEntryV1` reader keeps it intact and draws nothing for it.
+export function messageViewToHistoryEntry(chatId: string, m: MessageView, modelName?: string): Record<string, unknown> | null {
+  const match = MESSAGE_ID.exec(m.id);
+  if (!match) return null;
+  const seq = Number(match[1]);
+  const at = Date.parse(m.at);
+  if (!Number.isSafeInteger(seq) || seq < 1 || Number.isNaN(at) || at < 0) return null;
+  const isOwner = m.from === "owner";
+  const by: HistoryEntryV1["by"] = isOwner ? { kind: "owner" } : { kind: "member", id: "buddy" };
+  const job = m.job;
+  const isJobOnly = !isOwner && !m.text.trim() && job !== undefined;
+  const what: HistoryEntryV1["what"] = isJobOnly
+    ? {
+        type: "job",
+        unknown: true,
+        raw: { type: "job", kind: job.kind, member: job.member, taskId: job.taskId },
+      }
+    : {
+        type: "message",
+        text: m.text,
+        ...(!isOwner ? { ended: historyEndedOf(m.stopReason) } : {}),
+      };
+  const entry: HistoryEntryV1 = {
+    v: HISTORY_VERSION,
+    id: `${chatId}/${m.id}`,
+    chat: chatId,
+    seq,
+    at,
+    place: "cloud",
+    by,
+    what,
+    ...(!isOwner && !isJobOnly && modelName ? { model: { road: "manut", maker: modelMakerOf(modelName), name: modelName } } : {}),
+  };
+  return encodeHistoryEntry(entry);
 }
 
 /// The three removal steps: open the exact ask, settle the owner's yes/no, then consume its matching yes. The shop's
@@ -791,16 +864,6 @@ async function generateThreadTitle(request: Request, url: URL, env: ChatEnv, fla
   if (applied.status !== 200) return json({ ...(await applied.json<object>()), callId: answered.callId }, applied.status);
   const done = await applied.json<{ thread: ThreadView; generated: boolean }>();
   return json({ ...done, costSatang: answered.costSatang });
-}
-
-/// What the shop's object answered to a read or a removal of one thread: the thread, or 404 `thread_not_found`. Anything
-/// else is the object failing.
-async function answered(response: Response | null): Promise<Response> {
-  if (!response || (response.status !== 200 && response.status !== 404)) {
-    await response?.body?.cancel();
-    return json({ error: "chat_unavailable" }, 503);
-  }
-  return json(await response.json(), response.status);
 }
 
 /// Preserve the removal gate's refusal codes for the desktop, while unexpected object failures fail closed.

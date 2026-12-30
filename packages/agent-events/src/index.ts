@@ -20,4 +20,5 @@ export * from "./timeline";
 export * from "./task";
 export * from "./document";
 export * from "./events";
+export * from "./history";
 export * from "./reducer";

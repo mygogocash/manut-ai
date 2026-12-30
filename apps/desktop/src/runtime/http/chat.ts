@@ -47,8 +47,10 @@
 //   words have all of the 8,000 characters. Reading a conversation back draws a message sent on with its mark in front, from its
 //   `sentOnFrom`, and hides the reach block of an answer to a message that carried the note (`noted`), since its card was the place for it.
 import { decodeRequest, toKnownRequest } from "@manut/approval-core";
+import { HISTORY_VERSION } from "@manut/agent-events";
 import { recordDurableThread } from "../../app/durableThreads";
 import { dayTime } from "../../app/time";
+import { decodeHistoryEntries, historyEntriesToMsgs, type HistoryEntryV1, type HistoryOverlay } from "../historyReader";
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
 import type { AttachResult, BridgeEvent, Msg, OpResult, ShopRole, ShopRow } from "../../lib/protocol";
@@ -282,12 +284,17 @@ export function decodeExchange(json: unknown): { thread: ChatThreadView; message
  *  message left out would not be the conversation. `next` is the id the page before this one is asked with, null at the first message;
  *  an answer with no `next`, or one that is not a message id, is not read as the end of the conversation, which would hide its older
  *  messages without saying so. */
-export function decodeChatPage(json: unknown): { thread: ChatThreadView; messages: ChatMessageView[]; next: string | null } | null {
+export function decodeChatPage(json: unknown): { thread: ChatThreadView; messages: ChatMessageView[]; entries?: HistoryEntryV1[]; next: string | null } | null {
   if (!isObj(json) || !Array.isArray(json.messages)) return null;
   const thread = decodeChatThread(json.thread);
   const messages = json.messages.map(decodeChatMessage);
   const next = json.next === null ? null : typeof json.next === "string" && API_ID.test(json.next) ? json.next : undefined;
   if (!thread || next === undefined || !messages.every((m): m is ChatMessageView => m !== null)) return null;
+  if (json.entries !== undefined) {
+    const entries = decodeHistoryEntries(json.entries);
+    if (!entries) return null;
+    return { thread, messages, entries, next };
+  }
   return { thread, messages, next };
 }
 
@@ -636,7 +643,7 @@ export class BuddyChat {
     const page = decodeChatPage(answer.json);
     if (!page) throw new OpError("unavailable", t("rt.chat.unreadable"));
     const conv = this.remember(shop.id, page.thread, known?.id);
-    return openOf(conv, page.messages, page.next);
+    return openOf(conv, page.messages, page.next, page.entries);
   }
 
   /** `thread.older` of a conversation: the messages before `before` (the cursor `open` or the last older page gave), a page of
@@ -657,7 +664,7 @@ export class BuddyChat {
     }
     const page = decodeChatPage(answer.json);
     if (!page) throw new OpError("unavailable", t("rt.chat.unreadable"));
-    return { messages: shownMessages(known.api, page.messages), older: page.next };
+    return { messages: shownMessages(known.api, page.messages, page.entries), older: page.next };
   }
 
   /** Opens a request naming the displayed conversation. No answer is chosen until the confirmation's press. */
@@ -1181,36 +1188,65 @@ function rowOf(conv: Conversation): ThreadRow {
  *  the block leaves no message, as it left no bubble then). Any other answer keeps every word Buddy wrote. A message with no words that
  *  names a job (item 383c3a) is the line where the request before it was given to a member of the team: a row with no text, its `job`
  *  and its `given`. Words that Buddy did write are always the answer, so a job beside them is left out and the words are not. */
-function shownMessages(api: string, messages: ChatMessageView[]): ThreadOpenResult["messages"] {
-  const out: ThreadOpenResult["messages"] = [];
+function shownMessages(api: string, messages: ChatMessageView[], entries?: readonly HistoryEntryV1[]): ThreadOpenResult["messages"] {
+  const overlay = new Map<string, HistoryOverlay>();
   let noted = false;
   for (const m of messages) {
     const id = `${api}/${m.id}`;
-    const ts = m.at / 1000;
     if (m.from === "owner") {
       noted = m.noted === true;
-      out.push({ id, role: "user", text: m.sentOnFrom === undefined ? m.text : fromChatText(m.sentOnFrom, m.text), ts,
-        ...(m.file ? { files: [m.file] } : {}) });
+      overlay.set(id, {
+        text: m.sentOnFrom === undefined ? m.text : fromChatText(m.sentOnFrom, m.text),
+        ...(m.file ? { files: [m.file] } : {}),
+      });
       continue;
     }
     const text = noted ? hideReachBlocks(answerText(m)) : answerText(m);
     noted = false;
-    if (text.trim()) out.push({ id, role: "assistant", text, ts });
-    else if (m.job) out.push({ id, role: "assistant", text: "", ts, job: { id: m.job.taskId, draft: false }, given: { kind: m.job.kind, member: m.job.member } });
+    if (text.trim()) {
+      overlay.set(id, { text });
+    } else if (m.job) {
+      overlay.set(id, { hidden: true, job: { id: m.job.taskId, draft: false }, given: { kind: m.job.kind, member: m.job.member } });
+    } else {
+      overlay.set(id, { hidden: true });
+    }
   }
-  return out;
+  const source: readonly HistoryEntryV1[] =
+    entries ??
+    messages.map((m, idx): HistoryEntryV1 => {
+      const id = `${api}/${m.id}`;
+      const match = /^m([1-9][0-9]*)$/.exec(m.id);
+      const seq = match ? Number(match[1]) : idx + 1;
+      const isOwner = m.from === "owner";
+      const isJobOnly = !isOwner && !m.text.trim() && m.job !== undefined;
+      return {
+        v: HISTORY_VERSION,
+        id,
+        chat: api,
+        seq,
+        at: m.at,
+        place: "cloud",
+        by: isOwner ? { kind: "owner" } : { kind: "member", id: "buddy" },
+        what: isJobOnly
+          ? { type: "job", unknown: true, raw: { type: "job", kind: m.job!.kind, member: m.job!.member, taskId: m.job!.taskId } }
+          : { type: "message", text: m.text },
+      };
+    });
+  // Server threads return committed exchanges; pass `running: true` so legacy server views keep exact message shape
+  // while sharing the one `HistoryEntryV1` reader (dropping unknown `what.type` entries unless overlaid with `given`).
+  return historyEntriesToMsgs(source, { running: true, overlay });
 }
 
 /** A conversation as `thread.open` gives it. `older` is the API's cursor for the messages before these, which Show older reads
  *  (`thread.older`); it is left out when these are the first messages, or none have been read. */
-function openOf(conv: Conversation, messages: ChatMessageView[], older: string | null = null): ThreadOpenResult {
+function openOf(conv: Conversation, messages: ChatMessageView[], older: string | null = null, entries?: readonly HistoryEntryV1[]): ThreadOpenResult {
   const api = conv.api ?? conv.id;
   return {
     thread: conv.id,
     session_id: conv.id,
     title: conv.title,
     cwd: "",
-    messages: shownMessages(api, messages),
+    messages: shownMessages(api, messages, entries),
     running: false,
     model: "",
     provider: "",

@@ -30,6 +30,7 @@ import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/
 import { type ImportFound } from "../importPast/offer";
 import { inTauri } from "../lib/tauri";
 import type { OwnKeyHost } from "../runtime/ownKey";
+import type { ChatLogHost } from "../runtime/localChatLog";
 import { TauriHost } from "./host.tauri";
 import { MockHost } from "./host.mock";
 import type { LaneStart } from "./host.mock";
@@ -592,7 +593,7 @@ export type { MockCall, LaneStart, MockGlobals, MockDaemon } from "./host.mock";
 declare const __MANUT_MOCKS__: boolean | undefined;
 const INCLUDE_MOCKS = typeof __MANUT_MOCKS__ === "boolean" ? __MANUT_MOCKS__ : true;
 
-let host: (SessionHost & BuddyHost & OwnKeyHost) | null = null;
-export function getHost(): SessionHost & BuddyHost & OwnKeyHost {
+let host: (SessionHost & BuddyHost & OwnKeyHost & ChatLogHost) | null = null;
+export function getHost(): SessionHost & BuddyHost & OwnKeyHost & ChatLogHost {
   return (host ??= !INCLUDE_MOCKS || inTauri() ? new TauriHost() : new MockHost());
 }

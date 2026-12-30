@@ -200,6 +200,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@manut/agent-events':
+        specifier: workspace:*
+        version: link:../../packages/agent-events
       '@manut/agent-prompts':
         specifier: workspace:*
         version: link:../../packages/agent-prompts
@@ -270,6 +273,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@manut/agent-events':
+        specifier: workspace:*
+        version: link:../../packages/agent-events
       '@manut/agent-prompts':
         specifier: workspace:*
         version: link:../../packages/agent-prompts

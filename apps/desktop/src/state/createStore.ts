@@ -146,7 +146,7 @@ export interface Actions {
   init(): Promise<void>;
   /** Revisit a place opened in this run. Only the view moves; no bridge operation or queued message runs. */
   navigateHistory(step: -1 | 1): void;
-  selectBot(bot: string): Promise<void>;
+  selectBot(bot: string, behind?: boolean): Promise<void>;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. While a turn runs, `how`
    *  says whether it waits for the turn or is steered in (chat/box/keys.ts; absent: Settings' choice). `mayGive`: a person typed these words
@@ -535,6 +535,9 @@ export interface Actions {
   hideThread(bot: string, thread: string): void;
   /** Restores a pending-delete thread to its original position after Undo or a failed delete commit (item 368). */
   restoreThread(bot: string, thread: string): void;
+  /** Show older, in a bot's main chat when its runtime pages messages (local chats on this computer, item 400): reads
+   *  the page before the oldest message the chat shows, from `Chat.older`, and puts it above. */
+  chatOlder(bot: string): Promise<void>;
   /** Show older, in a conversation of a runtime that pages its messages (the connected runtime, item 102l-6): reads the page before the
    *  oldest message the chat shows, from the cursor the chat holds (`Chat.older`), and puts it above. Nothing happens when the chat holds
    *  no cursor. Rejects with the runtime's refusal in its own words, and the chat is as it was. */
@@ -1975,7 +1978,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         opts.onEvent?.(ev.session ? { ...ev, bot: folderKey(ev.bot, ev.session) } : ev, state);
         for (const fn of [...eventFns]) fn(ev);
         if (ev.event === "elsewhere.update") void loadElsewhere(ev.bot);
-        if (ev.event === "turn.end") pruneHeld(ev.session ? folderKey(ev.bot, ev.session) : ev.bot);
+        if (ev.event === "turn.end") {
+          const chatKey = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
+          pruneHeld(chatKey);
+          if (ev.outcome === "error" && typeof ev.unsent_text === "string" && ev.unsent_text.trim() && !goneThreads.has(chatKey)) {
+            const currentShop = shopOf();
+            const targetShop = typeof ev.shop === "string" ? ev.shop : currentShop;
+            const typed = getDraft(chatKey, targetShop).trim();
+            const back = typed ? `${ev.unsent_text}\n${typed}` : ev.unsent_text;
+            if (cutDraft(back) === back) setDraft(chatKey, back, targetShop);
+            else putWordsBack(chatKey, [ev.unsent_text], typed, targetShop);
+            if (targetShop === currentShop) {
+              dispatch({ type: "ui.draft", bot: chatKey, text: cutDraft(back) === back ? back : getDraft(chatKey, targetShop) });
+            }
+            if (ev.error) dispatch({ type: "error", message: ev.error });
+          }
+        }
         // After a turn the person pointed at a thread, re-read the places so the bot's new reply shows there.
         if (ev.event === "turn.end" && lastUserReplied(state, ev.bot)) void loadElsewhere(ev.bot);
         if (ev.event === "routine.ran") void loadRoutines(ev.bot);
@@ -3203,6 +3221,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     restoreThread(bot, thread) {
       dispatch({ type: "thread.restore", bot, thread });
+    },
+    async chatOlder(bot) {
+      const chat = state.chats[bot];
+      const before = chat?.older;
+      if (!before) return;
+      const chatId = chat.sessionId || `main-${bot}`;
+      const shop = shopOf();
+      const gen = draftGen();
+      const res = await threadReq("thread.older", { bot, thread: chatId, before });
+      const nowChat = state.chats[bot];
+      if (
+        !nowChat ||
+        nowChat.older !== before ||
+        (nowChat.sessionId || `main-${bot}`) !== chatId ||
+        shopOf() !== shop ||
+        draftGen() !== gen
+      ) {
+        return;
+      }
+      dispatch({ type: "chat.older", bot, messages: res.messages, older: res.older });
     },
     async threadOlder(bot, thread) {
       const key = threadKey(bot, thread);
