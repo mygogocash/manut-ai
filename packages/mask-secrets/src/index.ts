@@ -278,7 +278,15 @@ function unended(text: string, from: number): boolean {
 const SPLIT = spec.split.map(([p, n]) => [new RegExp(p as string, "g"), n as number] as const);
 const TOKENS = compile(spec.tokens);
 const WORD = compile(spec.word);
-const KEPT = spec.kept.map(([p, f]) => compile(p as string, f as string));
+const NAMES_RE = new RegExp(spec.names, "i");
+const KEPT = spec.kept.map(([p, f]) => {
+  const pattern = p ?? "";
+  const rx = compile(pattern, f);
+  // Pre-check required literals / `{names}` to avoid quadratic regex backtracking on long non-matching text.
+  const required: readonly string[] = pattern.includes("://") && pattern.includes("(@)") ? ["://", "@"] : [];
+  const needsNames = pattern.includes("{names}");
+  return [rx, required, needsNames] as const;
+});
 const ASSIGNED = compile(spec.assigned, "i");
 const EDGE = new RegExp(spec.edge);
 const NEEDS = new RegExp(spec.needs);
@@ -523,8 +531,16 @@ function masked(text: string, spans: boolean): { text: string; spans: MaskSpan[]
   maskWhole(tr);
   for (const [rx, n] of SPLIT) tr.pass(rx, (_, [body]) => splitToken(body as string, n));
   tr.pass(TOKENS, (m, args) => (alone(m, at(args)) && keyShaped(m) ? ["", ""] : null));
-  for (const rx of KEPT) tr.pass(rx, (_, [before, secret, after]) => (aKey(secret as string) ? [before as string, after as string] : null));
-  tr.pass(ASSIGNED, (m, [name]) => (aKey(m.slice((name as string).length + 1)) ? [`${name as string}=`, ""] : null));
+  let hasNames: boolean | null = null;
+  const textHasNames = () => (hasNames ??= NAMES_RE.test(tr.text));
+  for (const [rx, required, needsNames] of KEPT) {
+    if (needsNames && !textHasNames()) continue;
+    if (required.some((lit) => !tr.text.includes(lit))) continue;
+    tr.pass(rx, (_, [before, secret, after]) => (aKey(secret as string) ? [before as string, after as string] : null));
+  }
+  if (textHasNames()) {
+    tr.pass(ASSIGNED, (m, [name]) => (aKey(m.slice((name as string).length + 1)) ? [`${name as string}=`, ""] : null));
+  }
   return { text: tr.text, spans: (tr.segs ?? []).filter((s) => s.masked).map((s) => ({ from: s.orig[0], to: s.orig[1] })) };
 }
 
@@ -534,12 +550,16 @@ function commandLine(line: string): string {
   maskWhole(whole, true);
   line = whole.text;
   line = line.replace(WORD, (m: string, ...args: unknown[]) => (alone(m, at(args)) && !inPath(m, at(args)) && keyShaped(m) ? spec.mask : m));
-  for (const rx of KEPT) {
+  const hasNames = NAMES_RE.test(line);
+  for (const [rx, required, needsNames] of KEPT) {
+    if (needsNames && !hasNames) continue;
+    if (required.some((lit) => !line.includes(lit))) continue;
     line = line.replace(rx, (m: string, before: string, secret: string, after: string) => {
       const n = aKey(secret) && !secret.includes(spec.mask) ? upTo(secret) : 0;
       return n ? `${before}${spec.mask}${secret.slice(n)}${after}` : m;
     });
   }
+  if (!hasNames) return line;
   return line.replace(ASSIGNED, (m: string, name: string) => {
     const value = m.slice(name.length + 1);
     const n = aKey(value) && !value.includes(spec.mask) ? upTo(value) : 0;

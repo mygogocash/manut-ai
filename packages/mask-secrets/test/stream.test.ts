@@ -290,6 +290,71 @@ describe("createStreamMasker: incremental streaming, key blocks, and 32 KiB cap"
     expect(m4.push("more")).toBe("");
     expect(m4.flush()).toBe("");
   });
+  it("holds parity on U+2028/U+2029 line separators followed by leading spaces or YAML dashes before ^-anchored secrets", () => {
+    const chunkedCases: readonly (readonly string[])[] = [
+      ["a\u2028  password: secret", "\n"],
+      ["a\u2028  p", "assword: secret\n"],
+      ["\u2028- password: secret", "\n"],
+      ["a\u2029  \"secret\" = abc12345", "\n"],
+      ["hello\u2028  password = SuperSecret123456", "\n"],
+      ["hello\u2029  password = SuperSecret123456", "\n"],
+      ["\u2029- password: secret", "\n"],
+      ["a\u2029  p", "assword: secret\n"],
+      ["hello ", "\u2028  password: secret", "\n"],
+      ["hello ", "\u2028  - secret: topsecret123", "\n"],
+    ];
+
+    for (const chunks of chunkedCases) {
+      const whole = chunks.join("");
+      const expected = maskSecrets(whole);
+      expect(expected).toContain(MASK);
+      expect(runStream(chunks).out, `chunks=${JSON.stringify(chunks)}`).toBe(expected);
+      expect(runStream(oneCharChunks(whole)).out, `1-char=${JSON.stringify(whole)}`).toBe(expected);
+      for (let at = 0; at <= whole.length; at += 1) {
+        expect(runStream([whole.slice(0, at), whole.slice(at)]).out, `split ${at}: ${JSON.stringify(whole)}`).toBe(expected);
+      }
+    }
+  });
+
+  it("handles open key blocks over thousands of lines and pathological scheme prefixes in bounded linear time", () => {
+    // 1. Open private key block followed by 5,000 short lines pushed line-by-line (linear, not O(M^3)).
+    const line = "MIIEvQIBADANBgkq\n";
+    const linesCount = 5_000;
+    const begin = `${synthetic.pemBegin("RSA ")}\n`;
+    const end = `${synthetic.pemEnd("RSA ")}\n`;
+    const startBlock = performance.now();
+    const blockMasker = createStreamMasker({ maxHoldBytes: 1_000_000 });
+    let blockOut = blockMasker.push(begin);
+    for (let i = 0; i < linesCount; i += 1) {
+      blockOut += blockMasker.push(line);
+    }
+    blockOut += blockMasker.push(end);
+    blockOut += blockMasker.flush();
+    const blockMs = performance.now() - startBlock;
+    expect(blockMasker.expired).toBe(false);
+    expect(blockOut).toBe(`${MASK}\n`);
+    expect(blockMs).toBeLessThan(1_000);
+
+    // 2. Repeated `a-` prefix followed by ` ://` (no quadratic regex backtracking).
+    const pathological = `${"a-".repeat(10_000)} ://`;
+    const startScheme = performance.now();
+    const schemeRes = runStream([pathological.slice(0, 10_000), pathological.slice(10_000)]);
+    const schemeMs = performance.now() - startScheme;
+    expect(schemeRes.out).toBe(maskSecrets(pathological));
+    expect(schemeRes.expired).toBe(false);
+    expect(schemeMs).toBeLessThan(1_000);
+  });
+
+  it("validates maxHoldBytes so non-finite or non-positive values fall back safely to STREAM_MASK_HOLD_MAX", () => {
+    const key = synthetic.anthropic();
+    for (const invalid of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0, -1, 0.5]) {
+      const m = createStreamMasker({ maxHoldBytes: invalid });
+      const out = m.push(`${" ".repeat(STREAM_MASK_HOLD_MAX)}${key}`);
+      expect(m.expired, `maxHoldBytes=${String(invalid)}`).toBe(true);
+      expect(out, `maxHoldBytes=${String(invalid)}`).toBe(`${MASK}\n`);
+      expect(m.flush()).toBe("");
+    }
+  });
 });
 
 describe("auditStreamMaskerSpec: structural meta-test for secrets.json coverage", () => {
@@ -341,5 +406,19 @@ describe("auditStreamMaskerSpec: structural meta-test for secrets.json coverage"
     };
     const result = auditStreamMaskerSpec(mutated);
     expect(result.ok).toBe(false);
+  });
+
+  it("FAILS when a word-mode pattern or single-line negated class can cross a lone carriage return (\\r)", () => {
+    const withLoneCr: StreamMaskerSpec = {
+      ...spec,
+      whole: [...spec.whole, ["\\bCRSECRET\\r[A-Za-z0-9]{12,}", "", "word"]],
+    };
+    expect(auditStreamMaskerSpec(withLoneCr).ok).toBe(false);
+
+    const missingCrInNegated: StreamMaskerSpec = {
+      ...spec,
+      whole: [...spec.whole, ["\\bCRNEG=[^\\n]{12,}", "", "word"]],
+    };
+    expect(auditStreamMaskerSpec(missingCrInNegated).ok).toBe(false);
   });
 });

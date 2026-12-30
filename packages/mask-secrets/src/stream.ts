@@ -43,6 +43,16 @@ interface PatternFacts {
   matchesAsciiSpace: boolean;
   matchesNonAscii: boolean;
   usesLineAnchor: boolean;
+  isCrOnly: boolean;
+  trailingCr: boolean;
+  isLfOnly: boolean;
+  isEndAnchor: boolean;
+}
+
+interface TriggerMatcher {
+  readonly key: string;
+  earliest(line: string): number;
+  test(line: string): boolean;
 }
 
 interface KeptHoldRule {
@@ -50,13 +60,71 @@ interface KeptHoldRule {
   flags: string;
   mode: "word" | "line" | "multiline";
   holdLines: number;
-  trigger?: (table: StreamMaskerSpec) => RegExp;
+  trigger?: (table: StreamMaskerSpec) => TriggerMatcher;
 }
 
 interface SplitHoldRule {
   pattern: string;
   holdLines: number;
+  trigger: TriggerMatcher;
 }
+
+// ---------------------------------------------------------------------------
+// Trigger helpers (guaranteed linear-time matching, single source of truth)
+// ---------------------------------------------------------------------------
+
+function regexTrigger(key: string, rx: RegExp): TriggerMatcher {
+  return {
+    key,
+    earliest(line: string): number {
+      const m = rx.exec(line);
+      return m ? m.index : Infinity;
+    },
+    test(line: string): boolean {
+      return rx.test(line);
+    },
+  };
+}
+
+/** Linear-time finder for the earliest `\b[a-z][a-z0-9+.-]*://` URI scheme start in `line` (or `Infinity`), avoiding
+ *  quadratic regex backtracking on inputs like `"a-".repeat(15000) + " ://"`. Every character is scanned at most twice. */
+function earliestSchemeIndex(line: string): number {
+  let searchFrom = 0;
+  while (searchFrom < line.length) {
+    const sep = line.indexOf("://", searchFrom);
+    if (sep < 0) return Infinity;
+    let j = sep - 1;
+    let bestStart = -1;
+    while (j >= 0) {
+      const c = line.charCodeAt(j);
+      const isLetter = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
+      const isSchemeChar =
+        isLetter || (c >= 0x30 && c <= 0x39) || c === 0x2b || c === 0x2d || c === 0x2e;
+      if (!isSchemeChar) break;
+      if (isLetter) {
+        const prev = j > 0 ? line.charCodeAt(j - 1) : -1;
+        const prevIsWord =
+          (prev >= 0x41 && prev <= 0x5a) ||
+          (prev >= 0x61 && prev <= 0x7a) ||
+          (prev >= 0x30 && prev <= 0x39) ||
+          prev === 0x5f;
+        if (!prevIsWord) bestStart = j;
+      }
+      j -= 1;
+    }
+    if (bestStart >= 0) return bestStart;
+    searchFrom = sep + 3;
+  }
+  return Infinity;
+}
+
+const schemeTrigger = (): TriggerMatcher => ({
+  key: "uri-scheme",
+  earliest: earliestSchemeIndex,
+  test(line: string): boolean {
+    return earliestSchemeIndex(line) !== Infinity;
+  },
+});
 
 // ---------------------------------------------------------------------------
 // Static JS regex analyzer (zero dependencies) used by `auditStreamMaskerSpec`
@@ -75,13 +143,21 @@ function analyzePattern(source: string, flags: string): PatternFacts {
     matchesAsciiSpace: false,
     matchesNonAscii: false,
     usesLineAnchor: false,
+    isCrOnly: false,
+    trailingCr: false,
+    isLfOnly: false,
+    isEndAnchor: false,
   });
 
   const codePointFacts = (cp: number): PatternFacts => ({
-    maxLineBreaks: cp === 0x0a ? 1 : 0,
+    maxLineBreaks: cp === 0x0a || cp === 0x0d ? 1 : 0,
     matchesAsciiSpace: cp === 0x20 || cp === 0x09,
     matchesNonAscii: cp > 0x7f,
     usesLineAnchor: false,
+    isCrOnly: cp === 0x0d,
+    trailingCr: cp === 0x0d,
+    isLfOnly: cp === 0x0a,
+    isEndAnchor: false,
   });
 
   const readEscapeCodePoint = (): number | null => {
@@ -132,13 +208,17 @@ function analyzePattern(source: string, flags: string): PatternFacts {
     if (negated) i += 1;
 
     let hasLf = false;
+    let hasCr = false;
     let hasSpace = false;
     let hasTab = false;
     let hasNonAscii = false;
     let coversAllNonAscii = false;
+    let hasOther = false;
 
     const markCp = (cp: number) => {
       if (cp === 0x0a) hasLf = true;
+      else if (cp === 0x0d) hasCr = true;
+      else hasOther = true;
       if (cp === 0x20) hasSpace = true;
       if (cp === 0x09) hasTab = true;
       if (cp > 0x7f) hasNonAscii = true;
@@ -146,6 +226,8 @@ function analyzePattern(source: string, flags: string): PatternFacts {
 
     const markRange = (lo: number, hi: number) => {
       if (lo <= 0x0a && 0x0a <= hi) hasLf = true;
+      if (lo <= 0x0d && 0x0d <= hi) hasCr = true;
+      if (lo < 0x0a || hi > 0x0d || (lo <= 0x0b && hi >= 0x0b) || (lo <= 0x0c && hi >= 0x0c)) hasOther = true;
       if (lo <= 0x20 && 0x20 <= hi) hasSpace = true;
       if (lo <= 0x09 && 0x09 <= hi) hasTab = true;
       if (hi > 0x7f) hasNonAscii = true;
@@ -168,8 +250,10 @@ function analyzePattern(source: string, flags: string): PatternFacts {
     };
 
     const applyShorthand = (ch: string) => {
+      hasOther = true;
       if (ch === "s") {
         hasLf = true;
+        hasCr = true;
         hasSpace = true;
         hasTab = true;
         hasNonAscii = true;
@@ -177,6 +261,7 @@ function analyzePattern(source: string, flags: string): PatternFacts {
         hasNonAscii = true;
       } else if (ch === "D" || ch === "W") {
         hasLf = true;
+        hasCr = true;
         hasSpace = true;
         hasTab = true;
         hasNonAscii = true;
@@ -208,17 +293,26 @@ function analyzePattern(source: string, flags: string): PatternFacts {
 
     if (negated) {
       return {
-        maxLineBreaks: hasLf ? 0 : 1,
+        maxLineBreaks: hasLf && hasCr ? 0 : 1,
         matchesAsciiSpace: !hasSpace || !hasTab,
         matchesNonAscii: !coversAllNonAscii,
         usesLineAnchor: false,
+        isCrOnly: false,
+        trailingCr: false,
+        isLfOnly: false,
+        isEndAnchor: false,
       };
     }
+    const isCrOnly = hasCr && !hasLf && !hasOther;
     return {
-      maxLineBreaks: hasLf ? 1 : 0,
+      maxLineBreaks: hasLf || hasCr ? 1 : 0,
       matchesAsciiSpace: hasSpace || hasTab,
       matchesNonAscii: hasNonAscii,
       usesLineAnchor: false,
+      isCrOnly,
+      trailingCr: isCrOnly,
+      isLfOnly: hasLf && !hasCr && !hasOther,
+      isEndAnchor: false,
     };
   };
 
@@ -276,11 +370,29 @@ function analyzePattern(source: string, flags: string): PatternFacts {
     }
     if (ch === "^" || ch === "$") {
       i += 1;
-      return { maxLineBreaks: 0, matchesAsciiSpace: false, matchesNonAscii: false, usesLineAnchor: true };
+      return {
+        maxLineBreaks: 0,
+        matchesAsciiSpace: false,
+        matchesNonAscii: false,
+        usesLineAnchor: true,
+        isCrOnly: false,
+        trailingCr: false,
+        isLfOnly: false,
+        isEndAnchor: ch === "$",
+      };
     }
     if (ch === ".") {
       i += 1;
-      return { maxLineBreaks: dotAll ? 1 : 0, matchesAsciiSpace: true, matchesNonAscii: true, usesLineAnchor: false };
+      return {
+        maxLineBreaks: dotAll ? 1 : 0,
+        matchesAsciiSpace: true,
+        matchesNonAscii: true,
+        usesLineAnchor: false,
+        isCrOnly: false,
+        trailingCr: false,
+        isLfOnly: false,
+        isEndAnchor: false,
+      };
     }
     if (ch === "\\") {
       i += 1;
@@ -291,11 +403,29 @@ function analyzePattern(source: string, flags: string): PatternFacts {
       }
       if (esc === "s" || esc === "D" || esc === "W") {
         i += 1;
-        return { maxLineBreaks: 1, matchesAsciiSpace: true, matchesNonAscii: true, usesLineAnchor: false };
+        return {
+          maxLineBreaks: 1,
+          matchesAsciiSpace: true,
+          matchesNonAscii: true,
+          usesLineAnchor: false,
+          isCrOnly: false,
+          trailingCr: false,
+          isLfOnly: false,
+          isEndAnchor: false,
+        };
       }
       if (esc === "S") {
         i += 1;
-        return { maxLineBreaks: 0, matchesAsciiSpace: false, matchesNonAscii: true, usesLineAnchor: false };
+        return {
+          maxLineBreaks: 0,
+          matchesAsciiSpace: false,
+          matchesNonAscii: true,
+          usesLineAnchor: false,
+          isCrOnly: false,
+          trailingCr: false,
+          isLfOnly: false,
+          isEndAnchor: false,
+        };
       }
       const cp = readEscapeCodePoint();
       return cp === null ? emptyFacts() : codePointFacts(cp);
@@ -305,19 +435,51 @@ function analyzePattern(source: string, flags: string): PatternFacts {
   };
 
   const parseSeq = (): PatternFacts => {
-    const acc = emptyFacts();
+    const items: { atom: PatternFacts; maxRepeat: number }[] = [];
     while (i < source.length) {
       const ch = source.charAt(i);
       if (ch === "|" || ch === ")") break;
       const atom = parseAtom();
       const maxRepeat = parseQuantifier();
       if (maxRepeat === 0) continue;
-      if (atom.maxLineBreaks > 0) {
-        acc.maxLineBreaks = maxRepeat === Infinity ? Infinity : acc.maxLineBreaks + atom.maxLineBreaks * maxRepeat;
-      }
+      items.push({ atom, maxRepeat });
+    }
+    const acc = emptyFacts();
+    let lastHadTrailingCr = false;
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const { atom, maxRepeat } = items[idx]!;
       acc.matchesAsciiSpace = acc.matchesAsciiSpace || atom.matchesAsciiSpace;
       acc.matchesNonAscii = acc.matchesNonAscii || atom.matchesNonAscii;
       acc.usesLineAnchor = acc.usesLineAnchor || atom.usesLineAnchor;
+
+      // In `splitCompleteLines`, `\r\n` is a single line break (not two), and `\r?$` at end-of-line stays within the
+      // same CRLF line without crossing into a second line (including when `\r?` sits at the end of a capture group).
+      if (atom.trailingCr && maxRepeat === 1 && idx + 1 < items.length) {
+        const next = items[idx + 1]!;
+        if (next.atom.isLfOnly && next.maxRepeat === 1) {
+          const reduced = Math.max(0, atom.maxLineBreaks - 1);
+          acc.maxLineBreaks = acc.maxLineBreaks === Infinity ? Infinity : acc.maxLineBreaks + reduced + 1;
+          lastHadTrailingCr = false;
+          idx += 1;
+          continue;
+        }
+        if (next.atom.isEndAnchor) {
+          const reduced = Math.max(0, atom.maxLineBreaks - 1);
+          acc.maxLineBreaks = acc.maxLineBreaks === Infinity ? Infinity : acc.maxLineBreaks + reduced;
+          lastHadTrailingCr = false;
+          continue;
+        }
+      }
+      if (atom.maxLineBreaks > 0) {
+        acc.maxLineBreaks = maxRepeat === Infinity ? Infinity : acc.maxLineBreaks + atom.maxLineBreaks * maxRepeat;
+      }
+      lastHadTrailingCr = atom.trailingCr && maxRepeat === 1;
+    }
+    acc.trailingCr = lastHadTrailingCr;
+    if (items.length === 1 && items[0]!.maxRepeat === 1) {
+      acc.isCrOnly = items[0]!.atom.isCrOnly;
+      acc.isLfOnly = items[0]!.atom.isLfOnly;
+      acc.isEndAnchor = items[0]!.atom.isEndAnchor;
     }
     return acc;
   };
@@ -331,6 +493,10 @@ function analyzePattern(source: string, flags: string): PatternFacts {
       acc.matchesAsciiSpace = acc.matchesAsciiSpace || branch.matchesAsciiSpace;
       acc.matchesNonAscii = acc.matchesNonAscii || branch.matchesNonAscii;
       acc.usesLineAnchor = acc.usesLineAnchor || branch.usesLineAnchor;
+      acc.isCrOnly = acc.isCrOnly && branch.isCrOnly;
+      acc.trailingCr = acc.trailingCr && branch.trailingCr;
+      acc.isLfOnly = acc.isLfOnly && branch.isLfOnly;
+      acc.isEndAnchor = acc.isEndAnchor && branch.isEndAnchor;
     }
     return acc;
   };
@@ -339,15 +505,23 @@ function analyzePattern(source: string, flags: string): PatternFacts {
 }
 
 // ---------------------------------------------------------------------------
-// Hold rules bound to every pattern in `secrets.json`
+// Hold rules bound to every pattern in `secrets.json` (single source of truth)
 // ---------------------------------------------------------------------------
 
 const WHOLE_BLOCK_PATTERN =
   "-{4,5} ?BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)? ?-{4,5}(?:[^`$()|;&<>{}]*?-{4,5} ?END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)? ?-{4,5}|(?:\\r?\\n[A-Za-z0-9+/=]{16,})*)";
 
 const SPLIT_HOLD_RULES: readonly SplitHoldRule[] = [
-  { pattern: "\\b(?:gh[pousr]_)([A-Za-z0-9]+(?:(?:[ \\t]?\\r?\\n[ \\t]?|[ \\t])[A-Za-z0-9]+){1,4})", holdLines: 4 },
-  { pattern: "\\b(?:glpat-)([A-Za-z0-9_-]+(?:(?:[ \\t]?\\r?\\n[ \\t]?|[ \\t])[A-Za-z0-9_-]+){1,4})", holdLines: 4 },
+  {
+    pattern: "\\b(?:gh[pousr]_)([A-Za-z0-9]+(?:(?:[ \\t]?\\r?\\n[ \\t]?|[ \\t])[A-Za-z0-9]+){1,4})",
+    holdLines: 4,
+    trigger: regexTrigger("split-gh", /\bgh[pousr]_/i),
+  },
+  {
+    pattern: "\\b(?:glpat-)([A-Za-z0-9_-]+(?:(?:[ \\t]?\\r?\\n[ \\t]?|[ \\t])[A-Za-z0-9_-]+){1,4})",
+    holdLines: 4,
+    trigger: regexTrigger("split-glpat", /\bglpat-/i),
+  },
 ];
 
 const TOKENS_HOLD_LINES = 4;
@@ -356,10 +530,12 @@ const TOKENS_PATTERN =
 
 const ASSIGNED_PATTERN = "\\b([a-z0-9_.-]*{names})=[^\\s\\\"'<>&;,)\\]]+";
 
-const namesTrigger = (table: StreamMaskerSpec): RegExp => new RegExp(table.names, "i");
+const namesTrigger = (table: StreamMaskerSpec): TriggerMatcher =>
+  regexTrigger("secret-names", new RegExp(table.names, "i"));
 
 /** Every `kept` entry in `secrets.json`, bound by its exact source and flags to its hold rule. Adding a new `kept` pattern
- *  to `secrets.json` without registering its hold rule here causes `auditStreamMaskerSpec` (and the test suite) to fail. */
+ *  to `secrets.json` without registering its hold rule here causes `auditStreamMaskerSpec` (and the test suite) to fail.
+ *  Both `auditStreamMaskerSpec` and `createStreamMasker` consume this exact table directly. */
 const KEPT_HOLD_RULES: readonly KeptHoldRule[] = [
   {
     pattern: "(\\b[a-z0-9_.-]*{names}[\\\"']?[ \\t]*[:=][ \\t]*\\\")((?:[^\\\"\\\\\\r\\n]|\\\\.)+)(\\\")",
@@ -387,28 +563,31 @@ const KEPT_HOLD_RULES: readonly KeptHoldRule[] = [
     flags: "i",
     mode: "line",
     holdLines: 0,
-    trigger: () => /\b(?:(?:proxy-)?authorization|x-api-key|x-goog-api-key|api-key|x-auth-token|x-access-token|private-token)\b/i,
+    trigger: () => regexTrigger(
+      "auth-headers",
+      /\b(?:(?:proxy-)?authorization|x-api-key|x-goog-api-key|api-key|x-auth-token|x-access-token|private-token)\b/i,
+    ),
   },
   {
     pattern: "(\\bBearer[ \\t]+)([A-Za-z0-9._~+/-]{16,}=*)()",
     flags: "",
     mode: "line",
     holdLines: 0,
-    trigger: () => /\bBearer\b/,
+    trigger: () => regexTrigger("bearer", /\bBearer\b/),
   },
   {
     pattern: "(\\b(?:set-)?cookie[\\\"']?[ \\t]*:[ \\t]*[\\\"']?)([^\\s;=\\\"']+=[^\\r\\n\\\"']+)()",
     flags: "i",
     mode: "line",
     holdLines: 0,
-    trigger: () => /\b(?:set-)?cookie\b/i,
+    trigger: () => regexTrigger("cookie", /\b(?:set-)?cookie\b/i),
   },
   {
     pattern: "(\\b[a-z][a-z0-9+.-]*://[^\\s:/@\\\"'<>]*:)([^\\s@/\\\"'<>]+)(@)",
     flags: "i",
     mode: "line",
     holdLines: 0,
-    trigger: () => /\b[a-z][a-z0-9+.-]*:\/\//i,
+    trigger: schemeTrigger,
   },
   {
     pattern: "((?:^|[ \\t])--[a-z0-9-]*{names}[ \\t]+)([^\\s<>|&;-]\\S*)()",
@@ -435,28 +614,28 @@ const KEPT_HOLD_RULES: readonly KeptHoldRule[] = [
     flags: "",
     mode: "line",
     holdLines: 0,
-    trigger: () => /"key"/,
+    trigger: () => regexTrigger("json-key", /"key"/),
   },
   {
     pattern: "(\\blogin[ \\t]+[^\\s]+(?:[ \\t]+|[ \\t]*\\r?\\n[ \\t]*)password[ \\t]+)([^\\s]+)()",
     flags: "",
     mode: "multiline",
     holdLines: 1,
-    trigger: () => /\blogin\b/,
+    trigger: () => regexTrigger("netrc-login", /\blogin\b/),
   },
   {
     pattern: "(\\bcurl\\b[^\\r\\n;&|]*?[ \\t](?:-u[ \\t]*|--user[ \\t=]+)[\\\"']?[^\\s:\\\"']+:)([^\\s\\\"'@]+)()",
     flags: "",
     mode: "line",
     holdLines: 0,
-    trigger: () => /\bcurl\b/,
+    trigger: () => regexTrigger("curl", /\bcurl\b/),
   },
   {
     pattern: "(\\bmysql(?:dump|admin|import|show|check)?\\b[^\\r\\n;&|]*?[ \\t]-p)([^\\s\\\"';&|]+)()",
     flags: "",
     mode: "line",
     holdLines: 0,
-    trigger: () => /\bmysql(?:dump|admin|import|show|check)?\b/,
+    trigger: () => regexTrigger("mysql", /\bmysql(?:dump|admin|import|show|check)?\b/),
   },
   {
     pattern: "(https://hooks\\.slack\\.com/(?:services|workflows|triggers)/)([A-Za-z0-9_/-]{20,})()",
@@ -558,79 +737,143 @@ export function auditStreamMaskerSpec(table: StreamMaskerSpec = spec): { ok: tru
 }
 
 // ---------------------------------------------------------------------------
-// Precompiled streaming triggers derived from `secrets.json`
+// Precompiled triggers & multi-line holds derived directly from the hold tables
 // ---------------------------------------------------------------------------
 
-const utf8 = new TextEncoder();
 const BLOCK_BEGIN_ALL = new RegExp(spec.blockBegin, "g");
 const BLOCK_END_ALL = new RegExp(spec.blockEnd, "g");
 const BLOCK_SHELL_BREAK = /[`$()|;&<>{}]/;
-const BLOCK_BASE64_TAIL = /^(?:\r?\n[A-Za-z0-9+/=]{16,})*/;
-const BLOCK_LINE_TRIGGER = /-{4,5}/;
-const PREFIX_TRIGGER = new RegExp(`\\b${spec.prefixes}[A-Za-z0-9_-]`);
-const LOGIN_TRIGGER = /\blogin\b/;
-const LINE_START_PREFIX = /^[ \t]*(?:-[ \t]*)?$/;
+const BLOCK_TRIGGER = regexTrigger("block-dash", /-{4,5}/);
+const TOKENS_TRIGGER = regexTrigger("tokens-prefix", new RegExp(`\\b${spec.prefixes}[A-Za-z0-9_-]`));
 
-/** Single-line triggers compiled once from `secrets.json` (`KEPT_HOLD_RULES` + `whole[0]` dash opener + `tokens`/`split`). */
-const LINE_TRIGGERS: readonly RegExp[] = [
-  BLOCK_LINE_TRIGGER,
-  PREFIX_TRIGGER,
-  new RegExp(spec.names, "i"),
-  /\b(?:(?:proxy-)?authorization|x-api-key|x-goog-api-key|api-key|x-auth-token|x-access-token|private-token)\b/i,
-  /\bBearer\b/,
-  /\b(?:set-)?cookie\b/i,
-  /\b[a-z][a-z0-9+.-]*:\/\//i,
-  /"key"/,
-  LOGIN_TRIGGER,
-  /\bcurl\b/,
-  /\bmysql(?:dump|admin|import|show|check)?\b/,
-];
+/** Single-line triggers deduplicated directly from `KEPT_HOLD_RULES`, `SPLIT_HOLD_RULES`, `TOKENS_TRIGGER`, and `BLOCK_TRIGGER`. */
+const LINE_TRIGGERS: readonly TriggerMatcher[] = (() => {
+  const byKey = new Map<string, TriggerMatcher>();
+  const add = (matcher: TriggerMatcher) => {
+    if (!byKey.has(matcher.key)) byKey.set(matcher.key, matcher);
+  };
+  add(BLOCK_TRIGGER);
+  add(TOKENS_TRIGGER);
+  for (const rule of SPLIT_HOLD_RULES) add(rule.trigger);
+  for (const rule of KEPT_HOLD_RULES) {
+    if (rule.trigger) add(rule.trigger(spec));
+  }
+  return [...byKey.values()];
+})();
+
+/** Multi-line hold rules derived directly from `TOKENS_HOLD_LINES`, `SPLIT_HOLD_RULES`, and `KEPT_HOLD_RULES`. */
+const MULTI_LINE_HOLDS: readonly { trigger: TriggerMatcher; holdLines: number }[] = (() => {
+  const byKey = new Map<string, { trigger: TriggerMatcher; holdLines: number }>();
+  const add = (trigger: TriggerMatcher, holdLines: number) => {
+    if (holdLines <= 0) return;
+    const prev = byKey.get(trigger.key);
+    if (!prev || holdLines > prev.holdLines) byKey.set(trigger.key, { trigger, holdLines });
+  };
+  add(TOKENS_TRIGGER, TOKENS_HOLD_LINES);
+  for (const rule of SPLIT_HOLD_RULES) add(rule.trigger, rule.holdLines);
+  for (const rule of KEPT_HOLD_RULES) {
+    if (rule.holdLines > 0 && rule.trigger) add(rule.trigger(spec), rule.holdLines);
+  }
+  return [...byKey.values()];
+})();
 
 /** Earliest start index of any hold trigger within `line`, or `Infinity` if none can start on `line`. */
 function earliestTriggerIndex(line: string): number {
   let earliest = Infinity;
-  for (const rx of LINE_TRIGGERS) {
-    const m = rx.exec(line);
-    if (m && m.index < earliest) earliest = m.index;
+  for (const trigger of LINE_TRIGGERS) {
+    const idx = trigger.earliest(line);
+    if (idx < earliest) earliest = idx;
   }
   return earliest;
 }
 
 /** How many additional complete lines after `line` must be held together with `line` so no multi-line pattern can span out. */
 function multiLineHoldFor(line: string): number {
-  if (PREFIX_TRIGGER.test(line)) return TOKENS_HOLD_LINES;
-  if (LOGIN_TRIGGER.test(line)) return 1;
-  return 0;
+  let hold = 0;
+  for (const rule of MULTI_LINE_HOLDS) {
+    if (rule.holdLines > hold && rule.trigger.test(line)) {
+      hold = rule.holdLines;
+    }
+  }
+  return hold;
 }
 
-/** Whether `text` currently leaves a `whole[0]` private key block open (a BEGIN marker whose END has not yet arrived and
- *  that has not been terminated by a shell-break character outside its base64 tail). */
-function hasOpenKeyBlock(text: string): boolean {
-  if (!text.includes("PRIVATE KEY")) return false;
+/** Single-pass incremental key-block state transition over one complete `line` (`O(line.length)`).
+ *  Because `spec.blockBegin`, `spec.blockEnd`, and `BLOCK_SHELL_BREAK` are all single-line patterns, maintaining this
+ *  1-bit state across completed lines is exact and avoids re-scanning earlier lines. */
+function advanceKeyBlockState(inBlock: boolean, line: string): boolean {
+  const hasMarker = line.includes("PRIVATE KEY");
+  if (!inBlock && !hasMarker) return false;
+  let open = inBlock;
   let pos = 0;
-  while (pos < text.length) {
-    BLOCK_BEGIN_ALL.lastIndex = pos;
-    const begin = BLOCK_BEGIN_ALL.exec(text);
-    if (!begin) return false;
-    const afterBegin = begin.index + begin[0].length;
-    BLOCK_END_ALL.lastIndex = afterBegin;
-    const end = BLOCK_END_ALL.exec(text);
-    const tail = text.slice(afterBegin);
-    const brkOffset = tail.search(BLOCK_SHELL_BREAK);
-    const brk = brkOffset < 0 ? -1 : afterBegin + brkOffset;
-    if (end && (brk < 0 || end.index < brk)) {
-      pos = end.index + end[0].length;
+  while (pos < line.length) {
+    if (!open) {
+      if (!hasMarker) return false;
+      BLOCK_BEGIN_ALL.lastIndex = pos;
+      const begin = BLOCK_BEGIN_ALL.exec(line);
+      if (!begin) return false;
+      open = true;
+      pos = begin.index + begin[0].length;
+    }
+    let endIndex = -1;
+    let endAfter = -1;
+    if (hasMarker) {
+      BLOCK_END_ALL.lastIndex = pos;
+      const end = BLOCK_END_ALL.exec(line);
+      if (end) {
+        endIndex = end.index;
+        endAfter = end.index + end[0].length;
+      }
+    }
+    const brkOffset = line.slice(pos).search(BLOCK_SHELL_BREAK);
+    const brk = brkOffset < 0 ? -1 : pos + brkOffset;
+    if (endIndex >= 0 && (brk < 0 || endIndex < brk)) {
+      open = false;
+      pos = endAfter;
       continue;
     }
     if (brk >= 0) {
-      // Branch 1 (`[^`$()|;&<>{}]*?END`) cannot cross `brk`; Branch 2 (`(?:\r?\n[A-Za-z0-9+/=]{16,})*`) ends before `brk`.
-      const b64 = BLOCK_BASE64_TAIL.exec(text.slice(afterBegin, brk));
-      pos = afterBegin + (b64 ? b64[0].length : 0);
+      // Neither branch of `whole[0]` can cross a shell-break character, nor can any nested BEGIN before `brk` escape it.
+      open = false;
+      pos = brk + 1;
       continue;
     }
     return true;
   }
-  return false;
+  return open;
+}
+
+/** Exact UTF-8 byte length of `str` matching `TextEncoder.encode(str).byteLength`, with zero allocation. */
+function utf8ByteLength(str: string): number {
+  let bytes = 0;
+  const n = str.length;
+  for (let i = 0; i < n; i += 1) {
+    const c = str.charCodeAt(i);
+    if (c < 0x80) {
+      bytes += 1;
+    } else if (c < 0x800) {
+      bytes += 2;
+    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < n) {
+      const low = str.charCodeAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
 }
 
 /** Splits `text` into complete lines (each ending with `\r?\n` or a lone `\r` followed by a non-`\n` character) and the
@@ -669,42 +912,65 @@ function isLineTerminatorCode(code: number): boolean {
 
 /** Finds the furthest safe cut index inside an incomplete single line `line`, releasing after ASCII space/tab or after any
  *  complete non-ASCII code point strictly before the earliest hold trigger. Never splits a UTF-16 surrogate pair and never
- *  releases leading whitespace/YAML list dashes at the start of a line. */
+ *  releases leading `[ \t]*(?:-[ \t]*)?` at the start of a line or after a JS line separator (`U+2028`/`U+2029`).
+ *  Runs in strict `O(line.length)` time via a 3-state line-start prefix DFA (zero substring slicing per char). */
 function safeSingleLineCut(line: string, atLineStart: boolean): number {
   const trig = earliestTriggerIndex(line);
   if (trig === 0) return 0;
   const limit = Math.min(line.length, trig);
   let cut = 0;
+  // 0 = leading `[ \t]*`, 1 = leading `[ \t]*-[ \t]*`, 2 = past line-start prefix.
+  let prefixState: 0 | 1 | 2 = atLineStart ? 0 : 2;
   for (let i = 0; i < limit; i += 1) {
     const code = line.charCodeAt(i);
     // Keep high surrogate paired with its low surrogate; never emit a split surrogate half.
-    if (code >= 0xd800 && code <= 0xdbff) {
-      if (i + 1 < limit) {
-        const low = line.charCodeAt(i + 1);
-        if (low >= 0xdc00 && low <= 0xdfff) {
-          // Complete non-ASCII astral code point ends at `i + 2`.
-          const candidate = i + 2;
-          if (!atLineStart || !LINE_START_PREFIX.test(line.slice(0, candidate))) cut = candidate;
-          i += 1;
-        }
+    if (isHighSurrogate(code)) {
+      if (i + 1 < limit && isLowSurrogate(line.charCodeAt(i + 1))) {
+        prefixState = 2;
+        cut = i + 2;
+        i += 1;
       }
       continue;
     }
     const isHorizSpace = code === 0x20 || code === 0x09;
     const isNonAscii = code > 0x7f;
+    if (prefixState === 0) {
+      if (isHorizSpace) continue;
+      if (code === 0x2d) {
+        prefixState = 1;
+        continue;
+      }
+      prefixState = 2;
+    } else if (prefixState === 1) {
+      if (isHorizSpace) continue;
+      prefixState = 2;
+    }
     if (isHorizSpace || isNonAscii) {
-      const candidate = i + 1;
-      if (!atLineStart || !LINE_START_PREFIX.test(line.slice(0, candidate))) cut = candidate;
+      cut = i + 1;
+      if (isLineTerminatorCode(code)) {
+        prefixState = 0;
+      }
     }
   }
   return cut;
 }
 
 /** Creates a streaming secret masker derived from `secrets.json`. Holds at most `maxHoldBytes` (default 32 KiB UTF-8);
- *  past that limit emits one mask line and emits nothing more until stream end. */
+ *  past that limit emits one mask line and emits nothing more until stream end. Non-finite or `<= 0` `maxHoldBytes`
+ *  values fall back safely to `STREAM_MASK_HOLD_MAX`. */
 export function createStreamMasker(options: { maxHoldBytes?: number } = {}): StreamMasker {
-  const maxHoldBytes = options.maxHoldBytes ?? STREAM_MASK_HOLD_MAX;
-  let held = "";
+  const rawMax = options.maxHoldBytes;
+  const maxHoldBytes =
+    typeof rawMax === "number" && Number.isFinite(rawMax) && rawMax >= 1
+      ? Math.floor(rawMax)
+      : STREAM_MASK_HOLD_MAX;
+
+  let completeLines: string[] = [];
+  let completeHolds: number[] = [];
+  let inKeyBlock = false;
+  let maxHoldReach = -1;
+  let tail = "";
+  let heldBytes = 0;
   let atLineStart = true;
   let lastWasHorizSpace = false;
   let expired = false;
@@ -731,40 +997,65 @@ export function createStreamMasker(options: { maxHoldBytes?: number } = {}): Str
     return masked;
   };
 
-  const drainSafe = (): string => {
+  const clearHeld = (): void => {
+    completeLines = [];
+    completeHolds = [];
+    inKeyBlock = false;
+    maxHoldReach = -1;
+    tail = "";
+    heldBytes = 0;
+  };
+
+  const ingestAndDrain = (chunk: string): string => {
     let out = "";
-    const { complete, tail } = splitCompleteLines(held);
-    if (complete.length > 0) {
-      // Find the largest complete-line boundary `p` where no earlier line's multi-line hold reaches `p` and no open key
-      // block crosses `p`.
-      const holds = complete.map(multiLineHoldFor);
-      let maxReach = -1;
-      let prefixText = "";
+    // Adjust exact UTF-8 byte count when a surrogate pair is completed across chunk boundaries (3 + 3 -> 4 bytes).
+    const joinsSurrogate =
+      tail.length > 0 &&
+      isHighSurrogate(tail.charCodeAt(tail.length - 1)) &&
+      isLowSurrogate(chunk.charCodeAt(0));
+    heldBytes += utf8ByteLength(chunk) - (joinsSurrogate ? 2 : 0);
+
+    const combinedTail = tail + chunk;
+    const { complete: newComplete, tail: nextTail } = splitCompleteLines(combinedTail);
+    tail = nextTail;
+
+    if (newComplete.length > 0) {
       let safeCount = 0;
-      for (let i = 0; i < complete.length; i += 1) {
-        prefixText += complete[i]!;
-        maxReach = Math.max(maxReach, i + holds[i]!);
-        const p = i + 1;
-        if (maxReach < p && !hasOpenKeyBlock(prefixText)) {
-          safeCount = p;
+      for (const ln of newComplete) {
+        const idx = completeLines.length;
+        const hold = multiLineHoldFor(ln);
+        inKeyBlock = advanceKeyBlockState(inKeyBlock, ln);
+        completeLines.push(ln);
+        completeHolds.push(hold);
+        maxHoldReach = Math.max(maxHoldReach, idx + hold);
+        if (maxHoldReach < idx + 1 && !inKeyBlock) {
+          safeCount = idx + 1;
         }
       }
       if (safeCount > 0) {
-        const rawHead = complete.slice(0, safeCount).join("");
+        const rawHead = completeLines.slice(0, safeCount).join("");
         out += releasePrefix(rawHead);
-        held = complete.slice(safeCount).join("") + tail;
+        heldBytes -= utf8ByteLength(rawHead);
+        completeLines = completeLines.slice(safeCount);
+        completeHolds = completeHolds.slice(safeCount);
+        maxHoldReach = -1;
+        for (let i = 0; i < completeHolds.length; i += 1) {
+          maxHoldReach = Math.max(maxHoldReach, i + completeHolds[i]!);
+        }
       }
     }
 
-    // Only stream word-by-word / char-by-char inside the current line when no earlier complete lines remain held.
-    if (held.length > 0 && splitCompleteLines(held).complete.length === 0) {
-      const cut = safeSingleLineCut(held, atLineStart);
+    // Stream word-by-word / char-by-char inside the incomplete tail only when no earlier complete lines remain held.
+    if (completeLines.length === 0 && tail.length > 0) {
+      const cut = safeSingleLineCut(tail, atLineStart);
       if (cut > 0) {
-        const rawHead = held.slice(0, cut);
+        const rawHead = tail.slice(0, cut);
         out += releasePrefix(rawHead);
-        held = held.slice(cut);
+        tail = tail.slice(cut);
+        heldBytes -= utf8ByteLength(rawHead);
       }
     }
+
     return out;
   };
 
@@ -774,11 +1065,10 @@ export function createStreamMasker(options: { maxHoldBytes?: number } = {}): Str
     },
     push(chunk: string): string {
       if (expired || flushed || !chunk) return "";
-      held += chunk;
-      let out = drainSafe();
-      if (held.length > 0 && utf8.encode(held).byteLength > maxHoldBytes) {
+      let out = ingestAndDrain(chunk);
+      if (heldBytes > maxHoldBytes) {
         expired = true;
-        held = "";
+        clearHeld();
         const needsLeadingNewline = emittedAny && !atLineStart;
         out += needsLeadingNewline ? `\n${MASK}\n` : `${MASK}\n`;
         emittedAny = true;
@@ -790,12 +1080,12 @@ export function createStreamMasker(options: { maxHoldBytes?: number } = {}): Str
     flush(): string {
       if (flushed) return "";
       flushed = true;
-      if (expired || !held) {
-        held = "";
+      if (expired || (completeLines.length === 0 && !tail)) {
+        clearHeld();
         return "";
       }
-      const raw = held;
-      held = "";
+      const raw = completeLines.length > 0 ? `${completeLines.join("")}${tail}` : tail;
+      clearHeld();
       return releasePrefix(raw);
     },
   };

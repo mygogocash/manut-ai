@@ -103,6 +103,7 @@ export type ChatOptions = {
   waitUntil?: (work: Promise<unknown>) => void;
   idleMs?: number;
   continueTimeoutMs?: number;
+  stopPollMs?: number;
 };
 
 /// Buddy's model on the API: the gateway's cheapest (docs/model-gateway.md, "The price table").
@@ -167,6 +168,8 @@ const STREAM_RESPONSE_HEADERS = {
 };
 /// How long an in-flight stream continues in the background after the client disconnects without pressing Stop.
 const CONTINUE_AFTER_CLOSE_MS = 25_000;
+/// Bounded polling interval for cross-isolate DO RAM Stop markers while a stream is active or finishing in the background.
+const STOP_POLL_MS = 1_000;
 const STOP_REASON_RE = /^[a-z_]{1,32}$/;
 const Q_VALUE_RE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
 const utf8 = new TextEncoder();
@@ -609,13 +612,21 @@ type StreamMessageArgs = {
 /// Never wires `request.signal` directly into `streamModel`:
 /// - An explicit Stop (`POST /v1/chat/stop`) aborts the upstream provider call immediately and commits any non-empty
 ///   masked partial with `stopReason: "stopped"`.
-/// - A closed client connection without Stop checks the shop's TenantObject RAM stop table ONCE; if Stop was not noted,
-///   the stream keeps running inside `waitUntil` for up to 25 seconds (injectable via `continueTimeoutMs`) so answers
-///   finishing in time save normally, and longer answers abort cleanly with `stopReason: "stream_timeout"`.
+/// - When the caller supplied `X-Manut-Request-Id`, the shop's TenantObject RAM stop table is checked before opening the
+///   upstream model call so a pre-open Stop incurs zero upstream spend; while streaming or finishing in the background,
+///   DO RAM is checked on a bounded interval (`stopPollMs`, default 1s) so cross-isolate Stop and disconnect-before-Stop
+///   races abort promptly.
+/// - A closed client connection without Stop checks DO RAM immediately; if Stop was not noted, the stream keeps running
+///   inside `waitUntil` for up to 25 seconds (injectable via `continueTimeoutMs`) so answers finishing in time save
+///   normally, and longer answers abort cleanly with `stopReason: "stream_timeout"`.
 async function streamMessage(args: StreamMessageArgs): Promise<Response> {
   const { request, env, caller, member, model, modelRequest, clientRequestId, seenAtMs, commitBase, options } = args;
   const now = options.now ?? Date.now;
   const continueTimeoutMs = options.continueTimeoutMs ?? CONTINUE_AFTER_CLOSE_MS;
+  const stopPollMs =
+    typeof options.stopPollMs === "number" && Number.isFinite(options.stopPollMs) && options.stopPollMs > 0
+      ? options.stopPollMs
+      : STOP_POLL_MS;
   const waitUntil = options.waitUntil ?? ((work: Promise<unknown>) => {
     void work;
   });
@@ -633,7 +644,9 @@ async function streamMessage(args: StreamMessageArgs): Promise<Response> {
   let streamDone = false;
   let activeCall: ModelStream | null = null;
   let continueTimer: ReturnType<typeof setTimeout> | undefined;
-  let stopCheckPromise: Promise<boolean> | null = null;
+  let stopPollTimer: ReturnType<typeof setTimeout> | undefined;
+  let disconnectCheckPromise: Promise<void> | null = null;
+  let activePollPromise: Promise<void> | null = null;
 
   const clearContinueTimer = () => {
     if (continueTimer !== undefined) {
@@ -642,10 +655,18 @@ async function streamMessage(args: StreamMessageArgs): Promise<Response> {
     }
   };
 
+  const clearStopPollTimer = () => {
+    if (stopPollTimer !== undefined) {
+      clearTimeout(stopPollTimer);
+      stopPollTimer = undefined;
+    }
+  };
+
   const triggerExplicitStop = () => {
     if (explicitStop) return;
     explicitStop = true;
     clearContinueTimer();
+    clearStopPollTimer();
     modelAbort.abort();
     activeCall?.stop();
   };
@@ -660,27 +681,51 @@ async function streamMessage(args: StreamMessageArgs): Promise<Response> {
     return data?.stopped === true;
   };
 
+  const startContinueTimer = () => {
+    if (streamDone || explicitStop || continueTimer !== undefined) return;
+    continueTimer = setTimeout(() => {
+      continueTimer = undefined;
+      if (streamDone || explicitStop) return;
+      timedOut = true;
+      clearStopPollTimer();
+      modelAbort.abort();
+      activeCall?.stop();
+    }, continueTimeoutMs);
+  };
+
+  const scheduleStopPoll = () => {
+    if (streamDone || explicitStop || timedOut || stopPollTimer !== undefined || activePollPromise !== null) return;
+    stopPollTimer = setTimeout(() => {
+      stopPollTimer = undefined;
+      if (streamDone || explicitStop || timedOut) return;
+      const poll = checkStopInDo()
+        .then((stoppedInDo) => {
+          if (streamDone || timedOut) return;
+          if (stoppedInDo || explicitStop) triggerExplicitStop();
+        })
+        .finally(() => {
+          if (activePollPromise === poll) activePollPromise = null;
+          if (!streamDone && !explicitStop && !timedOut) scheduleStopPoll();
+        });
+      activePollPromise = poll;
+    }, stopPollMs);
+  };
+
   const onClientDisconnected = () => {
     if (clientGone) return;
     clientGone = true;
     if (explicitStop || streamDone) return;
-    stopCheckPromise ??= checkStopInDo();
-    void stopCheckPromise.then((stoppedInDo) => {
-      if (streamDone) return;
-      if (stoppedInDo || explicitStop) {
-        triggerExplicitStop();
-        return;
-      }
-      if (continueTimer === undefined) {
-        continueTimer = setTimeout(() => {
-          continueTimer = undefined;
-          if (streamDone || explicitStop) return;
-          timedOut = true;
-          modelAbort.abort();
-          activeCall?.stop();
-        }, continueTimeoutMs);
-      }
-    });
+    if (disconnectCheckPromise === null) {
+      disconnectCheckPromise = checkStopInDo().then((stoppedInDo) => {
+        if (streamDone) return;
+        if (stoppedInDo || explicitStop) {
+          triggerExplicitStop();
+          return;
+        }
+        startContinueTimer();
+        scheduleStopPoll();
+      });
+    }
   };
 
   const releaseActive = () => {
@@ -689,177 +734,225 @@ async function streamMessage(args: StreamMessageArgs): Promise<Response> {
     }
   };
 
-  ACTIVE_STREAMS.set(streamKey, triggerExplicitStop);
-  request.signal.addEventListener("abort", onClientDisconnected, { once: true });
-  if (request.signal.aborted) onClientDisconnected();
+  const awaitBackgroundChecks = async () => {
+    const pending: Promise<void>[] = [];
+    if (disconnectCheckPromise) pending.push(disconnectCheckPromise);
+    if (activePollPromise) pending.push(activePollPromise);
+    if (pending.length > 0) await Promise.allSettled(pending);
+  };
 
-  const opened = await streamModel(env, caller.shop, "manut_chat", member, modelRequest, {
-    ...(options.provider ? { provider: options.provider } : {}),
-    ...(options.now ? { now: options.now } : {}),
-    ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
-    requestKey: requestId,
-    signal: modelAbort.signal,
-  });
-
-  if (!opened.ok) {
+  const cleanupBeforeRun = async () => {
     streamDone = true;
     clearContinueTimer();
+    clearStopPollTimer();
     request.signal.removeEventListener("abort", onClientDisconnected);
     releaseActive();
-    if (opened.status === 409) return json({ error: "already_sent" }, 409, { vary: "Accept" });
-    if (explicitStop && (opened.status === 502 || opened.status === 503)) {
-      const startFrame = JSON.stringify({ type: "start", requestId, model, seenAt: new Date(seenAtMs).toISOString() });
-      const doneFrame = JSON.stringify({ type: "done", outcome: "stopped", committed: false, model, costSatang: null });
-      return new Response(`${startFrame}\n${doneFrame}\n`, { status: 200, headers: STREAM_RESPONSE_HEADERS });
-    }
-    return gatewayRefusal(opened);
-  }
-
-  activeCall = opened.stream;
-  // If an explicit Stop or background timeout fired between streamModel resolving and assigning activeCall, enforce it now.
-  if (explicitStop || timedOut) activeCall.stop();
-
-  let controller!: ReadableStreamDefaultController<Uint8Array>;
-  let closed = false;
-
-  const closeStream = () => {
-    if (closed) return;
-    closed = true;
-    try {
-      controller.close();
-    } catch {
-      // Downstream already closed or cancelled.
-    }
+    await awaitBackgroundChecks();
   };
 
-  const emit = (frame: Record<string, unknown>) => {
-    if (closed || clientGone) return;
-    try {
-      controller.enqueue(utf8.encode(`${JSON.stringify(frame)}\n`));
-    } catch {
-      closed = true;
-      onClientDisconnected();
-    }
+  const stoppedBeforeOpenResponse = () => {
+    const startFrame = JSON.stringify({ type: "start", requestId, model, seenAt: new Date(seenAtMs).toISOString() });
+    const doneFrame = JSON.stringify({ type: "done", outcome: "stopped", committed: false, model, costSatang: null });
+    return new Response(`${startFrame}\n${doneFrame}\n`, { status: 200, headers: STREAM_RESPONSE_HEADERS });
   };
 
-  const readable = new ReadableStream<Uint8Array>({
-    start(ctrl) {
-      controller = ctrl;
-    },
-    cancel() {
-      closed = true;
-      onClientDisconnected();
-    },
-  });
+  let handoffToRunStream = false;
+  ACTIVE_STREAMS.set(streamKey, triggerExplicitStop);
+  request.signal.addEventListener("abort", onClientDisconnected, { once: true });
 
-  emit({ type: "start", requestId, model, seenAt: new Date(seenAtMs).toISOString() });
+  try {
+    if (explicitStop) return stoppedBeforeOpenResponse();
+    if (clientRequestId !== null && (await checkStopInDo())) {
+      triggerExplicitStop();
+      return stoppedBeforeOpenResponse();
+    }
+    if (explicitStop) return stoppedBeforeOpenResponse();
 
-  const runStream = async (): Promise<void> => {
-    const call = opened.stream;
-    const masker = createStreamMasker();
-    let fullRaw = "";
-    try {
-      for await (const chunk of call.text) {
-        fullRaw += chunk;
-        const safe = masker.push(chunk);
-        if (safe !== "" && !explicitStop) emit({ type: "delta", text: safe });
-      }
-      const end = await call.ended;
-      clearContinueTimer();
-
-      const stoppedByUser = explicitStop;
-      const stoppedByTimeout = !stoppedByUser && timedOut;
-      let doneOutcome: "done" | "stopped" | "stream_timeout" | "cut" | "error";
-      let commitStopReason: string;
-      if (end.outcome === "done") {
-        doneOutcome = "done";
-        commitStopReason = validStopReason(end.stopReason, "end_turn");
-      } else if (stoppedByUser) {
-        doneOutcome = "stopped";
-        commitStopReason = "stopped";
-      } else if (stoppedByTimeout) {
-        doneOutcome = "stream_timeout";
-        commitStopReason = "stream_timeout";
-      } else if (end.outcome === "cut") {
-        doneOutcome = "cut";
-        commitStopReason = "cut";
-      } else if (end.outcome === "stopped") {
-        doneOutcome = "stopped";
-        commitStopReason = "stopped";
+    if (request.signal.aborted) {
+      if (clientRequestId !== null) {
+        clientGone = true;
+        startContinueTimer();
       } else {
-        doneOutcome = "error";
-        commitStopReason = "stream_error";
+        onClientDisconnected();
       }
+    }
 
-      // Emit any held tail from the streaming masker on normal completion. On explicit Stop or background timeout,
-      // avoid trailing deltas after stop; the terminal `done` frame carries the authoritative saved answer.
-      if (doneOutcome === "done" || doneOutcome === "cut" || doneOutcome === "error") {
-        const tail = masker.flush();
-        if (tail !== "") emit({ type: "delta", text: tail });
+    if (clientRequestId !== null) scheduleStopPoll();
+
+    const opened = await streamModel(env, caller.shop, "manut_chat", member, modelRequest, {
+      ...(options.provider ? { provider: options.provider } : {}),
+      ...(options.now ? { now: options.now } : {}),
+      ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
+      requestKey: requestId,
+      signal: modelAbort.signal,
+    });
+
+    if (!opened.ok) {
+      if (opened.status === 409) return json({ error: "already_sent" }, 409, { vary: "Accept" });
+      if (explicitStop && (opened.status === 502 || opened.status === 503)) {
+        return stoppedBeforeOpenResponse();
       }
+      return gatewayRefusal(opened);
+    }
 
-      const finalMasked = [...maskSecrets(fullRaw)].slice(0, MAX_ANSWER_CHARS).join("");
-      const costSatang = end.costMillisatang === null ? null : ceilSatang(end.costMillisatang);
-      const shouldCommit = doneOutcome === "done" || finalMasked.trim() !== "";
+    activeCall = opened.stream;
+    // If an explicit Stop or background timeout fired between streamModel resolving and assigning activeCall, enforce it now.
+    if (explicitStop || timedOut) {
+      activeCall.stop();
+    } else {
+      scheduleStopPoll();
+    }
 
-      if (!shouldCommit) {
-        emit({ type: "done", outcome: doneOutcome, committed: false, model, costSatang });
-        return;
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    let closed = false;
+
+    const closeStream = () => {
+      if (closed) return;
+      closed = true;
+      try {
+        controller.close();
+      } catch {
+        // Downstream already closed or cancelled.
       }
+    };
 
-      const kept = await chatWrite(env, caller.shop, "/chat/commit", {
-        ...commitBase,
-        answer: finalMasked,
-        stopReason: commitStopReason,
-        nowMs: Math.max(now(), seenAtMs),
-      }).catch(() => null);
-
-      if (!kept || !ANSWERED.has(kept.status)) {
-        await kept?.body?.cancel();
-        emit({ type: "done", outcome: doneOutcome, committed: false, model, costSatang, error: "chat_unavailable" });
-        return;
+    const emit = (frame: Record<string, unknown>) => {
+      if (closed || clientGone) return;
+      try {
+        controller.enqueue(utf8.encode(`${JSON.stringify(frame)}\n`));
+      } catch {
+        closed = true;
+        onClientDisconnected();
       }
-      if (kept.status !== 200) {
-        const refusal = (await kept.json().catch(() => null)) as { error?: unknown } | null;
+    };
+
+    const readable = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        controller = ctrl;
+      },
+      cancel() {
+        closed = true;
+        onClientDisconnected();
+      },
+    });
+
+    emit({ type: "start", requestId, model, seenAt: new Date(seenAtMs).toISOString() });
+
+    const runStream = async (): Promise<void> => {
+      const call = opened.stream;
+      const masker = createStreamMasker();
+      let fullRaw = "";
+      try {
+        for await (const chunk of call.text) {
+          fullRaw += chunk;
+          const safe = masker.push(chunk);
+          if (safe !== "" && !explicitStop) emit({ type: "delta", text: safe });
+        }
+        const end = await call.ended;
+        const stoppedByUser = explicitStop;
+        const stoppedByTimeout = !stoppedByUser && timedOut;
+        streamDone = true;
+        clearContinueTimer();
+        clearStopPollTimer();
+
+        let doneOutcome: "done" | "stopped" | "stream_timeout" | "cut" | "error";
+        let commitStopReason: string;
+        if (end.outcome === "done") {
+          doneOutcome = "done";
+          commitStopReason = validStopReason(end.stopReason, "end_turn");
+        } else if (stoppedByUser) {
+          doneOutcome = "stopped";
+          commitStopReason = "stopped";
+        } else if (stoppedByTimeout) {
+          doneOutcome = "stream_timeout";
+          commitStopReason = "stream_timeout";
+        } else if (end.outcome === "cut") {
+          doneOutcome = "cut";
+          commitStopReason = "cut";
+        } else if (end.outcome === "stopped") {
+          doneOutcome = "stopped";
+          commitStopReason = "stopped";
+        } else {
+          doneOutcome = "error";
+          commitStopReason = "stream_error";
+        }
+
+        // Emit any held tail from the streaming masker on normal completion. On explicit Stop or background timeout,
+        // avoid trailing deltas after stop; the terminal `done` frame carries the authoritative saved answer.
+        if (doneOutcome === "done" || doneOutcome === "cut" || doneOutcome === "error") {
+          const tail = masker.flush();
+          if (tail !== "") emit({ type: "delta", text: tail });
+        }
+
+        const finalMasked = [...maskSecrets(fullRaw)].slice(0, MAX_ANSWER_CHARS).join("");
+        const costSatang = end.costMillisatang === null ? null : ceilSatang(end.costMillisatang);
+        const shouldCommit = doneOutcome === "done" || finalMasked.trim() !== "";
+
+        if (!shouldCommit) {
+          emit({ type: "done", outcome: doneOutcome, committed: false, model, costSatang });
+          return;
+        }
+
+        const kept = await chatWrite(env, caller.shop, "/chat/commit", {
+          ...commitBase,
+          answer: finalMasked,
+          stopReason: commitStopReason,
+          nowMs: Math.max(now(), seenAtMs),
+        }).catch(() => null);
+
+        if (!kept || !ANSWERED.has(kept.status)) {
+          await kept?.body?.cancel();
+          emit({ type: "done", outcome: doneOutcome, committed: false, model, costSatang, error: "chat_unavailable" });
+          return;
+        }
+        if (kept.status !== 200) {
+          const refusal = (await kept.json().catch(() => null)) as { error?: unknown } | null;
+          emit({
+            type: "done",
+            outcome: doneOutcome,
+            committed: false,
+            model,
+            costSatang,
+            error: typeof refusal?.error === "string" ? refusal.error : "commit_refused",
+          });
+          return;
+        }
+        const exchange = await kept.json<{ thread: ThreadView; message: MessageView; answer: MessageView }>();
+        const entries = [
+          messageViewToHistoryEntry(exchange.thread.id, exchange.message),
+          messageViewToHistoryEntry(exchange.thread.id, exchange.answer, model),
+        ].filter((e): e is Record<string, unknown> => e !== null);
         emit({
           type: "done",
           outcome: doneOutcome,
-          committed: false,
+          committed: true,
           model,
+          ...exchange,
+          entries,
           costSatang,
-          error: typeof refusal?.error === "string" ? refusal.error : "commit_refused",
         });
-        return;
+      } catch {
+        call.stop();
+        await call.ended.catch(() => undefined);
+        emit({ type: "done", outcome: "error", committed: false, model, costSatang: null, error: "stream_error" });
+      } finally {
+        streamDone = true;
+        clearContinueTimer();
+        clearStopPollTimer();
+        request.signal.removeEventListener("abort", onClientDisconnected);
+        releaseActive();
+        closeStream();
+        await awaitBackgroundChecks();
       }
-      const exchange = await kept.json<{ thread: ThreadView; message: MessageView; answer: MessageView }>();
-      const entries = [
-        messageViewToHistoryEntry(exchange.thread.id, exchange.message),
-        messageViewToHistoryEntry(exchange.thread.id, exchange.answer, model),
-      ].filter((e): e is Record<string, unknown> => e !== null);
-      emit({
-        type: "done",
-        outcome: doneOutcome,
-        committed: true,
-        model,
-        ...exchange,
-        entries,
-        costSatang,
-      });
-    } catch {
-      call.stop();
-      await call.ended.catch(() => undefined);
-      emit({ type: "done", outcome: "error", committed: false, model, costSatang: null, error: "stream_error" });
-    } finally {
-      streamDone = true;
-      clearContinueTimer();
-      request.signal.removeEventListener("abort", onClientDisconnected);
-      releaseActive();
-      closeStream();
-    }
-  };
+    };
 
-  waitUntil(runStream());
-  return new Response(readable, { status: 200, headers: STREAM_RESPONSE_HEADERS });
+    const runPromise = runStream();
+    handoffToRunStream = true;
+    waitUntil(runPromise);
+    return new Response(readable, { status: 200, headers: STREAM_RESPONSE_HEADERS });
+  } finally {
+    if (!handoffToRunStream) await cleanupBeforeRun();
+  }
 }
 
 /// `POST /v1/chat/stop` with exactly `{ requestId }`: stops an active streamed chat answer for the owner's shop.

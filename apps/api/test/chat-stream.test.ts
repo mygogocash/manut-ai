@@ -191,6 +191,7 @@ async function directChat(
     now?: () => number;
     idleMs?: number;
     continueTimeoutMs?: number;
+    stopPollMs?: number;
     signal?: AbortSignal;
     path?: string;
   } = {},
@@ -208,6 +209,7 @@ async function directChat(
     ...(options.now ? { now: options.now } : {}),
     ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
     ...(options.continueTimeoutMs === undefined ? {} : { continueTimeoutMs: options.continueTimeoutMs }),
+    ...(options.stopPollMs === undefined ? {} : { stopPollMs: options.stopPollMs }),
     waitUntil: (work: Promise<unknown>) => {
       pending.push(work);
     },
@@ -947,5 +949,233 @@ describe("10. Zero approval bypass, X-Manut-Request-Id replay (409), and fail-cl
     await waitOnExecutionContext(context);
     expect(frames.at(-1)).toMatchObject({ type: "done", outcome: "done", committed: true });
     expect(provider.streamCalls).toBe(1);
+  });
+});
+
+describe("11. Direct Worker entrypoint waitUntil and Stop race edge cases", () => {
+  it("forwards ctx.waitUntil on direct worker.fetch POST /v1/chat/messages and completes commit + settles hold on disconnect", async () => {
+    const { shop, owner } = await chattingShop();
+    const reqId = freshRequestId();
+
+    const realCtx = createExecutionContext();
+    const waitUntilSpy = vi.spyOn(realCtx, "waitUntil");
+    const clientAbort = new AbortController();
+
+    const response = await worker.fetch(
+      new Request(`${API}/v1/chat/messages`, {
+        method: "POST",
+        headers: {
+          ...owner.headers,
+          "content-type": "application/json",
+          accept: "application/x-ndjson",
+          "x-manut-request-id": reqId,
+          "cf-connecting-ip": freshIp(),
+        },
+        body: JSON.stringify({ text: "Run direct worker stream" }),
+        signal: clientAbort.signal,
+      }),
+      standInEnv,
+      realCtx,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/x-ndjson; charset=utf-8");
+    expect(waitUntilSpy).toHaveBeenCalled();
+
+    const reader = response.body!.getReader();
+    const carry = { buf: "" };
+    expect(await readNextFrame(reader, carry)).toMatchObject({ type: "start", requestId: reqId });
+
+    // Disconnect client immediately without Stop and verify ctx.waitUntil completes commit + settles meter hold.
+    clientAbort.abort();
+    await reader.cancel();
+    await waitOnExecutionContext(realCtx);
+
+    const threads = await readThreads(owner.headers);
+    expect(threads).toHaveLength(1);
+    const saved = await readThreadMessages(owner.headers, threads[0]!.id);
+    expect(saved.messages[1]).toMatchObject({
+      text: "Stand-in reply to: Run direct worker stream",
+      stopReason: "end_turn",
+      model: CHAT_MODEL,
+    });
+    const ledger = await usage(shop.tenant);
+    expect(ledger.holds).toEqual([]);
+    expect(ledger.calls).toHaveLength(1);
+    expect(ledger.calls[0]!.outcome).toBe("ok");
+  });
+
+  it("checks DO Stop marker before opening streamModel so pre-open Stop incurs zero upstream spend", async () => {
+    const { shop, owner } = await chattingShop();
+    const reqId = freshRequestId();
+
+    // Stop arrives before POST /v1/chat/messages reaches streamModel (e.g. during /chat/admit or on another isolate).
+    const preStop = await directChat(owner.headers, { requestId: reqId }, { path: "/v1/chat/stop" });
+    expect(preStop.response.status).toBe(200);
+    expect(await preStop.response.json()).toEqual({ ok: true, delivered: false });
+
+    const provider = scriptedProvider({ stream: simpleStream });
+    const opened = await directChat(
+      { ...owner.headers, accept: "application/x-ndjson", "x-manut-request-id": reqId },
+      { text: "Do not call upstream" },
+      { provider },
+    );
+    expect(opened.response.status).toBe(200);
+    expect(opened.response.headers.get("content-type")).toBe("application/x-ndjson; charset=utf-8");
+    const frames = await readNdjson(opened.response);
+    await opened.settled();
+
+    expect(frames).toHaveLength(2);
+    expect(frames[0]).toMatchObject({ type: "start", requestId: reqId, model: CHAT_MODEL });
+    expect(frames[1]).toMatchObject({ type: "done", outcome: "stopped", committed: false, model: CHAT_MODEL, costSatang: null });
+    expect(provider.streamCalls).toBe(0);
+    expect(provider.completeCalls).toBe(0);
+    expect(await readThreads(owner.headers)).toEqual([]);
+    const ledger = await usage(shop.tenant);
+    expect(ledger.holds).toEqual([]);
+    expect(ledger.calls).toEqual([]);
+  });
+
+  it("treats Stop arriving after stream completion as a clean no-op without disturbing the saved answer", async () => {
+    const { shop, owner } = await chattingShop();
+    const reqId = freshRequestId();
+    const provider = scriptedProvider({ stream: simpleStream });
+
+    const opened = await directChat(
+      { ...owner.headers, accept: "application/x-ndjson", "x-manut-request-id": reqId },
+      { text: "Finish first" },
+      { provider },
+    );
+    expect(opened.response.status).toBe(200);
+    const frames = await readNdjson(opened.response);
+    await opened.settled();
+    const done = frames.at(-1) as { thread: { id: string } };
+
+    const lateStop = await directChat(owner.headers, { requestId: reqId }, { path: "/v1/chat/stop" });
+    expect(lateStop.response.status).toBe(200);
+    expect(await lateStop.response.json()).toEqual({ ok: true, delivered: false });
+
+    const saved = await readThreadMessages(owner.headers, done.thread.id);
+    expect(saved.messages).toHaveLength(2);
+    expect(saved.messages[1]).toMatchObject({
+      text: "สวัสดีครับ Hello world",
+      stopReason: "end_turn",
+      model: CHAT_MODEL,
+    });
+    const ledger = await usage(shop.tenant);
+    expect(ledger.holds).toEqual([]);
+    expect(ledger.calls).toHaveLength(1);
+    expect(ledger.calls[0]!.outcome).toBe("ok");
+  });
+
+  it("handles disconnect-before-Stop cross-isolate ordering during the 25s window without waiting for timeout", async () => {
+    const { shop, owner } = await chattingShop();
+    const reqId = freshRequestId();
+    const provider = scriptedProvider({
+      stream: async function* (signal) {
+        yield { type: "usage", inputTokens: 35 };
+        yield { type: "text", text: "Before disconnect " };
+        await aborted(signal);
+        yield { type: "text", text: "must never run" };
+      },
+    });
+
+    const opened = await directChat(
+      { ...owner.headers, accept: "application/x-ndjson", "x-manut-request-id": reqId },
+      { text: "Long answer" },
+      { provider, continueTimeoutMs: 10_000, stopPollMs: 25 },
+    );
+    const reader = opened.response.body!.getReader();
+    const carry = { buf: "" };
+    expect(await readNextFrame(reader, carry)).toMatchObject({ type: "start", requestId: reqId });
+    expect(await readNextFrame(reader, carry)).toEqual({ type: "delta", text: "Before disconnect " });
+
+    // Disconnect FIRST while no Stop is recorded in DO yet -> enters background window without aborting.
+    await reader.cancel();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(provider.aborted).toBe(false);
+
+    // Stop lands in a different isolate AFTER disconnect -> DO RAM marker written -> owning isolate aborts promptly.
+    const t0 = Date.now();
+    const tenantObj = bindings.TENANT.get(bindings.TENANT.idFromName(`t:${shop.tenant}`));
+    const noteRes = await tenantObj.fetch("https://tenant/chat/stop", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-chat": "1" },
+      body: JSON.stringify({ tenant: shop.tenant, requestId: reqId }),
+    });
+    expect(noteRes.status).toBe(200);
+
+    await opened.settled();
+    expect(Date.now() - t0).toBeLessThan(3_000);
+    expect(provider.aborted).toBe(true);
+
+    const threads = await readThreads(owner.headers);
+    expect(threads).toHaveLength(1);
+    const saved = await readThreadMessages(owner.headers, threads[0]!.id);
+    expect(saved.messages[1]).toMatchObject({
+      text: "Before disconnect ",
+      stopReason: "stopped",
+      model: CHAT_MODEL,
+    });
+    const ledger = await usage(shop.tenant);
+    expect(ledger.holds).toEqual([]);
+    expect(ledger.calls).toHaveLength(1);
+  });
+
+  it("observes cross-isolate Stop while the NDJSON stream stays open and emits done outcome stopped", async () => {
+    const { shop, owner } = await chattingShop();
+    const reqId = freshRequestId();
+    const provider = scriptedProvider({
+      stream: async function* (signal) {
+        yield { type: "usage", inputTokens: 35 };
+        yield { type: "text", text: "Live partial " };
+        await aborted(signal);
+        yield { type: "text", text: "must never run" };
+      },
+    });
+
+    const opened = await directChat(
+      { ...owner.headers, accept: "application/x-ndjson", "x-manut-request-id": reqId },
+      { text: "Keep streaming" },
+      { provider, stopPollMs: 25 },
+    );
+    const reader = opened.response.body!.getReader();
+    const carry = { buf: "" };
+    expect(await readNextFrame(reader, carry)).toMatchObject({ type: "start", requestId: reqId });
+    expect(await readNextFrame(reader, carry)).toEqual({ type: "delta", text: "Live partial " });
+
+    // Simulate Stop landing in a different isolate while the client keeps reading the open NDJSON stream.
+    const t0 = Date.now();
+    const tenantObj = bindings.TENANT.get(bindings.TENANT.idFromName(`t:${shop.tenant}`));
+    const noteRes = await tenantObj.fetch("https://tenant/chat/stop", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-chat": "1" },
+      body: JSON.stringify({ tenant: shop.tenant, requestId: reqId }),
+    });
+    expect(noteRes.status).toBe(200);
+
+    const terminal = await readNextFrame(reader, carry);
+    expect(Date.now() - t0).toBeLessThan(3_000);
+    expect(terminal).toMatchObject({
+      type: "done",
+      outcome: "stopped",
+      committed: true,
+      model: CHAT_MODEL,
+      answer: { text: "Live partial ", stopReason: "stopped", model: CHAT_MODEL },
+    });
+    expect(await readNextFrame(reader, carry)).toBeNull();
+    await opened.settled();
+
+    expect(provider.aborted).toBe(true);
+    const threads = await readThreads(owner.headers);
+    expect(threads).toHaveLength(1);
+    const saved = await readThreadMessages(owner.headers, threads[0]!.id);
+    expect(saved.messages[1]).toMatchObject({
+      text: "Live partial ",
+      stopReason: "stopped",
+      model: CHAT_MODEL,
+    });
+    const ledger = await usage(shop.tenant);
+    expect(ledger.holds).toEqual([]);
+    expect(ledger.calls).toHaveLength(1);
   });
 });
