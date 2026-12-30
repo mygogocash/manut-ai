@@ -30,7 +30,9 @@ import { AttachedChip, useAttach } from "../chat/Attach";
 import type { Attachment } from "../chat/attachRules";
 import { CopyReplyButton, dayKeyOf, DEFAULT_MD_WORDS, formatDayDivider, hasRichMarkdown, JumpToBottomButton } from "../chat/chatHelpers";
 import { answerStyle, finalRefusal, receiptOf, reconcile, stillOutgoing, threadReceipt, withReceipt, type AnswerStyle, type Outgoing, type ThreadReceipt } from "../chat/model";
+import { DeskDoneLine, DeskSheet, LiveDeskLine, deskSnapshotFromChat, phoneDeskTypedNotice } from "../desk";
 import { Picture } from "../mac/MachineWork";
+import { deskSheetWordsFor } from "../strings/deskSheet";
 import type { FrameWords, MobileStrings } from "../strings/frame";
 import { useCall, type Call } from "../voiceui/useCall";
 import type { MacStrings } from "../strings/mac";
@@ -222,6 +224,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   const [inFlight, setInFlight] = useState(0);
   const [file, setFile] = useState<Attachment | null>(null);
   const [showJump, setShowJump] = useState(false);
+  const [deskOpen, setDeskOpen] = useState(false);
   const syncScrollState = useCallback((el: HTMLDivElement) => {
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     atEnd.current = dist <= 80;
@@ -308,6 +311,10 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   // one road, with the same receipts. An ask that waits (`asking`) stops it listening and reading in this render.
   const heard = open?.loaded ? open.view.messages : [];
   const asking = open?.view.asks.some((a) => a.open) ?? false;
+  // Close the desk sheet when switching chats or when a waiting approval arrives so nothing blocks an ask sheet.
+  useEffect(() => {
+    setDeskOpen(false);
+  }, [place.chat, asking]);
   const voice = useCall(
     call,
     {
@@ -469,6 +476,38 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   // composer in Manut's own chat (Practice) a lone Stop looked broken (qaios2). A coding lane keeps Stop even when this phone may
   // not send: halting a running agent is the one thing a watching phone must still be able to do.
   const canStop = !!open && place.chat.startsWith("agent:") && state === "working" && live && remote.may("stop");
+  const deskWords = deskSheetWordsFor(s.locale);
+  const stoppedHere = open?.stopNote === "stopped" && state !== "working";
+  const deskSnapshot =
+    open?.loaded && ((state === "working" && live) || stoppedHere)
+      ? deskSnapshotFromChat({
+          chat: open.view.chat,
+          title: open.view.title,
+          state: open.view.state,
+          step: open.view.step,
+          messages: open.view.messages,
+          asks: open.view.asks,
+          stopped: stoppedHere,
+          locale: s.locale,
+        })
+      : null;
+  const typedPhase = pending.some((o) => o.receipt === "queued" || o.receipt === "sending")
+    ? "queued"
+    : receipt?.receipt === "seen"
+      ? "read"
+      : "idle";
+  const deskTypedNotice =
+    deskSnapshot && canSend
+      ? phoneDeskTypedNotice(
+          {
+            working: deskSnapshot.stage === "working",
+            liveService: false,
+            who: deskSnapshot.name,
+            phase: typedPhase,
+          },
+          deskWords,
+        )
+      : null;
   return (
     <>
       <div
@@ -502,6 +541,13 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
           />
         )}
         {open?.stopNote && <NoteBanner m={m} note={open.stopNote} />}
+        {/* Rule 10 (item 387a Part 2): one live working line above the box while working, opening the desk bottom sheet. */}
+        {deskSnapshot && deskSnapshot.stage === "working" && (
+          <LiveDeskLine desk={deskSnapshot} words={deskWords} onOpen={() => setDeskOpen(true)} />
+        )}
+        {deskSnapshot && deskSnapshot.stage === "stopped" && (
+          <DeskDoneLine desk={deskSnapshot} words={deskWords} onOpen={() => setDeskOpen(true)} />
+        )}
         {/* The sheet and the attached file are rows of the foot's column, above the box, as in the chat with Manut. */}
         {canSend && takesFile && sheet}
         {canSend && takesFile && file && <AttachedChip words={m.attach} file={file} onRemove={() => setFile(null)} />}
@@ -550,6 +596,18 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
           {said}
         </p>
       </footer>
+      {deskSnapshot && (
+        <DeskSheet
+          desk={deskSnapshot}
+          words={deskWords}
+          open={deskOpen}
+          canStop={canStop}
+          stopping={Boolean(open?.stopping)}
+          onStop={() => void remote.stop()}
+          typedNotice={deskTypedNotice}
+          onClose={() => setDeskOpen(false)}
+        />
+      )}
     </>
   );
 }

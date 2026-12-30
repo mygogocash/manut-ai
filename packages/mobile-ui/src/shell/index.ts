@@ -85,6 +85,29 @@ export {
   type WorkspaceSurfaceScope,
 } from "../screens/home";
 export { TEAM_HOME_LOCALES, TEAM_HOME_WORDS, teamHomeLangOf, teamHomeWordsFor, type TeamHomeLang, type TeamHomeWords } from "../strings/teamHome";
+export { DESK_SHEET_LOCALES, DESK_SHEET_WORDS, deskSheetLangOf, deskSheetWordsFor, type DeskSheetLang, type DeskSheetWords } from "../strings/deskSheet";
+export {
+  DeskDoneLine,
+  DeskSheet,
+  LiveDeskLine,
+  dedupePhoneDeskSteps,
+  deskSnapshotFromChat,
+  phoneDeskDoneSummary,
+  phoneDeskHeadline,
+  phoneDeskLiveLine,
+  phoneDeskPageInHand,
+  phoneDeskTypedNotice,
+  type DeduplicatedPhoneStep,
+  type DeskSheetProps,
+  type PhoneDeskHeadlineView,
+  type PhoneDeskPageMode,
+  type PhoneDeskPageView,
+  type PhoneDeskSnapshot,
+  type PhoneDeskStage,
+  type PhoneDeskStep,
+  type PhoneDeskTypedPhase,
+  type PhoneLiveLineView,
+} from "../desk";
 export { givenMemberName, isGivenMessage, parseMessageJob, type MessageJob } from "../cloud/given";
 // The shared lifelong Manut thread and inline approval cards (item 342c).
 export {

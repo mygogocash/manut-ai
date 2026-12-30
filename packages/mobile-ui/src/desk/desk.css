@@ -1,0 +1,408 @@
+/* Member desk bottom sheet and live working line above the composer (item 387a Part 2).
+   Flat rules, @manut/ui-kit tokens only, touch targets >= 44px, Thai-safe line-height >= 1.45,
+   and bottom edge pinned to var(--pf-kb, 0px). Uses .pf-drag-sheet (never .pf-sheet). */
+.dk-live-line,
+.dk-done-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+  color: var(--ink);
+  text-align: left;
+  transition: background-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .dk-live-line:hover,
+  .dk-done-btn:hover {
+    background: var(--hov);
+  }
+}
+.dk-live-line:active,
+.dk-done-btn:active {
+  background: var(--hov);
+}
+.dk-live-line:focus-visible,
+.dk-done-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.dk-live-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dk-live-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dk-live-status {
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.dk-live-who {
+  min-width: 0;
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.dk-live-text {
+  min-width: 0;
+  color: var(--mut);
+  font-size: var(--fs-13-5);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.dk-live-open {
+  flex: none;
+  color: var(--mut);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.dk-done-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--mut);
+  font-size: var(--fs-13-5);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.dk-done-status {
+  color: var(--ink);
+  font-weight: 600;
+}
+.dk-done-detail {
+  color: var(--mut);
+}
+.dk-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.dk-dot.work {
+  background: var(--bluei);
+}
+.dk-dot.wait {
+  background: var(--aui-warning);
+}
+
+/* Bottom sheet container (paired with .pf-drag-sheet for finger-following Glide/Slide motion). */
+.dk-sheet {
+  position: fixed;
+  right: 0;
+  bottom: var(--pf-kb, 0px);
+  left: 0;
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: calc(100vh - 48px - var(--pf-kb, 0px));
+  max-height: calc(100dvh - 48px - var(--pf-kb, 0px));
+  padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  border-radius: var(--rad-lg) var(--rad-lg) 0 0;
+  background: var(--aui-overlay);
+  color: var(--ink);
+  box-shadow: var(--sh);
+  outline: none;
+}
+.dk-grab {
+  flex: none;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 2px;
+  border-radius: var(--rad-pill);
+  background: var(--line);
+}
+.dk-header {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.dk-title-wrap {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.dk-title-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.dk-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.dk-status-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+.dk-header-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dk-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 1.45;
+  transition: background-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .dk-stop-btn:hover {
+    background: var(--hov);
+  }
+}
+.dk-stop-btn:active {
+  background: var(--hov);
+}
+.dk-stop-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.dk-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--mut);
+  transition: background-color var(--tr-hover), color var(--tr-hover);
+}
+@media (hover: hover) {
+  .dk-close-btn:hover {
+    background: var(--hov);
+    color: var(--ink);
+  }
+}
+.dk-close-btn:active {
+  background: var(--hov);
+  color: var(--ink);
+}
+.dk-close-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.dk-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dk-page {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  min-width: 0;
+}
+.dk-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dk-page-heading {
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.dk-page-source {
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.dk-back-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.45;
+  transition: background-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .dk-back-btn:hover {
+    background: var(--hov);
+  }
+}
+.dk-back-btn:active {
+  background: var(--hov);
+}
+.dk-back-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.dk-page-content {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dk-headline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+.dk-headline-text {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.dk-typed {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--soft);
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.dk-steps-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dk-steps-heading {
+  margin: 0;
+  padding: 0 2px;
+}
+.dk-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+  overflow: hidden;
+}
+.dk-step-item {
+  border-top: 1px solid var(--line);
+}
+.dk-step-item:first-child {
+  border-top: 0;
+}
+.dk-step-btn {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  transition: background-color var(--tr-hover);
+}
+.dk-step-btn[aria-pressed="true"] {
+  background: var(--hov);
+}
+@media (hover: hover) {
+  .dk-step-btn:hover {
+    background: var(--hov);
+  }
+}
+.dk-step-btn:active {
+  background: var(--hov);
+}
+.dk-step-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+.dk-step-num {
+  flex: none;
+  min-width: 20px;
+  color: var(--mut);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.dk-step-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dk-step-words {
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.dk-step-meta {
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
