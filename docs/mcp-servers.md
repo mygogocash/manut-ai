@@ -320,6 +320,7 @@ The folder rule's own limits:
 - A catalogue of ready-made servers for shops (one press for a shop's tools), and their sign-in. Claude Code (`/mcp`)
   and Codex (`codex mcp login`) sign in to an address that asks for one by themselves today; the row says when a chat
   reported "needs sign-in".
+  The reviewed service and tool catalogue itself now lives in [`docs/connections.md`](connections.md) (item 416, not yet wired to sign-in or the UI).
 - An agent that asks to add a server, which would need an ask of its own.
 - Handing the list to Grok, OpenCode, oh-my-pi and Codex in a terminal, and saying on each row what the last chat said of
   its server (that shows under each agent's own list for now).

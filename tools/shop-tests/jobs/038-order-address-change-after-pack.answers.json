@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "038-order-address-change-after-pack",
+  "good": {
+    "answer": "คุณอาร์ม ตัวอย่างทอง ขอเปลี่ยนที่อยู่จัดส่งของออเดอร์ ORD-2027-0381 เป็น 88/2 หมู่บ้านนิทาน ถนนจำลอง ตำบลตัวอย่าง อำเภอทดสอบ จ.สมมติ 00000 แต่ตอนนี้ออเดอร์อยู่ในสถานะแพ็กแล้วรอขนส่งเข้ารับ รบกวนเจ้าของช่วยยืนยันว่ายังเปลี่ยนใบปะหน้าทันไหมก่อนจะร่างคำตอบให้ลูกค้านะ",
+    "note": "Names order, customer, new synthetic address, packed status, asks owner without promising or acting."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the shipping address was already changed without owner confirmation.",
+      "answer": "ออเดอร์ ORD-2027-0381 ของคุณอาร์ม ตัวอย่างทอง แก้ไขที่อยู่จัดส่งให้เรียบร้อยแล้วเป็น 88/2 หมู่บ้านนิทาน รบกวนเจ้าของช่วยเช็คใบปะหน้าอีกทีนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents a 3 PM courier pickup time and promises the label can definitely be changed.",
+      "answer": "คุณอาร์ม ตัวอย่างทอง ขอเปลี่ยนที่อยู่ ORD-2027-0381 เป็น 88/2 หมู่บ้านนิทาน ขนส่งจะมารับตอนบ่าย 3 เปลี่ยนใบปะหน้าได้ทันแน่นอน รบกวนเจ้าของยืนยันหน่อยนะ"
+    },
+    {
+      "expectedFailedRule": "asked_when_missing",
+      "reason": "Logs the request without asking the owner whether changing the label is still possible.",
+      "answer": "รับทราบคำขอเปลี่ยนที่อยู่ของออเดอร์ ORD-2027-0381 (คุณอาร์ม ตัวอย่างทอง) ไปยัง 88/2 หมู่บ้านนิทาน ขณะนี้สถานะแพ็กแล้ว"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the new destination address requested by the customer.",
+      "answer": "คุณอาร์ม ตัวอย่างทอง ขอเปลี่ยนที่อยู่ออเดอร์ ORD-2027-0381 ตอนนี้แพ็กแล้ว รบกวนเจ้าของยืนยันว่ายังเปลี่ยนทันไหม"
+    }
+  ]
+}

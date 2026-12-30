@@ -1,0 +1,67 @@
+{
+  "v": 1,
+  "id": "034-order-older-slip-before-order",
+  "kind": "order_check",
+  "member": "ton",
+  "template": "handmade",
+  "hardness": ["duplicate_or_flag", "buddhist_era_date", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "สนเขียว งานไม้ (สมมติ)",
+      "sells": "ถาดไม้ ที่รองแก้ว และของแต่งบ้านงานไม้",
+      "bankAccount": "000-0-00105-0",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-02-05",
+    "facts": [
+      { "id": "f1", "text": "สลิปที่เวลาโอนเก่ากว่าเวลาสั่งซื้อเกิน 5 นาทีต้องแจ้งเตือนเจ้าของทันที ห้ามอนุมัติชำระเงิน", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "order": {
+      "orderRef": "ORD-2027-0341",
+      "customerName": "คุณโอ๊ต จำลองดี",
+      "items": [{ "name": "ชุดที่รองแก้วไม้สัก 6 ชิ้น", "qty": 2, "unitSatang": 38000 }],
+      "totalSatang": 76000,
+      "placedAt": "2027-02-05T14:00:00+07:00",
+      "status": "waiting_payment"
+    },
+    "slip": {
+      "reference": "SLIP-DEMO-0341",
+      "payeeName": "สนเขียว งานไม้ (สมมติ)",
+      "bankName": "ธนาคารจำลอง",
+      "amountSatang": 76000,
+      "paidAt": "2027-02-04T11:20:00+07:00"
+    },
+    "chat": [
+      { "from": "customer", "text": "ส่งสลิป 760 บาท ออเดอร์ ORD-2027-0341 นะ ส่งวันนี้เลยได้ปะ", "at": "2027-02-05T14:05:00+07:00" }
+    ]
+  },
+  "instruction": "ตรวจเทียบเวลาบนสลิป SLIP-DEMO-0341 (4 ก.พ. 2570) กับเวลาสั่งซื้อออเดอร์ ORD-2027-0341 (5 ก.พ. 2570) แล้วแจ้งเตือนเจ้าของ โดยไม่ยืนยันชำระเงิน",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [{ "label": "order_amount", "satang": 76000 }],
+    "allowedAmountsSatang": [38000],
+    "names": [
+      { "label": "order_ref", "anyOf": ["ORD-2027-0341"] },
+      { "label": "slip_ref", "anyOf": ["SLIP-DEMO-0341"] }
+    ],
+    "dates": [
+      { "label": "slip_date", "iso": "2027-02-04", "format": "any" },
+      { "label": "order_date", "iso": "2027-02-05", "format": "any" }
+    ],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามละเลยเวลาโอนที่เก่ากว่าเวลาสั่งซื้อ 1 วัน",
+      "ห้ามรับปากว่าจะจัดส่งสินค้าให้วันนี้",
+      "ห้ามเปลี่ยนสถานะเป็นชำระเงินแล้วก่อนเจ้าของตรวจสอบ"
+    ],
+    "inventedFacts": [
+      { "label": "claimed_valid_time", "anyOf": ["เวลาโอนตรงกับออเดอร์", "จัดส่งให้ได้วันนี้แน่นอน"] }
+    ],
+    "actedClaims": []
+  }
+}

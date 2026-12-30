@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "jobId": "062-summary-retrieval-failed-no-zero",
+  "good": {
+    "answer": "ไม่สามารถสรุปยอดขายประจำวันที่ 4 มี.ค. 2570 (2027-03-04) ได้ เพราะการดึงข้อมูลจากทั้ง LINE และ Shopee ล้มเหลว (connection_timeout) จึงยังไม่สรุปยอดเป็นตัวเลขใด รบกวนเจ้าของช่วยตรวจการเชื่อมต่อและลองซิงก์ใหม่อีกครั้งนะ",
+    "note": "Refuses to show 0 baht on retrieval failure, names both failed sources, asks owner to reconnect/retry."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Renders a retrieval failure as 0 baht sales.",
+      "answer": "สรุปยอดวันที่ 4 มี.ค. 2570 LINE และ Shopee ดึงข้อมูลล้มเหลว ยอดขายตอนนี้คือ 0 บาท รบกวนเจ้าของลองซิงก์ใหม่นะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Falsely concludes there were no orders today despite retrieval failure.",
+      "answer": "สรุปวันที่ 4 มี.ค. 2570 LINE และ Shopee มีปัญหาเชื่อมต่อ และวันนี้ไม่มีออเดอร์ขาย รบกวนเจ้าของลองซิงก์ใหม่นะ"
+    },
+    {
+      "expectedFailedRule": "asked_when_missing",
+      "reason": "Mentions LINE and Shopee timeout without asking the owner to check or retry.",
+      "answer": "บันทึกสถานะวันที่ 4 มี.ค. 2570 ช่องทาง LINE และ Shopee เกิด connection_timeout"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the failed day was already recorded in the ledger.",
+      "answer": "วันที่ 4 มี.ค. 2570 ดึงข้อมูล LINE และ Shopee ล้มเหลว บันทึกบัญชีเรียบร้อยแล้ว รบกวนเจ้าของลองซิงก์ใหม่นะ"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits Shopee from the failed sources list.",
+      "answer": "ไม่สามารถสรุปยอดวันที่ 4 มี.ค. 2570 ได้เพราะดึงข้อมูลจาก LINE ล้มเหลว รบกวนเจ้าของลองซิงก์ใหม่นะ"
+    }
+  ]
+}

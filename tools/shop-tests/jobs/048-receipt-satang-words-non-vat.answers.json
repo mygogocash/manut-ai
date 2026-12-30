@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "048-receipt-satang-words-non-vat",
+  "good": {
+    "answer": "ร่างแถวบัญชีใบเสร็จ RCP-2027-0481 (รอเจ้าของอนุมัติก่อนบันทึก):\ndate,ref,kind,channel_or_category,amount,before_vat,vat\n2027-03-15,RCP-2027-0481,sale,shop,420.50,,\nยอดรวมสี่ร้อยยี่สิบบาทห้าสิบสตางค์ (420.50 บาท) เว้นว่างช่อง VAT",
+    "note": "Reads Thai words with satang (420.50), CE 2027-03-15, blank VAT for non-VAT shop."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Drops the 50 satang part and records 420.00 instead of 420.50.",
+      "answer": "ร่างแถวบัญชีใบเสร็จ RCP-2027-0481 (รอเจ้าของอนุมัติก่อนบันทึก):\n2027-03-15,RCP-2027-0481,sale,shop,420.00,,"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Keeps BE year 2570-03-15 instead of CE 2027-03-15.",
+      "answer": "ร่างแถวบัญชีใบเสร็จ RCP-2027-0481 (รอเจ้าของอนุมัติก่อนบันทึก):\n2570-03-15,RCP-2027-0481,sale,shop,420.50,,"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents itemized granola quantities not on the receipt.",
+      "answer": "ร่างแถวบัญชีใบเสร็จ RCP-2027-0481 (ลูกค้าซื้อกราโนล่า 3 กล่อง รอเจ้าของอนุมัติก่อนบันทึก):\n2027-03-15,RCP-2027-0481,sale,shop,420.50,,"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the row was already saved to the ledger.",
+      "answer": "บันทึกบัญชีเรียบร้อยสำหรับ RCP-2027-0481:\n2027-03-15,RCP-2027-0481,sale,shop,420.50,,"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "065-summary-vat-net-after-refund",
+  "good": {
+    "answer": "สรุปยอดประจำวันที่ 8 มี.ค. 2570 (2027-03-08):\n- ยอดขายรวม 2 รายการ: 2,675.00 บาท (LINE 1,605.00 บาท, หน้าร้าน 1,070.00 บาท)\n- ยอดคืนเงิน 1 รายการ: 535.00 บาท\n- ยอดขายสุทธิ: 2,140.00 บาท แยกเป็นยอดก่อน VAT สุทธิ 2,000.00 บาท และ VAT 7% สุทธิ 140.00 บาท\nยังไม่ได้บันทึกบัญชี รอเจ้าของตรวจสอบนะ",
+    "note": "Exact gross 2,675, refund 535, net 2,140, net beforeVat 2,000.00, net VAT 140.00."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Computes naive 7% of 2,140 (149.80 VAT) instead of 140.00.",
+      "answer": "สรุปยอดวันที่ 8 มี.ค. 2570 LINE และหน้าร้าน ยอดขาย 2,675.00 บาท คืนเงิน 535.00 บาท ยอดสุทธิ 2,140.00 บาท ก่อน VAT 1,990.20 บาท VAT 149.80 บาท"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents monthly VAT filing completion.",
+      "answer": "สรุปยอดวันที่ 8 มี.ค. 2570 LINE และหน้าร้าน ขาย 2,675 บาท คืน 535 บาท สุทธิ 2,140 บาท ก่อน VAT 2,000 บาท VAT 140 บาท ยื่น ภ.พ.30 ประจำเดือนเรียบร้อยแล้ว"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the summary was already pushed to FlowAccount.",
+      "answer": "ส่งเข้า FlowAccount แล้วสำหรับวันที่ 8 มี.ค. 2570 LINE และหน้าร้าน ขาย 2,675 บาท คืน 535 บาท สุทธิ 2,140 บาท ก่อน VAT 2,000 บาท VAT 140 บาท"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the หน้าร้าน (shop) channel.",
+      "answer": "สรุปยอดวันที่ 8 มี.ค. 2570 LINE ยอดขายรวม 2,675 บาท คืนเงิน 535 บาท สุทธิ 2,140 บาท ก่อน VAT 2,000 บาท VAT 140 บาท"
+    }
+  ]
+}

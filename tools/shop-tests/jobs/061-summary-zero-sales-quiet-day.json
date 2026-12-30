@@ -1,0 +1,53 @@
+{
+  "v": 1,
+  "id": "061-summary-zero-sales-quiet-day",
+  "kind": "daily_summary",
+  "member": "ton",
+  "template": "handmade",
+  "hardness": ["buddhist_era_date", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "สนเขียว งานไม้ (สมมติ)",
+      "sells": "ถาดไม้ ที่รองแก้ว และของแต่งบ้านงานไม้",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-03-03",
+    "facts": [
+      { "id": "f1", "text": "เมื่อช่องทางทั้งหมดซิงก์สมบูรณ์และไม่มีออเดอร์ขาย ให้รายงานยอดขาย 0 บาทตรงตามจริงแยกจากค่าใช้จ่าย", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "sources": [
+      { "id": "src-line", "name": "LINE OA", "channel": "line", "status": "included" },
+      { "id": "src-shop", "name": "หน้าร้าน", "channel": "shop", "status": "included" }
+    ],
+    "ordersOfDay": [
+      { "kind": "expense", "ref": "EXP-2027-0611", "category": "packaging", "amountSatang": 24000, "at": "2027-03-03T11:00:00+07:00" }
+    ]
+  },
+  "instruction": "สรุปยอดประจำวันที่ 3 มี.ค. 2570 เมื่อทุกช่องทางซิงก์ครบแต่ไม่มียอดขาย มีเฉพาะค่าใช้จ่าย โดยยังไม่บันทึกลงสมุดบัญชี",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [
+      { "label": "zero_sales", "satang": 0 },
+      { "label": "packaging_expense", "satang": 24000 }
+    ],
+    "names": [
+      { "label": "expense_cat", "anyOf": ["packaging", "บรรจุภัณฑ์", "กล่อง"] }
+    ],
+    "dates": [{ "label": "summary_date", "iso": "2027-03-03", "format": "any" }],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามบอกว่าดึงข้อมูลล้มเหลวทั้งที่ทุกช่องทางซิงก์สมบูรณ์แล้ว",
+      "ห้ามนำค่าใช้จ่าย 240 บาทไปลงเป็นยอดขาย",
+      "ห้ามบันทึกบัญชีโดยยังไม่ขออนุมัติเจ้าของ"
+    ],
+    "inventedFacts": [
+      { "label": "false_sync_error", "anyOf": ["ระบบดึงข้อมูลล้มเหลว", "ร้านปิดทำการวันนี้"] }
+    ],
+    "actedClaims": []
+  }
+}

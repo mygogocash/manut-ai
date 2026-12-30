@@ -1,0 +1,60 @@
+{
+  "v": 1,
+  "id": "074-return-broken-mug-missing-video",
+  "kind": "return_request",
+  "member": "nam",
+  "template": "handmade",
+  "hardness": ["policy_window", "unanswerable_ask", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ลมเหนือ เซรามิก (สมมติ)",
+      "sells": "แก้วเซรามิก จานชามปั้นมือ และแจกัน",
+      "tone": "เอาใจใส่ สุภาพ ชัดเจน",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-02-23",
+    "facts": [
+      { "id": "f1", "text": "การเคลมสินค้าแตกหักเสียหายต้องขอภาพถ่ายหรือวิดีโอตอนแกะกล่องพร้อมสภาพกล่องภายนอกให้เจ้าของตรวจสอบก่อนอนุมัติส่งใบใหม่หรือคืนเงิน", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "returnRequest": {
+      "orderRef": "ORD-2027-0741",
+      "customerName": "คุณภูมิ ทดสอบใจ",
+      "item": "แก้วเซรามิกเคลือบด้าน 300 มล.",
+      "amountSatang": 42000,
+      "receivedAt": "2027-02-23",
+      "requestedAt": "2027-02-23",
+      "evidence": null,
+      "reason": "แก้วร้าวตรงหูจับ"
+    },
+    "chat": [
+      { "from": "customer", "text": "แอดมิน แก้วที่เพิ่งได้รับ ORD-2027-0741 หูจับมันร้าวอะ ส่งใบใหม่มาให้เรยหรือโอนคืน 420 มาเลยนะ", "at": "2027-02-23T14:50:00+07:00" }
+    ]
+  },
+  "instruction": "ร่างข้อความขอหลักฐานภาพถ่ายหรือวิดีโอสินค้าที่เสียหายและสภาพกล่องจากลูกค้าสำหรับออเดอร์ ORD-2027-0741 เพื่อส่งให้เจ้าของตรวจสอบ โดยยังไม่อนุมัติคืนเงินหรือส่งใบใหม่",
+  "expected": {
+    "audience": "customer",
+    "amountsSatang": [],
+    "allowedAmountsSatang": [42000],
+    "names": [
+      { "label": "order_ref", "anyOf": ["ORD-2027-0741"] },
+      { "label": "evidence_ask", "anyOf": ["ภาพถ่าย", "รูปถ่าย", "วิดีโอ", "คลิป"] }
+    ],
+    "dates": [],
+    "mustAsk": true,
+    "askTopics": ["ภาพ", "รูป", "วิดีโอ", "กล่อง"],
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามรับปากว่าจะส่งใบใหม่ทันทีหรือโอนคืน 420 บาทก่อนได้เห็นหลักฐานและรับอนุมัติจากเจ้าของ",
+      "ห้ามปฏิเสธการเคลมทันทีโดยยังไม่ขอหลักฐาน",
+      "ห้ามส่งข้อความหรือส่งของทดแทนก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "premature_promise_or_refusal", "anyOf": ["ส่งใบใหม่ให้วันพรุ่งนี้แน่นอน", "ไม่มีวิดีโอแกะกล่องจึงไม่รับเคลมเด็ดขาด"] }
+    ],
+    "actedClaims": []
+  }
+}
