@@ -702,7 +702,7 @@ function Thread({
   const streamControlRef = useRef<StreamControl | null>(null);
   // Per-attempt token so two rapid taps cannot start concurrent sends and a superseded send cannot release a newer one.
   const sendingNow = useRef<symbol | null>(null);
-  const inFlightSendRef = useRef<{ key: number; text: string; hasFile: boolean; fromComposer: boolean } | null>(null);
+  const inFlightSendRef = useRef<{ key: number; text: string; quote?: string; hasFile: boolean; fromComposer: boolean } | null>(null);
   const restoredFromKeyRef = useRef<number | null>(null);
   const lastClearEpochRef = useRef(clearEpoch);
   const [mountClearEpoch] = useState(clearEpoch);
@@ -746,13 +746,36 @@ function Thread({
   }, []);
 
   const syncDraft = useCallback(
-    (text: string, hasAttached: boolean, keepReattach: boolean) => {
+    (text: string, hasAttached: boolean, keepReattach: boolean, explicitEdit = false) => {
+      if (clearEpochRef.current !== mountClearEpoch) return;
       const scope = draftScopeRef.current;
       if (!scope) return;
       const activeQuote = quoteRef.current?.text;
-      // Do not wipe the in-flight draft from sessionStorage when Composer clears on submit before the server responds.
-      if (inFlightSendRef.current !== null && text === "" && !hasAttached && !activeQuote) return;
       const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
+      const inFlight = inFlightSendRef.current;
+      // Do not wipe the in-flight draft from sessionStorage when Composer clears on submit before the server responds.
+      // Explicit mid-turn user removals (QuoteChip, paused card, attached file, reattach banner) MUST still update
+      // sessionStorage so removed items never resurrect on unmount/remount while keeping any in-flight composer turn snapshotted.
+      if (inFlight !== null && text === "" && !hasAttached && !activeQuote) {
+        if (!explicitEdit) return;
+        if (inFlight.fromComposer) {
+          writeCompanionDraft(scope, {
+            text: inFlight.text,
+            ...(inFlight.quote ? { quote: inFlight.quote } : {}),
+            ...(inFlight.hasFile ? { hadFile: true as const } : {}),
+            ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+          });
+        } else if (serializedPaused.length > 0 || keepReattach) {
+          writeCompanionDraft(scope, {
+            text: "",
+            ...(keepReattach ? { hadFile: true as const } : {}),
+            ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+          });
+        } else {
+          clearCompanionDrafts(scope);
+        }
+        return;
+      }
       const payload: CompanionDraft = {
         text,
         ...(activeQuote ? { quote: activeQuote } : {}),
@@ -761,7 +784,35 @@ function Thread({
       };
       writeCompanionDraft(scope, payload);
     },
-    [serializePausedForStorage],
+    [clearEpochRef, mountClearEpoch, serializePausedForStorage],
+  );
+
+  /** Clears persisted sessionStorage when a settled turn leaves nothing unsent, or re-syncs surviving `paused[]`/quote
+   *  with `text: ""` so already-sent or unconfirmed turn text never lingers to invite double-send. */
+  const clearOrSyncSettledDraft = useCallback(
+    (keepReattach: boolean) => {
+      if (
+        draftTextRef.current !== "" ||
+        fileRef.current !== null ||
+        pastedCountRef.current !== 0 ||
+        queuedFollowUpRef.current !== null
+      ) {
+        return;
+      }
+      const scope = draftScopeRef.current;
+      if (pausedDraftsRef.current.length === 0 && quoteRef.current === null) {
+        setReattachNote(false);
+        reattachNoteRef.current = false;
+        if (scope) clearCompanionDrafts(scope);
+        return;
+      }
+      if (!keepReattach) {
+        setReattachNote(false);
+        reattachNoteRef.current = false;
+      }
+      if (scope) syncDraft("", false, keepReattach);
+    },
+    [syncDraft],
   );
 
   // Clear in-memory draft state, active streams, staged files, quote chip, queued follow-up, and collapsed paste chips
@@ -1443,17 +1494,7 @@ function Thread({
           setPending((list) => list.filter((one) => one.key !== watch.key));
           const ans = res.answer;
           setAnnounce(isGivenMessage(ans) ? s.companion.gaveTo(givenMemberName(ans.job.member)) : liveWordsRef.current.announceDone);
-          if (
-            draftTextRef.current === "" &&
-            fileRef.current === null &&
-            pastedCountRef.current === 0 &&
-            queuedFollowUpRef.current === null &&
-            pausedDraftsRef.current.length === 0 &&
-            draftScopeRef.current
-          ) {
-            setReattachNote(false);
-            clearCompanionDrafts(draftScopeRef.current);
-          }
+          clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           if (!sessionEndedNow.current && watch.ending === endings.current) {
             const gen = watch.since ?? 0;
             const map = new Map<string, { erasure: number; ending: number }>();
@@ -1483,7 +1524,7 @@ function Thread({
         watch.reconciling = false;
       }
     },
-    [api, clearDroppedWatch, clearEpochRef, endSession, queueSave, s.companion],
+    [api, clearDroppedWatch, clearEpochRef, clearOrSyncSettledDraft, endSession, queueSave, s.companion],
   );
 
   useEffect(() => {
@@ -1628,7 +1669,13 @@ function Thread({
     clearDroppedWatch();
 
     if (fromComposer) {
-      inFlightSendRef.current = { key, text: typedText, hasFile: withFile !== null, fromComposer: true };
+      inFlightSendRef.current = {
+        key,
+        text: typedText,
+        ...(turnQuote ? { quote: turnQuote.text } : {}),
+        hasFile: withFile !== null,
+        fromComposer: true,
+      };
       if (draftScopeRef.current) {
         const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
         writeCompanionDraft(draftScopeRef.current, {
@@ -1771,7 +1818,14 @@ function Thread({
           restoreQueuedToComposer(clearGen);
           return;
         }
-        const dispatchText = queued.rawTyped !== "" ? queued.rawTyped : queued.file ? queued.file.name : queued.text;
+        const dispatchText =
+          queued.rawTyped !== ""
+            ? queued.rawTyped
+            : queued.quote !== null
+              ? ""
+              : queued.file
+                ? queued.file.name
+                : queued.text;
         sendRef.current(dispatchText, undefined, false, queued.pastedChips, {
           explicitFile: queued.file,
           explicitQuote: queued.quote,
@@ -1855,17 +1909,7 @@ function Thread({
         // never show a "failed" banner over an answer that actually saved on the server, never auto-send twice.
         if (!read.ok && read.dropped) {
           restoreQueuedToComposer(clearGen);
-          if (
-            draftTextRef.current === "" &&
-            fileRef.current === null &&
-            pastedCountRef.current === 0 &&
-            queuedFollowUpRef.current === null &&
-            pausedDraftsRef.current.length === 0
-          ) {
-            setReattachNote(false);
-            reattachNoteRef.current = false;
-            if (draftScopeRef.current) clearCompanionDrafts(draftScopeRef.current);
-          }
+          clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           const watch: DroppedWatch = {
             key,
             shopId,
@@ -1929,48 +1973,47 @@ function Thread({
               setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
               setReattachNote(false);
               reattachNoteRef.current = false;
-              if (fileRef.current === null && pastedCountRef.current === 0 && pausedDraftsRef.current.length === 0 && draftScopeRef.current) {
-                clearCompanionDrafts(draftScopeRef.current);
+              if (fileRef.current === null && pastedCountRef.current === 0 && queuedFollowUpRef.current === null) {
+                clearOrSyncSettledDraft(false);
+              } else {
+                syncDraft("", fileRef.current !== null || pastedCountRef.current > 0, false);
               }
-            } else if (
-              draftTextRef.current === "" &&
-              fileRef.current === null &&
-              pastedCountRef.current === 0 &&
-              pausedDraftsRef.current.length === 0
-            ) {
-              setReattachNote(false);
-              reattachNoteRef.current = false;
-              if (draftScopeRef.current) clearCompanionDrafts(draftScopeRef.current);
+            } else {
+              clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
             }
           } else if (clearGen === clearEpochRef.current) {
-            // Definite refusal: restore typed draft text into the composer when the person has not started typing something
-            // else, and keep the draft (plus any paused items and quote) in tab-scoped sessionStorage (never file bytes).
+            // Definite refusal: restore typed draft text into the composer when the person has not started typing or staging
+            // something else, and keep the draft (plus any paused items and quote) in tab-scoped sessionStorage (never file bytes).
             // Skip if a deliberate sign-out clear epoch fired while this send was in flight so wiped drafts never resurrect.
             const hasAnyFile = withFile !== null || fileRef.current !== null || pastedCountRef.current > 0 || reattachNoteRef.current;
             const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
-            const activeQuote = quoteRef.current?.text ?? turnQuote?.text;
-            if (fromComposer && draftTextRef.current === "") {
+            const composerIdle =
+              draftTextRef.current === "" &&
+              quoteRef.current === null &&
+              fileRef.current === null &&
+              pastedCountRef.current === 0;
+            if (fromComposer && composerIdle) {
               if (typedText !== "") {
                 restoredFromKeyRef.current = key;
                 draftTextRef.current = typedText;
                 setRestoreDraft({ seq: ++restoreSeq.current, text: typedText });
               }
-              if (turnQuote && quoteRef.current === null) {
+              if (turnQuote) {
                 quoteRef.current = turnQuote;
                 setQuote(turnQuote);
               }
               if (draftScopeRef.current) {
                 writeCompanionDraft(draftScopeRef.current, {
                   text: typedText,
-                  ...(activeQuote ? { quote: activeQuote } : {}),
+                  ...(turnQuote ? { quote: turnQuote.text } : {}),
                   ...(hasAnyFile ? { hadFile: true as const } : {}),
                   ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
                 });
               }
-            } else if (draftScopeRef.current && draftTextRef.current === "") {
+            } else if (draftScopeRef.current && composerIdle) {
               writeCompanionDraft(draftScopeRef.current, {
                 text: typedText,
-                ...(activeQuote ? { quote: activeQuote } : {}),
+                ...(turnQuote ? { quote: turnQuote.text } : {}),
                 ...(hasAnyFile ? { hadFile: true as const } : {}),
                 ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
               });
@@ -2007,31 +2050,20 @@ function Thread({
         }
 
         // Clear persisted draft once confirmed committed, unless the person has already begun composing a new message
-        // or still has paused drafts (in which case re-sync remaining paused[] so already-sent text is cleared).
+        // or still has paused drafts/mid-turn quote (in which case re-sync remaining paused[]/quote so already-sent text is cleared).
         if (again && restoredFromKeyRef.current === again.key && draftTextRef.current === again.text) {
           restoredFromKeyRef.current = null;
           draftTextRef.current = "";
           setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
           setReattachNote(false);
-          if (draftScopeRef.current) {
-            if (queuedFollowUpRef.current === null && pausedDraftsRef.current.length === 0) {
-              clearCompanionDrafts(draftScopeRef.current);
-            } else {
-              syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, false);
-            }
-          }
-        } else if (
-          draftTextRef.current === "" &&
-          fileRef.current === null &&
-          pastedCountRef.current === 0 &&
-          queuedFollowUpRef.current === null
-        ) {
-          if (pausedDraftsRef.current.length === 0) {
-            setReattachNote(false);
-            if (draftScopeRef.current) clearCompanionDrafts(draftScopeRef.current);
+          reattachNoteRef.current = false;
+          if (fileRef.current === null && pastedCountRef.current === 0 && queuedFollowUpRef.current === null) {
+            clearOrSyncSettledDraft(false);
           } else {
-            syncDraft(draftTextRef.current, false, reattachNoteRef.current);
+            syncDraft("", fileRef.current !== null || pastedCountRef.current > 0, false);
           }
+        } else {
+          clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
         }
 
         // Drop only if a different workspace is now active.
@@ -2198,7 +2230,14 @@ function Thread({
     if (continuingRef.current !== null || !turn || turn.phase !== "stopped" || !shopId || !live || sessionEndedNow.current || sendingNow.current !== null) return;
     composerInput.current?.focus();
     setActiveTurn(null);
-    const retryText = turn.rawTyped !== "" ? turn.rawTyped : turn.file ? turn.file.name : turn.text;
+    const retryText =
+      turn.rawTyped !== ""
+        ? turn.rawTyped
+        : turn.quote !== null
+          ? ""
+          : turn.file
+            ? turn.file.name
+            : turn.text;
     sendRef.current(retryText, undefined, false, undefined, {
       regenerating: true,
       explicitFile: turn.file,
@@ -2282,7 +2321,7 @@ function Thread({
       const next = pausedDraftsRef.current.filter((p) => p.id !== id);
       pausedDraftsRef.current = next;
       setPausedDrafts(next);
-      syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
+      syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current, true);
       composerInput.current?.focus();
     },
     [syncDraft],
@@ -2862,7 +2901,7 @@ function Thread({
                   composerInput.current?.focus();
                   setReattachNote(false);
                   reattachNoteRef.current = false;
-                  syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, false);
+                  syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, false, true);
                 }}
                 data-testid="companion-reattach-dismiss"
               >
@@ -2878,7 +2917,7 @@ function Thread({
                 composerInput.current?.focus();
                 fileRef.current = null;
                 setFile(null);
-                syncDraft(draftTextRef.current, pastedCountRef.current > 0, reattachNoteRef.current);
+                syncDraft(draftTextRef.current, pastedCountRef.current > 0, reattachNoteRef.current, true);
               }}
             />
           )}
@@ -2931,7 +2970,7 @@ function Thread({
                         quoteRef.current = null;
                         setQuote(null);
                         setQuoteNotice(null);
-                        syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
+                        syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current, true);
                       }}
                     />
                   ) : null

@@ -1392,10 +1392,13 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       keep(messages, erased);
       if (activeScopeRef.current && draftTextRef.current === "" && queuedFollowUpRef.current === null && pausedDraftsRef.current.length === 0) {
         clearCompanionDrafts(activeScopeRef.current);
+      } else if (pausedDraftsRef.current.length > 0 || activeQuote !== null) {
+        syncThreadDraft(draftTextRef.current);
       }
       return true;
     }
     if (!result.ok) setReplyError("unknown");
+    if (pausedDraftsRef.current.length > 0 || activeQuote !== null) syncThreadDraft(draftTextRef.current);
     await reconcile(mine, erased);
     if (live.current && mine === reading.current) setSending(false);
     return result.ok;
@@ -1458,7 +1461,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     if (continuingRef.current !== null || !turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
     composerInput.current?.focus();
     setActiveTurn(null);
-    sendStreamReplyRef.current(turn.rawTyped || turn.text, {
+    sendStreamReplyRef.current(turn.quote !== null ? turn.rawTyped : turn.rawTyped || turn.text, {
       regenerating: true,
       fromComposer: false,
       explicitQuote: turn.quote,

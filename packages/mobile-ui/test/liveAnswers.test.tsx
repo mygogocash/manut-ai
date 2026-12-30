@@ -44,7 +44,7 @@ import {
   type WebAnswer,
 } from "../src";
 import { CharacterSheet } from "../src/characters";
-import { openCompanion, readCompanionDraft, sendToCompanionStream } from "../src/cloud/companion";
+import { openCompanion, readCompanionDraft, sendToCompanionStream, writeCompanionDraft } from "../src/cloud/companion";
 import type { Ask, NeedsRead } from "../src/cloud/needs";
 import { Composer } from "../src/chat/Composer";
 import { ChatPage } from "../src/frame/ChatPage";
@@ -3402,5 +3402,402 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     const afterCommit = readCompanionDraft(scope);
     expect(afterCommit?.text).toBe("");
     expect(afterCommit?.paused).toEqual([{ text: "Paused P", quote: "Reply alpha" }]);
+  });
+
+  it("preserves a mid-turn quote in sessionStorage across commit, dropped, offline, and definite refusal without mixing refused text (ManutThread)", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    let nextReadMessages: TestMessage[] = [
+      { id: "m1", from: "owner", text: "Hi", at: iso(NOW - 120_000) },
+      { id: "m2", from: "buddy", text: "Mid-turn quote source", at: iso(NOW - 60_000) },
+    ];
+    const { api, streams } = makeStreamingApi({
+      initialMessages: nextReadMessages,
+      onThreadRead: () => nextReadMessages,
+    });
+
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // 1. Commit path: send Turn 1, attach mid-turn quote (empty textarea), Turn 1 commits -> quote MUST survive in sessionStorage!
+    fireEvent.change(box, { target: { value: "Turn 1 commit" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    expect(readCompanionDraft(scope)?.quote).toContain("Mid-turn quote source");
+    await act(async () => {
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m3", from: "owner", text: "Turn 1 commit", at: iso(NOW) },
+          answer: { id: "m4", from: "buddy", text: "Committed 1", at: iso(NOW + 50) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(readCompanionDraft(scope)).toEqual({ text: "", quote: "Mid-turn quote source" });
+
+    // Clear quote, then test 2. Dropped -> landed path with mid-turn quote!
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    fireEvent.change(box, { target: { value: "Turn 2 drop" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    fireEvent.click(screen.getAllByTestId("reply-quote")[0]!);
+    nextReadMessages = [
+      ...nextReadMessages,
+      { id: "m3", from: "owner", text: "Turn 1 commit", at: iso(NOW) },
+      { id: "m4", from: "buddy", text: "Committed 1", at: iso(NOW + 50) },
+      { id: "m5", from: "owner", text: "Turn 2 drop", at: iso(NOW + 100) },
+      { id: "m6", from: "buddy", text: "Landed 2", at: iso(NOW + 150) },
+    ];
+    await act(async () => {
+      streams[1]!.finish({ kind: "stream_dropped" });
+    });
+    await screen.findByText("Landed 2");
+    expect(readCompanionDraft(scope)).toEqual({ text: "", quote: "Mid-turn quote source" });
+
+    // Clear quote, then test 3. Non-dropped offline path with mid-turn quote!
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    fireEvent.change(box, { target: { value: "Turn 3 offline" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    fireEvent.click(screen.getAllByTestId("reply-quote")[0]!);
+    await act(async () => {
+      streams[2]!.finish({ kind: "json", status: 503, body: { error: "chat_unavailable", callId: "call-1" } });
+    });
+    expect(readCompanionDraft(scope)).toEqual({ text: "", quote: "Mid-turn quote source" });
+
+    // Clear quote, then test 4. Definite refusal (429) while a mid-turn quote is attached -> refused text MUST NOT mix into composer or sessionStorage!
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    fireEvent.change(box, { target: { value: "Turn 4 refused" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    fireEvent.click(screen.getAllByTestId("reply-quote")[0]!);
+    await act(async () => {
+      streams[3]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box.value).toBe("");
+    expect(readCompanionDraft(scope)).toEqual({ text: "", quote: "Mid-turn quote source" });
+  });
+
+  it("strips sent turn text while preserving paused[] across dropped, landed reconcile, and offline failures (ManutThread)", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    let serverMessages: TestMessage[] = [
+      { id: "m1", from: "owner", text: "Hi", at: iso(NOW - 120_000) },
+      { id: "m2", from: "buddy", text: "Reply one", at: iso(NOW - 60_000) },
+      { id: "m3", from: "buddy", text: "Reply two", at: iso(NOW - 30_000) },
+    ];
+    let resolveReconcile: (() => void) | null = null;
+    let threadReadCount = 0;
+    const { api, streams } = makeStreamingApi({
+      initialMessages: serverMessages,
+      onThreadRead: async () => {
+        threadReadCount += 1;
+        if (threadReadCount === 2) {
+          await new Promise<void>((r) => {
+            resolveReconcile = r;
+          });
+        }
+        return {
+          status: 200,
+          body: { thread: { id: "cht-1", segment: 1 }, messages: serverMessages, next: null },
+        };
+      },
+    });
+
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // Create paused card ("Keep paused") via quote clash, then finish setup turn cleanly.
+    fireEvent.change(box, { target: { value: "Setup turn" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    const qBtns = screen.getAllByTestId("reply-quote");
+    fireEvent.click(qBtns[0]!);
+    fireEvent.change(box, { target: { value: "Keep paused" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    fireEvent.click(qBtns[1]!);
+    fireEvent.change(box, { target: { value: "Draft clear" } });
+    fireEvent.click(screen.getByTestId("companion-queued-edit"));
+    await act(async () => {
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m4", from: "owner", text: "Setup turn", at: iso(NOW) },
+          answer: { id: "m5", from: "buddy", text: "Setup done", at: iso(NOW + 50) },
+          costSatang: 1,
+        },
+      });
+    });
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    fireEvent.change(box, { target: { value: "" } });
+
+    // 1. Send "Drop me" while paused[] is non-empty -> stream drops -> immediately strips "Drop me" while keeping paused[]!
+    fireEvent.change(box, { target: { value: "Drop me" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(readCompanionDraft(scope)).toEqual({ text: "Drop me", paused: [{ text: "Keep paused", quote: "Reply one" }] });
+
+    await act(async () => {
+      streams[1]!.finish({ kind: "stream_dropped" });
+    });
+    expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused", quote: "Reply one" }] });
+
+    // 2. Reconcile resolves as landed -> text stays "" and paused[] stays preserved!
+    serverMessages = [
+      ...serverMessages,
+      { id: "m4", from: "owner", text: "Setup turn", at: iso(NOW) },
+      { id: "m5", from: "buddy", text: "Setup done", at: iso(NOW + 50) },
+      { id: "m6", from: "owner", text: "Drop me", at: iso(NOW + 100) },
+      { id: "m7", from: "buddy", text: "Dropped answer landed", at: iso(NOW + 150) },
+    ];
+    await act(async () => {
+      resolveReconcile?.();
+    });
+    await screen.findByText("Dropped answer landed");
+    expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused", quote: "Reply one" }] });
+
+    // 3. Send "Offline me" while paused[] is non-empty -> non-dropped offline -> strips "Offline me" while keeping paused[]!
+    fireEvent.change(box, { target: { value: "Offline me" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(readCompanionDraft(scope)).toEqual({ text: "Offline me", paused: [{ text: "Keep paused", quote: "Reply one" }] });
+    await act(async () => {
+      streams[2]!.finish({ kind: "json", status: 503, body: { error: "chat_unavailable", callId: "call-2" } });
+    });
+    expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused", quote: "Reply one" }] });
+  });
+
+  it("never resurrects mid-turn removed quotes or paused cards during an in-flight send on unmount/remount (ManutThread)", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    const { api, streams } = makeStreamingApi({
+      initialMessages: [
+        { id: "m1", from: "owner", text: "Hi", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Removable quote", at: iso(NOW - 60_000) },
+        { id: "m3", from: "buddy", text: "Second reply", at: iso(NOW - 30_000) },
+      ],
+    });
+
+    // (a) Mid-turn attachQuote -> remove QuoteChip while Turn 1 is still in flight -> unmount & remount -> quote does NOT resurrect!
+    const v1 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box1 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box1, { target: { value: "In flight 1" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    fireEvent.click(screen.getAllByTestId("reply-quote")[0]!);
+    expect(readCompanionDraft(scope)?.quote).toContain("Removable quote");
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    expect(readCompanionDraft(scope)?.quote).toBeUndefined();
+    expect(readCompanionDraft(scope)?.text).toBe("In flight 1");
+    v1.unmount();
+
+    const v2 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box2 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(box2.value).toBe("In flight 1");
+
+    // (b) Create a paused card, finish Turn 2, start Turn 3 from composer, then click remove on the LAST paused card while Turn 3 is in flight!
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    const qBtns = screen.getAllByTestId("reply-quote");
+    fireEvent.click(qBtns[0]!);
+    fireEvent.change(box2, { target: { value: "Paused to delete" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    fireEvent.click(qBtns[1]!);
+    fireEvent.change(box2, { target: { value: "Hold" } });
+    fireEvent.click(screen.getByTestId("companion-queued-edit"));
+    await act(async () => {
+      streams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m4", from: "owner", text: "In flight 1", at: iso(NOW) },
+          answer: { id: "m5", from: "buddy", text: "Done", at: iso(NOW + 50) },
+          costSatang: 1,
+        },
+      });
+    });
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    fireEvent.change(box2, { target: { value: "In flight 3" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(readCompanionDraft(scope)?.paused).toEqual([{ text: "Paused to delete", quote: "Removable quote" }]);
+    fireEvent.click(screen.getByTestId("companion-paused-remove"));
+    expect(readCompanionDraft(scope)?.paused).toBeUndefined();
+    expect(readCompanionDraft(scope)?.text).toBe("In flight 3");
+    v2.unmount();
+
+    const v3 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    await screen.findByRole("textbox", { name: appEn.companion.messageLabel });
+    expect(screen.queryByTestId("companion-paused")).toBeNull();
+    v3.unmount();
+  });
+
+  it("handles Thai >60 code-point quotes cleanly without '> ' duplication across paused storage, queued dispatch, Try again, and CloudChatPage buffered send", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    // 59 Thai characters + 1 surrogate-pair emoji (code point #60) + trailing Thai tail (>60 code points total).
+    const thaiQuote = `${"ก".repeat(59)}🎉สรุปยอดขายวันนี้ทั้งหมดเรียบร้อย`;
+    const { api, streams } = makeStreamingApi({
+      initialMessages: [
+        { id: "m1", from: "owner", text: "สวัสดี", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: thaiQuote, at: iso(NOW - 60_000) },
+        { id: "m3", from: "buddy", text: "ข้อความที่สอง", at: iso(NOW - 30_000) },
+      ],
+    });
+    const v1 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // 1. Start Turn 1, queue "Body two" + Quote 2, attach Thai Quote 1 to empty composer, click Edit on queued -> paused,
+    // then swap paused ("Body two" + Quote 2) with empty composer + Thai Quote 1 so the paused card is quote-only!
+    fireEvent.change(box, { target: { value: "Turn A" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    const qBtns = screen.getAllByTestId("reply-quote");
+    fireEvent.click(qBtns[1]!);
+    fireEvent.change(box, { target: { value: "Body two" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    fireEvent.click(qBtns[0]!);
+    fireEvent.click(screen.getByTestId("companion-queued-edit"));
+    fireEvent.click(screen.getByTestId("companion-paused-edit"));
+
+    // Assert paused card preview sliced cleanly by code points (includes intact 🎉, no lone surrogate, no `"> "` prefix)
+    // AND assert `readCompanionDraft(scope)?.paused` directly BEFORE remount!
+    const pausedEl = screen.getByTestId("companion-paused");
+    expect(pausedEl.textContent).toContain(`${"ก".repeat(59)}🎉`);
+    expect(pausedEl.textContent).not.toContain("> ก");
+    expect(readCompanionDraft(scope)?.paused).toEqual([{ text: "", quote: thaiQuote }]);
+
+    // 2. Test quote + long-paste (`rawTyped === ""`) queued auto-dispatch (`dispatchQueuedIfClean`) & Stop + Try again -> single `"> "` prefix!
+    fireEvent.click(screen.getByTestId("companion-paused-remove"));
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.click(qBtns[0]!);
+    const longPaste = Array.from({ length: 30 }, (_, i) => `Line ${i + 1}: ${"x".repeat(55)}`).join("\n");
+    fireEvent.paste(box, { clipboardData: { getData: (t: string) => (t === "text/plain" ? longPaste : "") } });
+    await screen.findByTestId("composer-paste-chip");
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await act(async () => {
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m4", from: "owner", text: "Turn A", at: iso(NOW) },
+          answer: { id: "m5", from: "buddy", text: "Done A", at: iso(NOW + 50) },
+          costSatang: 1,
+        },
+      });
+    });
+    await waitFor(() => expect(streams.length).toBe(2));
+    expect(streams[1]!.text).toBe(`> ${thaiQuote}`);
+    expect(streams[1]!.file?.text).toBe(longPaste);
+
+    await act(async () => {
+      streams[1]!.emitStart({ requestId: "req-thai-2", seenAt: iso(NOW + 60), model: "alpha-4" });
+      streams[1]!.emitDelta("Partial");
+    });
+    fireEvent.click(screen.getByTestId("phone-stop"));
+    await act(async () => {
+      streams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "stopped",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m6", from: "owner", text: `> ${thaiQuote}`, at: iso(NOW + 70) },
+          answer: { id: "m7", from: "buddy", text: "Partial", at: iso(NOW + 80), stopReason: "stopped" },
+          costSatang: 1,
+        },
+      });
+    });
+    fireEvent.click(await screen.findByTestId("companion-try-again"));
+    await waitFor(() => expect(streams.length).toBe(3));
+    expect(streams[2]!.text).toBe(`> ${thaiQuote}`);
+    expect(streams[2]!.file?.text).toBe(longPaste);
+    v1.unmount();
+
+    // 3. CloudChatPage: buffered send with existing paused[] in sessionStorage MUST sync cleared quote while keeping paused[]
+    // (both on unknown/reconcile error where Composer does not clear text AND on trusted commit)!
+    sessionStorage.clear();
+    const cloudScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf` };
+    writeCompanionDraft(cloudScope, {
+      text: "",
+      quote: thaiQuote,
+      paused: [{ text: "Saved paused", quote: "Prior quote" }],
+    });
+    let postAttempt = 0;
+    const bufferedClient = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-buf") {
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cht-buf" },
+              messages: [{ id: "b1", from: "buddy", text: thaiQuote, at: iso(NOW - 30_000) }],
+              next: null,
+            },
+          };
+        }
+        if (r.path === "/v1/web/chat/messages") {
+          postAttempt += 1;
+          if (postAttempt === 1) {
+            return { status: 503, body: { error: "chat_unavailable" } };
+          }
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cht-buf" },
+              message: { id: "b2", from: "owner", text: "Check", at: iso(NOW) },
+              answer: { id: "b3", from: "buddy", text: "Checked", at: iso(NOW + 10) },
+            },
+          };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+    });
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    const cv = render(
+      <CloudChatPage client={bufferedClient} workspace={WS_A} thread="cht-buf" title="Buf" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const cBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(cBox, { target: { value: "Check" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await waitFor(() => expect(postAttempt).toBe(1));
+    await waitFor(() =>
+      expect(readCompanionDraft(cloudScope)).toEqual({
+        text: "Check",
+        paused: [{ text: "Saved paused", quote: "Prior quote" }],
+      }),
+    );
+    // Second buffered send commits cleanly -> text cleared, paused[] stays persisted!
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await screen.findByText("Checked");
+    await waitFor(() =>
+      expect(readCompanionDraft(cloudScope)).toEqual({
+        text: "",
+        paused: [{ text: "Saved paused", quote: "Prior quote" }],
+      }),
+    );
+    cv.unmount();
   });
 });
