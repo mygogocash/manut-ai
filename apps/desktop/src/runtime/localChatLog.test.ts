@@ -18,9 +18,11 @@ import {
   createMemoryChatLogHost,
   deleteAllLocalChats,
   getLocalChatUiState,
+  isDeleteAllLocalChatsInProgress,
   LocalChatStore,
   MAIN_BUDDY_CHAT_ID,
   MAX_CONTEXT_MESSAGES,
+  onBeforeLocalChatsDeleteAll,
   resetLocalChatUiState,
   type ChatLogHost,
   type LocalChatAppendInput,
@@ -623,7 +625,7 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
   });
 
   it("enforces auto_title omission, masked thread title, queued turn order, live agent close, awaited finishTurn, interrupt cut, locked keychain, retry dedupe, and error mapping", async () => {
-    // 1. (a)#1: thread.auto_title MUST NOT send omitted/refused turns to titleRun.
+    // 1. thread.auto_title MUST NOT send omitted/refused turns to titleRun.
     const autoMem = createMemoryChatLogHost();
     const titleCalls: unknown[] = [];
     const closeCalls: string[] = [];
@@ -669,15 +671,15 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
     expect(titleEv?.title).toBeDefined();
     expect(titleEv?.title).not.toContain(["sk", "proj", ""].join("-"));
 
-    // (b)#4: omitting a turn MUST close the live agent session so a live CLI process cannot retain it.
+    // Omitting a turn MUST close the live agent session so a live CLI process cannot retain it.
     expect(closeCalls).toContain(`buddy\u0000${created.thread}`);
 
-    // (a)#1: auto_title MUST skip omitted turns and never call titleRun.
+    // auto_title MUST skip omitted turns and never call titleRun.
     const autoRes = (await hostTitle.handle("thread.auto_title", { bot: "buddy", thread: created.thread })) as { generated: boolean };
     expect(autoRes.generated).toBe(false);
     expect(titleCalls).toEqual([]);
 
-    // 2. (a)#3 / (e)#6: older() and deleteChat() MUST map rejected bridge errors without leaking sentinel text.
+    // 2. older() and deleteChat() MUST map rejected bridge errors without leaking sentinel text.
     const sentinel = "BRIDGE_LEAK_SENTINEL_883322";
     const leakyBridge: ChatLogHost = {
       chatLogStatus: async () => "ready",
@@ -701,7 +703,7 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
       expect(String(e)).not.toContain(sentinel);
     }
 
-    // 3. (b)#2 / (d)#1: queued Buddy send U2 while Turn 1 (U1) runs MUST NOT interleave [U1, U2, A1],
+    // 3. Queued Buddy send U2 while Turn 1 (U1) runs MUST NOT interleave [U1, U2, A1],
     //    and Turn 3 MUST still receive U1, A1, U2, A2 in order across restart.
     const qMem = createMemoryChatLogHost();
     let finishTurn1!: () => void;
@@ -758,7 +760,7 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
       { role: "assistant", text: "Answer 2" },
     ]);
 
-    // 4. (c)#1: turn.end MUST wait until finishTurn completes on disk.
+    // 4. turn.end MUST wait until finishTurn completes on disk.
     const slowBase = createMemoryChatLogHost();
     let releaseAnswerWrite!: () => void;
     let answerWriteStarted = false;
@@ -807,7 +809,7 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(orderEvents).toEqual(["turn.end"]);
 
-    // 5. (c)#4.1: chat.interrupt mid-answer MUST persist partial answer with ended="cut".
+    // 5. chat.interrupt mid-answer MUST persist partial answer with ended="cut".
     const cutMem = createMemoryChatLogHost();
     const midMind: BuddyMind = {
       who: () => ({ model: "claude", provider: "claude" }),
@@ -838,7 +840,7 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
       ["assistant", "Partial paragraph before stop", true],
     ]);
 
-    // 6. (c)#7: locked keychain sets storage="locked" without falsely reporting unreadable=true,
+    // 6. Locked keychain sets storage="locked" without falsely reporting unreadable=true,
     //    and appendUser throws local-chat locked message (not saved AI key message).
     resetLocalChatUiState();
     const lockedLog: ChatLogHost = {
@@ -858,7 +860,7 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
       message: expect.not.stringContaining("saved AI key"),
     });
 
-    // 7. (g)#1.2: retrying a cut-short unanswered user message reuses its disk entry instead of doubling it.
+    // 7. Retrying a cut-short unanswered user message reuses its disk entry instead of doubling it.
     const retryMem = createMemoryChatLogHost();
     await new LocalChatStore(() => retryMem).appendUser(MAIN_BUDDY_CHAT_ID, "u-cut-orig", "Check yesterday's numbers", T0 * 1000);
     const retryHost = new MockHost({ now: () => T0 + 10, pace: 0, buddy: fastMind, chatLog: retryMem });
@@ -868,7 +870,7 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
     expect(afterRetry.messages.filter((m) => m.role === "user")).toHaveLength(1);
     expect(afterRetry.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
 
-    // 8. (e)#1: decode raw wire JSON (including unknown future type and omit) through open() with zero unreadable error.
+    // 8. Decode raw wire JSON (including unknown future type and omit) through open() with zero unreadable error.
     const rawMem = createMemoryChatLogHost();
     await rawMem.chatLogAppend({
       chat: MAIN_BUDDY_CHAT_ID,
@@ -1234,5 +1236,306 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
     expect(context.length).toBeLessThanOrEqual(MAX_CONTEXT_MESSAGES);
     expect(context[0].role).toBe("user");
     expect(context[context.length - 1]).toEqual({ role: "assistant", text: "Long history answer 300" });
+  });
+
+  it("refuses case-insensitive main-buddy variants and uppercase thread ids on thread.open/removal.ask/remove", async () => {
+    const base = createMemoryChatLogHost();
+    await base.chatLogAppend({
+      chat: MAIN_BUDDY_CHAT_ID,
+      id: "u-main-safe",
+      at: T0 * 1000,
+      place: "computer",
+      by: { kind: "owner" },
+      what: { type: "message", text: "Main Buddy history must survive" },
+    });
+    // Simulate a case-insensitive filesystem (default macOS APFS) where MAIN-BUDDY.jsonl aliases main-buddy.jsonl.
+    const apfsLike: ChatLogHost = {
+      ...base,
+      chatLogRead: (chat, beforeSeq, limit) => base.chatLogRead(chat.toLowerCase(), beforeSeq, limit),
+      chatLogDelete: (chat) => base.chatLogDelete(chat.toLowerCase()),
+    };
+    const host = new MockHost({ now: () => T0, pace: 0, chatLog: apfsLike });
+    try {
+      for (const variant of ["MAIN-BUDDY", "Main-Buddy", "main-BUDDY"]) {
+        await expect(Promise.resolve().then(() => host.handle("thread.open", { bot: "buddy", thread: variant }))).rejects.toMatchObject({ code: "bad_request" });
+        await expect(Promise.resolve().then(() => host.handle("thread.removal.ask", { bot: "buddy", thread: variant, title: "Main" }))).rejects.toMatchObject({ code: "bad_request" });
+        await expect(Promise.resolve().then(() => host.handle("thread.remove", { bot: "buddy", thread: variant }))).rejects.toMatchObject({ code: "bad_request" });
+      }
+      await expect(Promise.resolve().then(() => host.handle("thread.open", { bot: "buddy", thread: "LCHT-UPPER-1" }))).rejects.toMatchObject({ code: "not_found" });
+      const listed = (await host.handle("thread.list", { bot: "buddy" })) as { threads: ThreadRow[] };
+      expect(listed.threads).toEqual([]);
+      expect(await base.chatLogRead(MAIN_BUDDY_CHAT_ID)).toMatchObject({ status: "ok", total: 1 });
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it("serializes overlapping deleteAllLocalChats calls without clobbering the barrier and rejects chat.send during Phases 1 and 2", async () => {
+    // 1. Two overlapping deleteAllLocalChats calls MUST serialize and never let an enqueued write run during delete #2.
+    const baseSer = createMemoryChatLogHost();
+    let activeDeletes = 0;
+    let maxConcurrentDeletes = 0;
+    let deleteCount = 0;
+    let writeRanDuringDelete = false;
+    const releaseDeletes: Array<() => void> = [];
+    const serLog: ChatLogHost = {
+      ...baseSer,
+      async chatLogAppend(input) {
+        if (activeDeletes > 0) writeRanDuringDelete = true;
+        return baseSer.chatLogAppend(input);
+      },
+      async chatLogDeleteAll() {
+        activeDeletes += 1;
+        deleteCount += 1;
+        maxConcurrentDeletes = Math.max(maxConcurrentDeletes, activeDeletes);
+        try {
+          await new Promise<void>((r) => {
+            releaseDeletes.push(r);
+          });
+          await baseSer.chatLogDeleteAll();
+        } finally {
+          activeDeletes -= 1;
+        }
+      },
+    };
+    const storeSer = new LocalChatStore(() => serLog);
+    const unsubSer = onBeforeLocalChatsDeleteAll(() => storeSer.drainAllWrites());
+    try {
+      const del1 = deleteAllLocalChats(serLog);
+      const del2 = deleteAllLocalChats(serLog);
+      expect(isDeleteAllLocalChatsInProgress()).toBe(true);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(deleteCount).toBe(1);
+      expect(maxConcurrentDeletes).toBe(1);
+
+      // Enqueue a write while delete #1 is holding the barrier; it MUST never run while delete #1 or delete #2 is active.
+      const queuedWrite = storeSer.appendUser("lcht-after-both", "u-after", "After both deletes", T0 * 1000);
+      releaseDeletes.shift()!();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(deleteCount).toBe(2);
+      expect(maxConcurrentDeletes).toBe(1);
+      expect(isDeleteAllLocalChatsInProgress()).toBe(true);
+      expect(writeRanDuringDelete).toBe(false);
+
+      releaseDeletes.shift()!();
+      await Promise.all([del1, del2, queuedWrite]);
+      expect(isDeleteAllLocalChatsInProgress()).toBe(false);
+      expect(writeRanDuringDelete).toBe(false);
+    } finally {
+      unsubSer();
+    }
+
+    // 2. A Buddy chat.send arriving during Phase 1 drainAllWrites() or Phase 2 chatLogDeleteAll() MUST be rejected with
+    //    `busy` and leave zero files or orphaned assistant entries on disk.
+    const baseRace = createMemoryChatLogHost();
+    let releaseSlowWrite!: () => void;
+    let slowWritePaused = false;
+    let releaseDeletePhase2!: () => void;
+    let deletePhase2Paused = false;
+    const raceLog: ChatLogHost = {
+      ...baseRace,
+      async chatLogAppend(input) {
+        if (input.by.kind === "member" && !slowWritePaused) {
+          slowWritePaused = true;
+          await new Promise<void>((r) => {
+            releaseSlowWrite = r;
+          });
+        }
+        return baseRace.chatLogAppend(input);
+      },
+      async chatLogDeleteAll() {
+        deletePhase2Paused = true;
+        await new Promise<void>((r) => {
+          releaseDeletePhase2 = r;
+        });
+        await baseRace.chatLogDeleteAll();
+      },
+    };
+    const sendSpy = vi.fn((_turn: BuddyTurn, out: BuddyOut) => {
+      out.say("Answer A");
+      out.end("done");
+    });
+    const raceMind: BuddyMind = {
+      who: () => ({ model: "gpt-4.1-mini", provider: "openai" }),
+      onWho: () => () => {},
+      ready: async () => {},
+      describeRoad: async () => ({ real: true, model: { road: "own_key", maker: "openai", name: "gpt-4.1-mini" } }),
+      send: sendSpy,
+      interrupt: () => {},
+      approve: () => {},
+      answer: () => {},
+      close: () => {},
+      closeAll: () => {},
+      box: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      set: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      onBox: () => () => {},
+      commands: () => [],
+      saveFile: async () => "",
+    };
+    const raceHost = new MockHost({ now: () => T0, pace: 0, buddy: raceMind, chatLog: raceLog });
+    try {
+      const threadB = (await raceHost.handle("thread.create", { bot: "buddy" })) as ThreadRow;
+      await raceHost.handle("chat.send", { bot: "buddy", text: "Turn A" });
+      await new Promise((r) => setTimeout(r, 15));
+      expect(slowWritePaused).toBe(true);
+
+      // Start deleteAllLocalChats -> enters Phase 1 drainAllWrites(), blocked on Turn A's answer write.
+      const delRace = deleteAllLocalChats(raceLog);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(isDeleteAllLocalChatsInProgress()).toBe(true);
+      expect(deletePhase2Paused).toBe(false);
+
+      // New chat.send during Phase 1 drain MUST be rejected with `busy` (never reaches model or disk).
+      await expect(raceHost.handle("chat.send", { bot: "buddy", session: threadB.thread, text: "Sent during phase 1" })).rejects.toMatchObject({ code: "busy" });
+
+      // Release Phase 1 write -> advances to Phase 2 chatLogDeleteAll().
+      releaseSlowWrite();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(deletePhase2Paused).toBe(true);
+
+      // New chat.send during Phase 2 disk deletion MUST also be rejected with `busy`.
+      await expect(raceHost.handle("chat.send", { bot: "buddy", text: "Sent during phase 2" })).rejects.toMatchObject({ code: "busy" });
+
+      releaseDeletePhase2();
+      await delRace;
+      await new Promise((r) => setTimeout(r, 15));
+      expect(isDeleteAllLocalChatsInProgress()).toBe(false);
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      expect(await baseRace.chatLogList()).toEqual({ status: "ok", chats: [] });
+      expect(await baseRace.chatLogRead(MAIN_BUDDY_CHAT_ID)).toMatchObject({ status: "ok", entries: [], total: 0 });
+      expect(await baseRace.chatLogRead(threadB.thread)).toMatchObject({ status: "ok", entries: [], total: 0 });
+    } finally {
+      raceHost.dispose();
+    }
+  });
+
+  it("drains later queued Buddy messages when head deferred write fails, restores draft to originating shop, and guards stale chatOlder", async () => {
+    const base = createMemoryChatLogHost();
+    let ownerWrites = 0;
+    const failSecondOnly: ChatLogHost = {
+      ...base,
+      async chatLogAppend(input) {
+        if (input.by.kind === "owner") {
+          ownerWrites += 1;
+          if (ownerWrites === 2) throw new Error("chat_full");
+        }
+        return base.chatLogAppend(input);
+      },
+    };
+    let finishTurn1!: () => void;
+    const seenPrompts: string[] = [];
+    const mind: BuddyMind = {
+      who: () => ({ model: "gpt-4.1-mini", provider: "openai" }),
+      onWho: () => () => {},
+      ready: async () => {},
+      describeRoad: async () => ({ real: true, model: { road: "own_key", maker: "openai", name: "gpt-4.1-mini" } }),
+      send: (turn, out) => {
+        seenPrompts.push(turn.text);
+        if (seenPrompts.length === 1) {
+          finishTurn1 = () => {
+            out.say("Answer 1");
+            out.end("done");
+          };
+          return;
+        }
+        out.say(`Answer for: ${turn.text}`);
+        out.end("done");
+      },
+      interrupt: () => {},
+      approve: () => {},
+      answer: () => {},
+      close: () => {},
+      closeAll: () => {},
+      box: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      set: () => ({ agent: "openai", label: "OpenAI", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default"], approval: "default" }),
+      onBox: () => () => {},
+      commands: () => [],
+      saveFile: async () => "",
+    };
+    const host = new MockHost({ now: () => T0, pace: 0, buddy: mind, chatLog: failSecondOnly });
+    const rt = new MockRuntime(host);
+    const store = createStore(rt, { firstRoster: "all" });
+    try {
+      await store.actions.init();
+      await store.actions.selectBot("buddy");
+      const ownShop = store.getState().shops?.current ?? "";
+      setDraft("buddy", "", ownShop);
+      setDraft("buddy", "Other shop draft", "helped");
+
+      // Queue U2 (will fail appendUser) and U3 (must NOT be stranded!) while U1 runs in ownShop.
+      await host.handle("chat.send", { bot: "buddy", text: "Prompt U1" });
+      await host.handle("chat.send", { bot: "buddy", text: "Prompt U2 fails write", queued: true });
+      await host.handle("chat.send", { bot: "buddy", text: "Prompt U3 must still run", queued: true });
+
+      // Switch visible workspace before U1 finishes and U2 fails.
+      store.dispatch({
+        type: "shops",
+        list: store.getState().shops?.list ?? [],
+        current: "helped",
+        left: store.getState().shops?.left ?? [],
+      });
+      finishTurn1();
+      await new Promise((r) => setTimeout(r, 60));
+
+      // U2 was restored to its originating shop (`ownShop`) without clobbering the currently viewed shop (`helped`).
+      expect(getDraft("buddy", ownShop)).toBe("Prompt U2 fails write");
+      expect(getDraft("buddy", "helped")).toBe("Other shop draft");
+      // U3 was NOT stranded behind U2 and ran to completion!
+      expect(seenPrompts).toEqual(["Prompt U1", "Prompt U3 must still run"]);
+
+      // Guard stale chatOlder: if shop changes while thread.older is in flight, stale older page is ignored.
+      const pagedBase = createMemoryChatLogHost();
+      for (let i = 1; i <= 60; i += 1) {
+        await pagedBase.chatLogAppend({
+          chat: MAIN_BUDDY_CHAT_ID,
+          id: `pg-${i}`,
+          at: (T0 + i) * 1000,
+          place: "computer",
+          by: i % 2 === 1 ? { kind: "owner" } : { kind: "member", id: "buddy" },
+          what: { type: "message", text: `Paged ${i}`, ...(i % 2 === 0 ? { ended: "whole" } : {}) },
+        });
+      }
+      let releaseOlder!: () => void;
+      const slowOlderLog: ChatLogHost = {
+        ...pagedBase,
+        async chatLogRead(chat, beforeSeq, limit) {
+          if (beforeSeq !== undefined) {
+            await new Promise<void>((r) => {
+              releaseOlder = r;
+            });
+          }
+          return pagedBase.chatLogRead(chat, beforeSeq, limit);
+        },
+      };
+      const hostOlder = new MockHost({ now: () => T0 + 200, pace: 0, buddy: mind, chatLog: slowOlderLog });
+      const rtOlder = new MockRuntime(hostOlder);
+      const storeOlder = createStore(rtOlder, { firstRoster: "all" });
+      try {
+        await storeOlder.actions.init();
+        await storeOlder.actions.selectBot("buddy");
+        expect(storeOlder.getState().chats.buddy?.items).toHaveLength(50);
+        const pendingOlder = storeOlder.actions.chatOlder("buddy");
+        await new Promise((r) => setTimeout(r, 10));
+        // Switch shop while chatOlder is in flight.
+        storeOlder.dispatch({
+          type: "shops",
+          list: storeOlder.getState().shops?.list ?? [],
+          current: "helped",
+          left: storeOlder.getState().shops?.left ?? [],
+        });
+        releaseOlder();
+        await pendingOlder;
+        // Stale older page MUST be ignored (still 50 items, never merged into the switched workspace).
+        expect(storeOlder.getState().chats.buddy?.items).toHaveLength(50);
+      } finally {
+        rtOlder.close();
+        hostOlder.dispose();
+      }
+      setDraft("buddy", "", ownShop);
+      setDraft("buddy", "", "helped");
+    } finally {
+      rt.close();
+      host.dispose();
+    }
   });
 });

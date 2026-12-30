@@ -1965,12 +1965,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           const chatKey = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
           pruneHeld(chatKey);
           if (ev.outcome === "error" && typeof ev.unsent_text === "string" && ev.unsent_text.trim() && !goneThreads.has(chatKey)) {
-            const shop = shopOf();
-            const typed = getDraft(chatKey, shop).trim();
+            const currentShop = shopOf();
+            const targetShop = typeof ev.shop === "string" ? ev.shop : currentShop;
+            const typed = getDraft(chatKey, targetShop).trim();
             const back = typed ? `${ev.unsent_text}\n${typed}` : ev.unsent_text;
-            if (cutDraft(back) === back) setDraft(chatKey, back, shop);
-            else putWordsBack(chatKey, [ev.unsent_text], typed, shop);
-            dispatch({ type: "ui.draft", bot: chatKey, text: cutDraft(back) === back ? back : getDraft(chatKey, shop) });
+            if (cutDraft(back) === back) setDraft(chatKey, back, targetShop);
+            else putWordsBack(chatKey, [ev.unsent_text], typed, targetShop);
+            if (targetShop === currentShop) {
+              dispatch({ type: "ui.draft", bot: chatKey, text: cutDraft(back) === back ? back : getDraft(chatKey, targetShop) });
+            }
             if (ev.error) dispatch({ type: "error", message: ev.error });
           }
         }
@@ -3184,11 +3187,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "thread.restore", bot, thread });
     },
     async chatOlder(bot) {
-      const before = state.chats[bot]?.older;
+      const chat = state.chats[bot];
+      const before = chat?.older;
       if (!before) return;
-      const chatId = state.chats[bot]?.sessionId || `main-${bot}`;
+      const chatId = chat.sessionId || `main-${bot}`;
+      const shop = shopOf();
+      const gen = draftGen();
       const res = await threadReq("thread.older", { bot, thread: chatId, before });
-      if (state.chats[bot]?.older !== before) return;
+      const nowChat = state.chats[bot];
+      if (
+        !nowChat ||
+        nowChat.older !== before ||
+        (nowChat.sessionId || `main-${bot}`) !== chatId ||
+        shopOf() !== shop ||
+        draftGen() !== gen
+      ) {
+        return;
+      }
       dispatch({ type: "chat.older", bot, messages: res.messages, older: res.older });
     },
     async threadOlder(bot, thread) {

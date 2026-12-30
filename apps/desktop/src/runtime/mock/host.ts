@@ -97,6 +97,7 @@ import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type Budd
 import { aiChoice, routeScope, ChoosingBuddy, KeyBuddy, onAiChoice, SampleBuddy } from "../ownKey";
 import {
   createMemoryChatLogHost,
+  isDeleteAllLocalChatsInProgress,
   isRealAiProvider,
   LocalChatStore,
   MAIN_BUDDY_CHAT_ID,
@@ -425,6 +426,8 @@ export class MockHost {
   private hostGen = 0;
   /** Per-chat generation bumped on single-chat removal so in-flight sends or streams for that chat cannot write after deletion. */
   private readonly threadGen = new Map<string, number>();
+  /** Unsubscribe callbacks for module-level local-chat delete-all hooks (cleaned up by `dispose()`). */
+  private readonly unsubLocalChats: Array<() => void> = [];
   /** Where the asks of Buddy's agent wait and settle, once each (approval-core's own store and rules). */
   private agentAsks = new InMemoryApprovalStore();
   /** The scripted reply's asks (/approve), as approval-core records changed only by its own transitions, each read and written in one
@@ -451,8 +454,10 @@ export class MockHost {
     this.powers = "powersStore" in opts ? new PracticePowers(opts.powersStore) : new PracticePowers();
     this.reset();
     if (this.hasExternalChatLog) {
-      onBeforeLocalChatsDeleteAll(() => this.prepareDeleteAllLocalBuddyChats());
-      onLocalChatsDeletedAll(() => this.finishDeleteAllLocalBuddyChats());
+      this.unsubLocalChats.push(
+        onBeforeLocalChatsDeleteAll(() => this.prepareDeleteAllLocalBuddyChats()),
+        onLocalChatsDeletedAll(() => this.finishDeleteAllLocalBuddyChats()),
+      );
     }
     // what answers Buddy changed (an agent installed or removed): the model line says so at the next read of the team
     this.mind.onWho(() => {
@@ -1566,8 +1571,18 @@ export class MockHost {
     return session === undefined ? MAIN_BUDDY_CHAT_ID : session;
   }
 
+  private isMainChatId(bot: string, thread: string): boolean {
+    const lower = thread.toLowerCase();
+    return lower === `main-${bot}`.toLowerCase() || (bot === "buddy" && lower === MAIN_BUDDY_CHAT_ID);
+  }
+
   private isBuddyTurnCurrent(key: string, gen: number, tGen: number): boolean {
     return this.hostGen === gen && (this.threadGen.get(key) ?? 0) === tGen;
+  }
+
+  /** Unsubscribes module-level local-chat hooks (useful when tearing down a host in tests or HMR). */
+  dispose(): void {
+    for (const fn of this.unsubLocalChats.splice(0)) fn();
   }
 
   /** Phase 1 of "Delete all chats on this computer": bumps `hostGen`, clears queued Buddy messages, aborts active
@@ -1592,8 +1607,19 @@ export class MockHost {
     await this.localChats.drainAllWrites();
   }
 
-  /** Phase 3 of "Delete all chats on this computer": clears ephemeral rows and Buddy thread folders after disk deletion succeeds. */
+  /** Phase 3 of "Delete all chats on this computer": bumps `hostGen` again while `deleteAllBarrier` is still held,
+   *  then clears ephemeral rows and Buddy thread folders after disk deletion succeeds. */
   private finishDeleteAllLocalBuddyChats(): void {
+    this.hostGen += 1;
+    for (const key of Object.keys(this.queues)) {
+      if (splitKey(key)[0] === "buddy") this.queues[key] = [];
+    }
+    for (const key of Object.keys(this.turns)) {
+      if (splitKey(key)[0] === "buddy") {
+        if (this.turns[key]?.agent) this.mind.interrupt(key);
+        this.endTurn(key, "interrupted", { drop: true });
+      }
+    }
     this.localChats.clearEphemeral();
     this.buddyWrote = false;
     for (const [thread, f] of [...this.folders.entries()]) {
@@ -1890,13 +1916,13 @@ export class MockHost {
     gen = this.hostGen,
     tGen = this.threadGen.get(key) ?? 0,
   ): Promise<void> {
-    if (!this.isBuddyTurnCurrent(key, gen, tGen) || this.stoppedByPause("buddy")) return;
+    if (!this.isBuddyTurnCurrent(key, gen, tGen) || isDeleteAllLocalChatsInProgress() || this.stoppedByPause("buddy")) return;
     this.buddyWrote = true;
     const entryId = makeEntryId("u");
     let localMeta: { persisted: boolean; model?: HistoryModel; userEntryId?: string } = { persisted: false, userEntryId: entryId };
     if (!isDemo) {
       const road = this.mind.describeRoad ? await this.mind.describeRoad(key) : { real: isRealAiProvider(this.mind.who().provider) };
-      if (!this.isBuddyTurnCurrent(key, gen, tGen) || this.stoppedByPause("buddy")) return;
+      if (!this.isBuddyTurnCurrent(key, gen, tGen) || isDeleteAllLocalChatsInProgress() || this.stoppedByPause("buddy")) return;
       if (road.real) {
         // Write the person's message BEFORE calling the model; throws `chat_full` at 32 MiB without calling the model.
         const kept = await this.localChats.appendUser(chatId, entryId, text, this.nowMs());
@@ -1907,7 +1933,7 @@ export class MockHost {
     } else {
       this.localChats.pushEphemeral(chatId, { id: entryId, role: "user", text, ts: this.now() });
     }
-    if (!this.isBuddyTurnCurrent(key, gen, tGen) || this.stoppedByPause("buddy")) return;
+    if (!this.isBuddyTurnCurrent(key, gen, tGen) || isDeleteAllLocalChatsInProgress() || this.stoppedByPause("buddy")) return;
     if (folder && folder.thread && !folder.title) {
       const title = firstWords(maskSecrets(text));
       folder.title = title;
@@ -1919,7 +1945,7 @@ export class MockHost {
       return;
     }
     const prior = await this.before(key, text, localMeta.userEntryId);
-    if (!this.isBuddyTurnCurrent(key, gen, tGen) || this.stoppedByPause("buddy")) return;
+    if (!this.isBuddyTurnCurrent(key, gen, tGen) || isDeleteAllLocalChatsInProgress() || this.stoppedByPause("buddy")) return;
     if (this.turns[key]) (this.queues[key] ??= []).push({ text, shop, local: localMeta });
     else this.startTurn(key, text, shop, { ...localMeta, prior });
   }
@@ -1944,12 +1970,16 @@ export class MockHost {
         const isDemo = DEMO_COMMANDS.some((c) => next.text === c || next.text.startsWith(`${c} `));
         void this.runBuddySend(key, async () => {
           if (!this.isBuddyTurnCurrent(key, queueGen, queueThreadGen)) return;
-          if (this.turns[key] || this.stoppedByPause("buddy")) return;
+          if (this.turns[key] || isDeleteAllLocalChatsInProgress() || this.stoppedByPause("buddy")) return;
           await this.prepareAndStartBuddyTurn(key, chatId, next.text, next.shop, folder, isDemo, queueGen, queueThreadGen);
         }).catch((err) => {
           if (!this.isBuddyTurnCurrent(key, queueGen, queueThreadGen)) return;
           const error = err instanceof Error && err.message ? err.message : t("chat.localWriteFailed");
-          this.ev(key, "turn.end", { outcome: "error", error, unsent_text: next.text });
+          this.ev(key, "turn.end", { outcome: "error", error, unsent_text: next.text, shop: next.shop });
+          // Continue draining any subsequent queued messages (e.g. U3) instead of stranding them behind a failed head write.
+          if (this.queues[key]?.length && !this.turns[key] && !this.stoppedByPause("buddy") && !isDeleteAllLocalChatsInProgress()) {
+            this.startQueued(key);
+          }
         });
         return;
       }
@@ -2237,6 +2267,9 @@ export class MockHost {
       const input_id = this.nextId("input");
       const isDemo = DEMO_COMMANDS.some((c) => text === c || text.startsWith(`${c} `));
       if (b.name === "buddy") {
+        if (isDeleteAllLocalChatsInProgress()) {
+          throw new OpError("busy", t("lchat.deleting"));
+        }
         let key: string = b.name;
         let chatId = MAIN_BUDDY_CHAT_ID;
         if (p.session !== undefined) {
@@ -2249,6 +2282,9 @@ export class MockHost {
         const sendGen = this.hostGen;
         const sendThreadGen = this.threadGen.get(key) ?? 0;
         await this.runBuddySend(key, async () => {
+          if (isDeleteAllLocalChatsInProgress()) {
+            throw new OpError("busy", t("lchat.deleting"));
+          }
           if (!this.isBuddyTurnCurrent(key, sendGen, sendThreadGen)) return;
           this.refusePaused(b.name);
           const folder = p.session !== undefined ? this.needFolder(p.session, b.name) : null;
@@ -2523,6 +2559,12 @@ export class MockHost {
     "thread.open": (p) => {
       const b = this.needBot(p);
       if (b.name === "buddy") {
+        if (this.isMainChatId(b.name, p.thread)) {
+          throw new OpError("bad_request", "that is the main chat, not a thread");
+        }
+        if (p.thread !== p.thread.toLowerCase()) {
+          throw new OpError("not_found", "no such thread");
+        }
         return (async () => {
           let f = this.folders.get(p.thread);
           const running = !!this.turns[turnKey(b.name, p.thread)];
@@ -2581,7 +2623,7 @@ export class MockHost {
     "thread.removal.ask": (p) => {
       const b = this.needBot(p);
       if (b.name !== "buddy") throw new OpError("not_yet", t("rt.notYet"));
-      if (p.thread === `main-${b.name}` || p.thread === MAIN_BUDDY_CHAT_ID) {
+      if (this.isMainChatId(b.name, p.thread)) {
         throw new OpError("bad_request", "that is the main chat, not a thread");
       }
       this.needThread(p.thread, b.name);
@@ -2590,7 +2632,7 @@ export class MockHost {
     "thread.removal.decide": () => { throw new OpError("not_yet", t("rt.notYet")); },
     "thread.remove": (p) => {
       const b = this.needBot(p);
-      if (p.thread === `main-${b.name}` || p.thread === MAIN_BUDDY_CHAT_ID) {
+      if (this.isMainChatId(b.name, p.thread)) {
         throw new OpError("bad_request", "that is the main chat, not a thread");
       }
       const f = this.needThread(p.thread, b.name);

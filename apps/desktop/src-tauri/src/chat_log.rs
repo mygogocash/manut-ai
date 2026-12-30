@@ -225,14 +225,16 @@ pub fn root(home: &Path) -> PathBuf {
     home.join(".manut").join("chats")
 }
 
-/// A chat id safe to use as a filename inside `~/.manut/chats`: 1..=64 ASCII letters, digits, dots, underscores, or
-/// hyphens, never starting with a dot and never containing `..`.
+/// A chat id safe to use as a filename inside `~/.manut/chats`: 1..=64 lowercase ASCII letters, digits, dots,
+/// underscores, or hyphens, never starting with a dot and never containing `..`. Uppercase ASCII is rejected so
+/// case-insensitive filesystems (default macOS APFS) cannot alias `MAIN-BUDDY.jsonl` to `main-buddy.jsonl` or alias
+/// two local chat ids modulo case.
 pub fn valid_chat_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_CHAT_ID_LEN
         && !id.starts_with('.')
         && !id.contains("..")
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 pub fn valid_entry_id(id: &str) -> bool {
@@ -1061,7 +1063,11 @@ fn summarize_file(path: &Path, chat_id: &str, key: &[u8; KEY_BYTES]) -> ChatSumm
 }
 
 /// Deletes one chat file (`~/.manut/chats/<chat>.jsonl`), leaving other chats and the keychain key intact.
+/// Refuses any case variant of `main-buddy` so single-chat removal can never unlink the main Buddy chat log.
 pub fn delete_chat(home: &Path, chat: &str) -> Result<(), String> {
+    if chat.eq_ignore_ascii_case("main-buddy") {
+        return Err("main_chat_protected".into());
+    }
     let file_path = file_of(home, chat)?;
     let _guard = LOG_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let _file_lock = lock_dir(home, true, false)?;
@@ -1075,12 +1081,28 @@ pub fn delete_chat(home: &Path, chat: &str) -> Result<(), String> {
 
 /// Deletes the keychain key first (so a locked keychain fails cleanly before any file is lost), then deletes every
 /// chat file in `~/.manut/chats`, removes the lock file, and removes the folder if empty.
+/// Acquires `LOG_LOCK` and `.lock` before `keys.clear()` even when `~/.manut/chats` does not exist yet so the lock
+/// hierarchy (`LOG_LOCK -> .lock -> KEY_LOCK`) is preserved across processes.
 pub fn delete_all(home: &Path, keys: &dyn KeyStore) -> Result<(), String> {
+    if !keys.supported() {
+        return Ok(());
+    }
     let _guard = LOG_LOCK.write().unwrap_or_else(|e| e.into_inner());
-    let file_lock = lock_dir(home, true, false)?;
-    no_links(home, None)?;
-    keys.clear()?;
     let dir = root(home);
+    let dir_existed = dir.is_dir();
+    let file_lock = lock_dir(home, true, true)?;
+    no_links(home, None)?;
+    if let Err(err) = keys.clear() {
+        if !dir_existed {
+            drop(file_lock);
+            let lock_path = dir.join(LOCK_FILE);
+            if !lock_path.is_symlink() {
+                let _ = fs::remove_file(&lock_path);
+            }
+            let _ = fs::remove_dir(&dir);
+        }
+        return Err(err);
+    }
     if dir.is_dir() {
         for entry in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -1854,7 +1876,7 @@ mod tests {
         .unwrap();
         assert_eq!(omitted["what"], json!({ "type": "omit", "ids": [long_id] }));
 
-        // 2. (c)#7: nonexistent chat with locked keychain returns empty Ok (not Locked);
+        // 2. Nonexistent chat with locked keychain returns empty Ok (not Locked);
         //    delete_all with locked keychain fails BEFORE deleting existing chat files.
         let locked = MemKeys::locked();
         assert_eq!(
@@ -2113,6 +2135,84 @@ mod tests {
             other => panic!("expected readable post-delete entry, got {other:?}"),
         }
         let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn rejects_uppercase_chat_ids_and_protects_main_buddy_from_delete_chat() {
+        let h = temp_home("case-main-buddy");
+        let keys = MemKeys::new();
+        append(&h, &keys, owner_input("main-buddy", "u-1", 1000, "Keep main chat")).unwrap();
+
+        for bad in ["MAIN-BUDDY", "Main-Buddy", "main-BUDDY", "LCHT-123"] {
+            assert!(!valid_chat_id(bad), "uppercase chat id must be rejected: {bad}");
+            assert!(append(&h, &keys, owner_input(bad, "u-x", 1001, "x")).is_err());
+            assert!(read_page(&h, &keys, bad, None, None).is_err());
+            assert!(delete_chat(&h, bad).is_err());
+        }
+        assert_eq!(delete_chat(&h, "main-buddy").unwrap_err(), "main_chat_protected");
+        assert!(root(&h).join("main-buddy.jsonl").exists());
+        match read_page(&h, &keys, "main-buddy", None, None).unwrap() {
+            ReadResult::Ok { entries, .. } => {
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0]["id"], "u-1");
+            }
+            other => panic!("main-buddy must remain intact, got {other:?}"),
+        }
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn delete_all_acquires_lock_before_clearing_key_even_when_dir_missing() {
+        struct LockCheckingClearKeys {
+            home: PathBuf,
+            locked: bool,
+            saw_lock: std::sync::atomic::AtomicBool,
+        }
+        impl KeyStore for LockCheckingClearKeys {
+            fn supported(&self) -> bool {
+                true
+            }
+            fn status(&self) -> StorageStatus {
+                if self.locked { StorageStatus::Locked } else { StorageStatus::Ready }
+            }
+            fn get(&self, _create: bool) -> Result<Option<Zeroizing<[u8; KEY_BYTES]>>, String> {
+                Ok(None)
+            }
+            fn clear(&self) -> Result<(), String> {
+                assert!(LOG_LOCK.try_read().is_err(), "delete_all must hold LOG_LOCK before keys.clear()");
+                assert!(root(&self.home).join(LOCK_FILE).exists(), "delete_all must acquire .lock before keys.clear()");
+                self.saw_lock.store(true, Ordering::SeqCst);
+                if self.locked {
+                    Err("keychain".into())
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let h_ok = temp_home("del-all-missing-ok");
+        assert!(!root(&h_ok).exists());
+        let k_ok = LockCheckingClearKeys {
+            home: h_ok.clone(),
+            locked: false,
+            saw_lock: std::sync::atomic::AtomicBool::new(false),
+        };
+        delete_all(&h_ok, &k_ok).unwrap();
+        assert!(k_ok.saw_lock.load(Ordering::SeqCst));
+        assert!(!root(&h_ok).exists(), "empty chats dir must be cleaned up after delete_all");
+        let _ = fs::remove_dir_all(&h_ok);
+
+        let h_err = temp_home("del-all-missing-err");
+        assert!(!root(&h_err).exists());
+        let k_err = LockCheckingClearKeys {
+            home: h_err.clone(),
+            locked: true,
+            saw_lock: std::sync::atomic::AtomicBool::new(false),
+        };
+        assert_eq!(delete_all(&h_err, &k_err).unwrap_err(), "keychain");
+        assert!(k_err.saw_lock.load(Ordering::SeqCst));
+        assert!(!root(&h_err).exists(), "failed delete_all on missing dir must not leave empty dir behind");
+        let _ = fs::remove_dir_all(&h_err);
     }
 
     #[cfg(target_os = "macos")]

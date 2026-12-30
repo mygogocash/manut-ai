@@ -42,8 +42,21 @@ function ShowOlderMainMessages({ bot }: { bot: string }) {
   const s = useStore();
   const [ui, setUi] = useState<OlderUi>(OLDER_IDLE);
   const mounted = useRef(true);
+  const btn = useRef<HTMLButtonElement | null>(null);
+  const wasFocused = useRef(false);
+  const hostTimeline = useRef<HTMLElement | null>(null);
   const press = useRef<(() => Promise<void>) | null>(null);
-  press.current ??= olderPress({ ask: () => getStore().actions.chatOlder(bot), set: setUi, after: () => undefined, alive: () => mounted.current });
+  press.current ??= olderPress({
+    ask: async () => {
+      const el = btn.current;
+      wasFocused.current = Boolean(el && typeof document !== "undefined" && document.activeElement === el);
+      hostTimeline.current = el?.closest<HTMLElement>('[data-testid="timeline"]') ?? null;
+      return getStore().actions.chatOlder(bot);
+    },
+    set: setUi,
+    after: () => undefined,
+    alive: () => mounted.current,
+  });
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -51,6 +64,21 @@ function ShowOlderMainMessages({ bot }: { bot: string }) {
     };
   }, []);
   const chat = s.chats[bot];
+  const hasOlder = Boolean(chat?.older);
+  // Reset any prior failed state across `chat.forget`/reopen or session changes so stale error UI never reappears.
+  useEffect(() => {
+    if (!hasOlder || !chat?.loaded) setUi(OLDER_IDLE);
+  }, [bot, chat?.loaded, hasOlder, chat?.sessionId]);
+  // When loading the last older page unmounts the focused Show older button, move focus to the timeline instead of body.
+  useEffect(() => {
+    if (!hasOlder && wasFocused.current) {
+      wasFocused.current = false;
+      const tl = hostTimeline.current;
+      if (tl && tl.isConnected && (document.activeElement === document.body || document.activeElement === null)) {
+        tl.focus({ preventScroll: true });
+      }
+    }
+  }, [hasOlder]);
   const pages = useRef({ id: "", n: 0 });
   useEffect(() => {
     const id = wantedJump(bot);
@@ -61,7 +89,7 @@ function ShowOlderMainMessages({ bot }: { bot: string }) {
     pages.current.n += 1;
     void press.current?.();
   }, [bot, chat?.loaded, chat?.older, chat?.items, ui.step]);
-  if (!chat?.older) return null;
+  if (!hasOlder) return null;
   const words = olderMessageWords(ui);
   const reading = ui.step === "reading";
   return (
@@ -71,7 +99,15 @@ function ShowOlderMainMessages({ bot }: { bot: string }) {
           {words.line}
         </p>
       )}
-      <button type="button" className="th-older-btn" aria-disabled={reading || undefined} aria-busy={reading || undefined} onClick={() => void press.current?.()} data-testid="chat-older-show">
+      <button
+        ref={btn}
+        type="button"
+        className="th-older-btn"
+        aria-disabled={reading || undefined}
+        aria-busy={reading || undefined}
+        onClick={() => void press.current?.()}
+        data-testid="chat-older-show"
+      >
         {words.button}
       </button>
     </div>

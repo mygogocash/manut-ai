@@ -202,8 +202,19 @@ let uiState: LocalChatUiState = {
 const uiListeners = new Set<() => void>();
 const beforeDeleteAllListeners = new Set<() => Promise<void> | void>();
 const deleteAllListeners = new Set<() => void>();
-/** Active barrier held while `chatLogDeleteAll()` runs on disk so new writes cannot overlap file/key removal. */
+/** Active barrier held across Phases 2 and 3 of `deleteAllLocalChats()` so queued writes cannot execute until disk
+ *  deletion and post-delete runtime cleanup have both completed. */
 let deleteAllBarrier: Promise<void> | null = null;
+/** Active promise serializing an entire 3-phase `deleteAllLocalChats()` call (Phases 1–3) so overlapping delete-all
+ *  calls never race in Phase 1 or clobber `deleteAllBarrier`. */
+let deleteAllInFlight: Promise<void> | null = null;
+/** Count of active `deleteAllLocalChats()` calls (Phases 1–3), read synchronously by `chat.send` admission. */
+let deleteAllActiveCount = 0;
+
+/** True while any `deleteAllLocalChats()` run is active across Phases 1–3. */
+export function isDeleteAllLocalChatsInProgress(): boolean {
+  return deleteAllActiveCount > 0;
+}
 
 function emitUi(): void {
   for (const fn of [...uiListeners]) fn();
@@ -258,29 +269,49 @@ export function resetLocalChatUiState(): void {
 }
 
 /** Aborts active local streams and drains in-flight writes, then deletes every saved chat file on this computer and
- *  the keychain key, and finally clears in-memory state so no late write can leave text behind on disk. */
+ *  the keychain key, and finally clears in-memory state so no late write can leave text behind on disk.
+ *  Entirely serialized across all 3 phases so overlapping delete-all calls cannot clobber `deleteAllBarrier` or
+ *  overlap `chatLogDeleteAll()`. */
 export async function deleteAllLocalChats(host: Partial<ChatLogHost>): Promise<void> {
-  if (deleteAllBarrier) await deleteAllBarrier.catch(() => undefined);
-  // Phase 1: Abort active streams, bump hostGen, drop queues, and drain all in-flight writes BEFORE touching disk.
-  await Promise.all([...beforeDeleteAllListeners].map((fn) => Promise.resolve().then(fn)));
-  // Phase 2: Delete every saved chat file and the sealing key while blocking new enqueued writes from overlapping.
-  let releaseBarrier!: () => void;
-  const barrier = new Promise<void>((resolve) => {
-    releaseBarrier = resolve;
-  });
-  deleteAllBarrier = barrier;
+  // Mark active synchronously before any `await` so concurrent Buddy sends are rejected immediately.
+  deleteAllActiveCount += 1;
   try {
-    if (host.chatLogDeleteAll) {
-      await host.chatLogDeleteAll();
+    while (deleteAllInFlight) {
+      await deleteAllInFlight.catch(() => undefined);
+    }
+    let releaseRun!: () => void;
+    const run = new Promise<void>((resolve) => {
+      releaseRun = resolve;
+    });
+    deleteAllInFlight = run;
+    try {
+      // Phase 1: Abort active streams, bump hostGen, drop queues, and drain all in-flight writes BEFORE touching disk.
+      await Promise.all([...beforeDeleteAllListeners].map((fn) => Promise.resolve().then(fn)));
+      // Phases 2 & 3: Hold `deleteAllBarrier` across BOTH disk deletion AND post-delete cleanup (which bumps hostGen a
+      // second time and clears folders/ephemeral rows) so no blocked write can execute before cleanup completes.
+      let releaseBarrier!: () => void;
+      const barrier = new Promise<void>((resolve) => {
+        releaseBarrier = resolve;
+      });
+      deleteAllBarrier = barrier;
+      try {
+        if (host.chatLogDeleteAll) {
+          await host.chatLogDeleteAll();
+        }
+        uiState = { ...uiState, fullChats: new Set() };
+        emitUi();
+        for (const fn of [...deleteAllListeners]) fn();
+      } finally {
+        if (deleteAllBarrier === barrier) deleteAllBarrier = null;
+        releaseBarrier();
+      }
+    } finally {
+      if (deleteAllInFlight === run) deleteAllInFlight = null;
+      releaseRun();
     }
   } finally {
-    if (deleteAllBarrier === barrier) deleteAllBarrier = null;
-    releaseBarrier();
+    deleteAllActiveCount -= 1;
   }
-  // Phase 3: Clear UI state and post-delete runtime folders/ephemeral rows only after disk deletion succeeded.
-  uiState = { ...uiState, fullChats: new Set() };
-  emitUi();
-  for (const fn of [...deleteAllListeners]) fn();
 }
 
 function errorCodeOf(err: unknown): string {
@@ -383,7 +414,7 @@ export class LocalChatStore {
     const next = prev
       .catch(() => undefined)
       .then(async () => {
-        if (deleteAllBarrier) await deleteAllBarrier;
+        while (deleteAllBarrier) await deleteAllBarrier;
         return fn();
       });
     settled = next.then(clear, clear);
