@@ -64,14 +64,16 @@ test("per-key usage limits show the honest label, provider limit link, and save 
   await expect(page.getByTestId("bai-limit-page-openai")).toBeVisible();
 
   await page.getByTestId("bai-limit-mode-openai").getByText("Custom cap").click();
-  await page.getByTestId("bai-limit-day-openai").fill("1500");
+  await page.getByTestId("bai-limit-day-openai").fill("15.50");
   await page.getByTestId("bai-limit-save-openai").click();
   await expect(page.getByTestId("bai-note-openai")).toHaveText("Usage limit saved.");
 
-  // Reopen Settings to verify the custom cap persisted rather than reading a stale save note.
+  // Reopen Settings to verify the custom baht cap persisted cleanly and separate own-key spend is shown.
   await page.keyboard.press("Escape");
   await openSettings(page, "ai");
-  await expect(page.getByTestId("bai-limit-day-openai")).toHaveValue("1500");
+  await expect(page.getByTestId("bai-limit-day-openai")).toHaveValue("15.50");
+  await expect(page.getByTestId("bai-spend-by-key")).toBeVisible();
+  await expect(page.getByTestId("bai-spend-separate-note")).toContainText("never added together");
 });
 
 interface HostedFixture {

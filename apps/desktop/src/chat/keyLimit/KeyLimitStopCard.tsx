@@ -1,6 +1,7 @@
-// Own-key usage warning and stop card above the chat composer (item 395).
-// Offers a higher cap for today, choosing another saved connection (never automatic), or waiting, plus the provider's
-// limit page (S10). Kept in its own folder with a one-line hook in Chat.tsx.
+// Own-key usage warning and stop card above the chat composer (items 395, U11).
+// Offers raising today's cap by an explicit integer satang sum, choosing another saved connection (never automatic),
+// or waiting (which only closes the notice — never claiming an automatic resume), plus the provider's limit page (S10).
+// Kept in its own folder with a one-line hook in Chat.tsx.
 import { useEffect, useState } from "react";
 import { CATALOG, type Catalog } from "@manut/model-catalog";
 import { t } from "../../i18n";
@@ -11,6 +12,7 @@ import {
   DEFAULT_PAID_DAILY_CAP_SATANG,
   keysChanged,
   limitPageOf,
+  MAX_CAP_SATANG,
   providerName,
   setAiChoice,
   type ConnectionView,
@@ -18,8 +20,10 @@ import {
 } from "../../runtime/ownKey";
 import { satangText } from "../../pages/job";
 import { clearKeyLimitNotice, useKeyLimitNotice } from "./keyLimitState";
+import "../cards/cards.css";
+import "../../settings/keysU11.css";
 
-/** Extra cap granted for today only when the person chooses "Raise cap for today" (50 baht / 5,000 satang). */
+/** Default extra cap granted for today only when no turn estimate is available (50 baht / 5,000 satang). */
 export const BUMP_TODAY_SATANG = DEFAULT_PAID_DAILY_CAP_SATANG;
 export const BUMP_TODAY_MESSAGES = 20;
 
@@ -85,9 +89,11 @@ export function KeyLimitStopCard({ chatKey, host = getHost(), catalog = CATALOG 
 
   if (notice.kind === "warn") {
     return (
-      <div className="st-note" role="status" data-testid="key-limit-warn-banner" style={{ margin: "6px 12px" }}>
-        <span>{t("bai.lim.warnBanner", { provider: name })} </span>
-        <span>{t("bai.lim.honest")} </span>
+      <div className="u11-warn-banner" role="status" data-testid="key-limit-warn-banner">
+        <div>
+          <span>{t("bai.lim.warnBanner", { provider: name })} </span>
+          <span>{t("bai.lim.honest")}</span>
+        </div>
         <button
           type="button"
           className="st-btn"
@@ -107,12 +113,20 @@ export function KeyLimitStopCard({ chatKey, host = getHost(), catalog = CATALOG 
         ? t("bai.lim.stopBrake", { provider: name })
         : t("bai.lim.stopNoCredit", { provider: name });
 
+  const bumpSatang =
+    notice.estimatedRemainingSatang !== undefined &&
+    Number.isSafeInteger(notice.estimatedRemainingSatang) &&
+    notice.estimatedRemainingSatang > 0 &&
+    notice.estimatedRemainingSatang <= MAX_CAP_SATANG
+      ? notice.estimatedRemainingSatang
+      : BUMP_TODAY_SATANG;
+
   const raiseToday = async () => {
     if (!host.ownKeyBumpToday) return;
     setBusy(true);
     setStatus(null);
     try {
-      await host.ownKeyBumpToday(notice.provider, BUMP_TODAY_SATANG, BUMP_TODAY_MESSAGES);
+      await host.ownKeyBumpToday(notice.provider, bumpSatang, BUMP_TODAY_MESSAGES);
       clearKeyLimitNotice(chatKey);
       keysChanged();
     } catch {
@@ -134,15 +148,25 @@ export function KeyLimitStopCard({ chatKey, host = getHost(), catalog = CATALOG 
 
   return (
     <div
-      className="st-note"
+      className="card u11-guard-card"
       role="alert"
       data-testid="key-limit-stop-card"
       data-reason={notice.reason}
-      style={{ margin: "6px 12px", padding: "10px 12px", border: "1px solid var(--border, #ccc)", borderRadius: 8 }}
     >
-      <div style={{ fontWeight: 600 }}>{headline}</div>
-      <div style={{ marginTop: 4 }}>{t("bai.lim.honest")}</div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+      <div className="card-title">{headline}</div>
+      <dl className="u11-guard-facts">
+        <div className="u11-guard-fact">
+          <dt>{t("bai.lim.factCount")}</dt>
+          <dd>{t("bai.lim.honest")}</dd>
+        </div>
+        {notice.reason === "cap_reached" && (
+          <div className="u11-guard-fact" data-testid="key-limit-reset-note">
+            <dt>{t("bai.lim.factStopped")}</dt>
+            <dd>{t("bai.lim.resetNote")}</dd>
+          </div>
+        )}
+      </dl>
+      <div className="u11-guard-acts">
         {notice.reason === "cap_reached" && host.ownKeyBumpToday && (
           <button
             type="button"
@@ -151,7 +175,7 @@ export function KeyLimitStopCard({ chatKey, host = getHost(), catalog = CATALOG 
             onClick={() => void raiseToday()}
             data-testid="key-limit-raise-today"
           >
-            {t("bai.lim.raiseToday", { amount: satangText(BUMP_TODAY_SATANG) })}
+            {t("bai.lim.raiseToday", { amount: satangText(bumpSatang) })}
           </button>
         )}
         {others.map((conn) => (
@@ -187,7 +211,7 @@ export function KeyLimitStopCard({ chatKey, host = getHost(), catalog = CATALOG 
         </button>
       </div>
       {status && (
-        <div role="status" data-testid="key-limit-stop-status" style={{ marginTop: 6 }}>
+        <div className="u11-panel u11-panel-bad" role="status" data-testid="key-limit-stop-status">
           {status}
         </div>
       )}

@@ -13,6 +13,7 @@
 // `BuddyAiView` draws a given state so a test can draw it; `BuddyAiPage` reads and changes it through the host.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CATALOG, findProvider, type Catalog, type ModelLevel } from "@manut/model-catalog";
+import { Tag } from "@manut/ui-kit";
 import { useStore } from "../state/store";
 import { t, type Key } from "../i18n";
 import { openExternal } from "../lib/openExternal";
@@ -57,8 +58,9 @@ import { useCharacterList } from "../runtime/characters";
 import { KeyTryoutCard } from "./KeyTryoutCard";
 import { LocalModelsSection } from "./LocalModelsSection";
 import { OneKeyBox, type BoxStatus } from "./OneKeyBox";
-import { OwnKeyLimits } from "./OwnKeyLimits";
+import { OwnKeyLimits, usageBarPercent } from "./OwnKeyLimits";
 import { Row } from "./DevRow";
+import "./keysU11.css";
 import { satangText } from "../pages/job";
 import { runtimeKind, startedRuntime } from "../runtime";
 import type { RuntimeSetting } from "../runtime/setting";
@@ -280,6 +282,75 @@ export function MemberSpendList({
   );
 }
 
+/** Own-key spend counted per key on this computer (U11): shown strictly beside — and NEVER added to —
+ *  Manut AI's service-paid allowance or per-member shares. Never displays zero when the ledger read failed. */
+export function OwnKeySpendList({
+  catalog = CATALOG,
+  kept,
+  usage,
+  usageError = false,
+}: {
+  catalog?: Catalog;
+  kept: Record<Provider, boolean> | null;
+  usage?: Record<Provider, ConnectionUsageView>;
+  usageError?: boolean;
+}) {
+  const rows = catalog.providers
+    .filter((spec) => !spec.local && (!!kept?.[spec.id] || !!usage?.[spec.id]))
+    .map((spec) => ({ spec, row: usage?.[spec.id] ?? null }))
+    .filter((entry): entry is { spec: (typeof catalog.providers)[number]; row: ConnectionUsageView } => entry.row !== null);
+  const state = usageError ? "unknown" : rows.length === 0 ? "none" : "read";
+  return (
+    <div className="st-grp u11-spend-card" data-testid="bai-spend-by-key" data-state={state}>
+      <b>{t("bai.spend.byKeyTitle")}</b>
+      {usageError ? (
+        <div className="st-note">{t("bai.spend.byKeyUnread")}</div>
+      ) : rows.length === 0 ? (
+        <div className="st-note">{t("bai.spend.byKeyNone")}</div>
+      ) : (
+        <ul className="u11-spend-list" aria-label={t("bai.spend.byKeyTitle")}>
+          {rows.map(({ spec, row }) => {
+            const explicitFree = isExplicitFreeTier(row);
+            const cap = !explicitFree ? row.effectiveDailyCapSatang : null;
+            const tone = row.atLimit ? "bad" : row.nearLimit ? "wait" : "ok";
+            const safeDayMessages =
+              Number.isSafeInteger(row.dayMessages) && row.dayMessages >= 0 ? row.dayMessages : 0;
+            const safeDaySpentSatang =
+              Number.isSafeInteger(row.daySpentSatang) && row.daySpentSatang >= 0 ? row.daySpentSatang : 0;
+            const safeMonthSpentSatang =
+              Number.isSafeInteger(row.monthSpentSatang) && row.monthSpentSatang >= 0 ? row.monthSpentSatang : 0;
+            return (
+              <li key={spec.id} className="u11-spend-row" data-provider={spec.id}>
+                <span>
+                  {explicitFree
+                    ? t("bai.spend.byKeyFreeLine", {
+                        provider: spec.name,
+                        count: String(safeDayMessages),
+                      })
+                    : t("bai.spend.byKeyLine", {
+                        provider: spec.name,
+                        month: satangText(safeMonthSpentSatang),
+                        today: satangText(safeDaySpentSatang),
+                      })}
+                </span>
+                {cap !== null && cap > 0 && (
+                  <div className="u11-bar" data-tone={tone} aria-hidden="true">
+                    <i style={{ width: `${usageBarPercent(safeDaySpentSatang, cap)}%` }} />
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="u11-spend-separate">{t("bai.lim.honest")}</div>
+      <div className="u11-spend-separate" data-testid="bai-spend-separate-note">
+        {t("bai.spend.separateNote")}
+      </div>
+    </div>
+  );
+}
+
 function hostedLiveKey(hostedUse: NonNullable<BuddyAiViewProps["hostedUse"]>): Key {
   const fUnread = hostedUse.byFeature === "unknown";
   const mUnread = hostedUse.byMember === "unknown";
@@ -315,6 +386,10 @@ export function BuddyAiView(p: BuddyAiViewProps) {
     agent: t("bai.agentHint"),
     sample: t("bai.sampleHint"),
   };
+  const hasOwnKeySpendBlock =
+    kept !== null &&
+    (Boolean(p.usageError) ||
+      cloudProviders.some((spec) => !!kept[spec.id] || !!p.usage?.[spec.id]));
   return (
     <div className="st-page" data-testid="buddy-ai-page">
       <div className="st-gh st-gh0 st-gh-title">{t("bai.page")}</div>
@@ -331,9 +406,9 @@ export function BuddyAiView(p: BuddyAiViewProps) {
         {p.hostedOn && p.hostedUse ? (
           <>
             <Row title={t("bai.hosted")} hint={t("bai.h.use", { spent: satangText(p.hostedUse.spentSatang), allowance: satangText(p.hostedUse.allowanceSatang) })} testId="bai-hosted">
-              <span className="st-tag" data-testid="bai-hosted-on">
+              <Tag tone="ok" testId="bai-hosted-on">
                 {t("bai.h.on")}
-              </span>
+              </Tag>
             </Row>
             <div className="st-spend-grid" data-testid="bai-spend-breakdowns">
               <FeatureSpendList byFeature={p.hostedUse.byFeature} />
@@ -344,9 +419,9 @@ export function BuddyAiView(p: BuddyAiViewProps) {
           // A read that failed says it could not tell and shows no badge: "Coming soon" would say the allowance is closed.
           <Row title={t("bai.hosted")} hint={p.hostedUnknown ? t("bai.h.unread") : t("bai.hostedHint")} testId="bai-hosted">
             {p.hostedUnknown ? null : (
-              <span className="st-tag" data-testid="bai-hosted-soon">
+              <Tag tone="idle" testId="bai-hosted-soon">
                 {t("bai.soon")}
-              </span>
+              </Tag>
             )}
           </Row>
         ) : null}
@@ -396,28 +471,28 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                       <b>{name}</b>
                       <span>{t("bai.keyHint", { prefix: spec.keyHintPrefix, provider: name })}</span>
                     </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <div className="u11-tags">
                       {has && isExplicitFreeTier(conn) && (
-                        <span className="st-tag" data-testid={`bai-free-${x}`}>
+                        <Tag tone="idle" testId={`bai-free-${x}`}>
                           {t("bai.box.freeTag")}
-                        </span>
+                        </Tag>
                       )}
                       {has && conn?.keyTier === "not_sure" && (
-                        <span className="st-tag" data-testid={`bai-unsure-${x}`}>
+                        <Tag tone="wait" testId={`bai-unsure-${x}`}>
                           {t("bai.box.unsureTag")}
-                        </span>
+                        </Tag>
                       )}
                       {has && conn?.untested && (
-                        <span className="st-tag" data-testid={`bai-untested-${x}`}>
+                        <Tag tone="wait" testId={`bai-untested-${x}`}>
                           {t("bai.box.untestedTag")}
-                        </span>
+                        </Tag>
                       )}
-                      <span className="st-tag" style={{ whiteSpace: "nowrap" }} data-testid={`bai-kept-${x}`}>
+                      <Tag tone={has ? "ok" : "idle"} testId={`bai-kept-${x}`}>
                         {kept === null ? "" : has ? t("bai.kept") : t("bai.notKept")}
-                      </span>
+                      </Tag>
                     </div>
                   </div>
-                  <div className="st-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <div className="st-row u11-actions">
                     <button
                       type="button"
                       className="st-btn"
@@ -474,6 +549,12 @@ export function BuddyAiView(p: BuddyAiViewProps) {
           </div>
         </>
       )}
+      {hasOwnKeySpendBlock && (
+        <div className="u11-spend-section" data-testid="bai-spend-section">
+          <div className="st-gh">{t("bai.spend.section")}</div>
+          <OwnKeySpendList catalog={catalog} kept={kept} usage={p.usage} usageError={p.usageError} />
+        </div>
+      )}
       {p.onLocalScan && p.onLocalSave && (
         <LocalModelsSection
           scan={p.localScan ?? null}
@@ -489,6 +570,9 @@ export function BuddyAiView(p: BuddyAiViewProps) {
           onRemove={p.onRemove}
         />
       )}
+      <div className="u11-info-note" data-testid="bai-keychain-note">
+        {t("bai.box.keychainNote")}
+      </div>
     </div>
   );
 }
@@ -508,13 +592,14 @@ export function noteOf(
     | "refused"
     | "consent_required",
   catalog: Catalog = CATALOG,
+  freeTier = false,
 ): KeyNote {
   if (found === "ok") return { kind: "ok", text: t("bai.ok", { provider: providerName(provider, catalog) }) };
   if (found === "saved") return { kind: "ok", text: t("bai.saved") };
   if (found === "level_saved") return { kind: "ok", text: t("bai.lvl.saved") };
   if (found === "local_saved") return { kind: "ok", text: t("bai.local.saved") };
   if (found === "limit_saved") return { kind: "ok", text: t("bai.lim.saved") };
-  if (found === "invalid_limit") return { kind: "error", text: t("bai.lim.invalid") };
+  if (found === "invalid_limit") return { kind: "error", text: t(freeTier ? "bai.lim.invalid" : "bai.lim.invalidBaht") };
   if (found === "removed") return { kind: "ok", text: t("bai.removed") };
   if (found === "local_removed") return { kind: "ok", text: t("bai.local.removed") };
   return { kind: "error", text: failureSaid(found, provider, catalog) };
@@ -685,6 +770,7 @@ export function BuddyAiPage({
           setUsage(byProvider);
           setUsageError(false);
         } else {
+          setUsage({});
           setUsageError(true);
         }
       }
@@ -727,7 +813,7 @@ export function BuddyAiPage({
         word === "model"
           ? word
           : "failed";
-      note(x, noteOf(x, mapped, catalog));
+      note(x, noteOf(x, mapped, catalog, isExplicitFreeTier(connections[x])));
     } finally {
       setBusy(null);
       await read();

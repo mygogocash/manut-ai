@@ -1,0 +1,307 @@
+/* U11: AI keys, spending limits, local models, separate spend lists, and chat key/limit guard cards.
+   Layered in its own stylesheet so Settings and Chat both inherit semantic design tokens cleanly with zero
+   hardcoded colors, literal font sizes, literal corners, or green submit tints.
+   Money, approvals, and errors stay strictly still (zero motion/animation). */
+
+.u11-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.u11-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.u11-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.u11-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.u11-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.u11-info-note {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--soft);
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+/* Usage progress bar for own-key daily caps: strictly static (money never animates). */
+.u11-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.u11-bar-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.u11-bar {
+  display: block;
+  width: 100%;
+  height: 8px;
+  border: 1px solid var(--aui-border-strong);
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  overflow: hidden;
+}
+
+.u11-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: var(--rad-pill);
+  background: var(--aui-primary);
+}
+
+.u11-bar[data-tone="wait"] > i {
+  background: var(--aui-warning);
+}
+
+.u11-bar[data-tone="bad"] > i {
+  background: var(--aui-danger);
+}
+
+/* Own-key limits block inside each saved key card. */
+.u11-limits {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.u11-cap-fields {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.u11-cap-err {
+  color: var(--danger);
+  font-size: var(--fs-12-5);
+}
+
+/* Dedicated spend overview: two strictly separate cards (service-paid vs own-key). */
+.u11-spend-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.u11-spend-card {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.u11-spend-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.u11-spend-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--rad-sm);
+  background: var(--soft);
+  font-size: var(--fs-13);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.u11-spend-separate {
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+  line-height: 1.5;
+}
+
+/* OneKeyBox sub-panels (uncertain provider, Gemini tier, S9 consent). */
+.u11-panel {
+  margin: 6px 14px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--soft);
+  font-size: var(--fs-13);
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.u11-panel-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.u11-panel-sub {
+  margin-top: 4px;
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+}
+
+.u11-panel-warn {
+  border-color: var(--aui-warning);
+  background: var(--warnbg);
+}
+
+.u11-panel-bad {
+  border-color: var(--aui-danger);
+  background: var(--errbg);
+}
+
+/* Try-out smoke checks list. */
+.u11-checks {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.u11-checks li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--fs-12-5);
+  color: var(--ink);
+}
+
+.u11-check-mark {
+  font-weight: 600;
+  flex: none;
+}
+
+.u11-check-mark[data-passed="true"] {
+  color: var(--aui-success);
+}
+
+.u11-check-mark[data-passed="false"] {
+  color: var(--aui-danger);
+}
+
+/* Chat approval-style guard cards (KeyPasteGuard, FreeGeminiPiiCard, KeyLimitStopCard).
+   Ordered strictly: title -> structured facts (what would go, to whom / where) -> action buttons. */
+.u11-guard-card {
+  max-width: 100%;
+  margin: 6px 12px;
+  gap: 10px;
+}
+
+.u11-guard-facts {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--rad);
+  background: var(--soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.u11-guard-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.u11-guard-fact dt {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--aui-muted);
+}
+
+.u11-guard-fact dd {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--ink);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.u11-guard-preview {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-sm);
+  background: var(--aui-surface);
+  font-family: var(--mono);
+  font-size: var(--fs-12-5);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.u11-guard-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.u11-warn-banner {
+  margin: 6px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--aui-warning);
+  border-radius: var(--rad);
+  background: var(--warnbg);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.u11-setup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 6px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}

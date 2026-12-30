@@ -168,6 +168,9 @@ describe("Settings › Manut's AI", () => {
     expect(text).toContain("฿3 of ฿50 used this month.");
     expect(text).toContain("Manut: ฿3");
     expect(text).toContain("Used in Manut: ฿42 today, ฿42 this month.");
+    expect(html).toContain('data-testid="bai-spend-by-key"');
+    expect(text).toContain("OpenAI: ฿42 this month (฿42 today)");
+    expect(text).toContain("Counted separately from Manut AI's service spend and never added together.");
     expect(text).not.toContain("฿45");
     expect(text).toContain("Counts only what Manut used. The same key may be used elsewhere.");
     expect(text).toContain("Near limit (80%+)");
@@ -186,9 +189,12 @@ describe("Settings › Manut's AI", () => {
     });
     const text = words(html);
     expect(text).toContain("Could not read OpenAI's limit right now.");
+    expect(text).toContain("Could not read your own-key usage right now.");
     expect(text).not.toContain("No usage recorded in Manut yet.");
+    expect(text).not.toContain("No own-key spend recorded in Manut yet.");
     expect(text).toContain("Usage limit saved.");
-    expect(text).toContain("Enter a whole number of satang or messages.");
+    expect(text).toContain("Enter a baht amount with up to two decimals (for example 50 or 50.00).");
+    expect(noteOf("gemini", "invalid_limit", undefined, true)?.text).toBe("Enter a whole number of satang or messages.");
   });
 
   it("shows local model discovery with old-version refusal, LAN warning, cloud vs local badges and RAM suggestions (item 397)", () => {

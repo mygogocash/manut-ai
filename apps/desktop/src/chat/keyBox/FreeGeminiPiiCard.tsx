@@ -1,8 +1,11 @@
-// Free-tier Gemini personal-info confirmation card (item 396): stops to ask before sending phone numbers,
-// emails, ID numbers or bank account numbers to a free Gemini key.
+// Free-tier Gemini personal-info confirmation card (items 396, U11): stops to ask before sending phone numbers,
+// emails, ID numbers or bank account numbers to a free or uncertain-tier Gemini key.
+// Drawn as an approval-style card: title -> structured facts (what would go, sent to) -> action buttons.
 import { useSyncExternalStore } from "react";
 import { listText, t, type Key } from "../../i18n";
 import type { PersonalInfoKind } from "./freeGeminiGuard";
+import "../cards/cards.css";
+import "../../settings/keysU11.css";
 
 export interface PendingPiiAsk {
   chatKey: string;
@@ -73,14 +76,25 @@ export function FreeGeminiPiiCard({ chatKey }: { chatKey: string }) {
   const labels = listText(ask.kinds.map((k) => t(KIND_KEY[k])));
   return (
     <div
-      className="st-note"
+      className="card u11-guard-card"
       role="alert"
       data-testid="free-gemini-pii-guard"
-      style={{ margin: "6px 12px", padding: "10px 12px", border: "1px solid var(--border, #ccc)", borderRadius: 8 }}
     >
-      <div style={{ fontWeight: 600 }}>{t("bai.pii.title", { kinds: labels })}</div>
-      <div style={{ marginTop: 4 }}>{t("bai.pii.detail")}</div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+      <div className="card-title">{t("bai.pii.title", { kinds: labels })}</div>
+      <dl className="u11-guard-facts">
+        <div className="u11-guard-fact">
+          <dt>{t("bai.guard.factWhat")}</dt>
+          <dd data-testid="free-gemini-pii-what">{t("bai.pii.whatSummary", { kinds: labels })}</dd>
+        </div>
+        <div className="u11-guard-fact">
+          <dt>{t("bai.guard.factTo")}</dt>
+          <dd data-testid="free-gemini-pii-to">
+            <div>{t("bai.pii.toWhom")}</div>
+            <div>{t("bai.pii.detail")}</div>
+          </dd>
+        </div>
+      </dl>
+      <div className="u11-guard-acts">
         <button
           type="button"
           className="st-btn"
