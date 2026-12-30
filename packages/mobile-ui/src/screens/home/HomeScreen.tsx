@@ -123,9 +123,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const deckTitle = useRef<HTMLHeadingElement>(null);
   const needsCardRef = useRef<HTMLButtonElement>(null);
   const greetingRef = useRef<HTMLHeadingElement>(null);
-  // Tracks focus inside collapsible team-first sections so when a section unmounts (e.g. asks drop 2 -> 1 or team
-  // empties 1 -> 0), focus lands on a persistent Home landmark instead of dropping to `document.body`.
-  const focusedSectionRef = useRef<{ el: HTMLElement; zone: "needs" | "team" } | null>(null);
+  // Tracks focus inside collapsible team-first sections and the Needs card so when any of them unmount
+  // (e.g. asks drop 2 -> 1 -> 0 or team empties 1 -> 0), focus lands on a persistent Home landmark instead of `document.body`.
+  const focusedSectionRef = useRef<{ el: HTMLElement; zone: "needs" | "needs-card" | "team" } | null>(null);
   const stop = deck.length > 1;
   useLayoutEffect(() => {
     if (!stop && deckList.current && document.activeElement === deckList.current) deckTitle.current?.focus({ preventScroll: true });
@@ -147,7 +147,9 @@ export function HomeScreen(props: HomeScreenProps) {
       focusedSectionRef.current = null;
       return;
     }
-    if (e.target.closest('[data-testid="phone-needs-surface"]')) {
+    if (e.target.closest('[data-testid="phone-home-needs"]')) {
+      focusedSectionRef.current = { el: e.target, zone: "needs-card" };
+    } else if (e.target.closest('[data-testid="phone-needs-surface"]')) {
       focusedSectionRef.current = { el: e.target, zone: "needs" };
     } else if (e.target.closest('[data-testid="phone-home-team"]')) {
       focusedSectionRef.current = { el: e.target, zone: "team" };
