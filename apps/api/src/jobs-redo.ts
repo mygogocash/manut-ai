@@ -14,8 +14,7 @@
 /// asks for the month again instead. A job still running is refused `running` (stop it first), and the switches, the shop's
 /// consent, Pause everyone and a member the template left off hold it back as they hold back any job.
 
-import { canCustomMemberWork } from "@manut/member-grants";
-import { SHOP_JOBS } from "@manut/shop-jobs";
+import { canCustomMemberWork, SHOP_JOBS } from "@manut/shop-jobs";
 import { readJsonBody } from "./body";
 import type { JobFlags, JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";

@@ -27,6 +27,16 @@ import { answerStylePromptLines, isAnswerLength, weakensApprovals, type AnswerSt
 import { characterPromptLines, type CharacterPromptInput } from "./characterPrompt";
 
 export {
+  CUSTOM_MEMBER_JOB_KINDS,
+  customJobMatchOrder,
+  customJobSeedFor,
+  isCustomMemberJobKind,
+  writeCapabilityIdsForJobKind,
+  type CustomJobSeed,
+  type CustomMemberJobKind,
+} from "@manut/shop-jobs";
+
+export {
   ANSWER_INSTRUCTIONS_CLOSE,
   ANSWER_INSTRUCTIONS_OPEN,
   ANSWER_LENGTHS,

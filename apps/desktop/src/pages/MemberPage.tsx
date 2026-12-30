@@ -10,12 +10,11 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
 import { isHexColor, lookOf } from "@manut/faces";
 import {
-  canCustomMemberWork,
-  capabilitiesForJobKind,
   mergeCharacterPowersToNever,
   parseWriteChoice,
   type WriteChoice,
 } from "@manut/member-grants";
+import { canCustomMemberWork, capabilitiesForJobKind } from "@manut/shop-jobs";
 import { Button, Tag } from "@manut/ui-kit";
 import { t, type Key } from "../i18n";
 import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";

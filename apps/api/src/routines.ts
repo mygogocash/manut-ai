@@ -36,7 +36,8 @@
 import { inNightWindow, type StandingAllowance } from "@manut/approval-core";
 import { isCharacterId, proposeMemberFromSentence } from "@manut/character-agents";
 import { maskSecrets } from "@manut/mask-secrets";
-import { capabilitiesForJobKind, parseWriteChoice } from "@manut/member-grants";
+import { parseWriteChoice } from "@manut/member-grants";
+import { capabilitiesForJobKind } from "@manut/shop-jobs";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
 import { notUsedReason, type Fact, type NotUsedReason } from "@manut/shop-memory";
 import { appendAudit, type AuditActor } from "./audit-log";

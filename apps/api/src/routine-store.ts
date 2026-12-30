@@ -38,13 +38,10 @@ import {
 } from "@manut/character-agents";
 import {
   addToTally,
-  canCustomMemberWork,
-  capabilitiesForJobKind,
   declineTally,
   mergeCharacterPowersToNever,
   parseStoredMemberChoices,
   parseWriteChoice,
-  rosterWithCustomMembers,
   spendTally,
   tallyOf,
   withChoice,
@@ -52,6 +49,7 @@ import {
   type OfferTally,
   type Roster,
 } from "@manut/member-grants";
+import { canCustomMemberWork, capabilitiesForJobKind, rosterWithCustomMembers } from "@manut/shop-jobs";
 import { checkRoutine, type ActionKind, type Trigger } from "@manut/routine-rules";
 import type { Fact } from "@manut/shop-memory";
 import { endAsksOnRemovalSync, type AskerAnswer, type Asking } from "./approval-index";

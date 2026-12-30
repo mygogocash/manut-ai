@@ -27,14 +27,16 @@ import {
   type MemberSentenceProposalResult,
 } from "@manut/character-agents";
 import {
-  canCustomMemberWork,
-  capabilitiesForJobKind,
   mergeCharacterPowersToNever,
   parseWriteChoice,
-  rosterMemberForCustom,
   withChoice,
   type WriteChoice,
 } from "@manut/member-grants";
+import {
+  canCustomMemberWork,
+  capabilitiesForJobKind,
+  rosterMemberForCustom,
+} from "@manut/shop-jobs";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { onDraftGen } from "../app/draftScope";

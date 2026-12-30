@@ -1,7 +1,12 @@
 // Shared schema and bounds for user-defined AI characters.
 // Every character shapes persona, skills, and connector references only;
 // write capabilities are strictly "ask" or "never" and never store secrets.
-import type { AnswerLength, AnswerTone } from "@manut/agent-prompts";
+import {
+  CUSTOM_MEMBER_JOB_KINDS,
+  type AnswerLength,
+  type AnswerTone,
+  type CustomMemberJobKind,
+} from "@manut/agent-prompts";
 import type { FacePick } from "@manut/faces";
 
 /** Maximum custom characters kept in one workspace across Desktop and Cloud. */
@@ -20,10 +25,10 @@ export const MAX_CHARACTER_MODEL_CHARS = 80;
 export const MAX_MEMBER_SENTENCE_CHARS = 240;
 export const MAX_CHARACTER_NEVER_POWERS = 32;
 
-/** Real worker job kinds a custom member may declare (matches `CUSTOM_MEMBER_JOB_KINDS` in `@manut/member-grants`).
+/** Real worker job kinds a custom member may declare (derived from `@manut/shop-jobs` chat-startable jobs).
  *  Omitted for talk-only characters so the app never promises jobs a member cannot run. */
-export const CHARACTER_JOB_KINDS = ["reply", "post", "page", "price_sheet", "daily_summary"] as const;
-export type CharacterJobKind = (typeof CHARACTER_JOB_KINDS)[number];
+export const CHARACTER_JOB_KINDS: readonly CustomMemberJobKind[] = CUSTOM_MEMBER_JOB_KINDS;
+export type CharacterJobKind = CustomMemberJobKind;
 
 /** Matches minted character IDs (`ch-<slug>-<rand>`), safe for filenames and URL paths. */
 export const CHARACTER_ID_RE = /^ch-[a-z0-9][a-z0-9_-]{1,40}$/;

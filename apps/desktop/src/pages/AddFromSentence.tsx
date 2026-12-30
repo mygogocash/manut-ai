@@ -17,11 +17,11 @@ import {
 } from "@manut/character-agents";
 import { lookOf } from "@manut/faces";
 import {
-  capabilitiesForJobKind,
   mergeCharacterPowersToNever,
   parseWriteChoice,
   type WriteChoice,
 } from "@manut/member-grants";
+import { capabilitiesForJobKind, jobLabelIdFor, type JobLabelId } from "@manut/shop-jobs";
 import { Button, Tag } from "@manut/ui-kit";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
@@ -42,16 +42,18 @@ export interface AddFromSentenceProps {
   onCreated: (character: CharacterProfile) => void;
 }
 
-const JOB_LABEL_KEY: Readonly<Record<CharacterJobKind, Key>> = {
+const JOB_LABEL_KEY: Readonly<Partial<Record<JobLabelId, Key>>> = {
   reply: "msent.job.reply",
   post: "msent.job.post",
   page: "msent.job.page",
-  price_sheet: "msent.job.price_sheet",
-  daily_summary: "msent.job.daily_summary",
+  prices: "msent.job.prices",
+  summary: "msent.job.summary",
 };
 
 export function jobKindLabel(kind: CharacterJobKind): string {
-  return t(JOB_LABEL_KEY[kind]);
+  const labelId = jobLabelIdFor(kind);
+  const key = labelId ? JOB_LABEL_KEY[labelId] : undefined;
+  return key ? t(key) : kind;
 }
 
 function onPreviewRadioKeyDown(

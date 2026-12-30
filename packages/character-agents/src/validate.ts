@@ -3,16 +3,17 @@
 import {
   isAnswerLength,
   isAnswerTone,
+  isCustomMemberJobKind,
   instructionCharCount,
   normalizeAnswerInstructions,
   weakensApprovals,
+  writeCapabilityIdsForJobKind,
 } from "@manut/agent-prompts";
 import { parsePick, type FacePick } from "@manut/faces";
 import { maskSecrets } from "@manut/mask-secrets";
 import {
   CHARACTER_CONNECTOR_KINDS,
   CHARACTER_ID_RE,
-  CHARACTER_JOB_KINDS,
   CHARACTER_POWER_MODES,
   CONNECTOR_REF_ID_RE,
   DEFAULT_CHARACTER_POWERS,
@@ -37,16 +38,6 @@ import {
   type CharacterProfile,
   type CharacterValidation,
 } from "./schema";
-
-/** Exact write capabilities belonging to each supported custom-member job kind (mirrors `@manut/member-grants`).
- *  Read capabilities never belong in `neverPowers`, and unknown capability ids are refused fail-closed. */
-const WRITE_CAPS_FOR_JOB: Readonly<Record<CharacterJobKind, readonly string[]>> = {
-  reply: ["reply_customers"],
-  post: ["publish_posts"],
-  page: [],
-  price_sheet: [],
-  daily_summary: ["send_books"],
-};
 
 const FORBIDDEN_CONNECTOR_KEYS = new Set([
   "token",
@@ -81,7 +72,7 @@ export function isCharacterId(value: unknown): value is string {
 }
 
 export function isCharacterJobKind(value: unknown): value is CharacterJobKind {
-  return typeof value === "string" && (CHARACTER_JOB_KINDS as readonly string[]).includes(value);
+  return isCustomMemberJobKind(value);
 }
 
 function slugPart(name: string): string {
@@ -292,11 +283,11 @@ export function validateCharacter(raw: unknown, nowMs: number = Date.now()): Cha
   }
 
   let neverPowers: string[] | undefined;
+  const allowedWrites = jobKind ? writeCapabilityIdsForJobKind(jobKind) : [];
   if (raw.neverPowers !== undefined) {
     if (!Array.isArray(raw.neverPowers) || raw.neverPowers.length > MAX_CHARACTER_NEVER_POWERS) {
       return { ok: false, reason: "invalid_power", field: "neverPowers" };
     }
-    const allowedWrites = jobKind ? WRITE_CAPS_FOR_JOB[jobKind] : [];
     const seenNever = new Set<string>();
     for (const entry of raw.neverPowers) {
       if (typeof entry !== "string" || !allowedWrites.includes(entry)) {
@@ -309,8 +300,8 @@ export function validateCharacter(raw: unknown, nowMs: number = Date.now()): Cha
       for (const writeId of allowedWrites) seenNever.add(writeId);
     }
     neverPowers = allowedWrites.filter((id) => seenNever.has(id));
-  } else if (jobKind && powersRes.value.externalWrites === "never" && WRITE_CAPS_FOR_JOB[jobKind].length > 0) {
-    neverPowers = [...WRITE_CAPS_FOR_JOB[jobKind]];
+  } else if (jobKind && powersRes.value.externalWrites === "never" && allowedWrites.length > 0) {
+    neverPowers = [...allowedWrites];
   }
 
   let model: string | undefined;

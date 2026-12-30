@@ -33,6 +33,7 @@ const MAX_CONNECTOR_LABEL_CHARS: usize = 64;
 const MAX_MODEL_CHARS: usize = 80;
 const MAX_SENTENCE_CHARS: usize = 240;
 const MAX_NEVER_POWERS: usize = 32;
+const MAX_JOB_KIND_CHARS: usize = 32;
 
 const ALLOWED_SWATCHES: &[&str] = &["peach", "sky", "mint", "lilac", "butter", "rose", "aqua"];
 const ALLOWED_ACCESSORIES: &[&str] = &["none", "headset", "cap", "glasses", "beret", "coin", "flower", "bowtie"];
@@ -41,15 +42,19 @@ const ALLOWED_TONES: &[&str] = &["friendly", "plain", "formal"];
 const ALLOWED_LENGTHS: &[&str] = &["short", "normal", "detailed"];
 const ALLOWED_CONNECTOR_KINDS: &[&str] = &["mcp", "vault", "channel", "folder"];
 const ALLOWED_POWERS: &[&str] = &["ask", "never"];
-const ALLOWED_JOB_KINDS: &[&str] = &["reply", "post", "page", "price_sheet", "daily_summary"];
+const ALLOWED_WRITE_CAPABILITIES: &[&str] = &["reply_customers", "publish_posts", "send_books"];
 
-fn write_caps_for_job(job_kind: &str) -> &'static [&'static str] {
-    match job_kind {
-        "reply" => &["reply_customers"],
-        "post" => &["publish_posts"],
-        "daily_summary" => &["send_books"],
-        _ => &[],
+fn valid_job_kind(kind: &str) -> bool {
+    let bytes = kind.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_JOB_KIND_CHARS {
+        return false;
     }
+    if !bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,7 +292,7 @@ fn sanitize_profile(mut input: CharacterProfile) -> Result<CharacterProfile, Str
 
     if let Some(kind) = input.job_kind.take() {
         if !kind.is_empty() {
-            if !ALLOWED_JOB_KINDS.contains(&kind.as_str()) {
+            if !valid_job_kind(&kind) {
                 return Err("invalid_job_kind".into());
             }
             input.job_kind = Some(kind);
@@ -304,38 +309,30 @@ fn sanitize_profile(mut input: CharacterProfile) -> Result<CharacterProfile, Str
         }
     }
 
-    let allowed_writes = input
-        .job_kind
-        .as_deref()
-        .map(write_caps_for_job)
-        .unwrap_or(&[]);
     if let Some(raw_never) = input.never_powers.take() {
         if raw_never.len() > MAX_NEVER_POWERS {
             return Err("invalid_power".into());
         }
-        let mut seen = HashSet::new();
-        for cap in raw_never {
-            if !allowed_writes.contains(&cap.as_str()) {
+        if input.job_kind.is_none() {
+            if !raw_never.is_empty() {
                 return Err("invalid_power".into());
             }
-            seen.insert(cap);
-        }
-        if input.job_kind.is_some() && input.powers.external_writes == "never" {
-            for cap in allowed_writes {
-                seen.insert((*cap).to_string());
+            input.never_powers = Some(Vec::new());
+        } else {
+            let mut seen = HashSet::new();
+            for cap in raw_never {
+                if !ALLOWED_WRITE_CAPABILITIES.contains(&cap.as_str()) {
+                    return Err("invalid_power".into());
+                }
+                seen.insert(cap);
             }
+            let canonical: Vec<String> = ALLOWED_WRITE_CAPABILITIES
+                .iter()
+                .filter(|cap| seen.contains(**cap))
+                .map(|cap| (*cap).to_string())
+                .collect();
+            input.never_powers = Some(canonical);
         }
-        let canonical: Vec<String> = allowed_writes
-            .iter()
-            .filter(|cap| seen.contains(**cap))
-            .map(|cap| (*cap).to_string())
-            .collect();
-        input.never_powers = Some(canonical);
-    } else if input.job_kind.is_some()
-        && input.powers.external_writes == "never"
-        && !allowed_writes.is_empty()
-    {
-        input.never_powers = Some(allowed_writes.iter().map(|cap| (*cap).to_string()).collect());
     }
 
     if let Some(model) = input.model.take() {
@@ -650,13 +647,22 @@ mod tests {
         assert_eq!(listed[0], saved[0]);
 
         let mut bad_job = sample("ch-bad-job");
-        bad_job.job_kind = Some("books_sheet".into());
+        bad_job.job_kind = Some("Invalid Kind!".into());
         assert_eq!(save(&home, "shop-work", bad_job).unwrap_err(), "invalid_job_kind");
+
+        let mut long_job = sample("ch-long-job");
+        long_job.job_kind = Some("a".repeat(MAX_JOB_KIND_CHARS + 1));
+        assert_eq!(save(&home, "shop-work", long_job).unwrap_err(), "invalid_job_kind");
 
         let mut bad_never = sample("ch-bad-never");
         bad_never.job_kind = Some("reply".into());
-        bad_never.never_powers = Some(vec!["publish_posts".into()]);
+        bad_never.never_powers = Some(vec!["send_money".into()]);
         assert_eq!(save(&home, "shop-work", bad_never).unwrap_err(), "invalid_power");
+
+        let mut talk_only_never = sample("ch-talk-never");
+        talk_only_never.job_kind = None;
+        talk_only_never.never_powers = Some(vec!["reply_customers".into()]);
+        assert_eq!(save(&home, "shop-work", talk_only_never).unwrap_err(), "invalid_power");
 
         let mut bad_head = sample("ch-bad-head");
         bad_head.look.head = Some("evil".into());

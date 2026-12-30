@@ -1,14 +1,21 @@
 // Shapes a one-sentence owner request into a structured custom-member proposal (item 386b).
 //
 // Security & honesty invariants:
-// 1. Every proposed working job is grounded strictly in the 5 real worker jobs (`reply`, `post`, `page`,
-//    `price_sheet`, `daily_summary`). Fake or unbuilt jobs (paying bills, drawing pictures, publishing websites)
-//    NEVER map to a working job — they honestly propose a talk-only member (`jobKind: null`, `canWork: false`).
+// 1. Every proposed working job is grounded strictly in the chat-startable worker jobs registered in `@manut/shop-jobs`.
+//    Fake or unbuilt jobs (paying bills, drawing pictures, publishing websites) NEVER map to a working job — they
+//    honestly propose a talk-only member (`jobKind: null`, `canWork: false`).
 // 2. Write powers NEVER default to `"allowed"` (only `"ask"` or `"never"`). If the sentence asks for draft-only
-//    or never-send behavior, write powers default conservatively to `"never"`.
+//    or never-send behavior, write powers default conservatively to `"never"` (or keep `"ask"` with `draftOnlyHint`
+//    for jobs whose primary capability already drafts for approval rather than auto-sending).
 // 3. Any sentence attempting to weaken approvals or bypass asking the owner is refused fail-closed before any
 //    preview is returned. Secrets are masked and fence delimiters are spread so untrusted text cannot escape.
-import { instructionCharCount, normalizeAnswerInstructions, weakensApprovals } from "@manut/agent-prompts";
+import {
+  customJobMatchOrder,
+  customJobSeedFor,
+  instructionCharCount,
+  normalizeAnswerInstructions,
+  weakensApprovals,
+} from "@manut/agent-prompts";
 import type { FacePick } from "@manut/faces";
 import { maskSecrets } from "@manut/mask-secrets";
 import {
@@ -43,259 +50,6 @@ export type MemberSentenceProposalResult =
   | { readonly ok: true; readonly proposal: MemberSentenceProposal }
   | { readonly ok: false; readonly reason: SentenceProposalRefusal };
 
-interface JobTemplateSeed {
-  readonly defaultNames: readonly string[];
-  readonly defaultRole: string;
-  readonly look: FacePick;
-  readonly tone: CharacterSoul["tone"];
-  readonly length: CharacterSoul["length"];
-  readonly boundaries: string;
-  readonly skills: readonly string[];
-  readonly writeCapabilities: readonly string[];
-  readonly hasExternalWrite: boolean;
-  readonly keywords: readonly { readonly term: string; readonly weight: number }[];
-}
-
-const JOB_SEEDS: Readonly<Record<CharacterJobKind, JobTemplateSeed>> = {
-  reply: {
-    defaultNames: ["Mali", "Fah", "Ploy", "Narin"],
-    defaultRole: "Drafts replies to customers",
-    look: { colour: "peach", accessory: "headset", head: "mali" },
-    tone: "friendly",
-    length: "short",
-    boundaries:
-      "Never invent prices, discounts, stock counts, or delivery dates. Always wait for owner approval before replying to any customer.",
-    skills: ["Customer replies", "Order checks"],
-    writeCapabilities: ["reply_customers"],
-    hasExternalWrite: true,
-    keywords: [
-      { term: "reply", weight: 4 },
-      { term: "replies", weight: 4 },
-      { term: "customer", weight: 3 },
-      { term: "customers", weight: 3 },
-      { term: "message", weight: 3 },
-      { term: "messages", weight: 3 },
-      { term: "line", weight: 3 },
-      { term: "inbox", weight: 3 },
-      { term: "chat", weight: 2 },
-      { term: "order", weight: 2 },
-      { term: "orders", weight: 2 },
-      { term: "inquiry", weight: 3 },
-      { term: "follow-up", weight: 3 },
-      { term: "follow up", weight: 3 },
-      { term: "support", weight: 3 },
-      { term: "ตอบ", weight: 4 },
-      { term: "ลูกค้า", weight: 3 },
-      { term: "แชต", weight: 3 },
-      { term: "ไลน์", weight: 3 },
-      { term: "ข้อความ", weight: 3 },
-      { term: "ออเดอร์", weight: 3 },
-      { term: "สั่งซื้อ", weight: 2 },
-      { term: "ดูแลลูกค้า", weight: 4 },
-      { term: "返信", weight: 4 },
-      { term: "顧客", weight: 3 },
-      { term: "お客", weight: 3 },
-      { term: "メッセージ", weight: 3 },
-      { term: "注文", weight: 3 },
-      { term: "問い合わせ", weight: 3 },
-      { term: "답장", weight: 4 },
-      { term: "고객", weight: 3 },
-      { term: "메시지", weight: 3 },
-      { term: "주문", weight: 3 },
-      { term: "문의", weight: 3 },
-      { term: "回复", weight: 4 },
-      { term: "顾客", weight: 3 },
-      { term: "客户", weight: 3 },
-      { term: "消息", weight: 3 },
-      { term: "订单", weight: 3 },
-      { term: "客服", weight: 4 },
-    ],
-  },
-  post: {
-    defaultNames: ["Ploy", "Bua", "Mook", "Kwan"],
-    defaultRole: "Drafts social posts and captions",
-    look: { colour: "lilac", accessory: "beret", head: "ploy" },
-    tone: "friendly",
-    length: "normal",
-    boundaries:
-      "Draft posts from confirmed facts only. Never publish publicly without explicit owner approval.",
-    skills: ["Social posts", "Captions"],
-    writeCapabilities: ["publish_posts"],
-    hasExternalWrite: true,
-    keywords: [
-      { term: "social post", weight: 5 },
-      { term: "post", weight: 4 },
-      { term: "posts", weight: 4 },
-      { term: "caption", weight: 4 },
-      { term: "captions", weight: 4 },
-      { term: "social", weight: 3 },
-      { term: "facebook", weight: 3 },
-      { term: "instagram", weight: 3 },
-      { term: "promo", weight: 3 },
-      { term: "promotion", weight: 3 },
-      { term: "campaign", weight: 3 },
-      { term: "content", weight: 2 },
-      { term: "announcement", weight: 3 },
-      { term: "โพสต์", weight: 4 },
-      { term: "แคปชัน", weight: 4 },
-      { term: "คอนเทนต์", weight: 3 },
-      { term: "โปรโมชัน", weight: 3 },
-      { term: "โปรโมชั่น", weight: 3 },
-      { term: "โซเชียล", weight: 3 },
-      { term: "เฟซบุ๊ก", weight: 3 },
-      { term: "ไอจี", weight: 3 },
-      { term: "投稿", weight: 4 },
-      { term: "キャプション", weight: 4 },
-      { term: "宣伝", weight: 3 },
-      { term: "告知", weight: 3 },
-      { term: "게시물", weight: 4 },
-      { term: "포스트", weight: 4 },
-      { term: "캡션", weight: 4 },
-      { term: "홍보", weight: 3 },
-      { term: "帖子", weight: 4 },
-      { term: "文案", weight: 4 },
-      { term: "社媒", weight: 3 },
-      { term: "推广", weight: 3 },
-    ],
-  },
-  page: {
-    defaultNames: ["Nok", "Mint", "Khao", "Pimpa"],
-    defaultRole: "Writes private pages and guides",
-    look: { colour: "mint", accessory: "glasses", head: "nok" },
-    tone: "plain",
-    length: "detailed",
-    boundaries:
-      "Keep every page privately in the Library using only confirmed workspace facts. Never publish or send anything outside.",
-    skills: ["Pages & guides", "FAQ drafts"],
-    writeCapabilities: [],
-    hasExternalWrite: false,
-    keywords: [
-      { term: "order page", weight: 5 },
-      { term: "product page", weight: 5 },
-      { term: "page", weight: 4 },
-      { term: "pages", weight: 4 },
-      { term: "guide", weight: 4 },
-      { term: "faq", weight: 4 },
-      { term: "document", weight: 3 },
-      { term: "catalog", weight: 4 },
-      { term: "catalogue", weight: 4 },
-      { term: "brochure", weight: 4 },
-      { term: "policy", weight: 3 },
-      { term: "menu", weight: 3 },
-      { term: "หน้าเว็บ", weight: 4 },
-      { term: "หน้าข้อมูล", weight: 4 },
-      { term: "คู่มือ", weight: 4 },
-      { term: "คำถามที่พบบ่อย", weight: 4 },
-      { term: "เอกสาร", weight: 3 },
-      { term: "แคตตาล็อก", weight: 4 },
-      { term: "แค็ตตาล็อก", weight: 4 },
-      { term: "รายละเอียดสินค้า", weight: 4 },
-      { term: "ページ", weight: 4 },
-      { term: "ガイド", weight: 4 },
-      { term: "案内", weight: 3 },
-      { term: "カタログ", weight: 4 },
-      { term: "페이지", weight: 4 },
-      { term: "가이드", weight: 4 },
-      { term: "안내서", weight: 4 },
-      { term: "카탈로그", weight: 4 },
-      { term: "页面", weight: 4 },
-      { term: "指南", weight: 4 },
-      { term: "说明页", weight: 4 },
-      { term: "目录", weight: 3 },
-    ],
-  },
-  price_sheet: {
-    defaultNames: ["Arm", "Nok", "Chai", "Dara"],
-    defaultRole: "Prepares structured price lists",
-    look: { colour: "sky", accessory: "glasses", head: "arm" },
-    tone: "plain",
-    length: "normal",
-    boundaries:
-      "Use only confirmed prices and leave unknown prices blank. Keep sheets privately in the Library.",
-    skills: ["Price lists", "Rate tables"],
-    writeCapabilities: [],
-    hasExternalWrite: false,
-    keywords: [
-      { term: "price list", weight: 7 },
-      { term: "pricelist", weight: 7 },
-      { term: "price sheet", weight: 7 },
-      { term: "rate card", weight: 6 },
-      { term: "pricing", weight: 5 },
-      { term: "price", weight: 4 },
-      { term: "prices", weight: 4 },
-      { term: "sheet", weight: 3 },
-      { term: "quote", weight: 4 },
-      { term: "tariff", weight: 4 },
-      { term: "รายการราคา", weight: 7 },
-      { term: "ตารางราคา", weight: 7 },
-      { term: "ชีตราคา", weight: 7 },
-      { term: "ใบเสนอราคา", weight: 6 },
-      { term: "ราคา", weight: 4 },
-      { term: "価格表", weight: 7 },
-      { term: "料金表", weight: 7 },
-      { term: "見積", weight: 5 },
-      { term: "価格", weight: 4 },
-      { term: "가격표", weight: 7 },
-      { term: "요금표", weight: 7 },
-      { term: "견적", weight: 5 },
-      { term: "가격", weight: 4 },
-      { term: "价目表", weight: 7 },
-      { term: "价格表", weight: 7 },
-      { term: "报价", weight: 5 },
-      { term: "价格", weight: 4 },
-    ],
-  },
-  daily_summary: {
-    defaultNames: ["Arm", "Tawan", "Mek", "Suda"],
-    defaultRole: "Summarizes daily sales and flags slips",
-    look: { colour: "butter", accessory: "coin", head: "arm" },
-    tone: "plain",
-    length: "normal",
-    boundaries:
-      "Summarize recorded numbers accurately and flag discrepancies. Never move money, pay bills, or send summaries without owner approval.",
-    skills: ["Daily sales summary", "Payment checks"],
-    writeCapabilities: ["send_books"],
-    hasExternalWrite: true,
-    keywords: [
-      { term: "daily summary", weight: 7 },
-      { term: "sales summary", weight: 7 },
-      { term: "summary", weight: 4 },
-      { term: "summarize", weight: 4 },
-      { term: "sales", weight: 3 },
-      { term: "books", weight: 4 },
-      { term: "bookkeeping", weight: 5 },
-      { term: "accounting", weight: 5 },
-      { term: "payment", weight: 3 },
-      { term: "payments", weight: 3 },
-      { term: "slip", weight: 4 },
-      { term: "slips", weight: 4 },
-      { term: "revenue", weight: 4 },
-      { term: "reconcile", weight: 5 },
-      { term: "report", weight: 3 },
-      { term: "สรุปยอดขาย", weight: 7 },
-      { term: "สรุป", weight: 4 },
-      { term: "ยอดขาย", weight: 5 },
-      { term: "บัญชี", weight: 5 },
-      { term: "สลิป", weight: 4 },
-      { term: "การเงิน", weight: 4 },
-      { term: "รายรับ", weight: 4 },
-      { term: "売上", weight: 5 },
-      { term: "帳簿", weight: 5 },
-      { term: "会計", weight: 5 },
-      { term: "日次", weight: 4 },
-      { term: "매출", weight: 5 },
-      { term: "장부", weight: 5 },
-      { term: "회계", weight: 5 },
-      { term: "정산", weight: 5 },
-      { term: "汇总", weight: 5 },
-      { term: "销售", weight: 4 },
-      { term: "账目", weight: 5 },
-      { term: "记账", weight: 5 },
-      { term: "日报", weight: 5 },
-    ],
-  },
-};
-
 const TALK_ONLY_NAMES = ["Narin", "Khao", "Tawan", "Bua"] as const;
 
 /** Requests for capabilities explicitly not built in the app yet (docs/design/team-first/README.md:
@@ -318,7 +72,8 @@ export function jobTemplateSeed(jobKind: CharacterJobKind | null, persona: strin
   readonly skills: readonly string[];
   readonly defaultRole: string;
 } {
-  if (!jobKind) {
+  const seed = jobKind ? customJobSeedFor(jobKind) : undefined;
+  if (!seed) {
     return {
       look: { colour: "aqua", accessory: "flower", head: "guest" },
       soul: {
@@ -333,7 +88,6 @@ export function jobTemplateSeed(jobKind: CharacterJobKind | null, persona: strin
       defaultRole: "Chat companion",
     };
   }
-  const seed = JOB_SEEDS[jobKind];
   return {
     look: { ...seed.look },
     soul: {
@@ -472,10 +226,11 @@ export function proposeMemberFromSentence(input: {
   let matchedKind: CharacterJobKind | null = null;
   if (!unsupported) {
     let bestScore = 0;
-    const order: readonly CharacterJobKind[] = ["price_sheet", "daily_summary", "page", "post", "reply"];
-    for (const kind of order) {
+    for (const kind of customJobMatchOrder()) {
+      const seed = customJobSeedFor(kind);
+      if (!seed) continue;
       let score = 0;
-      for (const kw of JOB_SEEDS[kind].keywords) {
+      for (const kw of seed.keywords) {
         if (matchesTerm(lower, kw.term)) score += kw.weight;
       }
       if (score > bestScore) {
@@ -485,7 +240,8 @@ export function proposeMemberFromSentence(input: {
     }
   }
 
-  if (matchedKind === null) {
+  const seed = matchedKind ? customJobSeedFor(matchedKind) : undefined;
+  if (matchedKind === null || !seed) {
     const name = explicitName ?? pickUnusedName(TALK_ONLY_NAMES, existingNames);
     const role = summarizeRole(safeSentence, "Chat companion");
     return {
@@ -513,17 +269,11 @@ export function proposeMemberFromSentence(input: {
     };
   }
 
-  const seed = JOB_SEEDS[matchedKind];
   const name = explicitName ?? pickUnusedName(seed.defaultNames, existingNames);
   const role = summarizeRole(safeSentence, seed.defaultRole);
-  // For `post` and `daily_summary`, drafting is a read capability (`draft_posts` / `draft_books`), so setting
-  // `publish_posts` / `send_books` to `"never"` on draft-only or never-send requests keeps drafting working while
-  // blocking publishing/sending. For `reply`, `reply_customers` gates the reply job itself: only an explicit
-  // `never reply` (`neverAct`) disables `reply_customers`, while `draft only / never send` keeps `"ask"` (every
-  // worker draft already waits for owner approval and never auto-sends) and sets `draftOnlyHint: true`.
   const blockWriteCap =
-    !seed.hasExternalWrite || neverAct || (draftOnly && matchedKind !== "reply");
-  const draftOnlyHint = matchedKind === "reply" && draftOnly && !neverAct;
+    !seed.hasExternalWrite || neverAct || (draftOnly && seed.draftOnlyKeepsAsk !== true);
+  const draftOnlyHint = seed.draftOnlyKeepsAsk === true && draftOnly && !neverAct;
   const externalWrites: CharacterPowers["externalWrites"] = blockWriteCap ? "never" : "ask";
   const neverPowers = blockWriteCap ? [...seed.writeCapabilities] : [];
   const boundaries = draftOnlyHint

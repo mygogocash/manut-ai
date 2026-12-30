@@ -10,17 +10,19 @@ import {
   DEFAULT_ROSTER,
   MAX_NEVER_POWERS,
   WRITE_CHOICES,
-  capabilitiesForJobKind,
   memberPowerStates,
   mergeCharacterPowersToNever,
   neverOf,
   offeredChoices,
-  rosterMemberForCustom,
   type Capability,
-  type CustomMemberJobKind,
   type PowerAnswer,
   type WriteChoice,
 } from "@manut/member-grants";
+import {
+  capabilitiesForJobKind,
+  rosterMemberForCustom,
+  type CustomMemberJobKind,
+} from "@manut/shop-jobs";
 import { t, type Key } from "../i18n";
 import type { RuntimeAdapter } from "../runtime";
 import { MEMBER_TEMPLATES, type MemberPowers } from "../runtime/mission";

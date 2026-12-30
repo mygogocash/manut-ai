@@ -86,7 +86,7 @@ import {
 } from "../runtime/characters";
 import { DrawnFace } from "../ui";
 import { lookOf } from "@manut/faces";
-import { canCustomMemberWork } from "@manut/member-grants";
+import { canCustomMemberWork } from "@manut/shop-jobs";
 import { Button, Tag } from "@manut/ui-kit";
 import { memberNeedsSignIn, undoKey, undoRemoval } from "./addMemberRules";
 import { TeamPeople } from "./TeamPeople";

@@ -21,7 +21,7 @@
 /// own record lives in the task object.
 
 import type { ApprovalKind, ApprovalRecord, ApprovalRequest, DecideResult, Role, Standing } from "@manut/approval-core";
-import { canCustomMemberWork } from "@manut/member-grants";
+import { canCustomMemberWork } from "@manut/shop-jobs";
 import { refuseMemberApproval } from "../../../packages/team-mail/src/service";
 import { APPROVAL_LINK_TTL_MS } from "./approval-link";
 import { appendAudit, type AuditActor, type AuditOutcome } from "./audit-log";

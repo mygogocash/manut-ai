@@ -36,14 +36,22 @@ import { dailySummary, type DailySummary, type Flag } from "@manut/books";
 import { isCharacterId, sanitizeCharacter, type CharacterProfile } from "@manut/character-agents";
 import { maskSecrets } from "@manut/mask-secrets";
 import {
-  canCustomMemberWork,
   decide,
   DEFAULT_ROSTER,
   newConnection,
   ownerOf,
   type Connection,
 } from "@manut/member-grants";
-import { makeJobSheet, MAX_MESSAGE_ID, MAX_TOPIC, parseJob, parseJobSheet, SHOP_JOBS, type JobSpec } from "@manut/shop-jobs";
+import {
+  canCustomMemberWork,
+  makeJobSheet,
+  MAX_MESSAGE_ID,
+  MAX_TOPIC,
+  parseJob,
+  parseJobSheet,
+  SHOP_JOBS,
+  type JobSpec,
+} from "@manut/shop-jobs";
 import { emptyState } from "@manut/shop-memory";
 import {
   buildLiveStepEnd,

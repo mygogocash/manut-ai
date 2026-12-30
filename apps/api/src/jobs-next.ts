@@ -21,7 +21,7 @@
 /// again, after its last await, that the attempt pressed on is still the newest (`claimAttempt`'s `after`); the run reads the
 /// switches, consent and the pause hold again as it starts, and the member's permissions inside its attempt (`decide`).
 
-import { canCustomMemberWork } from "@manut/member-grants";
+import { canCustomMemberWork } from "@manut/shop-jobs";
 import { readJsonBody } from "./body";
 import { workGate, type JobFlags, type JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";
