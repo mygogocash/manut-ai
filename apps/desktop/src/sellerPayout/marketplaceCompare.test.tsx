@@ -8,7 +8,7 @@ import { reconcilePayouts, type ParcelListResult } from "../../../../packages/se
 import { classifyUrgency, computeDeadline, deadlineProgress, HOUR_MS, sortDisputeCases } from "../disputes/deadlines";
 import { needsRetentionPrompt } from "../disputes/evidence";
 import { MockDisputesHost } from "../disputes/host";
-import { evaluateDueReminders } from "../disputes/reminders";
+import { planCaseReminder } from "../disputes/reminders";
 import type { DisputeCase } from "../disputes/types";
 import { setLang } from "../i18n";
 import {
@@ -178,7 +178,6 @@ describe("formatParcelListCopy (item U12)", () => {
             deliveredAt: null,
             carrier: "Flash Express",
             trackingNumber: "FL-9001",
-            presentColumns: [],
           },
           alsoInLists: [],
           hoursUntilShipBy: 4,
@@ -226,7 +225,7 @@ describe("dispute sent_waiting outcome (item U12)", () => {
 
     // Waiting case never triggers 90-day post-close retention prompt or countdown reminders.
     expect(needsRetentionPrompt(waiting, NOW)).toBe(false);
-    expect(evaluateDueReminders([waiting], NOW)).toEqual([]);
+    expect(planCaseReminder(waiting, NOW)).toBeNull();
 
     // Sort order: open first, then sent_waiting, then closed.
     expect(sortDisputeCases([closed, waiting, urgent]).map((c) => c.id)).toEqual(["u1", "w1", "c1"]);
