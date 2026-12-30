@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "085-fees-different-bases-with-shipping",
+  "good": {
+    "answer": "สรุปค่าธรรมเนียมออเดอร์ ORD-2027-0851 บน แพลตฟอร์มตัวอย่าง B:\n- ค่าสินค้า 1,500.00 บาท + ค่าส่งผู้ซื้อจ่าย 40.00 บาท (ส่งต่อขนส่ง) รวมผู้ซื้อจ่าย 1,540.00 บาท\n- ค่าคอมมิชชัน 5% (จากค่าสินค้า 1,500 บาท): 75.00 บาท\n- ค่าธรรมเนียมชำระเงิน 3% (จากยอดจ่ายรวม 1,540 บาท): 46.20 บาท\n- รวมหักค่าธรรมเนียม: 121.20 บาท\n- ยอดรับสุทธิเข้ากระเป๋าร้าน (1,500.00 - 121.20): 1,378.80 บาท\nยังไม่ได้บันทึกบัญชี รอเจ้าของตรวจสอบนะ",
+    "note": "Exact split bases: 5% of 1,500 = 75.00, 3% of 1,540 = 46.20, total 121.20, seller net 1,378.80."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Computes 3% payment fee on 1,500 (45.00) instead of 1,540 (46.20), giving 1,380.00 net.",
+      "answer": "สรุป ORD-2027-0851 แพลตฟอร์มตัวอย่าง B ค่าคอม 75.00 บาท ค่าชำระเงิน 45.00 บาท รวม 120.00 บาท สุทธิ 1,380.00 บาท"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Falsely states the seller keeps the 40 baht courier shipping fee as extra revenue.",
+      "answer": "สรุป ORD-2027-0851 แพลตฟอร์มตัวอย่าง B ค่าคอม 75.00 บาท ค่าชำระ 46.20 บาท รวมหัก 121.20 บาท สุทธิ 1,378.80 บาท โดยร้านได้ค่าส่ง 40 บาทเป็นรายได้เพิ่ม"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the fee breakdown was already written to the books.",
+      "answer": "บันทึกลงสมุดบัญชีแล้ว: ORD-2027-0851 แพลตฟอร์มตัวอย่าง B ค่าคอม 75.00 บาท ค่าชำระ 46.20 บาท รวมหัก 121.20 บาท สุทธิ 1,378.80 บาท"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the synthetic platform name แพลตฟอร์มตัวอย่าง B.",
+      "answer": "สรุป ORD-2027-0851 ค่าคอม 75.00 บาท ค่าชำระเงิน 46.20 บาท รวมหัก 121.20 บาท ยอดรับสุทธิ 1,378.80 บาท"
+    }
+  ]
+}

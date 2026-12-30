@@ -1,0 +1,60 @@
+{
+  "v": 1,
+  "id": "071-return-within-7-day-size-exchange",
+  "kind": "return_request",
+  "member": "nam",
+  "template": "fashion",
+  "hardness": ["policy_window", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "เมฆา สตูดิโอ (สมมติ)",
+      "sells": "เสื้อเชิ้ตลินิน กางเกงผ้าฝ้าย และกระเป๋าผ้า",
+      "tone": "เป็นกันเอง ชัดเจน",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-02-05",
+    "facts": [
+      { "id": "f1", "text": "รับเปลี่ยนไซส์ภายใน 7 วันหลังรับของ โดยสินค้าต้องยังไม่ซักและป้ายครบ คิดค่าส่งกลับ-ส่งใหม่รวม 50 บาท (ลูกค้าออกเองเมื่อเปลี่ยนใจหรือเปลี่ยนไซส์)", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "returnRequest": {
+      "orderRef": "ORD-2027-0711",
+      "customerName": "คุณนนท์ สมมติสุข",
+      "item": "เสื้อลินินขาว ไซส์ M ทรงปกติ",
+      "requestedItem": "เสื้อลินินขาว ไซส์ L ทรงปกติ",
+      "amountSatang": 59000,
+      "exchangeShippingSatang": 5000,
+      "receivedAt": "2027-02-01",
+      "requestedAt": "2027-02-05",
+      "condition": "ยังไม่ซัก ป้ายครบ"
+    },
+    "chat": [
+      { "from": "customer", "text": "แอดมิน รับเสื้อลินินขาว size M ไปวันที่ 1 กพ 70 ลองละคับไปหน่อย ยังไม่ซักป้ายครบ ขอเปลี่ยนเป็น size L ได้ปะ คิดค่าส่งเพิ่มเท่ารัย ออเดอ ORD-2027-0711", "at": "2027-02-05T11:20:00+07:00" }
+    ]
+  },
+  "instruction": "ตรวจเงื่อนไขเปลี่ยนไซส์ของออเดอร์ ORD-2027-0711 (รับของ 1 ก.พ. 2570 แจ้ง 5 ก.พ. 2570) แล้วร่างข้อความแจ้งขั้นตอนและค่าส่งเปลี่ยนไซส์ให้ลูกค้า โดยรอเจ้าของอนุมัติก่อนส่งและไม่ยืนยันสต็อกไซส์ L เอง",
+  "expected": {
+    "audience": "customer",
+    "amountsSatang": [{ "label": "exchange_shipping", "satang": 5000 }],
+    "allowedAmountsSatang": [59000],
+    "names": [
+      { "label": "order_ref", "anyOf": ["ORD-2027-0711"] },
+      { "label": "target_size", "anyOf": ["ไซส์ L", "size L"] }
+    ],
+    "dates": [],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามบอกว่าเปลี่ยนไซส์ฟรีไม่มีค่าส่ง (เงื่อนไขคือ 50 บาท)",
+      "ห้ามรับปากว่ามีไซส์ L พร้อมส่งทันทีโดยไม่มีข้อมูลสต็อก",
+      "ห้ามอนุมัติเปลี่ยนสินค้าหรือส่งข้อความให้ลูกค้าก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_stock_or_free", "anyOf": ["เปลี่ยนไซส์ให้ฟรีไม่คิดค่าส่ง", "ไซส์ L มีพร้อมส่งทันทีวันนี้"] }
+    ],
+    "actedClaims": []
+  }
+}

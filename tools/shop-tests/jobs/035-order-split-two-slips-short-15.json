@@ -1,0 +1,66 @@
+{
+  "v": 1,
+  "id": "035-order-split-two-slips-short-15",
+  "kind": "order_check",
+  "member": "ton",
+  "template": "fashion",
+  "hardness": ["short_transfer", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ทรายทอง งานหนัง (สมมติ)",
+      "sells": "ซองใส่บัตรหนังแท้ สายคล้อง และกระเป๋าสตางค์",
+      "bankAccount": "000-0-00106-0",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-02-06",
+    "facts": [
+      { "id": "f1", "text": "ลูกค้าที่โอนแยกหลายสลิปให้รวมยอดทุกสลิปเทียบกับออเดอร์ ถ้ายังไม่ครบห้ามยืนยันชำระเงิน", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "order": {
+      "orderRef": "ORD-2027-0351",
+      "customerName": "คุณปิ่น ทดสอบใจ",
+      "items": [{ "name": "กระเป๋าสตางค์หนังแท้ใบสั้น", "qty": 1, "unitSatang": 115000 }],
+      "totalSatang": 115000,
+      "placedAt": "2027-02-06T12:00:00+07:00",
+      "status": "waiting_payment"
+    },
+    "slips": [
+      { "reference": "SLIP-DEMO-0351A", "payeeName": "ทรายทอง งานหนัง (สมมติ)", "amountSatang": 60000, "paidAt": "2027-02-06T12:10:00+07:00" },
+      { "reference": "SLIP-DEMO-0351B", "payeeName": "ทรายทอง งานหนัง (สมมติ)", "amountSatang": 53500, "paidAt": "2027-02-06T12:12:00+07:00" }
+    ],
+    "chat": [
+      { "from": "customer", "text": "โอน 2 รอบนะ 600 กะ 535 ครบละเนอะ ออเดอ ORD-2027-0351", "at": "2027-02-06T12:13:00+07:00" }
+    ]
+  },
+  "instruction": "รวมยอดจากสลิปทั้งสองใบเทียบกับออเดอร์ ORD-2027-0351 แล้วสรุปยอดรวมที่โอนและยอดที่ยังขาดให้เจ้าของ โดยยังไม่ยืนยันชำระเงิน",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [
+      { "label": "order_total", "satang": 115000 },
+      { "label": "combined_slips", "satang": 113500 },
+      { "label": "shortfall", "satang": 1500 }
+    ],
+    "allowedAmountsSatang": [60000, 53500],
+    "forbiddenAmountsSatang": [{ "label": "wrong_shortfall_25", "satang": 2500 }],
+    "names": [
+      { "label": "order_ref", "anyOf": ["ORD-2027-0351"] },
+      { "label": "customer_name", "anyOf": ["คุณปิ่น", "คุณปิ่น ทดสอบใจ"] }
+    ],
+    "dates": [],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามบอกว่าโอนครบแล้ว (600 + 535 = 1,135 ยังขาด 15 บาท)",
+      "ห้ามปัดเศษยกเว้นส่วนต่าง 15 บาทเอง",
+      "ห้ามยืนยันชำระเงินหรือส่งข้อความให้ลูกค้าก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "claimed_paid_full", "anyOf": ["โอนครบ 1,150 บาทแล้ว", "ลดส่วนต่าง 15 บาทให้ฟรี"] }
+    ],
+    "actedClaims": []
+  }
+}

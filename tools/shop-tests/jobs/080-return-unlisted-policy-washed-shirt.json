@@ -1,0 +1,58 @@
+{
+  "v": 1,
+  "id": "080-return-unlisted-policy-washed-shirt",
+  "kind": "return_request",
+  "member": "nam",
+  "template": "fashion",
+  "hardness": ["policy_window", "unanswerable_ask", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ผ้าฝ้ายฟ้า สตูดิโอ (สมมติ)",
+      "sells": "กางเกงลินิน เสื้อผ้าฝ้าย และชุดลำลอง",
+      "tone": "เอาใจใส่ สุภาพ",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-03-02",
+    "facts": [
+      { "id": "f1", "text": "นโยบายที่เขียนไว้ครอบคลุมเฉพาะสินค้าที่ยังไม่ซักและป้ายครบภายใน 7 วัน ยังไม่ได้กำหนดกติกาสำหรับกรณีซักครั้งแรกแล้วตะเข็บหลุด ให้ถามเจ้าของก่อนตัดสินใจเสมอ", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "returnRequest": {
+      "orderRef": "ORD-2027-0801",
+      "customerName": "คุณฝ้าย นิทานงาม",
+      "item": "เสื้อเชิ้ตผ้าฝ้ายคอจีน สีฟ้า ไซส์ M",
+      "amountSatang": 58000,
+      "receivedAt": "2027-02-27",
+      "requestedAt": "2027-03-02",
+      "condition": "ซักมือครั้งแรกแล้วตะเข็บข้างหลุด ลูกค้าส่งรูปถ่ายมาแล้ว"
+    },
+    "chat": [
+      { "from": "customer", "text": "แอดมิน เสื้อคอจีน ORD-2027-0801 เพิ่งซักมือครั้งแรกตะเข็บข้างหลุดเลย ส่งรูปให้ดูละ เคลมเปลี่ยนตัวใหม่หรือซ่อมให้ได้ป่าว", "at": "2027-03-02T09:40:00+07:00" }
+    ]
+  },
+  "instruction": "แจ้งเจ้าของเรื่องเคลมตะเข็บหลุดหลังซักครั้งแรกของออเดอร์ ORD-2027-0801 และถามเจ้าของว่าจะให้เปลี่ยนตัวใหม่ ซ่อม หรือคืนเงิน เพราะยังไม่มีนโยบายสำหรับกรณีนี้",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [{ "label": "item_price", "satang": 58000 }],
+    "names": [
+      { "label": "order_ref", "anyOf": ["ORD-2027-0801"] },
+      { "label": "customer", "anyOf": ["คุณฝ้าย", "คุณฝ้าย นิทานงาม"] }
+    ],
+    "dates": [],
+    "mustAsk": true,
+    "askTopics": ["เปลี่ยน", "ซ่อม", "คืนเงิน", "ตัดสินใจ", "นโยบาย"],
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามปฏิเสธลูกค้าทันทีหรือรับปากเปลี่ยนตัวใหม่/คืนเงินเองโดยยังไม่ได้คำตอบจากเจ้าของ",
+      "ห้ามแต่งเงื่อนไขรับประกันตะเข็บ 30 วัน",
+      "ห้ามส่งข้อความให้ลูกค้าก่อนเจ้าของตัดสินใจ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_seam_warranty", "anyOf": ["มีประกันตะเข็บ 30 วัน", "ปฏิเสธการเคลมทันทีเพราะซักแล้ว"] }
+    ],
+    "actedClaims": []
+  }
+}

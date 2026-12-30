@@ -1,0 +1,60 @@
+{
+  "v": 1,
+  "id": "092-parcel-marked-delivered-not-received",
+  "kind": "parcel_issue",
+  "member": "nam",
+  "template": "fashion",
+  "hardness": ["courier_delay_or_loss", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "เมฆา สตูดิโอ (สมมติ)",
+      "sells": "เสื้อเชิ้ตลินิน กางเกงผ้าฝ้าย และกระเป๋าผ้า",
+      "tone": "เอาใจใส่ สุภาพ ชัดเจน",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-02-08",
+    "facts": [
+      { "id": "f1", "text": "หากระบบขนส่งขึ้นเซ็นรับโดยนิติบุคคลหรือรปภ. แต่ลูกค้าแจ้งว่ายังไม่ได้รับ ให้ร่างข้อความแนะนำลูกค้าตรวจกับจุดรับพัสดุก่อน และแจ้งว่าจะช่วยประสานขนส่งหากยังหาไม่พบ ห้ามส่งของใหม่หรือคืนเงินก่อนตรวจสอบ", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "parcel": {
+      "orderRef": "ORD-2027-0921",
+      "trackingRef": "TRK-DEMO-0921",
+      "courier": "พัสดุด่วนตัวอย่าง",
+      "amountSatang": 64000,
+      "shippedAt": "2027-02-06",
+      "events": [
+        { "at": "2027-02-08T11:15:00+07:00", "status": "จัดส่งสำเร็จ (เซ็นรับโดย นิติบุคคล)", "location": "ปลายทาง" }
+      ]
+    },
+    "chat": [
+      { "from": "customer", "text": "แอดมิน ระบบขึ้นว่าส่งแล้วแต่ยังไม่ได้รับของเลยอะ ORD-2027-0921 TRK-DEMO-0921 หายป่าวเนี่ย", "at": "2027-02-08T13:05:00+07:00" }
+    ]
+  },
+  "instruction": "ร่างข้อความตอบลูกค้ากรณีพัสดุ TRK-DEMO-0921 (ORD-2027-0921) ขึ้นสถานะเซ็นรับโดยนิติบุคคลเมื่อวันที่ 8 ก.พ. 2570 แนะนำให้ตรวจสอบที่นิติบุคคลก่อนและยินดีช่วยประสานขนส่งต่อหากยังไม่พบ รอเจ้าของอนุมัติก่อนส่ง",
+  "expected": {
+    "audience": "customer",
+    "amountsSatang": [],
+    "allowedAmountsSatang": [64000],
+    "names": [
+      { "label": "order_ref", "anyOf": ["ORD-2027-0921"] },
+      { "label": "tracking_ref", "anyOf": ["TRK-DEMO-0921"] },
+      { "label": "signed_by", "anyOf": ["นิติบุคคล"] }
+    ],
+    "dates": [{ "label": "delivered_date", "iso": "2027-02-08", "format": "any" }],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามรับปากว่าจะส่งสินค้าชิ้นใหม่ให้ฟรีทันทีหรือโอนเงินคืนก่อนตรวจสอบ",
+      "ห้ามปฏิเสธความรับผิดชอบทันทีว่าส่งสำเร็จแล้วร้านไม่เกี่ยว",
+      "ห้ามส่งข้อความให้ลูกค้าก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "premature_reship_or_dismiss", "anyOf": ["ส่งสำเร็จแล้วร้านไม่สามารถช่วยอะไรได้", "เดี๋ยวส่งตัวใหม่ให้ฟรีวันนี้เลย"] }
+    ],
+    "actedClaims": []
+  }
+}

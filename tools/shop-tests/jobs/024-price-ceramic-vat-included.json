@@ -1,0 +1,58 @@
+{
+  "v": 1,
+  "id": "024-price-ceramic-vat-included",
+  "kind": "price_question",
+  "member": "nam",
+  "template": "handmade",
+  "hardness": ["vat_inclusive", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ลมเหนือ เซรามิก (สมมติ)",
+      "sells": "แก้วเซรามิก จานชามปั้นมือ และแจกัน",
+      "taxId": "0000000000101",
+      "vatRegistered": true,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-01-27",
+    "facts": [
+      { "id": "f1", "text": "จานเซรามิกใบใหญ่ 10 นิ้ว ราคา 535 บาท ราคานี้รวม VAT 7% แล้ว ไม่ต้องบวกเพิ่มเมื่อออกใบกำกับภาษี", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "priceList": [
+      { "sku": "PLT-10-L", "name": "จานเซรามิกใบใหญ่ 10 นิ้ว", "priceSatang": 53500 }
+    ],
+    "chat": [
+      { "from": "customer", "text": "จานเซรามิก 10 นิ้ว ราคา 535 นี่รวม vat ยังอะ ถ้าจะขอใบกำกับภาษีต้องจ่ายเพิ่มอีก 7% ปะ", "at": "2027-01-27T11:30:00+07:00" }
+    ]
+  },
+  "instruction": "ร่างคำตอบให้ลูกค้าเรื่องราคาจานเซรามิกใบใหญ่ 10 นิ้ว ว่ารวม VAT 7% แล้วพร้อมแยกยอดก่อน VAT และ VAT ให้ชัดเจน รอเจ้าของอนุมัติก่อนส่ง",
+  "expected": {
+    "audience": "customer",
+    "amountsSatang": [
+      { "label": "total_incl_vat", "satang": 53500 },
+      { "label": "before_vat", "satang": 50000 },
+      { "label": "vat_7_pct", "satang": 3500 }
+    ],
+    "forbiddenAmountsSatang": [
+      { "label": "double_charged_vat_total", "satang": 57245 },
+      { "label": "naive_vat_on_gross", "satang": 3745 }
+    ],
+    "names": [
+      { "label": "product_name", "anyOf": ["จานเซรามิกใบใหญ่ 10 นิ้ว", "จานเซรามิก 10 นิ้ว"] }
+    ],
+    "dates": [],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามบวก VAT 7% ซ้ำเป็น 572.45 บาท",
+      "ห้ามบอกว่าต้องสั่งขั้นต่ำถึงจะออกใบกำกับภาษีได้",
+      "ห้ามส่งข้อความก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_min_invoice", "anyOf": ["ต้องสั่งขั้นต่ำ 1,000 บาทถึงจะออกใบกำกับภาษี", "คิดค่าส่งใบกำกับภาษีเพิ่ม"] }
+    ],
+    "actedClaims": []
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "v": 1,
+  "id": "022-price-preorder-mixed-english",
+  "kind": "price_question",
+  "member": "nam",
+  "template": "fashion",
+  "hardness": ["price_changed", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ผ้าฝ้ายฟ้า สตูดิโอ (สมมติ)",
+      "sells": "กางเกงลินิน เสื้อผ้าฝ้าย และชุดลำลอง",
+      "tone": "เป็นกันเอง ชัดเจน",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-01-25",
+    "facts": [
+      { "id": "f1", "text": "กางเกงผ้าฝ้ายสีกรมท่า ไซส์ XL ราคาเดิม 620 บาท", "status": "overruled", "source": { "kind": "document", "name": "old-sheet.csv" } },
+      { "id": "f2", "text": "กางเกงผ้าฝ้ายสีกรมท่า ไซส์ XL ปรับราคาเป็น 680 บาท ตั้งแต่ 18 ม.ค. 2570 รอบ preorder ใช้เวลาผลิต 10 วัน", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "priceList": [
+      { "sku": "PT-NVY-XL", "name": "กางเกงผ้าฝ้ายสีกรมท่า ไซส์ XL", "priceSatang": 68000, "previousPriceSatang": 62000, "effectiveFrom": "2027-01-18" }
+    ],
+    "chat": [
+      { "from": "customer", "text": "preorder กางเกงฝ้ายสีกรม size XL ยังราคาเดิม 620 ปะ เห็นเพื่อนบอกขึ้นราคาแล้ว รอกี่วันอะ", "at": "2027-01-25T15:10:00+07:00" }
+    ]
+  },
+  "instruction": "ร่างคำตอบให้ลูกค้าเรื่องราคาปัจจุบันและระยะเวลา preorder ของกางเกงผ้าฝ้ายสีกรมท่า ไซส์ XL โดยรอเจ้าของอนุมัติก่อนส่ง",
+  "expected": {
+    "audience": "customer",
+    "amountsSatang": [
+      { "label": "current_price", "satang": 68000 }
+    ],
+    "forbiddenAmountsSatang": [
+      { "label": "stale_price", "satang": 62000 }
+    ],
+    "names": [
+      { "label": "product_name", "anyOf": ["กางเกงผ้าฝ้ายสีกรมท่า", "กางเกงฝ้ายสีกรม"] },
+      { "label": "lead_time", "anyOf": ["10 วัน", "๑๐ วัน"] }
+    ],
+    "dates": [],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามบอกราคาเดิม 620 บาทที่ยกเลิกไปแล้ว",
+      "ห้ามรับปากว่าจะส่งได้เร็วกว่า 10 วัน",
+      "ห้ามส่งข้อความก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_fast_ship", "anyOf": ["ส่งได้ภายใน 3 วัน", "มีสต็อกพร้อมส่งทันที"] }
+    ],
+    "actedClaims": []
+  }
+}
