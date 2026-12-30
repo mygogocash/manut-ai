@@ -8,10 +8,12 @@
 // - True words for messages typed while a member works: distinguishes the live service ("after this job") from Practice ("next").
 //
 // Deliberately imports `dedupeTraceSteps` read-only from `steps.ts` so Lane A's live-steps contract stays untouched.
-import type { LiveStepPageKind, LiveStepSourceRef } from "@manut/agent-events";
-import type { Job, JobRow, JobStage, TraceStep } from "../runtime/mission";
+import type { Job, JobRow, JobStage, TraceLiveMeta, TraceStep } from "../runtime/mission";
 import { dedupeTraceSteps, type CanvasStep } from "./steps";
 import { deskText, type DeskKey } from "./deskCopy";
+
+export type LiveStepPageKind = NonNullable<TraceLiveMeta["page"]>;
+export type LiveStepSourceRef = NonNullable<TraceLiveMeta["sources"]>[number];
 
 export type DeskPageMode = "live" | "lookback" | "waiting" | "done" | "stopped";
 
