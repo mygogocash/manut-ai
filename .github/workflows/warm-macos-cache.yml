@@ -1,0 +1,45 @@
+# Warms the main-scoped macOS debug Rust cache on a weekly off-peak schedule and on manual dispatch from main.
+# Pull requests and alpha pushes no longer save a macOS debug cache, and main pushes skip redundant macOS Rust runs
+# when the release pull request already verified the exact tree (unless Cargo.lock or rust-toolchain.toml changed).
+# Keeping this dedicated workflow on main prevents GitHub's 7-day cache expiration from leaving PRs and releases cold.
+name: Warm macOS Rust cache
+
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: warm-macos-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  warm-macos-rust-cache:
+    name: Warm macOS Rust debug cache
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Root rust-toolchain.toml governs the pinned stable Rust channel, profile, and components.
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+      # Shares the exact key scope (`shared-key` + `workspaces`) with ci.yml's `rust` and `rust-macos-check` jobs so
+      # caches warmed on main are restored by pull requests and release checks. Only saves from refs/heads/main.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop-rust
+          workspaces: apps/desktop/src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+      - name: Warm debug Cargo cache
+        working-directory: apps/desktop/src-tauri
+        run: cargo check --locked --tests
