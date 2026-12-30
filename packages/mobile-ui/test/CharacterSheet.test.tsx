@@ -95,7 +95,7 @@ describe("mobile-ui CharacterPicker and CharacterSheet", () => {
   it("closes on Escape when idle", () => {
     const onClose = vi.fn();
     render(<CharacterSheet onClose={onClose} onSave={vi.fn()} />);
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

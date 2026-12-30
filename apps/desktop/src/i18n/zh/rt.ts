@@ -187,6 +187,10 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.unreadable": "This version of the app cannot read the API's answer. Open the conversation again to see it.",
   "rt.chat.answerRefused": "Manut did not answer this one.",
   "rt.chat.answerCut": "(The answer was cut short.)",
+  "rt.chat.answerStopped": "（回答完成前已停止。）",
+  "rt.chat.answerTimedOut": "（回答完成前已超时。）",
+  "rt.chat.answerInterrupted": "（连接中断，回答提前停止。）",
+  "rt.chat.answerStreamError": "（未能完成这次回答。）",
   // what a removal says when the API did not do it, and who may remove (item 102l-6)
   "rt.chat.removeOwnerOnly": "Only {owner} can remove conversations at {shop}.",
   "rt.chat.removeRefused": "The API did not remove this conversation. It is still in the list.",

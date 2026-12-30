@@ -5,21 +5,43 @@
 // A request is answered only by its own buttons, once: they go while the answer is on its way, the outcome stays on the
 // card, and a person whose role may not decide its kind (approval-core's `mayDecide`, for a helper) sees who it waits for
 // instead. The answer goes through the shared client's decision route, which settles it through approval-core.
+import { ChatMarkdown } from "@manut/chat-markdown";
+import "@manut/chat-markdown/markdown.css";
+import { highlightCode } from "@manut/code-editor/highlight";
 import { whenText } from "@manut/format";
+import { maskSecrets } from "@manut/mask-secrets";
 import { Button, Pulse, Skeleton, Tag } from "@manut/ui-kit";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Composer } from "../chat/Composer";
+import { CopyReplyButton, DEFAULT_MD_WORDS, hasRichMarkdown, JumpToBottomButton, ThinkingDots } from "../chat/chatHelpers";
+import { FloatingQuoteButton, formatQuotedMessage, QuoteChip, QuoteReplyButton, useSelectionQuote, type QuotedReply } from "../chat/quote";
+import { createStreamCoalescer, stabilizeStreamingMarkdown, type StreamCoalescer } from "../chat/streamMarkdown";
 import "./cloud.css";
 import "./given.css";
 import { MemberFace } from "../frame/Face";
 import { keepRead, offlineErasures, type OfflineStore } from "../offline/model";
-import type { MobileStrings } from "../strings/frame";
+import { composerSafetyWordsFor } from "../strings/composerSafety";
+import { fill, type MobileStrings } from "../strings/frame";
 import type { CloudReadsWords } from "../strings/cloudReads";
+import { liveAnswersWordsFor, stopReasonNoteFor, type LiveAnswersWords } from "../strings/liveAnswers";
+import { useEscape } from "../useEscape";
 import { choicesOf, detailOf, type Outcome, type ShopApproval } from "./asks";
+import { coordinateStreamStop, generateRequestId, REQUEST_ID_RE, STOP_GRACE_MS } from "./chatStream";
 import type { CloudClient, CloudWorkspace } from "./client";
+import {
+  clearCompanionDrafts,
+  COMPANION_SIGN_OUT_EVENT,
+  purgeOtherPersonCompanionDrafts,
+  readCompanionDraft,
+  sanitizeModelName,
+  writeCompanionDraft,
+  type CompanionDraft,
+  type CompanionDraftScope,
+  type CompanionPausedDraft,
+} from "./companion";
 import { briefsOf, threadWithBriefs, type Brief } from "./brief";
 import { givenMemberName, isGivenMessage, type MessageJob } from "./given";
-import { destinationOf, feedSentence, readAnswer, replyEndsSession, replyToTask, threadPageOf, type CloudMessage, type FeedPlace, type FeedPost, type FeedWords, type TaskReplyRefusal } from "./reads";
+import { destinationOf, feedSentence, readAnswer, replyEndsSession, replyToTask, replyToTaskStream, threadPageOf, type CloudMessage, type FeedPlace, type FeedPost, type FeedWords, type TaskReplyRefusal } from "./reads";
 import { askKey, mayAnswerHere, offlineReadOf, passableHere, type KeepWords, type Part, type PassOutcome, type WorkspaceReads } from "./useWorkspaceReads";
 
 /** How many posts the feed card shows at first, and how many more each Show earlier updates adds. */
@@ -45,13 +67,48 @@ export function ReadError({ w, offline, retry, testId }: { w: CloudReadsWords; o
 /** A message: the person's on the right; Manut's a bubble in the lifelong conversation and, in a task chat, full width under
  *  Manut's face and name (item 338's rule for the two). A buddy message carrying a job and no words draws as a plain
  *  given-work line instead of an empty bubble (item 383c5). */
-function Message({ m, w, message, s, now, flat = false }: { m: MobileStrings["mac"]; w: { manut: string; gaveTo: (who: string) => string }; message: { key: string; from: "owner" | "buddy"; text: string; at: number; job?: MessageJob }; s: MobileStrings; now: number; flat?: boolean }) {
+function Message({
+  m,
+  w,
+  message,
+  s,
+  now,
+  flat = false,
+  showActions = false,
+  quoteLabel,
+  onQuote,
+  modelAriaLabel,
+  liveWords,
+  seen = false,
+  seenWord,
+}: {
+  m: MobileStrings["mac"];
+  w: { manut: string; gaveTo: (who: string) => string };
+  message: { key: string; from: "owner" | "buddy"; text: string; at: number; model?: string; stopReason?: string; job?: MessageJob };
+  s: MobileStrings;
+  now: number;
+  flat?: boolean;
+  showActions?: boolean;
+  quoteLabel?: string;
+  onQuote?: ((quote: QuotedReply) => void) | undefined;
+  modelAriaLabel?: (model: string) => string;
+  liveWords?: LiveAnswersWords;
+  seen?: boolean;
+  seenWord?: string;
+}) {
   const when = whenText(s, iso(message.at), now);
   if (message.from === "owner") {
     return (
-      <article className="pf-you" aria-label={`${m.you}, ${when}`} data-message={message.key}>
-        <p className="pf-text">{message.text}</p>
-      </article>
+      <div className="pc-out">
+        <article className="pf-you" aria-label={`${m.you}, ${when}${seen && seenWord ? `, ${seenWord}` : ""}`} data-message={message.key}>
+          <p className="pf-text">{message.text}</p>
+        </article>
+        {seen && seenWord && (
+          <p className="pc-receipt" data-testid="cloud-chat-seen">
+            {seenWord}
+          </p>
+        )}
+      </div>
     );
   }
   if (isGivenMessage(message)) {
@@ -69,6 +126,31 @@ function Message({ m, w, message, s, now, flat = false }: { m: MobileStrings["ma
       </article>
     );
   }
+  const hasText = message.text.trim() !== "";
+  const stopNote = liveWords ? stopReasonNoteFor(liveWords, message.stopReason) : null;
+  const replyContent =
+    flat && hasRichMarkdown(message.text) ? (
+      <ChatMarkdown text={message.text} words={DEFAULT_MD_WORDS} highlight={highlightCode} className="pf-text" />
+    ) : (
+      <p className="pf-text">{message.text}</p>
+    );
+  const actions =
+    (showActions && hasText) || message.model ? (
+      <div className="pc-msg-acts">
+        {showActions && hasText && <CopyReplyButton text={message.text} />}
+        {showActions && hasText && onQuote && quoteLabel && (
+          <QuoteReplyButton messageKey={message.key} replyText={message.text} label={quoteLabel} onQuote={onQuote} />
+        )}
+        {message.model && (
+          <span className="pc-model">
+            {modelAriaLabel && <span className="k-vh">{modelAriaLabel(message.model)}</span>}
+            <span aria-hidden="true" data-testid="cloud-chat-model">
+              {message.model}
+            </span>
+          </span>
+        )}
+      </div>
+    ) : null;
   if (flat) {
     return (
       <article className="pf-reply pc-flat" data-message={message.key} data-style="flat">
@@ -80,16 +162,30 @@ function Message({ m, w, message, s, now, flat = false }: { m: MobileStrings["ma
           </p>
         </div>
         <div className="pf-reply-body">
-          <p className="pf-text">{message.text}</p>
+          {hasText ? replyContent : null}
+          {stopNote && (
+            <p className="pc-turn-hint" data-stop-reason={message.stopReason} data-testid="cloud-chat-stop-reason">
+              {stopNote}
+            </p>
+          )}
+          {!hasText && !stopNote ? replyContent : null}
         </div>
+        {actions}
       </article>
     );
   }
   return (
     <article className="pf-reply pc-bubbled" aria-label={`${w.manut}, ${when}`} data-message={message.key} data-style="bubble">
       <div className="pc-bubble">
-        <p className="pf-text">{message.text}</p>
+        {hasText ? replyContent : null}
+        {stopNote && (
+          <p className="pc-turn-hint" data-stop-reason={message.stopReason} data-testid="cloud-chat-stop-reason">
+            {stopNote}
+          </p>
+        )}
+        {!hasText && !stopNote ? replyContent : null}
       </div>
+      {actions}
     </article>
   );
 }
@@ -372,9 +468,93 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now, briefMark }
   );
 }
 
+type CloudTurnPhase = "sending" | "thinking" | "streaming" | "stopped" | "failed";
+
+type CloudActiveTurn = {
+  readonly key: number;
+  readonly requestId: string;
+  readonly text: string;
+  readonly rawTyped: string;
+  readonly quote: QuotedReply | null;
+  readonly phase: CloudTurnPhase;
+  readonly endOutcome?: "stopped" | "stream_timeout" | "cut" | "error";
+  readonly regenerating: boolean;
+  readonly stopping: boolean;
+  readonly seenAt: number | null;
+  readonly model: string | null;
+  readonly streamText: string;
+  readonly committed: boolean;
+  readonly checkingSaved: boolean;
+  readonly beforeIds: ReadonlySet<string>;
+};
+
+type CloudQueuedFollowUp = {
+  readonly text: string;
+  readonly rawTyped: string;
+  readonly quote: QuotedReply | null;
+};
+
+type CloudPausedDraft = {
+  readonly id: number;
+  readonly text: string;
+  readonly rawTyped: string;
+  readonly quote: QuotedReply | null;
+};
+
+type CloudStreamControl = {
+  readonly key: number;
+  requestId: string;
+  readonly controller: AbortController;
+  readonly coalescer: StreamCoalescer;
+  userStopped: boolean;
+  settled: boolean;
+  stopCleanup: (() => void) | null;
+};
+
+const CLOUD_DROPPED_RECONCILE_DELAY_MS = 30_000;
+
+type CloudDroppedWatch = {
+  readonly key: number;
+  readonly mine: number;
+  readonly erased: number;
+  readonly text: string;
+  readonly beforeIds: ReadonlySet<string>;
+  reconciling: boolean;
+  retriedOnce: boolean;
+};
+
+function cloudThreadDraftScope(person: string | null | undefined, workspaceId: string, threadId: string): CompanionDraftScope | null {
+  if (!person || !workspaceId || !threadId) return null;
+  return { person, workspace: `${workspaceId}:thread:${threadId}` };
+}
+
+/** Finds the buddy reply for a cloud chat exchange added strictly after `beforeIds` whose immediately preceding
+ *  owner message matches `expectedOwnerText` (raw trimmed or secret-masked trimmed). Zero fallback guessing. */
+function findSavedCloudAnswer(
+  messages: readonly CloudMessage[],
+  expectedOwnerText: string,
+  beforeIds: ReadonlySet<string>,
+): CloudMessage | null {
+  const added = messages.filter((m) => !beforeIds.has(m.id));
+  const trimmedExpected = expectedOwnerText.trim();
+  const maskedExpected = maskSecrets(trimmedExpected).trim();
+  for (let i = added.length - 1; i >= 0; i -= 1) {
+    const msg = added[i]!;
+    if (msg.from === "buddy") {
+      const prev = i > 0 ? added[i - 1] : undefined;
+      const prevTrimmed = prev?.text.trim();
+      if (prev && prev.from === "owner" && (prevTrimmed === trimmedExpected || prevTrimmed === maskedExpected)) {
+        return msg;
+      }
+    }
+  }
+  return null;
+}
+
 /** A chat kept in the cloud, read a page at a time (newest first, Show earlier messages for the pages before), and kept in
- *  the offline copy as each page is read. It is read here and written from where it was started. */
-export function CloudChatPage({ client, workspace, thread, title, w, s, manut, now, offline, keepWords, reason, ended, clock = Date.now }: {
+ *  the offline copy as each page is read. Supports live NDJSON streaming when the client offers it (with automatic single-
+ *  round-trip JSON fallback), real Stop/Continue/Try again, unlocked drafting with 1-slot queue, layered Escape, and Quote. */
+export function CloudChatPage({ client, workspace, thread, title, w, s, manut, now, offline, keepWords, reason, ended, clock = Date.now, visible = true }: {
   client: CloudClient;
   workspace: CloudWorkspace;
   thread: string;
@@ -388,22 +568,277 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   reason: string;
   ended: () => void;
   clock?: () => number;
+  visible?: boolean;
 }) {
+  const canStream = client.canStream === true;
+  const liveWords = liveAnswersWordsFor(s.locale);
+  const liveWordsRef = useRef(liveWords);
+  liveWordsRef.current = liveWords;
+  const safetyWords = composerSafetyWordsFor(s.locale);
+
   const [part, setPart] = useState<Part<{ messages: CloudMessage[]; next: string | null }>>({ state: "loading" });
+  const partRef = useRef(part);
+  partRef.current = part;
+  const applyPart = useCallback((next: Part<{ messages: CloudMessage[]; next: string | null }>) => {
+    partRef.current = next;
+    setPart(next);
+  }, []);
   const [older, setOlder] = useState<"idle" | "busy" | "failed">("idle");
   const [sending, setSending] = useState(false);
   // Why the last reply was not taken, or "unknown" when no answer came; the box keeps the words either way.
   const [replyError, setReplyError] = useState<TaskReplyRefusal | "unknown" | null>(null);
+  const currentScope = cloudThreadDraftScope(workspace.you, workspace.id, thread);
+  const activeScopeRef = useRef<CompanionDraftScope | null>(currentScope);
+  const [initialDraft] = useState(() => {
+    if (workspace.you) purgeOtherPersonCompanionDrafts(workspace.you);
+    return readCompanionDraft(currentScope);
+  });
+  const [quote, setQuote] = useState<QuotedReply | null>(() =>
+    initialDraft?.quote ? { messageKey: "restored", text: initialDraft.quote } : null,
+  );
+  const quoteRef = useRef<QuotedReply | null>(quote);
+  quoteRef.current = quote;
+  const [quoteNotice, setQuoteNotice] = useState<string | null>(null);
+  const [activeTurn, setActiveTurn] = useState<CloudActiveTurn | null>(null);
+  const activeTurnRef = useRef<CloudActiveTurn | null>(null);
+  activeTurnRef.current = activeTurn;
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [queuedFollowUp, setQueuedFollowUp] = useState<CloudQueuedFollowUp | null>(null);
+  const queuedFollowUpRef = useRef<CloudQueuedFollowUp | null>(null);
+  queuedFollowUpRef.current = queuedFollowUp;
+  const [pausedDrafts, setPausedDrafts] = useState<readonly CloudPausedDraft[]>(() =>
+    (initialDraft?.paused ?? []).map((p, idx) => ({
+      id: idx + 1,
+      text: p.quote ? formatQuotedMessage(p.quote, p.text) : p.text,
+      rawTyped: p.text,
+      quote: p.quote ? { messageKey: "restored", text: p.quote } : null,
+    })),
+  );
+  const pausedDraftsRef = useRef<readonly CloudPausedDraft[]>(pausedDrafts);
+  pausedDraftsRef.current = pausedDrafts;
+  const nextPausedId = useRef(pausedDrafts.length);
+  const [droppedWatch, setDroppedWatch] = useState<CloudDroppedWatch | null>(null);
+  const droppedWatchRef = useRef<CloudDroppedWatch | null>(null);
+  droppedWatchRef.current = droppedWatch;
+  const droppedRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [announce, setAnnounce] = useState("");
+  const [restoreDraft, setRestoreDraft] = useState<{ readonly seq: number; readonly text: string; readonly force?: boolean } | null>(null);
+  const restoreSeq = useRef(0);
+  const draftTextRef = useRef(initialDraft?.text ?? "");
+  const signedOutRef = useRef(false);
+  const [continuing, setContinuing] = useState(false);
+  const [continueNotice, setContinueNotice] = useState<string | null>(null);
+  const continuingRef = useRef<symbol | null>(null);
+  const [showJump, setShowJump] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  const anchor = useRef<{ height: number; top: number } | null>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
+  const streamControlRef = useRef<CloudStreamControl | null>(null);
+  const inFlightToken = useRef<symbol | null>(null);
+  const nextTurnKey = useRef(0);
   const live = useRef(true);
   // Which workspace and chat a read was made for: each load starts a new one, so an answer to the previous workspace's or
   // chat's request that finishes last is dropped and never shown or kept under the current ones.
   const reading = useRef(0);
+
+  const serializePausedForStorage = useCallback((items: readonly CloudPausedDraft[]): CompanionPausedDraft[] => {
+    const out: CompanionPausedDraft[] = [];
+    for (const item of items) {
+      const base = item.quote !== null ? item.rawTyped : item.rawTyped || item.text;
+      if (base === "" && !item.quote) continue;
+      out.push({
+        text: base,
+        ...(item.quote ? { quote: item.quote.text } : {}),
+      });
+    }
+    return out;
+  }, []);
+
+  const syncThreadDraft = useCallback(
+    (text: string) => {
+      const scope = activeScopeRef.current;
+      if (!scope || signedOutRef.current) return;
+      const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
+      const activeQuote = quoteRef.current?.text;
+      const payload: CompanionDraft = {
+        text,
+        ...(activeQuote ? { quote: activeQuote } : {}),
+        ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+      };
+      writeCompanionDraft(scope, payload);
+    },
+    [serializePausedForStorage],
+  );
+
+  const clearOrSyncSettledDraft = useCallback(() => {
+    if (signedOutRef.current || draftTextRef.current !== "" || queuedFollowUpRef.current !== null) return;
+    const scope = activeScopeRef.current;
+    if (!scope) return;
+    if (pausedDraftsRef.current.length === 0 && quoteRef.current === null) {
+      clearCompanionDrafts(scope);
+    } else {
+      syncThreadDraft("");
+    }
+  }, [syncThreadDraft]);
+
+  const persistUnsentDrafts = useCallback(
+    (scope: CompanionDraftScope | null) => {
+      if (!scope || signedOutRef.current) return;
+      const queued = queuedFollowUpRef.current;
+      const paused = pausedDraftsRef.current;
+      const currentText = draftTextRef.current;
+      const currentQuote = quoteRef.current;
+      if (!queued && paused.length === 0 && currentText === "" && !currentQuote) return;
+
+      // When only a single queued message exists (no paused cards), join into `text` ONLY if quotes do not clash
+      // and the combined message fits cleanly inside `CLOUD_MESSAGE_MAX`; otherwise persist structured `paused[]` so
+      // nothing is ever truncated and the composer stays `<= 8,000` chars on remount.
+      if (queued && paused.length === 0) {
+        const queuedText = queued.quote !== null ? queued.rawTyped : queued.rawTyped || queued.text;
+        const quoteClash = queued.quote !== null && currentQuote !== null;
+        const joinedText =
+          queuedText.trim() !== "" && currentText.trim() !== ""
+            ? `${queuedText}\n\n${currentText}`
+            : queuedText.trim() !== ""
+              ? queuedText
+              : currentText;
+        const mergedQuote = queued.quote ?? currentQuote;
+        const effectiveWire = mergedQuote ? formatQuotedMessage(mergedQuote.text, joinedText) : joinedText;
+        if (!quoteClash && [...effectiveWire].length <= CLOUD_MESSAGE_MAX) {
+          writeCompanionDraft(scope, {
+            text: joinedText,
+            ...(mergedQuote ? { quote: mergedQuote.text } : {}),
+          });
+          return;
+        }
+      }
+
+      const structuredPaused: CompanionPausedDraft[] = serializePausedForStorage(paused);
+      if (queued) {
+        const queuedText = queued.quote !== null ? queued.rawTyped : queued.rawTyped || queued.text;
+        if (queuedText !== "" || queued.quote) {
+          structuredPaused.push({
+            text: queuedText,
+            ...(queued.quote ? { quote: queued.quote.text } : {}),
+          });
+        }
+      }
+      writeCompanionDraft(scope, {
+        text: currentText,
+        ...(currentQuote ? { quote: currentQuote.text } : {}),
+        ...(structuredPaused.length > 0 ? { paused: structuredPaused } : {}),
+      });
+    },
+    [serializePausedForStorage],
+  );
+
+  const clearDroppedWatch = useCallback(() => {
+    if (droppedRetryTimerRef.current !== null) {
+      clearTimeout(droppedRetryTimerRef.current);
+      droppedRetryTimerRef.current = null;
+    }
+    droppedWatchRef.current = null;
+    setDroppedWatch(null);
+  }, []);
+
+  useEffect(() => {
+    if (workspace.you) purgeOtherPersonCompanionDrafts(workspace.you);
+  }, [workspace.you]);
+
+  // Deliberate sign-out or cross-tab `"signed_out"`: invalidate in-flight reading token, abort active stream (0 /stop calls),
+  // and wipe in-memory + tab drafts so no post-sign-out reconcile, 30s timer, or late commit can ever run.
+  useEffect(() => {
+    const clearOnSignOut = () => {
+      signedOutRef.current = true;
+      reading.current += 1;
+      clearCompanionDrafts();
+      clearDroppedWatch();
+      const ctrl = streamControlRef.current;
+      if (ctrl) {
+        ctrl.settled = true;
+        ctrl.coalescer.cancel();
+        ctrl.stopCleanup?.();
+        ctrl.stopCleanup = null;
+        ctrl.controller.abort();
+        streamControlRef.current = null;
+      }
+      inFlightToken.current = null;
+      continuingRef.current = null;
+      setContinuing(false);
+      setContinueNotice(null);
+      setActiveTurn(null);
+      queuedFollowUpRef.current = null;
+      setQueuedFollowUp(null);
+      pausedDraftsRef.current = [];
+      setPausedDrafts([]);
+      quoteRef.current = null;
+      setQuote(null);
+      setQuoteNotice(null);
+      draftTextRef.current = "";
+      setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
+    };
+    const onSignOut = () => clearOnSignOut();
+    window.addEventListener(COMPANION_SIGN_OUT_EVENT, onSignOut);
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        bc = new BroadcastChannel("manut-web-session");
+        bc.onmessage = (event: MessageEvent) => {
+          if (event.data === "signed_out") clearOnSignOut();
+        };
+      } catch {
+        bc = null;
+      }
+    }
+    return () => {
+      window.removeEventListener(COMPANION_SIGN_OUT_EVENT, onSignOut);
+      try {
+        bc?.close();
+      } catch {
+        // Ignore close errors.
+      }
+    };
+  }, [clearDroppedWatch]);
+
   useEffect(() => {
     live.current = true;
     return () => {
       live.current = false;
+      inFlightToken.current = null;
+      continuingRef.current = null;
+      if (droppedRetryTimerRef.current !== null) {
+        clearTimeout(droppedRetryTimerRef.current);
+        droppedRetryTimerRef.current = null;
+      }
+      persistUnsentDrafts(activeScopeRef.current);
+      // Leaving/unmounting MUST NOT call `/v1/web/chat/stop`: abort the client reader and clean up local timers only.
+      const ctrl = streamControlRef.current;
+      if (ctrl) {
+        ctrl.settled = true;
+        ctrl.coalescer.cancel();
+        ctrl.stopCleanup?.();
+        ctrl.stopCleanup = null;
+        ctrl.controller.abort();
+        streamControlRef.current = null;
+      }
     };
-  }, []);
+  }, [persistUnsentDrafts]);
+
+  const turnWaiting = activeTurn !== null && (activeTurn.phase === "sending" || activeTurn.phase === "thinking");
+  const activeTurnKey = activeTurn?.key ?? null;
+  useEffect(() => {
+    if (!turnWaiting) {
+      setElapsedSec(0);
+      return;
+    }
+    setElapsedSec(0);
+    const id = setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [turnWaiting, activeTurnKey]);
+
   const keep = useCallback(
     // `since` is the erasure count taken before the request began: sign-out raises the count before it awaits the store's
     // clear, so a count read only here would already include that erase and let a late reply write after it.
@@ -414,89 +849,829 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     [offline, workspace.id, workspace.you, keepWords, thread, title, reason, clock],
   );
   const erasedNow = useCallback(() => (offline ? offlineErasures(offline) : 0), [offline]);
+
+  const tryPrependToComposer = useCallback(
+    (item: { readonly text: string; readonly rawTyped: string; readonly quote: QuotedReply | null }): boolean => {
+      if (signedOutRef.current) return true;
+      const incomingText = item.quote !== null ? item.rawTyped : item.rawTyped || item.text;
+      const currentText = draftTextRef.current;
+      if (item.quote !== null && quoteRef.current !== null) return false;
+      const joinedText =
+        incomingText.trim() !== "" && currentText.trim() !== ""
+          ? `${incomingText}\n\n${currentText}`
+          : incomingText.trim() !== ""
+            ? incomingText
+            : currentText;
+      const nextQuote = item.quote ?? quoteRef.current;
+      const effectiveWire = nextQuote ? formatQuotedMessage(nextQuote.text, joinedText) : joinedText;
+      if ([...effectiveWire].length > CLOUD_MESSAGE_MAX) return false;
+
+      if (joinedText !== currentText) {
+        draftTextRef.current = joinedText;
+        setRestoreDraft({ seq: ++restoreSeq.current, text: joinedText, force: true });
+      }
+      if (item.quote !== null) {
+        quoteRef.current = item.quote;
+        setQuote(item.quote);
+      }
+      syncThreadDraft(joinedText);
+      return true;
+    },
+    [syncThreadDraft],
+  );
+
+  const preserveDraftOrPause = useCallback(
+    (item: { readonly text: string; readonly rawTyped: string; readonly quote: QuotedReply | null }, position: "prepend" | "append") => {
+      if (signedOutRef.current) return;
+      if (item.rawTyped.trim() === "" && item.text.trim() === "" && item.quote === null) return;
+      if (tryPrependToComposer(item)) return;
+      const next: CloudPausedDraft = {
+        id: ++nextPausedId.current,
+        text: item.text,
+        rawTyped: item.rawTyped,
+        quote: item.quote,
+      };
+      const updated = position === "prepend" ? [next, ...pausedDraftsRef.current] : [...pausedDraftsRef.current, next];
+      pausedDraftsRef.current = updated;
+      setPausedDrafts(updated);
+      syncThreadDraft(draftTextRef.current);
+    },
+    [syncThreadDraft, tryPrependToComposer],
+  );
+
+  const restoreQueuedToComposer = useCallback(() => {
+    const queued = queuedFollowUpRef.current;
+    if (!queued) return;
+    queuedFollowUpRef.current = null;
+    setQueuedFollowUp(null);
+    preserveDraftOrPause(queued, "append");
+  }, [preserveDraftOrPause]);
+
   const load = useCallback(async () => {
+    if (signedOutRef.current) return;
     const mine = ++reading.current;
     const erased = erasedNow();
-    setPart({ state: "loading" });
+    const prevScope = activeScopeRef.current;
+    const nextScope = cloudThreadDraftScope(workspace.you, workspace.id, thread);
+    const switchingThread =
+      prevScope !== null &&
+      nextScope !== null &&
+      (prevScope.person !== nextScope.person || prevScope.workspace !== nextScope.workspace);
+    if (switchingThread) {
+      persistUnsentDrafts(prevScope);
+    }
+    activeScopeRef.current = nextScope;
+    inFlightToken.current = null;
+    continuingRef.current = null;
+    setContinuing(false);
+    setContinueNotice(null);
+    atEnd.current = true;
+    anchor.current = null;
+    setShowJump(false);
+    clearDroppedWatch();
+    const ctrl = streamControlRef.current;
+    if (ctrl) {
+      ctrl.settled = true;
+      ctrl.coalescer.cancel();
+      ctrl.stopCleanup?.();
+      ctrl.stopCleanup = null;
+      ctrl.controller.abort();
+      streamControlRef.current = null;
+    }
+    applyPart({ state: "loading" });
     setOlder("idle");
     setSending(false);
     setReplyError(null);
+    setActiveTurn(null);
+    setQueuedFollowUp(null);
+    queuedFollowUpRef.current = null;
+    setQuoteNotice(null);
+    if (switchingThread) {
+      const restored = signedOutRef.current ? null : readCompanionDraft(nextScope);
+      const nextText = restored?.text ?? "";
+      const nextQuote = restored?.quote ? { messageKey: "restored", text: restored.quote } : null;
+      const nextPaused: CloudPausedDraft[] = (restored?.paused ?? []).map((p) => ({
+        id: ++nextPausedId.current,
+        text: p.quote ? formatQuotedMessage(p.quote, p.text) : p.text,
+        rawTyped: p.text,
+        quote: p.quote ? { messageKey: "restored", text: p.quote } : null,
+      }));
+      draftTextRef.current = nextText;
+      setRestoreDraft({ seq: ++restoreSeq.current, text: nextText, force: true });
+      quoteRef.current = nextQuote;
+      setQuote(nextQuote);
+      pausedDraftsRef.current = nextPaused;
+      setPausedDrafts(nextPaused);
+    }
     const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
-    if (!live.current || mine !== reading.current) return;
+    if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
       if (read.why === "ended") ended();
-      setPart({ state: "failed", offline: read.why === "offline" });
+      applyPart({ state: "failed", offline: read.why === "offline" });
       return;
     }
-    setPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
+    applyPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
     keep(read.value.messages, erased);
-  }, [client, workspace.id, thread, ended, keep, erasedNow]);
+  }, [applyPart, clearDroppedWatch, client, workspace.id, workspace.you, thread, ended, keep, erasedNow, persistUnsentDrafts]);
   // oxlint-disable-next-line react/exhaustive-deps
   useEffect(() => void load(), [client, workspace.id, thread]);
+
+  const isTurnActive =
+    activeTurn !== null &&
+    (activeTurn.phase === "sending" || activeTurn.phase === "thinking" || activeTurn.phase === "streaming");
+
   const earlier = async () => {
     // Not while a reply is on its way: each ends by replacing the messages held, so one would erase the other's result.
-    if (part.state !== "ok" || part.value.next === null || older === "busy" || sending) return;
+    if (signedOutRef.current || part.state !== "ok" || part.value.next === null || older === "busy" || sending || isTurnActive) return;
     const mine = reading.current;
     const erased = erasedNow();
     setOlder("busy");
     const read = readAnswer(await client.thread(workspace.id, thread, { before: part.value.next, limit: 50 }), threadPageOf);
-    if (!live.current || mine !== reading.current) return;
+    if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
       if (read.why === "ended") ended();
       setOlder("failed");
       return;
     }
     const held = new Set(part.value.messages.map((m) => m.id));
-    const messages = [...read.value.messages.filter((m) => !held.has(m.id)), ...part.value.messages];
+    const added = read.value.messages.filter((m) => !held.has(m.id));
+    const messages = [...added, ...part.value.messages];
+    if (added.length > 0 && scroller.current) {
+      anchor.current = { height: scroller.current.scrollHeight, top: scroller.current.scrollTop };
+    }
     setOlder("idle");
-    setPart({ state: "ok", value: { messages, next: read.value.next } });
+    applyPart({ state: "ok", value: { messages, next: read.value.next } });
     keep(messages, erased);
   };
-  /** One reply, once. It is never sent again by itself: a refusal keeps the words in the box with its reason, and an answer
-   *  that never came is said as unknown and the chat is read again, so the person sees whether it was written. */
-  const reply = async (text: string): Promise<boolean> => {
-    if (part.state !== "ok" || sending || older === "busy") return false;
+
+  /** Reads the chat again after a reply whose outcome is not known or not readable, without leaving the ok state: the box and
+   *  the notice stay where they are, and a failed read changes nothing shown. */
+  const reconcile = useCallback(
+    async (
+      mine: number,
+      erased: number,
+      stillCurrent?: () => boolean,
+      onError?: (why: "ended" | "offline" | "failed") => void,
+    ): Promise<readonly CloudMessage[] | null> => {
+      if (signedOutRef.current || !live.current || mine !== reading.current) return null;
+      const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
+      if (signedOutRef.current || !live.current || mine !== reading.current) return null;
+      if (!read.ok) {
+        if (read.why === "ended") ended();
+        onError?.(read.why);
+        return null;
+      }
+      if (stillCurrent && !stillCurrent()) return null;
+      applyPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
+      keep(read.value.messages, erased);
+      return read.value.messages;
+    },
+    [applyPart, client, workspace.id, thread, ended, keep],
+  );
+
+  // Reload thread after an unexpected dropped stream (immediately, once more after 30s if not yet saved,
+  // and on online / focus / visibilitychange) and clear any failed/unconfirmed UI if the saved answer landed.
+  const checkDroppedTurn = useCallback(
+    async (watch: CloudDroppedWatch) => {
+      if (signedOutRef.current || watch.reconciling || !live.current || watch.mine !== reading.current) return;
+      watch.reconciling = true;
+      try {
+        const refreshed = await reconcile(watch.mine, watch.erased, () => droppedWatchRef.current?.key === watch.key);
+        if (signedOutRef.current || !live.current || watch.mine !== reading.current || droppedWatchRef.current?.key !== watch.key) return;
+        if (!refreshed) {
+          setActiveTurn((cur) => (cur?.key === watch.key ? { ...cur, checkingSaved: false } : cur));
+          return;
+        }
+        // Count the dropped turn as saved ONLY when our own user message's words appear followed by a buddy answer.
+        const answer = findSavedCloudAnswer(refreshed, watch.text, watch.beforeIds);
+        if (answer) {
+          clearDroppedWatch();
+          setActiveTurn((cur) => (cur?.key === watch.key ? null : cur));
+          setReplyError(null);
+          clearOrSyncSettledDraft();
+          setAnnounce(liveWordsRef.current.announceDone);
+          return;
+        }
+        setActiveTurn((cur) => (cur?.key === watch.key ? { ...cur, checkingSaved: false } : cur));
+        if (!watch.retriedOnce) {
+          watch.retriedOnce = true;
+          if (droppedRetryTimerRef.current !== null) clearTimeout(droppedRetryTimerRef.current);
+          droppedRetryTimerRef.current = setTimeout(() => {
+            droppedRetryTimerRef.current = null;
+            const current = droppedWatchRef.current;
+            if (current && current.key === watch.key) void checkDroppedTurn(current);
+          }, CLOUD_DROPPED_RECONCILE_DELAY_MS);
+        }
+      } finally {
+        watch.reconciling = false;
+      }
+    },
+    [clearDroppedWatch, clearOrSyncSettledDraft, reconcile],
+  );
+
+  useEffect(() => {
+    if (!droppedWatch) return;
+    const trigger = () => {
+      const current = droppedWatchRef.current;
+      if (!current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void checkDroppedTurn(current);
+    };
+    const onOnline = () => trigger();
+    const onFocus = () => trigger();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") trigger();
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [droppedWatch, checkDroppedTurn]);
+
+  const stopActiveTurn = useCallback(() => {
+    const ctrl = streamControlRef.current;
+    const turn = activeTurnRef.current;
+    if (!canStream || !ctrl || !turn || ctrl.settled || ctrl.userStopped) return;
+    ctrl.userStopped = true;
+    setActiveTurn((cur) => (cur && cur.key === turn.key ? { ...cur, stopping: true } : cur));
+    restoreQueuedToComposer();
+    ctrl.stopCleanup = coordinateStreamStop({
+      stopRequest: () => client.stopChatTurn(workspace.id, ctrl.requestId),
+      controller: ctrl.controller,
+      isSettled: () => ctrl.settled,
+      graceMs: STOP_GRACE_MS,
+    });
+  }, [canStream, client, workspace.id, restoreQueuedToComposer]);
+
+  const sendStreamReplyRef = useRef<
+    (text: string, options?: { regenerating?: boolean; explicitQuote?: QuotedReply | null; fromComposer?: boolean; rawTypedOverride?: string }) => boolean
+  >(() => false);
+
+  const sendStreamReply = (
+    text: string,
+    options: { regenerating?: boolean; explicitQuote?: QuotedReply | null; fromComposer?: boolean; rawTypedOverride?: string } = {},
+  ): boolean => {
+    const currentPart = partRef.current;
+    if (signedOutRef.current || currentPart.state !== "ok" || older === "busy") return false;
+    setQuoteNotice(null);
+    setContinueNotice(null);
+    const fromComposer = options.fromComposer !== false;
+    const activeQuote = options.explicitQuote !== undefined ? options.explicitQuote : fromComposer ? quoteRef.current : null;
+    const rawTyped = options.rawTypedOverride ?? text;
+    let sendText = text;
+    if (activeQuote) {
+      sendText = formatQuotedMessage(activeQuote.text, text);
+      if ([...sendText].length > CLOUD_MESSAGE_MAX) {
+        setQuoteNotice(fill(liveWordsRef.current.quoteTooLong, { max: CLOUD_MESSAGE_MAX.toLocaleString(s.locale) }));
+        return false;
+      }
+    }
+
+    // 1-slot follow-up queue while a turn is already active (never starts a 2nd concurrent POST).
+    if (inFlightToken.current !== null) {
+      if (!fromComposer || queuedFollowUpRef.current !== null) return false;
+      const queued: CloudQueuedFollowUp = { text: sendText, rawTyped, quote: activeQuote };
+      queuedFollowUpRef.current = queued;
+      setQueuedFollowUp(queued);
+      draftTextRef.current = "";
+      quoteRef.current = null;
+      setQuote(null);
+      if (activeScopeRef.current && pausedDraftsRef.current.length === 0) clearCompanionDrafts(activeScopeRef.current);
+      return true;
+    }
+
+    const token = Symbol("cloud-send");
+    inFlightToken.current = token;
+    const mine = reading.current;
+    const erased = erasedNow();
+    const key = ++nextTurnKey.current;
+    const requestId = generateRequestId();
+    const regenerating = options.regenerating === true;
+    const turnQuote = activeQuote;
+    const beforeIds = new Set(currentPart.value.messages.map((m) => m.id));
+
+    clearDroppedWatch();
+    setReplyError(null);
+    if (fromComposer) {
+      draftTextRef.current = "";
+      quoteRef.current = null;
+      setQuote(null);
+      clearOrSyncSettledDraft();
+    }
+
+    // Strict 2-event ARIA live region: Event 1 (start).
+    atEnd.current = true;
+    setAnnounce(regenerating ? liveWordsRef.current.announceRetrying : liveWordsRef.current.announceStart);
+
+    const controller = new AbortController();
+    let streamedRaw = "";
+    const coalescer = createStreamCoalescer((buffered) => {
+      if (!live.current || mine !== reading.current || streamControlRef.current?.key !== key) return;
+      setActiveTurn((cur) =>
+        cur && cur.key === key
+          ? { ...cur, phase: buffered.length > 0 ? "streaming" : cur.phase, streamText: buffered }
+          : cur,
+      );
+    });
+    const ctrl: CloudStreamControl = {
+      key,
+      requestId,
+      controller,
+      coalescer,
+      userStopped: false,
+      settled: false,
+      stopCleanup: null,
+    };
+    streamControlRef.current = ctrl;
+
+    setActiveTurn({
+      key,
+      requestId,
+      text: sendText,
+      rawTyped,
+      quote: turnQuote,
+      phase: "sending",
+      regenerating,
+      stopping: false,
+      seenAt: null,
+      model: null,
+      streamText: "",
+      committed: false,
+      checkingSaved: false,
+      beforeIds,
+    });
+
+    const mergeWritten = (written: readonly CloudMessage[]) => {
+      const latest = partRef.current;
+      if (latest.state !== "ok") return;
+      const held = new Set(latest.value.messages.map((m) => m.id));
+      const messages = [...latest.value.messages, ...written.filter((m) => !held.has(m.id))];
+      // Update partRef synchronously so a same-tick auto-dispatched follow-up sees this exchange's committed IDs.
+      applyPart({ state: "ok", value: { messages, next: latest.value.next } });
+      keep(messages, erased);
+    };
+
+    const dispatchQueuedIfClean = () => {
+      const queued = queuedFollowUpRef.current;
+      if (!queued) return;
+      if (signedOutRef.current) {
+        queuedFollowUpRef.current = null;
+        setQueuedFollowUp(null);
+        return;
+      }
+      if (!live.current || mine !== reading.current) {
+        restoreQueuedToComposer();
+        return;
+      }
+      queuedFollowUpRef.current = null;
+      setQueuedFollowUp(null);
+      queueMicrotask(() => {
+        if (signedOutRef.current) return;
+        if (!live.current || mine !== reading.current) {
+          queuedFollowUpRef.current = queued;
+          setQueuedFollowUp(queued);
+          restoreQueuedToComposer();
+          return;
+        }
+        sendStreamReplyRef.current(queued.rawTyped, {
+          fromComposer: false,
+          explicitQuote: queued.quote,
+          rawTypedOverride: queued.rawTyped,
+        });
+      });
+    };
+
+    void replyToTaskStream(client, workspace.id, thread, sendText, {
+      requestId,
+      signal: controller.signal,
+      onStart: (frame) => {
+        if (signedOutRef.current || !live.current || mine !== reading.current || streamControlRef.current?.key !== key) return;
+        if (REQUEST_ID_RE.test(frame.requestId)) {
+          ctrl.requestId = frame.requestId;
+        }
+        const parsedSeen = Date.parse(frame.seenAt);
+        const seenAt = Number.isNaN(parsedSeen) ? null : parsedSeen;
+        const safeModel = sanitizeModelName(frame.model);
+        setActiveTurn((cur) =>
+          cur && cur.key === key
+            ? {
+                ...cur,
+                requestId: ctrl.requestId,
+                phase: cur.phase === "streaming" ? "streaming" : "thinking",
+                seenAt,
+                model: safeModel ?? cur.model,
+              }
+            : cur,
+        );
+      },
+      onDelta: (delta) => {
+        if (signedOutRef.current || !live.current || mine !== reading.current || streamControlRef.current?.key !== key || !delta) return;
+        streamedRaw += delta;
+        coalescer.push(streamedRaw);
+      },
+    })
+      .then(async (result) => {
+        ctrl.settled = true;
+        ctrl.stopCleanup?.();
+        ctrl.stopCleanup = null;
+        coalescer.flushNow();
+        if (streamControlRef.current?.key === key) streamControlRef.current = null;
+        if (signedOutRef.current || !live.current || mine !== reading.current) return;
+
+        const enterUnknownReconcile = () => {
+          restoreQueuedToComposer();
+          clearOrSyncSettledDraft();
+          const watch: CloudDroppedWatch = {
+            key,
+            mine,
+            erased,
+            text: sendText,
+            beforeIds,
+            reconciling: false,
+            retriedOnce: false,
+          };
+          droppedWatchRef.current = watch;
+          setDroppedWatch(watch);
+          setActiveTurn((cur) =>
+            cur && cur.key === key
+              ? { ...cur, phase: "failed", stopping: false, streamText: streamedRaw, checkingSaved: true }
+              : cur,
+          );
+          void checkDroppedTurn(watch);
+        };
+
+        // Case 1: Server-side unknown/dropped outcome (including post-Stop commit failure `chat_unavailable`) ->
+        // reconcile with server instead of restoring to composer or offering blind retry.
+        if (!result.ok && result.kind === "unknown" && result.dropped) {
+          enterUnknownReconcile();
+          return;
+        }
+
+        // Case 2: User-initiated Stop aborted before server `done`.
+        if (!result.ok && ctrl.userStopped && result.kind === "unknown") {
+          setAnnounce(liveWordsRef.current.announceStopped);
+          if (streamedRaw.trim() === "") {
+            // Aborted Stop with 0 received deltas does NOT prove nothing was written (masker buffering or cross-isolate
+            // Stop): keep outgoing words visible and reconcile with the server instead of restoring to composer.
+            enterUnknownReconcile();
+            return;
+          }
+          restoreQueuedToComposer();
+          clearOrSyncSettledDraft();
+          setActiveTurn((cur) =>
+            cur && cur.key === key
+              ? { ...cur, phase: "stopped", stopping: false, streamText: streamedRaw, committed: false }
+              : cur,
+          );
+          return;
+        }
+
+        // Case 3: Refusal (server definitely did not commit) — ALWAYS preserve the refused words (even auto-sent follow-ups).
+        if (!result.ok && result.kind === "refused") {
+          restoreQueuedToComposer();
+          setAnnounce(liveWordsRef.current.announceFailed);
+          setActiveTurn((cur) => (cur?.key === key ? null : cur));
+          if (replyEndsSession(result.why)) ended();
+          setReplyError(result.why);
+          preserveDraftOrPause({ text: sendText, rawTyped, quote: turnQuote }, "prepend");
+          return;
+        }
+
+        // Case 4: Other unknown outcome -> reload reconciliation (no "failed" banner over saved answer).
+        if (!result.ok) {
+          enterUnknownReconcile();
+          return;
+        }
+
+        // Case 5: Server explicitly confirmed Stop at 0 streamed chars (`committed: false`, `outcome: "stopped"`, no error).
+        if (!result.committed && result.outcome === "stopped") {
+          restoreQueuedToComposer();
+          setActiveTurn((cur) => (cur?.key === key ? null : cur));
+          setAnnounce(liveWordsRef.current.announceStopped);
+          preserveDraftOrPause({ text: sendText, rawTyped, quote: turnQuote }, "prepend");
+          return;
+        }
+
+        // Always replace streamed words with exact saved server messages.
+        const trusted = result.thread === thread && result.written.length > 0;
+        if (trusted) {
+          mergeWritten(result.written);
+        } else {
+          await reconcile(mine, erased, () => inFlightToken.current === token);
+          if (!live.current || mine !== reading.current) return;
+        }
+
+        if (result.outcome === "stopped" || result.outcome === "stream_timeout" || result.outcome === "cut" || result.outcome === "error") {
+          const endOutcome = result.outcome;
+          restoreQueuedToComposer();
+          setAnnounce(endOutcome === "stopped" ? liveWordsRef.current.announceStopped : liveWordsRef.current.announceFailed);
+          const savedAnswer = result.written.find((m) => m.from === "buddy");
+          setActiveTurn((cur) =>
+            cur && cur.key === key
+              ? {
+                  ...cur,
+                  phase: "stopped",
+                  endOutcome,
+                  stopping: false,
+                  committed: true,
+                  streamText: savedAnswer?.text ?? streamedRaw,
+                }
+              : cur,
+          );
+          return;
+        }
+
+        setActiveTurn((cur) => (cur?.key === key ? null : cur));
+        setAnnounce(liveWordsRef.current.announceDone);
+        if (result.outcome === "done") {
+          if (inFlightToken.current === token) inFlightToken.current = null;
+          dispatchQueuedIfClean();
+        } else {
+          restoreQueuedToComposer();
+        }
+      })
+      .finally(() => {
+        if (inFlightToken.current === token) inFlightToken.current = null;
+      });
+
+    return true;
+  };
+  sendStreamReplyRef.current = sendStreamReply;
+
+  /** One legacy buffered reply (used when `client.canStream` is false). Never sent again by itself: a refusal keeps the
+   *  words in the box with its reason, and an answer that never came says unknown and reads the chat again. */
+  const replyBuffered = async (text: string): Promise<boolean> => {
+    if (signedOutRef.current || part.state !== "ok" || sending || older === "busy") return false;
+    setQuoteNotice(null);
+    setContinueNotice(null);
+    const activeQuote = quoteRef.current;
+    let sendText = text;
+    if (activeQuote) {
+      sendText = formatQuotedMessage(activeQuote.text, text);
+      if ([...sendText].length > CLOUD_MESSAGE_MAX) {
+        setQuoteNotice(fill(liveWordsRef.current.quoteTooLong, { max: CLOUD_MESSAGE_MAX.toLocaleString(s.locale) }));
+        return false;
+      }
+    }
+    atEnd.current = true;
     const mine = reading.current;
     const erased = erasedNow();
     setSending(true);
     setReplyError(null);
-    const result = await replyToTask(client, workspace.id, thread, text);
-    if (!live.current || mine !== reading.current) return false;
+    const result = await replyToTask(client, workspace.id, thread, sendText);
+    if (signedOutRef.current || !live.current || mine !== reading.current) return false;
     if (!result.ok && result.kind === "refused") {
       setSending(false);
       if (replyEndsSession(result.why)) ended();
       setReplyError(result.why);
       return false;
     }
+    quoteRef.current = null;
+    setQuote(null);
     // Sending stays locked through the read below, so the person cannot send the same words again before seeing whether
     // they were written, and the box stays mounted so a newer draft is never lost (CodeRabbit on #705).
     const trusted = result.ok && result.thread === thread && result.written.length > 0;
     if (result.ok && trusted) {
-      // The words are written. What the server wrote is added by id.
       const held = new Set(part.value.messages.map((m) => m.id));
       const messages = [...part.value.messages, ...result.written.filter((m) => !held.has(m.id))];
       setSending(false);
-      setPart({ state: "ok", value: { messages, next: part.value.next } });
+      applyPart({ state: "ok", value: { messages, next: part.value.next } });
       keep(messages, erased);
+      if (activeScopeRef.current && draftTextRef.current === "" && queuedFollowUpRef.current === null && pausedDraftsRef.current.length === 0) {
+        clearCompanionDrafts(activeScopeRef.current);
+      } else if (pausedDraftsRef.current.length > 0 || activeQuote !== null) {
+        syncThreadDraft(draftTextRef.current);
+      }
       return true;
     }
     if (!result.ok) setReplyError("unknown");
+    if (pausedDraftsRef.current.length > 0 || activeQuote !== null) syncThreadDraft(draftTextRef.current);
     await reconcile(mine, erased);
     if (live.current && mine === reading.current) setSending(false);
     return result.ok;
   };
-  /** Reads the chat again after a reply whose outcome is not known or not readable, without leaving the ok state: the box and
-   *  the notice stay where they are, and a failed read changes nothing shown. */
-  const reconcile = async (mine: number, erased: number) => {
-    const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
-    if (!live.current || mine !== reading.current) return;
-    if (!read.ok) {
-      if (read.why === "ended") ended();
+
+  useEscape(visible && continueNotice !== null, () => setContinueNotice(null), "composer");
+  useEscape(visible && canStream && isTurnActive && !activeTurn.stopping, stopActiveTurn, "stream");
+
+  const attachQuote = useCallback(
+    (next: QuotedReply) => {
+      quoteRef.current = next;
+      setQuote(next);
+      setQuoteNotice(null);
+      syncThreadDraft(draftTextRef.current);
+      composerInput.current?.focus();
+    },
+    [syncThreadDraft],
+  );
+
+  const { floating: floatingQuote, applyFloating: applyFloatingQuote, clearFloating: clearFloatingQuote } = useSelectionQuote(
+    scroller,
+    workspace.role === "owner" && part.state === "ok",
+    attachQuote,
+  );
+
+  const continueAfterStop = useCallback(async () => {
+    const turn = activeTurnRef.current;
+    if (continuingRef.current !== null || !turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
+    const turnKey = turn.key;
+    const mine = reading.current;
+    const token = Symbol("cloud-continue");
+    setContinueNotice(null);
+    composerInput.current?.focus();
+    continuingRef.current = token;
+    setContinuing(true);
+    try {
+      if (!turn.committed) {
+        let sessionEndedOnRead = false;
+        const refreshed = await reconcile(
+          mine,
+          erasedNow(),
+          () => continuingRef.current === token && activeTurnRef.current?.key === turnKey && inFlightToken.current === null,
+          (why) => {
+            if (why === "ended") sessionEndedOnRead = true;
+          },
+        );
+        if (
+          signedOutRef.current ||
+          !live.current ||
+          mine !== reading.current ||
+          continuingRef.current !== token ||
+          activeTurnRef.current?.key !== turnKey ||
+          inFlightToken.current !== null
+        ) {
+          return;
+        }
+        if (refreshed === null) {
+          if (!sessionEndedOnRead) {
+            setContinueNotice(liveWordsRef.current.continueStillSaving);
+            setAnnounce(liveWordsRef.current.continueStillSaving);
+          }
+          return;
+        }
+        // Only clear the local partial and send `continuePrompt` once the refreshed history actually contains
+        // the stopped exchange after `turn.beforeIds`; otherwise surface a concise notice and keep actions intact.
+        if (findSavedCloudAnswer(refreshed, turn.text, turn.beforeIds) === null) {
+          setContinueNotice(liveWordsRef.current.continueStillSaving);
+          setAnnounce(liveWordsRef.current.continueStillSaving);
+          return;
+        }
+      }
+      setActiveTurn(null);
+      sendStreamReplyRef.current(liveWordsRef.current.continuePrompt, { fromComposer: false, explicitQuote: null });
+    } finally {
+      if (continuingRef.current === token) {
+        continuingRef.current = null;
+        if (live.current) setContinuing(false);
+      }
+    }
+  }, [reconcile, erasedNow]);
+
+  const tryAgainAfterStop = useCallback(() => {
+    const turn = activeTurnRef.current;
+    if (continuingRef.current !== null || !turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
+    setContinueNotice(null);
+    composerInput.current?.focus();
+    setActiveTurn(null);
+    sendStreamReplyRef.current(turn.quote !== null ? turn.rawTyped : turn.rawTyped || turn.text, {
+      regenerating: true,
+      fromComposer: false,
+      explicitQuote: turn.quote,
+      rawTypedOverride: turn.rawTyped,
+    });
+  }, []);
+
+  const syncScrollState = useCallback((el: HTMLDivElement) => {
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    atEnd.current = dist <= 80;
+    setShowJump(dist > 160);
+  }, []);
+
+  const lastScrollKey = `${part.state === "ok" ? (part.value.messages.at(-1)?.id ?? "") : part.state}/${activeTurn ? `${activeTurn.key}:${activeTurn.phase}:${activeTurn.streamText.length}:${activeTurn.committed}` : ""}`;
+  const messageCount = part.state === "ok" ? part.value.messages.length : 0;
+
+  // Follow new replies when the reader is at the bottom; preserve reading position when scrolled up or loading earlier pages.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || part.state !== "ok") return;
+    if (anchor.current) {
+      el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
+      anchor.current = null;
       return;
     }
-    setPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
-    keep(read.value.messages, erased);
+    if (atEnd.current) {
+      el.scrollTop = el.scrollHeight;
+      if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight });
+    }
+  }, [part.state, messageCount, lastScrollKey]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (atEnd.current) {
+        el.scrollTop = el.scrollHeight;
+        setShowJump(false);
+      } else {
+        syncScrollState(el);
+      }
+    });
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [workspace.id, thread, syncScrollState]);
+
+  const jumpToBottom = () => {
+    const el = scroller.current;
+    if (!el) return;
+    atEnd.current = true;
+    setShowJump(false);
+    el.scrollTop = el.scrollHeight;
+    if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
+
+  const editQueuedFollowUp = useCallback(() => {
+    const queued = queuedFollowUpRef.current;
+    if (!queued) return;
+    setContinueNotice(null);
+    queuedFollowUpRef.current = null;
+    setQueuedFollowUp(null);
+    preserveDraftOrPause(queued, "append");
+    composerInput.current?.focus();
+  }, [preserveDraftOrPause]);
+
+  const removeQueuedFollowUp = useCallback(() => {
+    setContinueNotice(null);
+    queuedFollowUpRef.current = null;
+    setQueuedFollowUp(null);
+    composerInput.current?.focus();
+  }, []);
+
+  const editPausedDraft = useCallback(
+    (id: number) => {
+      const idx = pausedDraftsRef.current.findIndex((p) => p.id === id);
+      if (idx < 0) return;
+      setContinueNotice(null);
+      const target = pausedDraftsRef.current[idx]!;
+      if (tryPrependToComposer(target)) {
+        const next = pausedDraftsRef.current.filter((p) => p.id !== id);
+        pausedDraftsRef.current = next;
+        setPausedDrafts(next);
+        setQuoteNotice(null);
+        syncThreadDraft(draftTextRef.current);
+        composerInput.current?.focus();
+        return;
+      }
+      // Clean swap: move the current composer draft (text, quote) into the paused slot and load `target` into composer.
+      const curText = draftTextRef.current;
+      const curQuote = quoteRef.current;
+      const curHasContent = curText.trim() !== "" || curQuote !== null;
+      const next = [...pausedDraftsRef.current];
+      if (curHasContent) {
+        next.splice(idx, 1, {
+          id: ++nextPausedId.current,
+          text: curQuote ? formatQuotedMessage(curQuote.text, curText) : curText,
+          rawTyped: curText,
+          quote: curQuote,
+        });
+      } else {
+        next.splice(idx, 1);
+      }
+      pausedDraftsRef.current = next;
+      setPausedDrafts(next);
+      const targetText = target.quote !== null ? target.rawTyped : target.rawTyped || target.text;
+      draftTextRef.current = targetText;
+      setRestoreDraft({ seq: ++restoreSeq.current, text: targetText, force: true });
+      quoteRef.current = target.quote;
+      setQuote(target.quote);
+      setQuoteNotice(null);
+      syncThreadDraft(targetText);
+      composerInput.current?.focus();
+    },
+    [syncThreadDraft, tryPrependToComposer],
+  );
+
+  const removePausedDraft = useCallback(
+    (id: number) => {
+      setContinueNotice(null);
+      const next = pausedDraftsRef.current.filter((p) => p.id !== id);
+      pausedDraftsRef.current = next;
+      setPausedDrafts(next);
+      syncThreadDraft(draftTextRef.current);
+      composerInput.current?.focus();
+    },
+    [syncThreadDraft],
+  );
+
+  const newestMine = part.state === "ok" ? (part.value.messages.findLast((m) => m.from === "owner") ?? null) : null;
+  const seenId = newestMine?.seenAt !== undefined ? newestMine.id : null;
+  const canOwnerQuote = workspace.role === "owner" && part.state === "ok";
+  const modelAriaLabel = (model: string) => fill(safetyWords.answeredByModel, { model });
+
   let body: ReactNode;
   if (part.state === "ok") {
     body = (
@@ -504,15 +1679,230 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         {part.value.next !== null && (
           <div className="pc-earlier">
             {older === "failed" && <p role="alert">{w.earlierFailed}</p>}
-            <Button kind="quiet" busy={older === "busy"} busyLabel={w.readingEarlier} disabled={sending} onClick={() => void earlier()} testId="cloud-earlier">
+            <Button kind="quiet" busy={older === "busy"} busyLabel={w.readingEarlier} disabled={sending || isTurnActive} onClick={() => void earlier()} testId="cloud-earlier">
               {w.showEarlier}
             </Button>
           </div>
         )}
-        {part.value.messages.length === 0 && <p className="hint pf-flat">{w.noChat}</p>}
+        {part.value.messages.length === 0 && !activeTurn && <p className="hint pf-flat">{w.noChat}</p>}
         {part.value.messages.map((message) => (
-          <Message key={message.id} m={s.mac} w={{ manut, gaveTo: w.gaveTo }} message={{ ...message, key: message.id }} s={s} now={now} flat />
+          <Message
+            key={message.id}
+            m={s.mac}
+            w={{ manut, gaveTo: w.gaveTo }}
+            message={{ ...message, key: message.id }}
+            s={s}
+            now={now}
+            flat
+            showActions={canOwnerQuote}
+            quoteLabel={liveWords.quoteReply}
+            onQuote={canOwnerQuote ? attachQuote : undefined}
+            modelAriaLabel={modelAriaLabel}
+            liveWords={liveWords}
+            seen={message.id === seenId && !(activeTurn !== null && activeTurn.seenAt !== null && !activeTurn.committed)}
+            seenWord={liveWords.seen}
+          />
         ))}
+        {activeTurn && !activeTurn.committed && (
+          <div className="pc-out" data-receipt={activeTurn.phase === "failed" ? "failed" : "sending"} data-turn-phase={activeTurn.phase} data-testid="cloud-chat-outgoing">
+            <article className="pf-you" aria-label={`${s.mac.you}, ${activeTurn.seenAt !== null ? liveWords.seen : liveWords.connecting}`}>
+              <p className="pf-text">{activeTurn.text}</p>
+            </article>
+            {activeTurn.seenAt !== null ? (
+              <p className="pc-receipt" data-testid="cloud-chat-seen">
+                {liveWords.seen}
+              </p>
+            ) : (
+              <p className="pc-receipt" role="status" data-testid="cloud-chat-receipt">
+                {activeTurn.phase === "failed"
+                  ? activeTurn.checkingSaved
+                    ? liveWords.checkingSaved
+                    : w.replyUnknown
+                  : liveWords.connecting}
+              </p>
+            )}
+          </div>
+        )}
+        {activeTurn && (activeTurn.phase === "sending" || activeTurn.phase === "thinking") && (
+          <div className="pc-turn-status" aria-hidden="true" data-testid="cloud-chat-turn-status">
+            <div className="pc-turn-phase" data-testid="cloud-chat-turn-phase">
+              <ThinkingDots label={liveWords.thinking} silent />
+              <span>
+                {activeTurn.stopping
+                  ? liveWords.stopping
+                  : activeTurn.regenerating
+                    ? elapsedSec > 0
+                      ? fill(liveWords.tryingAgainSeconds, { s: elapsedSec })
+                      : liveWords.tryingAgain
+                    : activeTurn.phase === "sending"
+                      ? elapsedSec > 0
+                        ? fill(liveWords.connectingSeconds, { s: elapsedSec })
+                        : liveWords.connecting
+                      : elapsedSec > 0
+                        ? fill(liveWords.thinkingSeconds, { s: elapsedSec })
+                        : liveWords.thinking}
+              </span>
+            </div>
+            {elapsedSec >= 60 ? (
+              <p className="pc-turn-hint" data-testid="cloud-chat-slow-hint">{liveWords.verySlowHint}</p>
+            ) : elapsedSec >= 10 ? (
+              <p className="pc-turn-hint" data-testid="cloud-chat-slow-hint">{liveWords.slowHint}</p>
+            ) : null}
+          </div>
+        )}
+        {activeTurn && activeTurn.phase === "streaming" && (
+          <article className="pf-reply pc-flat pc-streaming" data-style="flat" data-testid="cloud-chat-streaming">
+            <div className="pc-who-row">
+              <MemberFace member="manut" size={24} />
+              <p className="pf-who">{manut}</p>
+            </div>
+            <div className="pf-reply-body">
+              {(() => {
+                const stable = stabilizeStreamingMarkdown(activeTurn.streamText, false);
+                return hasRichMarkdown(stable) ? (
+                  <ChatMarkdown text={stable} words={DEFAULT_MD_WORDS} highlight={highlightCode} className="pf-text" />
+                ) : (
+                  <p className="pf-text">{stable}</p>
+                );
+              })()}
+            </div>
+            {activeTurn.model && (
+              <div className="pc-msg-acts">
+                <span className="pc-model">
+                  <span className="k-vh">{modelAriaLabel(activeTurn.model)}</span>
+                  <span aria-hidden="true" data-testid="cloud-chat-model">{activeTurn.model}</span>
+                </span>
+              </div>
+            )}
+          </article>
+        )}
+        {activeTurn && activeTurn.phase === "stopped" && (
+          <>
+            {!activeTurn.committed && activeTurn.streamText.trim() !== "" && (
+              <article className="pf-reply pc-flat" data-style="flat" data-testid="cloud-chat-partial">
+                <div className="pc-who-row">
+                  <MemberFace member="manut" size={24} />
+                  <p className="pf-who">{manut}</p>
+                </div>
+                <div className="pf-reply-body">
+                  {(() => {
+                    const flushed = stabilizeStreamingMarkdown(activeTurn.streamText, true);
+                    return hasRichMarkdown(flushed) ? (
+                      <ChatMarkdown text={flushed} words={DEFAULT_MD_WORDS} highlight={highlightCode} className="pf-text" />
+                    ) : (
+                      <p className="pf-text">{flushed}</p>
+                    );
+                  })()}
+                </div>
+                {activeTurn.model && (
+                  <div className="pc-msg-acts">
+                    <span className="pc-model">
+                      <span className="k-vh">{modelAriaLabel(activeTurn.model)}</span>
+                      <span aria-hidden="true" data-testid="cloud-chat-model">{activeTurn.model}</span>
+                    </span>
+                  </div>
+                )}
+              </article>
+            )}
+            <div className="pc-turn-status" data-testid="cloud-chat-stopped-bar">
+              <p className="pc-turn-hint" data-testid="cloud-chat-stopped-label">
+                {stopReasonNoteFor(liveWords, activeTurn.endOutcome) ?? liveWords.stopped}
+              </p>
+              {continueNotice && (
+                <p className="pc-turn-hint" data-testid="cloud-chat-continue-note">
+                  {continueNotice}
+                </p>
+              )}
+              <div className="pc-turn-actions">
+                <button
+                  type="button"
+                  className="pc-turn-act"
+                  disabled={continuing || isTurnActive}
+                  onClick={() => void continueAfterStop()}
+                  data-testid="cloud-chat-continue"
+                >
+                  {liveWords.continueBtn}
+                </button>
+                <button
+                  type="button"
+                  className="pc-turn-act"
+                  disabled={continuing || isTurnActive}
+                  onClick={tryAgainAfterStop}
+                  data-testid="cloud-chat-try-again"
+                >
+                  {liveWords.tryAgain}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+        {activeTurn && activeTurn.phase === "failed" && !activeTurn.committed && activeTurn.streamText.trim() !== "" && (
+          <article className="pf-reply pc-flat" data-style="flat" data-testid="cloud-chat-partial">
+            <div className="pc-who-row">
+              <MemberFace member="manut" size={24} />
+              <p className="pf-who">{manut}</p>
+            </div>
+            <div className="pf-reply-body">
+              {(() => {
+                const flushed = stabilizeStreamingMarkdown(activeTurn.streamText, true);
+                return hasRichMarkdown(flushed) ? (
+                  <ChatMarkdown text={flushed} words={DEFAULT_MD_WORDS} highlight={highlightCode} className="pf-text" />
+                ) : (
+                  <p className="pf-text">{flushed}</p>
+                );
+              })()}
+            </div>
+          </article>
+        )}
+        {activeTurn && activeTurn.phase === "failed" && activeTurn.seenAt !== null && (
+          <p
+            className="pc-turn-hint"
+            role="status"
+            data-testid={activeTurn.checkingSaved ? "cloud-chat-checking-saved" : "cloud-chat-unconfirmed-drop"}
+          >
+            {activeTurn.checkingSaved ? liveWords.checkingSaved : w.replyUnknown}
+          </p>
+        )}
+        {pausedDrafts.map((paused) => {
+          const baseLabel = paused.quote !== null ? paused.rawTyped : paused.rawTyped || paused.text;
+          const quoteCue = paused.quote ? `${liveWords.quotedPrefix} ${[...paused.quote.text].slice(0, 60).join("")}` : "";
+          return (
+            <div key={paused.id} className="pc-queued-card" data-testid="cloud-chat-paused">
+              <span className="pc-queued-badge">{liveWords.pausedLabel}</span>
+              <span className="pc-queued-text">
+                {quoteCue && baseLabel ? `${quoteCue} · ${baseLabel}` : quoteCue || baseLabel}
+              </span>
+              <div className="pc-queued-acts">
+                <button type="button" className="pc-queued-btn" onClick={() => editPausedDraft(paused.id)} data-testid="cloud-chat-paused-edit">
+                  {liveWords.editQueued}
+                </button>
+                <button type="button" className="pc-queued-btn" onClick={() => removePausedDraft(paused.id)} data-testid="cloud-chat-paused-remove">
+                  {liveWords.removeQueued}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+        {queuedFollowUp && (() => {
+          const baseLabel = queuedFollowUp.quote !== null ? queuedFollowUp.rawTyped : queuedFollowUp.rawTyped || queuedFollowUp.text;
+          const quoteCue = queuedFollowUp.quote ? `${liveWords.quotedPrefix} ${[...queuedFollowUp.quote.text].slice(0, 60).join("")}` : "";
+          return (
+            <div className="pc-queued-card" data-testid="cloud-chat-queued">
+              <span className="pc-queued-badge">{liveWords.queuedLabel}</span>
+              <span className="pc-queued-text">
+                {quoteCue && baseLabel ? `${quoteCue} · ${baseLabel}` : quoteCue || baseLabel}
+              </span>
+              <div className="pc-queued-acts">
+                <button type="button" className="pc-queued-btn" onClick={editQueuedFollowUp} data-testid="cloud-chat-queued-edit">
+                  {liveWords.editQueued}
+                </button>
+                <button type="button" className="pc-queued-btn" onClick={removeQueuedFollowUp} data-testid="cloud-chat-queued-remove">
+                  {liveWords.removeQueued}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </>
     );
   } else if (part.state === "failed") {
@@ -522,25 +1912,90 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   }
   return (
     <>
-      <div className="pf-scroll pc-scroll">
+      <div
+        ref={scroller}
+        className="pf-scroll pc-scroll"
+        onScroll={(e) => {
+          clearFloatingQuote();
+          syncScrollState(e.currentTarget);
+        }}
+        data-testid="cloud-chat-scroll"
+      >
+        {floatingQuote && (
+          <FloatingQuoteButton floating={floatingQuote} label={liveWords.quote} onQuote={applyFloatingQuote} />
+        )}
         <div className="pf-thread" data-style="flat" data-testid="cloud-chat">
           {body}
         </div>
       </div>
-      {workspace.role === "owner" && part.state === "ok" && (
+      <p role="status" aria-live="polite" className="k-vh" data-testid="cloud-chat-announce">
+        {announce}
+      </p>
+      {workspace.role === "owner" && part.state === "ok" ? (
         <footer className="pf-foot">
+          {showJump && <JumpToBottomButton onClick={jumpToBottom} />}
           {replyError && (
             <p className="pc-receipt" role="status" data-testid="cloud-reply-error">
               {replyError === "unknown" ? w.replyUnknown : w.sendFailed(replyError)}
             </p>
           )}
+          {quoteNotice && (
+            <p className="pc-paste-note" role="alert" data-testid="cloud-quote-notice">
+              {quoteNotice}
+            </p>
+          )}
+          {canStream && isTurnActive && queuedFollowUp !== null && (
+            <p className="pc-turn-hint" data-testid="cloud-queue-full-hint">
+              {liveWords.queuedFullHint}
+            </p>
+          )}
           <div className="pf-box">
             <div className="pf-send">
-              <Composer label={w.replyLabel} sendLabel={w.send} locked={sending} send={reply} max={CLOUD_MESSAGE_MAX} />
+              <Composer
+                label={w.replyLabel}
+                sendLabel={w.send}
+                locked={canStream ? older === "busy" || queuedFollowUp !== null : sending}
+                working={canStream && isTurnActive}
+                onStop={canStream ? stopActiveTurn : undefined}
+                stopLabel={activeTurn?.stopping ? liveWords.stopping : liveWords.stop}
+                stopBusy={Boolean(activeTurn?.stopping)}
+                canQueue={canStream && queuedFollowUp === null}
+                queueLabel={liveWords.queueSend}
+                topChrome={
+                  quote ? (
+                    <QuoteChip
+                      quote={quote}
+                      words={liveWords}
+                      onRemove={() => {
+                        composerInput.current?.focus();
+                        quoteRef.current = null;
+                        setQuote(null);
+                        setQuoteNotice(null);
+                        syncThreadDraft(draftTextRef.current);
+                      }}
+                    />
+                  ) : null
+                }
+                inputRef={composerInput}
+                initialText={initialDraft?.text ?? ""}
+                restoreDraft={restoreDraft}
+                onDraftChange={(nextText) => {
+                  draftTextRef.current = nextText;
+                  setQuoteNotice(null);
+                  syncThreadDraft(nextText);
+                }}
+                locale={s.locale}
+                send={canStream ? (text) => sendStreamReply(text) : replyBuffered}
+                max={CLOUD_MESSAGE_MAX}
+              />
             </div>
           </div>
         </footer>
-      )}
+      ) : showJump && part.state === "ok" ? (
+        <footer className="pf-foot">
+          <JumpToBottomButton onClick={jumpToBottom} />
+        </footer>
+      ) : null}
     </>
   );
 }

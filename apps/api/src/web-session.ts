@@ -41,7 +41,7 @@ import { approvalsRoute, type ApprovalsEnv } from "./approvals";
 import { sha256Hex } from "./auth";
 import { readBodyBytes, readJsonBody } from "./body";
 import { ownerVaultRoute } from "./browser-control";
-import { chatRoute, MESSAGE_BODY_BYTES, type ChatEnv } from "./chat";
+import { chatRoute, MESSAGE_BODY_BYTES, type ChatEnv, type ChatOptions } from "./chat";
 import { chatLinksRoute } from "./chat-links";
 import { MESSAGE_ID, THREAD_ID } from "./chat-store";
 import { isValidTenant } from "./companies";
@@ -152,10 +152,12 @@ type KeysSpec =
 
 type InnerCall = (request: Request, url: URL) => Promise<Response | null>;
 
+export type WebSessionOptions = { chat?: ChatOptions };
+
 type ShopGetSpec = {
   innerPath: string;
   query: readonly string[];
-  target: (env: WebSessionEnv, ctx: ExecutionContext, flags: WebSessionFlags) => InnerCall;
+  target: (env: WebSessionEnv, ctx: ExecutionContext, flags: WebSessionFlags, options?: WebSessionOptions) => InnerCall;
 };
 
 type ShopWriteSpec = {
@@ -164,7 +166,8 @@ type ShopWriteSpec = {
   innerPath: string;
   keys: KeysSpec;
   maxBytes?: number;
-  target: (env: WebSessionEnv, ctx: ExecutionContext, flags: WebSessionFlags) => InnerCall;
+  chatStream?: true;
+  target: (env: WebSessionEnv, ctx: ExecutionContext, flags: WebSessionFlags, options?: WebSessionOptions) => InnerCall;
 };
 
 type ShopRouteEntry = {
@@ -175,8 +178,11 @@ type ShopRouteEntry = {
 
 const callApprovals = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
   (request, url) => approvalsRoute(request, url, env, flags);
-const callChat = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
-  (request, url) => chatRoute(request, url, env, flags);
+const callChat = (env: WebSessionEnv, ctx: ExecutionContext, flags: WebSessionFlags, options?: WebSessionOptions): InnerCall =>
+  (request, url) => chatRoute(request, url, env, flags, {
+    waitUntil: (work) => ctx.waitUntil(work),
+    ...options?.chat,
+  });
 /// Chat links (chat-links.ts): the list, the ask to share one conversation and its decision, and a stop (item 331f), so
 /// a device with no desktop runtime, the phone, shares through the same server-held ask the desktop uses.
 const callChatLinks = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
@@ -217,6 +223,15 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       innerPath: "/v1/chat/messages",
       keys: { allowed: ["thread", "text", "note", "sentOnFrom", "file", "characterId"], required: ["text"] },
       maxBytes: CHAT_MESSAGE_BODY_BYTES,
+      chatStream: true,
+      target: callChat,
+    },
+  }],
+  ["/v1/web/chat/stop", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/stop",
+      keys: { exact: ["requestId"] },
       target: callChat,
     },
   }],
@@ -555,7 +570,7 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
 /// `/v1/web/*`. Answers null for every other path. The browser checks come first, before the method or the cookies, so a
 /// request another site made a browser send learns nothing, not even which routes exist.
 export async function webSessionRoute(request: Request, url: URL, env: WebSessionEnv, ctx: ExecutionContext,
-  flags: WebSessionFlags): Promise<Response | null> {
+  flags: WebSessionFlags, options: WebSessionOptions = {}): Promise<Response | null> {
   if (!url.pathname.startsWith("/v1/web/")) return null;
   const refused = fromThisApp(request, url);
   if (refused) return refused;
@@ -571,7 +586,7 @@ export async function webSessionRoute(request: Request, url: URL, env: WebSessio
 
     // Static shop-scoped proxy routes. Checked before parameterized patterns so `/threads/remove` never matches `:id`.
     const entry = SHOP_ROUTES.get(url.pathname);
-    if (entry) return await dispatchShopRoute(request, url, env, ctx, flags, jar, entry);
+    if (entry) return await dispatchShopRoute(request, url, env, ctx, flags, jar, entry, options);
 
     // Parameterized shop-scoped proxy routes.
     const approval = /^\/v1\/web\/approvals\/([^/]+)\/(decision|pass-on)$/.exec(url.pathname);
@@ -723,10 +738,11 @@ async function emptyBody(request: Request): Promise<Response | null> {
 // ---------------------------------------------------------------------------
 
 /// A request to another route of this API, with `bearer` as its only credential and `body`, when given, as JSON.
-function inner(url: URL, path: string, method: string, bearer: string, body?: unknown): { request: Request; url: URL } {
+function inner(url: URL, path: string, method: string, bearer: string, body?: unknown,
+  extra?: { headers?: Record<string, string>; signal?: AbortSignal }): { request: Request; url: URL } {
   const target = new URL(path, url.origin);
-  const headers = new Headers({ authorization: `Bearer ${bearer}` });
-  const init: RequestInit = { method, headers };
+  const headers = new Headers({ authorization: `Bearer ${bearer}`, ...extra?.headers });
+  const init: RequestInit = { method, headers, ...(extra?.signal ? { signal: extra.signal } : {}) };
   if (body !== undefined) {
     headers.set("content-type", "application/json");
     init.body = JSON.stringify(body);
@@ -864,12 +880,24 @@ async function heldFor(jar: Jar, shop: string): Promise<{ name: string; token: s
 /// app reads the person's shops again, which opens a new one; a session that removal or unlinking ended keeps its own
 /// answer (`removed`, `unlinked`, with when), and its cookie is cleared too, as nothing can open it again.
 async function passOn(response: Response, shop: string, name: string, cookies: readonly string[]): Promise<Response> {
+  const contentType = response.headers.get("content-type") ?? "";
+  if (response.status === 200 && contentType.toLowerCase().startsWith("application/x-ndjson")) {
+    const headers = new Headers({
+      "content-type": contentType,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      vary: "Accept",
+    });
+    for (const cookie of cookies) headers.append("set-cookie", cookie);
+    return new Response(response.body, { status: 200, headers });
+  }
   const body = await jsonOf(response);
   if (response.status === 401) {
     const ended = isRecord(body) && (body.error === "removed" || body.error === "unlinked") ? body : { error: "session_ended" };
     return answer({ ...ended, shop }, 401, [...cookies, clearCookie(name)]);
   }
-  return answer(body, response.status, cookies, retryHeader(response));
+  const vary = response.headers.get("vary");
+  return answer(body, response.status, cookies, { ...retryHeader(response), ...(vary ? { vary } : {}) });
 }
 
 // ---------------------------------------------------------------------------
@@ -878,17 +906,17 @@ async function passOn(response: Response, shop: string, name: string, cookies: r
 
 /// Dispatches a static shop-scoped route by method, refusing any unsupported method with 405 before touching cookies.
 async function dispatchShopRoute(request: Request, url: URL, env: WebSessionEnv, ctx: ExecutionContext,
-  flags: WebSessionFlags, jar: Jar, entry: ShopRouteEntry): Promise<Response> {
-  if (request.method === "GET" && entry.GET) return shopGet(request, url, env, jar, entry.GET, ctx, flags);
-  if (request.method === "POST" && entry.POST) return shopWrite(request, url, env, jar, entry.POST, ctx, flags);
-  if (request.method === "PUT" && entry.PUT) return shopWrite(request, url, env, jar, entry.PUT, ctx, flags);
+  flags: WebSessionFlags, jar: Jar, entry: ShopRouteEntry, options: WebSessionOptions = {}): Promise<Response> {
+  if (request.method === "GET" && entry.GET) return shopGet(request, url, env, jar, entry.GET, ctx, flags, options);
+  if (request.method === "POST" && entry.POST) return shopWrite(request, url, env, jar, entry.POST, ctx, flags, options);
+  if (request.method === "PUT" && entry.PUT) return shopWrite(request, url, env, jar, entry.PUT, ctx, flags, options);
   return answer({ error: "method_not_allowed" }, 405);
 }
 
 /// Proxies a `GET` route scoped to one shop: `?shop=<tenant>` plus only the query keys listed in `spec.query`, with no
 /// repeated parameters. Checks `stillSignedIn` before forwarding with that shop's own session cookie.
 async function shopGet(request: Request, url: URL, env: WebSessionEnv, jar: Jar, spec: ShopGetSpec,
-  ctx: ExecutionContext, flags: WebSessionFlags): Promise<Response> {
+  ctx: ExecutionContext, flags: WebSessionFlags, options: WebSessionOptions = {}): Promise<Response> {
   if (request.method !== "GET") return answer({ error: "method_not_allowed" }, 405);
   const names = [...url.searchParams.keys()];
   const shop = url.searchParams.get("shop");
@@ -909,7 +937,7 @@ async function shopGet(request: Request, url: URL, env: WebSessionEnv, jar: Jar,
   }
   const targetPath = query.size > 0 ? `${spec.innerPath}?${query.toString()}` : spec.innerPath;
   const sent = inner(url, targetPath, "GET", held.token);
-  const response = await spec.target(env, ctx, flags)(sent.request, sent.url);
+  const response = await spec.target(env, ctx, flags, options)(sent.request, sent.url);
   return response ? passOn(response, shop, held.name, cookies) : answer({ error: "not_found" }, 404, cookies);
 }
 
@@ -1004,7 +1032,7 @@ async function receiptByLink(request: Request, url: URL, env: WebSessionEnv, jar
 /// allowed by `spec.keys`. Strips `shop`, checks `stillSignedIn`, and forwards the remaining body with that shop's own
 /// session cookie so role, tenant and approval-core enforcement run identically to the desktop.
 async function shopWrite(request: Request, url: URL, env: WebSessionEnv, jar: Jar, spec: ShopWriteSpec,
-  ctx: ExecutionContext, flags: WebSessionFlags): Promise<Response> {
+  ctx: ExecutionContext, flags: WebSessionFlags, options: WebSessionOptions = {}): Promise<Response> {
   if (request.method !== spec.method) return answer({ error: "method_not_allowed" }, 405);
   if (url.search !== "") return answer({ error: "invalid_request" }, 400);
   const parsed = await readJsonBody<unknown>(request, spec.maxBytes ?? MAX_BODY_BYTES);
@@ -1017,8 +1045,22 @@ async function shopWrite(request: Request, url: URL, env: WebSessionEnv, jar: Ja
   if (!(await stillSignedIn(env, jar, cookies))) return signedOut(env, jar);
   const held = await heldFor(jar, shop);
   if (!held) return answer({ error: "session_ended", shop }, 401, cookies);
-  const sent = inner(url, spec.innerPath, spec.innerMethod ?? spec.method, held.token, rest);
-  const response = await spec.target(env, ctx, flags)(sent.request, sent.url);
+  const extraHeaders: Record<string, string> = {};
+  if (spec.chatStream) {
+    const accept = request.headers.get("accept");
+    if (accept !== null) extraHeaders.accept = accept;
+    const reqId = request.headers.get("x-manut-request-id");
+    if (reqId !== null) extraHeaders["x-manut-request-id"] = reqId;
+  }
+  const sent = inner(
+    url,
+    spec.innerPath,
+    spec.innerMethod ?? spec.method,
+    held.token,
+    rest,
+    spec.chatStream ? { headers: extraHeaders, signal: request.signal } : undefined,
+  );
+  const response = await spec.target(env, ctx, flags, options)(sent.request, sent.url);
   return response ? passOn(response, shop, held.name, cookies) : answer({ error: "not_found" }, 404, cookies);
 }
 

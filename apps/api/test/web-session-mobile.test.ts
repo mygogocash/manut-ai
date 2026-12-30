@@ -204,6 +204,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["GET", `/v1/web/chat/companion?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/chat/messages", { shop: sampleShop, text: "hello" }],
     ["POST", "/v1/web/chat/messages", { shop: sampleShop, thread: "companion", text: "hello" }],
+    ["POST", "/v1/web/chat/stop", { shop: sampleShop, requestId: "chatstop-0000000000000001" }],
     ["POST", "/v1/web/chat/threads/removal", { shop: sampleShop, id: "th-1", title: "Hello" }],
     ["POST", "/v1/web/chat/threads/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
     ["POST", "/v1/web/chat/threads/remove", { shop: sampleShop, id: "th-1", approval: "ap-1" }],
@@ -291,6 +292,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
       ["GET", "/v1/web/chat/threads/removal/decision?shop=pilot%3Ax"],
       ["GET", "/v1/web/chat/threads/remove?shop=pilot%3Ax"],
       ["GET", "/v1/web/chat/threads/pin?shop=pilot%3Ax"],
+      ["GET", "/v1/web/chat/stop?shop=pilot%3Ax"],
       ["DELETE", "/v1/web/chat/model", { shop: sampleShop }],
       ["DELETE", "/v1/web/routines", { shop: sampleShop }],
       ["POST", "/v1/web/schedules", { shop: sampleShop }],
@@ -393,6 +395,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
   it("refuses non-JSON mutation bodies with 415 json_required, no-store and zero CORS headers", async () => {
     for (const [method, path] of [
       ["POST", "/v1/web/chat/messages"],
+      ["POST", "/v1/web/chat/stop"],
       ["POST", "/v1/web/routines"],
       ["POST", "/v1/web/memory/remember"],
       ["PUT", "/v1/web/consent/cloud"],
@@ -644,6 +647,7 @@ describe("chat and three-step thread deletion through approval-core", () => {
       ["POST", "/v1/web/chat/threads/removal/decision", { shop: helped.tenant, approval: request.id, seenRevision: 1, approve: true }],
       ["POST", "/v1/web/chat/threads/remove", { shop: helped.tenant, id: thread.id, approval: request.id }],
       ["POST", "/v1/web/chat/threads/pin", { shop: helped.tenant, id: thread.id, pinned: true }],
+      ["POST", "/v1/web/chat/stop", { shop: helped.tenant, requestId: "chatstop-0000000000000001" }],
     ] as [string, string, unknown?][]) {
       const refused = await browser.send(method, path, body, { env: standInEnv });
       expect([method, path, refused.status, refused.body]).toEqual([method, path, 403, { error: "owner_only" }]);

@@ -25,6 +25,36 @@ function pilotThreadApi(api: PilotApi): ManutThreadApi {
     companion: (shop) => api.webCompanion(shop),
     thread: (shop, id, page) => api.webChatThread(shop, id, page),
     send: (input) => api.webCompanionSend(input),
+    ...(api.webChatSendStream
+      ? {
+          sendStream: (input, callbacks) =>
+            api.webChatSendStream!(
+              {
+                shop: input.shop,
+                text: input.text,
+                thread: "companion",
+                ...(input.file ? { file: input.file } : {}),
+                ...(input.characterId ? { characterId: input.characterId } : {}),
+              },
+              callbacks,
+            ),
+        }
+      : {}),
+    ...(api.webChatStop
+      ? {
+          stopChatTurn: async (shop, requestId) => {
+            try {
+              const res = await api.webChatStop!({ shop, requestId });
+              if (res.status === 200 && res.body && typeof res.body === "object" && !Array.isArray(res.body)) {
+                return { ok: true, delivered: (res.body as { delivered?: unknown }).delivered === true };
+              }
+              return { ok: false, status: res.status };
+            } catch {
+              return { ok: false };
+            }
+          },
+        }
+      : {}),
     passOn: (input) => api.webPassOn(input),
     reopen: () => api.webShops(),
   };

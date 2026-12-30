@@ -14,6 +14,18 @@
 // workspaces onto it; later items move the rest of `/app/`'s calls, and add the other `/v1/web/*` routes as they need them.
 
 import { isWorkspaceId } from "../prefsSchema";
+import {
+  consumeChatNdjsonResponse,
+  generateRequestId,
+  isNdjsonResponse,
+  parseRetryAfterHeader,
+  REQUEST_ID_HEADER,
+  REQUEST_ID_RE,
+  STREAM_ACCEPT_HEADER,
+  type ChatSendStreamOutcome,
+  type ChatStopResult,
+  type ChatStreamCallbacks,
+} from "./chatStream";
 
 /** The methods the web app's routes take. The phone's plugin sends no others. */
 export type CloudMethod = "GET" | "POST" | "PUT";
@@ -39,9 +51,27 @@ export type CloudReply =
   | { readonly status: number; readonly body: unknown; readonly retryAfter?: number }
   | { readonly error: "offline" | "failed" | "too_large" };
 
+/** Content-negotiated streaming request handed to a streaming-capable transport (`webTransport`). */
+export interface CloudStreamRequest {
+  readonly path: "/v1/web/chat/messages";
+  readonly body: unknown;
+  readonly requestId: string;
+  readonly signal?: AbortSignal;
+  readonly onStart?: ChatStreamCallbacks["onStart"];
+  readonly onDelta?: ChatStreamCallbacks["onDelta"];
+  readonly onDone?: ChatStreamCallbacks["onDone"];
+  readonly onErrorFrame?: ChatStreamCallbacks["onErrorFrame"];
+}
+
+export type CloudStreamReply =
+  | ChatSendStreamOutcome
+  | { readonly error: "offline" | "failed" | "too_large" };
+
 /** What a platform gives the client. */
 export interface CloudTransport {
   send(request: CloudRequest): Promise<CloudReply>;
+  /** Optional NDJSON streaming transport (`webTransport`); absent on buffered-only transports such as native iOS `phoneTransport`. */
+  sendStream?(request: CloudStreamRequest): Promise<CloudStreamReply>;
   /** Forgets this device's session once the server's sign-out has answered. The web's cookies are cleared by that answer
    *  itself, so the web's resolves true at once; the phone's empties the plugin's jar. False when it could not. */
   forget(): Promise<boolean>;
@@ -221,10 +251,24 @@ export interface CloudClient {
   thread(workspace: string, id: string, page?: { before?: string; limit?: number }): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/chat/companion?shop=` (owner only): the lifelong conversation's segments, as `approvals`. */
   companion(workspace: string): Promise<CloudResult<CloudAnswer>>;
+  /** True when the underlying transport supports incremental NDJSON streaming (`webTransport`). */
+  readonly canStream: boolean;
   /** `POST /v1/web/chat/messages` with `{ shop, thread: "companion", text }`, optional text `file`, and optional `characterId` (owner only), as `approvals`. */
   companionSend(workspace: string, text: string, file?: { name: string; text: string }, characterId?: string): Promise<CloudResult<CloudAnswer>>;
+  /** Content-negotiated streaming send to the companion (`Accept: application/x-ndjson, application/json`, `X-Manut-Request-Id`). */
+  companionSendStream(
+    input: { workspace: string; text: string; file?: { name: string; text: string }; characterId?: string },
+    callbacks: ChatStreamCallbacks,
+  ): Promise<CloudResult<ChatSendStreamOutcome>>;
   /** `POST /v1/web/chat/messages` with exactly `{ shop, thread, text }` (owner only), the reply to a task chat (item 341g), as `approvals`. */
   chatSend(workspace: string, thread: string, text: string): Promise<CloudResult<CloudAnswer>>;
+  /** Content-negotiated streaming reply to a cloud task chat (`Accept: application/x-ndjson, application/json`, `X-Manut-Request-Id`). */
+  chatSendStream(
+    input: { workspace: string; thread: string; text: string },
+    callbacks: ChatStreamCallbacks,
+  ): Promise<CloudResult<ChatSendStreamOutcome>>;
+  /** `POST /v1/web/chat/stop` with `{ shop, requestId }`: stops an active streamed chat turn. */
+  stopChatTurn(workspace: string, requestId: string): Promise<ChatStopResult>;
   /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
   feed(workspace: string, before?: string): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/chat/threads/removal` with `{ shop, id, title }` (owner only): step 1 of removing a chat (item 339b). */
@@ -475,7 +519,57 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     return value === null ? no({ kind: "failed" }) : ok(value);
   }
 
+  async function streamSend(body: Record<string, unknown>, callbacks: ChatStreamCallbacks): Promise<CloudResult<ChatSendStreamOutcome>> {
+    if (!transport.sendStream) {
+      const res = await answer({ method: "POST", path: "/v1/web/chat/messages", body });
+      if (!res.ok) return res;
+      return ok({
+        kind: "json",
+        status: res.value.status,
+        body: res.value.body,
+        ...(res.value.retryAfter !== undefined ? { retryAfter: res.value.retryAfter } : {}),
+      });
+    }
+    if (callbacks.signal?.aborted) return ok({ kind: "stream_aborted" });
+    while (!warm && leading) await leading;
+    if (callbacks.signal?.aborted) return ok({ kind: "stream_aborted" });
+    const requestId = REQUEST_ID_RE.test(callbacks.requestId) ? callbacks.requestId : generateRequestId();
+    const run = async (): Promise<CloudResult<ChatSendStreamOutcome>> => {
+      try {
+        const reply = await transport.sendStream!({
+          path: "/v1/web/chat/messages",
+          body,
+          requestId,
+          ...(callbacks.signal ? { signal: callbacks.signal } : {}),
+          ...(callbacks.onStart ? { onStart: callbacks.onStart } : {}),
+          ...(callbacks.onDelta ? { onDelta: callbacks.onDelta } : {}),
+          ...(callbacks.onDone ? { onDone: callbacks.onDone } : {}),
+          ...(callbacks.onErrorFrame ? { onErrorFrame: callbacks.onErrorFrame } : {}),
+        });
+        if ("error" in reply) return no(errorRefusal(reply.error));
+        return ok(reply);
+      } catch {
+        return callbacks.signal?.aborted ? ok({ kind: "stream_aborted" }) : no({ kind: "failed" });
+      }
+    };
+    if (warm) return run();
+    const mine = run();
+    leading = mine;
+    const result = await mine;
+    if (leading === mine) leading = null;
+    if (
+      result.ok &&
+      (result.value.kind !== "json" ||
+        (result.value.status < 500 &&
+          !(result.value.status === 401 && isRecord(result.value.body) && result.value.body.error === "signed_out")))
+    ) {
+      warm = true;
+    }
+    return result;
+  }
+
   return {
+    canStream: typeof transport.sendStream === "function",
     requestCode: (email) =>
       call({ method: "POST", path: "/v1/auth/email/code", body: { email } }, (body) => {
         if (!isRecord(body)) return null;
@@ -616,7 +710,36 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         },
       }),
 
+    companionSendStream: (input, callbacks) =>
+      streamSend(
+        {
+          shop: input.workspace,
+          thread: "companion",
+          text: input.text,
+          ...(input.file ? { file: input.file } : {}),
+          ...(input.characterId ? { characterId: input.characterId } : {}),
+        },
+        callbacks,
+      ),
+
     chatSend: (workspace, thread, text) => answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread, text } }),
+
+    chatSendStream: (input, callbacks) =>
+      streamSend({ shop: input.workspace, thread: input.thread, text: input.text }, callbacks),
+
+    stopChatTurn: async (workspace, requestId) => {
+      if (!REQUEST_ID_RE.test(requestId)) return { ok: false, status: 400 };
+      const reply = await send({
+        method: "POST",
+        path: "/v1/web/chat/stop",
+        body: { shop: workspace, requestId },
+      });
+      if ("error" in reply) return { ok: false };
+      if (reply.status === 200 && isRecord(reply.body)) {
+        return { ok: true, delivered: reply.body.delivered === true };
+      }
+      return { ok: false, status: reply.status };
+    },
 
     feed: (workspace, before) =>
       answer({ method: "GET", path: "/v1/web/feed", query: { shop: workspace, ...(before === undefined ? {} : { before }) } }),
@@ -729,19 +852,9 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   };
 }
 
-const HTTP_DATE_RE =
-  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+\d{2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+GMT$/;
-
 /** Whole seconds from a `retry-after` header (integer delay-seconds or RFC 9110 IMF-fixdate HTTP-date). */
 function headerSeconds(value: string | null, nowMs: number = Date.now()): number | undefined {
-  if (value === null) return undefined;
-  const trimmed = value.trim();
-  if (/^\d+$/.test(trimmed)) return whole(Number(trimmed));
-  if (!HTTP_DATE_RE.test(trimmed)) return undefined;
-  const target = Date.parse(trimmed);
-  if (!Number.isFinite(target)) return undefined;
-  const remaining = Math.ceil((target - nowMs) / 1000);
-  return remaining > 0 ? whole(remaining) : undefined;
+  return parseRetryAfterHeader(value, nowMs);
 }
 
 /** The web's transport, as `/app/` has always called the API: the browser's fetch on the API's origin. A web route sends
@@ -781,6 +894,47 @@ export function webTransport(options: { origin: string; fetch?: typeof fetch; no
       }
       const retryAfter = headerSeconds(response.headers.get("retry-after"), clock());
       return { status: response.status, body, ...(retryAfter !== undefined ? { retryAfter } : {}) };
+    },
+    sendStream: async (request) => {
+      if (request.path !== "/v1/web/chat/messages" || !REQUEST_ID_RE.test(request.requestId)) {
+        return { error: "failed" };
+      }
+      const headers: Record<string, string> = {
+        accept: STREAM_ACCEPT_HEADER,
+        "x-manut-web": "1",
+        [REQUEST_ID_HEADER]: request.requestId,
+        "content-type": "application/json",
+      };
+      const init: RequestInit = {
+        method: "POST",
+        headers,
+        credentials: "same-origin",
+        body: JSON.stringify(request.body),
+        ...(request.signal ? { signal: request.signal } : {}),
+      };
+      let response: Response;
+      try {
+        response = await doFetch(`${origin}${request.path}`, init);
+      } catch {
+        return request.signal?.aborted ? { kind: "stream_aborted" } : { error: "offline" };
+      }
+      if (isNdjsonResponse(response)) {
+        return consumeChatNdjsonResponse(response, {
+          ...(request.signal ? { signal: request.signal } : {}),
+          ...(request.onStart ? { onStart: request.onStart } : {}),
+          ...(request.onDelta ? { onDelta: request.onDelta } : {}),
+          ...(request.onDone ? { onDone: request.onDone } : {}),
+          ...(request.onErrorFrame ? { onErrorFrame: request.onErrorFrame } : {}),
+        });
+      }
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch {
+        return request.signal?.aborted ? { kind: "stream_aborted" } : { error: "failed" };
+      }
+      const retryAfter = headerSeconds(response.headers.get("retry-after"), clock());
+      return { kind: "json", status: response.status, body, ...(retryAfter !== undefined ? { retryAfter } : {}) };
     },
     forget: async () => true,
   };

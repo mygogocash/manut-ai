@@ -1,4 +1,11 @@
 import { maskSecrets } from "@manut/mask-secrets";
+import {
+  generateRequestId,
+  type ChatSendStreamOutcome,
+  type ChatStopResult,
+  type ChatStreamCallbacks,
+  type ChatStreamOutcome,
+} from "./chatStream";
 import { parseMessageJob, type MessageJob } from "./given";
 
 /// The workspace's lifelong conversation with Manut (item 342, Gate G4; docs/pilot-api.md, "Chat", "The companion"), apart
@@ -26,6 +33,13 @@ export interface CompanionApi {
   companion(shop: string): Promise<WebAnswer>;
   thread(shop: string, id: string, page?: { before?: string; limit?: number }): Promise<WebAnswer>;
   send(input: { shop: string; text: string; file?: { name: string; text: string }; characterId?: string }): Promise<WebAnswer>;
+  /** Content-negotiated streaming send (`Accept: application/x-ndjson, application/json`, `X-Manut-Request-Id`). */
+  sendStream?(
+    input: { shop: string; text: string; file?: { name: string; text: string }; characterId?: string },
+    callbacks: ChatStreamCallbacks,
+  ): Promise<ChatSendStreamOutcome>;
+  /** Graceful stop for an active streamed turn (`POST /v1/web/chat/stop` `{ shop, requestId }`). */
+  stopChatTurn?(shop: string, requestId: string): Promise<ChatStopResult>;
   /// Absent where the host wants a refused session handed back to its own account check instead (the phone, item 341e).
   reopen?(): Promise<unknown>;
 }
@@ -49,6 +63,8 @@ export type CompanionMessage = {
   job?: MessageJob;
   /// Assistant replies only: the sanitized model name that wrote this answer, never a key, account, secret, or price.
   model?: string;
+  /// Assistant replies only: how the server ended the reply (for example `"stopped"` or `"end_turn"`).
+  stopReason?: string;
 };
 
 export type Segment = { id: string; segment: number };
@@ -158,8 +174,10 @@ function messageOf(segment: string, v: unknown): CompanionMessage | null {
     ? { name: v.file.name, chars: v.file.chars } : null;
   const job = !mine ? parseMessageJob(v.job) : undefined;
   const model = !mine && !job ? sanitizeModelName(v.model) : null;
+  const stopReason = !mine && typeof v.stopReason === "string" && v.stopReason ? v.stopReason : null;
   return { key: `${segment}/${v.id}`, from: v.from, text: v.text, at: Number.isNaN(at) ? 0 : at,
-    ...(Number.isNaN(seenAt) ? {} : { seenAt }), ...(file ? { file } : {}), ...(job ? { job } : {}), ...(model ? { model } : {}) };
+    ...(Number.isNaN(seenAt) ? {} : { seenAt }), ...(file ? { file } : {}), ...(job ? { job } : {}), ...(model ? { model } : {}),
+    ...(stopReason ? { stopReason } : {}) };
 }
 
 /// What a refused answer means, by its status and `error`.
@@ -340,6 +358,53 @@ export async function readCanSendWhy(api: CompanionApi, shop: string): Promise<R
   return read.ok ? { ok: true, value: read.value.canSend !== false } : failRead(read.why, read.retryAfter, read.resetAt);
 }
 
+/** Merges one confirmed `{ thread, message, answer, model? }` receipt into `pager`, reconciling any missed tail from
+ *  other devices or a segment rollover inside `RECONCILE_MS`. Always uses the exact server-saved `answer`. */
+async function mergeConfirmedExchange(
+  api: CompanionApi,
+  shop: string,
+  pager: Pager,
+  receipt: Obj,
+): Promise<Read<Pager & { answer: CompanionMessage; ended?: CompanionRefusal }>> {
+  const thread = segmentOf(receipt.thread);
+  const sentMessage = thread ? messageOf(thread.id, receipt.message) : null;
+  const rawAnswer = thread ? messageOf(thread.id, receipt.answer) : null;
+  const topModel = rawAnswer && !rawAnswer.model && !rawAnswer.job ? sanitizeModelName(receipt.model) : null;
+  const answer = rawAnswer ? (topModel ? { ...rawAnswer, model: topModel } : rawAnswer) : null;
+  // A 200 whose receipt lacks a valid segment or exchange cannot prove the commit landed safely: treat as unconfirmed
+  // ("offline", never clearing the outgoing message or inviting a second POST).
+  if (!thread || !sentMessage || !answer) return { ok: false, why: "offline" };
+  const written = [sentMessage, answer];
+  const held = new Set(pager.messages.map((one) => one.key));
+  const fresh = written.filter((one) => !held.has(one.key));
+  const appended = { ...pager, messages: [...pager.messages, ...fresh], live: thread.id, answer };
+  // A pager that holds nothing takes the shortcut only for the conversation's first send, which is segment 1. A later
+  // segment's m1 after an empty pager is a rollover, and the older history is still to be offered, so it reads again.
+  if (fresh.length === 0 || (continues(pager.messages.at(-1), thread.id, fresh[0]!) && (pager.messages.length > 0 || thread.segment === 1))) {
+    return { ok: true, value: appended };
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gave = new Promise<"late">((done) => {
+    timer = setTimeout(() => done("late"), RECONCILE_MS);
+  });
+  if (pager.messages.length === 0) {
+    const reopened = await Promise.race([openCompanion(api, shop, Math.max(COMPANION_PAGE, written.length + 2)), gave]);
+    clearTimeout(timer);
+    if (reopened === "late") return { ok: true, value: appended };
+    if (!reopened.ok) return reopened.why === "signed_out" || reopened.why === "session_ended" ? { ok: true, value: { ...appended, ended: reopened.why } } : { ok: true, value: appended };
+    return written.every((one) => reopened.value.messages.some((m) => m.key === one.key)) ? { ok: true, value: { ...reopened.value, answer } } : { ok: true, value: appended };
+  }
+  const missing = await Promise.race([readTail(api, shop, pager.messages.at(-1)?.key.split("/")[0], thread.id, held), gave]);
+  clearTimeout(timer);
+  if (missing === "late") return { ok: true, value: appended };
+  if (!Array.isArray(missing)) {
+    return missing === "signed_out" || missing === "session_ended" ? { ok: true, value: { ...appended, ended: missing } } : { ok: true, value: appended };
+  }
+  const merged = new Set(held);
+  const tail = [...missing, ...fresh].filter((one) => !merged.has(one.key) && (merged.add(one.key), true));
+  return { ok: true, value: { ...pager, messages: [...pager.messages, ...tail], live: thread.id, answer } };
+}
+
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
 /// knows the segment they were written to (a new one at a rollover, which needs nothing else from the page).
 export async function sendToCompanion(
@@ -370,52 +435,214 @@ export async function sendToCompanion(
       read.status === 200 || (read.status === 503 && read.error === "chat_unavailable" && Boolean(read.callId));
     return unconfirmed ? { ok: false, why: "offline" } : failRead(read.why, read.retryAfter, read.resetAt);
   }
-  const thread = segmentOf(read.value.thread);
-  const sentMessage = thread ? messageOf(thread.id, read.value.message) : null;
-  const rawAnswer = thread ? messageOf(thread.id, read.value.answer) : null;
-  const topModel = rawAnswer && !rawAnswer.model && !rawAnswer.job ? sanitizeModelName(read.value.model) : null;
-  const answer = rawAnswer ? (topModel ? { ...rawAnswer, model: topModel } : rawAnswer) : null;
-  // A 200 whose receipt lacks a valid segment or exchange cannot prove the commit landed safely: treat as unconfirmed
-  // ("offline", never clearing the outgoing message or inviting a second POST).
-  if (!thread || !sentMessage || !answer) return { ok: false, why: "offline" };
-  const written = [sentMessage, answer];
-  const held = new Set(pager.messages.map((one) => one.key));
-  const fresh = written.filter((one) => !held.has(one.key));
-  const appended = { ...pager, messages: [...pager.messages, ...fresh], live: thread.id, answer };
-  // A pager that holds nothing takes the shortcut only for the conversation's first send, which is segment 1. A later
-  // segment's m1 after an empty pager is a rollover, and the older history is still to be offered, so it reads again.
-  if (fresh.length === 0 || (continues(pager.messages.at(-1), thread.id, fresh[0]!) && (pager.messages.length > 0 || thread.segment === 1))) {
-    return { ok: true, value: appended };
+  return mergeConfirmedExchange(api, shop, pager, read.value);
+}
+
+export type StreamSendResult =
+  | {
+      readonly ok: true;
+      readonly value: Pager & {
+        readonly answer: CompanionMessage | null;
+        readonly outcome: ChatStreamOutcome;
+        readonly committed: boolean;
+        readonly ended?: CompanionRefusal;
+      };
+    }
+  | {
+      readonly ok: false;
+      readonly why: CompanionRefusal;
+      readonly retryAfter?: number;
+      readonly resetAt?: number;
+      readonly dropped?: true;
+      readonly aborted?: true;
+      readonly retryable?: boolean;
+    };
+
+/** Content-negotiated streaming send to the companion: streams NDJSON deltas when the server answers
+ *  `200 application/x-ndjson`, falls back cleanly to `200 application/json` in 1 round trip with zero retry,
+ *  replaces streamed text with the exact saved server `answer` on `done`, and signals dropped streams for reload reconciliation. */
+export async function sendToCompanionStream(
+  api: CompanionApi,
+  shop: string,
+  text: string,
+  pager: Pager,
+  options: {
+    file?: { name: string; text: string };
+    characterId?: string;
+    requestId?: string;
+    signal?: AbortSignal;
+    onStart?: ChatStreamCallbacks["onStart"];
+    onDelta?: ChatStreamCallbacks["onDelta"];
+    onDone?: ChatStreamCallbacks["onDone"];
+    onErrorFrame?: ChatStreamCallbacks["onErrorFrame"];
+  } = {},
+): Promise<StreamSendResult> {
+  if (!api.sendStream) {
+    const plain = await sendToCompanion(api, shop, text, pager, options.file, options.characterId);
+    if (!plain.ok) return plain;
+    return { ok: true, value: { ...plain.value, outcome: "done", committed: true } };
   }
-  // Another device wrote between what this page last read and this exchange (or the segment rolled over meanwhile): the
-  // exchange does not follow the last message held, and the older-messages cursor can only fill gaps above the first one, so
-  // the missing messages are read now and the whole tail merged by id.
-  // The send is already committed, so the receipt must not wait on history without a bound: the reread has a deadline, and
-  // past it, or when a read fails, the appended pager is the answer, since the sent words showing beats losing them.
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const gave = new Promise<"late">((done) => {
-    timer = setTimeout(() => done("late"), RECONCILE_MS);
-  });
-  // A pager that holds nothing has no tail to merge into: the conversation is read again from its newest page, so the older
-  // history stays on offer behind it (a rollover's earlier segment, or what another tab wrote), and the pager comes from that.
-  if (pager.messages.length === 0) {
-    const reopened = await Promise.race([openCompanion(api, shop, Math.max(COMPANION_PAGE, written.length + 2)), gave]);
-    clearTimeout(timer);
-    if (reopened === "late") return { ok: true, value: appended };
-    if (!reopened.ok) return reopened.why === "signed_out" || reopened.why === "session_ended" ? { ok: true, value: { ...appended, ended: reopened.why } } : { ok: true, value: appended };
-    return written.every((one) => reopened.value.messages.some((m) => m.key === one.key)) ? { ok: true, value: { ...reopened.value, answer } } : { ok: true, value: appended };
+
+  const payload = {
+    shop,
+    text,
+    ...(options.file ? { file: options.file } : {}),
+    ...(options.characterId ? { characterId: options.characterId } : {}),
+  };
+
+  const runOnce = async (reqId: string): Promise<ChatSendStreamOutcome | null> => {
+    try {
+      return await api.sendStream!(payload, {
+        requestId: reqId,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.onStart ? { onStart: options.onStart } : {}),
+        ...(options.onDelta ? { onDelta: options.onDelta } : {}),
+        ...(options.onDone ? { onDone: options.onDone } : {}),
+        ...(options.onErrorFrame ? { onErrorFrame: options.onErrorFrame } : {}),
+      });
+    } catch {
+      return options.signal?.aborted ? { kind: "stream_aborted" } : null;
+    }
+  };
+
+  const requestId = options.requestId ?? generateRequestId();
+  let outcome = await runOnce(requestId);
+  if (
+    outcome !== null &&
+    outcome.kind === "json" &&
+    outcome.status === 401 &&
+    refusalOf(outcome) === "session_ended" &&
+    api.reopen &&
+    !options.signal?.aborted
+  ) {
+    try {
+      await api.reopen();
+    } catch {
+      return { ok: false, why: "offline" };
+    }
+    if (options.signal?.aborted) return { ok: false, why: "offline", aborted: true };
+    outcome = await runOnce(requestId);
   }
-  const missing = await Promise.race([readTail(api, shop, pager.messages.at(-1)?.key.split("/")[0], thread.id, held), gave]);
-  clearTimeout(timer);
-  if (missing === "late") return { ok: true, value: appended };
-  if (!Array.isArray(missing)) {
-    // The send committed, but the reread may have found the session over. That refusal is kept beside the success, so a
-    // caller that checks the account for it on any other read still does, and keeps nothing of the old scope.
-    return missing === "signed_out" || missing === "session_ended" ? { ok: true, value: { ...appended, ended: missing } } : { ok: true, value: appended };
+
+  if (outcome === null) return { ok: false, why: "offline" };
+  if (outcome.kind === "stream_aborted") return { ok: false, why: "offline", aborted: true };
+  if (outcome.kind === "stream_dropped") return { ok: false, why: "offline", dropped: true };
+
+  if (outcome.kind === "json") {
+    if (outcome.status !== 200 || !isObj(outcome.body)) {
+      const error = isObj(outcome.body) && typeof outcome.body.error === "string" ? outcome.body.error : "";
+      const callId = isObj(outcome.body) && typeof outcome.body.callId === "string" ? outcome.body.callId : "";
+      const why = refusalOf(outcome);
+      const retryAfter = why === "rate_limited" ? retryAfterOf(outcome) : undefined;
+      const resetAt = why === "rate_limited" ? resetAtOf(outcome) : undefined;
+      const unconfirmed =
+        outcome.status === 200 ||
+        (outcome.status === 409 && error === "already_sent") ||
+        (outcome.status === 503 && error === "chat_unavailable" && Boolean(callId));
+      return unconfirmed ? { ok: false, why: "offline" } : failRead(why, retryAfter, resetAt);
+    }
+    const merged = await mergeConfirmedExchange(api, shop, pager, outcome.body);
+    if (!merged.ok) return merged;
+    return { ok: true, value: { ...merged.value, outcome: "done", committed: true } };
   }
-  const merged = new Set(held);
-  const tail = [...missing, ...fresh].filter((one) => !merged.has(one.key) && (merged.add(one.key), true));
-  return { ok: true, value: { ...pager, messages: [...pager.messages, ...tail], live: thread.id, answer } };
+
+  if (outcome.kind === "stream_done") {
+    const frame = outcome.frame;
+    if (frame.committed) {
+      const merged = await mergeConfirmedExchange(api, shop, pager, {
+        thread: frame.thread,
+        message: frame.message,
+        answer: frame.answer,
+        model: frame.model,
+      });
+      if (!merged.ok) return { ok: false, why: "offline", dropped: true };
+      return { ok: true, value: { ...merged.value, outcome: frame.outcome, committed: true } };
+    }
+    if (frame.error) {
+      // A failed post-model commit (`chat_unavailable`) may already have persisted on the server — including after an
+      // explicit Stop (`outcome: "stopped"`, `committed: false`, `error: "chat_unavailable"`): reconcile via reload
+      // instead of treating it as a confirmed uncommitted stop or inviting a double-send.
+      if (frame.error === "chat_unavailable") {
+        return { ok: false, why: "offline", dropped: true };
+      }
+      const why = refusalOf({ status: 503, body: { error: frame.error } });
+      return { ok: false, why, retryable: !finalCompanionRefusal(why) };
+    }
+    if (frame.outcome === "stopped") {
+      return { ok: true, value: { ...pager, answer: null, outcome: "stopped", committed: false } };
+    }
+    return { ok: false, why: "unavailable", retryable: true };
+  }
+
+  // `stream_error` frame
+  const errFrame = outcome.frame;
+  if (errFrame.committed && errFrame.thread && errFrame.message && errFrame.answer) {
+    const merged = await mergeConfirmedExchange(api, shop, pager, {
+      thread: errFrame.thread,
+      message: errFrame.message,
+      answer: errFrame.answer,
+    });
+    if (merged.ok) {
+      return { ok: true, value: { ...merged.value, outcome: "error", committed: true } };
+    }
+  }
+  const why = refusalOf({ status: 503, body: { error: errFrame.error } });
+  const unconfirmed = errFrame.error === "chat_unavailable" && Boolean(errFrame.callId);
+  return unconfirmed
+    ? { ok: false, why: "offline", dropped: true }
+    : { ok: false, why, ...(errFrame.retryable !== undefined ? { retryable: errFrame.retryable } : {}) };
+}
+
+export type ReconcileDroppedResult =
+  | { readonly status: "landed"; readonly pager: Pager; readonly answer: CompanionMessage }
+  | { readonly status: "not_yet"; readonly pager: Pager }
+  | { readonly status: "ended"; readonly why: "signed_out" | "session_ended" }
+  | { readonly status: "offline" };
+
+/** Finds the buddy reply for an exchange added strictly after `beforeKeys` whose immediately preceding
+ *  owner message matches `expectedOwnerText` (raw trimmed or secret-masked trimmed). Zero fallback guessing. */
+export function findSavedCompanionAnswer(
+  messages: readonly CompanionMessage[],
+  expectedOwnerText: string,
+  beforeKeys: ReadonlySet<string>,
+): CompanionMessage | null {
+  const trimmedExpected = expectedOwnerText.trim();
+  const maskedExpected = maskSecrets(trimmedExpected).trim();
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]!;
+    if (beforeKeys.has(msg.key)) continue;
+    if (msg.from === "buddy") {
+      const prev = i > 0 ? messages[i - 1] : undefined;
+      const prevTrimmed = prev?.text.trim();
+      if (
+        prev &&
+        prev.from === "owner" &&
+        !beforeKeys.has(prev.key) &&
+        (prevTrimmed === trimmedExpected || prevTrimmed === maskedExpected)
+      ) {
+        return msg;
+      }
+    }
+  }
+  return null;
+}
+
+/** Re-reads the companion from the server after an unexpected dropped stream or unconfirmed Stop to check whether
+ *  the server finished saving the answer in the background (`waitUntil`), without ever sending a second POST. */
+export async function reconcileDroppedCompanion(
+  api: CompanionApi,
+  shop: string,
+  expectedOwnerText: string,
+  beforeKeys: ReadonlySet<string>,
+): Promise<ReconcileDroppedResult> {
+  const read = await openCompanion(api, shop, COMPANION_PAGE);
+  if (!read.ok) {
+    if (read.why === "signed_out" || read.why === "session_ended") return { status: "ended", why: read.why };
+    return { status: "offline" };
+  }
+  const answer = findSavedCompanionAnswer(read.value.messages, expectedOwnerText, beforeKeys);
+  if (answer) return { status: "landed", pager: read.value, answer };
+  return { status: "not_yet", pager: read.value };
 }
 
 /// The number in a message's id (`m33` is 33), or null for an id this build cannot order.
@@ -473,16 +700,50 @@ async function readTail(api: CompanionApi, shop: string, tailSegment: string | u
 /// cleared immediately on sign-out, and never storing attached file bytes, text, or filenames.
 export const COMPANION_DRAFT_PREFIX = "manut.companion.draft.v1:";
 export const COMPANION_SIGN_OUT_EVENT = "manut:sign-out";
-const COMPANION_DRAFT_MAX_CHARS = 20_000;
+const COMPANION_DRAFT_ENTRY_MAX_CHARS = 8_000;
+const COMPANION_DRAFT_QUOTE_MAX_CHARS = 1_000;
+const COMPANION_DRAFT_MAX_PAUSED = 8;
+
+function capCodePoints(value: string, max: number): string {
+  const chars = [...value];
+  return chars.length <= max ? value : chars.slice(0, max).join("");
+}
 
 export interface CompanionDraftScope {
   readonly person: string;
   readonly workspace: string;
 }
 
+export interface CompanionPausedDraft {
+  readonly text: string;
+  readonly quote?: string;
+  readonly hadFile?: true;
+}
+
 export interface CompanionDraft {
   readonly text: string;
+  readonly quote?: string;
   readonly hadFile?: true;
+  readonly paused?: readonly CompanionPausedDraft[];
+}
+
+function sanitizePausedEntries(raw: unknown): CompanionPausedDraft[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CompanionPausedDraft[] = [];
+  for (const item of raw) {
+    if (out.length >= COMPANION_DRAFT_MAX_PAUSED) break;
+    if (!isObj(item) || typeof item.text !== "string") continue;
+    const text = capCodePoints(item.text, COMPANION_DRAFT_ENTRY_MAX_CHARS);
+    const rawQuote = typeof item.quote === "string" && item.quote.trim() !== "" ? capCodePoints(item.quote, COMPANION_DRAFT_QUOTE_MAX_CHARS) : undefined;
+    const hadFile = item.hadFile === true;
+    if (text === "" && !rawQuote && !hadFile) continue;
+    out.push({
+      text,
+      ...(rawQuote ? { quote: rawQuote } : {}),
+      ...(hadFile ? { hadFile: true as const } : {}),
+    });
+  }
+  return out;
 }
 
 function defaultTabStorage(): Storage | null {
@@ -513,17 +774,27 @@ export function readCompanionDraft(
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!isObj(parsed) || typeof parsed.text !== "string") return null;
-    const text = [...parsed.text].length <= COMPANION_DRAFT_MAX_CHARS ? parsed.text : [...parsed.text].slice(0, COMPANION_DRAFT_MAX_CHARS).join("");
+    const text = capCodePoints(parsed.text, COMPANION_DRAFT_ENTRY_MAX_CHARS);
+    const quote =
+      typeof parsed.quote === "string" && parsed.quote.trim() !== ""
+        ? capCodePoints(parsed.quote, COMPANION_DRAFT_QUOTE_MAX_CHARS)
+        : undefined;
     const hadFile = parsed.hadFile === true;
-    if (text === "" && !hadFile) return null;
-    return hadFile ? { text, hadFile: true } : { text };
+    const paused = sanitizePausedEntries(parsed.paused);
+    if (text === "" && !quote && !hadFile && paused.length === 0) return null;
+    return {
+      text,
+      ...(quote ? { quote } : {}),
+      ...(hadFile ? { hadFile: true as const } : {}),
+      ...(paused.length > 0 ? { paused } : {}),
+    };
   } catch {
     return null;
   }
 }
 
-/// Saves typed draft text (and only a boolean `hadFile` flag, never file bytes or names) into tab-scoped `sessionStorage`.
-/// Removes the key when empty so idle sessions write nothing to browser storage.
+/// Saves typed draft text, optional quote text, optional paused entries, and only a boolean `hadFile` flag (never file bytes
+/// or names) into tab-scoped `sessionStorage`. Removes the key when empty so idle sessions write nothing to browser storage.
 export function writeCompanionDraft(
   scope: CompanionDraftScope | null | undefined,
   draft: CompanionDraft,
@@ -532,12 +803,23 @@ export function writeCompanionDraft(
   const key = companionDraftKey(scope);
   if (!key || !storage) return;
   try {
+    const text = capCodePoints(draft.text, COMPANION_DRAFT_ENTRY_MAX_CHARS);
+    const quote =
+      typeof draft.quote === "string" && draft.quote.trim() !== ""
+        ? capCodePoints(draft.quote, COMPANION_DRAFT_QUOTE_MAX_CHARS)
+        : undefined;
     const hadFile = draft.hadFile === true;
-    if (draft.text === "" && !hadFile) {
+    const paused = sanitizePausedEntries(draft.paused);
+    if (text === "" && !quote && !hadFile && paused.length === 0) {
       storage.removeItem(key);
       return;
     }
-    const payload = hadFile ? { text: draft.text, hadFile: true } : { text: draft.text };
+    const payload: CompanionDraft = {
+      text,
+      ...(quote ? { quote } : {}),
+      ...(hadFile ? { hadFile: true as const } : {}),
+      ...(paused.length > 0 ? { paused } : {}),
+    };
     storage.setItem(key, JSON.stringify(payload));
   } catch {
     // Ignore blocked or full sessionStorage; in-memory composer state stays intact.
