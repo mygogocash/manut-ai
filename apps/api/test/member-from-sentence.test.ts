@@ -355,10 +355,11 @@ describe("386b: adding a member from one sentence, roster powers, and fail-close
     expect(sys).not.toContain("[INST]");
 
     // 3. Working custom reply member: connector allowlist + custom "never" power enforcement.
-    const allowedConn = await connectLine(shopA.tenant, "0002");
+    // Connect `otherConn` first and `allowedConn` second, since each shop keeps one active LINE connection.
     const otherConn = await connectLine(shopA.tenant, "0003");
-    const msgAllowed = await customerWrites(shopA.tenant, allowedConn, "Is oat milk available?");
     const msgOther = await customerWrites(shopA.tenant, otherConn, "Is almond milk available?");
+    const allowedConn = await connectLine(shopA.tenant, "0002");
+    const msgAllowed = await customerWrites(shopA.tenant, allowedConn, "Is oat milk available?");
 
     const replyCharRes = await asSession<{ character: CharacterProfile }>(ownerA, "POST", "/v1/team/characters", {
       character: {
