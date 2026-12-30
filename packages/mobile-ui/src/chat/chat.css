@@ -566,6 +566,8 @@
 .pc-queued-text {
   flex: 1 1 auto;
   min-width: 0;
+  padding-block: 0.35em;
+  margin-block: -0.35em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -622,6 +624,8 @@
 .pc-quote-text {
   flex: 1 1 auto;
   min-width: 0;
+  padding-block: 0.35em;
+  margin-block: -0.35em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

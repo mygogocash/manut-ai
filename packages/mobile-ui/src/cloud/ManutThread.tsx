@@ -275,6 +275,8 @@ const AT_END_SLACK_PX = 80;
 type Pending = {
   key: number;
   text: string;
+  rawTyped?: string;
+  quote?: QuotedReply | null;
   file: Attachment | null;
   characterId?: string;
   state: "sending" | "failed";
@@ -699,12 +701,13 @@ function Thread({
   droppedWatchRef.current = droppedWatch;
   const droppedRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [continuing, setContinuing] = useState(false);
+  const [continueNotice, setContinueNotice] = useState<string | null>(null);
   const continuingRef = useRef<symbol | null>(null);
   const streamControlRef = useRef<StreamControl | null>(null);
   // Per-attempt token so two rapid taps cannot start concurrent sends and a superseded send cannot release a newer one.
   const sendingNow = useRef<symbol | null>(null);
   const inFlightSendRef = useRef<{ key: number; text: string; quote?: string; hasFile: boolean; fromComposer: boolean } | null>(null);
-  const restoredFromKeyRef = useRef<number | null>(null);
+  const restoredFromRef = useRef<{ key: number; text: string; quoteText: string | null } | null>(null);
   const lastClearEpochRef = useRef(clearEpoch);
   const [mountClearEpoch] = useState(clearEpoch);
   const restoreQueuedRef = useRef<() => void>(() => undefined);
@@ -833,6 +836,7 @@ function Thread({
     sendingNow.current = null;
     continuingRef.current = null;
     setContinuing(false);
+    setContinueNotice(null);
     setActiveTurn(null);
     setPending([]);
     draftTextRef.current = "";
@@ -854,7 +858,7 @@ function Thread({
     setPausedDrafts([]);
     setDroppedWatch(null);
     inFlightSendRef.current = null;
-    restoredFromKeyRef.current = null;
+    restoredFromRef.current = null;
     setFile(null);
     setReattachNote(false);
     reattachNoteRef.current = false;
@@ -1115,6 +1119,7 @@ function Thread({
       prevShop.current = shopId;
       openingRecovered.current = false;
       clearDroppedWatch();
+      setContinueNotice(null);
     }
     if (!shopId) {
       openingRefused.current = false;
@@ -1594,6 +1599,7 @@ function Thread({
     // A retry waits for the connection as the composer does, so Try again cannot send while the box is locked.
     if (!shopId || !was || !live || sessionEndedNow.current) return false;
     setQuoteNotice(null);
+    setContinueNotice(null);
 
     const activeQuote = again ? null : options.explicitQuote !== undefined ? options.explicitQuote : useComposerFile ? quoteRef.current : null;
     const rawTyped = options.rawTypedOverride ?? text;
@@ -1662,12 +1668,33 @@ function Thread({
     const regenerating = options.regenerating === true || Boolean(again);
     const sendCharId = again ? again.characterId : (characterId || undefined);
     const fromComposer = useComposerFile && !again;
-    const typedText = options.rawTypedOverride !== undefined ? options.rawTypedOverride : fromComposer ? rawTyped : activeQuote ? text : sendText;
-    const turnQuote = activeQuote;
+    const turnQuote = again ? (again.quote ?? null) : activeQuote;
+    const typedText = again
+      ? (again.rawTyped ?? again.text)
+      : options.rawTypedOverride !== undefined
+        ? options.rawTypedOverride
+        : fromComposer
+          ? rawTyped
+          : activeQuote
+            ? text
+            : sendText;
     const beforeKeys = new Set(was.messages.map((m) => m.key));
 
     // Clear any stale dropped-turn watch (and its pending 30s timer) when the person starts a fresh turn.
     clearDroppedWatch();
+
+    const restored = restoredFromRef.current;
+    const retryMatchesComposer =
+      Boolean(again) &&
+      restored !== null &&
+      restored.key === again!.key &&
+      draftTextRef.current === restored.text &&
+      (quoteRef.current?.text ?? null) === restored.quoteText &&
+      fileRef.current === null &&
+      pastedCountRef.current === 0;
+    if (again && restored?.key === again.key) {
+      restoredFromRef.current = null;
+    }
 
     if (fromComposer) {
       inFlightSendRef.current = {
@@ -1687,7 +1714,39 @@ function Thread({
         });
       }
     } else if (again) {
-      inFlightSendRef.current = { key, text: sendText, hasFile: withFile !== null, fromComposer: false };
+      if (retryMatchesComposer) {
+        // Empty unchanged restored composer & quote chip AT ONCE when Try again starts so the retried words cannot
+        // be queued while the retry runs, while keeping the in-flight sessionStorage snapshot until the retry settles.
+        const keepHadFile = withFile !== null || reattachNoteRef.current;
+        inFlightSendRef.current = {
+          key,
+          text: typedText,
+          ...(turnQuote ? { quote: turnQuote.text } : {}),
+          hasFile: keepHadFile,
+          fromComposer: true,
+        };
+        if (draftScopeRef.current) {
+          const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
+          writeCompanionDraft(draftScopeRef.current, {
+            text: typedText,
+            ...(turnQuote ? { quote: turnQuote.text } : {}),
+            ...(keepHadFile ? { hadFile: true as const } : {}),
+            ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+          });
+        }
+        draftTextRef.current = "";
+        quoteRef.current = null;
+        setQuote(null);
+        setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
+      } else {
+        inFlightSendRef.current = {
+          key,
+          text: typedText,
+          ...(turnQuote ? { quote: turnQuote.text } : {}),
+          hasFile: withFile !== null,
+          fromComposer: false,
+        };
+      }
     }
     if (!again && useComposerFile) {
       // Clear local staged refs synchronously so Composer's post-submit clear callbacks never overwrite the in-flight
@@ -1877,16 +1936,27 @@ function Thread({
         if (inFlightSendRef.current?.key === key) inFlightSendRef.current = null;
 
         const clearSettledOrRestoredRetryDraft = (keepReattachIfIdle: boolean) => {
-          if (again && restoredFromKeyRef.current === again.key && draftTextRef.current === again.text) {
-            restoredFromKeyRef.current = null;
+          const restoredNow = restoredFromRef.current;
+          if (
+            again &&
+            restoredNow !== null &&
+            restoredNow.key === again.key &&
+            draftTextRef.current === restoredNow.text &&
+            (quoteRef.current?.text ?? null) === restoredNow.quoteText
+          ) {
+            restoredFromRef.current = null;
             draftTextRef.current = "";
             setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
-            setReattachNote(false);
-            reattachNoteRef.current = false;
+            quoteRef.current = null;
+            setQuote(null);
+            if (!keepReattachIfIdle) {
+              setReattachNote(false);
+              reattachNoteRef.current = false;
+            }
             if (fileRef.current === null && pastedCountRef.current === 0 && queuedFollowUpRef.current === null) {
-              clearOrSyncSettledDraft(false);
+              clearOrSyncSettledDraft(keepReattachIfIdle);
             } else {
-              syncDraft("", fileRef.current !== null || pastedCountRef.current > 0, false);
+              syncDraft("", fileRef.current !== null || pastedCountRef.current > 0, keepReattachIfIdle);
             }
           } else {
             clearOrSyncSettledDraft(keepReattachIfIdle);
@@ -1975,6 +2045,8 @@ function Thread({
             {
               key,
               text: sendText,
+              rawTyped: typedText,
+              quote: turnQuote,
               file: withFile,
               ...(sendCharId ? { characterId: sendCharId } : {}),
               state: "failed",
@@ -1988,7 +2060,7 @@ function Thread({
             // draft that invites an accidental double-send (including when a retried message fails unconfirmed).
             clearSettledOrRestoredRetryDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           } else if (clearGen === clearEpochRef.current) {
-            // Definite refusal: restore typed draft text into the composer when the person has not started typing or staging
+            // Definite refusal: restore typed draft text and quote into the composer when the person has not started typing or staging
             // something else, and keep the draft (plus any paused items and quote) in tab-scoped sessionStorage (never file bytes).
             // Skip if a deliberate sign-out clear epoch fired while this send was in flight so wiped drafts never resurrect.
             const hasAnyFile = withFile !== null || fileRef.current !== null || pastedCountRef.current > 0 || reattachNoteRef.current;
@@ -1998,15 +2070,17 @@ function Thread({
               quoteRef.current === null &&
               fileRef.current === null &&
               pastedCountRef.current === 0;
-            if (fromComposer && composerIdle) {
+            if ((fromComposer || Boolean(again)) && composerIdle) {
               if (typedText !== "") {
-                restoredFromKeyRef.current = key;
                 draftTextRef.current = typedText;
                 setRestoreDraft({ seq: ++restoreSeq.current, text: typedText });
               }
               if (turnQuote) {
                 quoteRef.current = turnQuote;
                 setQuote(turnQuote);
+              }
+              if (typedText !== "" || turnQuote !== null) {
+                restoredFromRef.current = { key, text: typedText, quoteText: turnQuote?.text ?? null };
               }
               if (draftScopeRef.current) {
                 writeCompanionDraft(draftScopeRef.current, {
@@ -2117,6 +2191,7 @@ function Thread({
 
   // Layered Escape ("stream" tier, lowest priority: only stops an active reply when this thread is visible on screen
   // and after overlays & composer layers unwind; never closes, approves, or declines an open AskCard).
+  useEscape(visible && continueNotice !== null, () => setContinueNotice(null), "composer");
   useEscape(visible && canStopTurn && isTurnActive && !activeTurn.stopping, stopActiveTurn, "stream");
 
   const attachQuote = useCallback(
@@ -2158,6 +2233,7 @@ function Thread({
     const since = beforeReadRef.current?.();
     if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
     const ending = endings.current;
+    setContinueNotice(null);
     composerInput.current?.focus();
     continuingRef.current = token;
     setContinuing(true);
@@ -2182,6 +2258,9 @@ function Thread({
             endSession(refreshed.why);
           } else if (refreshed.why === "owner_only") {
             ownerOnly();
+          } else {
+            setContinueNotice(liveWordsRef.current.continueStillSaving);
+            setAnnounce(liveWordsRef.current.continueStillSaving);
           }
           return;
         }
@@ -2195,8 +2274,10 @@ function Thread({
         pagerNow.current = refreshed.value;
         setPager(refreshed.value);
         // Only clear the local partial and send `continuePrompt` once the refreshed history actually contains
-        // the stopped exchange after `turn.beforeKeys`; otherwise keep the partial and actions intact.
+        // the stopped exchange after `turn.beforeKeys`; otherwise surface a concise notice and keep actions intact.
         if (findSavedCompanionAnswer(refreshed.value.messages, turn.text, turn.beforeKeys) === null) {
+          setContinueNotice(liveWordsRef.current.continueStillSaving);
+          setAnnounce(liveWordsRef.current.continueStillSaving);
           return;
         }
       }
@@ -2226,6 +2307,7 @@ function Thread({
   const tryAgainAfterStop = useCallback(() => {
     const turn = activeTurnRef.current;
     if (continuingRef.current !== null || !turn || turn.phase !== "stopped" || !shopId || !live || sessionEndedNow.current || sendingNow.current !== null) return;
+    setContinueNotice(null);
     composerInput.current?.focus();
     setActiveTurn(null);
     const retryText =
@@ -2247,6 +2329,7 @@ function Thread({
   const editQueuedFollowUp = useCallback(() => {
     const queued = queuedFollowUpRef.current;
     if (!queued) return;
+    setContinueNotice(null);
     queuedFollowUpRef.current = null;
     setQueuedFollowUp(null);
     // Merge chronologically before current composer draft, or move to a paused card if files/quotes/paste-chips clash or overflow.
@@ -2255,6 +2338,7 @@ function Thread({
   }, [preserveDraftOrPause]);
 
   const removeQueuedFollowUp = useCallback(() => {
+    setContinueNotice(null);
     queuedFollowUpRef.current = null;
     setQueuedFollowUp(null);
     composerInput.current?.focus();
@@ -2264,6 +2348,7 @@ function Thread({
     (id: number) => {
       const idx = pausedDraftsRef.current.findIndex((p) => p.id === id);
       if (idx < 0) return;
+      setContinueNotice(null);
       const target = pausedDraftsRef.current[idx]!;
       if (tryPrependToComposer(target)) {
         const next = pausedDraftsRef.current.filter((p) => p.id !== id);
@@ -2316,6 +2401,7 @@ function Thread({
 
   const removePausedDraft = useCallback(
     (id: number) => {
+      setContinueNotice(null);
       const next = pausedDraftsRef.current.filter((p) => p.id !== id);
       pausedDraftsRef.current = next;
       setPausedDrafts(next);
@@ -2761,6 +2847,11 @@ function Thread({
                 <p className="pc-turn-hint" data-testid="companion-stopped-label">
                   {stopReasonNoteFor(liveWords, activeTurn.endOutcome) ?? liveWords.stopped}
                 </p>
+                {continueNotice && (
+                  <p className="pc-turn-hint" data-testid="companion-continue-note">
+                    {continueNotice}
+                  </p>
+                )}
                 <div className="pc-turn-actions">
                   <button
                     type="button"
