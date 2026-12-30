@@ -312,6 +312,109 @@ export const SWIPE_PX = 48;
 /** The drawer's edge: a swipe that opens it starts this close to the screen's left edge, as iOS's own edge swipes do. */
 export const EDGE_PX = 24;
 
+/** Fraction of a sheet's height or a drawer's width past which letting go completes the move. */
+export const DRAG_DISMISS_RATIO = 0.45;
+/** Release velocity in CSS pixels per millisecond above which a flick completes the move. */
+export const DRAG_FLICK_PX_MS = 0.5;
+/** Opposing release velocity in CSS pixels per millisecond that cancels a distance-based dismiss when the finger reversed back. */
+export const DRAG_REVERSE_PX_MS = -0.2;
+/** Pause duration in milliseconds before lift after which release velocity is treated as zero rather than a flick. */
+export const DRAG_STALE_MS = 80;
+/** Minimum finger travel in CSS pixels before locking a drag instead of a tap or cross-axis scroll. */
+export const DRAG_SLOP_PX = 8;
+/** Maximum rubber-band excursion in CSS pixels when pulling past a sheet or drawer's resting edge. */
+export const RUBBER_LIMIT_PX = 36;
+/** Maximum samples kept in the release-velocity window so memory and work per move stay bounded. */
+export const MAX_DRAG_SAMPLES = 8;
+/** Time window in milliseconds over which release velocity is averaged. */
+export const DRAG_VELOCITY_WINDOW_MS = 100;
+/** Minimum time span in milliseconds for velocity division so sub-millisecond jitter cannot register as a flick. */
+export const DRAG_MIN_DT_MS = 8;
+/** Maximum close-slide duration in milliseconds, matching the kit's `--move-switch` / `--tr-slide` (250 ms). */
+export const SHEET_CLOSE_MS = 250;
+/** Glide return duration in milliseconds, matching the kit's `--move-glide` / `--tr-glide` (320 ms). */
+export const SHEET_GLIDE_MS = 320;
+/** Fallback sheet height in CSS pixels when layout height is zero (for example, unmeasured test containers). */
+export const DEFAULT_SHEET_SIZE_PX = 400;
+/** Fallback modal drawer width in CSS pixels when layout width is zero. */
+export const DEFAULT_DRAWER_SIZE_PX = 320;
+
+export interface DragSample {
+  readonly pos: number;
+  readonly time: number;
+}
+
+/** Diminishing displacement when pulling past a sheet or drawer's resting edge: smooth, strictly monotonic, and bounded
+ *  below `limit`, so pulling further gives way less and less. */
+export function rubberBand(overshoot: number, limit = RUBBER_LIMIT_PX): number {
+  if (!Number.isFinite(overshoot) || overshoot <= 0 || !Number.isFinite(limit) || limit <= 0) return 0;
+  return (limit * overshoot) / (overshoot + limit * 3);
+}
+
+/** Displayed vertical offset in CSS pixels for a bottom sheet dragged by `delta` (`delta > 0` downward toward close,
+ *  `delta < 0` upward past its resting edge). Follows 1:1 downward and rubber-bands upward unless reduced motion is on,
+ *  in which case upward pulls stay clamped at 0 with no bounce. */
+export function sheetOffsetOf(delta: number, reducedMotion = false, limit = RUBBER_LIMIT_PX): number {
+  if (!Number.isFinite(delta)) return 0;
+  if (delta >= 0) return delta;
+  return reducedMotion ? 0 : -rubberBand(-delta, limit);
+}
+
+/** Displayed horizontal offset in CSS pixels for an open left-edge modal drawer dragged by `delta` (`delta < 0` left toward
+ *  closed `-width`, `delta > 0` right past open with rubber-band resistance). */
+export function drawerCloseOffsetOf(delta: number, width: number, reducedMotion = false, limit = RUBBER_LIMIT_PX): number {
+  if (!Number.isFinite(delta)) return 0;
+  const span = width > 0 ? width : DEFAULT_DRAWER_SIZE_PX;
+  if (delta <= 0) return Math.max(-span, delta);
+  return reducedMotion ? 0 : rubberBand(delta, limit);
+}
+
+/** Displayed horizontal offset in CSS pixels for an edge-swipe opening the left-edge modal drawer (`delta > 0` pulls from
+ *  `-width` toward `0`, and pulling past `width` resists with rubber-band). */
+export function drawerOpenOffsetOf(delta: number, width: number, reducedMotion = false, limit = RUBBER_LIMIT_PX): number {
+  const span = width > 0 ? width : DEFAULT_DRAWER_SIZE_PX;
+  if (!Number.isFinite(delta) || delta <= 0) return -span;
+  if (delta <= span) return -span + delta;
+  return reducedMotion ? 0 : rubberBand(delta - span, limit);
+}
+
+/** Release velocity in CSS pixels per millisecond along the gesture's positive travel direction. Returns 0 when the finger
+ *  paused longer than `DRAG_STALE_MS` before lifting or when the samples lack a positive time span. */
+export function dragVelocity(samples: readonly DragSample[], endPos: number, endTime: number): number {
+  if (samples.length === 0 || !Number.isFinite(endPos) || !Number.isFinite(endTime)) return 0;
+  const latest = samples[samples.length - 1]!;
+  if (endTime - latest.time > DRAG_STALE_MS) return 0;
+  const cutoff = endTime - DRAG_VELOCITY_WINDOW_MS;
+  let anchor = samples[0]!;
+  for (let i = samples.length - 1; i >= 0; i -= 1) {
+    const sample = samples[i]!;
+    if (sample.time <= cutoff) {
+      anchor = sample;
+      break;
+    }
+    anchor = sample;
+  }
+  const dt = endTime - anchor.time;
+  if (dt <= 0) return 0;
+  return (endPos - anchor.pos) / Math.max(dt, DRAG_MIN_DT_MS);
+}
+
+/** Whether releasing a sheet or drawer completes the gesture: true when dragged strictly past 45% of `sizePx` or flicked
+ *  strictly faster than 0.5 px/ms in the travel direction, unless the finger reversed sharply back (`velocityPxMs < -0.2`). */
+export function shouldCompleteDrag(travelPx: number, sizePx: number, velocityPxMs: number): boolean {
+  if (!Number.isFinite(travelPx) || !Number.isFinite(sizePx) || !Number.isFinite(velocityPxMs)) return false;
+  if (travelPx <= 0 || sizePx <= 0) return false;
+  if (velocityPxMs < DRAG_REVERSE_PX_MS) return false;
+  if (velocityPxMs > DRAG_FLICK_PX_MS) return true;
+  return travelPx / sizePx > DRAG_DISMISS_RATIO;
+}
+
+/** Scrim opacity clamped to `[0, 1]` for an open progress fraction where 1 is fully open and 0 is fully closed. */
+export function scrimOpacityOf(openProgress: number): number {
+  if (!Number.isFinite(openProgress)) return 1;
+  return Math.max(0, Math.min(1, openProgress));
+}
+
 /** Whether a drag from (x0, y0) to (x1, y1) is a swipe to the right (`open`), to the left (`close`), or down (`down`):
  *  mostly along its way, and at least `SWIPE_PX` long. */
 export function swipeOf(x0: number, y0: number, x1: number, y1: number): "open" | "close" | "down" | null {

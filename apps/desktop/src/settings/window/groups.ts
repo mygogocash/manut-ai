@@ -38,10 +38,17 @@ export interface Viewer {
 /** The developer pages, in the order the hood lists them. */
 export const HOOD_IDS: readonly string[] = HOOD_PAGES.map((p) => p.id);
 
-/** The Shop group's entries that are not App pages, in order: the team (its members follow it, drawn by the list), then the people,
- *  the permission and the security. */
+/** The Workspace group's entries that are not App pages, in order: the team (its members follow it, drawn by the list),
+ *  then the people, the permission, the security, plan and usage, and your data. */
 function shopEntries(who: Viewer): string[] {
-  return ["bots", ...(who.people ? ["people"] : []), ...(who.consent ? ["consent"] : []), ...(who.security ? ["security"] : [])];
+  return [
+    "bots",
+    ...(who.people ? ["people"] : []),
+    ...(who.consent ? ["consent"] : []),
+    ...(who.security ? ["security"] : []),
+    "plan",
+    "data",
+  ];
 }
 
 /** The page ids of `group`, in the order the list shows them, for this person. A team member's own page (`bot:<name>`) is drawn

@@ -70,7 +70,7 @@ import { RemoveChatSheet } from "./RemoveChatSheet";
 import { ShareChatSheet } from "./ShareChatSheet";
 import { cloudChatShare } from "../cloud/shareChat";
 import { shareChatEn } from "../strings/shareChat";
-import { useBackOnline, useKeyboardInset, useNow, useOnline, useSwipe, useWide } from "./hooks";
+import { useBackOnline, useKeyboardInset, useNow, useOnline, useSheetDrag, useSheetLeaving, useWide } from "./hooks";
 import { voiceWords } from "../voiceui/words";
 import { CallIcon, CustomizeIcon, LockIcon, MacIcon, NeedsIcon, NewChatIcon, ScheduledIcon, ShareIcon, VoiceIcon } from "./icons";
 import {
@@ -313,6 +313,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const check = session?.account.check;
   const clearSession = session?.account.accountDeleted;
   const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"], gaveTo: appS.companion.gaveTo }), [m.you, f, appS.companion.gaveTo]);
+  const cloudWords = useMemo(() => ({ ...cloudReadsEn, gaveTo: appS.companion.gaveTo }), [appS.companion.gaveTo]);
   // One account check per wave of 401/403 refusals across feed, threads, approvals and companion so simultaneous failures
   // never clear the offline copy or query `/v1/web/shops` twice. Cleared in `finally` so a later refusal checks again.
   const endedOnce = useRef<Promise<boolean> | null>(null);
@@ -1324,14 +1325,52 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     setActiveCharId((cur) => (cur === id ? null : cur));
     setCharSheet(null);
   };
-  // The edge is refused where the touch starts if something modal is up, and again where the lift ends: a sheet can come up
-  // while the finger is on its way in, and the drawer must not open over it.
-  const edge = useSwipe(
-    (way) => {
-      if (way === "open" && modal && !modalOpen) setMenu(true);
+  const drawerPanelRef = useRef<HTMLDivElement>(null);
+  const drawerScrimRef = useRef<HTMLDivElement>(null);
+  const lastRemoveWsRef = useRef<string | null>(null);
+  const lastShareWsRef = useRef<string | null>(null);
+  const removeCurrent = removeOn && removing && removalApi ? { removing, api: removalApi } : null;
+  if (removeCurrent) lastRemoveWsRef.current = removeCurrent.removing.workspace;
+  const shareCurrent = shareOn && sharing && shareApi ? { sharing, api: shareApi } : null;
+  if (shareCurrent) lastShareWsRef.current = shareCurrent.sharing.workspace;
+  const settingsCurrent = sw && top === "settings" ? true : null;
+
+  // Keep closed non-approval sheets mounted only long enough to slide down (<= 250 ms) while modal inertness and focus
+  // return immediately. Drop immediately on sign-out, workspace/role loss, reduced motion, or another modal opening so
+  // private chat titles never linger and AskSheet never overlaps a leaving sheet.
+  const dropRemove =
+    !showReads ||
+    !reads.owner ||
+    (lastRemoveWsRef.current !== null && workspaceId !== lastRemoveWsRef.current) ||
+    sheetOn ||
+    shareOn ||
+    charOn ||
+    top !== null;
+  const dropShare =
+    !showReads ||
+    !reads.owner ||
+    (lastShareWsRef.current !== null && workspaceId !== lastShareWsRef.current) ||
+    sheetOn ||
+    removeOn ||
+    charOn ||
+    top !== null;
+  const dropSettings = sessionOver || sheetOn || removeOn || shareOn || charOn || top === "search";
+  const removeLeaving = useSheetLeaving(removeCurrent, dropRemove);
+  const shareLeaving = useSheetLeaving(shareCurrent, dropShare);
+  const settingsLeaving = useSheetLeaving(settingsCurrent, dropSettings);
+
+  // The edge swipe follows the finger 1:1 to open the modal drawer from the left edge, refused where the touch starts if
+  // something modal is up, aborted mid-drag if a sheet opens, and checked again at the lift.
+  const edge = useSheetDrag({
+    direction: "right-edge",
+    surface: drawerPanelRef,
+    scrim: drawerScrimRef,
+    enabled: modal && !modalOpen,
+    from: (x) => x <= EDGE_PX && !modalOpen,
+    onComplete: () => {
+      if (modal && !modalOpen) setMenu(true);
     },
-    (x) => x <= EDGE_PX && !modalOpen,
-  );
+  });
 
   const cloudManut = cloudOn && page?.kind === "manut";
   const cloudMayTalk =
@@ -2031,7 +2070,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           workspace={workspace}
           thread={page.thread}
           title={cloudThread?.title ?? ""}
-          w={cloudReadsEn}
+          w={cloudWords}
           s={s}
           manut={f["phone.manut"]}
           now={now}
@@ -2301,6 +2340,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       }}
     />
   ) : undefined;
+  const activeRemove = removeLeaving.value;
+  const activeShare = shareLeaving.value;
   return (
     <MobileHostProvider host={shellHost}>
     <MobileShell
@@ -2363,7 +2404,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       rootRef={frameRef}
       rootProps={edge}
       sidebar={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} charactersSection={charactersSection} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn || removeOn || shareOn || charOn} />}
-      drawer={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} charactersSection={charactersSection} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
+      drawer={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} charactersSection={charactersSection} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} panelRef={drawerPanelRef} scrimRef={drawerScrimRef} />}
       overlay={
         <>
           <ChatsPartialStatus partial={partial} hosts={hostsPartial} words={f} />
@@ -2379,22 +2420,24 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               close={closeSheet}
             />
           )}
-          {removeOn && removing && removalApi && (
+          {activeRemove && (
             <RemoveChatSheet
-              key={`${removing.workspace}\n${removing.chat.id}`}
-              chat={removing.chat}
-              workspace={removing.workspace}
-              api={removalApi}
+              key={`${removeLeaving.seq}\n${activeRemove.removing.workspace}\n${activeRemove.removing.chat.id}`}
+              chat={activeRemove.removing.chat}
+              workspace={activeRemove.removing.workspace}
+              api={activeRemove.api}
               online={online}
+              leaving={removeLeaving.leaving}
+              onExited={removeLeaving.finish}
               onRemoved={handleChatRemoved}
-              onBeforeRemove={(id, shop, attemptId) => recordPendingBeforeStep3(id, shop, removing.person, attemptId)}
+              onBeforeRemove={(id, shop, attemptId) => recordPendingBeforeStep3(id, shop, activeRemove.removing.person, attemptId)}
               onRemoveNotApplied={(id, shop, attemptId) => clearPendingNotApplied(id, shop, attemptId)}
-              onBackgroundRemoved={(id, shop) => handleBackgroundRemoved(id, shop, removing.person)}
-              onUncertain={() => retryCloudThreads({ shop: removing.workspace, id: removing.chat.id })}
-              onBackgroundUncertain={(id, shop) => handleBackgroundUncertain(id, shop, removing.person)}
+              onBackgroundRemoved={(id, shop) => handleBackgroundRemoved(id, shop, activeRemove.removing.person)}
+              onUncertain={() => retryCloudThreads({ shop: activeRemove.removing.workspace, id: activeRemove.removing.chat.id })}
+              onBackgroundUncertain={(id, shop) => handleBackgroundUncertain(id, shop, activeRemove.removing.person)}
               onSessionEnded={(reason) => void ended(reason === "signed_out" ? "signed_out" : "session_ended")}
               fallbackFocus={() =>
-                removing.from === "more" && pageNow.current?.kind === "more"
+                activeRemove.removing.from === "more" && pageNow.current?.kind === "more"
                   ? (frame.current?.querySelector<HTMLElement>(
                       "[data-testid=more-cloud-chats] [data-cloud]:not(:disabled), [data-testid=more-cloud-chats-retry]:not(:disabled), [data-testid=more-grid] button:not(:disabled)",
                     ) ?? title.current)
@@ -2405,16 +2448,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               close={closeRemove}
             />
           )}
-          {shareOn && sharing && shareApi && (
+          {activeShare && (
             <ShareChatSheet
-              key={`${sharing.workspace}\n${sharing.chat.id}`}
-              chat={sharing.chat}
-              workspace={sharing.workspace}
-              api={shareApi}
+              key={`${shareLeaving.seq}\n${activeShare.sharing.workspace}\n${activeShare.sharing.chat.id}`}
+              chat={activeShare.sharing.chat}
+              workspace={activeShare.sharing.workspace}
+              api={activeShare.api}
               online={online}
+              leaving={shareLeaving.leaving}
+              onExited={shareLeaving.finish}
               onSessionEnded={(reason) => void ended(reason)}
               fallbackFocus={() =>
-                sharing.from === "more" && pageNow.current?.kind === "more"
+                activeShare.sharing.from === "more" && pageNow.current?.kind === "more"
                   ? (frame.current?.querySelector<HTMLElement>(
                       "[data-testid=more-cloud-chats] [data-cloud]:not(:disabled), [data-testid=more-cloud-chats-retry]:not(:disabled), [data-testid=more-grid] button:not(:disabled)",
                     ) ?? title.current)
@@ -2425,7 +2470,19 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               close={closeShare}
             />
           )}
-          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={controls.settingsHost} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}
+          {sw && settingsLeaving.value && (
+            <SettingsSheet
+              key={`settings-${settingsLeaving.seq}`}
+              words={sw}
+              m={m}
+              host={controls.settingsHost}
+              machines={machines}
+              practice={practice ? { exit: practiceNote?.exit } : null}
+              leaving={settingsLeaving.leaving}
+              onExited={settingsLeaving.finish}
+              close={closeTop}
+            />
+          )}
           {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={closeTop} />}
           {charSheet && (
             <CharacterSheet

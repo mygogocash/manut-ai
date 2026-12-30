@@ -6,6 +6,7 @@
 // conversation. Item 172 gates removal on an exact settled approval (`{ id, approval }`, the owner session of the shop it was listed or made
 // for, once, every refusal in words, the team's work never removed) and older messages read a page at a time (`thread.older`).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { durableThreadId, resetDurableThreads } from "../../app/durableThreads";
 import { dayTime } from "../../app/time";
 import { setLang, t } from "../../i18n";
 import type { BridgeError, BridgeEvent } from "../../lib/protocol";
@@ -86,6 +87,7 @@ beforeEach(() => {
   useMicrotaskCrypto();
 });
 afterEach(() => {
+  resetDurableThreads();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -212,8 +214,16 @@ describe("a conversation made with New thread", () => {
       { event: "turn.start", bot: "buddy", session: row.thread, since: expect.any(Number) },
       { event: "message", bot: "buddy", session: row.thread, id: `${chatId(1)}/m2`, text: answerTo("Plan next week's posts") },
       { event: "turn.end", bot: "buddy", session: row.thread, outcome: "done", usage: { cost_satang: 3 } },
-      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: expect.any(String) },
+      {
+        event: "thread.added",
+        bot: "buddy",
+        session: row.thread,
+        thread: row.thread,
+        title: expect.any(String),
+        link: { workspace: SHOP_A.id, chat: chatId(1) },
+      },
     ]);
+    expect(durableThreadId(SHOP_A.id, "buddy", row.thread)).toBe(chatId(1));
     expect((await req("thread.list", { bot: "buddy" })).threads.find((r: { thread: string }) => r.thread === row.thread).link)
       .toEqual({ workspace: expect.any(String), chat: chatId(1) });
     events.length = 0;
@@ -293,6 +303,20 @@ describe("a conversation made with New thread", () => {
     ]);
     expect(shops.chat[SHOP_A.id].map((c) => c.messages.length)).toEqual([4, 4]);
   });
+
+  it("records the durable server id alias even if the user switched workspaces before the first send resolved (item 383c4e)", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((done) => (release = done));
+    const { req } = await opened({}, (path) => (path === CHAT_MESSAGES_PATH ? gate : null));
+    const row = await req("thread.create", { bot: "buddy", key: "cross-ws" });
+    const sending = req("chat.send", { bot: "buddy", session: row.thread, text: "First in A" });
+    await vi.advanceTimersByTimeAsync(0);
+    await req("shops.switch", { shop: SHOP_C.id });
+    release();
+    await sending;
+    expect(durableThreadId(SHOP_A.id, "buddy", row.thread)).toBe(chatId(1));
+    expect(durableThreadId(SHOP_C.id, "buddy", row.thread)).toBeNull();
+  });
 });
 
 describe("a refused message", () => {
@@ -314,6 +338,8 @@ describe("a refused message", () => {
     // an answer that does not say how many is said with the API's own numbers (apps/api chat-store.ts)
     [{ status: 409, json: OF("threads_full") }, "threads_full", () => t("rt.chat.threadsFull", { max: 500 })],
     [{ status: 409, json: OF("chats_full") }, "chats_full", () => t("rt.chat.chatsFull", { max: 50_000 })],
+    [{ status: 409, json: OF("chat_files_full", { maxFiles: 500, maxFileBytes: 16 * 1024 * 1024 }) }, "chat_files_full", () => t("rt.chat.chatFilesFull", { max: 500 })],
+    [{ status: 409, json: OF("chat_files_full") }, "chat_files_full", () => t("rt.chat.chatFilesFull", { max: 500 })],
     [{ status: 400, json: OF("text_too_long", { maxChars: 8_000 }) }, "text_too_long", () => t("rt.chat.tooLong", { max: 8_000 })],
     [{ status: 404, json: OF("not_found") }, "not_found", () => t("rt.chat.disabled")],
     [{ status: 503, json: OF("provider_error", { retryable: true, callId: "call-1" }) }, "provider_error", () => t("rt.chat.unavailable")],
@@ -831,7 +857,9 @@ describe("words that may be a request for the team (item 383c3c)", () => {
     expect(sent.given.line).toEqual(line(chatId(1), "m2"));
     expect(api.to("POST", CHAT_RENAME_PATH).map((c) => c.body)).toEqual([{ id: chatId(1), title: "Rainy days", expectedShop: SHOP_A.id }]);
     await settle();
-    expect(ofChats(events)).toEqual([{ event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: "Rainy days" }]);
+    expect(ofChats(events)).toEqual([
+      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: "Rainy days", link: { workspace: SHOP_A.id, chat: chatId(1) } },
+    ]);
     expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => [r.thread, r.title])).toEqual([[row.thread, "Rainy days"]]);
     await req("chat.send", { bot: "buddy", session: row.thread, text: "Thank you!" });
     expect(posts(api)).toEqual([[OWNER_A, { thread: chatId(1), text: "Thank you!" }]]);
@@ -846,7 +874,7 @@ describe("words that may be a request for the team (item 383c3c)", () => {
     expect((await req("chat.send", { bot: "buddy", session: row.thread, text: ASK, may_give: true })).given.line).toEqual(line(chatId(1), "m2"));
     await settle();
     expect(ofChats(events)).toEqual([
-      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: ASK },
+      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: ASK, link: { workspace: SHOP_A.id, chat: chatId(1) } },
       { event: "thread.renamed", bot: "buddy", thread: row.thread, title: ASK, error: t("rt.chat.renameUnavailable") },
     ]);
   });

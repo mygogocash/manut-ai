@@ -13,7 +13,7 @@
 // is left as it is.
 import { kitDecide, type Connection, type KitAction, type KitDecision } from "@manut/member-grants";
 import { trimEndChars } from "../lib/linearText";
-import { IN_GIT_DIR, folderOf, gitConfigFile, guardedPath, insideProject, keyFile, namesKeyFile, readCommand, ruleCovers, type ReadCommand, type Rule, type Say, type Where } from "./command";
+import { IN_GIT_DIR, folderOf, gitConfigFile, guardedPath, insideProject, keyFile, namesKeyFile, readCommand, readsManutKeychain, ruleCovers, type ReadCommand, type Rule, type Say, type Where } from "./command";
 import type { KitProject } from "./project";
 import type { AskTool } from "../lib/protocol";
 
@@ -74,6 +74,11 @@ const KEY_SAY: Say = { key: "kit.say.keyFile" };
  *  line that saves or sends (`cp .env n.txt && git commit ... && git push`): it asks, with the key named on its card,
  *  as it did before (item 120), since a send keeps its own ask. */
 function withKeys(read: AskRead, paths: readonly string[], at: Where, line?: string): AskRead {
+  // Security S4: an agent command reading any `xyz.manut.*` keychain service is refused unconditionally, even if
+  // chained with writes or sends.
+  if (line !== undefined && readsManutKeychain(line)) {
+    return { ...read, keyFile: true, rule: null, say: KEY_SAY };
+  }
   if (read.action !== "read" && read.action !== "check" && read.action !== "unknown") return read;
   if (read.saves || read.sends) return read;
   if (!paths.some((p) => keyFile(p, at)) && !(line !== undefined && namesKeyFile(line, at))) return read;

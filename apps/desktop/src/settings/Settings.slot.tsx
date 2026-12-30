@@ -12,6 +12,7 @@
 // Oh My Hermes also had Providers (`hermes auth`) and Remote machines (Hermes over SSH) here; both needed its bridge.
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import "./settings.css";
+import "./settingsU9.css";
 import type { SlotProps } from "../features";
 import type { Bot, ModelOptions } from "../lib/protocol";
 import { getStore, notifyEnabled, notifyErrorsEnabled, setNotifyEnabled, setNotifyErrorsEnabled, useStore } from "../state/store";
@@ -42,6 +43,8 @@ import { ConsentPage, consentOffered } from "../pages/ConsentPane";
 import { SecurityPage, securityOffered } from "../pages/SecurityPane";
 import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
 import { LocalChatsRows } from "./LocalChatsRows";
+import { DataPage } from "./DataPage";
+import { PlanPage } from "./PlanPage";
 import { WorkspaceDeletePage, WorkspaceRows, WS_DELETE_PAGE } from "./WorkspaceRows";
 import { SignInGroup } from "./SignInPanel";
 import { ChatgptRows } from "../chatgpt/Chatgpt";
@@ -193,7 +196,17 @@ export default function Settings({ page }: SlotProps["settings"]) {
   // The page's name over it. Three pages and the team's members head themselves (their own title, and their picture and name), so the
   // window adds none there; Permission is named as the list names it.
   const own = current.startsWith("bot:") || current === "bots" || current === "people" || current === DELETE_PAGE || current === WS_DELETE_PAGE;
-  const title = own ? null : current === "consent" ? t("consent.nav") : current === "security" ? t("people.sec.nav") : t(APP_PAGES.find((p) => p.id === current)?.label ?? "set.general");
+  const title = own
+    ? null
+    : current === "consent"
+      ? t("consent.nav")
+      : current === "security"
+        ? t("people.sec.nav")
+        : current === "plan"
+          ? t("set.plan")
+          : current === "data"
+            ? t("set.data")
+            : t(APP_PAGES.find((p) => p.id === current)?.label ?? "set.general");
   const shown = (id: string) => !found.active || !!found.counts[id];
   const count = (id: string) => found.active && <span className="st-count">{found.counts[id]}</span>;
   // The list (window/groups.ts): each group's pages the person is shown. While a search is on only the pages with a result stay, and the
@@ -223,6 +236,8 @@ export default function Settings({ page }: SlotProps["settings"]) {
     if (id === "people") return entry(id, <NavIcon name={LIST_ICON.people} />, t("set.people"));
     if (id === "consent") return entry(id, <NavIcon name={LIST_ICON.consent} />, t("consent.nav"));
     if (id === "security") return entry(id, <NavIcon name={LIST_ICON.security} />, t("people.sec.nav"));
+    if (id === "plan") return entry(id, <NavIcon name={LIST_ICON.plan} />, t("set.plan"));
+    if (id === "data") return entry(id, <NavIcon name={LIST_ICON.data} />, t("set.data"));
     const p = APP_PAGES.find((x) => x.id === id);
     return p ? entry(id, <NavIcon name={p.icon} />, t(p.label), count(id)) : null;
   };
@@ -284,6 +299,16 @@ export default function Settings({ page }: SlotProps["settings"]) {
           data-find={found.active ? (whole ? "whole" : "rows") : undefined}
         >
           {found.active && <SearchBanner query={query} total={found.total} />}
+          {!found.active && inHood(current) && (
+            <div className="st-u9-ban" data-testid="settings-hood-banner">
+              <span className="st-u9-ban-i" aria-hidden="true">
+                <Icon name="info" />
+              </span>
+              <div className="st-u9-ban-copy">
+                <span>{t("set.hoodBanner")}</span>
+              </div>
+            </div>
+          )}
           {/* keyed by the page, so each page's content comes in once, quietly, as it opens (settings.css); with nothing found there is no page to open */}
           {found.active && found.total === 0 ? null : (
             <Fragment key={current}>
@@ -297,6 +322,10 @@ export default function Settings({ page }: SlotProps["settings"]) {
                 <ConsentPage />
               ) : current === "security" ? (
                 <SecurityPage />
+              ) : current === "plan" ? (
+                <PlanPage />
+              ) : current === "data" ? (
+                <DataPage />
               ) : current === DELETE_PAGE ? (
                 <DeleteAccountPage />
               ) : current === WS_DELETE_PAGE ? (

@@ -23,6 +23,7 @@ import {
 import { noteAsk } from "../chat/cards/askNote";
 import { settleApproval } from "../chat/cards/respond";
 import { learnPrompt } from "../chat/box/promptLog";
+import { onChatMessageForComputer } from "../computer/computerRun";
 import { askDisplay } from "../windows/askDisplay";
 import { bringChatForward, secondaryWatching, secondaryWatchingTerminal } from "../windows/holder";
 import { sessionAway } from "../windows/termPlacement";
@@ -59,7 +60,7 @@ export type { Ask } from "./selectors";
 export { briefNoticed, reduce } from "./reducer";
 export type { Action } from "./reducer";
 export { newWatchRows, onBridgeEvent, createStore } from "./createStore";
-export type { Actions, AnswerRun, BoxChange, BridgeLike, FirstRunAskResult, Refusal, Store, StoreOptions } from "./createStore";
+export type { Actions, AnswerRun, BoxChange, BridgeLike, FirstRunAskResult, PendingThreadRestore, Refusal, Store, StoreOptions } from "./createStore";
 import { notifyEnabledChanged } from "../lib/notifyPermission";
 
 // ---- app singleton + hook -------------------------------------------------------------------
@@ -113,6 +114,8 @@ export function getStore(): Store {
       soundOf(a, state, appSounds());
       // a message just sent joins the prompt history every chat box walks (item 248), and one a sign-out took leaves it (item 377)
       learnPrompt(a, state, prev);
+      // a new message while a computer use job runs redirects it once the action in hand finishes (item 407)
+      onChatMessageForComputer(a, prev);
     },
     onSettled: () => appSounds().settle(),
     resume: () => {

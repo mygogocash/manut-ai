@@ -124,7 +124,7 @@ test.describe("the text-size emulation", () => {
     await page.getByRole("button", { name: "Not now", exact: true }).tap();
     await page.getByText("You said no. Nothing was sent to Ploy.").waitFor();
     expect(await sizeOf("span.mut"), "inline text added later").toBe(19.5);
-    expect(await sizeOf("p.hint"), "stylesheet text added later").toBe(18.75);
+    expect(await sizeOf("p.hint"), "stylesheet text added later").toBe(20.25);
 
     await setTextScale(page, 1);
     expect(await sizeOf("span.mut")).toBe(13);

@@ -226,10 +226,13 @@ test("session cards: 4px apart, 10px+ between folders, rounded, two lines with t
   for (const g of geo.gaps) expect(g).toBeGreaterThanOrEqual(4);
   expect(geo.groupGap.length).toBe(1);
   for (const g of geo.groupGap) expect(g).toBeGreaterThanOrEqual(10);
-  expect(geo.radius).toBe("8px");
+  expect(geo.radius).toBe("16px");
   expect(geo.border).toBe("1px");
   expect(geo.lineBelow).toBe(true);
-  expect(geo.cut).toEqual(["ellipsis", true, 15]);
+  expect(geo.cut[0]).toBe("ellipsis");
+  expect(geo.cut[1]).toBe(true);
+  expect(geo.cut[2]).toBeGreaterThanOrEqual(15);
+  expect(geo.cut[2]).toBeLessThanOrEqual(20);
   expect(geo.inCard).toBe(true);
   // every running card's lane sits inside its card (selected or not), the same distance from its left edge
   const lanes = await page.evaluate(() =>

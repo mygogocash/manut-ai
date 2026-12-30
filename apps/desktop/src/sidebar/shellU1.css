@@ -1,0 +1,260 @@
+/* U1 Shell polish (Side Menu, More Menu, Workspace Switcher).
+   Layered cleanly in its own stylesheet so N1-owned CSS files (sidebar.css, menu.css, teamList.css,
+   shareDialog.css) remain untouched with zero merge conflicts. Uses only semantic radius, colour,
+   font and type-scale tokens (--rad-*, --fs-*, --lh-*, --font-*). */
+
+/* ---- Side menu shell ------------------------------------------------------------------------- */
+.sb {
+  padding: 12px 8px 10px;
+}
+
+.sb .sb-top {
+  padding-bottom: 8px;
+}
+
+.sb .sb-ws {
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-radius: var(--rad);
+  font-size: var(--fs-14);
+}
+
+.sb .sb-ws-sq {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--face-arm-ground, #f5e8c4);
+  color: var(--face-ink, #1f2022);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.sb .sb-ws-n {
+  line-height: var(--lh-thai-wrap, 1.4);
+}
+
+.sb .nav {
+  min-height: 36px;
+  border-radius: var(--rad);
+}
+
+.sb .nav-t {
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* Search shortcut hint shown cleanly at the tail of the Search row via CSS attr() so text-only DOM snapshots stay clean. */
+.sb .sb-nav-k {
+  margin-left: auto;
+  flex: none;
+  font-family: var(--font-num, var(--font));
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+.sb .sb-nav-k::after {
+  content: attr(data-key);
+}
+
+.sb .cnt {
+  min-width: 22px;
+  padding: 0 7px;
+  border-radius: var(--rad-pill);
+  font-family: var(--font-num, var(--font));
+  font-size: var(--fs-12);
+  line-height: 21px;
+}
+
+/* ---- Team list in side menu ------------------------------------------------------------------ */
+.sb .sb-team-h {
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  border-radius: var(--rad);
+}
+
+.sb .sb-mem {
+  gap: 10px;
+  min-height: var(--size-team-row, 58px);
+  padding: 6px 10px;
+  border-radius: var(--rad);
+}
+
+.sb .sb-mem-l {
+  gap: 6px;
+}
+
+.sb .sb-mem-n,
+.sb .sb-mem-t {
+  line-height: var(--lh-cut, 1.5);
+}
+
+.sb .sb-mem-at {
+  font-family: var(--font-num, var(--font));
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* ---- Recents & chat list --------------------------------------------------------------------- */
+.sb .sb-h {
+  padding: 12px 10px 4px;
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+}
+
+.sb .rec {
+  min-height: 36px;
+  border-radius: var(--rad);
+}
+
+.sb .rec .rec-t {
+  line-height: var(--lh-cut, 1.5);
+}
+
+.sb .sb-none {
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* ---- Foot & account row ---------------------------------------------------------------------- */
+.sb .acct {
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: var(--rad);
+}
+
+.sb .acct-n {
+  line-height: var(--lh-cut, 1.5);
+}
+
+.sb .av {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--face-person-ground, #e3e1db);
+  color: var(--face-ink, #1f2022);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+/* ---- Sidebar popovers (Workspace switcher, More menu, Account menu) -------------------------- */
+.sb .sb-pop {
+  padding: 6px;
+  gap: 2px;
+  border-radius: var(--rad-lg);
+}
+
+.sb .sb-pop-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb .sb-mi {
+  min-height: 38px;
+  padding: 4px 10px;
+  border-radius: var(--rad);
+}
+
+.sb .sb-mi-n {
+  line-height: var(--lh-cut, 1.5);
+}
+
+/* Workspace switcher rows: circular initial badge, stacked name and role, radio circle indicator. */
+.sb .sb-ws-item {
+  min-height: 48px;
+  padding: 6px 10px;
+  gap: 10px;
+  border-radius: var(--rad);
+}
+
+.sb .sb-ws-item[aria-checked="true"] {
+  background: var(--hov);
+}
+
+.sb .sb-ws-av {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--face-arm-ground, #f5e8c4);
+  color: var(--face-ink, #1f2022);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.sb .sb-ws-av-1,
+.sb .sb-ws-sq.sb-ws-av-1 {
+  background: var(--face-nok-ground, #d3eedd);
+}
+
+.sb .sb-ws-av-2,
+.sb .sb-ws-sq.sb-ws-av-2 {
+  background: var(--face-ploy-ground, #eadcf6);
+}
+
+.sb .sb-ws-av-3,
+.sb .sb-ws-sq.sb-ws-av-3 {
+  background: var(--face-mali-ground, #f6d5cb);
+}
+
+.sb .sb-ws-av-4,
+.sb .sb-ws-sq.sb-ws-av-4 {
+  background: var(--face-kit-ground, #d6e2fa);
+}
+
+.sb .sb-ws-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sb .sb-ws-text .sb-mi-r {
+  line-height: var(--lh-cut, 1.5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb .sb-ws-rd {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--aui-border-strong);
+  background: var(--aui-surface);
+}
+
+.sb .sb-ws-rd.on {
+  border: 5px solid var(--aui-ink);
+}
+
+.sb .sb-ws-note {
+  margin: 0;
+  padding: 6px 10px 4px;
+  font-size: var(--fs-12);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+
+/* ---- Largest text wrapping & narrow/phone viewports ------------------------------------------ */
+[data-text="largest"] .sb .nav-t,
+[data-text="largest"] .sb .rec .rec-t,
+[data-text="largest"] .sb .acct-n,
+[data-text="largest"] .sb .sb-mi-n,
+[data-text="largest"] .sb .sb-mem-n,
+[data-text="largest"] .sb .sb-mem-t {
+  line-height: var(--lh-thai-wrap, 1.4);
+}
+
+@media (max-width: 600px) {
+  .sb .nav,
+  .sb .rec,
+  .sb .sb-mi {
+    min-height: 44px;
+  }
+}

@@ -3,6 +3,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { showsCode, type CodeView } from "../code/viewChoice";
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
+import { detectPastedApiKey } from "../chat/keyBox/detectPastedKey";
+import { KeyPasteGuard } from "../chat/keyBox/KeyPasteGuard";
 import type { WindowBridge } from "./bridge";
 import { askKey, CLOSING_NOTES, feedRecoveryInfo, withCore, type CoreAskNote, type CoreFeed, type FeedState, type HeldView } from "./coreFeed";
 import { createHeldSends, type HeldList, type HeldSends } from "./heldSends";
@@ -619,8 +621,18 @@ function HeldMessages({ list, putBack }: { list: HeldList; putBack: (m: HeldView
  *  commits an input method's composition sends nothing. Send is offered once for each message: it is off while one goes. */
 function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; actions: LaneActions }) {
   const field = useRef<HTMLTextAreaElement>(null);
+  const [pastedGuard, setPastedGuard] = useState<{ masked: string; start: number; end: number } | null>(null);
   useEffect(() => field.current?.focus(), []);
   const empty = !state.text.trim();
+  const catchKey = (incoming: string, el: HTMLTextAreaElement): boolean => {
+    if (!incoming) return false;
+    const match = detectPastedApiKey(incoming);
+    if (!match.detected) return false;
+    const start = el.selectionStart ?? state.text.length;
+    const end = el.selectionEnd ?? start;
+    setPastedGuard({ masked: match.maskedText, start, end });
+    return true;
+  };
   return (
     <form
       className="lane-box"
@@ -630,6 +642,27 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
         void actions.send();
       }}
     >
+      {pastedGuard !== null && (
+        <KeyPasteGuard
+          maskedText={pastedGuard.masked}
+          onOpenKeyBox={() => void actions.giveBack()}
+          onInsertHidden={(masked) => {
+            const s = Math.max(0, Math.min(pastedGuard.start, state.text.length));
+            const e = Math.max(s, Math.min(pastedGuard.end, state.text.length));
+            const next = `${state.text.slice(0, s)}${masked}${state.text.slice(e)}`;
+            setPastedGuard(null);
+            actions.type(next);
+            if (!state.sending && !waiting && !state.locked && next.trim()) {
+              void actions.send();
+            }
+            requestAnimationFrame(() => field.current?.focus());
+          }}
+          onDismiss={() => {
+            setPastedGuard(null);
+            requestAnimationFrame(() => field.current?.focus());
+          }}
+        />
+      )}
       <textarea
         ref={field}
         id={BOX_FIELD}
@@ -642,7 +675,21 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
         placeholder={t("second.composerPlaceholder")}
         spellCheck={false}
         data-testid="second-input"
-        onChange={(e) => actions.type(e.target.value)}
+        onChange={(e) => {
+          setPastedGuard(null);
+          actions.type(e.target.value);
+        }}
+        onPaste={(e) => {
+          const pasted = typeof e.clipboardData?.getData === "function" ? e.clipboardData.getData("text/plain") : "";
+          if (catchKey(pasted, e.currentTarget)) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const dropped = typeof e.dataTransfer?.getData === "function" ? e.dataTransfer.getData("text/plain") : "";
+          if (catchKey(dropped, e.currentTarget)) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.shiftKey || composing(e)) return;
           e.preventDefault();

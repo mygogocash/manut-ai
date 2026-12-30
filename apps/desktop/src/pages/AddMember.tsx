@@ -22,6 +22,7 @@ import { useDialogFocus } from "../ui/ConfirmDialog";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
 import { addFailureText, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, makeAddId, MAX_MEMBER_NAME, nameProblem, needsSignIn, otherMemberNames, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
+import "./teamU5.css";
 export { addMemberOffer, type AddMemberOffer } from "./addMemberRules";
 
 export interface AddMemberProps {
@@ -46,15 +47,71 @@ export function AddMember(props: AddMemberProps) {
 /** What a failed add says: the runtime's own words when it gave any. */
 const reasonOf = (e: unknown): string => (e instanceof Error ? e.message : typeof (e as { message?: unknown })?.message === "string" ? String((e as { message: string }).message) : "");
 
+/** Keyword hints for matching a user's one-sentence request to a ready role (U5 AddMember, item 386b). Never adds silently:
+ *  it only highlights the closest ready role so the owner reviews Step 2 (name & powers) and Step 3 before adding. */
+const ROLE_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
+  nam: ["customer", "customers", "reply", "replies", "chat", "line", "message", "sales", "order", "ตอบ", "ลูกค้า", "แชต", "ออเดอร์"],
+  pim: ["post", "posts", "caption", "social", "content", "photo", "facebook", "ig", "โพสต์", "คอนเทนต์", "แคปชัน", "ภาพ"],
+  ton: ["book", "books", "invoice", "invoices", "receipt", "receipts", "refund", "account", "accounting", "sales", "money", "บัญชี", "ใบเสร็จ", "ยอดขาย", "คืนเงิน", "ตัวเลข"],
+  kit: ["code", "web", "website", "site", "form", "page", "engineer", "dev", "build", "เว็บ", "โค้ด", "ฟอร์ม", "ระบบ"],
+  nok: ["research", "summary", "summarize", "compare", "price", "supplier", "หาข้อมูล", "สรุป", "เทียบราคา"],
+};
+
+/** Finds the best matching ready role for a user's sentence, or null when the sentence is empty or matches nothing. */
+export function matchRoleSentence(sentence: string, roles: readonly AddRole[]): AddRole | null {
+  const clean = sentence.trim().toLocaleLowerCase();
+  if (!clean || roles.length === 0) return null;
+  let best: { role: AddRole; score: number } | null = null;
+  for (const r of roles) {
+    let score = 0;
+    const hay = `${r.name} ${r.displayName} ${r.role}`.toLocaleLowerCase();
+    for (const token of clean.split(/[\s,./]+/).filter((w) => w.length >= 2)) {
+      if (hay.includes(token)) score += 2;
+    }
+    for (const kw of ROLE_KEYWORDS[r.name] ?? []) {
+      if (clean.includes(kw)) score += 3;
+    }
+    if (score > 0 && (!best || score > best.score)) best = { role: r, score };
+  }
+  return best?.role ?? null;
+}
+
 /** One ready role as a tile: its face, its name and what it does in one line. A press picks the role and goes on to its next step, so the
  *  tile is a plain button and not a radio, which would promise arrow keys and a choice set without moving on; the role picked before, when
  *  the person comes Back, is the one marked current (CodeRabbit, 5 Dec 2026). */
-function RoleTile({ role, on, onPick, first }: { role: AddRole; on: boolean; onPick: () => void; first: ((el: HTMLButtonElement | null) => void) | undefined }) {
+function RoleTile({
+  role,
+  on,
+  matched,
+  onPick,
+  first,
+}: {
+  role: AddRole;
+  on: boolean;
+  matched: boolean;
+  onPick: () => void;
+  first: ((el: HTMLButtonElement | null) => void) | undefined;
+}) {
   return (
-    <button type="button" aria-current={on || undefined} className="am-role" ref={first} onClick={onPick} data-testid={`addm-role-${role.name}`}>
-      <Avatar bot={role.name} size={36} />
-      <span className="am-role-n">{role.displayName}</span>
-      <span className="am-role-l">{role.role}</span>
+    <button
+      type="button"
+      aria-current={on || undefined}
+      className={`am-role${matched ? " u5-role-match" : ""}`}
+      ref={first}
+      onClick={onPick}
+      data-testid={`addm-role-${role.name}`}
+      data-matched={matched ? "true" : undefined}
+    >
+      <Avatar bot={role.name} size={40} />
+      <span className="u5-role-copy">
+        <span className="am-role-n">{role.displayName}</span>
+        <span className="am-role-l">{role.role}</span>
+        {matched && (
+          <span className="u5-match-tag" data-testid="addm-sentence-match">
+            {t("team.add.sentenceMatch")}
+          </span>
+        )}
+      </span>
     </button>
   );
 }
@@ -69,7 +126,9 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded, onStartF
   const [picked, setPicked] = useState<AddRole | null>(() => (first ? (offer.roles.find((r) => r.name === first) ?? null) : null));
   const role = picked?.name ?? null;
   const [step, setStep] = useState<AddStep>(role ? "name" : "role");
+  const [sentence, setSentence] = useState("");
   const { role: chosen, gone } = heldRole(picked, offer.roles);
+  const matchedRole = step === "role" ? matchRoleSentence(sentence, offer.roles) : null;
   const [name, setName] = useState(chosen?.displayName ?? "");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<{ text: string; why: string } | null>(null);
@@ -236,7 +295,7 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded, onStartF
     <div className="upd-veil" data-testid="addm-veil" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div
         ref={box}
-        className="upd-dlg am"
+        className="upd-dlg am u5-addm"
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-t`}
@@ -268,10 +327,52 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded, onStartF
                 {t("team.why.limit", { max: offer.limit })}
               </p>
             )}
+            {offer.roles.length > 0 && (
+              <div className="u5-sentence">
+                <label htmlFor={`${id}-sentence`} className="u5-sentence-lbl">
+                  {t("team.add.sentenceLabel")}
+                </label>
+                <div className="u5-sentence-row">
+                  <input
+                    id={`${id}-sentence`}
+                    type="text"
+                    className="u5-sentence-in"
+                    value={sentence}
+                    maxLength={140}
+                    placeholder={t("team.add.sentencePlaceholder")}
+                    onChange={(e) => setSentence(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !composing(e)) {
+                        e.preventDefault();
+                        if (matchedRole) pick(matchedRole);
+                      }
+                    }}
+                    data-testid="addm-sentence"
+                  />
+                  {matchedRole && (
+                    <Button kind="primary" onClick={() => pick(matchedRole)} testId="addm-sentence-pick">
+                      {t("team.add.pick")}
+                    </Button>
+                  )}
+                </div>
+                {sentence.trim() !== "" && !matchedRole && (
+                  <p className="u5-sentence-note" role="status" data-testid="addm-sentence-nomatch">
+                    {t("team.add.sentenceNoMatch")}
+                  </p>
+                )}
+              </div>
+            )}
             {offer.roles.length > 0 ? (
               <div role="group" aria-label={t("addm.roles")} className="am-roles">
                 {offer.roles.map((r, i) => (
-                  <RoleTile key={r.name} role={r} on={role === r.name} onPick={() => pick(r)} first={i === 0 ? (el) => void (roleFocus.current = el) : undefined} />
+                  <RoleTile
+                    key={r.name}
+                    role={r}
+                    on={role === r.name}
+                    matched={matchedRole?.name === r.name}
+                    onPick={() => pick(r)}
+                    first={i === 0 ? (el) => void (roleFocus.current = el) : undefined}
+                  />
                 ))}
               </div>
             ) : (

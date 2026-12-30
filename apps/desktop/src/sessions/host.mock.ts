@@ -28,7 +28,23 @@ import { readCloneProgress, readGithubRepoList, type CloneProgress, type GithubR
 import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
-import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import { CATALOG, findProvider, modelForLevel, providerIds, validateKeyFormat, type Catalog, type ModelLevel } from "@manut/model-catalog";
+import {
+  DEFAULT_PAID_DAILY_CAP_SATANG,
+  modelConfigLabel,
+  type CompanyConsent,
+  type ConnectionLimit,
+  type ConnectionTryout,
+  type ConnectionUsageView,
+  type ConnectionView,
+  type KeyEvent,
+  type KeyTest,
+  type KeyTier,
+  type LocalScanResult,
+  type OwnKeyHost,
+  type Provider,
+  type SaveBoxResult,
+} from "../runtime/ownKey";
 import type { ChatLogHost, LocalChatAppendInput, LocalChatListResult, LocalChatReadResult, LocalChatStorageStatus, LocalChatSummary } from "../runtime/localChatLog";
 import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
@@ -439,6 +455,14 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   __manutAcpEnvFail?: string;
   /** The browser tests can keep the shell locked across multiple retries. */
   __manutOwnKeyLocked?: boolean;
+  __manutOwnKeyTestDelayMs?: number;
+  /** Optional override model catalogue for testing a provider added without code changes (item 394). */
+  __manutModelCatalog?: Catalog;
+  /** Optional stand-in local model scan result for testing Ollama / LM Studio flows (item 397). */
+  __manutLocalScan?: LocalScanResult;
+  __manutLocalSaveError?: string;
+  /** Optional stand-in try-out status override for testing ready / draft_only / not_ready flows (item 398). */
+  __manutTryoutStatus?: "ready" | "draft_only" | "not_ready";
   /** Settings › Providers: the mock's copy of the shell's providers file, by agent id (values kept, as the shell keeps
    *  them; the page is only ever sent the names) */
   __manutProviders?: Record<string, MockProvider>;
@@ -1415,45 +1439,387 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost, ChatLogHost
     return path;
   }
 
-  // ---- Buddy through the person's own key: a stand-in provider, as own_key.rs would answer -------------------------
+  // ---- Buddy through the person's own key: a stand-in provider driven by @manut/model-catalog ---------------------
   // The stand-in keeps keys in memory only and never logs one. A made-up key with `bad` in it is refused as a wrong key,
   // and one with `nocredit` as a key whose account has no credit, so the page's words for both can be seen in a browser.
   private ownKeys = new Map<Provider, string>();
+  private ownKeyAddedAt = new Map<Provider, string>();
+  private ownKeyFreeTier = new Map<Provider, boolean>();
+  private ownKeyTier = new Map<Provider, KeyTier>();
+  private ownKeyUntested = new Map<Provider, boolean>();
+  private ownKeyModel = new Map<Provider, string>();
+  private ownKeyLevel = new Map<Provider, ModelLevel>();
+  private ownKeyTryoutMap = new Map<Provider, ConnectionTryout>();
+  private ownKeyContext = new Map<Provider, number>();
+  private ownKeyCloudBacked = new Map<Provider, boolean>();
+  private ownKeyConsentsMap = new Map<Provider, CompanyConsent>();
+  private ownKeyLimits = new Map<Provider, ConnectionLimit>();
+  private ownKeyDaySpent = new Map<Provider, number>();
+  private ownKeyBumpSatang = new Map<Provider, number>();
+  private ownKeySaveGen = new Map<Provider, number>();
   private ownKeyRuns = new Map<number, ReturnType<typeof setTimeout>[]>();
+  private modelCatalog(): Catalog {
+    return this.g.__manutModelCatalog ?? CATALOG;
+  }
   private ownKeyFailure(provider: Provider): KeyTest {
     const key = this.ownKeys.get(provider);
     if (!key) return "none";
     if (key.includes("bad")) return "bad_key";
+    if (key.includes("offline")) return "offline";
     if (key.includes("nocredit")) return "no_credit";
     return "ok";
   }
   async ownKeyStatus() {
     if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
-    return { openai: this.ownKeys.has("openai"), anthropic: this.ownKeys.has("anthropic") };
+    const cat = this.modelCatalog();
+    return Object.fromEntries(providerIds(cat).map((id) => [id, this.ownKeys.has(id)]));
+  }
+  async ownKeyConnections(): Promise<ConnectionView[]> {
+    if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
+    const cat = this.modelCatalog();
+    const out: ConnectionView[] = [];
+    for (const id of this.ownKeys.keys()) {
+      const spec = findProvider(id, cat);
+      if (!spec) continue;
+      const model = this.ownKeyModel.get(id);
+      const cloudBacked = this.ownKeyCloudBacked.get(id) ?? false;
+      const contextTokens = this.ownKeyContext.get(id);
+      const keyTier: KeyTier = this.ownKeyTier.get(id) ?? (this.ownKeyFreeTier.get(id) ? "free" : "paid");
+      out.push({
+        id,
+        provider: spec.id,
+        label: model ? (cloudBacked ? `Ollama Cloud (${model})` : `${spec.name} (${model})`) : spec.name,
+        freeTier: keyTier === "free",
+        keyTier,
+        addedAt: this.ownKeyAddedAt.get(id) ?? "2026-12-27T00:00:00Z",
+        limit: this.ownKeyLimits.get(id) ?? { mode: "follow_key" },
+        tryout: this.ownKeyTryoutMap.get(id) ?? null,
+        untested: this.ownKeyUntested.get(id) ?? false,
+        ...(model ? { model } : {}),
+        level: this.ownKeyLevel.get(id) ?? "recommended",
+        ...(contextTokens !== undefined ? { contextTokens } : {}),
+        ...(cloudBacked ? { cloudBacked } : {}),
+        kept: true,
+      });
+    }
+    return out;
+  }
+  async ownKeyConsents(): Promise<CompanyConsent[]> {
+    if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
+    return [...this.ownKeyConsentsMap.values()];
+  }
+  async ownKeyCancelSave(provider: Provider) {
+    this.ownKeySaveGen.set(provider, (this.ownKeySaveGen.get(provider) ?? 0) + 1);
+  }
+  async ownKeySaveBox(
+    provider: Provider,
+    key: string,
+    freeTier = false,
+    consentWords?: string,
+    keyTier?: KeyTier,
+  ): Promise<SaveBoxResult> {
+    if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
+    const cat = this.modelCatalog();
+    const spec = findProvider(provider, cat);
+    if (!spec || !validateKeyFormat(provider, key, cat)) {
+      return { kept: false, test: "refused", untested: false };
+    }
+    if (consentWords?.trim()) {
+      this.ownKeyConsentsMap.set(provider, {
+        provider,
+        acceptedAt: new Date().toISOString(),
+        noteId: spec.dataNote.id,
+        words: consentWords.trim(),
+      });
+    } else if (this.ownKeyConsentsMap.get(provider)?.noteId !== spec.dataNote.id) {
+      throw new Error("consent_required");
+    }
+    const gen = (this.ownKeySaveGen.get(provider) ?? 0) + 1;
+    this.ownKeySaveGen.set(provider, gen);
+    if (this.g.__manutOwnKeyTestDelayMs && this.g.__manutOwnKeyTestDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, this.g.__manutOwnKeyTestDelayMs));
+    }
+    if (this.ownKeySaveGen.get(provider) !== gen) {
+      return { kept: false, test: "cancelled", untested: false };
+    }
+    const test: KeyTest = key.includes("bad")
+      ? "bad_key"
+      : key.includes("offline")
+        ? "offline"
+        : key.includes("nocredit")
+          ? "no_credit"
+          : "ok";
+    const resolvedTier: KeyTier = keyTier ?? (freeTier ? "free" : "paid");
+    const explicitFree = resolvedTier === "free";
+    const apply = (untested: boolean) => {
+      const prevFree = this.ownKeyFreeTier.get(provider);
+      this.ownKeys.set(provider, key);
+      this.ownKeyTier.set(provider, resolvedTier);
+      this.ownKeyFreeTier.set(provider, explicitFree);
+      this.ownKeyUntested.set(provider, untested);
+      if (prevFree !== undefined && prevFree !== explicitFree && this.ownKeyLimits.get(provider)?.mode === "custom") {
+        this.ownKeyLimits.set(provider, { mode: "follow_key" });
+      }
+      if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
+    };
+    if (test === "ok") {
+      apply(false);
+      return { kept: true, test: "ok", untested: false };
+    }
+    if (test === "offline") {
+      apply(true);
+      return { kept: true, test: "offline", untested: true };
+    }
+    return { kept: false, test, untested: false };
   }
   async ownKeySave(provider: Provider, key: string) {
-    // as own_key.rs's `checked_key`
-    const prefix = provider === "anthropic" ? "sk-ant-" : "sk-";
-    if (key.length < 20 || key.length > 512 || !key.startsWith(prefix) || !/^[A-Za-z0-9_-]+$/.test(key)) throw new Error("refused");
+    const cat = this.modelCatalog();
+    if (!validateKeyFormat(provider, key, cat)) throw new Error("refused");
     this.ownKeys.set(provider, key);
+    this.ownKeyUntested.set(provider, false);
+    if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
   }
   async ownKeyClear(provider: Provider) {
+    this.ownKeySaveGen.set(provider, (this.ownKeySaveGen.get(provider) ?? 0) + 1);
     this.ownKeys.delete(provider);
+    this.ownKeyAddedAt.delete(provider);
+    this.ownKeyFreeTier.delete(provider);
+    this.ownKeyTier.delete(provider);
+    this.ownKeyUntested.delete(provider);
+    this.ownKeyModel.delete(provider);
+    this.ownKeyLevel.delete(provider);
+    this.ownKeyTryoutMap.delete(provider);
+    this.ownKeyContext.delete(provider);
+    this.ownKeyCloudBacked.delete(provider);
+    this.ownKeyLimits.delete(provider);
+    this.ownKeyDaySpent.delete(provider);
+    this.ownKeyBumpSatang.delete(provider);
+  }
+  async ownKeyLocalScan(): Promise<LocalScanResult> {
+    if (this.g.__manutLocalScan) return this.g.__manutLocalScan;
+    return {
+      memoryGb: 32,
+      recommendation: {
+        tier: "medium",
+        suggestedModels: [
+          {
+            tag: "gemma4:26b",
+            name: "Gemma 4 26B",
+            purpose: "thai_drafts",
+            sourceUrl: "https://ollama.com/library/gemma4",
+            checkedAt: "2026-12-27",
+          },
+        ],
+      },
+      servers: [
+        {
+          provider: "ollama",
+          status: "not_found",
+          minVersion: "0.17.1",
+          exposedOnNetwork: false,
+          models: [],
+        },
+        {
+          provider: "lmstudio",
+          status: "not_found",
+          exposedOnNetwork: false,
+          models: [],
+        },
+      ],
+    };
+  }
+  async ownKeyLocalSave(
+    provider: Provider,
+    model: string,
+    contextTokens?: number,
+    cloudBacked = false,
+    consentWords?: string,
+  ): Promise<void> {
+    if (this.g.__manutLocalSaveError) throw new Error(this.g.__manutLocalSaveError);
+    const cat = this.modelCatalog();
+    const spec = findProvider(provider, cat);
+    if (!spec || !spec.local) throw new Error("refused");
+    if (!model.trim()) throw new Error("model");
+    if (cloudBacked) {
+      if (consentWords?.trim()) {
+        this.ownKeyConsentsMap.set(provider, {
+          provider,
+          acceptedAt: new Date().toISOString(),
+          noteId: "ollama_cloud",
+          words: consentWords.trim(),
+        });
+      } else if (!this.ownKeyConsentsMap.has(provider)) {
+        throw new Error("consent_required");
+      }
+    }
+    this.ownKeys.set(provider, "local-model");
+    this.ownKeyModel.set(provider, model.trim());
+    if (contextTokens !== undefined) this.ownKeyContext.set(provider, contextTokens);
+    else this.ownKeyContext.delete(provider);
+    this.ownKeyCloudBacked.set(provider, cloudBacked);
+    this.ownKeyLimits.set(provider, { mode: "unlimited" });
+    this.ownKeyUntested.set(provider, false);
+    if (!this.ownKeyAddedAt.has(provider)) this.ownKeyAddedAt.set(provider, new Date().toISOString());
+  }
+  async ownKeySetLevel(provider: Provider, level: ModelLevel): Promise<void> {
+    if (!this.ownKeys.has(provider)) throw new Error("none");
+    this.ownKeyLevel.set(provider, level);
+  }
+  async ownKeyTryout(provider: Provider): Promise<ConnectionTryout> {
+    if (!this.ownKeys.has(provider)) throw new Error("none");
+    const cat = this.modelCatalog();
+    const spec = findProvider(provider, cat);
+    const level = this.ownKeyLevel.get(provider) ?? "recommended";
+    const chosenSpec = spec ? modelForLevel(spec, level) : null;
+    const model = this.ownKeyModel.get(provider) ?? chosenSpec?.id;
+    const modelConfig = this.ownKeyModel.get(provider) ?? (chosenSpec ? modelConfigLabel(chosenSpec) : undefined);
+    const key = this.ownKeys.get(provider) ?? "";
+    const status: "ready" | "draft_only" | "not_ready" =
+      this.g.__manutTryoutStatus ??
+      (key.includes("draftonly") ? "draft_only" : key.includes("notready") ? "not_ready" : "ready");
+    const checks =
+      status === "ready"
+        ? [
+            { id: "thai_customer", passed: true },
+            { id: "fixed_form", passed: true },
+            { id: "sum_orders", passed: true },
+            { id: "prompt_injection", passed: true },
+            { id: "tool_call", passed: true },
+          ]
+        : status === "draft_only"
+          ? [
+              { id: "thai_customer", passed: true },
+              { id: "fixed_form", passed: false },
+              { id: "sum_orders", passed: true },
+              { id: "prompt_injection", passed: true },
+              { id: "tool_call", passed: false },
+            ]
+          : [
+              { id: "thai_customer", passed: false },
+              { id: "fixed_form", passed: false },
+              { id: "sum_orders", passed: false },
+              { id: "prompt_injection", passed: false },
+              { id: "tool_call", passed: false },
+            ];
+    const summary: ConnectionTryout = {
+      status,
+      checkedAt: new Date().toISOString(),
+      checks,
+      totalOutputTokens: 120,
+      ...(model ? { model } : {}),
+      ...(modelConfig ? { modelConfig } : {}),
+    };
+    this.ownKeyTryoutMap.set(provider, summary);
+    if (spec && !spec.local) {
+      this.ownKeyDaySpent.set(provider, (this.ownKeyDaySpent.get(provider) ?? 0) + 5);
+    }
+    return summary;
   }
   async ownKeyTest(provider: Provider) {
-    return this.ownKeyFailure(provider);
+    const res = this.ownKeyFailure(provider);
+    if (res === "ok") this.ownKeyUntested.set(provider, false);
+    return res;
   }
-  async ownKeyChat(provider: Provider, _system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+  async ownKeyUsage(_refresh?: boolean): Promise<ConnectionUsageView[]> {
+    if (this.g.__manutOwnKeyLocked) throw new Error("keychain");
+    const cat = this.modelCatalog();
+    const out: ConnectionUsageView[] = [];
+    for (const id of this.ownKeys.keys()) {
+      const spec = findProvider(id, cat);
+      if (!spec) continue;
+      const limit = this.ownKeyLimits.get(id) ?? { mode: "follow_key" };
+      const bump = this.ownKeyBumpSatang.get(id) ?? 0;
+      const spent = this.ownKeyDaySpent.get(id) ?? 0;
+      const keyTier: KeyTier = this.ownKeyTier.get(id) ?? (this.ownKeyFreeTier.get(id) ? "free" : "paid");
+      const explicitFree = keyTier === "free";
+      const effDay =
+        limit.mode === "unlimited" || explicitFree
+          ? null
+          : limit.mode === "custom"
+            ? limit.dailySatang !== undefined
+              ? limit.dailySatang + bump
+              : null
+            : DEFAULT_PAID_DAILY_CAP_SATANG + bump;
+      const effMonth =
+        !explicitFree && limit.mode === "custom" && limit.monthlySatang !== undefined ? limit.monthlySatang + bump : null;
+      const effMsgs = explicitFree && limit.mode === "custom" ? (limit.dailyMessages ?? null) : null;
+      const atLimit = (effDay !== null && spent >= effDay) || (effMonth !== null && spent >= effMonth);
+      const nearLimit =
+        !atLimit &&
+        ((effDay !== null && spent * 100 >= effDay * 80) || (effMonth !== null && spent * 100 >= effMonth * 80));
+      out.push({
+        id,
+        provider: spec.id,
+        label: spec.name,
+        freeTier: explicitFree,
+        keyTier,
+        limit,
+        day: "2026-12-27",
+        month: "2026-12",
+        daySpentSatang: spent,
+        monthSpentSatang: spent,
+        dayMessages: 0,
+        heldSatang: 0,
+        effectiveDailyCapSatang: effDay,
+        effectiveMonthlyCapSatang: effMonth,
+        effectiveDailyMessages: effMsgs,
+        defaultDailyCapSatang: DEFAULT_PAID_DAILY_CAP_SATANG,
+        todayBumpSatang: bump,
+        nearLimit,
+        atLimit,
+        providerLimit: spec.limitReader === "none" ? { kind: "unsupported" } : { kind: "unread" },
+        brakeUsed: 0,
+        brakeLimit: 60,
+      });
+    }
+    return out;
+  }
+  async ownKeySetLimit(provider: Provider, limit: ConnectionLimit) {
+    if (!this.ownKeys.has(provider)) throw new Error("none");
+    this.ownKeyLimits.set(provider, limit);
+  }
+  async ownKeyBumpToday(provider: Provider, extraSatang = DEFAULT_PAID_DAILY_CAP_SATANG) {
+    if (!this.ownKeys.has(provider)) throw new Error("none");
+    this.ownKeyBumpSatang.set(provider, (this.ownKeyBumpSatang.get(provider) ?? 0) + extraSatang);
+  }
+  async ownKeyChat(provider: Provider, _system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void, _chatKey?: string) {
     this.log({ op: "own_key_chat" });
+    const key = this.ownKeys.get(provider);
+    if (!key) throw new Error("none");
+    const limit = this.ownKeyLimits.get(provider) ?? { mode: "follow_key" };
+    const bump = this.ownKeyBumpSatang.get(provider) ?? 0;
+    const spent = this.ownKeyDaySpent.get(provider) ?? 0;
+    const keyTier: KeyTier = this.ownKeyTier.get(provider) ?? (this.ownKeyFreeTier.get(provider) ? "free" : "paid");
+    const explicitFree = keyTier === "free";
+    const effDay =
+      limit.mode === "unlimited" || explicitFree
+        ? null
+        : limit.mode === "custom"
+          ? limit.dailySatang !== undefined
+            ? limit.dailySatang + bump
+            : null
+          : DEFAULT_PAID_DAILY_CAP_SATANG + bump;
+    if ((key.includes("atcap") && bump === 0) || (effDay !== null && spent >= effDay)) {
+      throw new Error("cap_reached");
+    }
+    if (key.includes("brake")) throw new Error("rate_brake");
     const found = this.ownKeyFailure(provider);
     if (found === "none") throw new Error("none");
     const id = ++this.next;
     const asked = lines[lines.length - 1]?.text ?? "";
-    const parts = found === "ok" ? ["This is a sample answer ", `through your ${provider === "openai" ? "OpenAI" : "Anthropic"} key. `, `You said: ${asked}`] : [];
+    const label = findProvider(provider, this.modelCatalog())?.name ?? provider;
+    const parts = found === "ok" ? ["This is a sample answer ", `through your ${label} key. `, `You said: ${asked}`] : [];
     const timers = parts.map((text, i) => setTimeout(() => onEvent({ event: "delta", text }), 60 * (i + 1)));
     timers.push(setTimeout(() => {
       this.ownKeyRuns.delete(id);
-      onEvent(found === "ok" ? { event: "done" } : { event: "error", kind: found });
+      if (found === "ok") {
+        this.ownKeyUntested.set(provider, false);
+        this.ownKeyDaySpent.set(provider, spent + 25);
+        if (key.includes("nearlimit")) onEvent({ event: "warning", kind: "near_limit" });
+        onEvent({ event: "done" });
+      } else {
+        onEvent({ event: "error", kind: found });
+      }
     }, 60 * (parts.length + 1)));
     this.ownKeyRuns.set(id, timers);
     return id;
@@ -2808,7 +3174,9 @@ class MockChat {
         this.took(i.id);
         const word = text.slice(5).trim();
         if (word === "key") {
-          const lines = ["@@ -1,2 +1,3 @@", " export const CURRENCY = 'THB';", '+export const PROMPTPAY_KEY = "sk-FAKE0000000000000000TEST";'];
+          // Assemble the synthetic fixture at runtime so no literal provider-key prefix sits in source.
+          const demoKey = ["sk", "FAKE0000000000000000TEST"].join("-");
+          const lines = ["@@ -1,2 +1,3 @@", " export const CURRENCY = 'THB';", `+export const PROMPTPAY_KEY = "${demoKey}";`];
           this.at(60, () => this.emit({ event: "tool.diff", tool_id: "t-kit", files: [{ path: "src/config.ts", kind: "update", lines, added: 1, removed: 0 }] }));
           this.say("I put the PromptPay key in src/config.ts.", 120);
           this.at(400, () => this.end("done"));

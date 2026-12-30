@@ -48,6 +48,7 @@
 //   `sentOnFrom`, and hides the reach block of an answer to a message that carried the note (`noted`), since its card was the place for it.
 import { decodeRequest, toKnownRequest } from "@manut/approval-core";
 import { HISTORY_VERSION } from "@manut/agent-events";
+import { recordDurableThread } from "../../app/durableThreads";
 import { dayTime } from "../../app/time";
 import { decodeHistoryEntries, historyEntriesToMsgs, type HistoryEntryV1, type HistoryOverlay } from "../historyReader";
 import { t } from "../../i18n";
@@ -91,6 +92,7 @@ const PER_HOUR = 60;
 export const MAX_FILE_CHARS = 20_000;
 const MAX_FILE_NAME_CHARS = 120;
 const MAX_THREAD_FILES = 10;
+const MAX_TASK_FILES = 500;
 /** The most files held at once: the composer's own limit (attachFiles.ts), so memory stays bounded whatever a page asks. */
 const MAX_HELD_FILES = 20;
 /** What a file's name never keeps, since the API's fence names it on one line between double quotes: every control character, line
@@ -1008,7 +1010,8 @@ export class BuddyChat {
    *  message gives it its id on the API, so it is announced too: the list re-reads and the row gets its link (Copy link). Its announcement
    *  carries the conversation's `session`, because an unscoped one is read as the main chat's own and would make this conversation the main one. */
   private toldOf(conv: Conversation, at: { bot: string; session?: string }): void {
-    this.link.emit({ event: "thread.added", ...at, thread: conv.id, title: conv.title });
+    const link = conv.api !== null && conv.id !== conv.api ? { workspace: conv.shop, chat: conv.api } : undefined;
+    this.link.emit({ event: "thread.added", ...at, thread: conv.id, title: conv.title, ...(link ? { link } : {}) });
   }
 
   /** The removal itself, once the conversation's own messages are done: the shop is checked again (the person may have stopped owning it
@@ -1058,6 +1061,7 @@ export class BuddyChat {
     const conv: Conversation = was ? Object.assign(was, said) : { id, key: null, titleVer: 0, ...said };
     this.convs.set(id, conv);
     this.byApi.set(view.id, id);
+    if (id !== view.id) recordDurableThread(shop, TEAM, id, view.id);
     return conv;
   }
 
@@ -1135,6 +1139,8 @@ export class BuddyChat {
         return said(t("rt.chat.fileTooLong", { max: num(json.maxChars) ?? MAX_FILE_CHARS }));
       case "files_full":
         return said(t("rt.chat.filesFull", { max: num(json.maxFiles) ?? MAX_THREAD_FILES }));
+      case "chat_files_full":
+        return said(t("rt.chat.chatFilesFull", { max: num(json.maxFiles) ?? MAX_TASK_FILES }));
       case "invalid_file":
         return said(t("rt.chat.fileRefused"));
       case "unsupported_file":

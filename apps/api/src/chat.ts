@@ -86,6 +86,7 @@ import {
 import { usableFacts } from "./memory";
 import type { ChatAttachment } from "./model-attachment";
 import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
+import { isCharacterMemberId, NO_MEMBER, type ModelMember } from "./model-members";
 import { isRequestKey } from "./model-meter";
 import { gatewaySettings, MODEL_PRICES, priceOf } from "./model-price";
 import type { ModelProvider } from "./model-provider";
@@ -419,8 +420,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
 
   const now = options.now ?? Date.now;
   const sentAtMs = now();
+  const fileBytes = textFile !== undefined ? new TextEncoder().encode(textFile.text).byteLength : 0;
   const admitted = await chatWrite(env, caller.shop, "/chat/admit",
-    { thread, nowMs: sentAtMs, ...(file !== undefined ? { withFile: true } : {}), ...(body.press !== undefined ? { press: body.press } : {}) })
+    { thread, nowMs: sentAtMs, ...(file !== undefined ? { withFile: true, fileBytes } : {}), ...(body.press !== undefined ? { press: body.press } : {}) })
     .catch(() => null);
   const refused = await admitRefusal(admitted);
   if (refused) return refused;
@@ -450,7 +452,8 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   // holds it at its measure and puts the material line and the block before the words. The request lives for this call only.
   const modelRequest = media === undefined ? built.request : { ...built.request,
     messages: built.request.messages.map((one, index, all) => index === all.length - 1 ? { ...one, attachment: media.attachment } : one) };
-  const answered = await callModel(env, caller.shop, "manut_chat", modelRequest, options);
+  const member: ModelMember = character && isCharacterMemberId(character.id) ? character.id : "manut";
+  const answered = await callModel(env, caller.shop, "manut_chat", member, modelRequest, options);
   if (!answered.ok) return gatewayRefusal(answered);
 
   // What is kept of the message: the owner's words alone, masked, with the title of the conversation they were sent on from if
@@ -462,7 +465,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     ...(sentOnFrom !== undefined ? { sentOnFrom } : {}),
     ...(body.note !== undefined ? { noted: true } : {}),
     ...(file !== undefined ? { file } : {}),
-    ...(unstarted !== undefined && hasUnstartedMark(unstarted) ? { unstarted } : {}),
+    ...(unstarted !== undefined && hasUnstartedMark(unstarted)
+      ? { unstarted, ...(body.press !== undefined ? { press: body.press } : {}) }
+      : {}),
     sentAtMs,
     seenAtMs,
     answer: [...maskSecrets(answered.text)].slice(0, MAX_ANSWER_CHARS).join(""),
@@ -832,7 +837,7 @@ async function generateThreadTitle(request: Request, url: URL, env: ChatEnv, fla
     await released?.body?.cancel();
     return stillConsented === null ? json({ error: "chat_unavailable" }, 503) : json({ error: "consent_required" }, 403);
   }
-  const answered = await callModel(env, caller.shop, "manut_chat", {
+  const answered = await callModel(env, caller.shop, "manut_chat", NO_MEMBER, {
     model: CHAT_MODEL,
     maxOutputTokens: TITLE_MAX_OUTPUT_TOKENS,
     system,

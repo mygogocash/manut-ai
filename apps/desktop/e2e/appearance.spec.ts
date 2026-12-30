@@ -66,10 +66,11 @@ test("defaults: the manut colours, the Chat board's look (an answer on the page)
   await expect(html).toHaveAttribute("data-palette", "manut");
   await expect(html).toHaveAttribute("data-bubbles", "open");
   await expect(html).toHaveAttribute("data-text", "medium");
-  // item 85f: the answer in the serif at 17px / 1.65 with no bubble; the person's message alone in one, at 15px / 1.5
+  await expect(html).toHaveAttribute("data-font", "manut");
+  // default reading stack (Mitr / IBM Plex Sans Thai) at 17px / 1.65 with no bubble; the person's message alone in one, at 15px / 1.5
   expect(await css(page, "bubble-bot", "font-size")).toBe("17px");
   expect(parseFloat(await css(page, "bubble-bot", "line-height"))).toBeCloseTo(17 * 1.65, 1);
-  expect(await css(page, "bubble-bot", "font-family")).toMatch(/^"Source Serif 4", "Noto Serif Thai", Georgia, serif$/);
+  expect(await css(page, "bubble-bot", "font-family")).toMatch(/^"?Mitr"?, "?IBM Plex Sans Thai"?,/);
   expect(await css(page, "bubble-bot", "background-color")).toBe("rgba(0, 0, 0, 0)");
   expect(await css(page, "bubble-user", "font-size")).toBe("15px");
   expect(await css(page, "bubble-user", "line-height")).toBe("22.5px");
@@ -163,7 +164,7 @@ test("text size moves answers, messages and the composer a step along the board'
     text: "largest",
     width: "medium",
     faces: "move",
-    font: "system",
+    font: "manut",
     v: 2,
   });
   await page.evaluate(() => sessionStorage.setItem("kept", "1"));
@@ -174,12 +175,15 @@ test("text size moves answers, messages and the composer a step along the board'
   await expect(page.locator("html")).toHaveAttribute("data-text", "largest");
 });
 
-test("the font is the computer's own until chosen, then changes the whole app and stays after a reload (item 99e)", async ({ page }) => {
+test("the font is Manut until chosen, then changes the whole app and stays after a reload (item 99e)", async ({ page }) => {
   await open(page);
   const body = () => page.evaluate(() => getComputedStyle(document.body).fontFamily);
-  await expect(page.locator("html")).toHaveAttribute("data-font", "system");
-  expect(await body()).not.toContain("Geist");
+  await expect(page.locator("html")).toHaveAttribute("data-font", "manut");
+  expect(await body()).toMatch(/^"?Mitr"?, "?IBM Plex Sans Thai"?,/);
   await appearance(page);
+  await page.getByTestId("font-seg").getByRole("radio", { name: "System" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-font", "system");
+  expect(await body()).not.toContain("Mitr");
   await page.getByTestId("font-seg").getByRole("radio", { name: "Geist" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-font", "geist");
   expect(await body()).toMatch(/^"?Geist"?,/);

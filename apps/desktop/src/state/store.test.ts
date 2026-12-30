@@ -5,6 +5,7 @@ import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KE
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import type { ResumeSnap } from "../app/resume";
+import { durableThreadId, resetDurableThreads } from "../app/durableThreads";
 import { replayTarget } from "../chat/parts/turnEnd";
 import { AddUnsure } from "./teamAdd";
 import { TEAM_WRITE_WAIT_MS } from "./createStore";
@@ -1905,6 +1906,7 @@ describe("store", () => {
     const makeBridge = (opts: {
       currentShop: string | null;
       shopsFail?: boolean;
+      threadsFail?: boolean;
       threads: { thread: string; title: string }[];
       openMissing?: boolean;
       holdThreads?: Promise<void>;
@@ -1926,6 +1928,7 @@ describe("store", () => {
         if (op === "thread.list") {
           opts.onThreadList?.();
           if (opts.holdThreads) await opts.holdThreads;
+          if (opts.threadsFail) throw { code: "offline", message: "offline" };
           return {
             threads: opts.threads.map((t) => ({ thread: t.thread, title: t.title, cwd: "", started_at: T0 / 1000, running: false, needs: false, message_count: 2, kind: "chat" })),
           };
@@ -1949,33 +1952,49 @@ describe("store", () => {
     expect(s1.getState()).toMatchObject({ selectedBot: "kami", ui: { view: "chat", thread: "cht-1" } });
     expect(s1.getState().chats["fold:kami:cht-1"]?.loaded).toBe(true);
 
-    // 2. Different workspace: never opens another workspace's thread; opens Home.
+    // 2. Different workspace: never opens another workspace's thread; opens Home and clears pendingThreadRestore.
     const otherShop = makeBridge({ currentShop: "shop-b", threads: [{ thread: "cht-1", title: "Other" }] });
     const s2 = createStore(otherShop.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
     await s2.actions.init();
     expect(s2.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s2.pendingThreadRestore()).toBeNull();
     expect(otherShop.calls.filter((c) => c.op === "thread.open")).toEqual([]);
 
-    // 3. Practice / deleted chat (not in thread.list after restart): opens Home, never main chat.
+    // 3. Practice / deleted chat (not in thread.list after restart): opens Home, never main chat, and clears pendingThreadRestore.
     const gone = makeBridge({ currentShop: "shop-a", threads: [] });
     const s3 = createStore(gone.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
     await s3.actions.init();
     expect(s3.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s3.pendingThreadRestore()).toBeNull();
     expect(gone.calls.filter((c) => c.op === "thread.open")).toEqual([]);
 
-    // 4. shops.list failed: workspace cannot be verified (even when the snapshot had no shop), so fail safe to Home.
+    // 4. shops.list failed transiently: stays on Home in UI, preserves pendingThreadRestore until user navigates or signs out.
     const failedShops = makeBridge({ currentShop: "shop-a", shopsFail: true, threads: [{ thread: "cht-1", title: "Saved chat" }] });
     const { shop: _noShop, ...noShopResume } = baseResume;
     const s4 = createStore(failedShops.bridge, { now: () => T0, resume: () => noShopResume, hiddenBots: () => [] });
     await s4.actions.init();
     expect(s4.getState().ui).toMatchObject({ view: "home", thread: null });
     expect(failedShops.calls.filter((c) => c.op === "thread.open")).toEqual([]);
+    expect(s4.pendingThreadRestore()).toEqual({ bot: "kami", thread: "cht-1" });
+    // Navigating away clears pendingThreadRestore immediately.
+    s4.actions.openPage("needs");
+    expect(s4.pendingThreadRestore()).toBeNull();
 
-    // 5. Thread vanished between thread.list and thread.open (thread_not_found): falls back to Home.
+    // 4b. thread.list failed transiently while workspace matched: stays on Home with pendingThreadRestore active, cleared on sign-out.
+    const failedThreads = makeBridge({ currentShop: "shop-a", threadsFail: true, threads: [] });
+    const s4b = createStore(failedThreads.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
+    await s4b.actions.init();
+    expect(s4b.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s4b.pendingThreadRestore()).toEqual({ bot: "kami", shop: "shop-a", thread: "cht-1" });
+    s4b.dispatch({ type: "drafts.cleared" });
+    expect(s4b.pendingThreadRestore()).toBeNull();
+
+    // 5. Thread vanished between thread.list and thread.open (thread_not_found): falls back to Home with no pendingThreadRestore.
     const vanished = makeBridge({ currentShop: "shop-a", threads: [{ thread: "cht-1", title: "Saved chat" }], openMissing: true });
     const s5 = createStore(vanished.bridge, { now: () => T0, resume: () => baseResume, hiddenBots: () => [] });
     await s5.actions.init();
     expect(s5.getState().ui).toMatchObject({ view: "home", thread: null });
+    expect(s5.pendingThreadRestore()).toBeNull();
 
     // 6. Person clicks another page while boot is waiting on threads: never yanked back into cht-1 and never calls thread.open.
     let release!: () => void;
@@ -2016,6 +2035,26 @@ describe("store", () => {
     await booting7;
     expect(s7.getState().ui).toMatchObject({ view: "home", thread: null });
     expect(s7.getState().chats["fold:kami:cht-1"]).toBeUndefined();
+
+    // 8. thread.added with link synchronously patches row.link and records durableThreadId before thread.list finishes.
+    resetDurableThreads();
+    const s8Bridge = makeBridge({ currentShop: "shop-a", threads: [{ thread: "chat-new-sync-1", title: "Fresh" }] });
+    const s8 = createStore(s8Bridge.bridge, { now: () => T0, hiddenBots: () => [] });
+    await s8.actions.init();
+    s8Bridge.emit({
+      event: "thread.added",
+      bot: "kami",
+      session: "chat-new-sync-1",
+      thread: "chat-new-sync-1",
+      title: "Fresh",
+      link: { workspace: "shop-a", chat: "cht-sync-1" },
+    } as unknown as BridgeEvent);
+    expect(s8.getState().threads.kami?.find((r) => r.thread === "chat-new-sync-1")?.link).toEqual({
+      workspace: "shop-a",
+      chat: "cht-sync-1",
+    });
+    expect(durableThreadId("shop-a", "kami", "chat-new-sync-1")).toBe("cht-sync-1");
+    resetDurableThreads();
   });
 
   it("Home is a menu page: Settings opened from it returns to it", () => {

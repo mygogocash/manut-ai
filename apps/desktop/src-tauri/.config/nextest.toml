@@ -1,0 +1,21 @@
+# Cargo nextest configuration for the desktop Rust workspace (`apps/desktop/src-tauri`).
+# Placed at the Cargo workspace root so `cargo nextest` discovers it automatically when run
+# with `working-directory: apps/desktop/src-tauri`.
+
+[profile.ci]
+fail-fast = false
+# The idle daemon integration test sleeps for 60s by design, so warn at 60s and terminate only after 4 periods (240s).
+slow-timeout = { period = "60s", terminate-after = 4 }
+retries = 0
+status-level = "fail"
+final-status-level = "flaky"
+
+# On macOS CI runners, live Apple Vision OCR tests execute inside a 3-vCPU VM where E5RT falls back to CPU
+# compilation against the strict 1s production picture-link budget. Under cargo-nextest each test runs in its
+# own OS process, so in-process mutexes cannot prevent sibling test processes from starving CPU during Vision
+# scans. Reserve all CPU slots for these two tests on macOS only so they run exclusively without relaxing
+# production timeouts.
+[[profile.ci.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'test(=computer::c6_tests::sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap) | test(=computer::c6_tests::clean_window_comes_back_unpainted_in_look_and_snap)'
+threads-required = "num-cpus"

@@ -8,9 +8,9 @@ export interface BotModel {
   provider: string;
 }
 
-/** The drawing's type, in the app's own font: a title in 13px medium, every other line in 12px, on 18px lines.
- *  runs.css sets the same two on `.bx-title` and `.bv`. */
-const FONT = { title: "500 13px var(--font)", text: "400 12px var(--font)" };
+/** The drawing's type, in the app's own font: a title in var(--fs-13) medium, every other line in var(--fs-12), matching
+ *  runs.css `.bx-title` and `.bv` so layout measurements stay in step with `--type-fit` and `--ui-scale`. */
+const FONT = { title: "500 var(--fs-13) var(--font)", text: "400 var(--fs-12) var(--font)" };
 /** The panel shows this many rows of a long frontier before "Show all". */
 export const PANEL_CAP_ROWS = 8;
 /** The Dependencies list shows this many rows (one per node that waits) before "Show all". */
@@ -31,8 +31,9 @@ const widths = new Map<string, number>();
 let probe: HTMLSpanElement | null = null;
 /** A text's width in the drawing's font, measured where it is drawn (estimated without a DOM). */
 export const measureText: Measure = (text, font) => {
-  if (typeof document === "undefined") return estimate(text, font);
-  const key = `${font}\n${text}`;
+  if (typeof document === "undefined" || !document.body) return estimate(text, font);
+  const d = document.documentElement.dataset;
+  const key = `${d.font ?? ""}|${d.text ?? ""}|${font}\n${text}`;
   let w = widths.get(key);
   if (w === undefined) {
     if (!probe?.isConnected) {
@@ -43,6 +44,7 @@ export const measureText: Measure = (text, font) => {
     probe.style.cssText = `position:fixed;left:-9999px;top:0;visibility:hidden;white-space:pre;font:${FONT[font]}`;
     probe.textContent = text;
     w = probe.getBoundingClientRect().width;
+    if (text.length > 0 && (!Number.isFinite(w) || w <= 0)) return estimate(text, font);
     if (widths.size > 5000) widths.clear();
     widths.set(key, w);
   }

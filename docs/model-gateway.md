@@ -208,12 +208,14 @@ email sending is off. The crossing is noted, logged and listed.
 ## The metering record
 
 One record per call, stored under the shop: `id`, `at` (when the budget was reserved), `model`, `feature` (what made
-the call, below), `inputTokens`, `outputTokens`, `millisatang`, `satang` (rounded up, for reading) and `outcome` (`ok`,
-`failed`, `unreadable` or `abandoned`). Token counts are zero for the last three. Each month also keeps a total:
-millisatang spent, calls by outcome, `refused`, tokens, the cap it was last measured against (`capSatang`), its
-`crossings` of it, and its spend by feature (`features`). The records
-are metadata only. No prompt or answer text is ever sent to the ledger, and a test checks that the export holds
-neither.
+the call, below), `member` (which team member made the call, below), `inputTokens`, `outputTokens`, `millisatang`,
+`satang` (rounded up, for reading) and `outcome` (`ok`, `failed`, `unreadable` or `abandoned`). Token counts are zero
+for the last three. Each month also keeps a total: millisatang spent, calls by outcome, `refused`, tokens, the cap it
+was last measured against (`capSatang`), its `crossings` of it, its spend by feature (`features`) and its spend by team
+member (`members`). The records are metadata only: no prompt, answer text or separate display name is stored in the
+ledger (note that a custom character id `ch-<slug>-<hex>` embeds up to 18 slugified letters of its original name and
+stays in historical records and exports after the character is removed), and a test checks that the export holds no
+prompts or answers.
 
 ### Spend by feature (item 304f)
 
@@ -234,14 +236,42 @@ before, or written by a Worker from before) reads as `before_features` too, neve
 was not, and the next settle writes those shares as they read. A share under a name no longer on the list reads as
 `before_features` as well.
 
-Tenant export includes the meter as `model`: `{ capOverride, months, calls, holds }`, each month with its cap and
-crossings. Tenant deletion wipes it with the rest of the TenantObject, before the tombstone, along with the notice
-waiting to be sent, and clears the object's alarm; AuthObject's row goes with the registry row, last.
+### Spend by member (item 412)
+
+Every caller of the gateway also names which team member made the call in server code (`apps/api/src/model-members.ts`),
+never from a client-supplied `member` body field: in chat it follows the per-message `body.characterId` validated
+fail-closed against `/routines/team/characters` (or `manut`), and in jobs it follows the server-side `TaskObject`
+`executorId`. Valid caller values are a built-in
+roster id (`manut`, `nam`, `pim`, `ton`, `kit`), a workspace character id (`ch-...`, verified against the workspace's
+live `team.characters` inside `reserve`'s transaction before anything is held), or `no_member` for a utility call no
+team member made (a chat's title, reading a routine's words, or a non-team test executor). `callModel`, `callModelNamed`
+and `streamModel` take `member` as a required argument right after `feature`, so a new caller without one does not
+compile; an unknown member, a character id not on the workspace's team, or `before_members` is refused with 400
+`invalid_request` before anything is held.
+
+Each month keeps one share per member (`members`), `{ spentMillisatang, calls }`, written inside the same `close`
+transaction as `features` and the month's totals, so both breakdowns always add up to `spentMillisatang` and to the
+month's ended calls. The workspace cap stays one cap for the whole workspace, with no per-member cap and no change to
+holds, refusals or alerts. Service-paid gateway spend and a person's own-key desktop spend are metered separately and
+never added together. A record, a hold or a month written before item 412 has no `member`: it reads and settles as
+`before_members`, a reading-only bucket no caller can name, and any unrecognised stored member share folds into
+`before_members` on read. If a character is deleted while a call is in flight, its already-held call still settles to
+that character's share, while any new reservation for that character is refused 400.
+
+**Atomic deploy and rollback:** deploying item 412 (and any rollback to a pre-412 Worker version) must move 100% of API
+traffic atomically rather than using a gradual or canary split, because `reserve` refuses reservations that omit
+`member` with 400 `invalid_request` (no money is lost, but mixed-version traffic would fail calls).
+
+Tenant export includes the meter as `model`: `{ capOverride, months, calls, holds }`, each month with its cap,
+crossings, `features` and `members` (member ids only, no separate display names; custom character ids `ch-<slug>-<hex>`
+retain up to 18 slugified letters of their original name in historical records and exports after removal). Tenant
+deletion wipes it with the rest of the TenantObject, before the tombstone, along with the notice waiting to be sent,
+and clears the object's alarm; AuthObject's row goes with the registry row, last.
 
 ## Calling a model from code
 
 ```ts
-const result = await callModel(env, tenant, "manut_chat", {
+const result = await callModel(env, tenant, "manut_chat", "manut", {
   model: "claude-haiku-5-5",
   system: "You are Nam, the shop's sales chat.",
   messages: [{ role: "user", content: "มีไซซ์ M ไหมคะ" }],
@@ -306,14 +336,17 @@ A shop's spend, cap and calls for one Bangkok month: the current one, unless `mo
   "tokens": { "input": 2000, "output": 1000 },
   "crossings": [],
   "byFeature": [{ "feature": "manut_chat", "spentSatang": 49, "spentMillisatang": 49000, "calls": 2 }],
+  "byMember": [{ "member": "manut", "spentSatang": 49, "spentMillisatang": 49000, "calls": 2 }],
   "calls": [{ "id": "call-…", "at": "2026-11-23T03:00:01.000Z", "model": "claude-sonnet-5-5", "feature": "manut_chat",
-              "inputTokens": 1000, "outputTokens": 500, "millisatang": 24500, "satang": 25, "outcome": "ok" }],
+              "member": "manut", "inputTokens": 1000, "outputTokens": 500, "millisatang": 24500, "satang": 25, "outcome": "ok" }],
   "holds": []
 }
 ```
 
 `byFeature` lists the month's spend by feature ("Spend by feature"), only the features that made a call, in the list's
-order with `before_features` last: each share's exact `spentMillisatang`, which add up to the month's, and its
+order with `before_features` last; `byMember` lists the month's spend by team member ("Spend by member"), in roster
+order (`manut`, `nam`, `pim`, `ton`, `kit`), then custom characters alphabetically, then `no_member`, with
+`before_members` last. In both arrays each share has its exact `spentMillisatang`, which add up to the month's, and its
 `spentSatang` rounded up, so the rounded shares can add up to a satang or two more than the rounded whole, never less.
 `calls` lists the month's newest 200 records first. `holds` lists the reservations still open, each with its
 `worstMillisatang` and when it `expiresAt`. `crossings` lists the thresholds the month's charged spend has reached,

@@ -30,7 +30,7 @@
   align-items: stretch;
   margin-left: calc(var(--th-x) + var(--th-elbow));
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--rad);
   cursor: pointer;
   transition: background-color var(--tr-hover), border-color var(--tr-hover);
 }
@@ -52,7 +52,7 @@
   width: calc(var(--th-elbow) - 1px);
   border-left: 1px solid var(--th-line);
   border-bottom: 1px solid var(--th-line);
-  border-bottom-left-radius: 5px;
+  border-bottom-left-radius: var(--rad-xs, var(--rad-sm));
   pointer-events: none;
 }
 .th-open {
@@ -66,7 +66,7 @@
   row-gap: 1px;
   align-items: center;
   padding: 5px 8px;
-  border-radius: 7px;
+  border-radius: var(--rad);
   text-align: left;
   font-size: var(--fs-12);
   color: var(--body);
@@ -281,7 +281,7 @@
   padding: 10px;
   background: var(--pop);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--rad-sm);
   font-size: var(--fs-12);
   color: var(--body);
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.22);
@@ -398,7 +398,7 @@
   padding: 0;
   border: 0;
   /* matches the team face's rounded square (.ui-av) so overlapping faces read as AI members, never people */
-  border-radius: 22.5%;
+  border-radius: 30%;
   display: grid;
   place-items: center;
   background: var(--main);

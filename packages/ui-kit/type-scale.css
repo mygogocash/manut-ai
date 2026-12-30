@@ -1,9 +1,15 @@
-/* The shared typography scale (items 303, 335a and 326c): every step from 11px to 17px multiplied by --ui-scale, so a host's
-   text-size preference on <html> (`data-text="small"`, `"large"` or `"largest"`) moves controls and screens together
-   (small 14/15, large 17/15, largest 1.25). Hosts that also need desktop legacy steps under 11px define only those beside this import. */
+/* The shared typography scale (items 303, 335a, 326c, and New Look N2+N3):
+   - Every numeric step from --fs-11 through --fs-17 multiplies by --ui-scale so a host's text-size preference on <html>
+     (`data-text="small"`, `"large"` or `"largest"`) moves controls and screens together (small 14/15, large 17/15, largest 1.25).
+   - `--type-fit` is font-dependent: `1` for system, Geist and Source Serif 4 (preserving a system-font user's existing
+     sizing), and `1.0833` (13/12) for the Manut font (`data-font="manut"`), lifting 12px steps to the 13px minimum floor
+     while leaving long-form chat (`--fs-msg` 15px) and reading (`--fs-read` 17px) at their own sizes.
+   - Named design type-scale roles (`--fs-*` and `--lh-*`) encode the New Look type groups with the 13px floor enforced
+     everywhere (including `--fs-initial`), cut-off lines at `line-height: 1.5`, and Thai wrapping at `1.4` or higher. */
 
 :root {
   --ui-scale: 1;
+  --type-fit: 1;
   --fs-11: calc(11px * var(--ui-scale));
   --fs-11-5: calc(11.5px * var(--ui-scale));
   --fs-12: calc(12px * var(--ui-scale));
@@ -14,6 +20,60 @@
   --fs-15: calc(15px * var(--ui-scale));
   --fs-16: calc(16px * var(--ui-scale));
   --fs-17: calc(17px * var(--ui-scale));
+
+  /* Named design type scale (New Look N3, 13px minimum floor enforced). */
+  --fs-brand-display: 72px;
+  --lh-brand-display: 1.2;
+  --fs-sheet-title: 44px;
+  --lh-sheet-title: 1.4;
+  --fs-greeting: 36px;
+  --lh-greeting: 1.4;
+  --fs-figure: 28px;
+  --lh-figure: 1.2;
+  --fs-said: 28px;
+  --lh-said: 1.4;
+  --fs-section: calc(21.5px * var(--ui-scale));
+  --lh-section: 1.5;
+  --fs-consequence: calc(18.5px * var(--ui-scale));
+  --lh-consequence: 1.4;
+  --fs-reading: calc(17px * var(--ui-scale));
+  --lh-reading: 1.65;
+  --fs-ask: calc(15px * var(--ui-scale));
+  --lh-ask: 1.5;
+  --fs-body: calc(15px * var(--ui-scale));
+  --lh-body: 1.5;
+  --fs-label: calc(14px * var(--ui-scale));
+  --lh-label: 1.5;
+  --fs-note: calc(13.5px * var(--ui-scale));
+  --lh-note: 1.5;
+  --fs-tag: calc(13px * var(--ui-scale));
+  --lh-tag: 1.5;
+  --fs-initial: calc(13px * var(--ui-scale));
+  --lh-initial: 1.5;
+  --fs-code: calc(13px * var(--ui-scale));
+  --lh-code: 1.6;
+
+  /* Line-height guards for Thai diacritics: truncated single lines stay at 1.5; wrapped Thai paragraphs stay >= 1.4. */
+  --lh-cut: 1.5;
+  --lh-thai-wrap: 1.4;
+}
+
+:root[data-font="manut"] {
+  --type-fit: 1.0833;
+  --fs-12: calc(12px * var(--type-fit) * var(--ui-scale));
+  --fs-12-5: calc(12.5px * var(--type-fit) * var(--ui-scale));
+  --fs-13: calc(13px * var(--type-fit) * var(--ui-scale));
+  --fs-13-5: calc(13.5px * var(--type-fit) * var(--ui-scale));
+  --fs-14: calc(14px * var(--type-fit) * var(--ui-scale));
+  --fs-15: calc(15px * var(--type-fit) * var(--ui-scale));
+  --fs-16: calc(16px * var(--type-fit) * var(--ui-scale));
+  --fs-17: calc(17px * var(--type-fit) * var(--ui-scale));
+}
+
+:root[data-font="system"],
+:root[data-font="geist"],
+:root[data-font="serif"] {
+  --type-fit: 1;
 }
 
 :root[data-text="small"] {

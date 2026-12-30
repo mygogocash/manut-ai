@@ -1,1 +1,3 @@
-body{margin:0}
+/* Shared web root defaults: inherit the public design font token (--font when set, else ui-kit's --aui-font)
+   and keep Thai-safe 1.5 line height without redefining any shared kit token values. */
+body{margin:0;font-family:var(--font,var(--aui-font));line-height:1.5}

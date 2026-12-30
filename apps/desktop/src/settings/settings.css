@@ -274,6 +274,21 @@
   color: var(--aui-muted);
   margin: 4px 10px 8px;
 }
+/* Monthly spend by feature and by team member side by side under the allowance row (item 412). */
+.st-spend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 16px;
+  padding: 6px 14px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.st-spend-grid > .st-note {
+  margin: 0;
+}
+.st-spend-grid > .st-note ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
 /* Manut AI's notification pre-prompt and off-status lines under "Notify me" (item 237v). */
 .st-notify-wrap.empty {
   display: contents;
@@ -591,13 +606,13 @@
 .be-av-wrap {
   flex: none;
 }
-/* The picture button is the face's own tile, a rounded square with the mark's corner (22.5%, face.css), not a circle
+/* The picture button is the face's own tile, a rounded square with the portrait corner (30%, face.css), not a circle
    (item 85i: the faces of item 85e are square). */
 .be-av {
   position: relative;
   width: 64px;
   height: 64px;
-  border-radius: 22.5%;
+  border-radius: 30%;
   padding: 0;
   outline-offset: 3px;
 }
@@ -607,7 +622,7 @@
 .be-av-cover {
   position: absolute;
   inset: 0;
-  border-radius: 22.5%;
+  border-radius: 30%;
   display: grid;
   place-items: center;
   color: #fff;
@@ -1061,7 +1076,7 @@ select.vc-select:disabled {
 .bc-desc {
   font-size: var(--fs-13);
   color: var(--body);
-  line-height: 1.4;
+  line-height: 1.5;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1177,7 +1192,7 @@ select.vc-select:disabled {
 /* "Soon" tag for features that are not in this version yet, and keyboard keys */
 .st-soon {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--rad-xs, var(--rad-sm));
   font-size: var(--fs-12);
   font-weight: 600;
   color: var(--aui-muted);
@@ -1188,7 +1203,7 @@ select.vc-select:disabled {
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--rad-sm);
   background: var(--raise2);
   box-shadow: inset 0 -1px 0 var(--line-strong);
   color: var(--ink);

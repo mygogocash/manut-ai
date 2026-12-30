@@ -95,6 +95,8 @@ export interface Row {
   label: string;
   /** a quiet second line or tail (who a chat is with) */
   hint?: string;
+  /** when the chat last moved (e.g. "14:02" today or the day label), shown quietly beside `hint` */
+  when?: string;
   /** Search terms in addition to the visible title, such as a lane's branch. */
   keywords?: string[];
   /** the row's icon, from the brand's set: every row of the command menu has one before its word (the canvas's Search
@@ -119,11 +121,11 @@ export interface Row {
 
 /** Each page's icon, the drawing its row has in the side menu (sidebar/menuIcons.tsx). */
 const MENU_ICON: Record<MenuRow, IconName> = {
-  new: "pencil",
+  new: "message-plus",
   needs: "inbox",
   team: "users",
   code: "code",
-  artifacts: "folder",
+  artifacts: "grid",
   customize: "sliders",
   history: "clock",
 };
@@ -142,14 +144,23 @@ const MENU_WORDS: Record<MenuRow, Key> = {
 /** What finds Library besides its name (item 381b): the name it had until then, which other AI apps use too, and its page's title. */
 const libraryWords = (): string[] => ["Artifacts", t("made.title")];
 
+/** What finds Customize besides its name: the real tabs it currently holds (Memory and Connections). */
+const customizeWords = (): string[] => [t("customize.tab.memory"), t("customize.tab.connections")];
+
 /** "Go to": every page of the side menu and of its More, then every Settings page, by the names the app already shows. History,
  *  which the sidebar no longer lists (item 323), is one of them. */
 export function goRows(c: PaletteCtx): Row[] {
-  const pages: Row[] = MENU_ROWS.map((row) => ({ id: `go:${row}`, label: t(MENU_WORDS[row]), ...(row === "artifacts" ? { keywords: libraryWords() } : {}), icon: MENU_ICON[row], run: () => c.openPage(rowPage(row)) }));
+  const pages: Row[] = MENU_ROWS.map((row) => ({
+    id: `go:${row}`,
+    label: t(MENU_WORDS[row]),
+    ...(row === "artifacts" ? { keywords: libraryWords() } : row === "customize" ? { keywords: customizeWords() } : {}),
+    icon: MENU_ICON[row],
+    run: () => c.openPage(rowPage(row)),
+  }));
   // More's two pages that are not menu pages, named as More names them and found by their pages' own titles too
   const more: Row[] = [
-    ...(c.openActivity ? [{ id: "go:activity", label: t("menu.activity"), keywords: [t("act.title")], icon: "clock" as const, run: () => c.openActivity!() }] : []),
-    ...(c.openAutomations ? [{ id: "go:automations", label: t("menu.automations"), keywords: [t("auto.title")], icon: "rotate-cw" as const, run: () => c.openAutomations!() }] : []),
+    ...(c.openActivity ? [{ id: "go:activity", label: t("menu.activity"), keywords: [t("act.title")], icon: "list" as const, run: () => c.openActivity!() }] : []),
+    ...(c.openAutomations ? [{ id: "go:automations", label: t("menu.automations"), keywords: [t("auto.title")], icon: "clock" as const, run: () => c.openAutomations!() }] : []),
   ];
   const settings = t("set.title");
   // each Settings page by the icon its entry in Settings' list leads with (item 122); a member's page by Settings' own

@@ -33,6 +33,7 @@ import { listText, t } from "../../i18n";
 import { agentDef, INSTALL, type AgentId, type AgentInfo, type BuiltinId } from "../../sessions/agents";
 import type { BuddyChatInput, BuddyHost, ChatEvent } from "../../sessions/host";
 import { parseCommands, type AgentCommand } from "../../chat/parts/commands";
+import { registerBuddyComputerChat } from "../../computer/computerRun";
 
 /** What answers Buddy now, as the model line names it: the agent's name, or that there is none. */
 export interface BuddyWho {
@@ -191,6 +192,7 @@ const STEPS: ReadonlySet<string> = new Set<BuddyStep>(["delta", "thinking", "sta
 /** What one answer tells the runtime, for its own turn. */
 export interface BuddyOut {
   step(event: BuddyStep, fields: Record<string, unknown>): void;
+  /** Emits the answer to the chat. `omitFromHistory` keeps it visible on screen while omitting the turn from future model context. */
   say(text: string, options?: { omitFromHistory?: boolean }): void;
   ask(ask: BuddyAsk): void;
   question(q: BuddyQuestion): void;
@@ -730,8 +732,17 @@ export class AgentBuddy implements BuddyMind {
     );
     chat.id.catch(() => {
       chat.dead = true;
-      if (this.chats.get(key) === chat) this.chats.delete(key);
+      if (this.chats.get(key) === chat) {
+        this.chats.delete(key);
+        registerBuddyComputerChat(key, null);
+      }
     });
+    void chat.id.then(
+      (id) => {
+        if (this.chats.get(key) === chat && !chat.dead) registerBuddyComputerChat(key, id);
+      },
+      () => undefined,
+    );
     this.chats.set(key, chat);
     return chat;
   }
@@ -837,6 +848,7 @@ export class AgentBuddy implements BuddyMind {
         for (const [k, c] of this.chats)
           if (c === chat) {
             this.chats.delete(k);
+            registerBuddyComputerChat(k, null);
             this.ended(k, chat);
           }
         this.changed();
@@ -880,6 +892,7 @@ export class AgentBuddy implements BuddyMind {
     const chat = this.chats.get(key);
     if (!chat) return;
     this.chats.delete(key);
+    registerBuddyComputerChat(key, null);
     this.ended(key, chat);
     chat.dead = true;
     chat.out = null;

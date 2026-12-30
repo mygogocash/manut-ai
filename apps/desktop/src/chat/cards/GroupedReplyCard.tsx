@@ -9,6 +9,7 @@
 // read their live delivery state from the store on every render so "Sent" is shown only on confirmed delivery and a late
 // provider refusal flips immediately to its reason with "Copy the text". Any reply that expired, changed, was refused
 // while still open, or arrived mid-send is never silently dropped: still-open replies render as standalone cards below.
+import "./cards.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Menu, type MenuItem } from "@manut/ui-kit";
 import { dayTime } from "../../app/time";
@@ -49,6 +50,7 @@ import { ALLOW_LABEL, checkApprovalStatus, expiredLabel, settleApprovalOutcome }
 import { canOpenReviewDialog, ReviewDialog } from "./ReviewDialog";
 import { useStillSending } from "./stillSending";
 import { messageOf, shownMessage } from "./teamAsk";
+import "./cardsU4.css";
 
 type RowOutcome =
   | { readonly kind: "sent"; readonly at?: number }
@@ -759,7 +761,13 @@ export function GroupedReplyCard({
           role="group"
           aria-label={headline}
         >
-          <div className="card-title">{headline}</div>
+          <div className="card-head card-batch-summary-head">
+            {groupFace(state, bot, first, place)}
+            <div className="card-head-words">
+              <div className="card-title">{headline}</div>
+              {subtitle && <div className="card-since">{subtitle}</div>}
+            </div>
+          </div>
           <ul className="card-batch-summary-rows">
             {summaryEntries.map((row) => {
               const out = outcomeText(row.outcome);

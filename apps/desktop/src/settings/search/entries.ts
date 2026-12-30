@@ -143,8 +143,13 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
   // the page's own rows and words are searched
   "ai": {
     label: "bai.page",
-    words: ["bai.intro", "bai.keys", "bai.own", "bai.ownHint"],
-    rows: () => [{ title: "bai.road" }, { title: "bai.hosted", hint: "bai.hostedHint" }, { title: "bai.provider" }],
+    words: ["bai.intro", "bai.keys", "bai.own", "bai.ownHint", "bai.local.find"],
+    rows: () => [
+      { title: "bai.road" },
+      { title: "bai.hosted", hint: "bai.hostedHint" },
+      { title: "bai.provider" },
+      { title: "bai.local.title", hint: "bai.local.intro" },
+    ],
   },
   voice: {
     label: "set.voice",

@@ -8,13 +8,21 @@
 // from there before it restores, and each snapshot then sends the list to the core and keeps only the view in this page's storage
 // (`viewOnly`). A core that does not answer at boot, or refuses a save, leaves the list in the snapshot for the rest of the page's
 // life, as before; the next boot restores from whichever of the two is newer (`joinResume`).
-import { getStore, heldDrafts, type AppState } from "../state/store";
+import { getStore, heldDrafts, type AppState, type PendingThreadRestore } from "../state/store";
 import { getSessions, type SessionMutation, type SessionsStore } from "../sessions/sessions";
 import type { SessionRec } from "../sessions/agents";
 import type { SessionCommand } from "../sessions/sessionTable.gen";
 import { ownOf } from "../lib/safeKey";
 import { allDrafts, allUnsentWords, leftOutKeys, loadDrafts, onDraftChange, otherDrafts, type KeptBoxes } from "./drafts";
 import { draftShop, shopOf } from "./draftScope";
+import {
+  canonicalizeDraftMap,
+  canonicalizeKeptBoxes,
+  canonicalizeLeftOut,
+  durableThreadId,
+  isPreparedThreadId,
+  onDurableThreadChange,
+} from "./durableThreads";
 import { buildResume, joinResume, leavesListToCore, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap, type SavedSession } from "./resume";
 import { readCoreSessions, shellCoreSessions, type CoreSessionsPort } from "./coreSessions";
 
@@ -232,7 +240,11 @@ function onSessionMutation(m: SessionMutation): void {
 type SnapshotSessions = Pick<SessionsStore, "getState" | "chatKey" | "savedHelperRounds" | "savedTaskLane" | "savedPlaceHeld">;
 
 /** The snapshot of the app as it is now. The restart tests hand it a store and sessions of their own, as the page hands it the app's. */
-export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessions = getSessions()): ResumeSnap {
+export function snapshot(
+  st: AppState = getStore().getState(),
+  ss: SnapshotSessions = getSessions(),
+  deferred: PendingThreadRestore | null = getStore().pendingThreadRestore?.() ?? null,
+): ResumeSnap {
   const list = ss.getState().list;
   // Settings is a window over the app (item 326b), so restarting from inside it returns to the place behind the window
   // using the same rule App.tsx uses to keep that place mounted behind the dialog.
@@ -240,24 +252,33 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
     st.ui.view === "settings"
       ? (st.ui.under ?? (st.ui.back === "session" && !st.ui.session ? "chat" : st.ui.back))
       : st.ui.view;
+  const shop = draftShop();
+  const resolvedThread = durableThreadId(shop, st.selectedBot, st.ui.thread);
+  // a held message (steer queue) lives only in memory: it comes back in its chat's box, never lost
+  const drafts = canonicalizeDraftMap(shop, heldDrafts(st, allDrafts()));
+  const leftOut = canonicalizeLeftOut(shop, leftOutKeys()).filter((k) => Object.hasOwn(drafts, k));
+  const unsent = canonicalizeDraftMap(shop, allUnsentWords());
+  const rawOthers = otherDrafts();
+  const others = Object.fromEntries(
+    Object.entries(rawOthers).map(([otherShop, boxes]) => [otherShop, canonicalizeKeptBoxes(otherShop, boxes)]),
+  );
   const snap = buildResume(
     {
       bot: st.selectedBot,
       bots: st.bots.map((b) => b.name),
       view,
-      thread: st.ui.thread,
+      thread: resolvedThread,
       session: st.ui.session,
       panelOpen: st.ui.panelOpen,
       panelTab: st.ui.panelTab,
       runsFull: st.ui.panelMax, // the maximised panel (the key predates it)
       runId: st.ui.runId,
-      // a held message (steer queue) lives only in memory: it comes back in its chat's box, never lost
-      drafts: heldDrafts(st, allDrafts()),
-      leftOut: leftOutKeys(),
-      unsent: allUnsentWords(),
+      drafts,
+      leftOut,
+      unsent,
       // the drafts above are the open workspace's, and the other workspaces keep theirs apart (item 361)
-      shop: draftShop(),
-      others: otherDrafts(),
+      shop,
+      others,
       sessions: list.map((r) => savedSessionOf(r, ss)),
       messages: (id) => {
         const key = ss.chatKey(id);
@@ -280,6 +301,7 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
     const adopter = shopOf("");
     // The saved own chat belongs to `previous.shop`, or to the first workspace that adopts an unfiled snapshot; another workspace must not inherit it.
     const sameShopForThread = previous.shop ? previous.shop === snap.shop : adopter === "" || adopter === snap.shop;
+    const prevThread = durableThreadId(previous.shop ?? snap.shop, bot, thread);
     const own: KeptBoxes | undefined = previous.shop
       ? previous.shop === snap.shop
         ? previous
@@ -289,21 +311,38 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
       : adopter === "" || adopter === snap.shop
         ? previous
         : undefined;
-    const drafts = { ...own?.drafts, ...snap.drafts };
+    const mergedDrafts = { ...own?.drafts, ...snap.drafts };
     // a mark means something only beside its draft
-    const leftOut = [...new Set([...(own?.leftOut ?? []), ...(snap.leftOut ?? [])])].filter((k) => Object.hasOwn(drafts, k));
-    const unsent = { ...own?.unsent, ...snap.unsent };
+    const mergedLeftOut = [...new Set([...(own?.leftOut ?? []), ...(snap.leftOut ?? [])])].filter((k) => Object.hasOwn(mergedDrafts, k));
+    const mergedUnsent = { ...own?.unsent, ...snap.unsent };
     return {
       ...snap,
       bot,
-      ...(snap.view === "chat" && bot && thread && sameShopForThread ? { thread } : {}),
+      ...(snap.view === "chat" && bot && prevThread && sameShopForThread ? { thread: prevThread } : {}),
       panelOpen,
       panelTab,
       runsFull,
       runId,
-      drafts,
-      ...(leftOut.length ? { leftOut } : {}),
-      ...(Object.keys(unsent).length ? { unsent } : {}),
+      drafts: mergedDrafts,
+      ...(mergedLeftOut.length ? { leftOut: mergedLeftOut } : {}),
+      ...(Object.keys(mergedUnsent).length ? { unsent: mergedUnsent } : {}),
+    };
+  }
+  // If startup could not verify the saved own chat due to a transient shops.list or thread.list error, keep Home visible
+  // in UI while preserving the saved selection in the snapshot until the person navigates away or a later read confirms absence.
+  if (
+    st.bots.length > 0 &&
+    view === "home" &&
+    deferred &&
+    !isPreparedThreadId(deferred.thread) &&
+    st.bots.some((b) => b.name === deferred.bot)
+  ) {
+    return {
+      ...snap,
+      view: "chat",
+      bot: deferred.bot,
+      thread: deferred.thread,
+      ...(deferred.shop ? { shop: deferred.shop } : {}),
     };
   }
   return snap;
@@ -449,6 +488,7 @@ function restoreFrom(snap: ResumeSnap | null): void {
     getStore().subscribe(schedule);
     getSessions().subscribe(schedule);
     onDraftChange(schedule);
+    onDurableThreadChange(schedule);
     window.addEventListener("beforeunload", saveResumeNow);
     window.addEventListener("pagehide", saveResumeNow);
     const written = writeSnapshot();

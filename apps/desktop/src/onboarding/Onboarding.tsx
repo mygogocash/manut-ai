@@ -14,6 +14,7 @@
 // - The person's own name is not asked: the flow takes it from sign-in, which gives none here, so Manut greets the workspace.
 // The language choice offers the app's own languages; Thai, which the canvas offers beside English, is not one yet.
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { FAMILY } from "@manut/faces";
 import { Button, Spinner } from "@manut/ui-kit";
 import "./onboarding.css";
 import { LANG_NAMES, LANG_TAG, LANGS, preloadLangs, t, type Lang } from "../i18n";
@@ -23,10 +24,15 @@ import { startedOrigin } from "../runtime/link";
 import { SignInPanel } from "../settings/SignInPanel";
 import { useStore } from "../state/store";
 import { BrandMark } from "../sidebar/menuIcons";
+import { DrawnFace } from "../ui";
 import { DOES_NAME, PLACE_NAME } from "../pages/firstHello";
 import { CHANNELS, DOES, initialOf, NAME_LIMIT } from "./shop";
 import { canTryPracticeRehearsal, namePlace, problemsOf, type FlowEvent, type FlowState } from "./flow";
+import { FirstSafeCard } from "./FirstSafe";
 import { PracticeRehearsal } from "./PracticeRehearsal";
+import "./onboardingU2.css";
+
+const WELCOME_CAST = [FAMILY.mali, FAMILY.ploy, FAMILY.manut, FAMILY.arm, FAMILY.nok, FAMILY.kit] as const;
 
 export interface OnboardingViewProps {
   flow: FlowState;
@@ -68,48 +74,59 @@ export function Welcome({
     </>
   );
   return (
-    <div className="hero">
-      <h1 className="wlock" id="frun-title" tabIndex={-1}>
-        <BrandMark size={56} />
-        Manut AI
-      </h1>
-      <p className="tagline">{t("onb.welcome.tagline")}</p>
-      <div className="ways">
-        <section className="way" aria-labelledby="frun-way-connected" data-testid="frun-way-connected">
-          <h2 id="frun-way-connected">{t("dev.connected")}</h2>
-          <p>{t("signin.connected")}</p>
-          {/* The flow's Offline, said where the sign-in is: signing in needs the connection, and the form is not offered to type into. */}
-          {connected && offline ? (
-            <p className="help err" role="alert" data-testid="frun-offline">
-              {t("onb.welcome.offline")}
-            </p>
-          ) : (
-            <SignInPanel noApi="onb.welcome.noApi" />
-          )}
-          {/* Where the app runs a Connected API, this is the only way in, so the button to go on is here. */}
-          {connected && go}
-        </section>
-        {!connected && (
-          <section className="way" aria-labelledby="frun-way-practice" data-testid="frun-way-practice">
-            <h2 id="frun-way-practice">{t("dev.practice")}</h2>
-            <p>{t("signin.practice")}</p>
-            {go}
-          </section>
-        )}
+    <div className="frun-split">
+      <div className="frun-aside">
+        <h1 className="wlock" id="frun-title" tabIndex={-1}>
+          <BrandMark size={36} />
+          Manut AI
+        </h1>
+        <p className="tagline">{t("onb.welcome.tagline")}</p>
+        <div className="frun-cast" aria-hidden="true">
+          {WELCOME_CAST.map((look, i) => (
+            <DrawnFace key={i} look={look} size={52} />
+          ))}
+        </div>
       </div>
-      {/* The other dictionaries (459 KiB gzip) are fetched only when a person reaches for the picker: focus (keyboard, and a
-          tap or click, which focus a button) or a pointer over it. A pick that comes before they arrive still works, since
-          `switchLang` loads and then switches, and a newer pick wins. `preloadLangs` skips what is in place, so a second
-          reach fetches nothing more. */}
-      <div className="langs" role="group" aria-label={t("lang.title")} onFocus={preloadLangs} onPointerEnter={preloadLangs}>
-        {LANGS.map((l) => (
-          // Each language is written in its own words and marked as that language, so a screen reader says it right.
-          <button key={l} type="button" className="fchip" aria-pressed={l === lang} lang={LANG_TAG[l]} onClick={() => onLang(l)} data-testid={`frun-lang-${l}`}>
-            {LANG_NAMES[l]}
-          </button>
-        ))}
+      <div className="frun-main">
+        <div className="frun-welcome-body">
+          <div className="ways">
+            <section className="way" aria-labelledby="frun-way-connected" data-testid="frun-way-connected">
+              <h2 id="frun-way-connected">{t("dev.connected")}</h2>
+              <p>{t("signin.connected")}</p>
+              {/* The flow's Offline, said where the sign-in is: signing in needs the connection, and the form is not offered to type into. */}
+              {connected && offline ? (
+                <p className="help err" role="alert" data-testid="frun-offline">
+                  {t("onb.welcome.offline")}
+                </p>
+              ) : (
+                <SignInPanel noApi="onb.welcome.noApi" />
+              )}
+              {/* Where the app runs a Connected API, this is the only way in, so the button to go on is here. */}
+              {connected && go}
+            </section>
+            {!connected && (
+              <section className="way" aria-labelledby="frun-way-practice" data-testid="frun-way-practice">
+                <h2 id="frun-way-practice">{t("dev.practice")}</h2>
+                <p>{t("signin.practice")}</p>
+                {go}
+              </section>
+            )}
+          </div>
+          {/* The other dictionaries (459 KiB gzip) are fetched only when a person reaches for the picker: focus (keyboard, and a
+              tap or click, which focus a button) or a pointer over it. A pick that comes before they arrive still works, since
+              `switchLang` loads and then switches, and a newer pick wins. `preloadLangs` skips what is in place, so a second
+              reach fetches nothing more. */}
+          <div className="langs" role="group" aria-label={t("lang.title")} onFocus={preloadLangs} onPointerEnter={preloadLangs}>
+            {LANGS.map((l) => (
+              // Each language is written in its own words and marked as that language, so a screen reader says it right.
+              <button key={l} type="button" className="fchip" aria-pressed={l === lang} lang={LANG_TAG[l]} onClick={() => onLang(l)} data-testid={`frun-lang-${l}`}>
+                {LANG_NAMES[l]}
+              </button>
+            ))}
+          </div>
+          <p className="fnote">{t("onb.welcome.promise")}</p>
+        </div>
       </div>
-      <p className="fnote">{t("onb.welcome.promise")}</p>
     </div>
   );
 }
@@ -219,6 +236,7 @@ function AboutStep({ flow, offline, onEvent, onMake }: { flow: FlowState; offlin
           ))}
         </div>
       </div>
+      <FirstSafeCard />
       {making === "failed" && (
         <p className="help err" role="alert" data-testid="frun-make-err">
           {t("onb.makeErr")}
@@ -294,7 +312,7 @@ export function OnboardingView({ flow, lang, connected, offline, onEvent, onLang
       );
     }
     return (
-      <div className="frun welcome" data-testid="first-run" data-screen="welcome" lang={lang}>
+      <div className="frun frun-u2 welcome" data-testid="first-run" data-screen="welcome" lang={lang}>
         <Welcome lang={lang} connected={connected} offline={offline} onEvent={onEvent} onLang={onLang} onRehearse={() => setRehearsing(true)} />
       </div>
     );
@@ -310,23 +328,41 @@ export function OnboardingView({ flow, lang, connected, offline, onEvent, onLang
       if (missing.length) document.getElementById("frun-name")?.focus();
     } else if (!offline) onMake();
   };
+  const stepNum = screen === "name" ? 1 : 2;
   return (
-    <div className="frun" data-testid="first-run" data-screen={screen} lang={lang}>
-      <header className="top">
-        <div className="fbrand">
-          <BrandMark size={28} />
-          <span>Manut AI</span>
+    <div className="frun frun-u2" data-testid="first-run" data-screen={screen} lang={lang}>
+      <div className="frun-split">
+        <aside className={screen === "about" ? "frun-aside frun-aside-work" : "frun-aside"}>
+          <div className="frun-brand-row" aria-hidden="true">
+            <BrandMark size={30} />
+            <span>Manut AI</span>
+          </div>
+          <div className="frun-step-bar" data-testid="frun-step-bar">
+            <span className="frun-step-label">{t("onb.step", { n: stepNum, total: 2 })}</span>
+            <span className="frun-step-track" aria-hidden="true">
+              <i className={screen === "name" ? "frun-step-fill frun-step-half" : "frun-step-fill frun-step-full"} />
+            </span>
+          </div>
+          <p className="frun-aside-title" aria-hidden="true">{t(screen === "name" ? "onb.name.title" : "onb.safe.title")}</p>
+          <p className="frun-aside-lead" aria-hidden="true">{t(screen === "name" ? "onb.name.help" : "onb.welcome.promise")}</p>
+          <div className="frun-cast" aria-hidden="true">
+            {WELCOME_CAST.map((look, i) => (
+              <DrawnFace key={i} look={look} size={50} />
+            ))}
+          </div>
+        </aside>
+        <div className="frun-main">
+          <form className="col" noValidate onKeyDown={holdImeEnter} onSubmit={submit}>
+            <div>
+              <h1 id="frun-title" tabIndex={-1}>
+                {t(screen === "name" ? "onb.name.title" : "onb.about.title")}
+              </h1>
+              {screen === "about" && <p className="lead">{t("onb.about.lead")}</p>}
+            </div>
+            {screen === "name" ? <NameStep flow={flow} offline={offline} onEvent={onEvent} /> : <AboutStep flow={flow} offline={offline} onEvent={onEvent} onMake={onMake} />}
+          </form>
         </div>
-      </header>
-      <form className="col" noValidate onKeyDown={holdImeEnter} onSubmit={submit}>
-        <div>
-          <h1 id="frun-title" tabIndex={-1}>
-            {t(screen === "name" ? "onb.name.title" : "onb.about.title")}
-          </h1>
-          {screen === "about" && <p className="lead">{t("onb.about.lead")}</p>}
-        </div>
-        {screen === "name" ? <NameStep flow={flow} offline={offline} onEvent={onEvent} /> : <AboutStep flow={flow} offline={offline} onEvent={onEvent} onMake={onMake} />}
-      </form>
+      </div>
     </div>
   );
 }

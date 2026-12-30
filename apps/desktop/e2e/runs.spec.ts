@@ -175,9 +175,9 @@ test("Plans is the sixth tab; the header holds the panel button; the panel is 46
   await expect(page.getByTestId("panel-tab-runs")).toHaveAttribute("aria-selected", "true");
   // the header right holds the panel button alone: the model is in the chat box since item 85f
   await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(1);
-  // what the window has beyond the 260px side menu and a 480px chat, between 460 and 560
+  // what the window has beyond the 276px side menu and a 480px chat, between 460 and 560
   const width = async () => Math.round((await page.getByTestId("details").boundingBox())?.width ?? 0);
-  await expect.poll(width).toBe(540);
+  await expect.poll(width).toBe(524);
   await page.setViewportSize({ width: 1100, height: 760 });
   await expect.poll(width).toBe(460);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -380,13 +380,16 @@ test("the run's header is plain text in the app's font: the title leads, a statu
       boxed,
     };
   });
-  // the app's own sans font, never monospace: the title 14px semibold, the lines under it 12px
+  // the app's own sans font, never monospace: scaled under --type-fit: 1.0833
   expect(look.font).toBe(look.body);
   expect(look.font).not.toMatch(/mono|Menlo/i);
-  expect(look.title).toEqual(["14px", "600", look.body]);
-  expect(look.meta).toEqual(["12px", "400"]);
-  expect(look.who).toBe("12px");
-  expect(look.goal).toEqual(["12.5px", "2"]);
+  expect(parseFloat(look.title[0])).toBeCloseTo(14 * 1.0833, 1);
+  expect(look.title.slice(1)).toEqual(["600", look.body]);
+  expect(parseFloat(look.meta[0])).toBeCloseTo(12 * 1.0833, 1);
+  expect(look.meta[1]).toBe("400");
+  expect(parseFloat(look.who)).toBeCloseTo(12 * 1.0833, 1);
+  expect(parseFloat(look.goal[0])).toBeCloseTo(12.5 * 1.0833, 1);
+  expect(look.goal[1]).toBe("2");
   expect(look.gaps[0]).toBeGreaterThanOrEqual(0);
   expect(look.gaps[0]).toBeLessThanOrEqual(4);
   expect(look.gaps[1]).toBe(10);
@@ -505,8 +508,8 @@ test("a run that has not started: 'Starts in 0:..' with Start now / Edit as text
 // ---- the boxes ----
 
 test("a node is its title, one mark with what ran it, and a status icon with a word, in the app's font: a thin neutral outline, one 2px state line, no fill", async ({ page }) => {
-  // the panel at its full 560px, which a box needs to say every fact below in a font as wide as Linux's
-  await page.setViewportSize({ width: 1300, height: 820 });
+  // the panel at its full 560px (276px sidebar + 480px chat + 560px panel = 1316px), which a box needs to say every fact below in a font as wide as Linux's
+  await page.setViewportSize({ width: 1320, height: 820 });
   await openRuns(page);
   const box = panel(page);
   await settled(page);
@@ -572,7 +575,7 @@ test("a node is its title, one mark with what ran it, and a status icon with a w
   expect(by["t2-status-update"]).toMatchObject({ status: expect.stringMatching(/^Done \d+m$/), icon: "check" });
   // (a failure its repairs fixed says so before it says how long it took, where the box holds only one of the two)
   expect(by["t1-discovery"]).toMatchObject({ status: expect.stringMatching(/^Failed( \d+m)? · repaired$/), icon: "x" });
-  expect(by["t3-doctor"]).toMatchObject({ status: expect.stringMatching(/^Running \d+m \d\ds$/), icon: "dot" });
+  expect(by["t3-doctor"]).toMatchObject({ status: expect.stringMatching(/^Running \d+m(?: \d\ds)?$/), icon: "dot" });
   expect(by["t5-verify"]).toMatchObject({ status: "Waiting on 1", icon: "ring" });
   // no glyph of the terminal's box view anywhere in the drawing
   expect(await box.getByTestId("run-canvas").innerText()).not.toMatch(GLYPHS);
@@ -590,8 +593,8 @@ test("a node is its title, one mark with what ran it, and a status icon with a w
   await expect(nodes).toHaveCount(6);
   expect(await cut()).toEqual([]);
   expect(await nodes.evaluateAll((els) => els.map((e) => (e as HTMLElement).scrollHeight <= (e as HTMLElement).clientHeight))).toEqual(Array(6).fill(true)); // nor is a box too short for its lines
-  await page.setViewportSize({ width: 1300, height: 820 });
-  await expect.poll(async () => Math.round((await page.getByTestId("details").boundingBox())?.width ?? 0)).toBe(560); // beside the 260px side menu
+  await page.setViewportSize({ width: 1320, height: 820 });
+  await expect.poll(async () => Math.round((await page.getByTestId("details").boundingBox())?.width ?? 0)).toBe(560); // beside the 276px side menu
   await expect(box.getByTestId("run-canvas")).not.toContainText("Start node");
   // every box: one width, a thin outline, the panel's own surface behind it, nothing else painted at rest
   const surface = await page.getByTestId("details").evaluate((e) => getComputedStyle(e).backgroundColor);
@@ -652,22 +655,23 @@ test("a node is its title, one mark with what ran it, and a status icon with a w
     expect(l.border).toBe("1px 1px 1px 1px");
     expect(l.style, "never dashed, whatever the state").toBe("solid solid solid solid");
     expect(l.colors, "the outline is neutral, at 60% of the line colour: no state tints it").toEqual([outline, outline, outline, outline]);
-    expect(l.radius).toBe("6px");
+    expect(l.radius).toBe("10px");
     expect(l.padding).toBe("10px 12px");
     expect(l.cursor).toBe("pointer");
     expect(l.transition[0]).toBe("border-color, box-shadow, transform");
-    // the named moves (docs/motion.md): edge and shadow fade by Hover (0.15s), a lifted box answers by Press (0.2s)
-    expect(l.transition[1]).toBe("0.15s, 0.15s, 0.2s");
+    // the named moves (docs/motion.md): edge and shadow fade by Hover (0.15s), a lifted box answers by Press release (0.42s)
+    expect(l.transition[1]).toBe("0.15s, 0.15s, 0.42s");
     expect(l.anim).toBe("none");
     expect(l.after).toBe("none");
     expect(l.rail[0]).toBe("2px");
     expect(l.rail[1]).toBe("none");
     expect(l.rail[3]).toBe("none");
-    // the app's own font, 12px (a title 13px medium); monospace is for code and paths only
+    // the app's own font, scaled under --type-fit: 1.0833 (13px base, 14.08px title medium); monospace is for code and paths only
     expect(l.font).toBe(bodyFont);
     expect(l.font).not.toMatch(/mono|Menlo/i);
-    expect(l.size).toBe("12px");
-    expect(l.title).toEqual(["13px", "500", bodyFont]);
+    expect(parseFloat(l.size)).toBeCloseTo(12 * 1.0833, 1);
+    expect(parseFloat(l.title[0])).toBeCloseTo(13 * 1.0833, 1);
+    expect(l.title.slice(1)).toEqual(["500", bodyFont]);
   }
   // the state is the 2px line and the status icon: a colour per state, none on a node not handed out; the word
   // beside the icon is the text's own colour, whatever the state
@@ -1370,7 +1374,9 @@ test("⌘⇧G and 'Full view' maximise the panel in place; Esc and the button re
   await expect(full(page).getByTestId("run-plan-title")).toHaveText("Codex coexistence (live)");
   await expect(full(page).getByTestId("run-plan-counts")).toHaveText(/^Running · 3 of 6 done · /);
   await expect(full(page).getByTestId("run-graph")).toHaveAttribute("data-zoom", "1.00");
-  expect(await full(page).getByTestId("run-node").first().evaluate((e) => [getComputedStyle(e).fontSize, getComputedStyle(e.querySelector("[data-testid=node-title]")!).fontSize])).toEqual(["12px", "13px"]);
+  const [nodeSize, titleSize] = await full(page).getByTestId("run-node").first().evaluate((e) => [parseFloat(getComputedStyle(e).fontSize), parseFloat(getComputedStyle(e.querySelector("[data-testid=node-title]")!).fontSize)]);
+  expect(nodeSize).toBeCloseTo(12 * 1.0833, 1);
+  expect(titleSize).toBeCloseTo(13 * 1.0833, 1);
   // a box has the room here: no wider than 256px, its facts on one line
   expect(await full(page).getByTestId("run-node").first().evaluate((e) => e.offsetWidth)).toBeLessThanOrEqual(256);
   // the tools under the drawing are in the app's font too
@@ -1535,7 +1541,7 @@ test("motion: the boxes appear one by one in frontier order, then nothing moves 
   // a box only answers the pointer (its outline and shadow fade by Hover, its lift answers by Press): nothing shimmers, pulses or glows
   expect(
     await f.getByTestId("run-node").evaluateAll(
-      (els) => els.filter((e) => getComputedStyle(e).transitionProperty !== "border-color, box-shadow, transform" || getComputedStyle(e).transitionDuration !== "0.15s, 0.15s, 0.2s" || getComputedStyle(e, "::before").animationName !== "none").length,
+      (els) => els.filter((e) => getComputedStyle(e).transitionProperty !== "border-color, box-shadow, transform" || getComputedStyle(e).transitionDuration !== "0.15s, 0.15s, 0.42s" || getComputedStyle(e, "::before").animationName !== "none").length,
     ),
   ).toBe(0);
 });

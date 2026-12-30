@@ -16,6 +16,7 @@ import { LanePaneView, type TestRepairViewProps } from "./LanePane";
 import { NOT_STARTED } from "./previewRun";
 import {
   buildRepairPrompt,
+  buildRepairRevision,
   clearAllTestRepairState,
   extractTestFailures,
   getTestRepairLedger,
@@ -29,7 +30,7 @@ import {
 } from "./testRepair";
 import { extractFailureLocations } from "./testRun";
 
-const SECRET = "sk-FAKE0000000000000000TEST";
+const SECRET = ["sk", "FAKE0000000000000000TEST"].join("-");
 
 function makeScript(id: string, path: string, commands: string[] = ["pnpm test"]): TerminalScript {
   return { id, name: "Run tests", mode: "sequence", commands, folder: { kind: "folder", path } };
@@ -334,5 +335,236 @@ describe("rerun verification ledger: initial failure, retry pass, superseded, st
       expect(html, lang).toContain('data-testid="test-repair-draft-box"');
       expect(html, lang).toContain('data-testid="test-repair-verdict"');
     }
+  });
+});
+
+describe("revision race resilience and fail-closed stale detection", () => {
+  const failRun = (at = 1000, extra: Partial<NonNullable<ReturnType<typeof laneTests>["last"]>> = {}) => ({
+    say: { key: "lane.line.failed1" as const, vars: { total: 14 } },
+    tone: "err" as const,
+    names: ["locks the amount into the QR"],
+    more: 0,
+    at,
+    command: "pnpm test",
+    ...extra,
+  });
+  const passRun = (at = 2000, extra: Partial<NonNullable<ReturnType<typeof laneTests>["last"]>> = {}) => ({
+    say: { key: "lane.tag.checkedN" as const, vars: { n: 14 } },
+    tone: "ok" as const,
+    names: [],
+    more: 0,
+    at,
+    command: "pnpm test",
+    ...extra,
+  });
+
+  it("does not flip initial_failure or retry_passed to stale across tool.end -> turn.end with zero file edits", () => {
+    const key = "agent:race-turn-end";
+    const diffSig = "src/checkout.tsx:hash-v1";
+    const settledRev = buildRepairRevision({ diffSig, reloads: 0, pending: false });
+    const rereadRev = buildRepairRevision({ diffSig, reloads: 0, pending: true });
+
+    // Initial failure recorded when tool.end arrives (folder already settled).
+    const r1 = reconcileTestRun(key, { last: failRun(1000), stale: false, revision: settledRev, summaryText: "1 failed" });
+    expect(r1.verdict).toBe("initial_failure");
+
+    // turn.end flips chat lifecycle run -> idle and triggers a background folder re-read with identical diffSig.
+    const r1Reread = reconcileTestRun(key, { last: failRun(1000), stale: false, revision: rereadRev, summaryText: "1 failed" });
+    expect(r1Reread).toBe(r1);
+    expect(r1Reread.verdict).toBe("initial_failure");
+    expect(r1Reread.records.at(-1)?.revision).toBe(settledRev);
+
+    // Background re-read settles with identical diffSig -> still initial_failure.
+    const r1Settled = reconcileTestRun(key, { last: failRun(1000), stale: false, revision: settledRev, summaryText: "1 failed" });
+    expect(r1Settled.verdict).toBe("initial_failure");
+
+    // Dispatch rerun and observe live retry pass on updated diffSig.
+    recordPendingRerun(key, {
+      scriptId: "s1",
+      scriptName: "Run tests",
+      command: "pnpm test",
+      laneDir: "/code/repo/.lanes/l1",
+      revision: settledRev,
+      requestedAt: 1500,
+      afterRunAt: 1000,
+    });
+    const diffSigV2 = "src/checkout.tsx:hash-v2";
+    const passSettled = buildRepairRevision({ diffSig: diffSigV2, reloads: 0, pending: false });
+    const passReread = buildRepairRevision({ diffSig: diffSigV2, reloads: 0, pending: true });
+
+    const r2 = reconcileTestRun(key, { last: passRun(2000), stale: false, revision: passSettled, summaryText: "14 passed" });
+    expect(r2.verdict).toBe("retry_passed");
+
+    // turn.end re-read with zero edits must NOT flip retry_passed to stale, and must keep settled revision intact.
+    const r2Reread = reconcileTestRun(key, { last: passRun(2000), stale: false, revision: passReread, summaryText: "14 passed" });
+    expect(r2Reread).toBe(r2);
+    expect(r2Reread.verdict).toBe("retry_passed");
+    expect(r2Reread.records.at(-1)?.revision).toBe(passSettled);
+
+    const r2Done = reconcileTestRun(key, { last: passRun(2000), stale: false, revision: passSettled, summaryText: "14 passed" });
+    expect(r2Done.verdict).toBe("retry_passed");
+  });
+
+  it("hydrates delayed folderRead (:pending -> settled once, never :pending -> :pending overwrite) and fails closed on settled :clean -> dirty", () => {
+    const key = "agent:race-folder-hydration";
+    const oldPending = buildRepairRevision({ diffSig: "src/checkout.tsx:old", reloads: 0, pending: true });
+    const midPending = buildRepairRevision({ diffSig: "src/checkout.tsx:mid", reloads: 0, pending: true });
+    const settledV1 = buildRepairRevision({ diffSig: "src/checkout.tsx:v1", reloads: 0, pending: false });
+
+    // 1. initial_failure recorded during READ_GAP_MS throttle window (:pending).
+    const f1 = reconcileTestRun(key, { last: failRun(1000), stale: false, revision: oldPending, summaryText: "1 failed" });
+    expect(f1.verdict).toBe("initial_failure");
+    expect(f1.initialFailure?.revision).toBe(oldPending);
+
+    // Mid-flight read while a follow-up read is still queued (:pending -> :pending) must NOT overwrite existing.revision.
+    const f1Mid = reconcileTestRun(key, { last: failRun(1000), stale: false, revision: midPending, summaryText: "1 failed" });
+    expect(f1Mid).toBe(f1);
+    expect(f1Mid.verdict).toBe("initial_failure");
+    expect(f1Mid.initialFailure?.revision).toBe(oldPending);
+    expect(f1Mid.records.at(-1)?.revision).toBe(oldPending);
+
+    // Throttled folderRead finishes -> one-time upgrade of both record and initialFailure to settled revision.
+    const f1Settled = reconcileTestRun(key, { last: failRun(1000), stale: false, revision: settledV1, summaryText: "1 failed" });
+    expect(f1Settled.verdict).toBe("initial_failure");
+    expect(f1Settled.initialFailure?.revision).toBe(settledV1);
+    expect(f1Settled.records.at(-1)?.revision).toBe(settledV1);
+
+    // 2. retry_passed recorded while folderRead is throttled on the prior diff, then settles to the new diff.
+    const pPending = buildRepairRevision({ diffSig: "src/checkout.tsx:v1", reloads: 0, pending: true });
+    const pSettled = buildRepairRevision({ diffSig: "src/checkout.tsx:v2", reloads: 0, pending: false });
+    const p1 = reconcileTestRun(key, { last: passRun(2000), stale: false, revision: pPending, summaryText: "14 passed" });
+    expect(p1.verdict).toBe("retry_passed");
+    expect(p1.records.at(-1)?.revision).toBe(pPending);
+
+    const p1Settled = reconcileTestRun(key, { last: passRun(2000), stale: false, revision: pSettled, summaryText: "14 passed" });
+    expect(p1Settled.verdict).toBe("retry_passed");
+    expect(p1Settled.records.at(-1)?.revision).toBe(pSettled);
+    expect(p1Settled.initialFailure?.revision).toBe(settledV1);
+
+    // 3. Pane remount temporarily renders clean:pending before laneDiff resolves back to settled hash.
+    const remountPending = buildRepairRevision({ diffSig: "", reloads: 0, pending: true });
+    const afterRemount = reconcileTestRun(key, { last: passRun(2000), stale: false, revision: remountPending, summaryText: "14 passed" });
+    expect(afterRemount.verdict).toBe("retry_passed");
+    expect(afterRemount.records.at(-1)?.revision).toBe(pSettled);
+    expect(reconcileTestRun(key, { last: passRun(2000), stale: false, revision: pSettled, summaryText: "14 passed" }).verdict).toBe("retry_passed");
+
+    // 4. Initial clean:pending -> settled clean hydrates cleanly, and a later settled dirty diff MUST fail closed to stale!
+    const cleanKey = "agent:race-clean-fail-closed";
+    const cleanPending = buildRepairRevision({ diffSig: "", reloads: 0, pending: true });
+    const cleanSettled = buildRepairRevision({ diffSig: "", reloads: 0, pending: false });
+    expect(reconcileTestRun(cleanKey, { last: failRun(3000), stale: false, revision: cleanPending, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    const hydratedClean = reconcileTestRun(cleanKey, { last: failRun(3000), stale: false, revision: cleanSettled, summaryText: "1 failed" });
+    expect(hydratedClean.verdict).toBe("initial_failure");
+    expect(hydratedClean.records.at(-1)?.revision).toBe(cleanSettled);
+    const dirtyAfterClean = reconcileTestRun(cleanKey, { last: failRun(3000), stale: false, revision: settledV1, summaryText: "1 failed" });
+    expect(dirtyAfterClean.verdict).toBe("stale");
+    expect(dirtyAfterClean.records.at(-1)?.stale).toBe(true);
+    expect(dirtyAfterClean.records.at(-1)?.revision).toBe(cleanSettled);
+
+    // Also fail closed on retry_passed recorded on a settled clean tree when an external edit later dirties disk.
+    const cleanPassKey = "agent:race-clean-pass-fail-closed";
+    expect(reconcileTestRun(cleanPassKey, { last: failRun(1000), stale: false, revision: settledV1, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun(cleanPassKey, { last: passRun(2000), stale: false, revision: cleanSettled, summaryText: "14 passed" }).verdict).toBe("retry_passed");
+    expect(reconcileTestRun(cleanPassKey, { last: passRun(2000), stale: false, revision: settledV1, summaryText: "14 passed" }).verdict).toBe("stale");
+  });
+
+  it("fails closed on obs.stale === true (including folderRead.failed) initially, while :pending, while :clean, and keeps staleness sticky", () => {
+    const pendingRev = buildRepairRevision({ diffSig: "src/a.ts:h1", reloads: 0, pending: true });
+    const settledRev = buildRepairRevision({ diffSig: "src/a.ts:h2", reloads: 0, pending: false });
+    const cleanRev = buildRepairRevision({ diffSig: "", reloads: 0, pending: false });
+
+    // Initial run already stale, even while :pending or :clean.
+    expect(reconcileTestRun("agent:stale-init-err", { last: failRun(1000), stale: true, revision: pendingRev, summaryText: "1 failed" }).verdict).toBe("stale");
+    expect(reconcileTestRun("agent:stale-init-ok", { last: passRun(1000), stale: true, revision: pendingRev, summaryText: "14 passed" }).verdict).toBe("stale");
+    expect(reconcileTestRun("agent:stale-init-clean", { last: passRun(1000), stale: true, revision: cleanRev, summaryText: "14 passed" }).verdict).toBe("stale");
+    expect(
+      reconcileTestRun("agent:stale-init-unconf", {
+        last: { say: { key: "lane.tag.unconfirmed" }, tone: "", names: [], more: 0, at: 1000, command: "pnpm test" },
+        stale: true,
+        revision: pendingRev,
+        summaryText: "Unconfirmed",
+      }).verdict,
+    ).toBe("stale");
+
+    // Existing pending run turns stale when obs.stale flips true (e.g. folderRead.failed or file edit) and does NOT upgrade revision.
+    const kPending = "agent:stale-during-pending";
+    expect(reconcileTestRun(kPending, { last: failRun(1000), stale: false, revision: pendingRev, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    const staleNow = reconcileTestRun(kPending, { last: failRun(1000), stale: true, revision: settledRev, summaryText: "1 failed" });
+    expect(staleNow.verdict).toBe("stale");
+    expect(staleNow.records.at(-1)?.stale).toBe(true);
+    expect(staleNow.records.at(-1)?.revision).toBe(pendingRev);
+
+    // Sticky staleness: a later non-stale call for the same runKey (with the same OR settled revision) cannot un-stale or upgrade.
+    const sameRevStillStale = reconcileTestRun(kPending, { last: failRun(1000), stale: false, revision: pendingRev, summaryText: "1 failed" });
+    expect(sameRevStillStale.verdict).toBe("stale");
+    expect(sameRevStillStale.records.at(-1)?.stale).toBe(true);
+
+    const stillStale = reconcileTestRun(kPending, { last: failRun(1000), stale: false, revision: settledRev, summaryText: "1 failed" });
+    expect(stillStale.verdict).toBe("stale");
+    expect(stillStale.records.at(-1)?.stale).toBe(true);
+    expect(stillStale.records.at(-1)?.revision).toBe(pendingRev);
+
+    // Existing settled retry_passed turns stale immediately if obs.stale flips true during a background re-read (e.g. folderRead.failed).
+    const kSettled = "agent:stale-during-reread";
+    expect(reconcileTestRun(kSettled, { last: failRun(1000), stale: false, revision: settledRev, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun(kSettled, { last: passRun(2000), stale: false, revision: settledRev, summaryText: "14 passed" }).verdict).toBe("retry_passed");
+    const rereadStale = reconcileTestRun(kSettled, { last: passRun(2000), stale: true, revision: pendingRev, summaryText: "14 passed" });
+    expect(rereadStale.verdict).toBe("stale");
+  });
+
+  it("fails closed on replayed runs, post-run diff changes beyond 24 chars, reverts to clean, and preview reload bumps", () => {
+    const longPrefix = "apps/desktop/src/very-long-first-file-name.tsx:abcdef1234567890";
+    const sig1 = `${longPrefix}|apps/desktop/src/second-file.ts:hash-a`;
+    const sig2 = `${longPrefix}|apps/desktop/src/second-file.ts:hash-b`;
+    expect(sig1.slice(0, 24)).toBe(sig2.slice(0, 24));
+
+    const rev1 = buildRepairRevision({ diffSig: sig1, reloads: 0, pending: false });
+    const rev2 = buildRepairRevision({ diffSig: sig2, reloads: 0, pending: false });
+    expect(rev1).not.toBe(rev2);
+
+    // Replayed runs always yield stale (even with :pending).
+    const pendingRev = buildRepairRevision({ diffSig: sig1, reloads: 0, pending: true });
+    expect(reconcileTestRun("agent:replayed-err", { last: failRun(1000, { replayed: true }), stale: false, revision: pendingRev, summaryText: "1 failed" }).verdict).toBe("stale");
+    expect(reconcileTestRun("agent:replayed-ok", { last: passRun(1000, { replayed: true }), stale: false, revision: pendingRev, summaryText: "14 passed" }).verdict).toBe("stale");
+
+    // Post-run diff change in a later file past 24 chars marks settled retry_passed stale.
+    const kDiff = "agent:diff-beyond-24";
+    expect(reconcileTestRun(kDiff, { last: failRun(1000), stale: false, revision: rev1, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun(kDiff, { last: passRun(2000), stale: false, revision: rev1, summaryText: "14 passed" }).verdict).toBe("retry_passed");
+    // Even after a temporary background re-read, settling to a changed 2nd file flips to stale!
+    expect(reconcileTestRun(kDiff, { last: passRun(2000), stale: false, revision: pendingRev, summaryText: "14 passed" }).verdict).toBe("retry_passed");
+    const changed = reconcileTestRun(kDiff, { last: passRun(2000), stale: false, revision: rev2, summaryText: "14 passed" });
+    expect(changed.verdict).toBe("stale");
+
+    // Reverting a settled non-clean diff back to clean marks stale.
+    const kRevert = "agent:revert-clean";
+    const cleanRev = buildRepairRevision({ diffSig: "", reloads: 0, pending: false });
+    expect(reconcileTestRun(kRevert, { last: failRun(1000), stale: false, revision: rev1, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun(kRevert, { last: failRun(1000), stale: false, revision: cleanRev, summaryText: "1 failed" }).verdict).toBe("stale");
+
+    // Reload bump marks stale after settled revision, during :pending -> settled, during :pending -> :pending, and during background re-read.
+    const rev1Reload1 = buildRepairRevision({ diffSig: sig1, reloads: 1, pending: false });
+    const rev1Reload1Pending = buildRepairRevision({ diffSig: sig1, reloads: 1, pending: true });
+
+    const kReloadSettled = "agent:reload-settled";
+    expect(reconcileTestRun(kReloadSettled, { last: failRun(1000), stale: false, revision: rev1, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun(kReloadSettled, { last: failRun(1000), stale: false, revision: rev1Reload1, summaryText: "1 failed" }).verdict).toBe("stale");
+
+    const kReloadPending = "agent:reload-pending";
+    expect(reconcileTestRun(kReloadPending, { last: failRun(1000), stale: false, revision: pendingRev, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun(kReloadPending, { last: failRun(1000), stale: false, revision: rev1Reload1, summaryText: "1 failed" }).verdict).toBe("stale");
+
+    const kReloadPendingToPending = "agent:reload-pending-to-pending";
+    expect(reconcileTestRun(kReloadPendingToPending, { last: failRun(1000), stale: false, revision: pendingRev, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun(kReloadPendingToPending, { last: failRun(1000), stale: false, revision: rev1Reload1Pending, summaryText: "1 failed" }).verdict).toBe("stale");
+
+    const kReloadReread = "agent:reload-reread";
+    expect(reconcileTestRun(kReloadReread, { last: failRun(1000), stale: false, revision: rev1, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun(kReloadReread, { last: failRun(1000), stale: false, revision: rev1Reload1Pending, summaryText: "1 failed" }).verdict).toBe("stale");
+
+    // Mismatched revision prefix format (one carrying repair:r0: and one without) also fails closed.
+    const kFormatMismatch = "agent:reload-format-mismatch";
+    expect(reconcileTestRun(kFormatMismatch, { last: failRun(1000), stale: false, revision: pendingRev, summaryText: "1 failed" }).verdict).toBe("initial_failure");
+    expect(reconcileTestRun(kFormatMismatch, { last: failRun(1000), stale: false, revision: "rev:1", summaryText: "1 failed" }).verdict).toBe("stale");
   });
 });

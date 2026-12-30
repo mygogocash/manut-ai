@@ -116,18 +116,19 @@ describe("the switch is on", () => {
     const env = hosted({ BUDDY_FREE_ALLOWANCE_SATANG: "500" });
     const provider = scripted();
     expect((await route(env, "GET", "/v1/buddy/hosted", headers, undefined, provider)).body)
-      .toEqual({ on: true, allowanceSatang: 500, spentSatang: 0, byFeature: [] });
+      .toEqual({ on: true, allowanceSatang: 500, spentSatang: 0, byFeature: [], byMember: [] });
     const answered = await route(env, "POST", "/v1/buddy/hosted/chat", headers, BODY, provider);
     expect(answered).toMatchObject({ status: 200, body: { text: "สวัสดีค่ะ" } });
     expect(provider.calls).toBe(1);
     const read = await usage(shop.tenant);
     expect(read.counts.ok).toBe(1);
     expect(read.holds).toEqual([]);
-    expect(read.calls).toMatchObject([{ model: BUDDY_HOSTED_MODEL, feature: "buddy_chat", outcome: "ok" }]);
+    expect(read.calls).toMatchObject([{ model: BUDDY_HOSTED_MODEL, feature: "buddy_chat", member: "manut", outcome: "ok" }]);
     const after = await route(env, "GET", "/v1/buddy/hosted", headers, undefined, provider);
     expect(after.body.spentSatang).toBeGreaterThan(0);
-    // The month's spend by feature, from the same read: all of it Buddy's chat.
+    // The month's spend by feature and by member, from the same read: all of it Manut's chat.
     expect(after.body.byFeature).toEqual([{ feature: "buddy_chat", spentSatang: after.body.spentSatang }]);
+    expect(after.body.byMember).toEqual([{ member: "manut", spentSatang: after.body.spentSatang }]);
   });
 
   it("answers 402 allowance_used with the allowance at 0 or used up, never calling the provider or leaving a hold", async () => {
@@ -252,7 +253,7 @@ describe("the switch is on", () => {
       return response;
     };
     const status = await send("/v1/buddy/hosted", {});
-    expect(await status.json()).toEqual({ on: true, allowanceSatang: 500, spentSatang: 0, byFeature: [] });
+    expect(await status.json()).toEqual({ on: true, allowanceSatang: 500, spentSatang: 0, byFeature: [], byMember: [] });
     const chat = await send("/v1/buddy/hosted/chat", { method: "POST", body: JSON.stringify(BODY) });
     expect(chat.status).toBe(200);
     expect(await chat.json()).toEqual({ text: expect.any(String) });

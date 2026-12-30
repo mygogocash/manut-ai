@@ -174,13 +174,15 @@ export function readJobAnswer(text: unknown, goesOn = false): JobReading | null 
   return answer && withBefore === true ? { ...answer, withBefore: true } : answer;
 }
 
+const LETTER = /[\p{L}\p{N}]/u;
+
 /// One of the nine answers, by its fields.
 function answerOf(value: Record<string, unknown>): JobReading | null {
   if (hasExactly(value, ["unclear"])) return oneOf(REASONS, value.unclear) ? { unclear: value.unclear } : null;
   if (hasExactly(value, ["job"])) return oneOf(JOBS, value.job) ? { job: value.job } : null;
   if (!hasExactly(value, ["job", "to"]) || value.job !== "reply" || typeof value.to !== "string") return null;
   const to = value.to.trim();
-  return to !== "" && [...to].length <= MAX_JOB_NAME_CHARS && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(to) ? { job: "reply", to } : null;
+  return to !== "" && LETTER.test(to) && [...to].length <= MAX_JOB_NAME_CHARS && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(to) ? { job: "reply", to } : null;
 }
 
 /// A name, or the owner's words, as the two are compared: folded as the app's search folds a text (search-match.ts: width, case
@@ -191,7 +193,6 @@ const fold = (text: string): string =>
   foldQuery(text).replaceAll("\u0e4d\u0e32", "\u0e33").replaceAll("\u0ecd\u0eb2", "\u0eb3").replace(/\s+/g, " ").trim();
 
 const MARK = /\p{M}/u;
-const LETTER = /[\p{L}\p{N}]/u;
 const DIGIT = /\p{N}/u;
 /// Scripts that put no space between their words. Korean puts one, but not between a surname, a name and a title.
 const UNSPACED = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
@@ -307,8 +308,9 @@ export async function jobTaskId(tenant: string, requestId: string): Promise<stri
   return `worker-task-${[hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-")}`;
 }
 
-/// The owner's words of a request that goes on over several messages, as the one text a job is about.
-const wholeOf = (earlier: readonly string[], words: string): string => [...earlier, words].join("\n");
+/// The owner's words of a request that goes on over several messages, as the one text a job is about, re-masked after joining so
+/// a secret split across two messages cannot reassemble unmasked.
+export const wholeOf = (earlier: readonly string[], words: string): string => maskSecrets([...earlier, words].join("\n"));
 
 /// What the owner asked for just before (chat-store.ts, `requestSoFar`), as much of it as fits with their new words in what a job can
 /// be about, MAX_TOPIC characters: the newest messages, whole.
@@ -427,7 +429,7 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   const goesOn = earlier.length > 0;
   // The chat's cheapest model whatever the owner chose for their chat: sorting a request needs no better one, and it is paid for
   // on top of the answer.
-  const call = callModelNamed(env, tenant, "manut_chat", {
+  const call = callModelNamed(env, tenant, "manut_chat", "manut", {
     model: CHAT_MODEL,
     system: goesOn ? `${JOB_INSTRUCTION}\n${JOB_GOES_ON}` : JOB_INSTRUCTION,
     messages: [{ role: "user", content: goesOn ? JSON.stringify({ before: earlier, now: press.words }) : press.words }],
@@ -460,7 +462,8 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   if ("unclear" in reading) return noJob({ unclear: reading.unclear, ...together(reading.withBefore === true) });
   const kind = reading.job;
   const name = reading.to ?? null;
-  const whole = wholeOf(earlier, press.words);
+  const maskedWhole = wholeOf(earlier, press.words);
+  const whole = [...maskedWhole].length > MAX_TOPIC ? [...maskedWhole].slice(0, MAX_TOPIC).join("") : maskedWhole;
   if (name !== null && !saidBy(whole, name)) return noJob({ unclear: "answer" });
   // What the job is about: the new words, with the earlier ones when these only go on with them. A customer named in the earlier
   // ones alone says that too, whether the model did or not.
