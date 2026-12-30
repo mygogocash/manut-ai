@@ -368,22 +368,24 @@ const read = (page: Page) =>
   page.locator('[data-testid="bubble-user"], [data-testid="given-to"], [data-testid="bubble-bot"]').evaluateAll((all) => all.map((el) => (el.querySelector(".b") ?? el).textContent?.trim()));
 
 test("a request typed to Manut goes to a member, whose line comes under it; what is no request is answered, and Regenerate asks Manut alone (item 383c3c)", async ({ page }) => {
+  const box = page.locator(".pane").getByTestId("composer");
+  const sendBtn = page.locator(".pane").getByTestId("send");
   await openWithRequests(page);
   await openChat(page, "buddy", "Manut");
-  await page.getByTestId("composer").fill("Write a post about our rain jackets");
-  await page.getByTestId("send").click();
+  await box.fill("Write a post about our rain jackets");
+  await sendBtn.click();
   await expect(page.getByTestId("given-to")).toHaveText("Manut gave this to Pim");
   // nobody answers in words, so the line is what a person who listens hears of it
   await expect(page.getByTestId("answer-said")).toHaveText("Manut gave this to Pim");
   await expect(page.getByTestId("given-says")).toHaveText("Pim is working on it");
   await expect(page.getByTestId("typing")).toHaveCount(0);
   await expect(page.getByTestId("bubble-bot")).toHaveCount(0);
-  await expect(page.getByTestId("composer")).toHaveValue("");
+  await expect(box).toHaveValue("");
   if (SHOTS) await page.waitForTimeout(500);
   await shot(page, "given");
 
-  await page.getByTestId("composer").fill("How were sales today?");
-  await page.getByTestId("send").click();
+  await box.fill("How were sales today?");
+  await sendBtn.click();
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
   expect(await read(page)).toEqual(["Write a post about our rain jackets", "Manut gave this to Pim", "How were sales today?", expect.stringContaining("Sales were ฿4,250 from 12 orders today.")]);
   const [first, second] = await requests(page);
@@ -416,22 +418,23 @@ test("a request may be typed in any of Manut's boxes: on Home with either key, a
   await homeAsk(page).press("Enter");
   await expect.poll(() => read(page)).toEqual(["Write a post about boots", "Manut gave this to Pim"]);
   // another chat of its own, from the chat's box
-  await page.getByTestId("composer").fill("./chat Write a post about scarves");
-  await page.getByTestId("composer").press("Enter");
+  const box = page.locator(".pane").getByTestId("composer");
+  await box.fill("./chat Write a post about scarves");
+  await box.press("Enter");
   await expect.poll(() => read(page)).toEqual(["Write a post about scarves", "Manut gave this to Pim"]);
   // and from the box of the chat that opened
-  await page.getByTestId("composer").fill("Write a post about gloves");
-  await page.getByTestId("composer").press("Enter");
+  await box.fill("Write a post about gloves");
+  await box.press("Enter");
   await expect(page.getByTestId("given-to")).toHaveCount(2);
   // there too an answer is asked for again of Manut alone, and ./chat makes another chat
-  await page.getByTestId("composer").fill("How were sales today?");
-  await page.getByTestId("composer").press("Enter");
+  await box.fill("How were sales today?");
+  await box.press("Enter");
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
   await page.getByTestId("bubble-bot").hover();
   await page.getByTestId("bubble-regenerate").click();
   await expect.poll(async () => (await messages(page)).length).toBe(2);
-  await page.getByTestId("composer").fill("./chat Write a post about hats");
-  await page.getByTestId("composer").press("Enter");
+  await box.fill("./chat Write a post about hats");
+  await box.press("Enter");
   await expect.poll(() => read(page)).toEqual(["Write a post about hats", "Manut gave this to Pim"]);
   const asked = await requests(page);
   expect(asked.map((r) => [r.words, r.thread])).toEqual([
@@ -449,9 +452,10 @@ test("a request may be typed in any of Manut's boxes: on Home with either key, a
 });
 
 test("what a box brings in beside the typed words is never read as a request, in the main chat, in a chat of its own and on Home (item 383c3c)", async ({ page }) => {
+  const box = page.locator(".pane").getByTestId("composer");
   /** Answers the message of the open chat that has `words` in it, found in the chat: its quote goes in front of what is typed next. */
   const replyTo = async (words: string) => {
-    await page.getByTestId("composer").press("ControlOrMeta+f");
+    await box.press("ControlOrMeta+f");
     await page.getByTestId("chat-find-input").fill(words);
     await expect(page.getByTestId("chat-find-count")).toHaveText("1 of 1");
     await page.getByTestId("chat-find-reply").click();
@@ -459,20 +463,20 @@ test("what a box brings in beside the typed words is never read as a request, in
   };
   await openWithRequests(page);
   await openChat(page, "buddy", "Manut");
-  await page.getByTestId("composer").fill("Write a post about umbrellas");
-  await page.getByTestId("composer").press("Enter");
+  await box.fill("Write a post about umbrellas");
+  await box.press("Enter");
   await expect(page.getByTestId("given-to")).toHaveCount(1);
   await replyTo("a post about umbrellas");
-  await page.getByTestId("composer").fill("Who did this?");
-  await page.getByTestId("composer").press("Enter");
+  await box.fill("Who did this?");
+  await box.press("Enter");
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
 
-  await page.getByTestId("composer").fill("./chat Write a post about scarves");
-  await page.getByTestId("composer").press("Enter");
+  await box.fill("./chat Write a post about scarves");
+  await box.press("Enter");
   await expect(page.getByTestId("thread-chat").getByTestId("given-to")).toHaveCount(1);
   await replyTo("a post about scarves");
-  await page.getByTestId("composer").fill("And this?");
-  await page.getByTestId("composer").press("Enter");
+  await box.fill("And this?");
+  await box.press("Enter");
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
 
   await page.getByTestId("menu-new").click();

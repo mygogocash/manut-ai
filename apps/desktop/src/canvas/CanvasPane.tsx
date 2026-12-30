@@ -30,6 +30,8 @@ export interface CanvasPaneProps {
   onEscape?: (e: KeyboardEvent<HTMLElement>) => boolean;
   /** Called on any non-Escape key pressed inside the canvas so a pending Esc-twice window disarms cleanly. */
   onOtherKey?: () => void;
+  /** Whether opening the pane moves keyboard focus into it immediately (true for explicit clicks, false for automatic desk opens beside chat). */
+  autoFocus?: boolean;
   children: ReactNode;
 }
 
@@ -40,7 +42,7 @@ function giveBack(to: Element | null) {
   back?.focus();
 }
 
-export function CanvasPane({ label, onClose, inert, shows, onOver, onEscape, onOtherKey, children }: CanvasPaneProps) {
+export function CanvasPane({ label, onClose, inert, shows, onOver, onEscape, onOtherKey, autoFocus = true, children }: CanvasPaneProps) {
   const pane = useRef<HTMLElement>(null);
   const [width, setWidth] = useState<number | null>(readCanvasWidth);
   const [roomW, setRoomW] = useState<number | null>(null);
@@ -50,9 +52,10 @@ export function CanvasPane({ label, onClose, inert, shows, onOver, onEscape, onO
   const opener = useRef<Element | null>(typeof document !== "undefined" ? document.activeElement : null);
 
   useEffect(() => {
-    pane.current?.focus({ preventScroll: true });
+    if (autoFocus) pane.current?.focus({ preventScroll: true });
     const from = opener.current;
     return () => giveBack(from);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Another job shown in the same canvas replaces what had the focus (Replay's Open drops its own button), which would leave the

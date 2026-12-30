@@ -8,6 +8,8 @@ type DeskAutoStatus = "opened" | "dismissed";
 
 const MAX_TRACKED_JOBS = 200;
 const STATUS = new Map<string, DeskAutoStatus>();
+/** Last `(shop, jobId)` opened automatically so CanvasPane avoids stealing keyboard focus from the chat box on auto-open. */
+let lastAutoOpenedKey: string | null = null;
 
 function scopeKey(shop: string | null | undefined, jobId: string): string {
   return `${shop ?? "local"}\0${jobId}`;
@@ -34,14 +36,26 @@ export function shouldAutoOpenDesk(shop: string | null | undefined, jobId: strin
 export function markDeskAutoOpened(shop: string | null | undefined, jobId: string): void {
   if (!jobId) return;
   const key = scopeKey(shop, jobId);
+  lastAutoOpenedKey = key;
   if (STATUS.get(key) === "dismissed") return;
   setStatus(key, "opened");
+}
+
+/** Consumes the auto-open marker for `(shop, jobId)`: returns true once right after an automatic open, false for manual opens. */
+export function consumeDeskAutoOpened(shop: string | null | undefined, jobId: string): boolean {
+  if (!jobId) return false;
+  const key = scopeKey(shop, jobId);
+  if (lastAutoOpenedKey !== key) return false;
+  lastAutoOpenedKey = null;
+  return true;
 }
 
 /** Records that the person explicitly closed the desk for `(shop, jobId)`, so it stays closed until manually opened. */
 export function markDeskDismissed(shop: string | null | undefined, jobId: string): void {
   if (!jobId) return;
-  setStatus(scopeKey(shop, jobId), "dismissed");
+  const key = scopeKey(shop, jobId);
+  if (lastAutoOpenedKey === key) lastAutoOpenedKey = null;
+  setStatus(key, "dismissed");
 }
 
 /** Whether the person explicitly closed the desk for `(shop, jobId)`. */
@@ -54,9 +68,11 @@ export function isDeskDismissed(shop: string | null | undefined, jobId: string):
 export function resetDeskAutoOpen(shop?: string | null): void {
   if (shop === undefined) {
     STATUS.clear();
+    lastAutoOpenedKey = null;
     return;
   }
   const prefix = `${shop ?? "local"}\0`;
+  if (lastAutoOpenedKey?.startsWith(prefix)) lastAutoOpenedKey = null;
   for (const key of [...STATUS.keys()]) {
     if (key.startsWith(prefix)) STATUS.delete(key);
   }
