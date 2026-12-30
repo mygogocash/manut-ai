@@ -780,12 +780,14 @@ fn parse_object_schema_fields(
 }
 
 /// Checks that `pattern` stays inside the portable linear regex subset shared by Rust `regex` and JS `RegExp`:
-/// refuses lookarounds, inline flags, backreferences (`\1`-`\9`, `\k<...>`), and `\d` (whose digit set differs
-/// between Unicode in Rust and ASCII in JS; use `[0-9]`).
+/// refuses lookarounds, inline flags, backreferences (`\1`-`\9`, `\k<...>`), Unicode-vs-ASCII divergent or
+/// Rust-only shorthand escapes (`\d`/`\D`/`\w`/`\W`/`\s`/`\S`/`\b`/`\B`/`\A`/`\z`/`\p`/`\P`), unescaped
+/// leading `]` or nested `[` / set operators (`&&`, `--`, `~~`) in character classes, and unclosed classes.
 fn check_portable_regex(pattern: &str) -> Result<(), &'static str> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut in_class = false;
     let mut class_start = false;
+    let mut saw_caret = false;
     let mut i = 0;
     while i < chars.len() {
         let ch = chars[i];
@@ -793,8 +795,11 @@ fn check_portable_regex(pattern: &str) -> Result<(), &'static str> {
             let Some(&next) = chars.get(i + 1) else {
                 return Err("trailing escape");
             };
-            if next == 'd' {
-                return Err("\\d differs between JS and Rust; use [0-9]");
+            if matches!(
+                next,
+                'd' | 'D' | 'w' | 'W' | 's' | 'S' | 'b' | 'B' | 'A' | 'z' | 'p' | 'P'
+            ) {
+                return Err("non-portable shorthand escape is not permitted");
             }
             if !in_class && (next.is_ascii_digit() && next != '0' || next == 'k') {
                 return Err("backreferences are not permitted");
@@ -804,10 +809,18 @@ fn check_portable_regex(pattern: &str) -> Result<(), &'static str> {
             continue;
         }
         if in_class {
-            if ch == ']' && !class_start {
+            if ch == ']' {
+                if class_start {
+                    return Err("unescaped ] at start of character class; use \\]");
+                }
                 in_class = false;
-            } else if ch == '^' && class_start {
-                // Keep first member position open so `[^]a]` treats `]` as literal.
+                saw_caret = false;
+            } else if ch == '^' && class_start && !saw_caret {
+                saw_caret = true;
+            } else if ch == '[' {
+                return Err("unescaped [ inside character class; use \\[");
+            } else if matches!(ch, '&' | '-' | '~') && chars.get(i + 1) == Some(&ch) {
+                return Err("character-class set operators (&&, --, ~~) are not permitted");
             } else {
                 class_start = false;
             }
@@ -817,6 +830,7 @@ fn check_portable_regex(pattern: &str) -> Result<(), &'static str> {
         if ch == '[' {
             in_class = true;
             class_start = true;
+            saw_caret = false;
             i += 1;
             continue;
         }
@@ -824,6 +838,9 @@ fn check_portable_regex(pattern: &str) -> Result<(), &'static str> {
             return Err("only non-capturing (?:...) groups are permitted");
         }
         i += 1;
+    }
+    if in_class {
+        return Err("unclosed character class");
     }
     Ok(())
 }
@@ -2009,7 +2026,7 @@ mod tests {
             json!({ "version": 1, "services": [svc] }).to_string()
         };
 
-        assert!(Catalog::from_json(&with_pattern("^(?:[0-9]{4}|foo)$")).is_ok());
+        assert!(Catalog::from_json(&with_pattern("^(?:[0-9]{4}|foo|[\\]\\[]|[^^])$")).is_ok());
         for bad in [
             "^(?=foo)foo$",
             "^(?!bar)foo$",
@@ -2020,6 +2037,25 @@ mod tests {
             "(?i)abc",
             "^\\d{4}$",
             "^[\\d]+$",
+            "[^](?=foo)foo",
+            "[](a)\\1",
+            "[^]",
+            "[]a]",
+            "[[a]]",
+            "[a&&b]",
+            "[a--b]",
+            "[a~~b]",
+            "[abc",
+            "^\\D+$",
+            "^\\w+$",
+            "^\\W+$",
+            "^\\s+$",
+            "^\\S+$",
+            "\\bfoo\\b",
+            "\\Bfoo",
+            "\\Afoo\\z",
+            "\\p{L}",
+            "\\P{L}",
         ] {
             assert!(
                 Catalog::from_json(&with_pattern(bad)).is_err(),
@@ -2030,6 +2066,12 @@ mod tests {
         let valid_json = json!({ "version": 1, "services": [base_service] }).to_string();
         assert!(Catalog::from_json(&valid_json).is_ok());
         assert!(Catalog::from_json(&valid_json.replace("\"minimum\":1", "\"minimum\":1.0")).is_err());
+        assert!(Catalog::from_json(&valid_json.replace("\"minimum\":1", "\"minimum\":1e0")).is_err());
+        assert!(Catalog::from_json(&valid_json.replace("\"minimum\":1", "\"minimum\":-0")).is_err());
+        assert!(
+            Catalog::from_json(&valid_json.replace("\"minimum\":1", "\"\\u006dinimum\":1.0"))
+                .is_err()
+        );
         assert!(Catalog::from_json(&valid_json.replace("\"maximum\":10", "\"maximum\":1e1")).is_err());
         assert!(Catalog::from_json(&valid_json.replace("\"version\":1", "\"version\":1.0")).is_err());
 

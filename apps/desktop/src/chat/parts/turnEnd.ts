@@ -29,7 +29,7 @@ export interface TurnEnd {
 /** The person's message, when it can be sent again as it stands (the same tests regenerate.ts holds it to), else undefined. */
 function repeatText(it: TimelineItem): string | undefined {
   if (it.kind !== "user") return undefined;
-  return it.error || it.wait || it.held || it.steered || it.steerUnknown || it.files?.length || !it.text.trim() ? undefined : it.text;
+  return it.error || it.wait || it.held || it.steered || it.steerUnknown || it.files?.length || it.kept?.length || !it.text.trim() ? undefined : it.text;
 }
 
 /** A message the person typed while a turn ran and that waits for a later one (held in manut, queued or dropped), or a steer that got no

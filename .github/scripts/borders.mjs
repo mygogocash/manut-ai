@@ -132,10 +132,13 @@ export function findModelApiHosts(code) {
 
 /**
  * Opens a regular file without following symlinks, checks size on the open descriptor, and reads UTF-8 text.
- * Avoids any stat-then-read TOCTOU race between `lstatSync` and `readFileSync`.
+ * Uses `O_NOFOLLOW | O_NONBLOCK` on POSIX so symlinks fail atomically and FIFOs cannot block before `fstatSync`;
+ * on platforms without `O_NOFOLLOW` (Windows), verifies `lstatSync` after opening (and on `ENOENT` for dangling
+ * symlinks) so symlinks are still refused without a check-before-open stat race.
  */
 function readRegularFileNoFollow(filePath, { symlinkMessage, maxBytes, label }) {
-  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  const noFollowSupported = constants.O_NOFOLLOW !== undefined;
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   let fd;
   try {
     fd = openSync(filePath, flags);
@@ -143,12 +146,27 @@ function readRegularFileNoFollow(filePath, { symlinkMessage, maxBytes, label }) 
     if (err && (err.code === "ELOOP" || err.code === "EMLINK")) {
       throw new Error(symlinkMessage);
     }
+    if (!noFollowSupported && err && err.code === "ENOENT") {
+      let isLink = false;
+      try {
+        isLink = lstatSync(filePath).isSymbolicLink();
+      } catch {
+        // genuinely missing path; rethrow original ENOENT below
+      }
+      if (isLink) throw new Error(symlinkMessage);
+    }
     throw err;
   }
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) {
       throw new Error(`refusing to read non-regular file: ${label}`);
+    }
+    if (!noFollowSupported) {
+      const lst = lstatSync(filePath);
+      if (lst.isSymbolicLink() || lst.dev !== st.dev || lst.ino !== st.ino) {
+        throw new Error(symlinkMessage);
+      }
     }
     if (maxBytes !== undefined && st.size > maxBytes) {
       throw new Error(`file ${label} (${st.size} bytes) exceeds MAX_FILE_BYTES (${maxBytes})`);

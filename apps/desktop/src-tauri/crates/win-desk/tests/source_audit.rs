@@ -103,7 +103,11 @@ const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
     ("#![link", "raw FFI link attribute"),
     ("#[path", "external module path attribute"),
     ("#![path", "external module path attribute"),
+    ("#[cfg_attr", "conditional attribute bypass"),
+    ("#![cfg_attr", "conditional attribute bypass"),
     ("include!", "external source inclusion macro"),
+    ("include_str!", "external file inclusion macro"),
+    ("include_bytes!", "external binary inclusion macro"),
     // Never cache ValuePattern.Value globally
     ("UIA_ValueValuePropertyId", "caching ValuePattern.Value would pre-fetch password text"),
     // Sockets and HTTP
@@ -914,8 +918,8 @@ fn cargo_toml_matches_exact_read_only_dependency_and_feature_allowlist() {
     let raw = fs::read_to_string(&manifest_path).expect("read Cargo.toml");
     audit_manifest(&raw).expect("Cargo.toml must match exact read-only allowlist");
     assert!(
-        !manifest_dir.join("build.rs").exists(),
-        "win-desk must not include an unreviewed build.rs script"
+        manifest_dir.join("build.rs").symlink_metadata().is_err(),
+        "win-desk must not include an unreviewed build.rs script or symlink"
     );
 }
 
@@ -1126,8 +1130,13 @@ fn audit_scanner_catches_every_forbidden_category_and_evasion_attempts() {
         ("#[path = \"../outside.rs\"] mod x;", "#[path"),
         ("#[\n  path = \"../outside.rs\"\n] mod x;", "#[path"),
         ("#![path = \"../outside.rs\"]", "#![path"),
+        ("#[cfg_attr(all(), path = \"bin/fixture.rs\")] mod x;", "#[cfg_attr"),
+        ("#[\n  cfg_attr(all(), path = \"bin/fixture.rs\")\n] mod x;", "#[cfg_attr"),
+        ("#![cfg_attr(windows, link(name = \"user32\"))]", "#![cfg_attr"),
         ("include!(\"../outside.rs\");", "include!"),
         ("include\n!(\"../outside.rs\");", "include!"),
+        ("let _ = include_str!(\"../Cargo.toml\");", "include_str!"),
+        ("let _ = include_bytes\n!(\"../Cargo.toml\");", "include_bytes!"),
         ("println!(\"leak\")", "println!"),
         ("println ! (\"leak\")", "println!"),
         // Char literals containing a quote must not confuse comment stripping.

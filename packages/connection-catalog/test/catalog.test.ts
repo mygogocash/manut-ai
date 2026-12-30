@@ -397,8 +397,9 @@ describe("built-in catalog.json contents and safety checks", () => {
         ],
       });
 
-    // Portable non-capturing group with [0-9] is accepted; lookarounds, backrefs, inline flags, and \d are rejected.
-    expect(() => parseCatalogJson(withPattern("^(?:[0-9]{4}|foo)$"))).not.toThrow();
+    // Portable non-capturing group with [0-9] and escaped class delimiters are accepted;
+    // lookarounds, backrefs, inline flags, non-portable escapes, leading ], nested [, set ops, and unclosed classes are rejected.
+    expect(() => parseCatalogJson(withPattern("^(?:[0-9]{4}|foo|[\\]\\[]|[^^])$"))).not.toThrow();
     for (const badPattern of [
       "^(?=foo)foo$",
       "^(?!bar)foo$",
@@ -409,14 +410,36 @@ describe("built-in catalog.json contents and safety checks", () => {
       "(?i)abc",
       "^\\d{4}$",
       "^[\\d]+$",
+      "[^](?=foo)foo",
+      "[](a)\\1",
+      "[^]",
+      "[]a]",
+      "[[a]]",
+      "[a&&b]",
+      "[a--b]",
+      "[a~~b]",
+      "[abc",
+      "^\\D+$",
+      "^\\w+$",
+      "^\\W+$",
+      "^\\s+$",
+      "^\\S+$",
+      "\\bfoo\\b",
+      "\\Bfoo",
+      "\\Afoo\\z",
+      "\\p{L}",
+      "\\P{L}",
     ]) {
       expect(() => parseCatalogJson(withPattern(badPattern)), badPattern).toThrow();
     }
 
-    // Float literals (1.0, 1e0, -0) are rejected for integer fields in parseCatalogJson just like serde_json in Rust.
+    // Float literals (1.0, 1e0, -0, including under unicode-escaped keys) are rejected for integer fields just like Rust.
     const validJson = JSON.stringify({ version: 1, services: [baseService] });
     expect(() => parseCatalogJson(validJson)).not.toThrow();
     expect(() => parseCatalogJson(validJson.replace('"minimum":1', '"minimum":1.0'))).toThrow();
+    expect(() => parseCatalogJson(validJson.replace('"minimum":1', '"minimum":1e0'))).toThrow();
+    expect(() => parseCatalogJson(validJson.replace('"minimum":1', '"minimum":-0'))).toThrow();
+    expect(() => parseCatalogJson(validJson.replace('"minimum":1', '"\\u006dinimum":1.0'))).toThrow();
     expect(() => parseCatalogJson(validJson.replace('"maximum":10', '"maximum":1e1'))).toThrow();
     expect(() => parseCatalogJson(validJson.replace('"version":1', '"version":1.0'))).toThrow();
     expect(() =>

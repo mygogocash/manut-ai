@@ -911,7 +911,7 @@ pub fn error_line(err: &str) -> String {
         .or_else(|| {
             lines.iter().copied().find(|l| {
                 let lower = l.to_ascii_lowercase();
-                lower.contains("fatal:") || lower.contains("error:")
+                !lower.starts_with("hint:") && (lower.contains("fatal:") || lower.contains("error:"))
             })
         })
         .or_else(|| lines.last().copied())
@@ -1317,6 +1317,12 @@ remove the file manually to continue.
 
         let git_err = "error: failed to push some refs to 'origin'\nhint: Updates were rejected because the tip of your current branch is behind\nhint: its remote counterpart.\n";
         assert_eq!(error_line(git_err), "error: failed to push some refs to 'origin'");
+
+        let hint_mentions_error = "hint: if you see an error: retry after cleaning up\nremote: error: hook declined\n";
+        assert_eq!(error_line(hint_mentions_error), "remote: error: hook declined");
+
+        let only_hint_mentions_error = "hint: if you see an error: check permissions\nworktree update failed\n";
+        assert_eq!(error_line(only_hint_mentions_error), "worktree update failed");
 
         let masked = format!("fatal: authentication failed for https://user:ghp_{}@example.com/repo.git\nhint: check credentials\n", "Z".repeat(36));
         assert_eq!(error_line(&masked), "fatal: authentication failed for https://user:••••@example.com/repo.git");

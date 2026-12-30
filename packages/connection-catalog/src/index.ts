@@ -350,20 +350,26 @@ function collectFloatLiteralPaths(json: string): Set<string> {
   return floats;
 }
 
+const NON_PORTABLE_REGEX_ESCAPES = new Set(["d", "D", "w", "W", "s", "S", "b", "B", "A", "z", "p", "P"]);
+
 /**
  * Checks that `pattern` stays inside the portable linear regex subset shared by JS `RegExp` and Rust `regex`:
- * refuses lookarounds, inline flags, backreferences (`\1`-`\9`, `\k<...>`), and `\d` (whose digit set differs
- * between ASCII in JS and Unicode in Rust; use `[0-9]`).
+ * refuses lookarounds, inline flags, backreferences (`\1`-`\9`, `\k<...>`), Unicode-vs-ASCII divergent or
+ * Rust-only shorthand escapes (`\d`/`\D`/`\w`/`\W`/`\s`/`\S`/`\b`/`\B`/`\A`/`\z`/`\p`/`\P`), unescaped
+ * leading `]` or nested `[` / set operators (`&&`, `--`, `~~`) in character classes, and unclosed classes.
  */
 export function checkPortableRegex(pattern: string): string | null {
   let inClass = false;
   let classStart = false;
+  let sawCaret = false;
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i];
     if (ch === "\\") {
       const next = pattern[i + 1];
       if (next === undefined) return "trailing escape";
-      if (next === "d") return "\\d differs between JS and Rust; use [0-9]";
+      if (NON_PORTABLE_REGEX_ESCAPES.has(next)) {
+        return `\\${next} is not permitted in portable regex patterns`;
+      }
       if (!inClass && ((next >= "1" && next <= "9") || next === "k")) {
         return "backreferences are not permitted";
       }
@@ -372,10 +378,18 @@ export function checkPortableRegex(pattern: string): string | null {
       continue;
     }
     if (inClass) {
-      if (ch === "]" && !classStart) {
+      if (ch === "]") {
+        if (classStart) {
+          return "unescaped ] at start of character class; use \\]";
+        }
         inClass = false;
-      } else if (ch === "^" && classStart) {
-        // Leading `^` keeps the first member position open so `[^]a]` treats `]` as literal.
+        sawCaret = false;
+      } else if (ch === "^" && classStart && !sawCaret) {
+        sawCaret = true;
+      } else if (ch === "[") {
+        return "unescaped [ inside character class; use \\[";
+      } else if ((ch === "&" || ch === "-" || ch === "~") && pattern[i + 1] === ch) {
+        return "character-class set operators (&&, --, ~~) are not permitted";
       } else {
         classStart = false;
       }
@@ -384,6 +398,7 @@ export function checkPortableRegex(pattern: string): string | null {
     if (ch === "[") {
       inClass = true;
       classStart = true;
+      sawCaret = false;
       continue;
     }
     if (ch === "(" && pattern[i + 1] === "?") {
@@ -392,6 +407,7 @@ export function checkPortableRegex(pattern: string): string | null {
       }
     }
   }
+  if (inClass) return "unclosed character class";
   return null;
 }
 
