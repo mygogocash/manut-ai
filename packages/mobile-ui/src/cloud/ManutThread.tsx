@@ -2753,6 +2753,9 @@ function Thread({
       setFile(next);
       setReattachNote(false);
       reattachNoteRef.current = false;
+      if (restoredFromRef.current?.hadFile) {
+        restoredFromRef.current = { ...restoredFromRef.current, hadFile: false };
+      }
       // Record only that a file was attached (boolean flag), never its bytes, text, or filename.
       syncDraft(draftTextRef.current, true, false);
     },
@@ -3202,6 +3205,9 @@ function Thread({
                   composerInput.current?.focus();
                   setReattachNote(false);
                   reattachNoteRef.current = false;
+                  if (restoredFromRef.current?.hadFile) {
+                    restoredFromRef.current = { ...restoredFromRef.current, hadFile: false };
+                  }
                   syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, false);
                 }}
                 data-testid="companion-reattach-dismiss"
@@ -3218,6 +3224,9 @@ function Thread({
                 composerInput.current?.focus();
                 fileRef.current = null;
                 setFile(null);
+                if (restoredFromRef.current?.hadFile) {
+                  restoredFromRef.current = { ...restoredFromRef.current, hadFile: false };
+                }
                 syncDraft(draftTextRef.current, pastedCountRef.current > 0, reattachNoteRef.current);
               }}
             />
@@ -3290,12 +3299,16 @@ function Thread({
                   syncDraft(nextText, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
                 }}
                 onPastedChange={(chips) => {
+                  const hadPasted = pastedCountRef.current > 0;
                   pastedCountRef.current = chips.length;
                   setPastedCount(chips.length);
                   if (chips.length === 0) setAttachConflict(null);
                   if (chips.length > 0) {
                     setReattachNote(false);
                     reattachNoteRef.current = false;
+                  }
+                  if ((chips.length > 0 || hadPasted) && restoredFromRef.current?.hadFile) {
+                    restoredFromRef.current = { ...restoredFromRef.current, hadFile: false };
                   }
                   syncDraft(draftTextRef.current, fileRef.current !== null || chips.length > 0, chips.length > 0 ? false : reattachNoteRef.current);
                 }}

@@ -639,7 +639,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const streamControlRef = useRef<CloudStreamControl | null>(null);
   const inFlightToken = useRef<symbol | null>(null);
-  const bufferedSentTextRef = useRef<string | null>(null);
+  const bufferedSentRef = useRef<{ text: string; quote: string | null } | null>(null);
   const inFlightUnconfirmedRef = useRef<{ key: number; entry: CompanionUnconfirmedSend } | null>(null);
   const reloadUnconfirmedRef = useRef<CompanionUnconfirmedSend | null>(initialDraft?.unconfirmed ?? null);
   const reloadUnconfirmedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -674,10 +674,15 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       const scope = activeScopeRef.current;
       if (!scope || signedOutRef.current) return;
       const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
-      const activeQuote = quoteRef.current?.text;
+      const buffered = bufferedSentRef.current;
+      const matchesBufferedText = buffered !== null && text === buffered.text;
+      const effectiveText = matchesBufferedText ? "" : text;
+      const rawQuote = quoteRef.current?.text;
+      const activeQuote =
+        matchesBufferedText && rawQuote !== undefined && rawQuote === buffered.quote ? undefined : rawQuote;
       const unconfirmed = activeUnconfirmed();
       const payload: CompanionDraft = {
-        text,
+        text: effectiveText,
         ...(activeQuote ? { quote: activeQuote } : {}),
         ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
         ...(unconfirmed ? { unconfirmed } : {}),
@@ -738,13 +743,17 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       const queued = queuedFollowUpRef.current;
       const paused = pausedDraftsRef.current;
       const unconfirmed = activeUnconfirmed();
-      if (bufferedSentTextRef.current !== null && draftTextRef.current === bufferedSentTextRef.current) {
+      const buffered = bufferedSentRef.current;
+      if (buffered !== null && draftTextRef.current === buffered.text) {
         // A legacy buffered send is already on the wire (outcome unknown) and the person has not edited the box since:
-        // never persist the already-sent text or quote as unsent draft on reload, while preserving paused[] and unconfirmed.
+        // never persist the already-sent text or quote as unsent draft on reload, while preserving paused[], any new quote, and unconfirmed.
         const serializedPaused = serializePausedForStorage(paused);
-        if (serializedPaused.length > 0 || unconfirmed) {
+        const rawQuote = quoteRef.current?.text;
+        const nextQuote = rawQuote !== undefined && rawQuote !== buffered.quote ? rawQuote : undefined;
+        if (serializedPaused.length > 0 || nextQuote || unconfirmed) {
           writeCompanionDraft(scope, {
             text: "",
+            ...(nextQuote ? { quote: nextQuote } : {}),
             ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
             ...(unconfirmed ? { unconfirmed } : {}),
           });
@@ -836,7 +845,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         streamControlRef.current = null;
       }
       inFlightToken.current = null;
-      bufferedSentTextRef.current = null;
+      bufferedSentRef.current = null;
       continuingRef.current = null;
       setContinuing(false);
       setContinueNotice(null);
@@ -886,7 +895,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       }
       clearReloadUnconfirmedTimer();
       persistUnsentDrafts(activeScopeRef.current);
-      bufferedSentTextRef.current = null;
+      bufferedSentRef.current = null;
       inFlightUnconfirmedRef.current = null;
       reloadUnconfirmedRef.current = null;
       // Leaving/unmounting MUST NOT call `/v1/web/chat/stop`: abort the client reader and clean up local timers only.
@@ -1049,7 +1058,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         setReloadUnconfirmedOfflineRetry(false);
         if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
           dropReloadUnconfirmed(true);
-          if (inFlightToken.current === null && bufferedSentTextRef.current === null) {
+          if (inFlightToken.current === null && bufferedSentRef.current === null) {
             applyPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
             keep(read.value.messages, erased);
           }
@@ -1101,7 +1110,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     }
     activeScopeRef.current = nextScope;
     inFlightToken.current = null;
-    bufferedSentTextRef.current = null;
+    bufferedSentRef.current = null;
     inFlightUnconfirmedRef.current = null;
     continuingRef.current = null;
     setContinuing(false);
@@ -1660,7 +1669,8 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     setSending(true);
     setReplyError(null);
     const bufferedKey = ++nextTurnKey.current;
-    bufferedSentTextRef.current = text;
+    const rawDraftAtSend = draftTextRef.current;
+    bufferedSentRef.current = { text: rawDraftAtSend, quote: activeQuote?.text ?? null };
     if (text !== "" || activeQuote !== null) {
       const knownIds = part.value.messages.slice(-COMPANION_DRAFT_MAX_KNOWN_IDS).map((m) => m.id);
       inFlightUnconfirmedRef.current = {
@@ -1690,7 +1700,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     try {
       result = await replyToTask(client, workspace.id, thread, sendText);
     } finally {
-      bufferedSentTextRef.current = null;
+      bufferedSentRef.current = null;
       if (inFlightUnconfirmedRef.current?.key === bufferedKey) {
         inFlightUnconfirmedRef.current = null;
       }
@@ -1716,7 +1726,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       keep(messages, erased);
       if (activeScopeRef.current && !signedOutRef.current) {
         // Clear `unconfirmed` immediately on commit; Composer clears matching text asynchronously after returning true.
-        const nextText = draftTextRef.current === text ? "" : draftTextRef.current;
+        const nextText = draftTextRef.current === rawDraftAtSend ? "" : draftTextRef.current;
         syncThreadDraft(nextText);
       }
       return true;

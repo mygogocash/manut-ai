@@ -5892,4 +5892,283 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     expect(readCompanionDraft(scope)).toBeNull();
     mv3.unmount();
   });
+
+  it("compares buffered sends against raw composer text on unmount and post-commit when typed text is combined with pasted chips (CloudChatPage)", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-paste` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    const pastedBody = "P".repeat(1600);
+    const expectedCombined = `Question\n\n${pastedBody}`;
+    let resolvePost: ((reply: CloudReply) => void) | null = null;
+    const postedBodies: string[] = [];
+
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-buf-paste") {
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cht-buf-paste" },
+              messages: [{ id: "bp1", from: "buddy", text: "Hello", at: iso(NOW - 60_000) }],
+              next: null,
+            },
+          };
+        }
+        if (r.path === "/v1/web/chat/messages") {
+          const text = typeof (r.body as { text?: unknown } | undefined)?.text === "string"
+            ? (r.body as { text: string }).text
+            : "";
+          postedBodies.push(text);
+          return new Promise<CloudReply>((resolve) => {
+            resolvePost = resolve;
+          });
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+    });
+
+    // 1. Unmount while buffered send with typed text + 1,600-char collapsed paste is in flight:
+    //    must NOT restore `{ text: "Question" }` as unsent text, while keeping full combined text in `unconfirmed`.
+    const v1 = render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-buf-paste"
+        title="BufPaste"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const box1 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box1, { target: { value: "Question" } });
+    fireEvent.paste(box1, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? pastedBody : ""),
+        items: [],
+      },
+    });
+    expect(screen.getByTestId("composer-paste-chip")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(postedBodies).toEqual([expectedCombined]);
+    v1.unmount();
+
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      unconfirmed: { text: expectedCombined, knownIds: ["bp1"] },
+    });
+
+    // 2. Post-commit clear on buffered send with typed text + 1,600-char paste:
+    //    replyBuffered must NOT write `{ text: "Question" }` to sessionStorage on commit before Composer clears asynchronously.
+    sessionStorage.clear();
+    const v2 = render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-buf-paste"
+        title="BufPaste"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const box2 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box2, { target: { value: "Question" } });
+    fireEvent.paste(box2, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? pastedBody : ""),
+        items: [],
+      },
+    });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    const writtenPayloads: string[] = [];
+    const origSetItem = Storage.prototype.setItem;
+    const setItemTrack = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      writtenPayloads.push(v);
+      return origSetItem.call(this, k, v);
+    });
+    try {
+      await act(async () => {
+        resolvePost!({
+          status: 200,
+          body: {
+            thread: { id: "cht-buf-paste" },
+            message: { id: "bp2", from: "owner", text: expectedCombined, at: iso(NOW) },
+            answer: { id: "bp3", from: "buddy", text: "Answered", at: iso(NOW + 50) },
+          },
+        });
+      });
+    } finally {
+      setItemTrack.mockRestore();
+    }
+
+    expect(writtenPayloads.some((raw) => raw.includes('"text":"Question"'))).toBe(false);
+    expect(readCompanionDraft(scope)).toBeNull();
+    v2.unmount();
+  });
+
+  it("keeps syncThreadDraft from writing dispatched buffered text or quote when removing a paused draft or quote chip while pending, while preserving refusal recovery (CloudChatPage)", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-sync` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    writeCompanionDraft(scope, { text: "", paused: [{ text: "Saved paused" }] });
+    let resolvePost: ((reply: CloudReply) => void) | null = null;
+
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-buf-sync") {
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cht-buf-sync" },
+              messages: [{ id: "bs1", from: "buddy", text: "Intro reply", at: iso(NOW - 60_000) }],
+              next: null,
+            },
+          };
+        }
+        if (r.path === "/v1/web/chat/messages") {
+          return new Promise<CloudReply>((resolve) => {
+            resolvePost = resolve;
+          });
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+    });
+
+    const v1 = render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-buf-sync"
+        title="BufSync"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    expect(screen.getByTestId("cloud-chat-paused").textContent).toContain("Saved paused");
+
+    // 1. Attach quote + type "Question" + send buffered (stays pending).
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    fireEvent.change(box, { target: { value: "Question" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      paused: [{ text: "Saved paused" }],
+      unconfirmed: { text: "Question", quote: "Intro reply", knownIds: ["bs1"] },
+    });
+
+    // 2. Removing the paused draft while buffered send is pending MUST NOT write "Question" or the dispatched quote back!
+    fireEvent.click(screen.getByTestId("cloud-chat-paused-remove"));
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      unconfirmed: { text: "Question", quote: "Intro reply", knownIds: ["bs1"] },
+    });
+
+    // 3. Removing the quote chip while buffered send is pending MUST NOT write "Question" back either!
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      unconfirmed: { text: "Question", quote: "Intro reply", knownIds: ["bs1"] },
+    });
+
+    // 4. Definite refusal clears bufferedSentRef in finally and restores the box text cleanly!
+    await act(async () => {
+      resolvePost!({ status: 429, body: { error: "rate_limited" } });
+    });
+    expect(readCompanionDraft(scope)).toEqual({ text: "Question" });
+
+    // 5. Fresh buffered send with quote that hits definite refusal restores BOTH text and quote cleanly!
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    fireEvent.change(box, { target: { value: "Refused buffered" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await act(async () => {
+      resolvePost!({ status: 429, body: { error: "rate_limited" } });
+    });
+    expect(readCompanionDraft(scope)).toEqual({ text: "Refused buffered", quote: "Intro reply" });
+    v1.unmount();
+  });
+
+  it("clears cached restored hadFile when dismissing the reattach reminder or removing an attached file after a definite refusal (ManutThread)", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    writeCompanionDraft(scope, { text: "Question", hadFile: true });
+    const { api, streams } = makeStreamingApi();
+
+    // 1. Restore { text: "Question", hadFile: true } -> send -> definite 429 refusal -> dismiss reattach reminder:
+    //    must persist { text: "Question" } WITHOUT hadFile: true so reload never resurrects the dismissed reminder!
+    const v1 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box1 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    expect(box1.value).toBe("Question");
+    expect(screen.getByTestId("companion-reattach-note")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box1.value).toBe("Question");
+    expect(screen.getByTestId("companion-reattach-note")).toBeTruthy();
+    expect(readCompanionDraft(scope)).toEqual({ text: "Question", hadFile: true });
+
+    fireEvent.click(screen.getByTestId("companion-reattach-dismiss"));
+    expect(screen.queryByTestId("companion-reattach-note")).toBeNull();
+    expect(readCompanionDraft(scope)).toEqual({ text: "Question" });
+    v1.unmount();
+
+    // Reload: dismissed reattach reminder stays gone!
+    const v2 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box2 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    expect(box2.value).toBe("Question");
+    expect(screen.queryByTestId("companion-reattach-note")).toBeNull();
+    v2.unmount();
+
+    // 2. Definite 429 refusal with attached file -> user attaches replacement file then explicitly removes it:
+    //    must also clear cached restored hadFile so reload does NOT resurrect reattachNote!
+    sessionStorage.clear();
+    const { api: api2, streams: streams2 } = makeStreamingApi();
+    const v3 = render(
+      <ManutThread s={appEn} api={api2} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box3 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box3, { target: { value: "With file" } });
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "body" } });
+    fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: "a.txt" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams2[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(readCompanionDraft(scope)).toEqual({ text: "With file", hadFile: true });
+
+    // Attach replacement file and explicitly remove it -> hadFile MUST be cleared!
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "body 2" } });
+    fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: "b.txt" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    fireEvent.click(screen.getByTestId("chat-attached-remove"));
+    expect(readCompanionDraft(scope)).toEqual({ text: "With file" });
+    v3.unmount();
+  });
 });
