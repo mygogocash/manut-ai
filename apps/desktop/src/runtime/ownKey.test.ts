@@ -997,4 +997,106 @@ describe("the stand-in shell", () => {
     expect(r.seen.end).toBe("error");
     expect(r.seen.said[0]).toContain("(gpt-6.2-sol)");
   });
+
+  it("hydrates KeyBuddy.describeRoad() on a cold turn 1 for ollama, lmstudio, Ollama Cloud, and custom connectionIds", async () => {
+    const connsHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyConnections: async () => [
+        {
+          id: "ollama",
+          provider: "ollama",
+          label: "Ollama",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          model: "qwen2.5:7b",
+          cloudBacked: false,
+          tryout: null,
+          kept: true,
+        },
+        {
+          id: "lmstudio",
+          provider: "lmstudio",
+          label: "LM Studio",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          model: "llama-3.3-70b-instruct",
+          cloudBacked: false,
+          tryout: null,
+          kept: true,
+        },
+        {
+          id: "conn-ollama-cloud",
+          provider: "ollama",
+          label: "Ollama Cloud",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          model: "gpt-oss:120b-cloud",
+          cloudBacked: true,
+          tryout: null,
+          kept: true,
+        },
+        {
+          id: "conn-work-openai",
+          provider: "openai",
+          label: "Work OpenAI",
+          freeTier: false,
+          addedAt: "2026-12-27T00:00:00Z",
+          limit: { mode: "follow_key" },
+          level: "strongest",
+          tryout: null,
+          kept: true,
+        },
+      ],
+    };
+
+    // Cold local Ollama -> hydrated model name, road = this_computer.
+    expect(await new KeyBuddy(() => connsHost, "ollama").describeRoad()).toEqual({
+      real: true,
+      model: { road: "this_computer", maker: "ollama", name: "qwen2.5:7b" },
+    });
+
+    // Cold local LM Studio -> hydrated model name, road = this_computer.
+    expect(await new KeyBuddy(() => connsHost, "lmstudio").describeRoad()).toEqual({
+      real: true,
+      model: { road: "this_computer", maker: "lmstudio", name: "llama-3.3-70b-instruct" },
+    });
+
+    // Cold Ollama Cloud (cloudBacked: true) -> off-device road = own_key, maker = ollama, hydrated model name.
+    expect(await new KeyBuddy(() => connsHost, "conn-ollama-cloud").describeRoad()).toEqual({
+      real: true,
+      model: { road: "own_key", maker: "ollama", name: "gpt-oss:120b-cloud" },
+    });
+
+    // Cold custom connectionId -> resolves real provider as maker and tier model as name (never empty or raw connectionId).
+    expect(await new KeyBuddy(() => connsHost, "conn-work-openai").describeRoad()).toEqual({
+      real: true,
+      model: { road: "own_key", maker: "openai", name: "gpt-6.2-sol" },
+    });
+
+    // When ownKeyConnections rejects (e.g. locked keychain) or returns no saved model, describeRoad() never throws
+    // and guarantees non-empty bounded maker (<= 64 bytes) and name (<= 128 bytes) accepted by chat_log.rs.
+    const lockedHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyConnections: async () => {
+        throw new Error("keychain");
+      },
+    };
+    const fallbackOllama = await new KeyBuddy(() => lockedHost, "ollama").describeRoad();
+    expect(fallbackOllama).toEqual({
+      real: true,
+      model: { road: "this_computer", maker: "ollama", name: "ollama" },
+    });
+
+    const longCustomId = `conn-${"x".repeat(200)}`;
+    const fallbackCustom = await new KeyBuddy(() => lockedHost, longCustomId).describeRoad();
+    expect(fallbackCustom.real).toBe(true);
+    expect(fallbackCustom.model?.road).toBe("own_key");
+    expect(fallbackCustom.model?.maker.length).toBeGreaterThan(0);
+    expect(fallbackCustom.model?.maker.length).toBeLessThanOrEqual(64);
+    expect(fallbackCustom.model?.name.length).toBeGreaterThan(0);
+    expect(fallbackCustom.model?.name.length).toBeLessThanOrEqual(128);
+  });
 });

@@ -459,6 +459,20 @@ function jsonBytes(text: string): number {
   return encoder.encode(JSON.stringify(text)).length - 2;
 }
 
+/** Truncates `text` to at most `maxBytes` UTF-8 bytes without splitting surrogate pairs (matches Rust `validate_model`). */
+function trimUtf8Bytes(text: string, maxBytes: number): string {
+  if (encoder.encode(text).length <= maxBytes) return text;
+  let out = "";
+  let bytes = 0;
+  for (const ch of text) {
+    const len = encoder.encode(ch).length;
+    if (bytes + len > maxBytes) break;
+    out += ch;
+    bytes += len;
+  }
+  return out;
+}
+
 /** The conversation to send: what was said before, newest kept within `SEND_BYTES`, then the new message. It starts with the
  *  person, as providers expect. */
 export function linesFor(before: readonly BuddyLine[], text: string): BuddyLine[] {
@@ -508,7 +522,7 @@ const noop = () => {};
 export class KeyBuddy implements BuddyMind {
   private provider: Provider;
   private readonly running = new Map<string, { id: Promise<number>; out: BuddyOut | null }>();
-  private readonly connMeta = new Map<Provider, { model?: string; level?: ModelLevel; cloudBacked?: boolean }>();
+  private readonly connMeta = new Map<Provider, { provider?: Provider; model?: string; level?: ModelLevel; cloudBacked?: boolean }>();
   private readonly whoListeners = new Set<() => void>();
   private readonly boxListeners = new Set<() => void>();
 
@@ -523,7 +537,27 @@ export class KeyBuddy implements BuddyMind {
   private activeModelFor(provider: Provider): string {
     const meta = this.connMeta.get(provider);
     if (meta?.model) return meta.model;
-    return providerModelForLevel(provider, meta?.level, this.catalog);
+    return providerModelForLevel(meta?.provider || provider, meta?.level, this.catalog);
+  }
+
+  private syncConnMeta(key: Provider, activeConn: ConnectionView): void {
+    const prev = this.connMeta.get(key);
+    const next = {
+      provider: activeConn.provider,
+      model: activeConn.model,
+      level: activeConn.level,
+      cloudBacked: activeConn.cloudBacked,
+    };
+    if (
+      prev?.provider !== next.provider ||
+      prev?.model !== next.model ||
+      prev?.level !== next.level ||
+      prev?.cloudBacked !== next.cloudBacked
+    ) {
+      this.connMeta.set(key, next);
+      for (const fn of [...this.whoListeners]) fn();
+      for (const fn of [...this.boxListeners]) fn();
+    }
   }
 
   /** Which provider's key answers. */
@@ -547,9 +581,27 @@ export class KeyBuddy implements BuddyMind {
     return { model: t("bai.who", { provider: name }), provider: this.provider };
   }
   async describeRoad(): Promise<{ real: boolean; model?: HistoryModel }> {
-    const spec = findProvider(this.provider, this.catalog);
-    const road = spec?.local ? "this_computer" : "own_key";
-    return { real: true, model: { road, maker: this.provider, name: this.activeModelFor(this.provider) } };
+    const key = this.provider;
+    // Best-effort hydrate connMeta on cache miss (before the first send()) so local servers (ollama/lmstudio),
+    // Ollama Cloud (`cloudBacked: true`), and custom connectionIds resolve their real provider and non-empty model.
+    if (!this.connMeta.has(key)) {
+      const host = this.host();
+      if (host.ownKeyConnections) {
+        const conns = await host.ownKeyConnections().catch(() => null);
+        const activeConn =
+          conns?.find((c) => c.id === key) ??
+          conns?.find((c) => c.provider === key && c.kept);
+        if (activeConn) this.syncConnMeta(key, activeConn);
+      }
+    }
+    const meta = this.connMeta.get(key);
+    const effectiveProvider = (meta?.provider || key || "unknown").trim() || "unknown";
+    const spec = findProvider(effectiveProvider, this.catalog);
+    const road = spec?.local && !meta?.cloudBacked ? "this_computer" : "own_key";
+    const maker = trimUtf8Bytes(effectiveProvider, 64) || "unknown";
+    const rawName = this.activeModelFor(key).trim() || effectiveProvider;
+    const name = trimUtf8Bytes(rawName, 128) || maker;
+    return { real: true, model: { road, maker, name } };
   }
   onWho(fn: () => void): () => void {
     this.whoListeners.add(fn);
@@ -600,21 +652,7 @@ export class KeyBuddy implements BuddyMind {
             conns?.find((c) => c.provider === provider && c.kept);
         }
         if (activeConn) {
-          const prev = this.connMeta.get(provider);
-          const next = {
-            model: activeConn.model,
-            level: activeConn.level,
-            cloudBacked: activeConn.cloudBacked,
-          };
-          if (
-            prev?.model !== next.model ||
-            prev?.level !== next.level ||
-            prev?.cloudBacked !== next.cloudBacked
-          ) {
-            this.connMeta.set(provider, next);
-            for (const fn of [...this.whoListeners]) fn();
-            for (const fn of [...this.boxListeners]) fn();
-          }
+          this.syncConnMeta(provider, activeConn);
           activeModel = this.activeModelFor(provider);
         }
         if (mayBeGemini && activeConn?.provider === "gemini" && needsFreePrivacyGuard(activeConn)) {
