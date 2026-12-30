@@ -86,6 +86,9 @@ describe("stabilizeStreamingMarkdown", () => {
     const bracketAttack = "[".repeat(10_000);
     expect(stabilizeStreamingMarkdown(bracketAttack, false)).toBe(bracketAttack);
 
+    const trailingCloseBracketAttack = `${"[".repeat(10_000)}]x`;
+    expect(stabilizeStreamingMarkdown(trailingCloseBracketAttack, false)).toBe(trailingCloseBracketAttack);
+
     // Tilde and 4-backtick closing fences with trailing spaces/tabs close cleanly without RegExp allocation per line.
     const tildeFence = "Start\n~~~~js\nconst a = 1;\n~~~~  \t\nDone";
     expect(stabilizeStreamingMarkdown(tildeFence, false)).toBe(tildeFence);

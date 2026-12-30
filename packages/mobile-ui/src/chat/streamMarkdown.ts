@@ -89,7 +89,7 @@ function stableInlineEnd(line: string): number {
   let i = 0;
   let unclosedStart: number | null = null;
   let unclosedKind: "link" | "delim" | null = null;
-  let hasCloseBracket = true;
+  let nextCloseBracket = -2;
 
   while (i < line.length) {
     const ch = line[i];
@@ -120,28 +120,27 @@ function stableInlineEnd(line: string): number {
 
     // Markdown link [label](url).
     if (ch === "[") {
-      if (hasCloseBracket) {
-        const closeBracket = line.indexOf("]", i + 1);
-        if (closeBracket === -1) {
-          hasCloseBracket = false;
-        } else if (closeBracket > i) {
-          if (line[closeBracket + 1] === "(") {
-            const closeParen = line.indexOf(")", closeBracket + 2);
-            if (closeParen > closeBracket + 1) {
-              i = closeParen + 1;
-              continue;
-            }
-            // Unclosed `[label](partial-url` at EOF: hold back from `[` until `)` arrives.
-            unclosedStart = i;
-            unclosedKind = "link";
-            break;
+      if (nextCloseBracket !== -1 && nextCloseBracket <= i) {
+        nextCloseBracket = line.indexOf("]", i + 1);
+      }
+      if (nextCloseBracket > i) {
+        const closeBracket = nextCloseBracket;
+        if (line[closeBracket + 1] === "(") {
+          const closeParen = line.indexOf(")", closeBracket + 2);
+          if (closeParen > closeBracket + 1) {
+            i = closeParen + 1;
+            continue;
           }
-          // `[label]` right at EOF could be waiting for `(url)`.
-          if (closeBracket === line.length - 1) {
-            unclosedStart = i;
-            unclosedKind = "link";
-            break;
-          }
+          // Unclosed `[label](partial-url` at EOF: hold back from `[` until `)` arrives.
+          unclosedStart = i;
+          unclosedKind = "link";
+          break;
+        }
+        // `[label]` right at EOF could be waiting for `(url)`.
+        if (closeBracket === line.length - 1) {
+          unclosedStart = i;
+          unclosedKind = "link";
+          break;
         }
       }
       i += 1;

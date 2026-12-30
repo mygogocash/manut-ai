@@ -664,7 +664,7 @@ function Thread({
   const droppedWatchRef = useRef<DroppedWatch | null>(null);
   droppedWatchRef.current = droppedWatch;
   const [continuing, setContinuing] = useState(false);
-  const continuingRef = useRef(false);
+  const continuingRef = useRef<symbol | null>(null);
   const streamControlRef = useRef<StreamControl | null>(null);
   // Per-attempt token so two rapid taps cannot start concurrent sends and a superseded send cannot release a newer one.
   const sendingNow = useRef<symbol | null>(null);
@@ -717,7 +717,7 @@ function Thread({
       streamControlRef.current = null;
     }
     sendingNow.current = null;
-    continuingRef.current = false;
+    continuingRef.current = null;
     setContinuing(false);
     setActiveTurn(null);
     setPending([]);
@@ -916,7 +916,7 @@ function Thread({
         ctrl.controller.abort();
         streamControlRef.current = null;
       }
-      continuingRef.current = false;
+      continuingRef.current = null;
     };
   }, [persistQueuedOnUnmount]);
 
@@ -1869,7 +1869,7 @@ function Thread({
   const continueAfterStop = useCallback(async () => {
     const turn = activeTurnRef.current;
     if (
-      continuingRef.current ||
+      continuingRef.current !== null ||
       !turn ||
       turn.phase !== "stopped" ||
       !shopId ||
@@ -1882,11 +1882,12 @@ function Thread({
     const turnKey = turn.key;
     const seq = openSeq.current;
     const clearGen = clearEpochRef.current;
+    const token = Symbol("companion-continue");
     const since = beforeReadRef.current?.();
     if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
     const ending = endings.current;
     composerInput.current?.focus();
-    continuingRef.current = true;
+    continuingRef.current = token;
     setContinuing(true);
     try {
       if (!turn.committed) {
@@ -1896,6 +1897,7 @@ function Thread({
           shopIdRef.current !== shopId ||
           seq !== openSeq.current ||
           clearGen !== clearEpochRef.current ||
+          continuingRef.current !== token ||
           activeTurnRef.current?.key !== turnKey ||
           sendingNow.current !== null ||
           sessionEndedNow.current ||
@@ -1924,6 +1926,7 @@ function Thread({
         !mounted.current ||
         shopIdRef.current !== shopId ||
         clearGen !== clearEpochRef.current ||
+        continuingRef.current !== token ||
         activeTurnRef.current?.key !== turnKey ||
         sendingNow.current !== null ||
         sessionEndedNow.current ||
@@ -1934,15 +1937,17 @@ function Thread({
       setActiveTurn(null);
       sendRef.current(liveWordsRef.current.continuePrompt, undefined, false);
     } finally {
-      continuingRef.current = false;
-      if (mounted.current) setContinuing(false);
+      if (continuingRef.current === token) {
+        continuingRef.current = null;
+        if (mounted.current) setContinuing(false);
+      }
     }
   }, [api, live, shopId, clearEpochRef, endSession, ownerOnly, queueSave]);
 
   // Explicit Try again after Stop (shows honestly what the server stores on reload, with `regenerating: true`).
   const tryAgainAfterStop = useCallback(() => {
     const turn = activeTurnRef.current;
-    if (continuingRef.current || !turn || turn.phase !== "stopped" || !shopId || !live || sessionEndedNow.current || sendingNow.current !== null) return;
+    if (continuingRef.current !== null || !turn || turn.phase !== "stopped" || !shopId || !live || sessionEndedNow.current || sendingNow.current !== null) return;
     composerInput.current?.focus();
     setActiveTurn(null);
     sendRef.current(turn.text, undefined, false, undefined, {

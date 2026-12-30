@@ -552,7 +552,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const restoreSeq = useRef(0);
   const draftTextRef = useRef("");
   const [continuing, setContinuing] = useState(false);
-  const continuingRef = useRef(false);
+  const continuingRef = useRef<symbol | null>(null);
   const [showJump, setShowJump] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -571,7 +571,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     return () => {
       live.current = false;
       inFlightToken.current = null;
-      continuingRef.current = false;
+      continuingRef.current = null;
       // Leaving/unmounting MUST NOT call `/v1/web/chat/stop`: abort the client reader and clean up local timers only.
       const ctrl = streamControlRef.current;
       if (ctrl) {
@@ -629,7 +629,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const mine = ++reading.current;
     const erased = erasedNow();
     inFlightToken.current = null;
-    continuingRef.current = false;
+    continuingRef.current = null;
     setContinuing(false);
     atEnd.current = true;
     anchor.current = null;
@@ -1133,18 +1133,21 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 
   const continueAfterStop = useCallback(async () => {
     const turn = activeTurnRef.current;
-    if (continuingRef.current || !turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
+    if (continuingRef.current !== null || !turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
     const turnKey = turn.key;
     const mine = reading.current;
+    const token = Symbol("cloud-continue");
     composerInput.current?.focus();
-    continuingRef.current = true;
+    continuingRef.current = token;
     setContinuing(true);
     try {
       if (!turn.committed) {
-        await reconcile(mine, erasedNow());
+        const refreshed = await reconcile(mine, erasedNow());
         if (
+          refreshed === null ||
           !live.current ||
           mine !== reading.current ||
+          continuingRef.current !== token ||
           activeTurnRef.current?.key !== turnKey ||
           inFlightToken.current !== null
         ) {
@@ -1154,14 +1157,16 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       setActiveTurn(null);
       sendStreamReplyRef.current(liveWordsRef.current.continuePrompt, { fromComposer: false, explicitQuote: null });
     } finally {
-      continuingRef.current = false;
-      if (live.current) setContinuing(false);
+      if (continuingRef.current === token) {
+        continuingRef.current = null;
+        if (live.current) setContinuing(false);
+      }
     }
   }, [reconcile, erasedNow]);
 
   const tryAgainAfterStop = useCallback(() => {
     const turn = activeTurnRef.current;
-    if (continuingRef.current || !turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
+    if (continuingRef.current !== null || !turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
     composerInput.current?.focus();
     setActiveTurn(null);
     sendStreamReplyRef.current(turn.text, {

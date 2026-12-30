@@ -520,6 +520,7 @@ export async function sendToCompanionStream(
     } catch {
       return { ok: false, why: "offline" };
     }
+    if (options.signal?.aborted) return { ok: false, why: "offline", aborted: true };
     outcome = await runOnce(requestId);
   }
 

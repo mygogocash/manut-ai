@@ -975,6 +975,23 @@ describe("Review-fix regressions: requestId continuity, sign-out & leave aborts,
     expect(reopen).toHaveBeenCalledTimes(1);
     expect(seenRequestIds).toEqual(["req_reopen_same_id_1234", "req_reopen_same_id_1234"]);
 
+    // Aborting signal while api.reopen() is in flight bails out cleanly without firing a 2nd sendStream call.
+    const abortCtrl = new AbortController();
+    const abortSendStream = vi.fn(async (): Promise<ChatSendStreamOutcome> => ({ kind: "json", status: 401, body: { error: "session_ended" } }));
+    const abortApi: CompanionApi = {
+      ...retryApi,
+      sendStream: abortSendStream,
+      reopen: vi.fn(async () => {
+        abortCtrl.abort();
+      }),
+    };
+    const abortedAfterReopen = await sendToCompanionStream(abortApi, WS_A.id, "Abort on reopen", opened.value, {
+      requestId: "req_abort_reopen_1234567",
+      signal: abortCtrl.signal,
+    });
+    expect(abortedAfterReopen).toEqual({ ok: false, why: "offline", aborted: true });
+    expect(abortSendStream).toHaveBeenCalledTimes(1);
+
     // ManutThread: server onStart supplies an authoritative requestId -> Stop posts that exact requestId.
     const { api, streams, stops } = makeStreamingApi({ stopResult: { ok: true, delivered: false } });
     const view = render(
@@ -1527,9 +1544,11 @@ describe("Review-fix regressions: requestId continuity, sign-out & leave aborts,
     expect(api.sendStream).toHaveBeenCalledTimes(2);
     cleanup();
 
-    // 3. CloudChatPage uncommitted Continue guard: double-click disabled during reconcile, fresh send cancels Continue
+    // 3. CloudChatPage uncommitted Continue guard: double-click disabled during reconcile, fresh send cancels Continue,
+    // and failed / 401 session_ended reconcile preserves activeTurn without firing continuePrompt.
     let resolveCloudReconcile: ((r: CloudReply) => void) | null = null;
     let cloudReads = 0;
+    const cloudEnded = vi.fn();
     const cloudStreams: Array<{ emitStart: () => void; emitDelta: (t: string) => void; text: string }> = [];
     const cloudClientGuarded = cloudClient({
       send: async (r: CloudRequest): Promise<CloudReply> => {
@@ -1572,7 +1591,7 @@ describe("Review-fix regressions: requestId continuity, sign-out & leave aborts,
         offline={null}
         keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
         reason="open"
-        ended={vi.fn()}
+        ended={cloudEnded}
       />,
     );
     const cBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
@@ -1604,6 +1623,37 @@ describe("Review-fix regressions: requestId continuity, sign-out & leave aborts,
       await Promise.resolve();
     });
     expect(cloudStreams).toHaveLength(2);
+
+    // Stop Turn 2 uncommitted -> click Continue -> reconcile fails (503) -> preserves activeTurn & never fires continuePrompt;
+    // retry Continue -> reconcile returns 401 session_ended -> calls ended(), preserves activeTurn & never fires continuePrompt!
+    act(() => {
+      cloudStreams[1]!.emitStart();
+      cloudStreams[1]!.emitDelta("Cloud second partial");
+    });
+    await waitFor(() => expect(screen.getByTestId("cloud-chat-streaming").textContent).toContain("Cloud second partial"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    fireEvent.click(await screen.findByTestId("cloud-chat-continue"));
+    await act(async () => {
+      resolveCloudReconcile?.({ status: 503, body: { error: "unavailable" } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(cloudStreams).toHaveLength(2);
+    expect(screen.getByTestId("cloud-chat-stopped-bar")).toBeTruthy();
+    expect(screen.getByTestId("cloud-chat-partial").textContent).toContain("Cloud second partial");
+
+    fireEvent.click(screen.getByTestId("cloud-chat-continue"));
+    await act(async () => {
+      resolveCloudReconcile?.({ status: 401, body: { error: "session_ended" } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(cloudEnded).toHaveBeenCalledTimes(1);
+    expect(cloudStreams).toHaveLength(2);
+    expect(screen.getByTestId("cloud-chat-stopped-bar")).toBeTruthy();
   });
 
   it("covers polish fixes: .pc-stop-inline focus recovery, paste-only queued follow-up, editQueuedFollowUp exclusivity, and masked dropped-reconcile", async () => {
