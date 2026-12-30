@@ -274,6 +274,21 @@
   color: var(--aui-muted);
   margin: 4px 10px 8px;
 }
+/* Monthly spend by feature and by team member side by side under the allowance row (item 412). */
+.st-spend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 16px;
+  padding: 6px 14px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.st-spend-grid > .st-note {
+  margin: 0;
+}
+.st-spend-grid > .st-note ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
 /* Manut AI's notification pre-prompt and off-status lines under "Notify me" (item 237v). */
 .st-notify-wrap.empty {
   display: contents;

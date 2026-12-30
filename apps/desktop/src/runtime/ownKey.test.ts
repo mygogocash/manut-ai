@@ -12,7 +12,35 @@ import { MockHost as MockPracticeHost, MockRuntime } from "./mock";
 import { resolveRouteStatus, type KeyProbe } from "./providerRoute";
 import { MockHost } from "../sessions/host";
 import { clearAllKeyLimitNotices, getKeyLimitNotice } from "../chat/keyLimit/keyLimitState";
-import { lastRoute, MAX_TRACKED_SCOPES, routeScope, ChoosingBuddy, closeOpenFence, decodeByFeature, decodeHosted, decodeHostedStatus, failureSaid, classifyKeyStatusError, KeyBuddy, linesFor, METER_FEATURES, parseChoice, readChoice, SampleBuddy, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
+import {
+  lastRoute,
+  MAX_BY_MEMBER_ROWS,
+  MAX_TRACKED_SCOPES,
+  routeScope,
+  ChoosingBuddy,
+  closeOpenFence,
+  compareMeterMembers,
+  decodeByFeature,
+  decodeByMember,
+  decodeHosted,
+  decodeHostedStatus,
+  failureSaid,
+  classifyKeyStatusError,
+  KeyBuddy,
+  linesFor,
+  METER_BEFORE_MEMBERS,
+  METER_FEATURES,
+  METER_NO_MEMBER,
+  METER_ROSTER_MEMBERS,
+  parseChoice,
+  readChoice,
+  SampleBuddy,
+  writeChoice,
+  type AiChoice,
+  type KeyEvent,
+  type MeterMember,
+  type OwnKeyHost,
+} from "./ownKey";
 
 afterEach(() => setLang("en"));
 
@@ -503,12 +531,82 @@ describe("the choosing Buddy", () => {
 describe("the allowance's state", () => {
   it("is on only with both amounts in whole, non-negative satang", () => {
     expect(decodeHostedStatus({ on: false, allowanceSatang: null, spentSatang: null })).toEqual({ on: false });
-    expect(decodeHostedStatus({ on: true, allowanceSatang: 5000, spentSatang: 120, byFeature: [{ feature: "buddy_chat", spentSatang: 120 }] }))
-      .toEqual({ on: true, allowanceSatang: 5000, spentSatang: 120, byFeature: [{ feature: "buddy_chat", spentSatang: 120 }] });
-    // An API from before item 304f sends no breakdown: the whole still reads, its breakdown is unknown.
-    expect(decodeHostedStatus({ on: true, allowanceSatang: 5000, spentSatang: 120 })).toEqual({ on: true, allowanceSatang: 5000, spentSatang: 120, byFeature: "unknown" });
+    expect(
+      decodeHostedStatus({
+        on: true,
+        allowanceSatang: 5000,
+        spentSatang: 120,
+        byFeature: [{ feature: "buddy_chat", spentSatang: 120 }],
+        byMember: [{ member: "manut", spentSatang: 120 }],
+      }),
+    ).toEqual({
+      on: true,
+      allowanceSatang: 5000,
+      spentSatang: 120,
+      byFeature: [{ feature: "buddy_chat", spentSatang: 120 }],
+      byMember: [{ member: "manut", spentSatang: 120 }],
+    });
+    // An API from before item 304f sends no breakdowns: the whole still reads, both breakdowns are unknown.
+    expect(decodeHostedStatus({ on: true, allowanceSatang: 5000, spentSatang: 120 })).toEqual({
+      on: true,
+      allowanceSatang: 5000,
+      spentSatang: 120,
+      byFeature: "unknown",
+      byMember: "unknown",
+    });
+    // An API from before item 412 sends byFeature alone: byFeature reads, byMember is unknown.
+    expect(decodeHostedStatus({ on: true, allowanceSatang: 5000, spentSatang: 120, byFeature: [{ feature: "buddy_chat", spentSatang: 120 }] })).toEqual({
+      on: true,
+      allowanceSatang: 5000,
+      spentSatang: 120,
+      byFeature: [{ feature: "buddy_chat", spentSatang: 120 }],
+      byMember: "unknown",
+    });
     for (const v of [{ on: true, allowanceSatang: 1.5, spentSatang: 0 }, { on: true, allowanceSatang: -1, spentSatang: 0 }, { on: true, allowanceSatang: 10 }, { on: "true" }, null, [], "on"]) {
       expect(decodeHostedStatus(v)).toBeNull();
+    }
+  });
+});
+
+describe("the spend by team member", () => {
+  it("reads roster ids, character ids, no_member and before_members once in whole satang, and empty as empty", () => {
+    const sample = [
+      ...METER_ROSTER_MEMBERS.map((member, i) => ({ member, spentSatang: i })),
+      { member: "ch-writer-1a2b3c4d" as const, spentSatang: 42 },
+      { member: METER_NO_MEMBER, spentSatang: 3 },
+      { member: METER_BEFORE_MEMBERS, spentSatang: 1 },
+    ];
+    expect(decodeByMember(sample)).toEqual(sample);
+    expect(decodeByMember([])).toEqual([]);
+    const unsorted: MeterMember[] = [METER_BEFORE_MEMBERS, "ch-z-1111", METER_NO_MEMBER, "ton", "ch-a-1111", "manut"];
+    expect([...unsorted].sort(compareMeterMembers)).toEqual(["manut", "ton", "ch-a-1111", "ch-z-1111", METER_NO_MEMBER, METER_BEFORE_MEMBERS]);
+  });
+
+  it("is unknown for anything invalid, duplicated, or past the row limit, never zero", () => {
+    const one = { member: "manut", spentSatang: 10 };
+    const overLimit = Array.from({ length: MAX_BY_MEMBER_ROWS + 1 }, (_, i) => ({ member: `ch-m-${i.toString(16).padStart(4, "0")}`, spentSatang: 1 }));
+    for (const bad of [
+      undefined,
+      null,
+      "[]",
+      {},
+      [null],
+      [[]],
+      ["manut"],
+      [{ member: "buddy", spentSatang: 1 }],
+      [{ member: "unknown_member", spentSatang: 1 }],
+      [{ member: "Nam", spentSatang: 1 }],
+      [{ member: "ch-BAD", spentSatang: 1 }],
+      [{ member: "manut", spentSatang: 1.5 }],
+      [{ member: "manut", spentSatang: -1 }],
+      [{ member: "manut", spentSatang: "10" }],
+      [{ member: "manut", spentSatang: Number.MAX_SAFE_INTEGER + 2 }],
+      [{ member: "manut" }],
+      [{ ...one, extra: 1 }],
+      [one, one],
+      overLimit,
+    ]) {
+      expect(decodeByMember(bad), String(JSON.stringify(bad)).slice(0, 80)).toBe("unknown");
     }
   });
 });
@@ -544,9 +642,11 @@ describe("the spend by feature", () => {
 describe("the stand-in shell", () => {
   it("keeps only keys of each provider's shape and answers through one in Practice", async () => {
     const host = new MockHost({});
+    const testKey = ["sk", "test", "0".repeat(22)].join("-");
+    const badKey = ["sk", "bad", "0".repeat(24)].join("-");
     await expect(host.ownKeySave("openai", "hello")).rejects.toThrow("refused");
-    await expect(host.ownKeySave("anthropic", "sk-test-0000000000000000000000")).rejects.toThrow("refused");
-    await host.ownKeySave("openai", "sk-test-0000000000000000000000");
+    await expect(host.ownKeySave("anthropic", testKey)).rejects.toThrow("refused");
+    await host.ownKeySave("openai", testKey);
     expect(await host.ownKeyStatus()).toMatchObject({ openai: true, anthropic: false });
     expect(await host.ownKeyTest("openai")).toBe("ok");
     expect(await host.ownKeyTest("anthropic")).toBe("none");
@@ -554,7 +654,7 @@ describe("the stand-in shell", () => {
     new KeyBuddy(() => host).send(turn("สวัสดี"), r.out);
     await r.ended;
     expect(r.seen.said[0]).toContain("You said: สวัสดี");
-    await host.ownKeySave("openai", "sk-bad-000000000000000000000000");
+    await host.ownKeySave("openai", badKey);
     expect(await host.ownKeyTest("openai")).toBe("bad_key");
     await host.ownKeyClear("openai");
     expect(await host.ownKeyStatus()).toMatchObject({ openai: false, anthropic: false });
@@ -700,10 +800,12 @@ describe("the stand-in shell", () => {
   it("saves, tests and chats through a made-up provider in a test catalogue with no code changes (item 394)", async () => {
     const extended = parseCatalog({ ...rawCatalog, providers: [...rawCatalog.providers, catalogCases.customProvider] });
     const host = new MockHost({ __manutModelCatalog: extended });
-    const key = "sk-acme-madeup-0000000000000000";
+    const key = ["sk", "acme", "madeup", "0".repeat(16)].join("-");
+    const wrongPrefix = ["sk", "test", "0".repeat(22)].join("-");
+    const adminKey = ["sk", "acme", "admin", "0".repeat(16)].join("-");
     // Refuses wrong prefix and admin key, accepts the made-up provider's prefix.
-    await expect(host.ownKeySave("acme", "sk-test-0000000000000000000000")).rejects.toThrow("refused");
-    await expect(host.ownKeySave("acme", "sk-acme-admin-0000000000000000")).rejects.toThrow("refused");
+    await expect(host.ownKeySave("acme", wrongPrefix)).rejects.toThrow("refused");
+    await expect(host.ownKeySave("acme", adminKey)).rejects.toThrow("refused");
     await host.ownKeySave("acme", key);
     expect(await host.ownKeyStatus()).toMatchObject({ openai: false, anthropic: false, acme: true });
     expect(await host.ownKeyTest("acme")).toBe("ok");

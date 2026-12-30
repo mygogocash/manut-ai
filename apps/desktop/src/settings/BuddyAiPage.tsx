@@ -2,16 +2,18 @@
 //
 // The road: Automatic, your own key, or a coding agent on this computer; Manut AI's free allowance is shown as coming
 // soon until the backend says it is on (`hostedOn`). In Connected the page asks the backend (`GET /v1/buddy/hosted`,
-// item 304b) and, when it is on, says how much of this month's allowance is used and this month's spend by feature
-// (item 304f); a read that fails says it could not tell. The keys: one row per catalogue provider with a password field
-// to paste a key, Save, Test and Remove. A pasted key goes to the shell once (`ownKeySave`), which keeps it in the
-// keychain, and the field is emptied: the page never holds it after that and is never handed it back, only whether one
-// is kept. All provider metadata (ids, names, prefix hints and key-creation URLs) comes from `@manut/model-catalog`,
-// so adding a provider to the catalogue draws it here with no new branches.
+// item 304b) and, when it is on, says how much of this month's allowance is used, and this month's spend by feature
+// (item 304f) and by team member (item 412), from the same read; a read that fails says it could not tell. The keys:
+// one row per catalogue provider with a password field to paste a key, Save, Test and Remove. A pasted key goes to the
+// shell once (`ownKeySave`), which keeps it in the keychain, and the field is emptied: the page never holds it after
+// that and is never handed it back, only whether one is kept. All provider metadata (ids, names, prefix hints and
+// key-creation URLs) comes from `@manut/model-catalog`, so adding a provider to the catalogue draws it here with no
+// new branches.
 //
 // `BuddyAiView` draws a given state so a test can draw it; `BuddyAiPage` reads and changes it through the host.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CATALOG, findProvider, type Catalog, type ModelLevel } from "@manut/model-catalog";
+import { Tag } from "@manut/ui-kit";
 import { useStore } from "../state/store";
 import { t, type Key } from "../i18n";
 import { openExternal } from "../lib/openExternal";
@@ -20,6 +22,7 @@ import { getHost } from "../sessions/host";
 import {
   aiChoice,
   classifyKeyStatusError,
+  compareMeterMembers,
   isExplicitFreeTier,
   validKeyStatus,
   type CompanyConsent,
@@ -35,22 +38,29 @@ import {
   onAiChoice,
   providerName,
   setAiChoice,
+  METER_BEFORE_MEMBERS,
   METER_FEATURES,
+  METER_NO_MEMBER,
   type AiChoice,
   type FeatureSpend,
   type KeyFailure,
   type KeyTest,
   type LocalScanResult,
+  type MemberSpend,
   type MeterFeature,
+  type MeterMember,
+  type MeterRosterMember,
   type OwnKeyHost,
   type Provider,
   type Runtime,
 } from "../runtime/ownKey";
+import { useCharacterList } from "../runtime/characters";
 import { KeyTryoutCard } from "./KeyTryoutCard";
 import { LocalModelsSection } from "./LocalModelsSection";
 import { OneKeyBox, type BoxStatus } from "./OneKeyBox";
-import { OwnKeyLimits } from "./OwnKeyLimits";
+import { OwnKeyLimits, usageBarPercent } from "./OwnKeyLimits";
 import { Row } from "./DevRow";
+import "./keysU11.css";
 import { satangText } from "../pages/job";
 import { runtimeKind, startedRuntime } from "../runtime";
 import type { RuntimeSetting } from "../runtime/setting";
@@ -66,8 +76,17 @@ export interface BuddyAiViewProps {
   choice: AiChoice;
   hostedOn: boolean;
   /** this month's allowance and spend, in whole satang, where the backend said it is on (Connected), and the spend by
-   *  feature from the same read, or "unknown" when that part could not be read */
-  hostedUse?: { allowanceSatang: number; spentSatang: number; byFeature: FeatureSpend[] | "unknown" } | null;
+   *  feature and by team member from the same read, or "unknown" when a part could not be read */
+  hostedUse?: {
+    allowanceSatang: number;
+    spentSatang: number;
+    byFeature: FeatureSpend[] | "unknown";
+    byMember: MemberSpend[] | "unknown";
+  } | null;
+  /** kept display names for current team members and workspace characters, keyed by member id */
+  memberNames?: Readonly<Record<string, string>>;
+  /** true when the team character list could not be read, so unresolved character ids say so rather than "Former team member" */
+  memberNamesUnread?: boolean;
   /** the backend's word on the allowance could not be read: the row says so, rather than that it is closed */
   hostedUnknown?: boolean;
   /** which providers have a key kept; null while it is read, "unavailable" where this computer keeps none */
@@ -131,28 +150,214 @@ const FEATURE_NAME: Record<MeterFeature, Key> = {
   before_features: "bai.f.before",
 };
 
-/** This month's spend by feature, under the allowance's row: one line a feature in the API's order, or that nothing was
- *  spent, or that this part could not be read. Never a zero for a read that failed. */
-export function FeatureSpendList({ byFeature }: { byFeature: FeatureSpend[] | "unknown" }) {
-  const shown = byFeature === "unknown" ? null : [...byFeature].sort((a, b) => METER_FEATURES.indexOf(a.feature) - METER_FEATURES.indexOf(b.feature));
+/** Built-in roster names kept even after a member has left the team (item 412). */
+const ROSTER_MEMBER_NAME: Readonly<Record<MeterRosterMember, string>> = {
+  manut: "Manut",
+  nam: "Nam",
+  pim: "Pim",
+  ton: "Ton",
+  kit: "Kit",
+};
+
+/** Display label for one member share: the kept name for active or roster members, an honest unread label when
+ *  character names could not be read, or a neutral word for a removed custom character, never an empty row or raw id. */
+export function memberSpendLabel(
+  member: MeterMember,
+  memberNames?: Readonly<Record<string, string>>,
+  memberNamesUnread?: boolean,
+): string {
+  if (member === METER_BEFORE_MEMBERS) return t("bai.m.before");
+  if (member === METER_NO_MEMBER) return t("bai.m.noMember");
+  if (member === "manut") return ROSTER_MEMBER_NAME.manut;
+  const raw = memberNames && Object.prototype.hasOwnProperty.call(memberNames, member) ? memberNames[member] : undefined;
+  const kept = typeof raw === "string" ? raw.trim() : "";
+  if (kept) return kept;
+  if (Object.prototype.hasOwnProperty.call(ROSTER_MEMBER_NAME, member)) {
+    return ROSTER_MEMBER_NAME[member as MeterRosterMember];
+  }
+  return memberNamesUnread ? t("bai.m.nameUnread") : t("bai.m.former");
+}
+
+export interface SpendBreakdownItem {
+  readonly key: string;
+  readonly label: string;
+  readonly spentSatang: number;
+  readonly dataAttr: Readonly<Record<string, string>>;
+}
+
+/** One month's spend breakdown under the allowance's row, shared by feature (item 304f) and by team member (item 412):
+ *  one line per share, or that nothing was spent, or that this part could not be read. Never zero for a read that failed. */
+export function SpendBreakdownList({
+  testId,
+  title,
+  noneText,
+  unreadText,
+  items,
+  formatLine,
+}: {
+  testId: string;
+  title: string;
+  noneText: string;
+  unreadText: string;
+  items: readonly SpendBreakdownItem[] | "unknown";
+  formatLine: (label: string, spent: string) => string;
+}) {
+  const shown = items === "unknown" ? null : items;
   return (
-    <div className="st-note" data-testid="bai-by-feature" data-state={shown === null ? "unknown" : shown.length === 0 ? "none" : "read"}>
-      <b>{t("bai.f.title")}</b>
+    <div className="st-note" data-testid={testId} data-state={shown === null ? "unknown" : shown.length === 0 ? "none" : "read"}>
+      <b>{title}</b>
       {shown === null ? (
-        <div>{t("bai.f.unread")}</div>
+        <div>{unreadText}</div>
       ) : shown.length === 0 ? (
-        <div>{t("bai.f.none")}</div>
+        <div>{noneText}</div>
       ) : (
-        <ul aria-label={t("bai.f.title")}>
+        <ul aria-label={title}>
           {shown.map((one) => (
-            <li key={one.feature} data-feature={one.feature}>
-              {t("bai.f.line", { feature: t(FEATURE_NAME[one.feature]), spent: satangText(one.spentSatang) })}
+            <li key={one.key} {...one.dataAttr}>
+              {formatLine(one.label, satangText(one.spentSatang))}
             </li>
           ))}
         </ul>
       )}
     </div>
   );
+}
+
+/** This month's spend by feature, under the allowance's row: one line a feature in the API's order, or that nothing was
+ *  spent, or that this part could not be read. Never a zero for a read that failed. */
+export function FeatureSpendList({ byFeature }: { byFeature: FeatureSpend[] | "unknown" }) {
+  const items: SpendBreakdownItem[] | "unknown" =
+    byFeature === "unknown"
+      ? "unknown"
+      : [...byFeature]
+          .sort((a, b) => METER_FEATURES.indexOf(a.feature) - METER_FEATURES.indexOf(b.feature))
+          .map((one) => ({
+            key: one.feature,
+            label: t(FEATURE_NAME[one.feature]),
+            spentSatang: one.spentSatang,
+            dataAttr: { "data-feature": one.feature },
+          }));
+  return (
+    <SpendBreakdownList
+      testId="bai-by-feature"
+      title={t("bai.f.title")}
+      noneText={t("bai.f.none")}
+      unreadText={t("bai.f.unread")}
+      items={items}
+      formatLine={(feature, spent) => t("bai.f.line", { feature, spent })}
+    />
+  );
+}
+
+/** This month's spend by team member, beside the spend by feature, using the same component (item 412). */
+export function MemberSpendList({
+  byMember,
+  memberNames,
+  memberNamesUnread,
+}: {
+  byMember: MemberSpend[] | "unknown";
+  memberNames?: Readonly<Record<string, string>>;
+  memberNamesUnread?: boolean;
+}) {
+  const items: SpendBreakdownItem[] | "unknown" =
+    byMember === "unknown"
+      ? "unknown"
+      : [...byMember]
+          .sort((a, b) => compareMeterMembers(a.member, b.member))
+          .map((one) => ({
+            key: one.member,
+            label: memberSpendLabel(one.member, memberNames, memberNamesUnread),
+            spentSatang: one.spentSatang,
+            dataAttr: { "data-member": one.member },
+          }));
+  return (
+    <SpendBreakdownList
+      testId="bai-by-member"
+      title={t("bai.m.title")}
+      noneText={t("bai.m.none")}
+      unreadText={t("bai.m.unread")}
+      items={items}
+      formatLine={(member, spent) => t("bai.m.line", { member, spent })}
+    />
+  );
+}
+
+/** Own-key spend counted per key on this computer (U11): shown strictly beside — and NEVER added to —
+ *  Manut AI's service-paid allowance or per-member shares. Never displays zero when the ledger read failed. */
+export function OwnKeySpendList({
+  catalog = CATALOG,
+  kept,
+  usage,
+  usageError = false,
+}: {
+  catalog?: Catalog;
+  kept: Record<Provider, boolean> | null;
+  usage?: Record<Provider, ConnectionUsageView>;
+  usageError?: boolean;
+}) {
+  const rows = catalog.providers
+    .filter((spec) => !spec.local && (!!kept?.[spec.id] || !!usage?.[spec.id]))
+    .map((spec) => ({ spec, row: usage?.[spec.id] ?? null }))
+    .filter((entry): entry is { spec: (typeof catalog.providers)[number]; row: ConnectionUsageView } => entry.row !== null);
+  const state = usageError ? "unknown" : rows.length === 0 ? "none" : "read";
+  return (
+    <div className="st-grp u11-spend-card" data-testid="bai-spend-by-key" data-state={state}>
+      <b>{t("bai.spend.byKeyTitle")}</b>
+      {usageError ? (
+        <div className="st-note">{t("bai.spend.byKeyUnread")}</div>
+      ) : rows.length === 0 ? (
+        <div className="st-note">{t("bai.spend.byKeyNone")}</div>
+      ) : (
+        <ul className="u11-spend-list" aria-label={t("bai.spend.byKeyTitle")}>
+          {rows.map(({ spec, row }) => {
+            const explicitFree = isExplicitFreeTier(row);
+            const cap = !explicitFree ? row.effectiveDailyCapSatang : null;
+            const tone = row.atLimit ? "bad" : row.nearLimit ? "wait" : "ok";
+            const safeDayMessages =
+              Number.isSafeInteger(row.dayMessages) && row.dayMessages >= 0 ? row.dayMessages : 0;
+            const safeDaySpentSatang =
+              Number.isSafeInteger(row.daySpentSatang) && row.daySpentSatang >= 0 ? row.daySpentSatang : 0;
+            const safeMonthSpentSatang =
+              Number.isSafeInteger(row.monthSpentSatang) && row.monthSpentSatang >= 0 ? row.monthSpentSatang : 0;
+            return (
+              <li key={spec.id} className="u11-spend-row" data-provider={spec.id}>
+                <span>
+                  {explicitFree
+                    ? t("bai.spend.byKeyFreeLine", {
+                        provider: spec.name,
+                        count: String(safeDayMessages),
+                      })
+                    : t("bai.spend.byKeyLine", {
+                        provider: spec.name,
+                        month: satangText(safeMonthSpentSatang),
+                        today: satangText(safeDaySpentSatang),
+                      })}
+                </span>
+                {cap !== null && cap > 0 && (
+                  <div className="u11-bar" data-tone={tone} aria-hidden="true">
+                    <i style={{ width: `${usageBarPercent(safeDaySpentSatang, cap)}%` }} />
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="u11-spend-separate">{t("bai.lim.honest")}</div>
+      <div className="u11-spend-separate" data-testid="bai-spend-separate-note">
+        {t("bai.spend.separateNote")}
+      </div>
+    </div>
+  );
+}
+
+function hostedLiveKey(hostedUse: NonNullable<BuddyAiViewProps["hostedUse"]>): Key {
+  const fUnread = hostedUse.byFeature === "unknown";
+  const mUnread = hostedUse.byMember === "unknown";
+  if (fUnread && mUnread) return "bai.h.useBreakdownsUnread";
+  if (fUnread) return "bai.h.useUnread";
+  if (mUnread) return "bai.h.useMemberUnread";
+  return "bai.h.use";
 }
 
 const HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
@@ -181,6 +386,10 @@ export function BuddyAiView(p: BuddyAiViewProps) {
     agent: t("bai.agentHint"),
     sample: t("bai.sampleHint"),
   };
+  const hasOwnKeySpendBlock =
+    kept !== null &&
+    (Boolean(p.usageError) ||
+      cloudProviders.some((spec) => !!kept[spec.id] || !!p.usage?.[spec.id]));
   return (
     <div className="st-page" data-testid="buddy-ai-page">
       <div className="st-gh st-gh0 st-gh-title">{t("bai.page")}</div>
@@ -197,25 +406,28 @@ export function BuddyAiView(p: BuddyAiViewProps) {
         {p.hostedOn && p.hostedUse ? (
           <>
             <Row title={t("bai.hosted")} hint={t("bai.h.use", { spent: satangText(p.hostedUse.spentSatang), allowance: satangText(p.hostedUse.allowanceSatang) })} testId="bai-hosted">
-              <span className="st-tag" data-testid="bai-hosted-on">
+              <Tag tone="ok" testId="bai-hosted-on">
                 {t("bai.h.on")}
-              </span>
+              </Tag>
             </Row>
-            <FeatureSpendList byFeature={p.hostedUse.byFeature} />
+            <div className="st-spend-grid" data-testid="bai-spend-breakdowns">
+              <FeatureSpendList byFeature={p.hostedUse.byFeature} />
+              <MemberSpendList byMember={p.hostedUse.byMember} memberNames={p.memberNames} memberNamesUnread={p.memberNamesUnread} />
+            </div>
           </>
         ) : !p.hostedOn ? (
           // A read that failed says it could not tell and shows no badge: "Coming soon" would say the allowance is closed.
           <Row title={t("bai.hosted")} hint={p.hostedUnknown ? t("bai.h.unread") : t("bai.hostedHint")} testId="bai-hosted">
             {p.hostedUnknown ? null : (
-              <span className="st-tag" data-testid="bai-hosted-soon">
+              <Tag tone="idle" testId="bai-hosted-soon">
                 {t("bai.soon")}
-              </span>
+              </Tag>
             )}
           </Row>
         ) : null}
         {/* One polite live region, mounted before the read ends, says each resolved status once (hidden for the eye: the row shows it). */}
         <div role="status" aria-live="polite" style={HIDDEN} data-testid="bai-hosted-live">
-          {p.hostedUse ? t(p.hostedUse.byFeature === "unknown" ? "bai.h.useUnread" : "bai.h.use", { spent: satangText(p.hostedUse.spentSatang), allowance: satangText(p.hostedUse.allowanceSatang) }) : p.hostedUnknown ? t("bai.h.unread") : ""}
+          {p.hostedUse ? t(hostedLiveKey(p.hostedUse), { spent: satangText(p.hostedUse.spentSatang), allowance: satangText(p.hostedUse.allowanceSatang) }) : p.hostedUnknown ? t("bai.h.unread") : ""}
         </div>
         <Row title={t("bai.provider")}>
           <Modes
@@ -259,28 +471,28 @@ export function BuddyAiView(p: BuddyAiViewProps) {
                       <b>{name}</b>
                       <span>{t("bai.keyHint", { prefix: spec.keyHintPrefix, provider: name })}</span>
                     </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <div className="u11-tags">
                       {has && isExplicitFreeTier(conn) && (
-                        <span className="st-tag" data-testid={`bai-free-${x}`}>
+                        <Tag tone="idle" testId={`bai-free-${x}`}>
                           {t("bai.box.freeTag")}
-                        </span>
+                        </Tag>
                       )}
                       {has && conn?.keyTier === "not_sure" && (
-                        <span className="st-tag" data-testid={`bai-unsure-${x}`}>
+                        <Tag tone="wait" testId={`bai-unsure-${x}`}>
                           {t("bai.box.unsureTag")}
-                        </span>
+                        </Tag>
                       )}
                       {has && conn?.untested && (
-                        <span className="st-tag" data-testid={`bai-untested-${x}`}>
+                        <Tag tone="wait" testId={`bai-untested-${x}`}>
                           {t("bai.box.untestedTag")}
-                        </span>
+                        </Tag>
                       )}
-                      <span className="st-tag" style={{ whiteSpace: "nowrap" }} data-testid={`bai-kept-${x}`}>
+                      <Tag tone={has ? "ok" : "idle"} testId={`bai-kept-${x}`}>
                         {kept === null ? "" : has ? t("bai.kept") : t("bai.notKept")}
-                      </span>
+                      </Tag>
                     </div>
                   </div>
-                  <div className="st-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <div className="st-row u11-actions">
                     <button
                       type="button"
                       className="st-btn"
@@ -337,6 +549,12 @@ export function BuddyAiView(p: BuddyAiViewProps) {
           </div>
         </>
       )}
+      {hasOwnKeySpendBlock && (
+        <div className="u11-spend-section" data-testid="bai-spend-section">
+          <div className="st-gh">{t("bai.spend.section")}</div>
+          <OwnKeySpendList catalog={catalog} kept={kept} usage={p.usage} usageError={p.usageError} />
+        </div>
+      )}
       {p.onLocalScan && p.onLocalSave && (
         <LocalModelsSection
           scan={p.localScan ?? null}
@@ -352,6 +570,9 @@ export function BuddyAiView(p: BuddyAiViewProps) {
           onRemove={p.onRemove}
         />
       )}
+      <div className="u11-info-note" data-testid="bai-keychain-note">
+        {t("bai.box.keychainNote")}
+      </div>
     </div>
   );
 }
@@ -371,13 +592,14 @@ export function noteOf(
     | "refused"
     | "consent_required",
   catalog: Catalog = CATALOG,
+  freeTier = false,
 ): KeyNote {
   if (found === "ok") return { kind: "ok", text: t("bai.ok", { provider: providerName(provider, catalog) }) };
   if (found === "saved") return { kind: "ok", text: t("bai.saved") };
   if (found === "level_saved") return { kind: "ok", text: t("bai.lvl.saved") };
   if (found === "local_saved") return { kind: "ok", text: t("bai.local.saved") };
   if (found === "limit_saved") return { kind: "ok", text: t("bai.lim.saved") };
-  if (found === "invalid_limit") return { kind: "error", text: t("bai.lim.invalid") };
+  if (found === "invalid_limit") return { kind: "error", text: t(freeTier ? "bai.lim.invalid" : "bai.lim.invalidBaht") };
   if (found === "removed") return { kind: "ok", text: t("bai.removed") };
   if (found === "local_removed") return { kind: "ok", text: t("bai.local.removed") };
   return { kind: "error", text: failureSaid(found, provider, catalog) };
@@ -410,9 +632,29 @@ export function BuddyAiPage({
   hosted?: (() => Promise<HostedRead>) | null;
 }) {
   const [choice, setChoice] = useState<AiChoice>(() => aiChoice(catalog));
-  const [read0, setRead0] = useState<HostedRead | null>(null);
+  // Key the resolved read by the workspace it was loaded for so a workspace switch never paints the previous shop's
+  // spend on the render frame before the effect resets it. `hostedRoadOn` stays up for that frame only so the effect can
+  // move focus off the static "hosted" radio before removing it.
+  const [readState, setReadState] = useState<{ shop: string | null; read: HostedRead } | null>(null);
+  const [hostedRoadOn, setHostedRoadOn] = useState(false);
   // The workspace shown, which the allowance is read for: a switch drops what is shown and reads again for the new one.
-  const shop = useStore().shops.current;
+  const store = useStore();
+  const shop = store.shops.current;
+  const { characters, failed: charactersFailed } = useCharacterList(shop ?? "");
+  const read0 = readState && readState.shop === shop ? readState.read : null;
+  const memberNames: Record<string, string> = {};
+  for (const bot of store.bots) {
+    if (bot.name !== "buddy" && bot.display_name.trim()) memberNames[bot.name] = bot.display_name.trim();
+  }
+  for (const character of characters) {
+    if (character.name.trim()) memberNames[character.id] = character.name.trim();
+  }
+  if (read0 && read0.on === true && read0.memberNames) {
+    for (const [id, name] of Object.entries(read0.memberNames)) {
+      if (name.trim()) memberNames[id] = name.trim();
+    }
+  }
+  const memberNamesUnread = Boolean(read0 && read0.on === true && (read0.memberNamesUnread || (charactersFailed && !read0.memberNames)));
   useEffect(() => {
     if (!hosted) return;
     // The reset removes the hosted road from the group when the page does not show it otherwise, so focus leaves it first.
@@ -421,20 +663,32 @@ export function BuddyAiPage({
       const at = radios.findIndex((b) => b === document.activeElement && b.textContent?.startsWith(t("bai.hosted")));
       if (at >= 0) (radios[0] === radios[at] ? radios[1] : radios[0])?.focus();
     }
-    setRead0(null);
+    setHostedRoadOn(false);
+    setReadState(null);
     // A read that finishes after the page closed or the workspace moved (the cleanup runs on both) is dropped, so it never
     // draws on a page that is gone or another workspace's usage in this one.
     let live = true;
     hosted().then(
-      (r) => live && setRead0(r),
-      () => live && setRead0({ on: "unknown" }),
+      (r) => {
+        if (!live) return;
+        setReadState({ shop, read: r });
+        setHostedRoadOn(r.on === true);
+      },
+      () => {
+        if (!live) return;
+        setReadState({ shop, read: { on: "unknown" } });
+        setHostedRoadOn(false);
+      },
     );
     return () => {
       live = false;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- only a switch of workspace or runtime starts a read; the prop is read once at that moment
   }, [hosted, shop]);
-  const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang, byFeature: read0.byFeature } : null;
+  const hostedUse =
+    read0 && read0.on === true
+      ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang, byFeature: read0.byFeature, byMember: read0.byMember }
+      : null;
   const [kept, setKept] = useState<Record<Provider, boolean> | null | KeyStatusError>(null);
   const [connections, setConnections] = useState<Record<Provider, ConnectionView>>({});
   const [consents, setConsents] = useState<CompanyConsent[]>([]);
@@ -516,6 +770,7 @@ export function BuddyAiPage({
           setUsage(byProvider);
           setUsageError(false);
         } else {
+          setUsage({});
           setUsageError(true);
         }
       }
@@ -558,7 +813,7 @@ export function BuddyAiPage({
         word === "model"
           ? word
           : "failed";
-      note(x, noteOf(x, mapped, catalog));
+      note(x, noteOf(x, mapped, catalog, isExplicitFreeTier(connections[x])));
     } finally {
       setBusy(null);
       await read();
@@ -704,8 +959,10 @@ export function BuddyAiPage({
     <BuddyAiView
       catalog={catalog}
       choice={choice}
-      hostedOn={hostedOn || !!hostedUse}
+      hostedOn={hostedOn || hostedRoadOn || !!hostedUse}
       hostedUse={hostedUse}
+      memberNames={memberNames}
+      memberNamesUnread={memberNamesUnread}
       hostedUnknown={read0?.on === "unknown"}
       sampleOn={!hosted && runtimeKind() === "mock"}
       connectedNote={!!hosted || runtimeKind() === "http"}

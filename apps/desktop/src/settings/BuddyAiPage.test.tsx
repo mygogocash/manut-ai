@@ -71,16 +71,16 @@ describe("Settings › Manut's AI", () => {
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-test-openai"/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-test-anthropic"/);
     // Certain key detects provider locally and asks first-time consent before enabling Save
-    const certain = draw({ boxDraft: "sk-proj-0000000000000000000000" });
+    const certain = draw({ boxDraft: ["sk", "proj", "0".repeat(22)].join("-") });
     expect(certain).toContain('data-testid="one-key-box-detected"');
     expect(certain).toContain('data-testid="one-key-consent"');
     expect(certain).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="one-key-box-save"/);
     // Admin key is refused locally
-    const admin = draw({ boxDraft: "sk-ant-admin-00000000000000000" });
+    const admin = draw({ boxDraft: ["sk", "ant", "admin", "0".repeat(17)].join("-") });
     expect(admin).toContain('data-testid="one-key-box-admin-refused"');
     expect(admin).toMatch(/<button[^>]*disabled=""[^>]*data-testid="one-key-box-save"/);
     // Uncertain sk- asks "Where did you get this key?" with OpenAI, DeepSeek, and Somewhere else
-    const unsure = draw({ boxDraft: "sk-generic-000000000000000000" });
+    const unsure = draw({ boxDraft: ["sk", "generic", "0".repeat(18)].join("-") });
     expect(unsure).toContain('data-testid="one-key-box-unsure"');
     expect(unsure).toContain('data-testid="one-key-pick-openai"');
     expect(unsure).toContain('data-testid="one-key-pick-deepseek"');
@@ -134,7 +134,7 @@ describe("Settings › Manut's AI", () => {
   it("shows separate per-key usage limits with honest label, unread state, 80% warning and provider limit link (item 395)", () => {
     const html = draw({
       hostedOn: true,
-      hostedUse: { allowanceSatang: 5000, spentSatang: 300, byFeature: [] },
+      hostedUse: { allowanceSatang: 5000, spentSatang: 300, byFeature: [], byMember: [{ member: "manut", spentSatang: 300 }] },
       kept: { openai: true, anthropic: false },
       usage: {
         openai: {
@@ -164,9 +164,13 @@ describe("Settings › Manut's AI", () => {
       onOpenLimitPage: noop,
     });
     const text = words(html);
-    // Hosted allowance (฿3) and own-key spend (฿42) are shown separately, never added to ฿45.
+    // Hosted allowance (฿3, including per-member share) and own-key spend (฿42) are shown separately, never added to ฿45.
     expect(text).toContain("฿3 of ฿50 used this month.");
+    expect(text).toContain("Manut: ฿3");
     expect(text).toContain("Used in Manut: ฿42 today, ฿42 this month.");
+    expect(html).toContain('data-testid="bai-spend-by-key"');
+    expect(text).toContain("OpenAI: ฿42 this month (฿42 today)");
+    expect(text).toContain("Counted separately from Manut AI's service spend and never added together.");
     expect(text).not.toContain("฿45");
     expect(text).toContain("Counts only what Manut used. The same key may be used elsewhere.");
     expect(text).toContain("Near limit (80%+)");
@@ -185,9 +189,12 @@ describe("Settings › Manut's AI", () => {
     });
     const text = words(html);
     expect(text).toContain("Could not read OpenAI's limit right now.");
+    expect(text).toContain("Could not read your own-key usage right now.");
     expect(text).not.toContain("No usage recorded in Manut yet.");
+    expect(text).not.toContain("No own-key spend recorded in Manut yet.");
     expect(text).toContain("Usage limit saved.");
-    expect(text).toContain("Enter a whole number of satang or messages.");
+    expect(text).toContain("Enter a baht amount with up to two decimals (for example 50 or 50.00).");
+    expect(noteOf("gemini", "invalid_limit", undefined, true)?.text).toBe("Enter a whole number of satang or messages.");
   });
 
   it("shows local model discovery with old-version refusal, LAN warning, cloud vs local badges and RAM suggestions (item 397)", () => {

@@ -119,7 +119,7 @@ describe("generationEvent", () => {
 
 describe("the gateway's reports", () => {
   it("sends nothing to PostHog when it is not configured, and the call still answers", async () => {
-    const result = await callModel(bindings, fresh("off"), "manut_chat", request, { provider: scripted(), now: () => NOW });
+    const result = await callModel(bindings, fresh("off"), "manut_chat", "manut", request, { provider: scripted(), now: () => NOW });
     expect(result.ok).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await postHogBodies()).toEqual([]);
@@ -127,7 +127,7 @@ describe("the gateway's reports", () => {
 
   it("reports a whole answer with its settled counts, and no words of it", async () => {
     const tenant = fresh("whole");
-    const result = await callModel(withPostHog, tenant, "manut_chat", request, { provider: scripted(), now: () => NOW });
+    const result = await callModel(withPostHog, tenant, "manut_chat", "manut", request, { provider: scripted(), now: () => NOW });
     expect(result.ok).toBe(true);
     await vi.waitFor(async () => expect((await postHogBodies()).length).toBeGreaterThan(0));
     const body = (await postHogBodies()).join("\n");
@@ -146,7 +146,7 @@ describe("the gateway's reports", () => {
         throw new ProviderError({ status: 503, retryable: true });
       },
     };
-    const result = await callModel(withPostHog, fresh("fail"), "manut_chat", request, { provider, now: () => NOW });
+    const result = await callModel(withPostHog, fresh("fail"), "manut_chat", "manut", request, { provider, now: () => NOW });
     expect(result).toMatchObject({ ok: false, status: 503, error: "provider_error" });
     await vi.waitFor(async () => expect((await postHogBodies()).join("\n")).toContain('"$ai_is_error":true'));
   });
@@ -167,7 +167,7 @@ describe("the gateway's reports", () => {
         })();
       },
     };
-    const opened = await streamModel(withPostHog, fresh("stream"), "manut_chat", request, { provider, now: () => NOW });
+    const opened = await streamModel(withPostHog, fresh("stream"), "manut_chat", "manut", request, { provider, now: () => NOW });
     if (!opened.ok) throw new Error(`stream refused: ${opened.error}`);
     for await (const _ of opened.stream.text) void _;
     expect((await opened.stream.ended).outcome).toBe("done");

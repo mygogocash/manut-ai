@@ -1,6 +1,6 @@
-// Inline alert shown when an API key is pasted into any chat box (S11, item 396).
-// Caught before sending or saving, with two choices: open the key box, or send with the key hidden.
-// Pure component with zero owner-store imports so secondary windows (LaneView) can reuse it safely.
+// Inline approval-style alert shown when an API key is pasted into any chat box (S11, items 396, U11).
+// Caught before sending or saving, with clear facts (masked preview + where keys belong) above the buttons.
+// Pure component with zero owner-store or stylesheet imports so secondary windows (LaneView) can reuse it safely.
 import { t } from "../../i18n";
 import { requestKeyBoxFocus } from "./keyBoxFocus";
 
@@ -21,25 +21,30 @@ export function KeyPasteGuard({ maskedText, onInsertHidden, onDismiss, onOpenKey
 
   return (
     <div
-      className="cmp-keys"
+      className="cmp-keys card u11-guard-card lane-ask"
       role="alert"
       data-testid="chat-paste-key-guard"
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-        padding: "8px 10px",
-        border: "1px solid var(--border, #ccc)",
-        borderRadius: 8,
-        marginBottom: 6,
-      }}
     >
-      <div>{t("bai.guard.pastedKey")}</div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      <div className="card-title lane-ask-title">{t("bai.guard.pastedKey")}</div>
+      <dl className="u11-guard-facts lane-ask">
+        <div className="u11-guard-fact">
+          <dt className="lane-ask-state">{t("bai.guard.factWhat")}</dt>
+          <dd>
+            <div className="u11-guard-preview lane-ask-action" data-testid="paste-guard-preview">
+              {maskedText}
+            </div>
+          </dd>
+        </div>
+        <div className="u11-guard-fact">
+          <dt className="lane-ask-state">{t("bai.guard.factWhere")}</dt>
+          <dd>{t("bai.guard.whereNote")}</dd>
+        </div>
+      </dl>
+      <div className="u11-guard-acts lane-ask-choices">
         {onOpenKeyBox && (
           <button
             type="button"
-            className="st-btn"
+            className="st-btn lane-act"
             onClick={openBox}
             data-testid="paste-guard-open-box"
           >
@@ -48,7 +53,7 @@ export function KeyPasteGuard({ maskedText, onInsertHidden, onDismiss, onOpenKey
         )}
         <button
           type="button"
-          className="st-btn"
+          className="st-btn lane-act"
           onClick={() => onInsertHidden(maskedText)}
           data-testid="paste-guard-send-hidden"
         >
@@ -56,7 +61,7 @@ export function KeyPasteGuard({ maskedText, onInsertHidden, onDismiss, onOpenKey
         </button>
         <button
           type="button"
-          className="st-btn"
+          className="st-btn lane-act"
           onClick={onDismiss}
           data-testid="paste-guard-cancel"
         >
