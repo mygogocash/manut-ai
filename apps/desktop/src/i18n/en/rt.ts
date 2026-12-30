@@ -187,6 +187,10 @@ export const rt = {
   "rt.chat.unreadable": "This version of the app cannot read the API's answer. Open the chat again to see it.",
   "rt.chat.answerRefused": "Manut did not answer this one.",
   "rt.chat.answerCut": "(The answer was cut short.)",
+  "rt.chat.answerStopped": "(Stopped before the answer finished.)",
+  "rt.chat.answerTimedOut": "(The answer timed out before finishing.)",
+  "rt.chat.answerInterrupted": "(The answer stopped early because the connection dropped.)",
+  "rt.chat.answerStreamError": "(Could not finish the answer.)",
   // what a removal says when the API did not do it, and who may remove (item 102l-6)
   "rt.chat.removeOwnerOnly": "Only {owner} can remove chats at {shop}.",
   "rt.chat.removeRefused": "The API did not remove this chat. It is still in the list.",

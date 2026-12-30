@@ -35,11 +35,82 @@ function resetMatchMedia(): void {
 // default while letting individual tests stub matchMedia for tablet, dark, or reduced-motion cases.
 resetMatchMedia();
 
+// Node's built-in BroadcastChannel is process-wide across worker threads, so parallel Vitest vmThreads files posting
+// "signed_out" on "manut-web-session" (e.g. webPhoneDraftSafety.test.tsx) leak into sibling files rendering ManutThread.
+// Scope BroadcastChannel strictly to this VM realm and close any leftover channels after each test.
+const realmChannels = new Map<string, Set<RealmBroadcastChannel>>();
+
+class RealmBroadcastChannel extends EventTarget {
+  readonly name: string;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onmessageerror: ((event: MessageEvent) => void) | null = null;
+  private closed = false;
+
+  constructor(name: string) {
+    super();
+    this.name = String(name);
+    let peers = realmChannels.get(this.name);
+    if (!peers) {
+      peers = new Set();
+      realmChannels.set(this.name, peers);
+    }
+    peers.add(this);
+  }
+
+  postMessage(message: unknown): void {
+    if (this.closed) {
+      throw new DOMException("Channel is closed", "InvalidStateError");
+    }
+    const peers = realmChannels.get(this.name);
+    if (!peers) return;
+    const payload = typeof structuredClone === "function" ? structuredClone(message) : message;
+    const targets = [...peers].filter((peer) => peer !== this && !peer.closed);
+    queueMicrotask(() => {
+      for (const peer of targets) {
+        if (peer.closed) continue;
+        const event = new MessageEvent("message", { data: payload });
+        peer.onmessage?.(event);
+        peer.dispatchEvent(event);
+      }
+    });
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    const peers = realmChannels.get(this.name);
+    if (peers) {
+      peers.delete(this);
+      if (peers.size === 0) realmChannels.delete(this.name);
+    }
+  }
+}
+
+function resetBroadcastChannels(): void {
+  for (const peers of realmChannels.values()) {
+    for (const peer of [...peers]) peer.close();
+  }
+  realmChannels.clear();
+  Object.defineProperty(globalThis, "BroadcastChannel", {
+    configurable: true,
+    writable: true,
+    value: RealmBroadcastChannel,
+  });
+}
+
+resetBroadcastChannels();
+
 // Globals are off, so testing-library cannot register its own cleanup.
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   resetMatchMedia();
+  resetBroadcastChannels();
+  try {
+    window.getSelection()?.removeAllRanges();
+  } catch {
+    // ignore selection cleanup errors in headless environments
+  }
   sessionStorage.clear();
   localStorage.clear();
   window.history.replaceState(null, "", "/");

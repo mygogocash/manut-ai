@@ -34,6 +34,7 @@ import { DeskDoneLine, DeskSheet, LiveDeskLine, deskSnapshotFromChat, phoneDeskT
 import { Picture } from "../mac/MachineWork";
 import { deskSheetWordsFor } from "../strings/deskSheet";
 import type { FrameWords, MobileStrings } from "../strings/frame";
+import { useEscape } from "../useEscape";
 import { useCall, type Call } from "../voiceui/useCall";
 import type { MacStrings } from "../strings/mac";
 import { MemberFace } from "./Face";
@@ -399,6 +400,21 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
     const fresh = open.view.messages.filter((msg) => !before.ids.has(msg.id) && msg.role !== "user").at(-1);
     if (fresh) setSaid(`${member === "manut" ? words["phone.manut"] : m.reply}: ${fresh.text}`);
   }, [open, place.chat, member, words, m.reply]);
+
+  // Layered Escape ("stream" tier, lowest priority): stops an active Mac turn only after overlays (DeskSheet, AttachSheet)
+  // and composer layers unwind, and never while an open approval/question waits.
+  const canStopForEscape =
+    paired !== null &&
+    !paired.forgotten &&
+    paired.link === "live" &&
+    !!open &&
+    place.chat.startsWith("agent:") &&
+    open.view.state === "working" &&
+    remote.may("stop") &&
+    !open.stopping &&
+    !deskSheetOpen &&
+    !asking;
+  useEscape(canStopForEscape, () => void remote.stop(), "stream");
 
   if (!paired) {
     // A Mac the phone cannot reach because the relay is off says so, as the Home page's banner does; one still being

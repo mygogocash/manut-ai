@@ -1060,7 +1060,7 @@ export default {
     if (suggested) return suggested;
     // Buddy's chat with the owner (chat.ts): one model call per message through the gateway, under the shop's cap, from
     // the owner's own session only, behind its own switch; and the owner's reads and deletion of what it kept.
-    const chat = await chatRoute(request, url, env, () => featureFlags(env));
+    const chat = await chatRoute(request, url, env, () => featureFlags(env), { waitUntil: (work) => ctx.waitUntil(work) });
     if (chat) return chat;
     // The shop's search (search.ts): what the session's role may read, bounded, masked, and never kept.
     const found = await searchRoute(request, url, env);

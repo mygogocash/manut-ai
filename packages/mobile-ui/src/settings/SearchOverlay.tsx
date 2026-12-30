@@ -11,6 +11,7 @@ import type { SearchHit as MacSearchHit } from "@manut/machine-client";
 import { Button } from "@manut/ui-kit";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCloudSession } from "../cloud/CloudAccount";
+import { useEscape } from "../useEscape";
 import { readCloudSearch, type CloudSearchHit } from "../cloud/search";
 import { workspaceOf } from "../cloud/useWorkspaceReads";
 import { keepTab } from "../frame/AskSheet";
@@ -330,13 +331,7 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
       input.current?.focus();
     }
   }, [groups]);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [close]);
+  useEscape(true, close, "overlay");
 
   const onScopeKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (scopes.length < 2) return;

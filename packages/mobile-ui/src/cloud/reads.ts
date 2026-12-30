@@ -7,7 +7,8 @@
 // and Retry), or the session's end (`ended`: a 401, or a 403 that is not the route's own owner-only rule), which the frame
 // hands to the account so it checks the session the way item 341c does, and nothing is read again by itself.
 import type { CloudAnswer, CloudClient, CloudResult } from "./client";
-import { refusalOf, type CompanionApi, type CompanionRefusal, type WebAnswer } from "./companion";
+import type { ChatStreamCallbacks, ChatStreamOutcome } from "./chatStream";
+import { refusalOf, sanitizeModelName, type CompanionApi, type CompanionRefusal, type WebAnswer } from "./companion";
 import { parseMessageJob, type MessageJob } from "./given";
 import { cloudReadsEn } from "../strings/cloudReads";
 
@@ -39,6 +40,24 @@ export function companionApi(client: CloudClient): CompanionApi {
       // gateway error page after the server committed) is unconfirmed, never a definite server refusal.
       throw new Error(read.refusal.kind);
     },
+    ...(client.canStream
+      ? {
+          sendStream: async (input, callbacks) => {
+            const read = await client.companionSendStream(
+              {
+                workspace: input.shop,
+                text: input.text,
+                ...(input.file ? { file: input.file } : {}),
+                ...(input.characterId ? { characterId: input.characterId } : {}),
+              },
+              callbacks,
+            );
+            if (read.ok) return read.value;
+            throw new Error(read.refusal.kind);
+          },
+          stopChatTurn: (shop, requestId) => client.stopChatTurn(shop, requestId),
+        }
+      : {}),
   };
 }
 
@@ -116,6 +135,9 @@ export interface CloudMessage {
   readonly from: "owner" | "buddy";
   readonly text: string;
   readonly at: number;
+  readonly seenAt?: number;
+  readonly model?: string;
+  readonly stopReason?: string;
   readonly job?: MessageJob;
 }
 
@@ -125,10 +147,23 @@ export interface ThreadPage {
   readonly next: string | null;
 }
 
-const messageOf = (m: unknown): CloudMessage | null => {
+const messageOf = (m: unknown, fallbackModel?: string): CloudMessage | null => {
   if (!isObj(m) || !plainId(m.id) || typeof m.text !== "string" || (m.from !== "owner" && m.from !== "buddy")) return null;
-  const job = m.from === "buddy" ? parseMessageJob(m.job) : undefined;
-  return { id: m.id, from: m.from, text: m.text, at: msOf(m.at) ?? 0, ...(job ? { job } : {}) };
+  const mine = m.from === "owner";
+  const job = !mine ? parseMessageJob(m.job) : undefined;
+  const seenAt = mine ? msOf(m.seenAt) : null;
+  const model = !mine && !job ? sanitizeModelName(m.model ?? fallbackModel) : null;
+  const stopReason = !mine && typeof m.stopReason === "string" && m.stopReason ? m.stopReason : null;
+  return {
+    id: m.id,
+    from: m.from,
+    text: m.text,
+    at: msOf(m.at) ?? 0,
+    ...(seenAt !== null ? { seenAt } : {}),
+    ...(model ? { model } : {}),
+    ...(stopReason ? { stopReason } : {}),
+    ...(job ? { job } : {}),
+  };
 };
 
 export function threadPageOf(body: Obj): ThreadPage | null {
@@ -174,6 +209,79 @@ export async function replyToTask(client: CloudClient, workspace: string, thread
     return { ok: false, kind: "refused", why: error };
   }
   return { ok: false, kind: "refused", why: refusalOf({ status, body }) };
+}
+
+export type TaskReplyStream =
+  | { readonly ok: true; readonly written: readonly CloudMessage[]; readonly thread: string; readonly outcome: ChatStreamOutcome; readonly committed: boolean }
+  | { readonly ok: false; readonly kind: "refused"; readonly why: TaskReplyRefusal }
+  | { readonly ok: false; readonly kind: "unknown"; readonly aborted?: true; readonly dropped?: true };
+
+/** Streams one reply to a cloud task chat via `POST /v1/web/chat/messages` (`Accept: application/x-ndjson, application/json`),
+ *  falling back seamlessly to `200 application/json` in one round trip and replacing streamed text with exact server messages. */
+export async function replyToTaskStream(
+  client: CloudClient,
+  workspace: string,
+  thread: string,
+  text: string,
+  callbacks: ChatStreamCallbacks,
+): Promise<TaskReplyStream> {
+  const sent = await client.chatSendStream({ workspace, thread, text }, callbacks);
+  if (!sent.ok) return { ok: false, kind: "unknown", dropped: true };
+  const outcome = sent.value;
+  if (outcome.kind === "stream_aborted") return { ok: false, kind: "unknown", aborted: true };
+  if (outcome.kind === "stream_dropped") return { ok: false, kind: "unknown", dropped: true };
+  if (outcome.kind === "json") {
+    const { status, body } = outcome;
+    if (status === 200) {
+      const obj = isObj(body) ? body : {};
+      const topModel = typeof obj.model === "string" ? obj.model : undefined;
+      const written = [messageOf(obj.message), messageOf(obj.answer, topModel)].filter((one): one is CloudMessage => one !== null);
+      const named = isObj(obj.thread) && typeof obj.thread.id === "string" ? obj.thread.id : null;
+      return { ok: true, written, thread: named ?? "", outcome: "done", committed: true };
+    }
+    const error = isObj(body) && typeof body.error === "string" ? body.error : "";
+    if (status === 503 && error === "chat_unavailable") return { ok: false, kind: "unknown", dropped: true };
+    if (status === 409 && error === "already_sent") return { ok: false, kind: "unknown", dropped: true };
+    if (status === 404 && error === "thread_not_found") return { ok: false, kind: "refused", why: "thread_gone" };
+    if (status === 409 && (error === "thread_full" || error === "chats_full" || error === "chat_files_full")) {
+      return { ok: false, kind: "refused", why: error };
+    }
+    return { ok: false, kind: "refused", why: refusalOf({ status, body }) };
+  }
+  if (outcome.kind === "stream_done") {
+    const frame = outcome.frame;
+    if (frame.committed) {
+      const written = [messageOf(frame.message), messageOf(frame.answer, frame.model)].filter((one): one is CloudMessage => one !== null);
+      const named = isObj(frame.thread) && typeof frame.thread.id === "string" ? frame.thread.id : "";
+      return { ok: true, written, thread: named, outcome: frame.outcome, committed: true };
+    }
+    if (frame.error) {
+      if (frame.error === "chat_unavailable") return { ok: false, kind: "unknown", dropped: true };
+      if (frame.error === "thread_not_found") return { ok: false, kind: "refused", why: "thread_gone" };
+      if (frame.error === "thread_full" || frame.error === "chats_full" || frame.error === "chat_files_full") {
+        return { ok: false, kind: "refused", why: frame.error };
+      }
+      return { ok: false, kind: "refused", why: refusalOf({ status: 503, body: { error: frame.error } }) };
+    }
+    if (frame.outcome === "stopped") {
+      return { ok: true, written: [], thread, outcome: "stopped", committed: false };
+    }
+    return { ok: false, kind: "unknown", dropped: true };
+  }
+  const errFrame = outcome.frame;
+  if (errFrame.committed && errFrame.thread && errFrame.message && errFrame.answer) {
+    const written = [messageOf(errFrame.message), messageOf(errFrame.answer)].filter((one): one is CloudMessage => one !== null);
+    const named = isObj(errFrame.thread) && typeof errFrame.thread.id === "string" ? errFrame.thread.id : "";
+    return { ok: true, written, thread: named, outcome: "error", committed: true };
+  }
+  if (errFrame.error === "thread_not_found") return { ok: false, kind: "refused", why: "thread_gone" };
+  if (errFrame.error === "thread_full" || errFrame.error === "chats_full" || errFrame.error === "chat_files_full") {
+    return { ok: false, kind: "refused", why: errFrame.error };
+  }
+  if (errFrame.error === "chat_unavailable" && Boolean(errFrame.callId)) {
+    return { ok: false, kind: "unknown", dropped: true };
+  }
+  return { ok: false, kind: "refused", why: refusalOf({ status: 503, body: { error: errFrame.error } }) };
 }
 
 /** Whether a refusal is the session's end, which the account checks. */
