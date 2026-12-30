@@ -5,10 +5,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearHalfDone } from "../../app/signOutClear";
-import { setLang } from "../../i18n";
+import { setLang, t } from "../../i18n";
 import type { ClarifyAnswers } from "../../lib/protocol";
 import { getStore, type ClarifyItem } from "../../state/store";
 import Cards from "./Cards.slot";
+import { clearAllQuestionDrafts, readQuestionDraft } from "./choices";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -101,6 +102,7 @@ describe("question-card single-select preservation and RAM-only draft persistenc
     vi.restoreAllMocks();
     act(() => root.unmount());
     host.remove();
+    clearAllQuestionDrafts();
     store().dispatch({ type: "chat.forget", bot: BOT });
     store().dispatch({ type: "chat.forget", bot: "other-bot" });
     localStorage.clear();
@@ -111,12 +113,13 @@ describe("question-card single-select preservation and RAM-only draft persistenc
     const item = interviewItem();
     seedOpenClarify(BOT, item);
     const sent: Array<string | ClarifyAnswers> = [];
-    vi.spyOn(store().actions, "respondClarify").mockImplementation(async (id, answer, bot) => {
+    vi.spyOn(store().actions, "respondClarify").mockImplementation(async (id, answer, bot, askGen) => {
       sent.push(answer);
       store().dispatch({
         type: "clarify.resolved",
         bot: bot!,
         request_id: id,
+        ...(askGen !== undefined ? { ask_gen: askGen } : {}),
         answer: typeof answer === "string" ? answer : "1 of 3",
         ...(typeof answer === "object" ? { answers: answer } : {}),
       });
@@ -129,7 +132,7 @@ describe("question-card single-select preservation and RAM-only draft persistenc
     const devsBtn = [...q1.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent?.includes("Developers"))!;
     const otherBtn = q1.querySelector<HTMLButtonElement>(".iv-more")!;
 
-    // 1. Pick "Users", then open "Other…" and type a note -> "Users" stays checked.
+    // 1. Pick "Users", then open "Other…" and type a note -> "Users" stays checked and paired ARIA/visual state is explicit.
     act(() => usersBtn.click());
     expect(usersBtn.getAttribute("aria-checked")).toBe("true");
     act(() => otherBtn.click());
@@ -137,12 +140,27 @@ describe("question-card single-select preservation and RAM-only draft persistenc
     act(() => setInputValue(otherInput, "include migration steps"));
     expect(usersBtn.getAttribute("aria-checked")).toBe("true");
     expect(otherInput.value).toBe("include migration steps");
+    // No ambiguous dual `.on` inside `role="radiogroup"`: `.iv-more` stays `.open` without `.on` and links to input via `aria-controls`.
+    expect(otherBtn.classList.contains("open")).toBe(true);
+    expect(otherBtn.classList.contains("on")).toBe(false);
+    expect(otherBtn.getAttribute("aria-controls")).toBe(otherInput.id);
+    expect(otherInput.placeholder).toBe(t("card.otherMulti"));
+    expect(otherInput.getAttribute("aria-description")).toBe(t("card.otherMulti"));
+    expect(otherInput.getAttribute("data-paired-note")).toBe("true");
 
     // 2. Now click "Developers" -> "Other…" text is preserved while selection switches to "Developers".
     act(() => devsBtn.click());
     expect(devsBtn.getAttribute("aria-checked")).toBe("true");
     expect(usersBtn.getAttribute("aria-checked")).toBe("false");
     expect(q1.querySelector<HTMLInputElement>("input.iv-other")!.value).toBe("include migration steps");
+    expect(otherBtn.classList.contains("on")).toBe(false);
+
+    // 2b. Unchecking "Developers" makes "Other…" the sole selected answer again (`.on` + `card.otherOne` placeholder).
+    act(() => devsBtn.click());
+    expect(devsBtn.getAttribute("aria-checked")).toBe("false");
+    expect(otherBtn.classList.contains("on")).toBe(true);
+    expect(q1.querySelector<HTMLInputElement>("input.iv-other")!.placeholder).toBe(t("card.otherOne"));
+    act(() => devsBtn.click());
 
     // 3. Submit sends BOTH "Developers" and "include migration steps" (never silently dropping either).
     await act(async () => {
@@ -208,7 +226,11 @@ describe("question-card single-select preservation and RAM-only draft persistenc
 
     const q1Back = host.querySelector<HTMLElement>('[role="radiogroup"]')!;
     expect(q1Back.querySelector<HTMLButtonElement>('[role="radio"]')!.getAttribute("aria-checked")).toBe("true");
-    expect(q1Back.querySelector<HTMLInputElement>("input.iv-other")!.value).toBe("q1 extra");
+    const restoredOtherInput = q1Back.querySelector<HTMLInputElement>("input.iv-other")!;
+    expect(restoredOtherInput.value).toBe("q1 extra");
+    // Clicking the "Other…" button on a restored draft focuses the already-open input.
+    act(() => q1Back.querySelector<HTMLButtonElement>(".iv-more")!.click());
+    expect(document.activeElement).toBe(restoredOtherInput);
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!.value).toBe("skip benchmarks");
     expect(host.querySelector<HTMLInputElement>('[data-testid="card-clarify"] input[aria-label="Your answer"]')!.value).toBe("release/next");
     const singleBack = [...host.querySelectorAll<HTMLElement>('[data-testid="card-clarify"]')].find((c) => c.textContent?.includes("Which environment?"))!;
@@ -243,54 +265,156 @@ describe("question-card single-select preservation and RAM-only draft persistenc
     act(() => root.render(<Cards bot={BOT} item={iv} />));
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!.value).toBe("keep on failure");
 
-    // 2. Successful submit clears RAM draft.
-    spy.mockImplementation(async (id, answer, bot) => {
+    // 2. Successful submit clears RAM draft for the exact same key (verified both directly and on remount).
+    act(() => store().dispatch({ type: "conn", status: "open" }));
+    spy.mockImplementation(async (id, answer, bot, askGen) => {
       store().dispatch({
         type: "clarify.resolved",
         bot: bot!,
         request_id: id,
+        ...(askGen !== undefined ? { ask_gen: askGen } : {}),
         answer: typeof answer === "string" ? answer : "1 of 3",
       });
     });
+    expect(readQuestionDraft(BOT, "iv-clear", 1)).not.toBeNull();
     await act(async () => {
       host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
     });
-    // Remounting an open copy of the same key starts empty because submit cleared the draft.
+    expect(host.querySelector(".card-err")).toBeNull();
+    expect(readQuestionDraft(BOT, "iv-clear", 1)).toBeNull();
     act(() => root.render(<div />));
-    seedOpenClarify(BOT, { ...iv, request_id: "iv-clear-2", id: "clarify-iv-clear-2" });
-    const iv2 = interviewItem({ request_id: "iv-clear-2", id: "clarify-iv-clear-2", ask_gen: 1 });
-    act(() => root.render(<Cards bot={BOT} item={iv2} />));
-    act(() => setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!, "cleared on forget"));
-    act(() => root.render(<div />));
-    // 3. Chat deletion (`chat.forget`) while unmounted clears the draft.
+    // Re-open the SAME `iv-clear` key and confirm the remounted card starts empty.
     act(() => store().dispatch({ type: "chat.forget", bot: BOT }));
-    seedOpenClarify(BOT, iv2);
-    act(() => root.render(<Cards bot={BOT} item={iv2} />));
+    seedOpenClarify(BOT, iv);
+    act(() => root.render(<Cards bot={BOT} item={iv} />));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!.value).toBe("");
+
+    // 3. Chat deletion (`chat.forget`) while unmounted clears the draft.
+    act(() => setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!, "cleared on forget"));
+    expect(readQuestionDraft(BOT, "iv-clear", 1)).not.toBeNull();
+    act(() => root.render(<div />));
+    act(() => store().dispatch({ type: "chat.forget", bot: BOT }));
+    expect(readQuestionDraft(BOT, "iv-clear", 1)).toBeNull();
+    seedOpenClarify(BOT, iv);
+    act(() => root.render(<Cards bot={BOT} item={iv} />));
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!.value).toBe("");
 
     // 4. Ask expiry while unmounted clears the draft.
     act(() => setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!, "cleared on expire"));
+    expect(readQuestionDraft(BOT, "iv-clear", 1)).not.toBeNull();
     act(() => root.render(<div />));
-    act(() => store().dispatch({ type: "event", now: AT + 5000, ev: { event: "prompt.expired", bot: BOT, request_id: iv2.request_id, reason: "timeout" } }));
+    act(() => store().dispatch({ type: "event", now: AT + 5000, ev: { event: "prompt.expired", bot: BOT, request_id: iv.request_id, reason: "timeout" } }));
+    expect(readQuestionDraft(BOT, "iv-clear", 1)).toBeNull();
     // Re-open fresh state with same key to prove the expired draft is gone.
     act(() => store().dispatch({ type: "chat.forget", bot: BOT }));
-    seedOpenClarify(BOT, iv2);
-    act(() => root.render(<Cards bot={BOT} item={iv2} />));
+    seedOpenClarify(BOT, iv);
+    act(() => root.render(<Cards bot={BOT} item={iv} />));
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!.value).toBe("");
 
-    // 5. Deliberate sign-out (`clearHalfDone`) clears drafts immediately.
+    // 5. Deliberate sign-out (`clearHalfDone`) clears both live UI state and the RAM map (verified on remount too).
     act(() => setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!, "cleared on signout"));
+    expect(readQuestionDraft(BOT, "iv-clear", 1)).not.toBeNull();
     act(() => clearHalfDone(store()));
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!.value).toBe("");
+    expect(readQuestionDraft(BOT, "iv-clear", 1)).toBeNull();
+    act(() => root.render(<div />));
+    act(() => root.render(<Cards bot={BOT} item={iv} />));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!.value).toBe("");
+  });
+
+  it("prevents rapid double-submit races on Interview and Clarify, ignores whitespace-only drafts, and keeps card keys collision-free", async () => {
+    // 1. Collision-free React element key across bots with colons.
+    const k1 = (Cards({ bot: "a:b", item: freeTextClarifyItem({ request_id: "c", ask_gen: 1 }) }) as { key: string }).key;
+    const k2 = (Cards({ bot: "a", item: freeTextClarifyItem({ request_id: "b:c", ask_gen: 1 }) }) as { key: string }).key;
+    expect(k1).not.toBe(k2);
+
+    // 2. Whitespace-only input is never stored as an active RAM draft.
+    const iv = interviewItem({ request_id: "iv-race", id: "clarify-iv-race", ask_gen: 1 });
+    seedOpenClarify(BOT, iv);
+    act(() => root.render(<Cards bot={BOT} item={iv} />));
+    act(() => setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!, "   "));
+    expect(readQuestionDraft(BOT, "iv-race", 1)).toBeNull();
+
+    // 3. Rapid double-submit on Interview fires respondClarify strictly once.
+    act(() => setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="Answer 3"]')!, "once only"));
+    let finishIv!: () => void;
+    const ivSpy = vi.spyOn(store().actions, "respondClarify").mockImplementation(
+      (id, answer, bot, askGen) =>
+        new Promise<void>((resolve) => {
+          finishIv = () => {
+            store().dispatch({
+              type: "clarify.resolved",
+              bot: bot!,
+              request_id: id,
+              ...(askGen !== undefined ? { ask_gen: askGen } : {}),
+              answer: typeof answer === "string" ? answer : "1 of 3",
+            });
+            resolve();
+          };
+        }),
+    );
+    const form = host.querySelector<HTMLFormElement>('[data-testid="card-interview"]')!;
+    act(() => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(ivSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishIv();
+    });
+    expect(ivSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".card-err")).toBeNull();
+    expect(readQuestionDraft(BOT, "iv-race", 1)).toBeNull();
+
+    // 4. Rapid double-submit on standalone free-text Clarify also fires respondClarify strictly once.
+    ivSpy.mockClear();
+    const free = freeTextClarifyItem({ request_id: "free-race", id: "clarify-free-race", ask_gen: 1 });
+    seedOpenClarify(BOT, free);
+    act(() => root.render(<Cards bot={BOT} item={free} />));
+    act(() => setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="Your answer"]')!, "release/1"));
+    let finishFree!: () => void;
+    ivSpy.mockImplementation(
+      (id, answer, bot, askGen) =>
+        new Promise<void>((resolve) => {
+          finishFree = () => {
+            store().dispatch({
+              type: "clarify.resolved",
+              bot: bot!,
+              request_id: id,
+              ...(askGen !== undefined ? { ask_gen: askGen } : {}),
+              answer: String(answer),
+            });
+            resolve();
+          };
+        }),
+    );
+    const askForm = host.querySelector<HTMLFormElement>("form.card-ask")!;
+    act(() => {
+      askForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      askForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(ivSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishFree();
+    });
+    expect(ivSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".card-err")).toBeNull();
+    expect(readQuestionDraft(BOT, "free-race", 1)).toBeNull();
   });
 
   it("keeps standalone single-select Clarify one-click submission backwards-compatible", async () => {
     const item = singleClarifyItem({ request_id: "single-compat", id: "clarify-single-compat" });
     seedOpenClarify(BOT, item);
     const sent: Array<string | ClarifyAnswers> = [];
-    vi.spyOn(store().actions, "respondClarify").mockImplementation(async (id, answer, bot) => {
+    vi.spyOn(store().actions, "respondClarify").mockImplementation(async (id, answer, bot, askGen) => {
       sent.push(answer);
-      store().dispatch({ type: "clarify.resolved", bot: bot!, request_id: id, answer: String(answer) });
+      store().dispatch({
+        type: "clarify.resolved",
+        bot: bot!,
+        request_id: id,
+        ...(askGen !== undefined ? { ask_gen: askGen } : {}),
+        answer: String(answer),
+      });
     });
 
     act(() => root.render(<Cards bot={BOT} item={item} />));

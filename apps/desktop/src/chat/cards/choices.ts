@@ -3,9 +3,9 @@
 // chat switches. The answer sent back for a choice keeps the original choice string intact.
 import { composing } from "../../lib/ime";
 import { endsWithAsciiCI } from "../../lib/linearText";
-import { EMPTY, type Pick } from "./answers";
+import { answerOf, EMPTY, type Pick } from "./answers";
 
-export { EMPTY, type Pick };
+export { answerOf, EMPTY, type Pick };
 
 export interface ParsedChoice {
   title: string;
@@ -59,22 +59,6 @@ export function choiceIndexForKey(e: DigitKey, count: number): number {
   return i < count ? i : -1;
 }
 
-/** Formats a question's selection and optional "Other" note for `clarify.respond`:
- *  - Multi-select: JSON array of chosen labels plus trimmed `other` note, or `null` when empty.
- *  - Single-select: chosen label alone, trimmed `other` note alone, or `"<chosen>\n<other>"` when both are
- *    present so neither the selected option nor the typed comment is ever silently dropped. */
-export function answerOf(q: Pick, multi: boolean): string | null {
-  const other = q.other.trim();
-  if (multi) {
-    const all = [...q.chosen, ...(other ? [other] : [])];
-    return all.length ? JSON.stringify(all) : null;
-  }
-  const chosen = q.chosen.find((c) => c.trim().length > 0);
-  if (chosen && other) return `${chosen}\n${other}`;
-  if (other) return other;
-  return chosen ?? null;
-}
-
 /** Unfinished question-card selections/notes kept in RAM across chat switches until submitted, closed, or cleared. */
 export interface QuestionDraft {
   /** Per-question picks for a multi-question interview, keyed by `qid`. */
@@ -100,13 +84,9 @@ interface DraftEntry {
 const questionDrafts = new Map<string, DraftEntry>();
 const sizeListeners = new Set<(size: number) => void>();
 
-/** Composite identity for one generation of a question card in one chat (`${bot}:${requestId}:${askGen}`). */
+/** Collision-free composite identity for one generation of a question card in one chat so colons inside
+ *  `bot` (e.g. `fold:buddy:t1`) or `requestId` never collide. */
 export function questionDraftKey(bot: string, requestId: string, askGen?: number): string {
-  return `${bot}:${requestId}:${askGen ?? ""}`;
-}
-
-/** Collision-free internal key so colons inside `bot` (e.g. `fold:buddy:t1`) or `requestId` never collide. */
-function draftMapKey(bot: string, requestId: string, askGen?: number): string {
   return JSON.stringify([bot, requestId, askGen ?? null]);
 }
 
@@ -115,13 +95,13 @@ function clonePick(p: Pick): Pick {
 }
 
 function isPickEmpty(p: Pick | undefined): boolean {
-  return !p || (p.chosen.length === 0 && p.other === "");
+  return !p || (p.chosen.every((c) => !c.trim()) && !p.other.trim());
 }
 
 function isDraftEmpty(d: QuestionDraft): boolean {
   const hasPicks = d.picks !== undefined && Object.values(d.picks).some((p) => !isPickEmpty(p));
   const hasPick = !isPickEmpty(d.pick);
-  const hasText = !!d.text;
+  const hasText = Boolean(d.text && d.text.trim().length > 0);
   return !hasPicks && !hasPick && !hasText;
 }
 
@@ -135,7 +115,7 @@ function cloneDraft(d: QuestionDraft): QuestionDraft {
     if (Object.keys(cloned).length > 0) out.picks = cloned;
   }
   if (d.pick && !isPickEmpty(d.pick)) out.pick = clonePick(d.pick);
-  if (d.text) out.text = d.text;
+  if (d.text && d.text.trim().length > 0) out.text = d.text;
   return out;
 }
 
@@ -150,9 +130,16 @@ export function onQuestionDraftSize(fn: (size: number) => void): () => void {
   return () => sizeListeners.delete(fn);
 }
 
+/** Distinct chat/bot keys that currently have at least one RAM-cached question draft. */
+export function questionDraftBots(): string[] {
+  const bots = new Set<string>();
+  for (const entry of questionDrafts.values()) bots.add(entry.bot);
+  return [...bots];
+}
+
 /** Reads an unfinished question draft from RAM (refreshing its LRU recency), or `null` when none exists. */
 export function readQuestionDraft(bot: string, requestId: string, askGen?: number): QuestionDraft | null {
-  const k = draftMapKey(bot, requestId, askGen);
+  const k = questionDraftKey(bot, requestId, askGen);
   const entry = questionDrafts.get(k);
   if (!entry) return null;
   questionDrafts.delete(k);
@@ -160,18 +147,19 @@ export function readQuestionDraft(bot: string, requestId: string, askGen?: numbe
   return cloneDraft(entry.draft);
 }
 
-/** Saves an unfinished question draft in RAM only (never web storage or disk). Empty drafts remove the entry. */
+/** Saves an unfinished question draft in RAM only (never web storage or disk). Empty or whitespace-only drafts
+ *  remove the entry and return `false`; returns `true` when an active entry is stored. */
 export function saveQuestionDraft(
   bot: string,
   requestId: string,
   askGen: number | undefined,
   draft: QuestionDraft,
   seen?: { chat: boolean; item: boolean },
-): void {
-  const k = draftMapKey(bot, requestId, askGen);
+): boolean {
+  const k = questionDraftKey(bot, requestId, askGen);
   if (isDraftEmpty(draft)) {
     if (questionDrafts.delete(k)) notifySize();
-    return;
+    return false;
   }
   const prev = questionDrafts.get(k);
   const wasEmpty = questionDrafts.size === 0;
@@ -190,11 +178,12 @@ export function saveQuestionDraft(
     questionDrafts.delete(oldest.value);
   }
   if (wasEmpty && questionDrafts.size > 0) notifySize();
+  return true;
 }
 
 /** Removes one question draft from RAM (called on successful submit or once the ask closes). */
 export function clearQuestionDraft(bot: string, requestId: string, askGen?: number): void {
-  if (questionDrafts.delete(draftMapKey(bot, requestId, askGen)) && questionDrafts.size === 0) {
+  if (questionDrafts.delete(questionDraftKey(bot, requestId, askGen)) && questionDrafts.size === 0) {
     notifySize();
   }
 }
@@ -219,13 +208,16 @@ export function clearAllQuestionDrafts(): void {
 }
 
 /** Prunes RAM drafts whose chat was deleted/reset or whose ask is no longer open. Entries that were never
- *  observed in the store stay untouched so isolated component renders without store seeding are unaffected. */
+ *  observed in the store stay untouched so isolated component renders without store seeding are unaffected.
+ *  When `onlyBots` is provided, only entries belonging to those bots are inspected. */
 export function pruneQuestionDrafts(
   inspect: (bot: string, requestId: string, askGen: number | undefined) => "open" | "closed" | "missing_item" | "missing_chat",
+  onlyBots?: ReadonlySet<string>,
 ): void {
   if (questionDrafts.size === 0) return;
   let removed = false;
   for (const [k, entry] of [...questionDrafts]) {
+    if (onlyBots && !onlyBots.has(entry.bot)) continue;
     const status = inspect(entry.bot, entry.requestId, entry.askGen);
     if (status === "open") {
       entry.seenChat = true;

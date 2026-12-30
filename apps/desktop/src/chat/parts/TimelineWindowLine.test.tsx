@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { Bot, ChatOpenResult } from "../../lib/protocol";
 import * as runtime from "../../runtime";
-import { SEND_BYTES, setAiChoice } from "../../runtime/ownKey";
+import { failureSaid, SEND_BYTES, setAiChoice } from "../../runtime/ownKey";
 import { getStore } from "../../state/store";
 import { Timeline } from "./Timeline";
 
@@ -193,5 +193,76 @@ describe("Timeline own-key history boundary line", () => {
     openChat("nam", msgs, "openai");
     act(() => root.render(<Timeline bot={nam} />));
     expect(host.querySelector('[data-testid="own-key-window-line"]')).toBeNull();
+  });
+
+  it("renders the boundary line for >100 short messages (<150 KB) and ignores seed greetings, failed live turns, declined/PII turns, and unanswered turns", () => {
+    vi.spyOn(runtime, "runtimeKind").mockReturnValue("mock");
+    setAiChoice({ runtime: "own", provider: "openai" });
+    const bot = makeBot("buddy", "openai");
+    dispatch({ type: "bots", bots: [bot] });
+
+    // Exactly 50 completed turns (100 short messages << 150 KB) plus excluded rows (seed greeting, declined, PII-cancelled, unanswered).
+    const turns50: Row[] = [
+      botRow("seed-buddy-0", "Hello! How can I help?", 0),
+      userRow("u-declined", "Refused prompt", 1),
+      botRow("a-declined", failureSaid("declined", "openai"), 2),
+      userRow("u-pii", "My phone is 081-234-5678", 3),
+      botRow("a-pii", t("bai.pii.cancelled"), 4),
+    ];
+    for (let i = 1; i <= 50; i += 1) {
+      turns50.push(userRow(`u${i}`, `Short question ${i}`, 10 + i * 2));
+      turns50.push(botRow(`a${i}`, `Short answer ${i}`, 11 + i * 2));
+    }
+    turns50.push(userRow("u-unanswered", "Waiting on reply", 500));
+    expect(turns50.reduce((n, m) => n + m.text.length, 0)).toBeLessThan(SEND_BYTES);
+    openChat("buddy", turns50, "openai");
+
+    // Append a live failed turn (turn.start -> error message -> turn.end outcome="error"): must NOT trigger a divider.
+    act(() => {
+      dispatch({ type: "local.user", bot: "buddy", id: "u-live-fail", text: "Will fail", now: NOW + 600_000 });
+      dispatch({ type: "event", now: NOW + 601_000, ev: { event: "turn.start", bot: "buddy" } });
+      dispatch({ type: "event", now: NOW + 602_000, ev: { event: "message", bot: "buddy", id: "a-live-fail", text: failureSaid("failed", "openai") } });
+      dispatch({ type: "event", now: NOW + 603_000, ev: { event: "turn.end", bot: "buddy", outcome: "error" } });
+    });
+
+    act(() => root.render(<Timeline bot={bot} />));
+    expect(host.querySelector('[data-testid="own-key-window-line"]')).toBeNull();
+
+    // Adding a 51st completed short turn (102 eligible messages, still << 150 KB) crosses SEND_MAX_MESSAGES and places the divider above u2.
+    const turns51: Row[] = [
+      botRow("seed-buddy-0", "Hello! How can I help?", 0),
+      ...Array.from({ length: 51 }, (_, idx) => {
+        const n = idx + 1;
+        return [userRow(`u${n}`, `Short question ${n}`, n * 2), botRow(`a${n}`, `Short answer ${n}`, n * 2 + 1)];
+      }).flat(),
+    ];
+    expect(turns51.reduce((n, m) => n + m.text.length, 0)).toBeLessThan(SEND_BYTES);
+    openChat("buddy", turns51, "openai");
+    act(() => root.render(<Timeline bot={bot} />));
+
+    const line = host.querySelector<HTMLElement>('[data-testid="own-key-window-line"]');
+    expect(line).not.toBeNull();
+    expect(line!.nextElementSibling?.getAttribute("data-row")).toBe("u2");
+  });
+
+  it("renders the boundary line for custom connectionIds (e.g. conn-work-openai, work-ant) in both own and auto modes", () => {
+    vi.spyOn(runtime, "runtimeKind").mockReturnValue("mock");
+    const msgs = longMessages();
+
+    for (const [rt, provider, connectionId] of [
+      ["own", "openai", "conn-work-openai"],
+      ["own", "anthropic", "work-ant"],
+      ["auto", "openai", "conn-work-openai"],
+      ["auto", "anthropic", "work-ant"],
+    ] as const) {
+      setAiChoice({ runtime: rt, provider, connectionId });
+      const bot = makeBot("buddy", connectionId);
+      dispatch({ type: "bots", bots: [bot] });
+      openChat("buddy", msgs, connectionId);
+      act(() => root.render(<Timeline bot={bot} />));
+      const line = host.querySelector<HTMLElement>('[data-testid="own-key-window-line"]');
+      expect(line, `${rt}/${connectionId}`).not.toBeNull();
+      expect(line!.nextElementSibling?.getAttribute("data-row"), `${rt}/${connectionId}`).toBe("u3");
+    }
   });
 });

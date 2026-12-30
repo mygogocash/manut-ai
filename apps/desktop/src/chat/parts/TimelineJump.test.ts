@@ -3,7 +3,16 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineItem } from "../../state/store";
 import { freshSince } from "./TimelineJump";
-import { BOTTOM_GAP_PX, distanceFromBottom, isAwayFromBottom, maxScrollTop, nextPinnedOnScroll } from "./timelineScroll";
+import {
+  AT_BOTTOM_EPSILON_PX,
+  BOTTOM_GAP_PX,
+  distanceFromBottom,
+  isAwayFromBottom,
+  isUpwardTouchIntent,
+  isUpwardWheelIntent,
+  maxScrollTop,
+  nextPinnedOnScroll,
+} from "./timelineScroll";
 
 const user = (id: string): TimelineItem => ({ kind: "user", id, ts: 1, text: id });
 const bot = (id: string): TimelineItem => ({ kind: "assistant", id, ts: 1, text: id });
@@ -48,12 +57,39 @@ describe("manual scroll-lock disengagement and immediate Jump pill thresholds", 
     expect(nextPinnedOnScroll({ pinned: false, scrollTop: 970, lastTop: 985, dist: 30 })).toBe(false);
   });
 
-  it("keeps pinned on content shrink clamping to bottom and on column reflow", () => {
-    // Browser clamps scrollTop down to exact bottom when content shrinks (dist <= 1): stay pinned.
+  it("keeps pinned on content shrink clamping to bottom (including 2 px HiDPI rounding) and on column reflow", () => {
+    // Browser clamps scrollTop down to exact bottom when content shrinks (dist <= AT_BOTTOM_EPSILON_PX): stay pinned.
+    expect(AT_BOTTOM_EPSILON_PX).toBe(2);
     expect(nextPinnedOnScroll({ pinned: true, scrollTop: 800, lastTop: 1000, dist: 0 })).toBe(true);
     expect(nextPinnedOnScroll({ pinned: true, scrollTop: 800, lastTop: 1000, dist: 1 })).toBe(true);
+    expect(nextPinnedOnScroll({ pinned: true, scrollTop: 800, lastTop: 1000, dist: 2 })).toBe(true);
+    // Moving upward past the 2 px subpixel clamp disengages immediately.
+    expect(nextPinnedOnScroll({ pinned: true, scrollTop: 997, lastTop: 1000, dist: 3 })).toBe(false);
     // Reflow narrows column: scrollHeight grows so dist increases, but scrollTop did not move up -> stay pinned.
     expect(nextPinnedOnScroll({ pinned: true, scrollTop: 1000, lastTop: 1000, dist: 240 })).toBe(true);
+  });
+
+  it("distinguishes vertical upward wheel/touch intent from horizontal, shift, zoom, and defaultPrevented gestures", () => {
+    // Pure vertical upward wheel detaches.
+    expect(isUpwardWheelIntent({ deltaX: 0, deltaY: -12, ctrlKey: false, shiftKey: false, defaultPrevented: false })).toBe(true);
+    expect(isUpwardWheelIntent({ deltaX: 4, deltaY: -12, ctrlKey: false, shiftKey: false, defaultPrevented: false })).toBe(true);
+    // Horizontal/diagonal, Shift+wheel, Ctrl+wheel zoom, defaultPrevented, and downward wheel never detach.
+    expect(isUpwardWheelIntent({ deltaX: -20, deltaY: -5, ctrlKey: false, shiftKey: false, defaultPrevented: false })).toBe(false);
+    expect(isUpwardWheelIntent({ deltaX: 12, deltaY: -12, ctrlKey: false, shiftKey: false, defaultPrevented: false })).toBe(false);
+    expect(isUpwardWheelIntent({ deltaX: 0, deltaY: -12, ctrlKey: false, shiftKey: true, defaultPrevented: false })).toBe(false);
+    expect(isUpwardWheelIntent({ deltaX: 0, deltaY: -12, ctrlKey: true, shiftKey: false, defaultPrevented: false })).toBe(false);
+    expect(isUpwardWheelIntent({ deltaX: 0, deltaY: -12, ctrlKey: false, shiftKey: false, defaultPrevented: true })).toBe(false);
+    expect(isUpwardWheelIntent({ deltaX: 0, deltaY: 12, ctrlKey: false, shiftKey: false, defaultPrevented: false })).toBe(false);
+
+    // Pure vertical downward finger drag (scrolling timeline up) detaches.
+    expect(isUpwardTouchIntent(0, 20, false)).toBe(true);
+    expect(isUpwardTouchIntent(-4, 10, false)).toBe(true);
+    // Horizontal swipe, tiny jitter, upward finger drag, and prevented touch never detach.
+    expect(isUpwardTouchIntent(30, 8, false)).toBe(false);
+    expect(isUpwardTouchIntent(-10, 10, false)).toBe(false);
+    expect(isUpwardTouchIntent(0, 1, false)).toBe(false);
+    expect(isUpwardTouchIntent(0, -15, false)).toBe(false);
+    expect(isUpwardTouchIntent(0, 20, true)).toBe(false);
   });
 
   it("only re-pins when scrolling back down to the bottom, and shows Jump pill immediately once detached", () => {

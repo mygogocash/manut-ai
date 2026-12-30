@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { answerOf as canonicalAnswerOf } from "./answers";
 import {
   answerOf,
   choiceIndexForKey,
@@ -8,6 +9,7 @@ import {
   MAX_QUESTION_DRAFTS,
   parseChoice,
   pruneQuestionDrafts,
+  questionDraftBots,
   questionDraftKey,
   readQuestionDraft,
   saveQuestionDraft,
@@ -89,6 +91,10 @@ describe("choiceIndexForKey", () => {
 });
 
 describe("answerOf", () => {
+  it("shares one canonical implementation between answers.ts and choices.ts", () => {
+    expect(answerOf).toBe(canonicalAnswerOf);
+  });
+
   it("preserves both the selected option and typed Other note on single-select questions", () => {
     expect(answerOf({ chosen: ["Users"], other: "" }, false)).toBe("Users");
     expect(answerOf({ chosen: [], other: "  custom note  " }, false)).toBe("custom note");
@@ -105,24 +111,31 @@ describe("answerOf", () => {
 });
 
 describe("RAM-only question draft store", () => {
-  it("isolates drafts by (bot, requestId, askGen), deep-clones picks, and enforces bounded LRU eviction", () => {
-    expect(questionDraftKey("fold:buddy:t1", "q1", 2)).toBe("fold:buddy:t1:q1:2");
+  it("isolates drafts by collision-free (bot, requestId, askGen) keys, deep-clones picks, skips whitespace-only drafts, and enforces bounded LRU eviction", () => {
+    expect(questionDraftKey("fold:buddy:t1", "q1", 2)).toBe(JSON.stringify(["fold:buddy:t1", "q1", 2]));
     expect(questionDraftKey("buddy", "q1", 0)).not.toBe(questionDraftKey("buddy", "q1", undefined));
+    expect(questionDraftKey("a:b", "c", 1)).not.toBe(questionDraftKey("a", "b:c", 1));
 
     // Distinct keys with colons in bot/requestId never collide.
-    saveQuestionDraft("a:b", "c", 1, { text: "first" });
-    saveQuestionDraft("a", "b:c", 1, { text: "second" });
+    expect(saveQuestionDraft("a:b", "c", 1, { text: "first" })).toBe(true);
+    expect(saveQuestionDraft("a", "b:c", 1, { text: "second" })).toBe(true);
     expect(readQuestionDraft("a:b", "c", 1)).toEqual({ text: "first" });
     expect(readQuestionDraft("a", "b:c", 1)).toEqual({ text: "second" });
 
+    // Whitespace-only text/other drafts are treated as empty and never stored.
+    expect(saveQuestionDraft("buddy", "ws-1", 1, { text: "   \t  " })).toBe(false);
+    expect(readQuestionDraft("buddy", "ws-1", 1)).toBeNull();
+    expect(saveQuestionDraft("buddy", "ws-2", 1, { pick: { chosen: [], other: "   " } })).toBe(false);
+    expect(readQuestionDraft("buddy", "ws-2", 1)).toBeNull();
+
     // Mutating returned draft does not corrupt stored state.
-    saveQuestionDraft("buddy", "iv1", 1, { picks: { q1: { chosen: ["Users"], other: "extra" } } });
+    expect(saveQuestionDraft("buddy", "iv1", 1, { picks: { q1: { chosen: ["Users"], other: "extra" } } })).toBe(true);
     const copy = readQuestionDraft("buddy", "iv1", 1)!;
     copy.picks!.q1.chosen.push("Mutated");
     expect(readQuestionDraft("buddy", "iv1", 1)!.picks!.q1.chosen).toEqual(["Users"]);
 
-    // Saving empty draft deletes entry.
-    saveQuestionDraft("buddy", "iv1", 1, { picks: { q1: { chosen: [], other: "" } } });
+    // Saving empty or whitespace-only draft deletes entry and returns false.
+    expect(saveQuestionDraft("buddy", "iv1", 1, { picks: { q1: { chosen: [], other: "   " } } })).toBe(false);
     expect(readQuestionDraft("buddy", "iv1", 1)).toBeNull();
 
     // Bounded LRU: reading an older entry refreshes it so the least-recently-used entry is evicted.
@@ -136,9 +149,10 @@ describe("RAM-only question draft store", () => {
     expect(readQuestionDraft("buddy", "r-1", 1)).toBeNull();
   });
 
-  it("clears drafts by key, by bot (without prefix collision), and via store lifecycle pruning", () => {
+  it("clears drafts by key, by bot (without prefix collision), and via targeted store lifecycle pruning", () => {
     saveQuestionDraft("a", "q1", 1, { text: "bot-a" }, { chat: true, item: true });
     saveQuestionDraft("a:b", "q1", 1, { text: "bot-ab" }, { chat: true, item: true });
+    expect(questionDraftBots().sort()).toEqual(["a", "a:b"]);
     clearQuestionDraftsForBot("a");
     expect(readQuestionDraft("a", "q1", 1)).toBeNull();
     expect(readQuestionDraft("a:b", "q1", 1)).toEqual({ text: "bot-ab" });
@@ -152,15 +166,25 @@ describe("RAM-only question draft store", () => {
     saveQuestionDraft("gone-bot", "q1", 1, { text: "drop-chat" }, { chat: true, item: true });
     saveQuestionDraft("isolated", "q1", 1, { text: "keep-isolated" }, { chat: false, item: false });
 
-    pruneQuestionDrafts((bot, req) => {
-      if (bot === "gone-bot" || bot === "isolated") return "missing_chat";
-      if (req === "open-1") return "open";
-      if (req === "closed-1") return "closed";
-      return "missing_item";
-    });
+    // `onlyBots` skips untouched chats without scanning them.
+    const seenBots = new Set<string>();
+    pruneQuestionDrafts(
+      (bot, req) => {
+        seenBots.add(bot);
+        if (bot === "gone-bot" || bot === "isolated") return "missing_chat";
+        if (req === "open-1") return "open";
+        if (req === "closed-1") return "closed";
+        return "missing_item";
+      },
+      new Set(["buddy"]),
+    );
+    expect([...seenBots]).toEqual(["buddy"]);
     expect(readQuestionDraft("buddy", "open-1", 1)).toEqual({ text: "keep" });
     expect(readQuestionDraft("buddy", "closed-1", 1)).toBeNull();
     expect(readQuestionDraft("buddy", "gone-item", 1)).toBeNull();
+    expect(readQuestionDraft("gone-bot", "q1", 1)).toEqual({ text: "drop-chat" });
+
+    pruneQuestionDrafts((bot) => (bot === "gone-bot" || bot === "isolated" ? "missing_chat" : "open"));
     expect(readQuestionDraft("gone-bot", "q1", 1)).toBeNull();
     expect(readQuestionDraft("isolated", "q1", 1)).toEqual({ text: "keep-isolated" });
   });

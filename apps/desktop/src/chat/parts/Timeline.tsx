@@ -52,7 +52,7 @@ import { DeskWorkingNotice } from "../../canvas/DeskPage";
 import { chatWorkingNotice } from "../../canvas/deskState";
 import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
-import { canScroll, distanceFromBottom, hasNestedScrollUp, maxScrollTop, nextPinnedOnScroll } from "./timelineScroll";
+import { canScroll, distanceFromBottom, hasNestedScrollUp, isUpwardTouchIntent, isUpwardWheelIntent, maxScrollTop, nextPinnedOnScroll } from "./timelineScroll";
 import { useArrivals } from "./arrival";
 import { ChatFind } from "../find/ChatFind";
 import { GivenLine } from "../given/GivenLine";
@@ -90,9 +90,14 @@ function isOwnKeyTimeline(
   if (kind !== "mock") return false;
   if (botName !== "buddy" && !botName.startsWith("fold:buddy:")) return false;
   if (choice.runtime === "sample" || choice.runtime === "agent" || choice.runtime === "hosted") return false;
-  if (choice.runtime === "own") return isOwnKeyProvider(choice.connectionId ?? choice.provider);
+  if (choice.runtime === "own") {
+    return (
+      isOwnKeyProvider(choice.provider) ||
+      isOwnKeyProvider(choice.connectionId, undefined, choice.connectionId)
+    );
+  }
   const resolved = boxAgent || buddyBoxAgent || botProvider || chatProvider || recentRoute || "";
-  return isOwnKeyProvider(resolved);
+  return isOwnKeyProvider(resolved, undefined, choice.connectionId);
 }
 
 /** `face` stands in for the bot's picture beside its bubbles and the typing bubble (a SESSIONS chat: its
@@ -166,7 +171,7 @@ export function Timeline({
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const lastTop = useRef(0);
-  const lastTouchY = useRef<number | null>(null);
+  const lastTouch = useRef<{ x: number; y: number } | null>(null);
   const lastBot = useRef<string | null>(null);
   // The answers a regenerated answer replaced, one flip away ("1 / 2", answerVersions.ts). Each press of Regenerate is remembered, for this
   // window: in a store outside this component, by chat, so that another chat and back keeps them, and only a reload clears them. `picks`
@@ -274,6 +279,8 @@ export function Timeline({
     if (was) letGo(true);
     measure();
   }, [letGo, measure]);
+  const detachRef = useRef(detach);
+  detachRef.current = detach;
   const choice = useSyncExternalStore(onAiChoice, aiChoice, aiChoice);
   const ownKeyScope = routeScope(s.shops.current, bot.name);
   const recentRoute = useSyncExternalStore(
@@ -294,12 +301,26 @@ export function Timeline({
   const windowCutoffId = useMemo(() => {
     if (!ownKeyActive) return null;
     const lines: OwnKeyWindowLine[] = [];
+    let turnFailed = false;
     for (const it of drawn) {
-      if (it.kind === "user" && !it.error && !it.held) lines.push({ id: it.id, role: "user", text: it.text });
-      else if (it.kind === "assistant" && !it.partial && !it.id.startsWith("clarify-note-")) lines.push({ id: it.id, role: "assistant", text: it.text });
+      if (it.kind === "user") {
+        if (it.error || it.held || it.wait || it.id.startsWith("seed-")) continue;
+        turnFailed = false;
+        lines.push({ id: it.id, role: "user", text: it.text });
+      } else if (it.kind === "activity") {
+        if (it.turn.outcome === "error" || (it.turn.outcome === "interrupted" && !!it.turn.error?.trim())) {
+          turnFailed = true;
+        } else if (it.turn.outcome === "done") {
+          turnFailed = false;
+        }
+      } else if (it.kind === "assistant" && !it.id.startsWith("clarify-note-") && !it.id.startsWith("seed-")) {
+        const end = ends.get(it.id);
+        const failed = turnFailed || it.partial === "failed" || end?.kind === "failed";
+        lines.push({ id: it.id, role: "assistant", text: it.text, ...(failed ? { excluded: true } : {}) });
+      }
     }
     return ownKeyWindowCutoffId(lines);
-  }, [ownKeyActive, drawn]);
+  }, [ownKeyActive, drawn, ends]);
   // Subscribe so ChangeEditor mount/unmount updates reply grouping without unmounting an open editor.
   useEditingAsksRev();
   // Up to three replies prepared together by one member for different customers share one approval card (item 383d).
@@ -343,6 +364,7 @@ export function Timeline({
     const moved = first && was ? contentTop(el, first) - was.top : 0;
     if (lastBot.current !== bot.name) {
       pinned.current = true;
+      lastTouch.current = null;
       el.scrollTop = el.scrollHeight;
       lastTop.current = Math.min(el.scrollTop, maxScrollTop(el));
     } else if (first) {
@@ -397,6 +419,7 @@ export function Timeline({
   const showMessage = useCallback((id: string) => {
     const el = ref.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"]`);
     if (!el) return;
+    detachRef.current();
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     el.classList.remove("lit");
     el.getBoundingClientRect();
@@ -589,32 +612,32 @@ export function Timeline({
       }}
       onWheel={(e) => {
         const el = e.currentTarget;
-        if (e.deltaY < 0 && !e.ctrlKey && canScroll(el) && !hasNestedScrollUp(e.target, el)) {
+        if (isUpwardWheelIntent(e) && canScroll(el) && !hasNestedScrollUp(e.target, el)) {
           detach();
         }
       }}
       onTouchStart={(e) => {
-        lastTouchY.current = e.touches.length === 1 ? e.touches[0].clientY : null;
+        lastTouch.current = e.touches.length === 1 ? { x: e.touches[0].clientX ?? 0, y: e.touches[0].clientY ?? 0 } : null;
       }}
       onTouchMove={(e) => {
         if (e.touches.length !== 1) {
-          lastTouchY.current = null;
+          lastTouch.current = null;
           return;
         }
-        const y = e.touches[0].clientY;
-        const prevY = lastTouchY.current;
-        lastTouchY.current = y;
+        const cur = { x: e.touches[0].clientX ?? 0, y: e.touches[0].clientY ?? 0 };
+        const prev = lastTouch.current;
+        lastTouch.current = cur;
         const el = e.currentTarget;
         // Dragging a finger downward (increasing clientY) scrolls the viewport upward toward earlier messages.
-        if (prevY !== null && y > prevY + 1 && canScroll(el) && !hasNestedScrollUp(e.target, el)) {
+        if (prev !== null && isUpwardTouchIntent(cur.x - prev.x, cur.y - prev.y, e.defaultPrevented) && canScroll(el) && !hasNestedScrollUp(e.target, el)) {
           detach();
         }
       }}
       onTouchEnd={() => {
-        lastTouchY.current = null;
+        lastTouch.current = null;
       }}
       onTouchCancel={() => {
-        lastTouchY.current = null;
+        lastTouch.current = null;
       }}
       onScroll={(e) => {
         const el = e.currentTarget;

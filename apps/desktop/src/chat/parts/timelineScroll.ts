@@ -9,8 +9,8 @@
 export const BOTTOM_GAP_PX = 8;
 
 /** Subpixel / clamp tolerance (px) for recognizing that the scroll container is flush at the bottom
- *  (for example, when content shrinks and the browser clamps `scrollTop` downward to `maxScrollTop`). */
-export const AT_BOTTOM_EPSILON_PX = 1;
+ *  (for example, when content shrinks at 125%/150% HiDPI zoom and the browser clamps `scrollTop` downward to `maxScrollTop`). */
+export const AT_BOTTOM_EPSILON_PX = 2;
 
 export type ScrollMetrics = Pick<HTMLElement, "scrollHeight" | "scrollTop" | "clientHeight">;
 
@@ -64,6 +64,26 @@ export function nextPinnedOnScroll(args: {
  *  `ResizeObserver` settles never flash the pill. */
 export function isAwayFromBottom(pinned: boolean, dist: number): boolean {
   return !pinned && dist > BOTTOM_GAP_PX;
+}
+
+export interface WheelIntent {
+  deltaX: number;
+  deltaY: number;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  defaultPrevented: boolean;
+}
+
+/** True only for non-prevented, non-zoom, vertical upward wheel gestures. Horizontal/diagonal trackpad swipes
+ *  (e.g. over wide code blocks or tables) and Shift+wheel horizontal scrolls must not silently detach `pinned`. */
+export function isUpwardWheelIntent(e: WheelIntent): boolean {
+  return !e.defaultPrevented && !e.ctrlKey && !e.shiftKey && e.deltaY < 0 && Math.abs(e.deltaY) > Math.abs(e.deltaX);
+}
+
+/** True only for non-prevented vertical downward finger drags (`dy > 1` and `dy > |dx|`), which scroll the
+ *  timeline upward toward earlier messages without triggering on horizontal swipes. */
+export function isUpwardTouchIntent(dx: number, dy: number, defaultPrevented: boolean): boolean {
+  return !defaultPrevented && dy > 1 && dy > Math.abs(dx);
 }
 
 /** Returns true when `target` sits inside a vertically scrollable descendant between `target` and

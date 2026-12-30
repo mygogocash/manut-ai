@@ -12,6 +12,7 @@ import { MockHost as MockPracticeHost, MockRuntime } from "./mock";
 import { resolveRouteStatus, type KeyProbe } from "./providerRoute";
 import { MockHost } from "../sessions/host";
 import { clearAllKeyLimitNotices, getKeyLimitNotice } from "../chat/keyLimit/keyLimitState";
+import { MAX_CONTEXT_MESSAGES } from "./localChatLog";
 import {
   lastRoute,
   MAX_BY_MEMBER_ROWS,
@@ -26,6 +27,7 @@ import {
   decodeHostedStatus,
   failureSaid,
   classifyKeyStatusError,
+  isOmittedOwnKeyReply,
   isOwnKeyProvider,
   KeyBuddy,
   linesFor,
@@ -38,6 +40,7 @@ import {
   readChoice,
   SampleBuddy,
   SEND_BYTES,
+  SEND_MAX_MESSAGES,
   writeChoice,
   type AiChoice,
   type KeyEvent,
@@ -188,17 +191,50 @@ describe("the conversation sent with each message", () => {
     expect(sent[sent.length - 1].text.endsWith("and now?")).toBe(true);
   });
 
-  it("identifies the exact first kept message id in parity with linesFor across ASCII, multibyte UTF-8, control chars, blanks, and leading-assistant trim", () => {
-    const row = (id: string, role: "user" | "assistant", text: string): OwnKeyWindowLine => ({ id, role, text });
+  it("identifies the exact first kept message id in parity with linesFor and localChatLog.beforeLines() across byte caps, message caps, turn filtering, UTF-8, and leading-assistant trim", () => {
+    const row = (id: string, role: "user" | "assistant", text: string, excluded?: boolean): OwnKeyWindowLine =>
+      excluded ? { id, role, text, excluded } : { id, role, text };
 
-    // Short chat (including one starting with an assistant greeting) drops nothing by budget.
-    expect(ownKeyWindowCutoffId([row("a0", "assistant", "Welcome"), row("u1", "user", "hi"), row("a1", "assistant", "hello")])).toBeNull();
+    expect(SEND_MAX_MESSAGES).toBe(MAX_CONTEXT_MESSAGES);
 
-    // Exact SEND_BYTES boundary fits with nothing dropped; one extra non-empty byte earlier triggers cutoff.
-    const exact = "x".repeat(SEND_BYTES);
-    expect(ownKeyWindowCutoffId([row("u1", "user", exact)])).toBeNull();
-    expect(ownKeyWindowCutoffId([row("u0", "user", "   "), row("u1", "user", exact)])).toBeNull();
-    expect(ownKeyWindowCutoffId([row("u0", "user", "z"), row("u1", "user", exact)])).toBe("u1");
+    // Short chat (including one starting with a seed greeting) drops nothing by budget.
+    expect(ownKeyWindowCutoffId([row("seed-buddy-0", "assistant", "Welcome"), row("u1", "user", "hi"), row("a1", "assistant", "hello")])).toBeNull();
+
+    // Exact SEND_BYTES boundary across a completed turn fits with nothing dropped; one earlier completed turn triggers cutoff.
+    const half = "x".repeat(SEND_BYTES / 2);
+    expect(ownKeyWindowCutoffId([row("u1", "user", half), row("a1", "assistant", half)])).toBeNull();
+    expect(ownKeyWindowCutoffId([row("u0", "user", "   "), row("a0", "assistant", "   "), row("u1", "user", half), row("a1", "assistant", half)])).toBeNull();
+    expect(ownKeyWindowCutoffId([row("u0", "user", "z"), row("a0", "assistant", "ok"), row("u1", "user", half), row("a1", "assistant", half)])).toBe("u1");
+
+    // Enforces SEND_MAX_MESSAGES (100) alongside SEND_BYTES: 50 short turns (100 messages < 150 KB) fit; 51 short turns (102 messages) cut at u2.
+    const turns50: OwnKeyWindowLine[] = [];
+    for (let i = 1; i <= 50; i += 1) {
+      turns50.push(row(`u${i}`, "user", `q${i}`), row(`a${i}`, "assistant", `r${i}`));
+    }
+    expect(ownKeyWindowCutoffId(turns50)).toBeNull();
+    // Seed greetings, failed turns, declined/PII-cancelled turns, and unanswered turns do not count toward the 100-message cap.
+    expect(
+      ownKeyWindowCutoffId([
+        row("seed-buddy-0", "assistant", "Welcome"),
+        row("u-fail", "user", "bad"),
+        row("a-fail", "assistant", "error", true),
+        row("u-declined", "user", "blocked"),
+        row("a-declined", "assistant", failureSaid("declined", "openai")),
+        row("u-pii", "user", "phone 081-234-5678"),
+        row("a-pii", "assistant", t("bai.pii.cancelled")),
+        row("u-unanswered", "user", "still waiting"),
+        ...turns50,
+      ]),
+    ).toBeNull();
+    const turns51 = [...turns50, row("u51", "user", "q51"), row("a51", "assistant", "r51")];
+    expect(ownKeyWindowCutoffId(turns51)).toBe("u2");
+    expect(linesFor(turns51, "next")[0]).toEqual({ role: "user", text: "q2" });
+
+    // Recognizes declined notices (both catalog provider names and custom connection ids) and PII cancellations.
+    expect(isOmittedOwnKeyReply(t("bai.pii.cancelled"))).toBe(true);
+    expect(isOmittedOwnKeyReply(failureSaid("declined", "anthropic"))).toBe(true);
+    expect(isOmittedOwnKeyReply(failureSaid("declined", "work-ant"))).toBe(true);
+    expect(isOmittedOwnKeyReply("Here is your answer.")).toBe(false);
 
     // Leading-assistant trim right at the budget break: u2 exceeds SEND_BYTES so a2 is trimmed and cutoff lands on u3.
     const trimCase: OwnKeyWindowLine[] = [
@@ -218,7 +254,7 @@ describe("the conversation sent with each message", () => {
       row("u1", "user", "ก".repeat(30_000)), // 90,000 bytes
       row("a1", "assistant", "ข".repeat(30_000)), // 90,000 bytes
       row("u2", "user", "สวัสดี"),
-      row("a2", "assistant", "ครับ"),
+      row("a2", "assistant", "ยินดี"),
     ];
     expect(ownKeyWindowCutoffId(thaiCase)).toBe("u2");
     expect(linesFor(thaiCase, "ต่อ")[0]).toEqual({ role: "user", text: "สวัสดี" });
@@ -236,11 +272,44 @@ describe("the conversation sent with each message", () => {
     expect(ownKeyWindowCutoffId([row("u1", "user", "a".repeat(80_000)), row("a1", "assistant", "b".repeat(80_000))])).toBeNull();
   });
 
-  it("classifies own-key providers accurately without matching coding agents, sample, hosted, or arbitrary names", () => {
-    for (const p of ["openai", "anthropic", "gemini", "deepseek", "openrouter", "ollama", "lmstudio", "gemini-free", "openai_work"]) {
+  it("classifies own-key providers and valid custom connectionIds without matching coding agents, sample, hosted, or single-word stubs", () => {
+    for (const p of [
+      "openai",
+      "anthropic",
+      "gemini",
+      "deepseek",
+      "openrouter",
+      "ollama",
+      "lmstudio",
+      "gemini-free",
+      "openai_work",
+      "conn-work-openai",
+      "work-ant",
+    ]) {
       expect(isOwnKeyProvider(p), p).toBe(true);
     }
-    for (const p of [undefined, "", "claude", "codex", "omo", "sample", "manut", "practice", "p", "custom"]) {
+    // Single-segment custom connectionId matches when explicitly configured on AiChoice.
+    expect(isOwnKeyProvider("workkey", CATALOG, "workkey")).toBe(true);
+    for (const p of [
+      undefined,
+      "",
+      "claude",
+      "claude-code",
+      "codex",
+      "openai-codex",
+      "omo",
+      "pi",
+      "omp",
+      "grok",
+      "cursor",
+      "antigravity",
+      "dsh",
+      "sample",
+      "manut",
+      "practice",
+      "p",
+      "custom",
+    ]) {
       expect(isOwnKeyProvider(p), String(p)).toBe(false);
     }
   });

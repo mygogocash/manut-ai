@@ -205,14 +205,14 @@ describe("Timeline manual scroll-lock disengagement and immediate Jump pill", ()
       el.dispatchEvent(new Event("scroll"));
     });
 
-    const mkTouchEvent = (type: string, clientY: number) => {
+    const mkTouchEvent = (type: string, clientY: number, clientX = 100) => {
       const ev = new Event(type, { bubbles: true, cancelable: true });
-      Object.defineProperty(ev, "touches", { value: [{ clientY }] });
+      Object.defineProperty(ev, "touches", { value: [{ clientX, clientY }] });
       return ev;
     };
     act(() => {
-      el.dispatchEvent(mkTouchEvent("touchstart", 300));
-      el.dispatchEvent(mkTouchEvent("touchmove", 320));
+      el.dispatchEvent(mkTouchEvent("touchstart", 300, 100));
+      el.dispatchEvent(mkTouchEvent("touchmove", 320, 102));
     });
 
     act(() => {
@@ -340,5 +340,104 @@ describe("Timeline manual scroll-lock disengagement and immediate Jump pill", ()
       el.dispatchEvent(new Event("scroll"));
     });
     expect(jumpPill()).toBeNull();
+  });
+
+  it("never detaches on horizontal, shiftKey, or defaultPrevented wheel events or horizontal touchmove gestures", () => {
+    act(() => root.render(<Timeline bot={BOT} />));
+    const el = timeline();
+    const geom = attachScrollModel(el, { scrollHeight: 2000, clientHeight: 600, scrollTop: 1400 });
+    act(() => {
+      el.dispatchEvent(new Event("scroll"));
+    });
+
+    // Horizontal/diagonal trackpad swipe over wide content (|deltaX| >= |deltaY|).
+    act(() => {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaX: -30, deltaY: -6, bubbles: true, cancelable: true }));
+    });
+    // Shift+wheel horizontal scroll.
+    act(() => {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaX: 0, deltaY: -24, shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    // Prevented wheel event from a child handler.
+    const preventedWheel = new WheelEvent("wheel", { deltaX: 0, deltaY: -24, bubbles: true, cancelable: true });
+    preventedWheel.preventDefault();
+    act(() => {
+      el.dispatchEvent(preventedWheel);
+    });
+    // Horizontal touchmove swipe (|dx| >= dy) and defaultPrevented vertical touchmove.
+    const mkTouch = (type: string, clientX: number, clientY: number, prevent = false) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, "touches", { value: [{ clientX, clientY }] });
+      if (prevent) ev.preventDefault();
+      return ev;
+    };
+    act(() => {
+      el.dispatchEvent(mkTouch("touchstart", 100, 300));
+      el.dispatchEvent(mkTouch("touchmove", 150, 308));
+      el.dispatchEvent(mkTouch("touchmove", 150, 340, true));
+      el.dispatchEvent(new Event("touchend", { bubbles: true }));
+    });
+
+    // Because none of those gestures detached `pinned`, new streaming content still auto-follows to bottom.
+    act(() => {
+      geom.scrollHeight = 2200;
+      dispatch({ type: "event", now: NOW + 1000, ev: { event: "turn.start", bot: BOT_KEY } });
+      dispatch({ type: "event", now: NOW + 1100, ev: { event: "delta", bot: BOT_KEY, text: "Still pinned line\n" } });
+    });
+    expect(geom.scrollTop).toBe(1600);
+    expect(jumpPill()).toBeNull();
+  });
+
+  it("detaches before upward smooth scroll when clicking the pinned own-message header so streaming never yanks back", () => {
+    act(() => root.render(<Timeline bot={BOT} />));
+    const el = timeline();
+    const geom = attachScrollModel(el, { scrollHeight: 2000, clientHeight: 600, scrollTop: 1400 });
+    const userRow = el.querySelector<HTMLElement>('[data-item="u1"]')!;
+    const scrollIntoView = vi.fn();
+    userRow.scrollIntoView = scrollIntoView;
+    vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
+      top: 100,
+      bottom: 700,
+      left: 0,
+      right: 800,
+      width: 800,
+      height: 600,
+      x: 0,
+      y: 100,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(userRow, "getBoundingClientRect").mockReturnValue({
+      top: -120,
+      bottom: -40,
+      left: 0,
+      right: 800,
+      width: 800,
+      height: 80,
+      x: 0,
+      y: -120,
+      toJSON: () => ({}),
+    });
+
+    // Measure while pinned at bottom so the pinned own-message header appears.
+    act(() => {
+      el.dispatchEvent(new Event("scroll"));
+    });
+    const pinnedBtn = host.querySelector<HTMLButtonElement>('[data-testid="pinned-own"]');
+    expect(pinnedBtn).not.toBeNull();
+
+    // Clicking the pinned header detaches pinned before smooth-scrolling up to the prompt.
+    act(() => {
+      pinnedBtn!.click();
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    // Streaming growth immediately afterwards must NOT yank scrollTop down to the bottom.
+    act(() => {
+      geom.scrollHeight = 2300;
+      dispatch({ type: "event", now: NOW + 1000, ev: { event: "turn.start", bot: BOT_KEY } });
+      dispatch({ type: "event", now: NOW + 1100, ev: { event: "delta", bot: BOT_KEY, text: "Streaming after pin click\n" } });
+    });
+    expect(geom.scrollTop).toBe(1400);
+    expect(jumpPill()).not.toBeNull();
   });
 });

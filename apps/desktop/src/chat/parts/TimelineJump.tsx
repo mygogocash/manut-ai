@@ -96,8 +96,14 @@ export function useTimelineNav(
   const showPin = useCallback(() => {
     const el = ref.current;
     if (!el || !pin) return;
-    el.querySelector<HTMLElement>(`[data-item="${CSS.escape(pin.id)}"]`)?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
-  }, [ref, pin]);
+    const target = el.querySelector<HTMLElement>(`[data-item="${CSS.escape(pin.id)}"]`);
+    if (!target) return;
+    const was = pinned.current;
+    pinned.current = false;
+    if (was) letGo(true);
+    target.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+    measure();
+  }, [ref, pin, pinned, letGo, measure]);
 
   const fresh = since ? freshSince(items, since) : 0;
   return { away, fresh, pin, measure, letGo, jump, showPin };
