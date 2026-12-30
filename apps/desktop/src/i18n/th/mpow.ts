@@ -33,5 +33,5 @@ export const mpow: Record<keyof typeof en, string> = {
   "mpow.writesNote": "ถ้าตั้งสิ่งที่ {name} ส่ง โพสต์ จ่ายเงิน หรือลบเป็น ไม่ให้ทำ ก็จะไม่ทำและไม่ถามคุณอีก เปลี่ยนกลับเป็น ถามก่อน เพื่อเปิดใช้อีกครั้ง",
   "mpow.readsNote": "การอ่านทำได้เองและไม่มีสวิตช์ปรับในหน้านี้",
   "mpow.changedAsk": "{name} จะถามคุณก่อนสำหรับ {power}",
-  "mpow.changedNever": "{name} จะไม่ทำ {power}",
+  "mpow.changedNever": "{name} จะไม่{power}",
 };

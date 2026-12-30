@@ -1,5 +1,5 @@
 /* Plain-sentence powers and 2-option write controls on a member's own page (item 386a).
-   Respects semantic tokens, 13px floor, Thai-safe line-heights, and zero horizontal overflow down to 390px. */
+   Respects semantic tokens, 13px floor, Thai-safe line-heights, high dark/light contrast, and zero overflow down to 390px. */
 
 .mpage .mpow-list > li.mpow-row {
   display: flex;
@@ -25,7 +25,7 @@
 .mpage .mpow-err {
   font-size: var(--fs-13);
   line-height: 1.5;
-  color: var(--aui-danger, var(--bad));
+  color: var(--aui-danger);
 }
 
 /* Two-option radiogroup for write powers ONLY (Asks first / Never). Read powers never render this. */
@@ -34,6 +34,7 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
+  border: 1px solid var(--aui-border);
   border-radius: var(--rad-pill);
   background: var(--aui-subtle);
   flex: none;
@@ -41,10 +42,10 @@
 
 .mpage .mpow-opt {
   appearance: none;
-  border: 0;
+  border: 1px solid transparent;
   background: transparent;
   padding: 4px 12px;
-  min-height: 30px;
+  min-height: 32px;
   border-radius: var(--rad-pill);
   font: inherit;
   font-size: var(--fs-13);
@@ -52,7 +53,7 @@
   color: var(--aui-muted);
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--tr-hover), color var(--tr-hover);
+  transition: background-color var(--tr-hover), color var(--tr-hover), border-color var(--tr-hover);
 }
 
 .mpage .mpow-opt:hover {
@@ -60,10 +61,14 @@
 }
 
 .mpage .mpow-opt.mpow-on {
-  background: var(--aui-surface);
-  color: var(--aui-ink);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+  border-color: var(--aui-primary);
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(17, 17, 16, 0.12);
+}
+
+.mpage .mpow-opt.mpow-on:hover {
+  color: var(--aui-on-primary);
 }
 
 .mpage .mpow-opt[aria-disabled="true"] {
@@ -73,7 +78,7 @@
 
 .mpage .mpow-opt:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 .mpage .mpow-failed {
@@ -84,8 +89,41 @@
   gap: 8px 12px;
 }
 
+.mpage .mpow-retry {
+  appearance: none;
+  padding: 6px 14px;
+  min-height: 34px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-sm);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color var(--tr-hover), border-color var(--tr-hover);
+}
+
+.mpage .mpow-retry:hover {
+  background: var(--hov);
+  border-color: var(--aui-border-strong);
+}
+
+.mpage .mpow-retry:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .mpage .mpow-notes {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+@media (max-width: 520px) {
+  .mpage .mpow-opt,
+  .mpage .mpow-retry {
+    min-height: 44px;
+  }
 }

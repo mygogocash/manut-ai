@@ -5,7 +5,7 @@
 // - Runtime reads distinguish static (unknown_op/not_found), hidden (not_owner), and failed reads.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_ROSTER, type WriteChoice } from "@manut/member-grants";
+import { DEFAULT_ROSTER, MAX_NEVER_POWERS, type WriteChoice } from "@manut/member-grants";
 import { afterEach, describe, expect, it } from "vitest";
 import { DICT, LANGS, setLang } from "../i18n";
 import {
@@ -13,6 +13,7 @@ import {
   choosesMemberPowers,
   memberPowerRows,
   memberPowerRowsFromBase,
+  parseMemberPowers,
   powerSentence,
   readMemberPowers,
 } from "./memberPowers";
@@ -99,6 +100,64 @@ describe("member page plain-sentence powers (item 386a)", () => {
     );
     expect(synthetic[0]).toMatchObject({ id: "read_notes", access: "read", answer: "allowed", choices: [], hasControl: false });
     expect(synthetic[1]).toMatchObject({ id: "delete_files", access: "write", answer: "never", choices: ["ask", "never"], hasControl: true });
+
+    // A mislabelled write row claiming standing:"allowed" with allowed may:false, or a cross-member write id, fails closed as write.
+    const mislabelled = memberPowerRowsFromBase(
+      "nam",
+      "Nam",
+      [
+        {
+          id: "publish_posts",
+          label: "Publish posts",
+          standing: "allowed",
+          choices: [
+            { answer: "allowed", may: true },
+            { answer: "ask", may: true },
+            { answer: "never", may: true },
+          ],
+        },
+        {
+          id: "custom_write",
+          label: "Send webhook",
+          standing: "allowed",
+          choices: [
+            { answer: "allowed", may: false },
+            { answer: "ask", may: true },
+            { answer: "never", may: true },
+          ],
+        },
+      ],
+      ["publish_posts"],
+    );
+    expect(mislabelled[0]).toMatchObject({ id: "publish_posts", access: "write", answer: "never", choices: ["ask", "never"], hasControl: true });
+    expect(mislabelled[1]).toMatchObject({ id: "custom_write", access: "write", answer: "ask", choices: ["ask", "never"], hasControl: true });
+
+    // Corrupted non-iterable `never` prop never throws TypeError in memberPowerRowsFromBase.
+    const safe = memberPowerRowsFromBase("nam", "Nam", powerRows("nam"), "not-an-array" as unknown as readonly string[]);
+    expect(safe.find((r) => r.id === "reply_customers")?.answer).toBe("ask");
+  });
+
+  it("validates team.powers and team.setPower replies strictly, failing closed on wrong-member, malformed, or oversized payloads", async () => {
+    expect(parseMemberPowers({ member: "nam", never: ["reply_customers"] }, "nam")).toEqual(["reply_customers"]);
+    expect(parseMemberPowers({ member: "pim", never: [] }, "nam")).toBeNull();
+    expect(parseMemberPowers({ member: "nam", never: "reply_customers" }, "nam")).toBeNull();
+    expect(parseMemberPowers({ member: "nam", never: [123] }, "nam")).toBeNull();
+    expect(parseMemberPowers({ member: "nam", never: Array.from({ length: MAX_NEVER_POWERS + 1 }, () => "reply_customers") }, "nam")).toBeNull();
+    expect(parseMemberPowers(null, "nam")).toBeNull();
+
+    const make = (fn: () => Promise<unknown>) => ({ request: () => fn() }) as never;
+    expect(await readMemberPowers(make(async () => ({ member: "pim", never: [] })), "nam", "s")).toEqual({ kind: "failed" });
+    expect(await readMemberPowers(make(async () => ({ member: "nam", never: null })), "nam", "s")).toEqual({ kind: "failed" });
+    expect(
+      await readMemberPowers(
+        make(async () => ({ member: "nam", never: Array.from({ length: MAX_NEVER_POWERS + 1 }, () => "reply_customers") })),
+        "nam",
+        "s",
+      ),
+    ).toEqual({ kind: "failed" });
+    expect(await changeMemberPower(make(async () => ({ member: "pim", never: [] })), "nam", "s", "reply_customers", "never")).toEqual({
+      kind: "unsure",
+    });
   });
 
   it("chooses editable powers only for template members and maps runtime read errors honestly", async () => {
@@ -159,6 +218,10 @@ describe("member page plain-sentence powers (item 386a)", () => {
     expect(css).not.toMatch(/\blinear\(/);
     expect(css).not.toMatch(/--aui-(?:on-)?yes\b/);
     expect(css).not.toMatch(/@font-face/i);
+    expect(css).not.toContain("--bad");
+    expect(css).not.toMatch(/rgba\(/);
+    expect(css).toContain("@media (max-width: 520px)");
+    expect(css).toContain("min-height: 44px");
     for (const m of css.matchAll(/border-radius:\s*([^;]+);/g)) {
       expect((m[1] ?? "").trim()).toMatch(/^(?:var\(--rad(?:-(?:xs|sm|lg|xl|pill))?\)|50%|30%|0|inherit)$/);
     }

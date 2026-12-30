@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 // Interactive member-page powers (item 386a): plain sentences, write powers offering ONLY Asks first and Never,
-// read powers with zero controls, keyboard radiogroup support, workspace/member race guards, refusal and lost-reply
-// recovery, focus/storage refresh, and fail-closed helper hiding.
+// read powers with zero controls, keyboard radiogroup support + ARIA links, keyed synchronous render gating,
+// same-tick double-submit locking, workspace/member race guards, refusal and lost-reply recovery, mid-session
+// not_owner demotion, malformed payload rejection, focus/storage refresh, and fail-closed helper hiding.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_NEVER_POWERS } from "@manut/member-grants";
 import { setLang } from "../i18n";
 import type { MemberPowers as Powers } from "../runtime/mission";
 
@@ -15,8 +17,8 @@ const shown = {
   current: "shop-own" as string | null,
   switching: null as string | null,
   list: [
-    { id: "shop-own", name: "Studio", owner: "Fon", role: "owner" as const },
-    { id: "shop-help", name: "Branch", owner: "Fon", role: "helper" as const },
+    { id: "shop-own", name: "Studio", owner: "Fon", role: "owner" as "owner" | "helper" },
+    { id: "shop-help", name: "Branch", owner: "Fon", role: "helper" as "owner" | "helper" },
   ],
 };
 
@@ -71,6 +73,10 @@ beforeEach(() => {
   setLang("en");
   shown.current = "shop-own";
   shown.switching = null;
+  shown.list = [
+    { id: "shop-own", name: "Studio", owner: "Fon", role: "owner" },
+    { id: "shop-help", name: "Branch", owner: "Fon", role: "helper" },
+  ];
   missionJobs.mockReset();
   missionJobs.mockResolvedValue({ jobs: [] });
   host = document.createElement("div");
@@ -88,7 +94,7 @@ const radio = (power: string, choice: "ask" | "never") =>
   host.querySelector<HTMLButtonElement>(`[data-testid="member-power-${power}-${choice}"]`);
 
 describe("MemberPage powers (item 386a)", () => {
-  it("renders plain sentences, zero controls on reads, and strictly [Asks first, Never] radiogroups on writes", async () => {
+  it("renders plain sentences, zero controls on reads, and strictly [Asks first, Never] radiogroups with aria-describedby on writes", async () => {
     const f = fakeClient();
     act(() =>
       root.render(
@@ -111,7 +117,11 @@ describe("MemberPage powers (item 386a)", () => {
     // Write powers have plain sentences and EXACTLY two radio choices: Asks first and Never (never Allowed/Auto).
     for (const id of ["reply_customers", "place_orders", "change_orders"]) {
       const group = host.querySelector(`[data-testid="member-power-${id}-control"]`)!;
+      const sentence = host.querySelector(`[data-testid="member-power-${id}-sentence"]`)!;
       expect(group.getAttribute("role")).toBe("radiogroup");
+      expect(sentence.id).toBeTruthy();
+      expect(group.getAttribute("aria-describedby")).toBe(sentence.id);
+      expect(group.getAttribute("aria-invalid")).toBeNull();
       const radios = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
       expect(radios.map((r) => [r.dataset.choice, r.textContent?.trim()])).toEqual([
         ["ask", "Asks first"],
@@ -127,7 +137,7 @@ describe("MemberPage powers (item 386a)", () => {
     expect(host.querySelectorAll("select, input[type=checkbox], [role=switch]")).toHaveLength(0);
   });
 
-  it("switches a write power to Never and back via click and keyboard, holding controls while in flight", async () => {
+  it("blocks same-tick double-submit and switches a write power to Never and back via click and keyboard", async () => {
     const f = fakeClient();
     act(() =>
       root.render(
@@ -141,14 +151,15 @@ describe("MemberPage powers (item 386a)", () => {
     act(() => radio("reply_customers", "ask")!.click());
     expect(f.calls.filter((c) => c.op === "team.setPower")).toHaveLength(0);
 
-    // Click Never: sends once, holds controls with aria-disabled, blocks concurrent edits.
-    act(() => radio("reply_customers", "never")!.click());
+    // Two clicks in the same tick before React commits state send only ONE team.setPower request.
+    act(() => {
+      radio("reply_customers", "never")!.click();
+      radio("place_orders", "never")!.click();
+    });
     expect(f.calls.filter((c) => c.op === "team.setPower")).toEqual([
       { op: "team.setPower", params: { member: "nam", power: "reply_customers", answer: "never", shop: "shop-own" } },
     ]);
     expect(radio("reply_customers", "never")!.getAttribute("aria-disabled")).toBe("true");
-    act(() => radio("place_orders", "never")!.click());
-    expect(f.calls.filter((c) => c.op === "team.setPower")).toHaveLength(1);
 
     f.next("team.setPower").ok(powers("nam", ["reply_customers"]));
     await flush();
@@ -162,23 +173,24 @@ describe("MemberPage powers (item 386a)", () => {
       "Nam will never do Reply to customers.",
     );
 
-    // ArrowLeft toggles back to Asks first and moves focus.
+    // ArrowLeft requests Asks first without prematurely moving focus before confirmation; focus moves once confirmed.
     const group = host.querySelector<HTMLElement>('[data-testid="member-power-reply_customers-control"]')!;
     radio("reply_customers", "never")!.focus();
     act(() => {
       group.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
     });
-    expect(document.activeElement).toBe(radio("reply_customers", "ask"));
+    expect(document.activeElement).toBe(radio("reply_customers", "never"));
     f.next("team.setPower").ok(powers("nam", []));
     await flush();
 
+    expect(document.activeElement).toBe(radio("reply_customers", "ask"));
     expect(radio("reply_customers", "ask")!.getAttribute("aria-checked")).toBe("true");
     expect(host.querySelector('[data-testid="member-power-reply_customers-sentence"]')?.textContent).toBe(
       "Nam asks you first before replying to customers.",
     );
   });
 
-  it("keeps prior state and shows the runtime error on a refused change", async () => {
+  it("keeps focus on the checked radio and sets aria-invalid + aria-describedby on a refused keyboard change", async () => {
     const f = fakeClient();
     act(() =>
       root.render(
@@ -188,17 +200,170 @@ describe("MemberPage powers (item 386a)", () => {
     f.next("team.powers").ok(powers("nam"));
     await flush();
 
+    const group = host.querySelector<HTMLElement>('[data-testid="member-power-reply_customers-control"]')!;
+    const askBtn = radio("reply_customers", "ask")!;
+    askBtn.focus();
+    act(() => {
+      group.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    f.next("team.setPower").no({ code: "not_offered", message: "That answer can't be chosen for this." });
+    await flush();
+
+    // Focus stays cleanly on the checked radio (tabIndex=0), never stranded on unchecked tabIndex=-1.
+    expect(askBtn.getAttribute("aria-checked")).toBe("true");
+    expect(askBtn.tabIndex).toBe(0);
+    expect(document.activeElement).toBe(askBtn);
+
+    const sentence = host.querySelector('[data-testid="member-power-reply_customers-sentence"]')!;
+    const errEl = host.querySelector('[data-testid="member-power-reply_customers-error"]')!;
+    expect(errEl.textContent).toBe("That answer can't be chosen for this.");
+    expect(group.getAttribute("aria-invalid")).toBe("true");
+    expect(group.getAttribute("aria-describedby")).toBe(`${sentence.id} ${errEl.id}`);
+    expect(host.querySelector('[data-testid="member-powers-status"]')?.textContent).toBe("That answer can't be chosen for this.");
+  });
+
+  it("fails closed immediately on mid-session not_owner refusal and on not_owner focus/storage refresh", async () => {
+    // 1) not_owner during team.setPower immediately hides powers controls
+    const f = fakeClient();
+    act(() =>
+      root.render(
+        <MemberPage shop="shop-own" switching={false} row={namRow} onBack={() => {}} onMessage={() => {}} powersClient={f.client} />,
+      ),
+    );
+    f.next("team.powers").ok(powers("nam"));
+    await flush();
     act(() => radio("reply_customers", "never")!.click());
     f.next("team.setPower").no({ code: "not_owner", message: "Only the owner chooses what a member may do." });
     await flush();
+    expect(host.querySelector('[data-testid="member-powers"]')).toBeNull();
+    expect(host.querySelector('[data-testid="member-tab-powers"]')).toBeNull();
 
-    expect(radio("reply_customers", "ask")!.getAttribute("aria-checked")).toBe("true");
-    expect(host.querySelector('[data-testid="member-power-reply_customers-error"]')?.textContent).toBe(
-      "Only the owner chooses what a member may do.",
+    // 2) not_owner during window focus refresh immediately hides powers controls
+    const g = fakeClient();
+    act(() =>
+      root.render(
+        <MemberPage shop="shop-own" switching={false} row={pimRow} onBack={() => {}} onMessage={() => {}} powersClient={g.client} />,
+      ),
     );
-    expect(host.querySelector('[data-testid="member-powers-status"]')?.textContent).toBe(
-      "Only the owner chooses what a member may do.",
+    g.next("team.powers").ok(powers("pim"));
+    await flush();
+    expect(host.querySelector('[data-testid="member-powers"]')).not.toBeNull();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    g.next("team.powers").no({ code: "not_owner", message: "Only the owner chooses what a member may do." });
+    await flush();
+    expect(host.querySelector('[data-testid="member-powers"]')).toBeNull();
+    expect(host.querySelector('[data-testid="member-tab-powers"]')).toBeNull();
+  });
+
+  it("keeps loading state during switching=true instead of flashing Asks first for Never powers", async () => {
+    const f = fakeClient();
+    act(() =>
+      root.render(
+        <MemberPage shop="shop-own" switching={false} row={namRow} onBack={() => {}} onMessage={() => {}} powersClient={f.client} />,
+      ),
     );
+    f.next("team.powers").ok(powers("nam", ["reply_customers"]));
+    await flush();
+    expect(host.querySelector('[data-testid="member-power-reply_customers-sentence"]')?.textContent).toBe(
+      "Nam never replies to customers.",
+    );
+
+    // Unresolved workspace switch must show loading, NEVER static Asks first sentences.
+    act(() =>
+      root.render(
+        <MemberPage shop="shop-own" switching={true} row={namRow} onBack={() => {}} onMessage={() => {}} powersClient={f.client} />,
+      ),
+    );
+    expect(host.querySelector('[data-testid="member-powers-loading"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="member-powers"]')).toBeNull();
+    expect(host.textContent).not.toContain("asks you first");
+  });
+
+  it("never flashes stale controls on member switch or in-place owner -> helper transition, and scopes in-flight change lock per member", async () => {
+    const f = fakeClient();
+    act(() =>
+      root.render(
+        <MemberPage shop="shop-own" switching={false} row={namRow} onBack={() => {}} onMessage={() => {}} powersClient={f.client} />,
+      ),
+    );
+    f.next("team.powers").ok(powers("nam", ["reply_customers"]));
+    await flush();
+
+    // Start a write on Nam, then immediately switch to Pim before Nam's write settles.
+    act(() => radio("place_orders", "never")!.click());
+    const namWrite = f.next("team.setPower");
+
+    act(() =>
+      root.render(
+        <MemberPage shop="shop-own" switching={false} row={pimRow} onBack={() => {}} onMessage={() => {}} powersClient={f.client} />,
+      ),
+    );
+    // Before Pim's read resolves, Pim must show loading (no stale controls from Nam).
+    expect(host.querySelector('[data-testid="member-powers-loading"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="member-powers"]')).toBeNull();
+
+    f.next("team.powers").ok(powers("pim"));
+    await flush();
+
+    // Start a write on Pim, then settle Nam's stale write first: Pim's lock must stay held until Pim's own write settles.
+    act(() => radio("publish_posts", "never")!.click());
+    const pimWrite = f.next("team.setPower");
+    namWrite.ok(powers("nam", ["reply_customers", "place_orders"]));
+    await flush();
+    expect(radio("publish_posts", "never")!.getAttribute("aria-disabled")).toBe("true");
+    // Focus refresh must be skipped while Pim's own write is still in flight.
+    const countBeforeFocus = f.calls.filter((c) => c.op === "team.powers").length;
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(f.calls.filter((c) => c.op === "team.powers")).toHaveLength(countBeforeFocus);
+
+    pimWrite.ok(powers("pim", ["publish_posts"]));
+    await flush();
+    expect(radio("publish_posts", "never")!.getAttribute("aria-checked")).toBe("true");
+
+    // Switching from Pim to Kit never shows interactive controls on Kit.
+    act(() =>
+      root.render(
+        <MemberPage shop="shop-own" switching={false} row={kitRow} onBack={() => {}} onMessage={() => {}} powersClient={f.client} />,
+      ),
+    );
+    expect(host.querySelectorAll('[role="radiogroup"], [role="radio"]')).toHaveLength(0);
+    expect(host.querySelector('[data-testid="member-power-run_command-sentence"]')?.textContent).toBe(
+      "Kit asks you first before running commands on your computer.",
+    );
+
+    // In-place owner -> helper role transition hides powers immediately on render.
+    shown.list = [
+      { id: "shop-own", name: "Studio", owner: "Fon", role: "helper" },
+      { id: "shop-help", name: "Branch", owner: "Fon", role: "helper" },
+    ];
+    act(() =>
+      root.render(
+        <MemberPage shop="shop-own" switching={false} row={namRow} onBack={() => {}} onMessage={() => {}} powersClient={f.client} />,
+      ),
+    );
+    expect(host.querySelector('[data-testid="member-powers"]')).toBeNull();
+    expect(host.querySelector('[data-testid="member-tab-powers"]')).toBeNull();
+  });
+
+  it("fails closed on malformed, oversized, or wrong-member team.powers replies", async () => {
+    for (const badReply of [
+      { member: "pim", never: [] },
+      { member: "nam", never: "reply_customers" },
+      { member: "nam", never: Array.from({ length: MAX_NEVER_POWERS + 1 }, () => "reply_customers") },
+    ]) {
+      const f = fakeClient();
+      act(() =>
+        root.render(
+          <MemberPage shop="shop-own" switching={false} row={namRow} onBack={() => {}} onMessage={() => {}} powersClient={f.client} />,
+        ),
+      );
+      f.next("team.powers").ok(badReply);
+      await flush();
+      expect(host.querySelector('[data-testid="member-powers"]')).toBeNull();
+      expect(host.querySelector('[data-testid="member-powers-failed"]')).not.toBeNull();
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
   });
 
   it("never presents a failed read as nothing set to Never, and retries without resending a lost change", async () => {

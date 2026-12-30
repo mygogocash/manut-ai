@@ -3,11 +3,15 @@
 // - Send, post, pay, delete and command writes offer ONLY `Asks first` and `Never` (never `Allowed`).
 // - Read powers have NO control (`choices: []`, `hasControl: false`), because nothing runs a read by its power yet.
 //
-// Reads and changes go through `team.powers` and `team.setPower`, reusing powerRules.ts's lost-reply check so a change
-// whose answer was lost is read once and never sent twice.
+// Reads and changes go through `team.powers` and `team.setPower`. Every wire reply is validated strictly for
+// matching member, string-array `never`, and `MAX_NEVER_POWERS` so malformed/oversized replies fail closed instead
+// of collapsing `"Never"` back to `"Asks first"`. Lost replies re-read once and never resend `team.setPower`.
 import {
+  DEFAULT_ROSTER,
+  MAX_NEVER_POWERS,
   WRITE_CHOICES,
   memberPowerStates,
+  neverOf,
   offeredChoices,
   type Capability,
   type PowerAnswer,
@@ -17,7 +21,6 @@ import { t, type Key } from "../i18n";
 import type { RuntimeAdapter } from "../runtime";
 import { MEMBER_TEMPLATES, type MemberPowers } from "../runtime/mission";
 import { powerWords } from "../runtime/powerWords";
-import { changePower, type ChangeOutcome } from "../settings/powerRules";
 import type { PowerRow } from "./addMemberRules";
 
 const READ_SENTENCES: Readonly<Record<string, Key>> = {
@@ -54,6 +57,11 @@ const NEVER_SENTENCES: Readonly<Record<string, Key>> = {
   run_command: "mpow.never.run_command",
 };
 
+/** Global capability lookup across `DEFAULT_ROSTER` so a cross-member write id can never be misclassified as a read. */
+const ROSTER_CAPS: ReadonlyMap<string, Capability> = new Map(
+  DEFAULT_ROSTER.flatMap((m) => m.capabilities.map((c) => [c.id, c] as const)),
+);
+
 /** One power row drawn on a member's own page. */
 export interface MemberPowerRow {
   readonly id: string;
@@ -73,8 +81,8 @@ export interface MemberPowerRow {
  *  - `static`: the runtime does not keep per-member power overrides for this member, so plain sentences stay read-only.
  *  - `hidden`: the caller is not permitted to view or change powers (for example, a helper).
  *  - `loading`: waiting for `team.powers` before showing any editable choice as active.
- *  - `failed`: the read failed or a lost change could not be confirmed; never shown as nothing set to Never.
- *  - `ready`: the runtime returned the member's `never` list and writes can switch between Asks first and Never. */
+ *  - `failed`: the read failed, returned malformed data, or a lost change could not be confirmed; never shown as nothing set to Never.
+ *  - `ready`: the runtime returned a valid `never` list for this member and writes can switch between Asks first and Never. */
 export type MemberPowersRead =
   | { readonly kind: "static" }
   | { readonly kind: "hidden" }
@@ -82,12 +90,32 @@ export type MemberPowersRead =
   | { readonly kind: "failed" }
   | { readonly kind: "ready"; readonly never: readonly string[] };
 
+/** Outcome of one `team.setPower` attempt, preserving the refusal code (such as `not_owner` or `shop_moved`). */
+export type MemberPowerChangeOutcome =
+  | { readonly kind: "done"; readonly never: readonly string[] }
+  | { readonly kind: "refused"; readonly code?: string; readonly never: readonly string[] | null; readonly message: string }
+  | { readonly kind: "unsure" };
+
+/** Request error codes where the write left the client and its answer was lost: re-read once, never resend. */
+const LOST = new Set(["disconnected", "unavailable", "offline", "timeout"]);
+
 /** Plain sentence for capability `id` at `answer`, or undefined when the dictionary has no sentence for it. */
 export function powerSentence(id: string, answer: PowerAnswer, displayName: string): string | undefined {
   if (Object.hasOwn(READ_SENTENCES, id)) return t(READ_SENTENCES[id], { name: displayName });
   const table = answer === "never" ? NEVER_SENTENCES : ASK_SENTENCES;
   if (!Object.hasOwn(table, id)) return undefined;
   return t(table[id], { name: displayName });
+}
+
+/** Validates a `team.powers` or `team.setPower` reply for `member`: requires an object with exact matching `member`,
+ *  an array `never` of strings, and length `<= MAX_NEVER_POWERS`. Returns null on any mismatch so callers fail closed. */
+export function parseMemberPowers(raw: unknown, member: string): string[] | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as { member?: unknown; never?: unknown };
+  if (rec.member !== member) return null;
+  if (!Array.isArray(rec.never) || rec.never.length > MAX_NEVER_POWERS) return null;
+  if (!rec.never.every((item): item is string => typeof item === "string")) return null;
+  return [...neverOf(rec)];
 }
 
 /** The member's powers as plain sentences, in roster order, directly from `@manut/member-grants`. */
@@ -116,7 +144,9 @@ export function memberPowerRows(
 }
 
 /** Maps a provided list of `PowerRow`s (for `MemberPageView` callers that override `powers`) into strict 386a rows:
- *  reads always have zero controls (`choices: []`, `hasControl: false`), and writes offer only `["ask", "never"]`. */
+ *  reads always have zero controls (`choices: []`, `hasControl: false`), and writes offer only `["ask", "never"]`.
+ *  Fails closed on non-roster or mislabelled rows: a row is treated as a read only when its roster capability (if known)
+ *  is a read, or when both `standing === "allowed"` AND `choices` permits `"allowed"`. */
 export function memberPowerRowsFromBase(
   member: string,
   displayName: string,
@@ -125,11 +155,13 @@ export function memberPowerRowsFromBase(
 ): MemberPowerRow[] {
   if (base.length === 0) return [];
   const byId = new Map(memberPowerRows(member, displayName, never).map((row) => [row.id, row]));
-  const neverSet = new Set(never);
+  const neverSet = neverOf({ never });
   return base.flatMap((row) => {
     const known = byId.get(row.id);
     if (known) return [known];
-    const isRead = row.standing === "allowed";
+    const rosterCap = ROSTER_CAPS.get(row.id);
+    const allowsDirect = row.choices.some((c) => c.answer === "allowed" && c.may);
+    const isRead = rosterCap ? rosterCap.access === "read" : row.standing === "allowed" && allowsDirect;
     const answer: PowerAnswer = isRead ? "allowed" : neverSet.has(row.id) ? "never" : "ask";
     const sentence = powerSentence(row.id, answer, displayName) ?? row.label;
     return [
@@ -151,7 +183,7 @@ export const choosesMemberPowers = (member: string): boolean => Object.hasOwn(ME
 
 const shopParam = (shop: string | null): { shop?: string } => (shop ? { shop } : {});
 
-/** Reads `member`'s powers in `shop` for the member page. */
+/** Reads `member`'s powers in `shop` for the member page, failing closed on malformed, oversized, or wrong-member replies. */
 export async function readMemberPowers(
   client: Pick<RuntimeAdapter, "request">,
   member: string,
@@ -159,7 +191,9 @@ export async function readMemberPowers(
 ): Promise<MemberPowersRead> {
   try {
     const res: MemberPowers = await client.request("team.powers", { member, ...shopParam(shop) });
-    return { kind: "ready", never: res.never };
+    const parsed = parseMemberPowers(res, member);
+    if (parsed === null) return { kind: "failed" };
+    return { kind: "ready", never: parsed };
   } catch (e) {
     const code = (e as { code?: unknown } | null)?.code;
     if (code === "unknown_op" || code === "not_found") return { kind: "static" };
@@ -168,16 +202,36 @@ export async function readMemberPowers(
   }
 }
 
-/** Sets one write power to `ask` or `never`, failing closed on any other answer and reusing lost-reply recovery. */
+/** Sets one write power to `ask` or `never`, failing closed on any other answer, validating the reply, preserving
+ *  the refusal error code, and recovering from a lost reply by reading once without resending `team.setPower`. */
 export async function changeMemberPower(
   client: Pick<RuntimeAdapter, "request">,
   member: string,
   shop: string | null,
   power: string,
   answer: WriteChoice,
-): Promise<ChangeOutcome> {
+): Promise<MemberPowerChangeOutcome> {
   if (answer !== "ask" && answer !== "never") {
-    return { kind: "refused", never: null, message: t("powers.notOffered") };
+    return { kind: "refused", code: "not_offered", never: null, message: t("powers.notOffered") };
   }
-  return changePower(client, member, shop, power, answer);
+  try {
+    const res = await client.request("team.setPower", { member, power, answer, ...shopParam(shop) });
+    const parsed = parseMemberPowers(res, member);
+    if (parsed === null) return { kind: "unsure" };
+    return { kind: "done", never: parsed };
+  } catch (e) {
+    const err = e as { code?: unknown; message?: unknown } | null;
+    const code = typeof err?.code === "string" ? err.code : undefined;
+    const message = typeof err?.message === "string" && err.message ? err.message : t("powers.notChanged");
+    if (!code || !LOST.has(code)) return { kind: "refused", code, never: null, message };
+    const read = await readMemberPowers(client, member, shop);
+    if (read.kind === "hidden") {
+      return { kind: "refused", code: "not_owner", never: null, message: t("powers.notOwner") };
+    }
+    if (read.kind !== "ready") return { kind: "unsure" };
+    const landed = read.never.includes(power) === (answer === "never");
+    return landed
+      ? { kind: "done", never: read.never }
+      : { kind: "refused", code, never: read.never, message: t("powers.notChanged") };
+  }
 }
