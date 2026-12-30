@@ -181,54 +181,76 @@ export function OwnKeyLimits({ spec, usage, usageError = false, busy, onSaveLimi
   const defaultCapSatang = usage?.defaultDailyCapSatang ?? DEFAULT_PAID_DAILY_CAP_SATANG;
   const dailyCapSatang = !freeTier ? (usage?.effectiveDailyCapSatang ?? null) : null;
   const barTone = usage?.atLimit ? "bad" : usage?.nearLimit ? "wait" : "ok";
+  const safeDaySpentSatang =
+    usage && Number.isSafeInteger(usage.daySpentSatang) && usage.daySpentSatang >= 0
+      ? usage.daySpentSatang
+      : 0;
+  const safeMonthSpentSatang =
+    usage && Number.isSafeInteger(usage.monthSpentSatang) && usage.monthSpentSatang >= 0
+      ? usage.monthSpentSatang
+      : 0;
+  const safeDayMessages =
+    usage && Number.isSafeInteger(usage.dayMessages) && usage.dayMessages >= 0
+      ? usage.dayMessages
+      : 0;
+  const activeDailyCapSatang =
+    !usageError && usage !== null && dailyCapSatang !== null && dailyCapSatang > 0
+      ? dailyCapSatang
+      : null;
+  const clampedNowSatang =
+    activeDailyCapSatang !== null ? Math.min(safeDaySpentSatang, activeDailyCapSatang) : 0;
+  const capProgressText =
+    activeDailyCapSatang !== null
+      ? t("bai.lim.capProgress", {
+          spent: satangText(safeDaySpentSatang),
+          cap: satangText(activeDailyCapSatang),
+        })
+      : "";
 
   return (
     <div className="st-note u11-limits" data-testid={`bai-limits-${x}`}>
       <div className="u11-split">
         <span className="u11-num" data-testid={`bai-usage-${x}`}>
-          {usage
-            ? freeTier
-              ? t("bai.lim.usageMessages", { count: String(usage.dayMessages) })
-              : t("bai.lim.usageSpend", {
-                  today: satangText(usage.daySpentSatang),
-                  month: satangText(usage.monthSpentSatang),
-                })
-            : usageError
-              ? t("bai.lim.providerUnread", { provider: spec.name })
+          {usageError
+            ? t("bai.lim.providerUnread", { provider: spec.name })
+            : usage
+              ? freeTier
+                ? t("bai.lim.usageMessages", { count: String(safeDayMessages) })
+                : t("bai.lim.usageSpend", {
+                    today: satangText(safeDaySpentSatang),
+                    month: satangText(safeMonthSpentSatang),
+                  })
               : t("bai.lim.usageNone")}
         </span>
-        {usage?.atLimit && (
+        {!usageError && usage?.atLimit && (
           <Tag tone="bad" testId={`bai-limit-at-${x}`}>
             {t("bai.lim.atCap")}
           </Tag>
         )}
-        {!usage?.atLimit && usage?.nearLimit && (
+        {!usageError && !usage?.atLimit && usage?.nearLimit && (
           <Tag tone="wait" testId={`bai-limit-warn-${x}`}>
             {t("bai.lim.nearCap")}
           </Tag>
         )}
       </div>
 
-      {usage && dailyCapSatang !== null && dailyCapSatang > 0 && (
+      {activeDailyCapSatang !== null && (
         <div className="u11-bar-wrap" data-testid={`bai-limit-bar-wrap-${x}`}>
           <div className="u11-bar-meta">
-            <span>
-              {t("bai.lim.capProgress", {
-                spent: satangText(usage.daySpentSatang),
-                cap: satangText(dailyCapSatang),
-              })}
-            </span>
+            <span id={`bai-limit-bar-label-${x}`}>{capProgressText}</span>
           </div>
           <div
             className="u11-bar"
             data-tone={barTone}
             data-testid={`bai-limit-bar-${x}`}
             role="progressbar"
+            aria-labelledby={`bai-limit-bar-label-${x}`}
             aria-valuemin={0}
-            aria-valuemax={dailyCapSatang}
-            aria-valuenow={Math.min(usage.daySpentSatang, dailyCapSatang)}
+            aria-valuemax={activeDailyCapSatang}
+            aria-valuenow={clampedNowSatang}
+            aria-valuetext={capProgressText}
           >
-            <i style={{ width: `${usageBarPercent(usage.daySpentSatang, dailyCapSatang)}%` }} />
+            <i style={{ width: `${usageBarPercent(safeDaySpentSatang, activeDailyCapSatang)}%` }} />
           </div>
         </div>
       )}
@@ -237,7 +259,7 @@ export function OwnKeyLimits({ spec, usage, usageError = false, busy, onSaveLimi
         {t("bai.lim.honest")}
       </div>
 
-      {usage && (
+      {!usageError && usage && (
         <div data-testid={`bai-provider-limit-${x}`}>
           {providerLimitSummary(spec, usage.providerLimit, freeTier, defaultCapSatang)}
         </div>

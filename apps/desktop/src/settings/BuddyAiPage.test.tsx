@@ -193,7 +193,8 @@ describe("Settings › Manut's AI", () => {
     expect(text).not.toContain("No usage recorded in Manut yet.");
     expect(text).not.toContain("No own-key spend recorded in Manut yet.");
     expect(text).toContain("Usage limit saved.");
-    expect(text).toContain("Enter a whole number of satang or messages.");
+    expect(text).toContain("Enter a baht amount with up to two decimals (for example 50 or 50.00).");
+    expect(noteOf("gemini", "invalid_limit", undefined, true)?.text).toBe("Enter a whole number of satang or messages.");
   });
 
   it("shows local model discovery with old-version refusal, LAN warning, cloud vs local badges and RAM suggestions (item 397)", () => {

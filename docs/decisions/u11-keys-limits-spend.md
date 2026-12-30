@@ -1,27 +1,8 @@
-# U11: Keys, spending limits, local models, and separate spend UI
+# U11: keys, spending limits, local models, and separate spend UI
 
-| Field | Value |
-|---|---|
-| Date | 2026-12-30 |
-| Status | Proposed |
-| By | U11 |
-| Files | `apps/desktop/src/settings/{BuddyAiPage.tsx,OwnKeyLimits.tsx,OneKeyBox.tsx,LocalModelsSection.tsx,KeyTryoutCard.tsx,keysU11.css}`, `apps/desktop/src/chat/keyBox/{FreeGeminiPiiCard.tsx,KeyPasteGuard.tsx,NoAiSetupButton.tsx}`, `apps/desktop/src/chat/keyLimit/{KeyLimitStopCard.tsx,keyLimitState.ts}`, `apps/desktop/src/i18n/{en,th,ja,ko,zh}/bai.ts` |
-
-## Decisions
-
-1. **Service-paid spend and own-key spend stay strictly separate.**
-   - `BuddyAiView` keeps Manut AI's hosted allowance (`bai-by-feature`, `bai-by-member`) separate from `OwnKeySpendList` (`bai-spend-by-key`) with an explicit notice (`bai.spend.separateNote`) that the two ledgers are never summed.
-   - Failed usage reads display an honest unread state (`data-state="unknown"`), never zero.
-
-2. **Custom own-key caps accept baht strings with integer-only parsing.**
-   - `OwnKeyLimits.tsx` parses baht inputs (`50`, `50.00`, `15.5`, `1,000.25`, `฿50.00`) into whole integer satang via `BigInt` digit arithmetic (`parseBahtToSatang`), rejecting negative values, >2 decimals, malformed grouping, or values above `MAX_CAP_SATANG`, and formats stored satang back with integer division (`formatSatangAsBahtInput`). No floating-point currency math is used.
-   - Rust cap enforcement (`own_key/store.rs`, `own_key/limits.rs`) is untouched.
-
-3. **Approval-style chat guard cards with structured facts above actions.**
-   - `FreeGeminiPiiCard`, `KeyPasteGuard`, and `KeyLimitStopCard` show a clear title, structured `<dl>` facts (what would go, destination / where keys belong / why it stopped / honest counting), and plain action buttons without approval shortcuts or green submit tints.
-   - `KeyPasteGuard` remains free of owner-store and stylesheet imports so secondary windows (`LaneView`) stay within their strict reachability boundary.
-   - `KeyLimitStopCard` accepts an optional `estimatedRemainingSatang` positive integer and falls back safely to `฿50` (`BUMP_TODAY_SATANG`) when absent or invalid; Wait only closes the notice and never claims an automatic resume at 00:05 or mentions LINE.
-
-4. **Shared UI-kit components and semantic tokens only.**
-   - Settings cards and status indicators use `@manut/ui-kit` `<Tag>` and `<EmptyState>`, with a dedicated semantic stylesheet (`keysU11.css`) using design-token radii, type-scale variables, and static (zero-motion) progress bars for money caps.
-   - Existing `Free <-> Paid` `NotSure` pre-write fail-closed defaults, S9 consent gates, and local-model CVE-2026-7482 / LAN warnings remain intact.
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 30 Dec 2026 | Fail closed in `KeyBuddy` (`apps/desktop/src/runtime/ownKey.ts`) when `stripMessageForFreeTier` removes the entire turn on a free or uncertain-tier Gemini key instead of falling back to sending unstripped `turn.text` | Prevents a pure attached-file or workspace-memory message from leaking unstripped to free Gemini, matching the privacy promise shown in `FreeGeminiPiiCard` across all five languages | Owner | Restore the fallback branch in `apps/desktop/src/runtime/ownKey.ts` |
+| 30 Dec 2026 | Render `FreeGeminiPiiCard`, `KeyPasteGuard`, and `KeyLimitStopCard` as approval-style cards with structured `<dl>` facts above plain action buttons (no shortcuts or green submit tint), keeping `KeyPasteGuard` free of store/CSS imports using existing `.lane-ask*` / `.lane-act` classes for secondary windows (`LaneView`), and support optional bounded `estimatedRemainingSatang` (`<= MAX_CAP_SATANG`) with `฿50` fallback and Wait closing the notice only | Makes risk/limit facts scannable before action, keeps secondary windows within `secondary.test.ts`'s strict import boundary while staying styled in `LaneView`, and avoids claiming automatic 00:05 resume or mentioning LINE | Owner | Revert `apps/desktop/src/chat/keyBox/{FreeGeminiPiiCard,KeyPasteGuard,NoAiSetupButton}.tsx` and `apps/desktop/src/chat/keyLimit/{KeyLimitStopCard.tsx,keyLimitState.ts}` |
+| 30 Dec 2026 | Parse custom own-key caps in baht (`parseBahtToSatang` via `BigInt` digit arithmetic, zero floats, `<= MAX_CAP_SATANG`, <= 2 decimals), draw a static high-contrast daily-cap progress bar (`role="progressbar"`, `aria-labelledby`, `aria-valuetext` in baht, `border: 1px solid var(--aui-border-strong)`), and hide stale spend/bar/tags whenever `usageError` is true | Prevents float rounding drift and stale money display on failed refreshes, meets WCAG 1.4.11 track contrast in light and dark themes, gives screen readers baht text rather than raw satang, and keeps Rust `own_key/{store,limits}.rs` untouched | Owner | Revert `apps/desktop/src/settings/{OwnKeyLimits.tsx,keysU11.css}` and `bai.lim.*` additions in `apps/desktop/src/i18n/*/bai.ts` |
+| 30 Dec 2026 | Keep own-key spend (`OwnKeySpendList`, `bai-spend-by-key`) in a separate section beside Manut AI's service-paid spend (`byFeature` / `byMember`) with an explicit never-summed note and honest unread state (`data-state="unknown"`) on failed reads; adopt `@manut/ui-kit` `<Tag>` and `<EmptyState>` across keys, try-out, and local models while preserving `NotSure` defaults, S9 consent, CVE-2026-7482/LAN warnings, and Settings search `st-row` coverage | Enforces the money invariant that service-paid and own-key spend are never summed and never show zero for unread data, while aligning Settings with the shared UI kit across all five locales | Owner | Revert `OwnKeySpendList` and UI-kit updates in `apps/desktop/src/settings/{BuddyAiPage,OneKeyBox,KeyTryoutCard,LocalModelsSection}.tsx` and `bai.spend.*` / `bai.box.*` additions in `apps/desktop/src/i18n/*/bai.ts` |

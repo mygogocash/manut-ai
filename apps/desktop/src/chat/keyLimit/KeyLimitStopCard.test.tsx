@@ -6,10 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeyLimitStopCard, BUMP_TODAY_SATANG } from "./KeyLimitStopCard";
 import {
   clearAllKeyLimitNotices,
+  getKeyLimitNotice,
   reportKeyLimitStop,
   reportKeyLimitWarning,
 } from "./keyLimitState";
-import { aiChoice, setAiChoice, type OwnKeyHost } from "../../runtime/ownKey";
+import { aiChoice, MAX_CAP_SATANG, setAiChoice, type OwnKeyHost } from "../../runtime/ownKey";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -217,7 +218,9 @@ describe("KeyLimitStopCard", () => {
     await flush();
     expect(host.ownKeyBumpToday).toHaveBeenCalledWith("openai", 1000, 20);
 
-    // Invalid (non-integer or zero) estimate falls back safely to BUMP_TODAY_SATANG (฿50).
+    // Invalid (non-integer or above MAX_CAP_SATANG) estimate is dropped in state and falls back safely to BUMP_TODAY_SATANG (฿50).
+    reportKeyLimitStop("buddy", "openai", "cap_reached", MAX_CAP_SATANG + 1);
+    expect(getKeyLimitNotice("buddy")).toEqual({ kind: "stop", provider: "openai", reason: "cap_reached" });
     reportKeyLimitStop("buddy", "openai", "cap_reached", 12.5);
     await act(async () => {
       root.render(<KeyLimitStopCard chatKey="buddy" host={host} />);

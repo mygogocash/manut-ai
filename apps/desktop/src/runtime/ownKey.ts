@@ -617,7 +617,16 @@ export class KeyBuddy implements BuddyMind {
               .map((l) => ({ role: l.role, text: stripMessageForFreeTier(l.text) }))
               .filter((l) => l.text.trim().length > 0);
             const strippedText = stripMessageForFreeTier(turn.text);
-            sentLines = linesFor(strippedBefore, strippedText || turn.text);
+            if (!strippedText && turn.text.trim()) {
+              // Fail closed if stripping workspace memory, carried context, or attached files removed the entire turn:
+              // never fall back to sending the unstripped text to a free or uncertain-tier Gemini key.
+              finish((o) => {
+                o.say(t("bai.pii.cancelled"), { omitFromHistory: true });
+                o.end("done");
+              });
+              return 0;
+            }
+            sentLines = linesFor(strippedBefore, strippedText);
             const seenKinds = new Set<ReturnType<typeof detectPersonalInfo>[number]>();
             for (const k of detectPersonalInfo(prompt)) seenKinds.add(k);
             for (const line of sentLines) {

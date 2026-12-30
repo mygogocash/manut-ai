@@ -26,6 +26,9 @@ export function reportKeyLimitWarning(chatKey: string, provider: Provider): void
   emit();
 }
 
+/** Ceiling matching `MAX_CAP_SATANG` (`runtime/ownKey.ts`, `own_key/limits.rs`) without introducing a circular import. */
+const MAX_ESTIMATE_SATANG = 1_000_000_000;
+
 export function reportKeyLimitStop(
   chatKey: string,
   provider: Provider,
@@ -35,7 +38,8 @@ export function reportKeyLimitStop(
   const est =
     typeof estimatedRemainingSatang === "number" &&
     Number.isSafeInteger(estimatedRemainingSatang) &&
-    estimatedRemainingSatang > 0
+    estimatedRemainingSatang > 0 &&
+    estimatedRemainingSatang <= MAX_ESTIMATE_SATANG
       ? estimatedRemainingSatang
       : undefined;
   notices.set(chatKey, {

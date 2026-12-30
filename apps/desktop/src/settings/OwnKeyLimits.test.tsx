@@ -7,7 +7,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CATALOG, findProvider } from "@manut/model-catalog";
 import { setLang } from "../i18n";
-import { MAX_CAP_SATANG, type ConnectionUsageView } from "../runtime/ownKey";
+import { KeyBuddy, MAX_CAP_SATANG, type ConnectionUsageView, type KeyEvent, type OwnKeyHost } from "../runtime/ownKey";
 import {
   formatSatangAsBahtInput,
   OwnKeyLimits,
@@ -133,8 +133,11 @@ describe("OwnKeyLimits baht cap controls & static usage bar", () => {
 
     const bar = el.querySelector('[data-testid="bai-limit-bar-openai"]');
     expect(bar?.getAttribute("role")).toBe("progressbar");
+    expect(bar?.getAttribute("aria-labelledby")).toBe("bai-limit-bar-label-openai");
     expect(bar?.getAttribute("aria-valuenow")).toBe("2500");
     expect(bar?.getAttribute("aria-valuemax")).toBe("5000");
+    expect(bar?.getAttribute("aria-valuetext")).toBe("฿25 of ฿50 today");
+    expect(el.querySelector("#bai-limit-bar-label-openai")?.textContent).toBe("฿25 of ฿50 today");
 
     // Change daily cap to "19.99" and monthly cap to "250.5" -> exact integer satang 1999 & 25050.
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -164,6 +167,42 @@ describe("OwnKeyLimits baht cap controls & static usage bar", () => {
     });
     expect(onSaveLimit).not.toHaveBeenCalled();
     expect(el.querySelector('[data-testid="bai-limit-err-openai"]')?.textContent).toContain("up to two decimals");
+  });
+
+  it("hides stale spend, progress bar, and cap tags when usageError is true after an earlier read", async () => {
+    await act(async () => {
+      root.render(
+        <OwnKeyLimits
+          spec={openaiSpec}
+          usage={sampleUsage({ daySpentSatang: 4500, monthSpentSatang: 4500, atLimit: true, nearLimit: true })}
+          usageError={true}
+          busy={false}
+          onSaveLimit={() => {}}
+        />,
+      );
+    });
+    expect(el.textContent).toContain("Could not read OpenAI's limit right now.");
+    expect(el.textContent).not.toContain("฿45");
+    expect(el.querySelector('[data-testid="bai-limit-bar-openai"]')).toBeNull();
+    expect(el.querySelector('[data-testid="bai-limit-at-openai"]')).toBeNull();
+    expect(el.querySelector('[data-testid="bai-limit-warn-openai"]')).toBeNull();
+    expect(el.querySelector('[data-testid="bai-provider-limit-openai"]')).toBeNull();
+  });
+
+  it("clamps invalid negative or NaN daySpentSatang to 0 on the progressbar ARIA attributes", async () => {
+    await act(async () => {
+      root.render(
+        <OwnKeyLimits
+          spec={openaiSpec}
+          usage={sampleUsage({ daySpentSatang: -500, monthSpentSatang: Number.NaN })}
+          busy={false}
+          onSaveLimit={() => {}}
+        />,
+      );
+    });
+    const bar = el.querySelector('[data-testid="bai-limit-bar-openai"]');
+    expect(bar?.getAttribute("aria-valuenow")).toBe("0");
+    expect(bar?.getAttribute("aria-valuetext")).toBe("฿0 of ฿50 today");
   });
 });
 
@@ -214,10 +253,31 @@ describe("OwnKeySpendList strict separation from service-paid spend", () => {
     expect(text).not.toContain("฿0");
     expect(text).not.toContain("No own-key spend recorded");
   });
+
+  it("guards non-safe-integer dayMessages in OwnKeySpendList", () => {
+    const html = renderToString(
+      <OwnKeySpendList
+        kept={{ gemini: true }}
+        usage={{
+          gemini: sampleUsage({
+            id: "gemini",
+            provider: "gemini",
+            label: "Google Gemini",
+            freeTier: true,
+            keyTier: "free",
+            dayMessages: Number.NaN,
+          }),
+        }}
+      />,
+    );
+    const text = words(html);
+    expect(text).toContain("Google Gemini: 0 messages today (free tier)");
+    expect(text).not.toContain("NaN");
+  });
 });
 
 describe("U11 approval-style chat guard cards", () => {
-  it("KeyPasteGuard renders masked preview and where-keys-belong facts above action buttons", async () => {
+  it("KeyPasteGuard renders masked preview, where-keys-belong facts, and secondary-window lane classes", async () => {
     await act(async () => {
       root.render(
         <KeyPasteGuard
@@ -230,7 +290,10 @@ describe("U11 approval-style chat guard cards", () => {
     });
     const card = el.querySelector('[data-testid="chat-paste-key-guard"]');
     expect(card?.getAttribute("role")).toBe("alert");
+    expect(card?.className).toContain("lane-ask");
     expect(el.querySelector('[data-testid="paste-guard-preview"]')?.textContent).toBe("check this ••••");
+    expect(el.querySelector('[data-testid="paste-guard-preview"]')?.className).toContain("lane-ask-action");
+    expect(el.querySelector('[data-testid="paste-guard-open-box"]')?.className).toContain("lane-act");
     expect(card?.textContent).toContain("What would go");
     expect(card?.textContent).toContain("Where keys belong");
   });
@@ -256,5 +319,63 @@ describe("U11 approval-style chat guard cards", () => {
     });
     expect(decided).toBe(false);
     clearFreeGeminiPii();
+  });
+
+  it("KeyBuddy fails closed on free/not_sure Gemini when stripping removes the entire turn instead of sending unstripped files", async () => {
+    let chatCalls = 0;
+    const host: OwnKeyHost = {
+      ownKeyStatus: async () => ({ gemini: true }),
+      ownKeyConnections: async () => [
+        {
+          id: "gemini",
+          provider: "gemini",
+          label: "Google Gemini",
+          freeTier: true,
+          keyTier: "free",
+          addedAt: "2026-12-30T00:00:00Z",
+          limit: { mode: "follow_key" },
+          tryout: null,
+          kept: true,
+        },
+      ],
+      ownKeySave: async () => {},
+      ownKeyClear: async () => {},
+      ownKeyTest: async () => "ok",
+      ownKeyChat: async (_p, _sys, _lines, onEvent: (ev: KeyEvent) => void) => {
+        chatCalls += 1;
+        onEvent({ event: "done" });
+        return 1;
+      },
+      ownKeyStop: async () => {},
+    };
+    const buddy = new KeyBuddy(() => host, "gemini");
+    let said = "";
+    let outcome = "";
+    await new Promise<void>((resolve) => {
+      buddy.send(
+        {
+          key: "buddy",
+          text: '<<<file name="orders.csv">>>\nsecret-row\nfile>>>',
+          before: [],
+          prompt: "Core rules.",
+        },
+        {
+          step: () => {},
+          say: (s) => {
+            said = s;
+          },
+          ask: () => {},
+          question: () => {},
+          withdrawn: () => {},
+          end: (o) => {
+            outcome = o;
+            resolve();
+          },
+        },
+      );
+    });
+    expect(chatCalls).toBe(0);
+    expect(outcome).toBe("done");
+    expect(said).toContain("Message was not sent to free Gemini");
   });
 });

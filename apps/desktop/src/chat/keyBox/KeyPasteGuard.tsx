@@ -26,9 +26,9 @@ export function KeyPasteGuard({ maskedText, onInsertHidden, onDismiss, onOpenKey
       data-testid="chat-paste-key-guard"
     >
       <div className="card-title lane-ask-title">{t("bai.guard.pastedKey")}</div>
-      <dl className="u11-guard-facts">
+      <dl className="u11-guard-facts lane-ask">
         <div className="u11-guard-fact">
-          <dt>{t("bai.guard.factWhat")}</dt>
+          <dt className="lane-ask-state">{t("bai.guard.factWhat")}</dt>
           <dd>
             <div className="u11-guard-preview lane-ask-action" data-testid="paste-guard-preview">
               {maskedText}
@@ -36,7 +36,7 @@ export function KeyPasteGuard({ maskedText, onInsertHidden, onDismiss, onOpenKey
           </dd>
         </div>
         <div className="u11-guard-fact">
-          <dt>{t("bai.guard.factWhere")}</dt>
+          <dt className="lane-ask-state">{t("bai.guard.factWhere")}</dt>
           <dd>{t("bai.guard.whereNote")}</dd>
         </div>
       </dl>
@@ -44,7 +44,7 @@ export function KeyPasteGuard({ maskedText, onInsertHidden, onDismiss, onOpenKey
         {onOpenKeyBox && (
           <button
             type="button"
-            className="st-btn"
+            className="st-btn lane-act"
             onClick={openBox}
             data-testid="paste-guard-open-box"
           >
@@ -53,7 +53,7 @@ export function KeyPasteGuard({ maskedText, onInsertHidden, onDismiss, onOpenKey
         )}
         <button
           type="button"
-          className="st-btn"
+          className="st-btn lane-act"
           onClick={() => onInsertHidden(maskedText)}
           data-testid="paste-guard-send-hidden"
         >
@@ -61,7 +61,7 @@ export function KeyPasteGuard({ maskedText, onInsertHidden, onDismiss, onOpenKey
         </button>
         <button
           type="button"
-          className="st-btn"
+          className="st-btn lane-act"
           onClick={onDismiss}
           data-testid="paste-guard-cancel"
         >

@@ -313,23 +313,29 @@ export function OwnKeySpendList({
             const explicitFree = isExplicitFreeTier(row);
             const cap = !explicitFree ? row.effectiveDailyCapSatang : null;
             const tone = row.atLimit ? "bad" : row.nearLimit ? "wait" : "ok";
+            const safeDayMessages =
+              Number.isSafeInteger(row.dayMessages) && row.dayMessages >= 0 ? row.dayMessages : 0;
+            const safeDaySpentSatang =
+              Number.isSafeInteger(row.daySpentSatang) && row.daySpentSatang >= 0 ? row.daySpentSatang : 0;
+            const safeMonthSpentSatang =
+              Number.isSafeInteger(row.monthSpentSatang) && row.monthSpentSatang >= 0 ? row.monthSpentSatang : 0;
             return (
               <li key={spec.id} className="u11-spend-row" data-provider={spec.id}>
                 <span>
                   {explicitFree
                     ? t("bai.spend.byKeyFreeLine", {
                         provider: spec.name,
-                        count: String(row.dayMessages),
+                        count: String(safeDayMessages),
                       })
                     : t("bai.spend.byKeyLine", {
                         provider: spec.name,
-                        month: satangText(row.monthSpentSatang),
-                        today: satangText(row.daySpentSatang),
+                        month: satangText(safeMonthSpentSatang),
+                        today: satangText(safeDaySpentSatang),
                       })}
                 </span>
                 {cap !== null && cap > 0 && (
                   <div className="u11-bar" data-tone={tone} aria-hidden="true">
-                    <i style={{ width: `${usageBarPercent(row.daySpentSatang, cap)}%` }} />
+                    <i style={{ width: `${usageBarPercent(safeDaySpentSatang, cap)}%` }} />
                   </div>
                 )}
               </li>
@@ -586,13 +592,14 @@ export function noteOf(
     | "refused"
     | "consent_required",
   catalog: Catalog = CATALOG,
+  freeTier = false,
 ): KeyNote {
   if (found === "ok") return { kind: "ok", text: t("bai.ok", { provider: providerName(provider, catalog) }) };
   if (found === "saved") return { kind: "ok", text: t("bai.saved") };
   if (found === "level_saved") return { kind: "ok", text: t("bai.lvl.saved") };
   if (found === "local_saved") return { kind: "ok", text: t("bai.local.saved") };
   if (found === "limit_saved") return { kind: "ok", text: t("bai.lim.saved") };
-  if (found === "invalid_limit") return { kind: "error", text: t("bai.lim.invalid") };
+  if (found === "invalid_limit") return { kind: "error", text: t(freeTier ? "bai.lim.invalid" : "bai.lim.invalidBaht") };
   if (found === "removed") return { kind: "ok", text: t("bai.removed") };
   if (found === "local_removed") return { kind: "ok", text: t("bai.local.removed") };
   return { kind: "error", text: failureSaid(found, provider, catalog) };
@@ -763,6 +770,7 @@ export function BuddyAiPage({
           setUsage(byProvider);
           setUsageError(false);
         } else {
+          setUsage({});
           setUsageError(true);
         }
       }
@@ -805,7 +813,7 @@ export function BuddyAiPage({
         word === "model"
           ? word
           : "failed";
-      note(x, noteOf(x, mapped, catalog));
+      note(x, noteOf(x, mapped, catalog, isExplicitFreeTier(connections[x])));
     } finally {
       setBusy(null);
       await read();
