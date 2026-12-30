@@ -39,25 +39,21 @@ const workingCustom: CharacterProfile = {
   id: "ch-mali",
   name: "Mali",
   role: "Draft customer replies",
-  look: {
-    base: "nam",
-    skin: "light",
-    hair: "bob",
-    hairColor: "#241913",
-    outfit: "apron",
-    outfitColor: "#1F6F54",
-    accessory: "none",
-    tint: "#1F6F54",
+  look: { colour: "peach", accessory: "headset", head: "mali" },
+  soul: {
+    persona: "Warm, concise customer helper.",
+    tone: "friendly",
+    length: "short",
+    boundaries: "Always wait for owner approval before replying.",
+    starterPrompts: [],
   },
-  soul: "Warm, concise customer helper.",
   skills: [],
   connectors: [],
   powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
   jobKind: "reply",
   sentence: "Draft warm customer replies on LINE.",
   neverPowers: [],
-  createdAt: "2026-12-30T10:00:00.000Z",
-  updatedAt: "2026-12-30T10:00:00.000Z",
+  updatedAt: 1735552800000,
 };
 
 const talkOnlyCustom: CharacterProfile = {

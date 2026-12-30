@@ -340,16 +340,16 @@ const ASCII_WORD_RE = /^[a-z0-9 -]+$/;
 function matchesTerm(lower: string, term: string): boolean {
   if (ASCII_WORD_RE.test(term)) {
     const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i").test(lower);
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?![a-z0-9])`, "i").test(lower);
   }
   return lower.includes(term);
 }
 
-/** Extracts an explicitly given member name if the sentence starts with or includes "named X" / "called X" / "ชื่อ X". */
+/** Extracts an explicitly given member name if the sentence starts with or includes "named X" / "called X" / "Name: X" / "ชื่อ X". */
 function extractExplicitName(sentence: string): string | null {
   const patterns = [
-    /(?:^|\b)(?:named|called|name(?:\s+is)?)\s+["']?([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .-]{0,24})["']?(?=\s*(?:,|who|that|to|for|and|$))/iu,
-    /(?:^|\s)ชื่อ\s*([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}.-]{0,20})(?=\s|$)/u,
+    /(?:^|\b)(?:named|called|name(?:\s+is)?)(?:\s*[:=]\s*|\s+)["']?([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} -]{0,24})["']?(?=\s*(?:[.,;!?]|who|that|to|for|and|$))/iu,
+    /(?:^|\s)ชื่อ(?:\s*[:=]\s*|\s*)([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}-]{0,20})(?=\s|[.,;!?]|$)/u,
   ];
   for (const pattern of patterns) {
     const match = pattern.exec(sentence);

@@ -3,22 +3,35 @@
 // helper role refusal with nothing sent, and malformed/oversized wire reply rejection.
 import { describe, expect, it, vi } from "vitest";
 import { MAX_NEVER_POWERS } from "@manut/member-grants";
+import type { ShopRole } from "../../lib/protocol";
 import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import { teamPowerHandlers } from "./powers";
 import type { ShopAnswer } from "./shops";
 
 function makeLink(over: {
-  viewed?: { shop: string; role: "owner" | "helper" } | null;
+  viewed?: { shop: string; role: ShopRole } | null;
   read?: (shop: string | null, path: string) => Promise<ShopAnswer>;
   write?: (shop: string | null, path: string, body: unknown) => Promise<ShopAnswer>;
 } = {}) {
-  const read = vi.fn(over.read ?? (async () => ({ kind: "ok", json: { member: "nam", never: [] } })));
-  const write = vi.fn(over.write ?? (async () => ({ kind: "ok", json: { member: "nam", never: ["reply_customers"] } })));
+  const defaultRead = async (): Promise<ShopAnswer> => ({
+    kind: "ok",
+    status: 200,
+    json: { member: "nam", never: [] },
+  });
+  const defaultWrite = async (): Promise<ShopAnswer> => ({
+    kind: "ok",
+    status: 200,
+    json: { member: "nam", never: ["reply_customers"] },
+  });
+  const read = vi.fn<(shop: string | null, path: string) => Promise<ShopAnswer>>(over.read ?? defaultRead);
+  const write = vi.fn<(shop: string | null, path: string, body: unknown) => Promise<ShopAnswer>>(over.write ?? defaultWrite);
+  const viewedVal: { shop: string; role: ShopRole } | null =
+    over.viewed === undefined ? { shop: "shop-a", role: "owner" } : over.viewed;
   const link: OwnerLink = {
     live: vi.fn(),
-    viewed: vi.fn(async () => (over.viewed === undefined ? { shop: "shop-a", role: "owner" } : over.viewed)),
-    roleAt: vi.fn(() => "owner"),
+    viewed: vi.fn(async () => viewedVal),
+    roleAt: vi.fn((): ShopRole | undefined => viewedVal?.role ?? "owner"),
     inShops: vi.fn(() => true),
     read,
     write,
@@ -92,7 +105,12 @@ describe("teamPowerHandlers (items 386a / 386b)", () => {
 
   it("maps API owner_only and shop_mismatch refusals cleanly and rejects malformed or oversized payloads", async () => {
     const ownerRefusal = makeLink({
-      write: async () => ({ kind: "refused", status: 403, code: "owner_only" }),
+      write: async (): Promise<ShopAnswer> => ({
+        kind: "refused",
+        status: 403,
+        code: "owner_only",
+        json: { error: "owner_only" },
+      }),
     });
     await expect(
       teamPowerHandlers(ownerRefusal.link)["team.setPower"]({
@@ -108,7 +126,9 @@ describe("teamPowerHandlers (items 386a / 386b)", () => {
       { member: "nam", never: "reply_customers" },
       { member: "nam", never: Array.from({ length: MAX_NEVER_POWERS + 1 }, () => "reply_customers") },
     ]) {
-      const malformed = makeLink({ read: async () => ({ kind: "ok", json: bad }) });
+      const malformed = makeLink({
+        read: async (): Promise<ShopAnswer> => ({ kind: "ok", status: 200, json: bad }),
+      });
       await expect(teamPowerHandlers(malformed.link)["team.powers"]({ member: "nam", shop: "shop-a" })).rejects.toMatchObject({
         code: "unavailable",
       });

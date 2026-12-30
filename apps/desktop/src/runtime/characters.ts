@@ -232,33 +232,6 @@ export async function listCharacters(shopId: string): Promise<readonly Character
   return getCharactersSnapshot(shopId);
 }
 
-/** Updates one write power of a custom working member in `shopId` strictly between `"ask"` and `"never"` (item 386b).
- *  Fails closed on `"allowed"`, talk-only members, unknown capabilities, or read capabilities. */
-export async function updateCharacterPower(
-  shopId: string,
-  characterId: string,
-  powerId: string,
-  answer: WriteChoice,
-): Promise<CharacterValidation> {
-  if (!shopId || !isCharacterId(characterId)) return { ok: false, reason: "invalid_id" };
-  const choice = parseWriteChoice(answer);
-  if (choice === null) return { ok: false, reason: "invalid_power", field: "powers" };
-  const existing = getCharactersSnapshot(shopId).find((c) => c.id === characterId);
-  if (!existing || !canCustomMemberWork(existing)) return { ok: false, reason: "invalid_job_kind", field: "jobKind" };
-  const caps = capabilitiesForJobKind(existing.jobKind);
-  const currentNever = mergeCharacterPowersToNever(caps, existing.powers, existing.neverPowers);
-  const next = withChoice({ never: [...currentNever] }, existing.id, powerId, choice, [
-    rosterMemberForCustom({ id: existing.id, jobKind: existing.jobKind }),
-  ]);
-  if (!next.ok) return { ok: false, reason: "invalid_power", field: "powers" };
-  const nextExternalWrites: WriteChoice = next.choices.never.length > 0 ? "never" : "ask";
-  return saveCharacter(shopId, {
-    ...existing,
-    neverPowers: [...next.choices.never],
-    powers: { ...existing.powers, externalWrites: nextExternalWrites },
-  });
-}
-
 /** Validates, secret-masks, and saves a character for `shopId`. */
 export async function saveCharacter(
   shopId: string,

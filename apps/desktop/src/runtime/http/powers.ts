@@ -4,7 +4,8 @@
 // `"ask" | "never"` (`not_offered`), and malformed or oversized wire replies.
 import { MAX_NEVER_POWERS, parseWriteChoice } from "@manut/member-grants";
 import { t } from "../../i18n";
-import type { MemberPowers, OpMap } from "../mission";
+import type { OpMap } from "../../lib/protocol";
+import type { MemberPowers } from "../mission";
 import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
