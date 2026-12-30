@@ -55,7 +55,7 @@
   white-space: nowrap;
 }
 
-.ss-next-prompt-x {
+.ss-next-prompt-dismiss {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -69,7 +69,7 @@
   cursor: pointer;
 }
 
-.ss-next-prompt-x:hover {
+.ss-next-prompt-dismiss:hover {
   background: var(--hov);
   color: var(--ink);
 }

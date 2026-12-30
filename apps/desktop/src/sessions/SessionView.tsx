@@ -499,7 +499,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
           </button>
           <button
             type="button"
-            className="ss-next-prompt-x"
+            className="rc-x ss-next-prompt-dismiss"
             aria-label={t("sessions.nextPromptDismiss")}
             title={t("sessions.nextPromptDismiss")}
             data-testid="session-follow-up-dismiss"
