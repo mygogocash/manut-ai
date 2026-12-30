@@ -1500,6 +1500,9 @@ mod tests;
 mod tier_tests;
 
 #[cfg(test)]
+mod long_body_tests;
+
+#[cfg(test)]
 mod save_cancel_tests {
     use super::*;
     use std::net::TcpListener;
