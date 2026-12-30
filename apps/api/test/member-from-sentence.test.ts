@@ -541,19 +541,18 @@ describe("386b: adding a member from one sentence, roster powers, and fail-close
     expect(redoWhileNever.body.reason).toBe("never");
 
     // Retrying via POST /v1/jobs/next MUST also stay bound to `ch-redo-guard-1` and still fail with "never".
-    const taskExport = await (
+    const currentBeforeNext = await (
       await bindings.TASK.get(bindings.TASK.idFromName(first.taskId)).fetch(
-        new Request("https://task/export", { headers: { "x-tenant": shop.tenant } }),
+        new Request("https://task/attempts/current", { headers: { "x-tenant": shop.tenant, "x-control": "1" } }),
       )
-    ).json<{ attempts: { id: string; characterId?: string }[] }>();
-    const newestAttempt = taskExport.attempts.at(-1)!;
-    expect(newestAttempt.characterId).toBe("ch-redo-guard-1");
+    ).json<{ attempt: { id: string; characterId?: string } }>();
+    expect(currentBeforeNext.attempt.characterId).toBe("ch-redo-guard-1");
 
     const nextWhileNever = await asSession<{ outcome?: string; reason?: string; error?: string }>(
       owner,
       "POST",
       "/v1/jobs/next",
-      { taskId: first.taskId, act: "retry", pressId: "press-retry-never-1", attemptId: newestAttempt.id },
+      { taskId: first.taskId, act: "retry", pressId: "press-retry-never-1", attemptId: currentBeforeNext.attempt.id },
     );
     expect(nextWhileNever.status).toBe(200);
     expect(nextWhileNever.body.outcome).toBe("failed");
@@ -568,16 +567,16 @@ describe("386b: adding a member from one sentence, roster powers, and fail-close
     expect(redoDeleted.status).toBe(404);
     expect(redoDeleted.body.error).toBe("character_not_found");
 
-    const afterExport = await (
+    const currentAfterDelete = await (
       await bindings.TASK.get(bindings.TASK.idFromName(first.taskId)).fetch(
-        new Request("https://task/export", { headers: { "x-tenant": shop.tenant } }),
+        new Request("https://task/attempts/current", { headers: { "x-tenant": shop.tenant, "x-control": "1" } }),
       )
-    ).json<{ attempts: { id: string }[] }>();
+    ).json<{ attempt: { id: string } }>();
     const nextDeleted = await asSession<{ error?: string }>(owner, "POST", "/v1/jobs/next", {
       taskId: first.taskId,
       act: "retry",
       pressId: "press-retry-del-2",
-      attemptId: afterExport.attempts.at(-1)!.id,
+      attemptId: currentAfterDelete.attempt.id,
     });
     expect(nextDeleted.status).toBe(404);
     expect(nextDeleted.body.error).toBe("character_not_found");
