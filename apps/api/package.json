@@ -34,6 +34,7 @@
     "@manut/people-rules": "workspace:*",
     "@manut/routine-rules": "workspace:*",
     "@manut/sheets-rows": "workspace:*",
+    "@manut/shop-jobs": "workspace:*",
     "@manut/shop-memory": "workspace:*",
     "@manut/shop-templates": "workspace:*",
     "posthog-node": "^6.13.1"

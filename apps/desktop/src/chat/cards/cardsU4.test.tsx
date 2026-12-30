@@ -147,8 +147,8 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     { name: "ton", display_name: "Ton", description: "Books", is_default: false, model: "m", provider: "p", status: "online", running: false },
     { name: "pim", display_name: "Pim", description: "Content", is_default: false, model: "m", provider: "p", status: "online", running: false },
   ];
-  const HELPED: AskShop = { id: "shop-b", name: "Riverfront Bakery", owner: "Fai", role: "helper" };
-  const OWNED: AskShop = { id: "shop-a", name: "Northlight Studio", owner: "Fai", role: "owner" };
+  const HELPED: AskShop = { id: "shop-b", name: "Cedar Craft Room", owner: "Nalin", role: "helper" };
+  const OWNED: AskShop = { id: "shop-a", name: "Northlight Studio", owner: "Nalin", role: "owner" };
 
   let host: HTMLDivElement;
   let root: Root;
@@ -196,16 +196,16 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
           bot: BOT,
           request_id: "m1",
           title: "Send this quotation?",
-          command: "Email quotation 0127 to Khun Nid",
+          command: "Email quotation 0418 to Khun Somchai",
           how: "Email, exact words",
-          words: "Hello Khun Nid, attached is the quotation for 40 gift sets.",
+          words: "Hello Khun Somchai, attached is the quotation for 25 tote packs.",
           revision: 1,
           choices: ["once", "deny"],
           kind: "money",
-          amount_satang: 1_280_000,
+          amount_satang: 875_000,
           member: "Ton",
           member_id: "ton",
-          recipient: "Khun Nid (Procurement)",
+          recipient: "Khun Somchai (Operations)",
         } as never,
       }),
     );
@@ -222,9 +222,9 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
 
     expect(portrait).not.toBeNull();
     expect(portrait?.getAttribute("data-s")).toBe("ask");
-    expect(recipient.textContent).toBe("Khun Nid (Procurement)");
-    expect(amount.textContent).toBe("฿12,800.00");
-    expect(acts.textContent).toContain("Pay ฿12,800.00");
+    expect(recipient.textContent).toBe("Khun Somchai (Operations)");
+    expect(amount.textContent).toBe("฿8,750.00");
+    expect(acts.textContent).toContain("Pay ฿8,750.00");
 
     // Strict U4 visual & DOM order: actor head -> message -> facts (recipient + amount) -> action buttons.
     expect(isBefore(head, msg)).toBe(true);
@@ -235,7 +235,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     setLang("th");
     act(() => root.render(<LiveCard id="m1" />));
     expect(facts.textContent).toContain("ยอดรวม");
-    expect(byId("card-amount")!.textContent).toBe("฿12,800.00");
+    expect(byId("card-amount")!.textContent).toBe("฿8,750.00");
   });
 
   it("shows Owner only pill tag and helper handoff order on ApproveHelper without exposing approval buttons", () => {
@@ -248,14 +248,14 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
           event: "approval.request",
           bot: BOT,
           request_id: "h1",
-          title: "คืนเงินคุณบอย ฿320.00",
-          command: "คืนเงินคุณบอย ฿320.00",
+          title: "คืนเงินคุณกฤต ฿375.00",
+          command: "คืนเงินคุณกฤต ฿375.00",
           choices: [],
           kind: "money",
-          amount_satang: 32_000,
+          amount_satang: 37_500,
           member: "Ton",
           member_id: "ton",
-          recipient: "คุณบอย",
+          recipient: "คุณกฤต",
           shop: HELPED,
           pass_on: true,
         } as never,
@@ -289,7 +289,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
           approvalKind: "reply",
           member: "Nam",
           memberId: "nam",
-          recipient: "Khun Ploy",
+          recipient: "Khun Suda",
           shop: HELPED,
         },
       },
@@ -300,14 +300,14 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
           id: "approval-neg-owner-money",
           ts: Math.floor(AT / 1000),
           request_id: "neg-owner-money",
-          title: "Refund ฿320.00",
-          command: "Refund ฿320.00",
+          title: "Refund ฿375.00",
+          command: "Refund ฿375.00",
           choices: ["once", "deny"],
           approvalKind: "money",
-          amountSatang: 32_000,
+          amountSatang: 37_500,
           member: "Ton",
           memberId: "ton",
-          recipient: "Khun Boy",
+          recipient: "Khun Krit",
           shop: OWNED,
         },
       },
@@ -318,14 +318,14 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
           id: "approval-neg-owner-empty",
           ts: Math.floor(AT / 1000),
           request_id: "neg-owner-empty",
-          title: "Refund ฿320.00",
-          command: "Refund ฿320.00",
+          title: "Refund ฿375.00",
+          command: "Refund ฿375.00",
           choices: [],
           approvalKind: "money",
-          amountSatang: 32_000,
+          amountSatang: 37_500,
           member: "Ton",
           memberId: "ton",
-          recipient: "Khun Boy",
+          recipient: "Khun Krit",
           shop: OWNED,
         },
       },
@@ -336,14 +336,14 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
           id: "approval-neg-outdated-helper",
           ts: Math.floor(AT / 1000),
           request_id: "neg-outdated-helper",
-          title: "Refund ฿320.00",
-          command: "Refund ฿320.00",
+          title: "Refund ฿375.00",
+          command: "Refund ฿375.00",
           choices: [],
           approvalKind: "money",
-          amountSatang: 32_000,
+          amountSatang: 37_500,
           member: "Ton",
           memberId: "ton",
-          recipient: "Khun Boy",
+          recipient: "Khun Krit",
           shop: HELPED,
           outdated: true,
         },
@@ -421,28 +421,28 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
           amount_satang,
           member: "Ton",
           member_id: "ton",
-          recipient: "Khun Nid",
-          words: "Quotation 0127",
+          recipient: "Khun Somchai",
+          words: "Quotation 0418",
           shop: OWNED,
         } as never,
       });
 
-    act(() => emitMoneyAsk(1_280_000));
+    act(() => emitMoneyAsk(875_000));
     const initial = store().getState().chats[BOT]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === "rv-drift");
     expect(initial).toBeDefined();
     if (!initial) return;
     const respondSpy = vi.spyOn(store().actions, "respondApproval").mockResolvedValue({ ok: true });
 
     act(() => root.render(<ReviewDialog bot={BOT} item={initial} onClose={() => {}} />));
-    expect(document.body.querySelector('[data-testid="review-amount"]')?.textContent).toBe("฿12,800.00");
+    expect(document.body.querySelector('[data-testid="review-amount"]')?.textContent).toBe("฿8,750.00");
 
     // 1. Arm Step 1, then re-emit same request_id + words + recipient with changed amount_satang -> Step 2 disarms immediately.
     act(() => document.body.querySelector<HTMLButtonElement>('[data-testid="review-confirm-step1"]')!.click());
     expect(document.body.querySelector('[data-testid="review-confirm-step2"]')).not.toBeNull();
 
-    act(() => emitMoneyAsk(2_560_000));
+    act(() => emitMoneyAsk(1_750_000));
     expect(document.body.querySelector('[data-testid="review-confirm-step2"]')).toBeNull();
-    expect(document.body.querySelector('[data-testid="review-amount"]')?.textContent).toBe("฿25,600.00");
+    expect(document.body.querySelector('[data-testid="review-amount"]')?.textContent).toBe("฿17,500.00");
 
     const realGetState = store().getState.bind(store());
     const driftedState = (amountSatang: number) => {
@@ -517,8 +517,8 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     });
 
     act(() => {
-      store().dispatch({ type: "event", now: AT, ev: mk("b1", "คุณกานต์", "ชุดปีใหม่ยังมี ชุดละ ฿320.00") as never });
-      store().dispatch({ type: "event", now: AT, ev: mk("b2", "คุณแพร", "ส่งขอนแก่นได้ ค่าส่ง ฿60.00") as never });
+      store().dispatch({ type: "event", now: AT, ev: mk("b1", "คุณธนา", "ชุดสมุดโน้ตยังมี ชุดละ ฿245.00") as never });
+      store().dispatch({ type: "event", now: AT, ev: mk("b2", "คุณมีน", "ส่งเชียงใหม่ได้ ค่าส่ง ฿55.00") as never });
     });
     act(() => root.render(<LiveGroup ids={["b1", "b2"]} />));
 
@@ -532,7 +532,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     expect(card.querySelectorAll('[data-testid="card-batch-change"]')).toHaveLength(2);
 
     // Adding a third reply switches cleanly to "ส่งทั้ง 3 ข้อความ" with 3 per-reply Change buttons.
-    act(() => store().dispatch({ type: "event", now: AT, ev: mk("b3", "คุณฝน", "รับวันเสาร์นี้ได้เลย") as never }));
+    act(() => store().dispatch({ type: "event", now: AT, ev: mk("b3", "คุณนัท", "รับวันศุกร์นี้ได้เลย") as never }));
     act(() => root.render(<LiveGroup ids={["b1", "b2", "b3"]} />));
     expect(byId("card-batch-send")!.textContent).toBe("ส่งทั้ง 3 ข้อความ");
     expect(card.querySelectorAll('[data-testid="card-batch-change"]')).toHaveLength(3);
@@ -548,10 +548,10 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
       command: "Email quotation",
       choices: ["once", "deny"],
       approvalKind: "money",
-      amountSatang: 1_280_000,
+      amountSatang: 875_000,
       member: "Ton",
-      recipient: "Khun Nid",
-      words: "Quotation 0127 total ฿12,800.00.",
+      recipient: "Khun Somchai",
+      words: "Quotation 0418 total ฿8,750.00.",
       revision: 1,
       shop: OWNED,
     };
@@ -578,7 +578,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     );
 
     act(() => root.render(<ReviewDialog bot={BOT} item={item} onClose={() => {}} />));
-    expect(document.body.querySelector('[data-testid="review-amount"]')?.textContent).toBe("฿12,800.00");
+    expect(document.body.querySelector('[data-testid="review-amount"]')?.textContent).toBe("฿8,750.00");
 
     // ThreadRouteCard keeps question -> quote -> buttons order.
     const routeItem: ThreadRouteItem = {
@@ -587,8 +587,8 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
       ts: Math.floor(AT / 1000),
       bot: BOT,
       thread: "t-1",
-      title: "New year orders",
-      text: "Check stock for 40 gift boxes",
+      title: "Seasonal orders",
+      text: "Check stock for 25 tote packs",
     };
     act(() => root.render(<ThreadRouteCard item={routeItem} />));
     const routeCard = byId("thread-route")!;
@@ -609,8 +609,8 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
       approvalKind: "reply",
       member: "Nam",
       memberId: "nam",
-      recipient: "Khun Keng",
-      copyText: "We have 2-pound durian cake ready on Saturday.",
+      recipient: "Khun Chai",
+      copyText: "We have the ceramic mug set ready on Friday.",
       resolved: "once",
       delivery: "failed",
       sendFailed: "Didn't send. LINE refused it. Nothing was sent.",
@@ -631,7 +631,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
 
   it("keeps CardFacts (amount and masked recipient) visible above ChangeEditor while changing, masks AskChange recipient, and fails closed on recipient/amount drift", async () => {
     const fakeToken = ["sk", "proj", "TestMaskValue12345678"].join("-");
-    const rawRecipient = `Khun Nid \u202E ${fakeToken}`;
+    const rawRecipient = `Khun Somchai \u202E ${fakeToken}`;
     const emitAsk = (over: Record<string, unknown> = {}) =>
       store().dispatch({
         type: "event",
@@ -646,7 +646,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
           words: "Attached is the quotation.",
           choices: ["once", "deny"],
           kind: "money",
-          amount_satang: 1_280_000,
+          amount_satang: 875_000,
           member: "Ton",
           member_id: "ton",
           recipient: rawRecipient,
@@ -670,7 +670,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     expect(facts).not.toBeNull();
     expect(form).not.toBeNull();
     expect(isBefore(facts, form)).toBe(true);
-    expect(byId("card-amount")?.textContent).toBe("฿12,800.00");
+    expect(byId("card-amount")?.textContent).toBe("฿8,750.00");
 
     // Both CardFacts and ChangeEditor mask secrets and reveal hidden bidi characters.
     expect(cardRecipient.getAttribute("title")).toContain("⟨U+202E⟩");
@@ -681,7 +681,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     expect(changeRecipient.textContent).not.toContain(fakeToken);
 
     // Drifting amountSatang in place while ChangeEditor is open fails closed before reviseApproval.
-    act(() => emitAsk({ amount_satang: 2_560_000 }));
+    act(() => emitAsk({ amount_satang: 1_750_000 }));
     await act(async () => {
       byId<HTMLButtonElement>("card-change-save")!.click();
     });
@@ -692,7 +692,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     // Re-open ChangeEditor and drift recipient in place -> also fails closed before reviseApproval.
     act(() => byId<HTMLButtonElement>("card-change-cancel")!.click());
     act(() => byId<HTMLButtonElement>("card-change")!.click());
-    act(() => emitAsk({ amount_satang: 2_560_000, recipient: "Other Customer" }));
+    act(() => emitAsk({ amount_satang: 1_750_000, recipient: "Other Customer" }));
     await act(async () => {
       byId<HTMLButtonElement>("card-change-save")!.click();
     });
@@ -701,7 +701,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     expect(byId("card-change-err")).not.toBeNull();
 
     // Drifting `how`, `approvalKind`, or `shop.id` in place while ChangeEditor is open also fails closed before reviseApproval.
-    const OWNED_B: AskShop = { id: "shop-c", name: "East Studio", owner: "Fai", role: "owner" };
+    const OWNED_B: AskShop = { id: "shop-c", name: "East Studio", owner: "Nalin", role: "owner" };
     act(() => store().dispatch({ type: "shops", current: OWNED.id, list: [OWNED, HELPED, OWNED_B], left: [] }));
     for (const [label, drift] of [
       ["how drift", { how: "LINE, exact words" }],
@@ -733,7 +733,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
 
   it("places ReviewDialog recipient/amount below message, masks recipient and how, disarms on how change, and fails closed on late-added facts", async () => {
     const fakeToken = ["glpat", "AbcDef1234567890wxyz"].join("-");
-    const rawRecipient = `Khun Ploy \u202E ${fakeToken}`;
+    const rawRecipient = `Khun Preecha \u202E ${fakeToken}`;
     const rawHow = `LINE \u202E ${fakeToken}`;
 
     const emitAsk = (requestId: string, fields: Record<string, unknown>) =>
@@ -748,14 +748,14 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
           command: "Send reply",
           choices: ["once", "deny"],
           kind: "money",
-          amount_satang: 1_280_000,
+          amount_satang: 875_000,
           member: "Ton",
           shop: OWNED,
           ...fields,
         } as never,
       });
 
-    act(() => emitAsk("rv-u4", { recipient: rawRecipient, how: rawHow, words: "Total is ฿12,800.00.", revision: 1 }));
+    act(() => emitAsk("rv-u4", { recipient: rawRecipient, how: rawHow, words: "Total is ฿8,750.00.", revision: 1 }));
     const initial = store().getState().chats[BOT]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === "rv-u4");
     expect(initial).toBeDefined();
     if (!initial) return;
@@ -783,7 +783,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
     // Arm Step 1, then change `how` in place (same revision) -> confirmKey invalidates and Step 2 disarms immediately.
     act(() => document.body.querySelector<HTMLButtonElement>('[data-testid="review-confirm-step1"]')!.click());
     expect(document.body.querySelector('[data-testid="review-confirm-step2"]')).not.toBeNull();
-    act(() => emitAsk("rv-u4", { recipient: rawRecipient, how: "Email, exact words", words: "Total is ฿12,800.00." }));
+    act(() => emitAsk("rv-u4", { recipient: rawRecipient, how: "Email, exact words", words: "Total is ฿8,750.00." }));
     expect(document.body.querySelector('[data-testid="review-confirm-step2"]')).toBeNull();
     expect(document.body.querySelector('[data-testid="review-how"]')?.textContent).toBe("Email, exact words");
 
@@ -873,7 +873,7 @@ describe("U4 approval fact ordering, portrait display, and #1340 rules", () => {
           amount_satang,
           member: "Ton",
           member_id: "ton",
-          recipient: "Khun Nid",
+          recipient: "Khun Somchai",
           shop: OWNED,
         } as never,
       });

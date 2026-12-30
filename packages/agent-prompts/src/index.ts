@@ -21,6 +21,7 @@
 // Buddy with the newest message. The API keeps none of them inside the owner's text, so they are built here, on the way to the
 // model, and nowhere else.
 
+import type { ChatJobKind } from "@manut/shop-jobs";
 import { usable, type Fact, type FactSource, type MemoryState } from "@manut/shop-memory";
 import { answerStylePromptLines, isAnswerLength, weakensApprovals, type AnswerStyle } from "./answerStyle";
 import { characterPromptLines, type CharacterPromptInput } from "./characterPrompt";
@@ -395,8 +396,9 @@ export interface ChatJob {
   readonly member: string;
 }
 
-/// What each kind of job makes, as the mark says it.
-const JOB_MAKES: Record<string, string> = {
+/// What each chat-startable job kind makes, as the mark says it. Typed against `ChatJobKind` from `@manut/shop-jobs` so a
+/// chat-startable kind with no words fails the type check, while kinds never started from chat (`books_sheet`) stay out.
+const JOB_MAKES: Readonly<Record<ChatJobKind, string>> = {
   reply: "a reply to a customer",
   post: "a post",
   page: "a page",
@@ -409,7 +411,7 @@ const JOB_MAKES: Record<string, string> = {
 /// in every language, as Manut AI's other lines to the model are.
 function jobMark(job: ChatJob): string {
   const who = Object.hasOwn(WHO, job.member) ? WHO[job.member as Member].name : "the team";
-  const makes = Object.hasOwn(JOB_MAKES, job.kind) ? `: ${JOB_MAKES[job.kind]}` : "";
+  const makes = Object.hasOwn(JOB_MAKES, job.kind) ? `: ${JOB_MAKES[job.kind as ChatJobKind]}` : "";
   return `[Manut AI: the app gave the request above to ${who} as a job${makes}. You did not do it and cannot see how it went, which the app shows the owner. Nothing it makes is sent or posted before the owner says yes.]`;
 }
 

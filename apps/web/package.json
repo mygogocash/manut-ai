@@ -16,6 +16,7 @@
     "@manut/chat-markdown": "workspace:*",
     "@manut/code-editor": "workspace:*",
     "@manut/promptpay": "workspace:*",
+    "@manut/shop-jobs": "workspace:*",
     "@manut/shop-memory": "workspace:*",
     "@manut/ui-kit": "workspace:*",
     "@xterm/addon-fit": "0.12.0-beta.336",

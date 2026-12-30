@@ -372,6 +372,23 @@ const SUBJECT_KEYS: ReadonlySet<string> = new Set(AUDIT_SUBJECT_KEYS);
 const COUNT_KEYS: ReadonlySet<string> = new Set(AUDIT_COUNT_KEYS);
 const RECORD_KEYS: ReadonlySet<string> = new Set(["actor", "action", "subject", "outcome", "reason", "amountSatang", "counts"]);
 
+/// The audit log's own list of actor kinds, held to `AuditActor["kind"]` at compile time so callers such as `JobSheetV1`
+/// validate against the one list rather than keeping a second copy.
+const ACTOR_KIND_MAP: Readonly<Record<AuditActor["kind"], true>> = {
+  operator: true,
+  owner: true,
+  helper: true,
+  worker: true,
+  outpost: true,
+  system: true,
+};
+export const AUDIT_ACTOR_KINDS = Object.keys(ACTOR_KIND_MAP) as readonly AuditActor["kind"][];
+
+/// Whether `value` is one of the audit log's own actor kinds.
+export function isAuditActorKind(value: unknown): value is AuditActor["kind"] {
+  return typeof value === "string" && Object.hasOwn(ACTOR_KIND_MAP, value);
+}
+
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status });
 }
