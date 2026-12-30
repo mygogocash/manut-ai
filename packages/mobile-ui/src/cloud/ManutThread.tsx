@@ -1876,9 +1876,26 @@ function Thread({
         const stale = seq !== openSeq.current;
         if (inFlightSendRef.current?.key === key) inFlightSendRef.current = null;
 
+        const clearSettledOrRestoredRetryDraft = (keepReattachIfIdle: boolean) => {
+          if (again && restoredFromKeyRef.current === again.key && draftTextRef.current === again.text) {
+            restoredFromKeyRef.current = null;
+            draftTextRef.current = "";
+            setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
+            setReattachNote(false);
+            reattachNoteRef.current = false;
+            if (fileRef.current === null && pastedCountRef.current === 0 && queuedFollowUpRef.current === null) {
+              clearOrSyncSettledDraft(false);
+            } else {
+              syncDraft("", fileRef.current !== null || pastedCountRef.current > 0, false);
+            }
+          } else {
+            clearOrSyncSettledDraft(keepReattachIfIdle);
+          }
+        };
+
         const enterUnknownReconcile = () => {
           restoreQueuedToComposer(clearGen);
-          clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
+          clearSettledOrRestoredRetryDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           const watch: DroppedWatch = {
             key,
             shopId,
@@ -1930,7 +1947,7 @@ function Thread({
             return;
           }
           restoreQueuedToComposer(clearGen);
-          clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
+          clearSettledOrRestoredRetryDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           setActiveTurn((cur) =>
             cur && cur.key === key
               ? {
@@ -1969,20 +1986,7 @@ function Thread({
           if (read.why === "offline") {
             // Unconfirmed sends may already have committed on the server: never refill the send box or keep an auto-restorable
             // draft that invites an accidental double-send (including when a retried message fails unconfirmed).
-            if (again && restoredFromKeyRef.current === again.key && draftTextRef.current === again.text) {
-              restoredFromKeyRef.current = null;
-              draftTextRef.current = "";
-              setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
-              setReattachNote(false);
-              reattachNoteRef.current = false;
-              if (fileRef.current === null && pastedCountRef.current === 0 && queuedFollowUpRef.current === null) {
-                clearOrSyncSettledDraft(false);
-              } else {
-                syncDraft("", fileRef.current !== null || pastedCountRef.current > 0, false);
-              }
-            } else {
-              clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
-            }
+            clearSettledOrRestoredRetryDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           } else if (clearGen === clearEpochRef.current) {
             // Definite refusal: restore typed draft text into the composer when the person has not started typing or staging
             // something else, and keep the draft (plus any paused items and quote) in tab-scoped sessionStorage (never file bytes).
@@ -2053,20 +2057,7 @@ function Thread({
 
         // Clear persisted draft once confirmed committed, unless the person has already begun composing a new message
         // or still has paused drafts/mid-turn quote (in which case re-sync remaining paused[]/quote so already-sent text is cleared).
-        if (again && restoredFromKeyRef.current === again.key && draftTextRef.current === again.text) {
-          restoredFromKeyRef.current = null;
-          draftTextRef.current = "";
-          setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
-          setReattachNote(false);
-          reattachNoteRef.current = false;
-          if (fileRef.current === null && pastedCountRef.current === 0 && queuedFollowUpRef.current === null) {
-            clearOrSyncSettledDraft(false);
-          } else {
-            syncDraft("", fileRef.current !== null || pastedCountRef.current > 0, false);
-          }
-        } else {
-          clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
-        }
+        clearSettledOrRestoredRetryDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
 
         // Drop only if a different workspace is now active.
         if (shopIdRef.current !== shopId) return;

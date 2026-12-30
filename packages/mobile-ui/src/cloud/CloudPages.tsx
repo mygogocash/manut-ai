@@ -1004,7 +1004,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   /** Reads the chat again after a reply whose outcome is not known or not readable, without leaving the ok state: the box and
    *  the notice stay where they are, and a failed read changes nothing shown. */
   const reconcile = useCallback(
-    async (mine: number, erased: number): Promise<readonly CloudMessage[] | null> => {
+    async (mine: number, erased: number, stillCurrent?: () => boolean): Promise<readonly CloudMessage[] | null> => {
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
@@ -1012,6 +1012,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         if (read.why === "ended") ended();
         return null;
       }
+      if (stillCurrent && !stillCurrent()) return null;
       applyPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
       keep(read.value.messages, erased);
       return read.value.messages;
@@ -1026,7 +1027,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       if (signedOutRef.current || watch.reconciling || !live.current || watch.mine !== reading.current) return;
       watch.reconciling = true;
       try {
-        const refreshed = await reconcile(watch.mine, watch.erased);
+        const refreshed = await reconcile(watch.mine, watch.erased, () => droppedWatchRef.current?.key === watch.key);
         if (signedOutRef.current || !live.current || watch.mine !== reading.current || droppedWatchRef.current?.key !== watch.key) return;
         if (!refreshed) {
           setActiveTurn((cur) => (cur?.key === watch.key ? { ...cur, checkingSaved: false } : cur));
@@ -1271,7 +1272,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         if (streamControlRef.current?.key === key) streamControlRef.current = null;
         if (signedOutRef.current || !live.current || mine !== reading.current) return;
 
-        const enterUnknownReconcile = async () => {
+        const enterUnknownReconcile = () => {
           restoreQueuedToComposer();
           clearOrSyncSettledDraft();
           const watch: CloudDroppedWatch = {
@@ -1290,13 +1291,13 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
               ? { ...cur, phase: "failed", stopping: false, streamText: streamedRaw, checkingSaved: true }
               : cur,
           );
-          await checkDroppedTurn(watch);
+          void checkDroppedTurn(watch);
         };
 
         // Case 1: Server-side unknown/dropped outcome (including post-Stop commit failure `chat_unavailable`) ->
         // reconcile with server instead of restoring to composer or offering blind retry.
         if (!result.ok && result.kind === "unknown" && result.dropped) {
-          await enterUnknownReconcile();
+          enterUnknownReconcile();
           return;
         }
 
@@ -1306,7 +1307,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           if (streamedRaw.trim() === "") {
             // Aborted Stop with 0 received deltas does NOT prove nothing was written (masker buffering or cross-isolate
             // Stop): keep outgoing words visible and reconcile with the server instead of restoring to composer.
-            await enterUnknownReconcile();
+            enterUnknownReconcile();
             return;
           }
           restoreQueuedToComposer();
@@ -1332,11 +1333,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 
         // Case 4: Other unknown outcome -> reload reconciliation (no "failed" banner over saved answer).
         if (!result.ok) {
-          await enterUnknownReconcile();
+          enterUnknownReconcile();
           return;
         }
 
-        // Case 4: Stop at 0 streamed chars (`committed: false`, `outcome: "stopped"`).
+        // Case 5: Server explicitly confirmed Stop at 0 streamed chars (`committed: false`, `outcome: "stopped"`, no error).
         if (!result.committed && result.outcome === "stopped") {
           restoreQueuedToComposer();
           setActiveTurn((cur) => (cur?.key === key ? null : cur));
@@ -1350,7 +1351,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         if (trusted) {
           mergeWritten(result.written);
         } else {
-          await reconcile(mine, erased);
+          await reconcile(mine, erased, () => inFlightToken.current === token);
           if (!live.current || mine !== reading.current) return;
         }
 
@@ -1473,7 +1474,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     setContinuing(true);
     try {
       if (!turn.committed) {
-        const refreshed = await reconcile(mine, erasedNow());
+        const refreshed = await reconcile(
+          mine,
+          erasedNow(),
+          () => continuingRef.current === token && activeTurnRef.current?.key === turnKey && inFlightToken.current === null,
+        );
         if (
           refreshed === null ||
           !live.current ||

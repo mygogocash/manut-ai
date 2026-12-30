@@ -4234,4 +4234,182 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     expect(screen.queryByTestId("cloud-chat-outgoing")).toBeNull();
     cv.unmount();
   });
+
+  it("releases CloudChatPage inFlightToken during pending unknown-outcome reconcile so a fresh message sends immediately and ignores late stale reconcile overwrites", async () => {
+    let resolveSlowReconcile: ((reply: CloudReply) => void) | null = null;
+    let threadReadCount = 0;
+    const cloudStreams: Array<{ text: string; finish: (r: CloudStreamReply) => void }> = [];
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-race") {
+          threadReadCount += 1;
+          if (threadReadCount === 1) {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-race" },
+                messages: [{ id: "m0", from: "buddy", text: "Older history", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          // Slow reconcile GET for Turn 1 — stays pending while user sends Turn 2!
+          return new Promise<CloudReply>((resolve) => {
+            resolveSlowReconcile = resolve;
+          });
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          req.signal?.addEventListener("abort", () => resolve({ kind: "stream_aborted" }), { once: true });
+          cloudStreams.push({ text: (req.body as { text?: string }).text ?? "", finish: resolve });
+        }),
+    });
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    const cv = render(
+      <CloudChatPage client={client} workspace={WS_A} thread="cht-race" title="Race" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const cBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+
+    // 1. Turn 1 drops -> enters unknown-outcome reconcile (slow GET stays pending).
+    fireEvent.change(cBox, { target: { value: "Turn 1 dropped" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await act(async () => {
+      cloudStreams[0]!.finish({ kind: "stream_dropped" });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(threadReadCount).toBe(2);
+    expect(screen.getByTestId("cloud-chat-receipt").textContent).toBe(LIVE_ANSWERS_WORDS.en.checkingSaved);
+
+    // 2. While slow reconcile GET is STILL pending, user submits Turn 2 -> MUST send immediately (NOT stranded in queuedFollowUp)!
+    fireEvent.change(cBox, { target: { value: "Turn 2 fresh" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(cloudStreams).toHaveLength(2);
+    expect(cloudStreams[1]!.text).toBe("Turn 2 fresh");
+    expect(screen.queryByTestId("cloud-chat-queued")).toBeNull();
+    expect(cBox.disabled).toBe(false);
+
+    // 3. Turn 2 commits cleanly -> newer committed answer is shown.
+    await act(async () => {
+      cloudStreams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-race" },
+          message: { id: "m2", from: "owner", text: "Turn 2 fresh", at: iso(NOW + 100) },
+          answer: { id: "m3", from: "buddy", text: "Fresh committed answer", at: iso(NOW + 200) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(await screen.findByText("Fresh committed answer")).toBeTruthy();
+
+    // 4. Turn 1's older slow reconcile GET finally resolves with stale history -> MUST NOT overwrite Turn 2's committed messages!
+    await act(async () => {
+      resolveSlowReconcile?.({
+        status: 200,
+        body: {
+          thread: { id: "cht-race" },
+          messages: [{ id: "m0", from: "buddy", text: "Older history", at: iso(NOW - 60_000) }],
+          next: null,
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText("Fresh committed answer")).toBeTruthy();
+    cv.unmount();
+  });
+
+  it("clears restored Try again draft from composer and sessionStorage when retried stream drops or aborts mid-stop in ManutThread", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    writeCompanionDraft(scope, { text: "", paused: [{ text: "Keep paused card" }] });
+    let serverMessages: TestMessage[] = [
+      { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+      { id: "m2", from: "buddy", text: "Hi there.", at: iso(NOW - 60_000) },
+    ];
+    let resolveReconcile: (() => void) | null = null;
+    let reads = 0;
+    const { api, streams } = makeStreamingApi({
+      stopResult: { ok: true, delivered: false },
+      initialMessages: serverMessages,
+      onThreadRead: async () => {
+        reads += 1;
+        if (reads === 2) {
+          await new Promise<void>((r) => {
+            resolveReconcile = r;
+          });
+        }
+        return {
+          status: 200,
+          body: { thread: { id: "cht-1", segment: 1 }, messages: serverMessages, next: null },
+        };
+      },
+    });
+    const mv = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // 1. Definite refusal (429) restores "Retry dropped msg" to composer + sessionStorage alongside paused[].
+    fireEvent.change(box, { target: { value: "Retry dropped msg" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box.value).toBe("Retry dropped msg");
+    expect(readCompanionDraft(scope)).toEqual({ text: "Retry dropped msg", paused: [{ text: "Keep paused card" }] });
+
+    // 2. Click Try again on the failed row -> retried stream drops -> composer AND sessionStorage MUST clear "Retry dropped msg" while keeping paused[]!
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    await act(async () => {
+      streams[1]!.finish({ kind: "stream_dropped" });
+      await Promise.resolve();
+    });
+    expect(box.value).toBe("");
+    expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused card" }] });
+
+    // 3. Reconcile lands -> composer stays "" and sessionStorage keeps paused[] without "Retry dropped msg"!
+    serverMessages = [
+      ...serverMessages,
+      { id: "m3", from: "owner", text: "Retry dropped msg", at: iso(NOW) },
+      { id: "m4", from: "buddy", text: "Retried answer landed.", at: iso(NOW + 50) },
+    ];
+    await act(async () => {
+      resolveReconcile?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("Retried answer landed.")).toBeTruthy();
+    expect(box.value).toBe("");
+    expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused card" }] });
+
+    // 4. Same check for partial aborted Stop after Try again: definite refusal restores "Retry partial msg" -> Try again -> partial delta -> aborted Stop -> composer & sessionStorage clear "Retry partial msg"!
+    fireEvent.change(box, { target: { value: "Retry partial msg" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[2]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box.value).toBe("Retry partial msg");
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    act(() => {
+      streams[3]!.emitStart();
+      streams[3]!.emitDelta("Partial from retry");
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-streaming").textContent).toContain("Partial from retry"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(box.value).toBe("");
+    expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused card" }] });
+    mv.unmount();
+  });
 });
