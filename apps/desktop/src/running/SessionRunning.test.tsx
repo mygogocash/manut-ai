@@ -71,6 +71,7 @@ const mocks = vi.hoisted(() => {
   return {
     feed,
     getReaders: () => readers,
+    getSessionListenerCount: () => sessionListeners.size,
     resetReaders: () => {
       readers = 0;
     },
@@ -262,6 +263,7 @@ describe("SessionRunning (mounted chat lane regression)", () => {
       view.unmount();
     }
     expect(mocks.getReaders()).toBe(0);
+    expect(mocks.getSessionListenerCount()).toBe(0);
   });
 });
 
@@ -287,6 +289,7 @@ describe("TerminalRunning", () => {
     try {
       expect(mocks.feed.start).toHaveBeenCalledTimes(1);
       expect(mocks.getReaders()).toBe(1);
+      expect(mocks.getSessionListenerCount()).toBe(1);
       expect(view.host.querySelector('[data-testid="session-running"]')).not.toBeNull();
       const commands = [...view.host.querySelectorAll('[data-testid="session-running-command"]')].map((el) => el.textContent);
       expect(commands).toEqual(["pnpm dev", "python3 -m http.server 8000"]);
@@ -297,6 +300,7 @@ describe("TerminalRunning", () => {
       view.unmount();
     }
     expect(mocks.getReaders()).toBe(0);
+    expect(mocks.getSessionListenerCount()).toBe(0);
   });
 
   it("reacts immediately to async null -> 11 ptyId attachment and 11 -> null reset via sessions.subscribe without rerender or feed change", () => {
@@ -367,11 +371,13 @@ describe("TerminalRunning", () => {
     const paneB = mount(<TerminalRunning sessionId="s-b" />);
     try {
       expect(mocks.getReaders()).toBe(2);
+      expect(mocks.getSessionListenerCount()).toBe(2);
       expect(paneA.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("pnpm dev");
       expect(paneB.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("vite");
 
       paneA.unmount();
       expect(mocks.getReaders()).toBe(1);
+      expect(mocks.getSessionListenerCount()).toBe(1);
       expect(paneB.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("vite");
 
       // Pane B still receives live feed updates while active.
@@ -382,6 +388,7 @@ describe("TerminalRunning", () => {
       paneB.unmount();
     }
     expect(mocks.getReaders()).toBe(0);
+    expect(mocks.getSessionListenerCount()).toBe(0);
   });
 
   it("stops the pressed command via feed.stop once and shows busy and failure states identically to chat lanes", () => {
@@ -415,6 +422,8 @@ describe("TerminalRunning", () => {
     } finally {
       view.unmount();
     }
+    expect(mocks.getReaders()).toBe(0);
+    expect(mocks.getSessionListenerCount()).toBe(0);
   });
 });
 
@@ -463,5 +472,7 @@ describe("TerminalPane running list", () => {
     } finally {
       view.unmount();
     }
+    expect(mocks.getReaders()).toBe(0);
+    expect(mocks.getSessionListenerCount()).toBe(0);
   });
 });

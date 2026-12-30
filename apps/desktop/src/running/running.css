@@ -126,13 +126,14 @@
 /* Docked vertically below a terminal pane on the app surface (item 270b): never sits inside .term-wrap's horizontal flex row
    or on --term-bg, so xterm is never squeezed horizontally and contrast stays clean in light, dark, and 4-pane split views. */
 .term-wrap + .runp.runp-here {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-height: 0;
   margin: 0;
   padding: 10px 14px;
   background: var(--bg);
   color: var(--ink);
   border-top: 1px solid var(--line);
-  max-height: 180px;
+  max-height: min(180px, 45%);
   overflow-y: auto;
 }
 .ss-split-side > .runp.runp-here {
