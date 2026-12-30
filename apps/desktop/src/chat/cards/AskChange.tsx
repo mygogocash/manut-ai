@@ -16,6 +16,7 @@ import { t } from "../../i18n";
 import { ASK_WORDS_MAX } from "../../lib/askWords";
 import { composing } from "../../lib/ime";
 import { focusIfLost } from "../../lib/focusLost";
+import { maskSecrets, revealHidden } from "../../lib/secrets";
 import { AccessChangedNotice } from "../../pages/AccessChangedNotice";
 import {
   buildAccessSnapshot,
@@ -151,8 +152,16 @@ export function ChangeEditor({
   const review = shouldDismissReview(effectiveAccess, item);
   const refreshFailed = !accessDecision.allowed && accessDecision.reason === "refresh_failed";
 
-  // What the card showed when Change opened: the revision the edit is made from, checked again right before the revise.
-  const [opened] = useState(() => ({ revision: item.revision ?? 1 }));
+  // What the card showed when Change opened: the revision, recipient, amount, channel, kind and workspace
+  // the edit is made from, checked again right before the revise.
+  const [opened] = useState(() => ({
+    revision: item.revision ?? 1,
+    recipient: item.recipient,
+    amountSatang: item.amountSatang,
+    how: item.how,
+    approvalKind: item.approvalKind,
+    shopId: item.shop?.id,
+  }));
   // The words live in the card, not here: when the ask ends the card swaps this editor into a different place in its tree, which
   // remounts it, and the person's edits must survive that (CodeRabbit on #846).
   const text = draft;
@@ -239,7 +248,24 @@ export function ChangeEditor({
     setBusy(true);
     setErr(null);
     try {
-      const settled = await changeAndSettle(getStore(), bot, { id: item.id, request_id: item.request_id, ask_gen: item.ask_gen, revision: opened.revision }, text, { from: "card", barred: barredNow });
+      const settled = await changeAndSettle(
+        getStore(),
+        bot,
+        { id: item.id, request_id: item.request_id, ask_gen: item.ask_gen, revision: opened.revision },
+        text,
+        {
+          from: "card",
+          barred: barredNow,
+          seen: (live) =>
+            live.recipient !== opened.recipient ||
+            live.amountSatang !== opened.amountSatang ||
+            live.how !== opened.how ||
+            live.approvalKind !== opened.approvalKind ||
+            live.shop?.id !== opened.shopId
+              ? "changed"
+              : null,
+        },
+      );
       if (gen.current !== mine) return;
       // a taken answer settles the card, which then shows its line; anything else keeps the person's words in the box with why
       if (settled.kind !== "accepted") {
@@ -280,7 +306,7 @@ export function ChangeEditor({
       {refreshFailed && <AccessChangedNotice transition={null} refreshFailed onRetry={onRetryAccess} />}
       {item.recipient && (
         <div className="card-note" data-testid="card-change-recipient">
-          {t("card.toRecipient", { recipient: item.recipient })}
+          {t("card.toRecipient", { recipient: revealHidden(maskSecrets(item.recipient)) })}
         </div>
       )}
       <textarea

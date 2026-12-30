@@ -217,9 +217,9 @@ describe("search match highlighting and timestamps (U1)", () => {
     expect(enHtml).toContain('<span class="pal-n">Refund for Khun <mark class="pal-mark">Mali</mark></span>');
     expect(enHtml).toContain('<span class="pal-sub">Nam · 14:02</span>');
 
-    const thHtml = draw({ query: "เค้ก 2 ปอนด์", groups: [{ key: "chats", heading: "pal.chats", icon: "message", rows: [{ ...row("chat:2", "ตอบคุณฝนเรื่องเค้ก 2 ปอนด์", "Mali"), when: "14:02" }] }] });
-    expect(thHtml).toContain('<mark class="pal-mark">เค้ก</mark>');
-    expect(thHtml).toContain('<mark class="pal-mark">ปอนด์</mark>');
+    const thHtml = draw({ query: "สมุด 3 เล่ม", groups: [{ key: "chats", heading: "pal.chats", icon: "message", rows: [{ ...row("chat:2", "ตอบคุณธนาเรื่องสมุด 3 เล่ม", "Nam"), when: "11:25" }] }] });
+    expect(thHtml).toContain('<mark class="pal-mark">สมุด</mark>');
+    expect(thHtml).toContain('<mark class="pal-mark">เล่ม</mark>');
   });
 
   it("caps highlighted tokens safely and escapes HTML special characters in labels", () => {

@@ -94,42 +94,38 @@ jobs:
           cat "$RUNNER_TEMP/why" "$RUNNER_TEMP/areas"
           { echo "### What this run checks"; echo; cat "$RUNNER_TEMP/why"; } >> "$GITHUB_STEP_SUMMARY"
 
-  typecheck:
-    name: Typecheck
+  static-and-unit:
+    # Combines the four fast Node workspace jobs (typecheck, lint, package unit tests, web/phone unit tests) onto one
+    # checkout and workspace install, freeing three concurrent runner slots while gating each step on its own area.
+    # Oxlint with type information (item 208) runs whenever typecheck does: since item 211 every enabled rule is an
+    # error, so any finding fails this job and CI result; in Actions oxlint prints each finding as an annotation.
+    name: Static & unit (typecheck, lint, web, packages)
     needs: changes
-    if: needs.changes.outputs.typecheck == 'true'
+    if: needs.changes.outputs.typecheck == 'true' || needs.changes.outputs.packages == 'true' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm typecheck
-
-  lint:
-    # Oxlint with type information over the three apps' sources and the packages (`pnpm lint`, .oxlintrc.json; item 208,
-    # the owner, 2 Dec 2026: "please maximize Bun, oxlint, orbstack for our project"). Since item 211 the tree is clean
-    # and every rule that is on is an error, so any finding fails the job, and so CI result; in Actions oxlint prints
-    # each one as an annotation on its line. There is no --quiet or --deny-warnings: nothing is a warning, and a rule
-    # someone sets to warn later should show in the log, not hide in it.
-    #
-    # It runs when the type check does, not on every run (the owner, 25 Nov 2026: skip what is not used). Type-aware
-    # oxlint reads the same sources and tsconfig files the type check reads, and what else decides its answer, its config
-    # (.oxlintrc.json), its version (package.json and the lockfile) and the install, is in files that run every job. So
-    # a push of words or of the shell's Rust has nothing for it to read, and a pull request into main runs it with every
-    # other job. The lint itself takes seconds; the install it shares with the other jobs accounts for most of its time.
-    name: Lint
-    needs: changes
-    if: needs.changes.outputs.typecheck == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-workspace
-      - run: pnpm lint
+      - name: Typecheck
+        if: ${{ !cancelled() && needs.changes.outputs.typecheck == 'true' }}
+        run: pnpm typecheck
+      - name: Lint
+        if: ${{ !cancelled() && needs.changes.outputs.typecheck == 'true' }}
+        run: pnpm lint
+      # Every package under packages/ that has tests (ui-kit's since item 321); --if-present skips one with none.
+      - name: Package tests
+        if: ${{ !cancelled() && needs.changes.outputs.packages == 'true' }}
+        run: pnpm --filter "./packages/*" --if-present test
+      # The iPhone and iPad app's tests (item 240) host the web app's pages, so they run with them. Nothing here builds
+      # the app's iOS shell: apps/phone/README.md says why.
+      - name: Web and phone tests
+        if: ${{ !cancelled() && needs.changes.outputs.web == 'true' }}
+        run: |
+          pnpm --filter @manut/web test
+          pnpm --filter @manut/phone test
 
   api:
     # vitest in real workerd, then the admin Access contract and the one-origin contract on a local Worker that
@@ -153,22 +149,6 @@ jobs:
       - run: node --test .github/scripts/check-dev-deploys.test.mjs
         env:
           WRANGLER_SEND_METRICS: "false"
-
-  web:
-    name: Web tests
-    needs: changes
-    if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-workspace
-      - run: pnpm --filter @manut/web test
-      # The iPhone and iPad app's tests (item 240) host the web app's pages, so they run with them. Nothing here builds
-      # the app's iOS shell: apps/phone/README.md says why.
-      - run: pnpm --filter @manut/phone test
 
   web-phones:
     # The owner opens the approval page, and sometimes the deletion page, from a LINE message on a phone. This opens every
@@ -230,7 +210,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: web-phones-results-${{ matrix.browser }}
+          name: web-phones-results-${{ matrix.browser }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/playwright-results-web-phones-${{ matrix.browser }}.json
           if-no-files-found: ignore
           retention-days: 7
@@ -239,7 +219,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: web-phones-failures-${{ matrix.browser }}
+          name: web-phones-failures-${{ matrix.browser }}-${{ github.run_attempt }}
           path: apps/web/test-results
           if-no-files-found: ignore
           retention-days: 7
@@ -263,35 +243,18 @@ jobs:
       # Paradev runs in each new workspace (.paradev/setup.sh) is here too: no rule in changed-areas.mjs names .paradev/,
       # so a change there runs every job, this one included. So is the lockfiles' floors test (item 204): it reads
       # pnpm-lock.yaml, and a change to that file runs every job.
-      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/ci-result.test.mjs .github/scripts/promote-alpha.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/lead-merge-item-pr.test.mjs .github/scripts/lead-merge-queue.test.mjs .github/scripts/lead-merge-train.test.mjs .github/scripts/lead-merge-skills.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs .github/scripts/lockfile-floors.test.mjs .paradev/setup.test.mjs
-
-  packages:
-    name: Package tests
-    needs: changes
-    if: needs.changes.outputs.packages == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-workspace
-      # Every package under packages/ that has tests (ui-kit's since item 321); --if-present skips one with none.
-      - run: pnpm --filter "./packages/*" --if-present test
+      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/ci-result.test.mjs .github/scripts/promote-alpha.test.mjs .github/scripts/workflow-pins.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/lead-merge-item-pr.test.mjs .github/scripts/lead-merge-queue.test.mjs .github/scripts/lead-merge-train.test.mjs .github/scripts/lead-merge-skills.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs .github/scripts/lockfile-floors.test.mjs .paradev/setup.test.mjs
 
   rust:
     # The desktop app's Rust side, on Linux and on macOS. Linux needs Tauri's system libraries; macOS has what
     # it needs. Neither needs the front end built: without the custom-protocol feature, Tauri compiles in dev
     # mode and points at devUrl instead of embedding ../dist.
     #
-    # On macOS the tests run as two halves side by side (item 180). In one job the macOS run took 7 to 12 minutes, at
-    # times the longest job of a run: the lib's 1,600 tests are about 21 minutes of work spread over the
-    # runner's 5 CPUs, three quarters of it in the lane modules, which drive git (run 46595231039, 1 Dec 2026). The
-    # first half runs every test whose name holds one of the words in MACOS_HALF (libtest's filters) and the second
-    # every test whose name holds none of them (--skip), so each test runs in exactly one half, and a test added
-    # anywhere still runs. Before running, each half counts libtest's own lists of both halves and fails unless together
-    # they are every test. The words balance the halves by each test's time: the first half also runs cargo check, and
-    # the second the integration tests, one of which waits a minute by design. Linux runs everything in one job.
+    # On macOS the tests run as two halves side by side (item 180) via cargo-nextest's hash partitioning
+    # (`--partition hash:1/2` and `--partition hash:2/2`, configured in `apps/desktop/src-tauri/.config/nextest.toml`).
+    # Before running, each macOS half lists every runnable test case (`<binary>::<testcase>`) for all, hash:1/2, and
+    # hash:2/2 and fails closed unless the two halves are disjoint and cover the full runnable set exactly once.
+    # Because cargo-nextest does not run doc-tests, `cargo test --doc --locked` runs explicitly on Linux and half 1.
     #
     # Which legs run is What changed's answer (changed-areas.mjs `rustLegs`, item 201). Every leg runs on a push to
     # main or alpha, on a pull request into main, and on a run started by hand; Linux alone runs on an item's run.
@@ -305,8 +268,6 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.rust_matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    env:
-      MACOS_HALF: "lane:: lane_files:: lane_diff:: lane_land:: lane_source::"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -323,12 +284,12 @@ jobs:
           fi
       - if: runner.os == 'Linux'
         uses: ./.github/actions/tauri-linux-deps
-      # Both images ship rustup. No rust-toolchain file pins a version, so this takes the newest stable, which
-      # is usually the one already installed.
-      - name: Install stable Rust
+      # Root rust-toolchain.toml pins the exact stable Rust channel, profile, and rustfmt component.
+      - name: Install pinned Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
       # Caches ~/.cargo and src-tauri/target. Only pushes to main, alpha and the pilot branches save it. A run can restore
       # only its own branch's caches and the default branch's (GitHub's dependency caching reference), so a pull
       # request's or a helper branch's cache would serve that branch alone, and at about 1.5 GB a branch (Linux and
@@ -338,6 +299,11 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> target
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/alpha' || startsWith(github.ref, 'refs/heads/pilot/')) }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
+        with:
+          tool: nextest@0.9.154
+          fallback: none
       # --locked fails when Cargo.lock no longer matches Cargo.toml, instead of quietly rewriting it. On macOS the first
       # half checks, for both.
       # -D warnings is on this step only: the desktop crate builds with none on macOS (refactor A5b, #899) and on Linux (A5c), and a
@@ -350,39 +316,68 @@ jobs:
         env:
           RUSTFLAGS: "-D warnings"
         run: cargo check --locked
-      - name: cargo test
+      - name: cargo nextest
         if: matrix.half == 'all'
         working-directory: apps/desktop/src-tauri
-        run: cargo test --locked
-      # The tests build first, so a compile error is said here and not inside a count. The counts are of libtest's lists
-      # (--list prints each test as "name: test", the lib's, the integration tests' and the doc tests'), which apply
-      # the same filters and skips as the run.
-      - name: cargo test (half ${{ matrix.half == 'named' && '1' || '2' }} of 2)
+        env:
+          RUSTFLAGS: ""
+        run: |
+          cargo nextest run --locked --no-run
+          cargo nextest run --locked --profile ci --no-tests=fail
+      # Compile test binaries once with consistent RUSTFLAGS="", prove hash:1/2 and hash:2/2 are disjoint and cover
+      # every non-ignored runnable test exactly once, then run this job's half.
+      - name: cargo nextest (half ${{ matrix.half == 'named' && '1' || '2' }} of 2)
         if: matrix.half != 'all'
         working-directory: apps/desktop/src-tauri
         env:
           HALF: ${{ matrix.half }}
+          RUSTFLAGS: ""
         run: |
-          read -ra words <<< "$MACOS_HALF"
-          skips=()
-          for word in "${words[@]}"; do skips+=(--skip "$word"); done
-          cargo test --locked --no-run
-          listed() { cargo test --locked -- --list "$@" | grep -c ': test$' || true; }
-          every=$(listed)
-          named=$(listed "${words[@]}")
-          rest=$(listed "${skips[@]}")
-          echo "$every tests: $named whose names hold one of $MACOS_HALF, and $rest whose names hold none."
-          if [ "$every" -eq 0 ] || [ $((named + rest)) -ne "$every" ]; then
-            echo "::error::The two halves are not every test once: $named and $rest of $every."
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cargo nextest run --locked --no-run
+          jq_filter='.["rust-suites"] | to_entries[] | .key as $bin | (.value.testcases // {}) | to_entries[] | select((.value["filter-match"].status? // "") == "matches" and (.value.ignored // false) == false) | "\($bin)::\(.key)"'
+          list_tests() {
+            local json="$work/list.json"
+            cargo nextest list --locked --profile ci --message-format json "$@" > "$json"
+            jq -r "$jq_filter" "$json" | LC_ALL=C sort
+          }
+          list_tests > "$work/all"
+          list_tests --partition hash:1/2 > "$work/part1"
+          list_tests --partition hash:2/2 > "$work/part2"
+          every=$(wc -l < "$work/all" | tr -d ' ')
+          first=$(wc -l < "$work/part1" | tr -d ' ')
+          second=$(wc -l < "$work/part2" | tr -d ' ')
+          echo "$every runnable tests: $first in hash:1/2, and $second in hash:2/2."
+          if [ "$every" -eq 0 ] || [ "$first" -eq 0 ] || [ "$second" -eq 0 ]; then
+            echo "::error::The two nextest halves must both be non-empty: $first and $second of $every."
             exit 1
           fi
-          if [ "$named" -eq 0 ]; then echo "::warning::No test's name holds a word of MACOS_HALF, so the second half runs them all."; fi
+          comm -12 "$work/part1" "$work/part2" > "$work/overlap"
+          if [ -s "$work/overlap" ]; then
+            echo "::error::The two nextest halves overlap:"
+            cat "$work/overlap"
+            exit 1
+          fi
+          LC_ALL=C sort "$work/part1" "$work/part2" > "$work/union"
+          if ! diff -u "$work/all" "$work/union"; then
+            echo "::error::The two nextest halves are not every runnable test once: $first and $second of $every."
+            exit 1
+          fi
           # A half that is neither fails: anything else would run the second half's tests under a name that says otherwise.
           case "$HALF" in
-            named) cargo test --locked -- "${words[@]}" ;;
-            rest) cargo test --locked -- "${skips[@]}" ;;
+            named) cargo nextest run --locked --profile ci --no-tests=fail --partition hash:1/2 ;;
+            rest) cargo nextest run --locked --profile ci --no-tests=fail --partition hash:2/2 ;;
             *) echo "::error::HALF is '$HALF', neither named nor rest."; exit 1 ;;
           esac
+      # cargo-nextest does not run doc-tests, so keep them pinned explicitly on Linux and macOS half 1.
+      - name: cargo test --doc
+        if: matrix.half != 'rest'
+        working-directory: apps/desktop/src-tauri
+        env:
+          RUSTFLAGS: ""
+        run: cargo test --doc --locked
 
   e2e:
     # The desktop's Playwright suite (apps/desktop/e2e, about 270 spec files) as eight shards side by side, each of three
@@ -448,21 +443,21 @@ jobs:
       - name: Run the shard
         working-directory: apps/desktop
         env:
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/playwright-results-${{ matrix.shard }}.json
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/playwright-results-${{ matrix.shard }}-attempt-${{ github.run_attempt }}.json
         run: |
           mapfile -t files < "$RUNNER_TEMP/shard-files"
           pnpm exec playwright test --forbid-only --reporter=list,json --global-timeout=1500000 "${files[@]}"
       - name: Write the counts to the job summary
         if: ${{ !cancelled() }}
-        run: node .github/scripts/playwright-summary.mjs --title "Desktop Playwright, shard ${{ matrix.shard }} of ${{ strategy.job-total }}" "$RUNNER_TEMP/playwright-results-${{ matrix.shard }}.json"
-      # The shard's JSON report, for the job below. Its name carries the shard's number, which the report itself does
-      # not when Playwright is given files rather than --shard. A shard that left none is named there.
+        run: node .github/scripts/playwright-summary.mjs --title "Desktop Playwright, shard ${{ matrix.shard }} of ${{ strategy.job-total }}" "$RUNNER_TEMP/playwright-results-${{ matrix.shard }}-attempt-${{ github.run_attempt }}.json"
+      # The shard's JSON report, for the job below. Its name carries the shard's number and attempt number so reruns
+      # never collide on artifact upload (HTTP 409) and the summary selects the highest attempt per shard.
       - name: Keep the report for the all-shards summary
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-results-${{ matrix.shard }}
-          path: ${{ runner.temp }}/playwright-results-${{ matrix.shard }}.json
+          name: playwright-results-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/playwright-results-${{ matrix.shard }}-attempt-${{ github.run_attempt }}.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -512,7 +507,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-timings
+          name: e2e-timings-${{ github.run_attempt }}
           path: ${{ runner.temp }}/timings.json
           if-no-files-found: ignore
           retention-days: 30
@@ -533,7 +528,7 @@ jobs:
     # pull request moved to main has no "CI result" until a push, or closing and reopening it, runs it into main: it
     # waits, and never passes on an older check (CodeRabbit's second review of #145).
     name: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'CI result' || 'CI result (not main)' }}
-    needs: [changes, typecheck, lint, api, web, web-phones, desktop, packages, rust, e2e, e2e-summary]
+    needs: [changes, static-and-unit, api, web-phones, desktop, rust, e2e, e2e-summary]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -548,15 +543,24 @@ jobs:
         run: |
           node -e '
             const needs = JSON.parse(process.env.RESULTS);
-            // What changed answered true or false for each area, and each job below waits on one of them. A job skipped
-            // although its area is true never ran what it should have, so it is not the skip of a change it could not
-            // see: it fails here in every run, not only into main (item 197). The test holds this table to the
-            // conditions of the jobs, so a job added without a row here fails the test.
+            // What changed answered true or false for each area, and each job below waits on one or more of them. A job
+            // skipped although any of its areas is true never ran what it should have, so it is not the skip of a change
+            // it could not see: it fails here in every run, not only into main (item 197). The test holds this table to
+            // the conditions of the jobs, so a job added without a row here fails the test.
             const flags = needs.changes?.outputs ?? {};
-            const area = { typecheck: "typecheck", lint: "typecheck", api: "api", web: "web", "web-phones": "phones", desktop: "desktop", packages: "packages", rust: "rust", e2e: "e2e", "e2e-summary": "e2e" };
+            const areas = {
+              "static-and-unit": ["typecheck", "packages", "web"],
+              api: ["api"],
+              "web-phones": ["phones"],
+              desktop: ["desktop"],
+              rust: ["rust"],
+              e2e: ["e2e"],
+              "e2e-summary": ["e2e"],
+            };
             const jobs = Object.entries(needs).map(([job, { result }]) => {
-              const missed = result === "skipped" && flags[area[job]] === "true";
-              return [job, { result: missed ? `skipped although ${area[job]} is true` : result }];
+              const expected = (areas[job] ?? []).filter((area) => flags[area] === "true");
+              const missed = result === "skipped" && expected.length > 0;
+              return [job, { result: missed ? `skipped although ${expected.join(", ")} is true` : result }];
             });
             const passed = process.env.EVERY_JOB === "true" ? ["success"] : ["success", "skipped"];
             for (const [job, { result }] of jobs) console.log(`${job}: ${result}`);

@@ -147,10 +147,10 @@ describe("U10 shared state primitives", () => {
 
       renderNode(
         <StateError
-          member="arm"
-          who="Arm"
-          message="Could not read this file. It is password protected. Nothing was changed."
-          summary="payouts.xlsx could not be opened"
+          member="ton"
+          who="Ton"
+          message="Could not read this file. The file format is unsupported. Nothing was changed."
+          summary="march-ledger.csv could not be opened"
           details={`decrypt failed for ${FAKE_KEY}`}
           primaryAction={{ label: "Upload another file", onClick: onPrimary, testId: "err-primary" }}
           onRetry={onRetry}
@@ -161,7 +161,7 @@ describe("U10 shared state primitives", () => {
       expect(host.querySelector('[data-testid="state-error-face"]')?.getAttribute("aria-hidden")).toBe("true");
       const banner = host.querySelector('[data-testid="state-error-banner"]')!;
       expect(banner.getAttribute("role")).toBe("status");
-      expect(banner.textContent).toContain("payouts.xlsx could not be opened");
+      expect(banner.textContent).toContain("march-ledger.csv could not be opened");
 
       // Sensitive tokens in details are always masked before reaching the DOM.
       const code = host.querySelector('[data-testid="state-error-details-code"]')!;
@@ -186,13 +186,13 @@ describe("U10 shared state primitives", () => {
           variant="inline"
           lang="th"
           urgent
-          draftText="แล้วของ Lazada ล่ะ"
+          draftText="แล้วของรายการเมื่อวานล่ะ"
           onRetry={onRetry}
           onEdit={onEdit}
         />,
       );
       expect(host.querySelector('[role="alert"]')?.textContent).toContain("ส่งข้อความไม่สำเร็จ เก็บเป็นร่างไว้แล้ว");
-      expect(host.querySelector('[data-testid="state-error-draft"]')?.textContent).toBe("แล้วของ Lazada ล่ะ");
+      expect(host.querySelector('[data-testid="state-error-draft"]')?.textContent).toBe("แล้วของรายการเมื่อวานล่ะ");
 
       act(() => {
         host.querySelector<HTMLButtonElement>('[data-testid="state-error-retry"]')?.click();
@@ -206,13 +206,13 @@ describe("U10 shared state primitives", () => {
   describe("StateDown", () => {
     it("renders outage warning banner, paused portrait with start time, capability lists, and retry callback", () => {
       const onRetry = vi.fn();
-      renderNode(<StateDown since="15:20" lang="th" onRetry={onRetry} />);
+      renderNode(<StateDown since="10:35" lang="th" onRetry={onRetry} />);
 
       const banner = host.querySelector('[data-testid="state-down-banner"]')!;
       expect(banner.getAttribute("role")).toBe("status");
       expect(banner.textContent).toContain("Manut AI ขัดข้องอยู่");
       expect(host.textContent).toContain("ทีมพักชั่วคราว");
-      expect(host.textContent).toContain("เริ่มเมื่อ 15:20");
+      expect(host.textContent).toContain("เริ่มเมื่อ 10:35");
 
       const face = host.querySelector('[data-testid="state-down-face"]')!;
       expect(face.getAttribute("data-s")).toBe("paused");
@@ -262,9 +262,9 @@ describe("U10 shared state primitives", () => {
       renderNode(
         <StateNoRight
           lang="th"
-          area="ยอดขายและเงินเข้า"
-          ownerName="ฝ้าย"
-          viewerName="มิ้นท์"
+          area="รายงานรายรับประจำเดือน"
+          ownerName="ณัชชา"
+          viewerName="ปาล์ม"
           onRequestAccess={onRequest}
           onBack={onBack}
         />,
@@ -273,8 +273,8 @@ describe("U10 shared state primitives", () => {
       const section = host.querySelector('[data-testid="state-no-right"]')!;
       expect(section.getAttribute("aria-labelledby")).toBeTruthy();
       expect(section.textContent).toContain("หน้านี้ดูได้เฉพาะเจ้าของ");
-      expect(section.textContent).toContain("ยอดขายและเงินเข้า ฝ้ายยังไม่ได้เปิดให้มิ้นท์ดู");
-      expect(host.querySelector('[data-testid="state-no-right-request"]')?.textContent).toBe("ขอดูจากฝ้าย");
+      expect(section.textContent).toContain("รายงานรายรับประจำเดือน ณัชชายังไม่ได้เปิดให้ปาล์มดู");
+      expect(host.querySelector('[data-testid="state-no-right-request"]')?.textContent).toBe("ขอดูจากณัชชา");
 
       act(() => {
         host.querySelector<HTMLButtonElement>('[data-testid="state-no-right-request"]')?.click();
@@ -311,10 +311,10 @@ describe("U10 shared state primitives", () => {
             </button>
             <UpdateReady
               open={open}
-              version="0.9.5"
+              version="0.4.2"
               lang="th"
-              workingMembers={["Ploy", "Arm"]}
-              highlights={["Arm อ่านตารางจาก PDF ได้ถูกคอลัมน์", "เตือนเคสใกล้หมดเวลาใน LINE"]}
+              workingMembers={["Nam", "Ton"]}
+              highlights={["สรุปตารางคำสั่งซื้อจาก CSV ได้เร็วขึ้น", "แจ้งเตือนรายการค้างส่งในแชต"]}
               error={`install failed ${FAKE_KEY}`}
               onLater={onLater}
               onUpdate={onUpdate}
@@ -332,8 +332,8 @@ describe("U10 shared state primitives", () => {
       const dialog = document.querySelector('[data-testid="update-ready"]')!;
       expect(dialog.getAttribute("role")).toBe("dialog");
       expect(dialog.getAttribute("aria-modal")).toBe("true");
-      expect(dialog.textContent).toContain("อัปเดตเป็นรุ่น 0.9.5 ไหม");
-      expect(dialog.textContent).toContain("Ploy กับ Arm");
+      expect(dialog.textContent).toContain("อัปเดตเป็นรุ่น 0.4.2 ไหม");
+      expect(dialog.textContent).toContain("Nam กับ Ton");
       expect(document.querySelectorAll('[data-testid="update-ready-highlights"] li')).toHaveLength(2);
       expect(document.querySelector('[data-testid="update-ready-error"]')?.textContent).not.toContain(
         "abcdefghijklmnopqrstuvwxyz0123456789",
@@ -378,7 +378,7 @@ describe("U10 shared state primitives", () => {
     it("blocks Escape and backdrop dismissal while busy installing", () => {
       const onLater = vi.fn();
       const onUpdate = vi.fn();
-      renderNode(<UpdateReady open version="0.9.5" busy onLater={onLater} onUpdate={onUpdate} />);
+      renderNode(<UpdateReady open version="0.4.2" busy onLater={onLater} onUpdate={onUpdate} />);
 
       act(() => {
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -389,7 +389,7 @@ describe("U10 shared state primitives", () => {
     });
 
     it("wraps action buttons in flex-stretchable slots for full-width mobile buttons", () => {
-      renderNode(<UpdateReady open modal={false} version="0.9.5" onLater={() => {}} onUpdate={() => {}} />);
+      renderNode(<UpdateReady open modal={false} version="0.4.2" onLater={() => {}} onUpdate={() => {}} />);
       const slots = host.querySelectorAll(".u10-actions-end > .u10-action-slot");
       expect(slots).toHaveLength(2);
       expect(slots[0]?.querySelector('[data-testid="update-ready-later"]')).not.toBeNull();

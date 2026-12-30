@@ -1,0 +1,22 @@
+{
+  "name": "@manut/shop-jobs",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "One register of shop jobs: each kind's input shape, capability, output limit, output form, start surfaces, icon, and versioned JobSheetV1.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@manut/member-grants": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

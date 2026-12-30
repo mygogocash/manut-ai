@@ -22,19 +22,29 @@ export function computerWords(c: ComputerAsk): ComputerWords {
         ? t("computer.ask.click", { control: c.control ?? "", app })
         : c.act === "set"
           ? t("computer.ask.set", { control: c.control ?? "", app })
-          : c.act === "replace"
-            ? t(c.replaces === 1 ? "computer.ask.replaceOne" : "computer.ask.replace", { control: c.control ?? "", n: String(c.replaces ?? 0), app })
-            : c.act === "key"
-            ? t("computer.ask.key", { keys: c.keys ?? "", app })
-            : t("computer.ask.menu", { menu, app });
+          : c.act === "append"
+            ? t("computer.ask.append", { control: c.control ?? "", app })
+            : c.act === "replace"
+              ? t(c.replaces === 1 ? "computer.ask.replaceOne" : "computer.ask.replace", { control: c.control ?? "", n: String(c.replaces ?? 0), app })
+              : c.act === "key"
+                ? t("computer.ask.key", { keys: c.keys ?? "", app })
+                : c.act === "scroll"
+                  ? t("computer.ask.scroll", { control: c.control ?? "", app })
+                  : c.keys
+                    ? t("computer.ask.menuShortcut", { menu, keys: c.keys, app })
+                    : t("computer.ask.menu", { menu, app });
   const lines = [t("computer.ask.app", { app })];
   if (c.window !== undefined) lines.push(t("computer.ask.window", { window: c.window }));
   if (c.control !== undefined) lines.push(t("computer.ask.control", { control: c.control }));
   // the control's name is the app's own words (a web page names its controls as it likes): the card says so
-  if (c.act === "click" || c.act === "set" || c.act === "replace") lines.push(t("computer.ask.named", { app }));
-  if (c.keys !== undefined) lines.push(t("computer.ask.keys", { keys: c.keys }));
+  if (c.act === "click" || c.act === "set" || c.act === "append" || c.act === "replace" || c.act === "scroll") lines.push(t("computer.ask.named", { app }));
+  if (c.keys) lines.push(t("computer.ask.keys", { keys: c.keys }));
   if (c.menu !== undefined) lines.push(t("computer.ask.menuPath", { menu }));
-  if (c.text !== undefined) lines.push(t(c.act === "replace" ? "computer.ask.replaceText" : "computer.ask.text", { text: c.text }));
+  if (c.act === "key" && c.bringsFront) lines.push(t("computer.ask.bringsFront", { app }));
+  if (c.act === "replace" && c.rich) lines.push(t("computer.ask.replaceRichNote"));
+  if (c.text !== undefined) {
+    lines.push(t(c.act === "replace" ? "computer.ask.replaceText" : c.act === "append" ? "computer.ask.appendText" : "computer.ask.text", { text: c.text }));
+  }
   if (c.act === "look") lines.push(t("computer.ask.lookNote", { app }));
   return { title, lines: lines.join("\n") };
 }

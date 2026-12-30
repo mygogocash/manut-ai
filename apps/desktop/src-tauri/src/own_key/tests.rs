@@ -2293,10 +2293,9 @@ fn k3_neon_review_fixes_accounting_restart_validation_and_stop_paths() {
     // (c)#6 / (f)#4: on_no_credit runs AFTER Out::Error(NoCredit) is delivered to sink.
     let home_nc = temp_home("k3-neon-nc");
     let meter_nc = KeyMeter::new();
-    let saw_error_before_refresh = Arc::new(AtomicBool::new(false));
     let saw_error = Arc::new(AtomicBool::new(false));
     let saw_error_c = saw_error.clone();
-    let saw_before_c = saw_error_before_refresh.clone();
+    let (done_tx, done_rx) = mpsc::channel();
     let (origin_402, h402) = serve_once(429, "application/json", "", r#"{"error":{"code":"project_spend_limit_exceeded"}}"#.into());
     let (tx_nc, rx_nc) = mpsc::channel();
     chat_metered_at_with(
@@ -2309,13 +2308,15 @@ fn k3_neon_review_fixes_accounting_restart_validation_and_stop_paths() {
             let _ = tx_nc.send(o);
         },
         Some(move || {
-            saw_before_c.store(saw_error.load(Ordering::SeqCst), Ordering::SeqCst);
+            let _ = done_tx.send(saw_error.load(Ordering::SeqCst));
         }),
     ).unwrap();
     let _ = drain_outs(&rx_nc);
     let _ = h402.join();
-    // Wait briefly for post-sink callback if spawned synchronously after sink.
-    assert!(saw_error_before_refresh.load(Ordering::SeqCst), "NoCredit must reach sink before on_no_credit runs");
+    let saw_before = done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("on_no_credit must run after NoCredit");
+    assert!(saw_before, "NoCredit must reach sink before on_no_credit runs");
 
     for d in [home, home_or, home_val, home_trim, home_v2, home_crash, home_nc] {
         let _ = std::fs::remove_dir_all(&d);

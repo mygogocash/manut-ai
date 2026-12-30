@@ -1,3 +1,4 @@
+import type { JobKind } from "@manut/shop-jobs";
 import { ApiError, type WorkerDraft, type WorkerJobEnding } from "../../api";
 import { formatDate } from "../../format";
 import { auditReasonText } from "./audit";
@@ -40,7 +41,9 @@ export const draftsWords = {
   cost: (satang: number) => `Model cost ${moneyText(satang)}`,
 } as const;
 
-const JOB_KINDS: Readonly<Record<string, string>> = {
+/// Plain-words labels for every registered job kind. Typed against `JobKind` from `@manut/shop-jobs` so a new kind with no
+/// words fails the type check.
+const JOB_KINDS: Readonly<Record<JobKind, string>> = {
   reply: "Reply to a customer",
   post: "Post",
   daily_summary: "Sales summary",
@@ -50,7 +53,7 @@ const JOB_KINDS: Readonly<Record<string, string>> = {
 };
 
 export function jobKindText(kind: string): string {
-  return Object.hasOwn(JOB_KINDS, kind) ? JOB_KINDS[kind]! : kind;
+  return Object.hasOwn(JOB_KINDS, kind) ? JOB_KINDS[kind as JobKind] : kind;
 }
 
 /// How a job stands, as a tag. A state a newer API sends is shown as it is.

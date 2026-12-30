@@ -49,7 +49,7 @@ export default defineConfig({
             },
             {
               name: "web-shared",
-              test: /[\\/](?:apps[\\/]web[\\/]src[\\/](?:api|ui|signin|app\.css|fonts\.ts|format\.ts|router\.tsx)|packages[\\/](?:ui-kit|approval-core|format|people-rules|routine-rules|shop-memory)[\\/])/,
+              test: /[\\/](?:apps[\\/]web[\\/]src[\\/](?:api|ui|signin|app\.css|fonts\.ts|format\.ts|router\.tsx)|packages[\\/](?:ui-kit|approval-core|format|member-grants|people-rules|routine-rules|shop-jobs|shop-memory)[\\/])/,
               minShareCount: 2,
               priority: 20,
             },
@@ -70,6 +70,7 @@ export default defineConfig({
       "@manut/mask-secrets": workspace("../../packages/mask-secrets/src/index.ts"),
       // The client of the person's machines, shared with the desktop app (src/app/mac/, packages/machine-client).
       "@manut/machine-client": workspace("../../packages/machine-client/src/index.ts"),
+      "@manut/member-grants": workspace("../../packages/member-grants/src/index.ts"),
       // The mobile shell (item 336), which `/app/` loads only with its switch on (src/app/shellSwitch.ts). Before the
       // package's main entry, whose name is the start of this one.
       "@manut/mobile-ui/shell": workspace("../../packages/mobile-ui/src/shell/index.ts"),
@@ -84,6 +85,7 @@ export default defineConfig({
       // The channel to the person's Mac (src/app/mac/, docs/remote-access.md), shared with the desktop's side.
       "@manut/remote-channel": workspace("../../packages/remote-channel/src/index.ts"),
       "@manut/routine-rules": workspace("../../packages/routine-rules/src/index.ts"),
+      "@manut/shop-jobs": workspace("../../packages/shop-jobs/src/index.ts"),
       "@manut/ui-kit": workspace("../../packages/ui-kit"),
       // Voice's rules and engines, shared with the desktop and the phone (item 346a).
       "@manut/voice": workspace("../../packages/voice/src/index.ts"),

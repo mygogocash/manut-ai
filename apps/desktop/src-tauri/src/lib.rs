@@ -4365,6 +4365,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         voice::voice_stop,
         computer::computer_status,
         computer::computer_open,
+        computer::computer_job_status,
+        computer::computer_job_listen,
+        computer::computer_stop,
+        computer::computer_redirect,
         folder_read::folder_probe,
         photo_read_grant::photo_read_capability,
         photo_read_grant::photo_read_grant_issue,
@@ -4899,7 +4903,7 @@ mod tests {
         // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
         // review of 163n the one that hands it dictation's words on one, and since item 377 the two main's page tells of a deliberate
         // sign-out, so a press read before it is never handed to the page and a window's held message never goes to a later sign-in
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "snapshot_cleared", "core_lane_cleared", "voice_listen"] {
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "snapshot_cleared", "core_lane_cleared", "voice_listen", "computer_job_status", "computer_job_listen", "computer_stop", "computer_redirect"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }
