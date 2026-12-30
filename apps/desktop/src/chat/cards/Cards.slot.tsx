@@ -21,6 +21,7 @@
 import "./cards.css";
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { Menu, Spinner, type MenuItem } from "@manut/ui-kit";
+import { deskText } from "../../canvas/deskCopy";
 import { dayTime } from "../../app/time";
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
@@ -2007,6 +2008,9 @@ function Interview({
           </li>
         ))}
       </ol>
+      <p className="card-note" data-testid="card-question-boundary">
+        {deskText("desk.question.notApproval")}
+      </p>
       <div className="card-acts">
         {elsewhere ? (
           <span className="card-note" data-testid="card-elsewhere">
@@ -2160,6 +2164,9 @@ function Clarify({ bot, item, place }: { bot: string; item: ClarifyItem; place?:
           keys={keys}
         />
       )}
+      <p className="card-note" data-testid="card-question-boundary">
+        {deskText("desk.question.notApproval")}
+      </p>
       <div className="card-acts">
         {elsewhere ? (
           <span className="card-note" data-testid="card-elsewhere">

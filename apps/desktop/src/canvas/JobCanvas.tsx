@@ -42,6 +42,9 @@ import { Icon } from "../ui/icons";
 import { memberName } from "../lib/lead";
 import { reaches, useConnection } from "../app/connection";
 import { canvasSteps, canvasTag, foldSteps, jobEnded, liveStep, replaySteps, stepSaid, type CanvasStep, type ReplayStep } from "./steps";
+import { markDeskDismissed } from "./deskAutoOpen";
+import { DeskPage, DeskWorkingNotice } from "./DeskPage";
+import { cleanDeskText, dedupeKnownSteps, deskHeadline, deskPageInHand, deskTypedNotice, isDeskCompleted, isDeskWorking, type DeskTypedPhase } from "./deskState";
 import { jobOffers, noOfferLine, OFFER_DONE, OFFER_WORD, pressId } from "./next";
 import {
   claimStopFlight,
@@ -134,6 +137,11 @@ export interface JobViewProps {
   /** Step-by-step Replay scrubber position (0-based into executed trace steps), or null when closed (item 325b). */
   scrubber?: number | null;
   onScrubber?: (step: number | null) => void;
+  /** Finished trace step index open in the desk's Page-in-hand lookback view, or null when viewing live/now (item 384a). */
+  lookbackStep?: number | null;
+  onLookbackStep?: (step: number | null) => void;
+  /** Truthful status note shown beside the desk's message box while the member works (item 384d). */
+  typedNotice?: string | null;
   /** Standalone keydown fallback when JobView is rendered outside CanvasHost/CanvasPane. */
   onFrameKeyDown?: (e: KeyboardEvent<HTMLElement>) => void;
   /** a question about the job, typed in the chat's box: true once it went (the box then clears), false when it did not (the
@@ -677,7 +685,8 @@ function Steps({
   scrubIndex: number | null;
   onScrubStep?: (index: number) => void;
 }) {
-  const steps = canvasSteps(j);
+  const deduped = dedupeKnownSteps(canvasSteps(j));
+  const steps = deduped.map((entry) => entry.step);
   const live = liveStep(steps);
   const scrubbing = scrubIndex !== null;
   // Unfold every step while scrubbing so the person sees the full step sequence as they drag the slider.
@@ -704,18 +713,21 @@ function Steps({
             </li>
           )}
           {rest.map((s, k) => {
-            const i = k + folded;
+            const entry = deduped[k + folded];
+            const i = entry ? entry.rawIndex : k + folded;
             const open = p.openStep === i;
             const icon = STEP_ICON[s.state];
             const isTraceStep = i < j.trace.length;
             const scrubMark = scrubbing && isTraceStep ? (i === scrubIndex ? "current" : i < scrubIndex ? "past" : "after") : undefined;
+            const lookingBack = !scrubbing && isTraceStep && p.lookbackStep === i;
             return (
               <li
                 key={i}
                 className="cv-step"
                 data-state={s.state}
                 data-scrub={scrubMark}
-                aria-current={scrubMark === "current" ? "step" : undefined}
+                data-lookback={lookingBack ? "true" : undefined}
+                aria-current={scrubMark === "current" || lookingBack ? "step" : undefined}
                 data-testid="canvas-step"
               >
                 {s.state === "planned" ? (
@@ -733,7 +745,14 @@ function Steps({
                     aria-expanded={open}
                     onClick={() => {
                       if (scrubbing && isTraceStep && onScrubStep) onScrubStep(i);
-                      else p.onStep(open ? null : i);
+                      else {
+                        const nextOpen = open ? null : i;
+                        p.onStep(nextOpen);
+                        // Rule 5 (item 384a): clicking a finished step opens its page in hand; clicking a live/waiting step clears lookback.
+                        const lookbackable = s.state === "done" || s.state === "failed" || s.state === "stopped" || s.state === "skipped";
+                        if (isTraceStep && lookbackable) p.onLookbackStep?.(nextOpen);
+                        else p.onLookbackStep?.(null);
+                      }
                     }}
                   >
                     <span className={`cv-mark${s.state === "current" ? " mo-loading" : ""}`} aria-hidden="true">
@@ -965,6 +984,15 @@ export function JobView(p: JobViewProps) {
   const rows = traceRows(j.trace);
   const total = traceTotal(j.trace);
   const going = j.recipients.some((r) => r.status === "waiting");
+  const dedupedSteps = dedupeKnownSteps(canvasSteps(j));
+  const activeLookback = scrubIndex !== null ? scrubIndex : (p.lookbackStep ?? null);
+  const lookbackPos = activeLookback !== null ? dedupedSteps.findIndex((entry) => entry.rawIndex === activeLookback) : -1;
+  const pageView = deskPageInHand(j, p.who, activeLookback, lookbackPos >= 0 ? lookbackPos + 1 : undefined);
+  const headlineView = deskHeadline(j, dedupedSteps, p.who, pageView);
+  const goalText = cleanDeskText(j.goal);
+  const summaryText = cleanDeskText(j.summary);
+  const showGoalBubble = Boolean(goalText) && pageView.content !== goalText;
+  const showSummaryProse = Boolean(summaryText) && !headlineView.usesSummary && pageView.content !== summaryText && headlineView.text !== summaryText;
 
   return frame(
     <>
@@ -1030,9 +1058,21 @@ export function JobView(p: JobViewProps) {
           </>
         ) : (
           <>
-            <div className="you" data-testid="job-goal">
-              {j.goal}
-            </div>
+            <DeskPage
+              job={j}
+              page={pageView}
+              headline={headlineView}
+              onBackToNow={() => {
+                if (scrubIndex !== null) p.onScrubber?.(null);
+                p.onLookbackStep?.(null);
+                p.onStep(null);
+              }}
+            />
+            {showGoalBubble && (
+              <div className="you" data-testid="job-goal">
+                {goalText}
+              </div>
+            )}
             <div className="steps" data-testid="job-timeline">
               {day && <span className="mut">{day}</span>}
               {chips.map((c, i) => (
@@ -1048,9 +1088,11 @@ export function JobView(p: JobViewProps) {
             <Steps p={p} j={j} scrubIndex={scrubIndex} onScrubStep={p.onScrubber} />
             <RecoveryPanel p={p} j={j} />
             <NextOffers p={p} j={j} />
-            <div className="prose" data-testid="job-summary">
-              <p>{j.summary}</p>
-            </div>
+            {showSummaryProse && (
+              <div className="prose" data-testid="job-summary">
+                <p>{summaryText}</p>
+              </div>
+            )}
             {j.draft && (
               <button type="button" className="lk cv-switch" onClick={() => p.onKind("draft")} data-testid="canvas-see-draft">
                 {t("canvas.seeDraft")}
@@ -1150,6 +1192,7 @@ export function JobView(p: JobViewProps) {
           words go to the member who did the job, about this job, through the one send path (sendAsk). A send that could not go
           answers false, so the box keeps what was typed and the reason shows under it. */}
       <div className="ask follow cv-ask" data-testid="job-ask-box">
+        <DeskWorkingNotice text={p.typedNotice ?? null} />
         <Composer
           key={j.id}
           bot={askBot}
@@ -1217,8 +1260,10 @@ export function JobCanvas({
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [hood, setHood] = useState(false);
   const [openStep, setOpenStep] = useState<number | null>(null);
+  const [lookbackStep, setLookbackStep] = useState<number | null>(null);
   const [allSteps, setAllSteps] = useState(false);
   const [scrubber, setScrubber] = useState<number | null>(null);
+  const [typedPhase, setTypedPhase] = useState<DeskTypedPhase>("idle");
   const [panel, setPanel] = useState<JobPanel | null>(null);
   const [wrong, wrongDispatch] = useReducer(wrongReduce, WRONG_START);
   const [replay, setReplay] = useState<ReplayUi>(REPLAY_START);
@@ -1384,10 +1429,14 @@ export function JobCanvas({
 
   const job = state.kind === "ready" ? state.value : null;
   const who = job ? memberName(s.bots, job.bot) : "";
+  const askWho = job ? memberName(s.bots, job.askTo ?? job.bot) : "";
   const going = job !== null && !jobEnded(job.stage);
   const working = job?.stage === "working";
+  const deskWorking = job !== null && isDeskWorking(job.stage);
   const workingRef = useRef(false);
   workingRef.current = working;
+  const deskWorkingRef = useRef(false);
+  deskWorkingRef.current = deskWorking;
   const jobLoadedRef = useRef(false);
   jobLoadedRef.current = job !== null;
   const jobAtRef = useRef(0);
@@ -1437,10 +1486,29 @@ export function JobCanvas({
     }
   }, [stopQueued]);
 
-  // Close the Replay scrubber if the canvas switches to Draft view, or if the job starts working again or has no executed trace steps left.
+  // Close the Replay scrubber and clear stale/out-of-range lookback steps when switching view or trace length shrinks.
   useEffect(() => {
     if (canvas.kind !== "job" || !job || !jobEnded(job.stage) || job.trace.length === 0) setScrubber(null);
-  }, [canvas.kind, job]);
+    if (canvas.kind !== "job" || !job || (lookbackStep !== null && lookbackStep >= job.trace.length)) {
+      setLookbackStep(null);
+    }
+  }, [canvas.kind, job, lookbackStep]);
+
+  // Truthful typed-during-work transition (item 384d): in Practice, advance queued -> read ONLY when the job genuinely
+  // completes (`sent`, `checked`, `drafted`). On Stop (`cancelled`), failure, pause, proposed, or on the live service
+  // (`http`, where no backend read receipt exists), clear the queued status rather than falsely claiming `{who} has read this`.
+  const wasDeskWorkingRef = useRef(deskWorking);
+  useEffect(() => {
+    if (wasDeskWorkingRef.current && !deskWorking && typedPhase === "queued") {
+      const liveService = runtimeKind() === "http";
+      if (!liveService && job && isDeskCompleted(job.stage)) {
+        setTypedPhase("read");
+      } else {
+        setTypedPhase("idle");
+      }
+    }
+    wasDeskWorkingRef.current = deskWorking;
+  }, [deskWorking, job, typedPhase]);
 
   // While the job goes on, the canvas reads it again now and then, so finished steps tick and a new one shows. A read that fails
   // keeps what was shown, as the offline state promises ("this view will catch up").
@@ -1502,10 +1570,16 @@ export function JobCanvas({
     const sent = await sendAsk(s, { to: "thread", bot: job.askTo ?? job.bot }, jobQuestion(job.title, words));
     asking.current = false;
     if (!sent) setAskError(store.getState().lastError || t("card.notTaken"));
-    // The question's thread opens behind a canvas that covers the page, where its answer and its send error could not be seen, so the
-    // canvas gives the page back, as a page opened from it does; beside the chat it stays, and a thread that was not made keeps it open
-    // (CodeRabbit on #527).
-    else if (coversNow.current && sent.to === "thread" && current() && shown.current === jobAsked) s.closeCanvas();
+    else {
+      if (deskWorkingRef.current) setTypedPhase("queued");
+      // The question's thread opens behind a canvas that covers the page, where its answer and its send error could not be seen, so the
+      // canvas gives the page back, as a page opened from it does; beside the chat it stays, and a thread that was not made keeps it open
+      // (CodeRabbit on #527).
+      if (coversNow.current && sent.to === "thread" && current() && shown.current === jobAsked) {
+        markDeskDismissed(shopRef.current, jobAsked);
+        s.closeCanvas();
+      }
+    }
     return !!sent;
   };
 
@@ -1880,7 +1954,15 @@ export function JobCanvas({
               </Tag>
             </div>
           </div>
-          <IconButton label={t("canvas.close")} className="cv-close" onClick={() => s.closeCanvas()} data-testid="canvas-close">
+          <IconButton
+            label={t("canvas.close")}
+            className="cv-close"
+            onClick={() => {
+              markDeskDismissed(shop, id);
+              s.closeCanvas();
+            }}
+            data-testid="canvas-close"
+          >
             <Icon name="x" />
           </IconButton>
         </header>
@@ -1893,7 +1975,10 @@ export function JobCanvas({
             onStart={(seenRev) => startPlanIdempotent(activePlan, seenRev, planAvailability, starter)}
             onOpenJob={(jobId) => s.openJob(jobId)}
             onReturnToSource={returnToSource}
-            onClose={() => s.closeCanvas()}
+            onClose={() => {
+              markDeskDismissed(shop, id);
+              s.closeCanvas();
+            }}
           />
         </div>
       </div>
@@ -1928,7 +2013,10 @@ export function JobCanvas({
       }}
       who={who}
       nowMs={Date.now()}
-      onClose={() => s.closeCanvas()}
+      onClose={() => {
+        markDeskDismissed(shop, id);
+        s.closeCanvas();
+      }}
       offline={conn.offline}
       onNeeds={() => goTo("needs")}
       onPauseAll={() => goTo("team")}
@@ -1982,6 +2070,15 @@ export function JobCanvas({
       onOpenReplay={(to) => s.openJob(to)}
       scrubber={scrubber}
       onScrubber={setScrubber}
+      lookbackStep={lookbackStep}
+      onLookbackStep={setLookbackStep}
+      typedNotice={deskTypedNotice({
+        working: deskWorking,
+        liveService: runtimeKind() === "http",
+        who,
+        askWho,
+        phase: typedPhase,
+      })}
       onFrameKeyDown={onFrameKeyDown}
       onAsk={submit}
       askError={askError}
