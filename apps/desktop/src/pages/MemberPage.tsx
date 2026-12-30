@@ -18,7 +18,7 @@ import {
 } from "@manut/member-grants";
 import { Button, Tag } from "@manut/ui-kit";
 import { t, type Key } from "../i18n";
-import { createRuntime, type RuntimeAdapter } from "../runtime";
+import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
 import type { CharacterProfile } from "../runtime/characters";
 import type { JobRow } from "../runtime/mission";
 import { focusIfLost } from "../lib/focusLost";
@@ -828,8 +828,15 @@ export function MemberPage({
         customMember.neverPowers,
       )
     : [];
+  const customLocalNeverKey = customLocalNever.join("\u0000");
   const memberEditable = choosesMemberPowers(row.name) || isCustomWorking;
-  const canQueryPowers = !switching && !isHelper && memberEditable && (!isCustomWorking || Boolean(powersClient));
+  // In Connected mode (`runtimeKind() === "http"`) or when a `powersClient` is injected, custom working member
+  // powers ALWAYS query and persist through `team.powers` / `team.setPower` (`GET/POST /v1/team/powers`) so server
+  // workers never drift from desktop UI. Local-only `onUpdateCustomPower` runs when offline/local or when the runtime
+  // returns `static` (`unknown_op` / `not_found`).
+  const prefersRuntimePowers = !isCustomWorking || Boolean(powersClient) || runtimeKind() === "http";
+  const hasLocalCustomUpdater = Boolean(onUpdateCustomPower);
+  const canQueryPowers = !switching && !isHelper && memberEditable && prefersRuntimePowers;
 
   // All mutable power state is keyed by `key` (`shop` + `member`) so switching members, switching workspaces,
   // or transitioning owner -> helper synchronously drops stale controls on the very first render frame.
@@ -838,6 +845,13 @@ export function MemberPage({
   const [powerProblemStored, setPowerProblemStored] = useState<{ key: string; power: string; text: string } | null>(null);
   const [powerStatusStored, setPowerStatusStored] = useState<{ key: string; text: string } | null>(null);
   const [powersAgain, setPowersAgain] = useState(0);
+
+  const onUpdateCustomPowerRef = useRef(onUpdateCustomPower);
+  onUpdateCustomPowerRef.current = onUpdateCustomPower;
+  const customMemberRef = useRef(customMember);
+  customMemberRef.current = customMember;
+  const customLocalNeverRef = useRef(customLocalNever);
+  customLocalNeverRef.current = customLocalNever;
 
   const powersGen = useRef(0);
   const powersTouch = useRef(0);
@@ -855,10 +869,10 @@ export function MemberPage({
       ? STATIC_POWERS
       : switching
         ? { kind: "loading" }
-        : isCustomWorking && !powersClient && onUpdateCustomPower
+        : isCustomWorking && !prefersRuntimePowers && hasLocalCustomUpdater
           ? { kind: "ready", never: powersStored?.key === key && powersStored.read.kind === "ready" ? powersStored.read.never : customLocalNever }
           : powersStored?.key === key
-            ? powersStored.read.kind === "static" && isCustomWorking && onUpdateCustomPower
+            ? powersStored.read.kind === "static" && isCustomWorking && hasLocalCustomUpdater
               ? { kind: "ready", never: customLocalNever }
               : powersStored.read
             : { kind: "loading" };
@@ -871,13 +885,13 @@ export function MemberPage({
   const effectivePowerStatus =
     !isHelper && !switching && powerStatusStored?.key === key ? powerStatusStored.text : "";
 
-  // Client lifecycle stays independent of transient `switching` toggles so a workspace switch does not tear down the client.
+  // Client lifecycle stays independent of transient `switching` toggles or unstable parent callbacks.
   useEffect(() => {
     if (powersClient) {
       ownPowersClient.current = powersClient;
       return;
     }
-    if (isHelper || !memberEditable || (isCustomWorking && !powersClient && onUpdateCustomPower)) {
+    if (isHelper || !memberEditable || !prefersRuntimePowers) {
       ownPowersClient.current = null;
       return;
     }
@@ -887,8 +901,10 @@ export function MemberPage({
       ownPowersClient.current = null;
       made.close();
     };
-  }, [powersClient, isHelper, memberEditable, isCustomWorking, onUpdateCustomPower]);
+  }, [powersClient, isHelper, memberEditable, prefersRuntimePowers]);
 
+  // Reset and (when backed by runtime) read powers ONLY when workspace, member identity, role, switching,
+  // retry counter, or client changes — NEVER on parent re-renders or 5-second clock ticks.
   useEffect(() => {
     const mine = ++powersGen.current;
     activePowerChange.current = null;
@@ -905,13 +921,8 @@ export function MemberPage({
       setPowersStored({ key, read: STATIC_POWERS });
       return;
     }
-    if (customMember && canCustomMemberWork(customMember) && !powersClient && onUpdateCustomPower) {
-      const localNever = mergeCharacterPowersToNever(
-        capabilitiesForJobKind(customMember.jobKind),
-        customMember.powers,
-        customMember.neverPowers,
-      );
-      setPowersStored({ key, read: { kind: "ready", never: localNever } });
+    if (isCustomWorking && !prefersRuntimePowers && hasLocalCustomUpdater) {
+      setPowersStored({ key, read: { kind: "ready", never: customLocalNeverRef.current } });
       return;
     }
     if (switching) {
@@ -939,7 +950,15 @@ export function MemberPage({
       focusPowersRetry.current = false;
       pendingRadioFocus.current = null;
     };
-  }, [key, shop, row.name, isHelper, memberEditable, switching, powersAgain, powersClient, customMember, onUpdateCustomPower]);
+  }, [key, shop, row.name, isHelper, memberEditable, isCustomWorking, prefersRuntimePowers, hasLocalCustomUpdater, switching, powersAgain, powersClient]);
+
+  // Reflect local custom-member neverPowers updates cleanly without touching powersGen, activePowerChange,
+  // polite live-region announcements, inline errors, or pending keyboard focus restoration.
+  useEffect(() => {
+    if (isHelper || switching || !isCustomWorking || prefersRuntimePowers || !hasLocalCustomUpdater) return;
+    if (activePowerChange.current !== null) return;
+    setPowersStored({ key, read: { kind: "ready", never: customLocalNeverRef.current } });
+  }, [key, isHelper, switching, isCustomWorking, prefersRuntimePowers, hasLocalCustomUpdater, customLocalNeverKey]);
 
   // Refresh quietly when focus returns or shared storage updates, so a change or mid-session demotion (`not_owner`)
   // made in Settings or another window applies immediately here.
@@ -1003,7 +1022,12 @@ export function MemberPage({
     const choice = parseWriteChoice(answer);
     if (choice === null) return;
     const c = ownPowersClient.current;
-    const useLocalCustom = isCustomWorking && (!c || (powersStored?.key === key && powersStored.read.kind === "static")) && Boolean(onUpdateCustomPower);
+    const localUpdater = onUpdateCustomPowerRef.current;
+    const activeCustom = customMemberRef.current;
+    const useLocalCustom =
+      isCustomWorking &&
+      (!c || (powersStored?.key === key && powersStored.read.kind === "static")) &&
+      Boolean(localUpdater);
     if (isHelper || switching || (!c && !useLocalCustom) || effectivePowersRead.kind !== "ready" || activePowerChange.current !== null) return;
     const currentShops = getStore().getState().shops;
     const liveRole = currentShops?.list?.find((r) => r.id === shop)?.role ?? null;
@@ -1024,13 +1048,24 @@ export function MemberPage({
     setPowerProblemStored((was) => (was?.key === key ? null : was));
     setPowerStatusStored((was) => (was?.key === key ? null : was));
     try {
-      if (useLocalCustom && onUpdateCustomPower && customMember && canCustomMemberWork(customMember)) {
-        const saved = await onUpdateCustomPower(power, choice);
-        if (mine !== powersGen.current) return;
+      if (useLocalCustom && localUpdater && activeCustom && canCustomMemberWork(activeCustom)) {
+        let saved: { ok: boolean; never?: readonly string[]; error?: string };
+        try {
+          saved = await localUpdater(power, choice);
+        } catch {
+          saved = { ok: false, error: t("powers.notChanged") };
+        }
+        const afterShops = getStore().getState().shops;
+        const afterRole = afterShops?.list?.find((r) => r.id === shop)?.role ?? null;
+        if (mine !== powersGen.current || afterShops?.current !== shop || afterShops?.switching !== null) return;
+        if (afterRole === "helper" || (shop !== null && Array.isArray(afterShops?.list) && afterShops.list.length > 0 && afterRole !== "owner")) {
+          setPowersStored({ key, read: { kind: "hidden" } });
+          return;
+        }
         if (saved.ok && saved.never) {
           pendingRadioFocus.current = viaKeyboard ? { key, power, choice } : null;
           setPowersStored({ key, read: { kind: "ready", never: saved.never } });
-          const label = customMemberPowerRows(customMember.id, row.displayName, customMember.jobKind, customMember.powers, saved.never)
+          const label = customMemberPowerRows(activeCustom.id, row.displayName, activeCustom.jobKind, activeCustom.powers, saved.never)
             .find((item) => item.id === power)?.label;
           if (label) {
             setPowerStatusStored({
@@ -1058,8 +1093,12 @@ export function MemberPage({
       if (out.kind === "done") {
         pendingRadioFocus.current = viaKeyboard ? { key, power, choice } : null;
         setPowersStored({ key, read: { kind: "ready", never: out.never } });
-        const powerLabel = (customMember && canCustomMemberWork(customMember)
-          ? customMemberPowerRows(customMember.id, row.displayName, customMember.jobKind, customMember.powers, out.never)
+        // Mirror confirmed server-side custom-member power change to local cache quietly so local & server stay in sync.
+        if (activeCustom && canCustomMemberWork(activeCustom) && localUpdater) {
+          void localUpdater(power, choice).catch(() => undefined);
+        }
+        const powerLabel = (activeCustom && canCustomMemberWork(activeCustom)
+          ? customMemberPowerRows(activeCustom.id, row.displayName, activeCustom.jobKind, activeCustom.powers, out.never)
           : powerRows(row.name)
         ).find((item) => item.id === power)?.label;
         if (powerLabel) {

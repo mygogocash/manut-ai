@@ -2,10 +2,14 @@ import { CHARACTER_SOUL_OPEN } from "@manut/agent-prompts";
 import { draftFromPreset, type CharacterProfile } from "@manut/character-agents";
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { prepareBooks } from "../src/books-sheet";
+import { prepareSubmit } from "../src/browser-writes";
 import worker, { type Env } from "../src/index";
+import { startAttempt, workerPort } from "../src/job-flow";
 import { standInProvider, type ModelProvider } from "../src/model-provider";
 import { tenantCall } from "../src/tenant-data";
-import { runCustomMemberWorker, runWorker } from "../src/workers";
+import { characterContextForWorker, runCustomMemberWorker, runWorker } from "../src/workers";
+import { trustedTaskPut } from "./authenticated-fixtures";
 import {
   asSession,
   auditEntries,
@@ -479,5 +483,450 @@ describe("386b: adding a member from one sentence, roster powers, and fail-close
       if (runCorrupt.outcome === "failed") expect(runCorrupt.reason).toBe("powers_unavailable");
     }
     expect(modelCalls).toBe(0);
+  });
+
+  it("prevents privilege escalation on custom-member tasks via POST /v1/jobs/redo and POST /v1/jobs/next", async () => {
+    expect((await setFlags({ officeCloud: true, officeExternalWrites: true })).status).toBe(200);
+    const shop = await setupShop();
+    const owner = (await linkedOwner(shop)).headers;
+    await shopConsents(shop.tenant);
+    const connId = await connectLine(shop.tenant, "0011");
+    const msgId = await customerWrites(shop.tenant, connId, "Do you deliver today?");
+
+    // Create a working custom reply member and set its `reply_customers` power to "never".
+    const madeChar = await asSession<{ character: CharacterProfile }>(owner, "POST", "/v1/team/characters", {
+      character: {
+        ...draftFromPreset("sales_closer"),
+        id: "ch-redo-guard-1",
+        name: "Redo Guard",
+        role: "Drafts LINE replies",
+        jobKind: "reply",
+        sentence: "Draft LINE replies",
+        powers: { externalWrites: "never", shellCommands: "never", spendMoney: "never" },
+        neverPowers: ["reply_customers"],
+      },
+    });
+    expect(madeChar.status).toBe(200);
+
+    // Run once: fails with reason "never" and 0 model calls.
+    let modelCalls = 0;
+    const base = standInProvider();
+    const spyProvider: ModelProvider = {
+      ...base,
+      async complete(req) {
+        modelCalls += 1;
+        return base.complete(req);
+      },
+    };
+    const first = await runCustomMemberWorker(
+      flowEnv,
+      { tenant: shop.tenant, characterId: "ch-redo-guard-1", job: { kind: "reply", messageId: msgId }, startedBy: OPS },
+      { flags: flagsOn, provider: spyProvider },
+    );
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.outcome).toBe("failed");
+    if (first.outcome === "failed") expect(first.reason).toBe("never");
+    expect(modelCalls).toBe(0);
+
+    // Redoing via POST /v1/jobs/redo MUST stay bound to `ch-redo-guard-1` and still fail with "never" (never escalate to built-in `nam`).
+    const redoWhileNever = await asSession<{ outcome?: string; reason?: string; error?: string }>(
+      owner,
+      "POST",
+      "/v1/jobs/redo",
+      { taskId: first.taskId, note: "Try again" },
+    );
+    expect(redoWhileNever.status).toBe(200);
+    expect(redoWhileNever.body.outcome).toBe("failed");
+    expect(redoWhileNever.body.reason).toBe("never");
+
+    // Retrying via POST /v1/jobs/next MUST also stay bound to `ch-redo-guard-1` and still fail with "never".
+    const taskExport = await (
+      await bindings.TASK.get(bindings.TASK.idFromName(first.taskId)).fetch(
+        new Request("https://task/export", { headers: { "x-tenant": shop.tenant } }),
+      )
+    ).json<{ attempts: { id: string; characterId?: string }[] }>();
+    const newestAttempt = taskExport.attempts.at(-1)!;
+    expect(newestAttempt.characterId).toBe("ch-redo-guard-1");
+
+    const nextWhileNever = await asSession<{ outcome?: string; reason?: string; error?: string }>(
+      owner,
+      "POST",
+      "/v1/jobs/next",
+      { taskId: first.taskId, act: "retry", pressId: "press-retry-never-1", attemptId: newestAttempt.id },
+    );
+    expect(nextWhileNever.status).toBe(200);
+    expect(nextWhileNever.body.outcome).toBe("failed");
+    expect(nextWhileNever.body.reason).toBe("never");
+
+    // Deleting the custom member refuses both redo and next retry fail-closed (404 character_not_found).
+    expect((await asSession(owner, "DELETE", "/v1/team/characters?id=ch-redo-guard-1")).status).toBe(200);
+    const redoDeleted = await asSession<{ error?: string }>(owner, "POST", "/v1/jobs/redo", {
+      taskId: first.taskId,
+      note: "Try after delete",
+    });
+    expect(redoDeleted.status).toBe(404);
+    expect(redoDeleted.body.error).toBe("character_not_found");
+
+    const afterExport = await (
+      await bindings.TASK.get(bindings.TASK.idFromName(first.taskId)).fetch(
+        new Request("https://task/export", { headers: { "x-tenant": shop.tenant } }),
+      )
+    ).json<{ attempts: { id: string }[] }>();
+    const nextDeleted = await asSession<{ error?: string }>(owner, "POST", "/v1/jobs/next", {
+      taskId: first.taskId,
+      act: "retry",
+      pressId: "press-retry-del-2",
+      attemptId: afterExport.attempts.at(-1)!.id,
+    });
+    expect(nextDeleted.status).toBe(404);
+    expect(nextDeleted.body.error).toBe("character_not_found");
+  });
+
+  it("binds WorkerPort control-plane gates to authoritative characterId so custom members never inherit built-in browser/vault/books/ask powers", async () => {
+    expect((await setFlags({ officeCloud: true, officeExternalWrites: true })).status).toBe(200);
+    const shop = await setupShop();
+    const owner = (await linkedOwner(shop)).headers;
+    await shopConsents(shop.tenant);
+
+    // Create a custom working reply member with reply_customers set to "never", and a daily_summary member.
+    expect(
+      (
+        await asSession(owner, "POST", "/v1/team/characters", {
+          character: {
+            ...draftFromPreset("sales_closer"),
+            id: "ch-port-guard-1",
+            name: "Port Guard",
+            role: "Drafts replies",
+            jobKind: "reply",
+            sentence: "Draft LINE replies",
+            neverPowers: ["reply_customers"],
+            powers: { externalWrites: "never", shellCommands: "never", spendMoney: "never" },
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await asSession(owner, "POST", "/v1/team/characters", {
+          character: {
+            ...draftFromPreset("bookkeeper"),
+            id: "ch-port-ton-1",
+            name: "Summary Guard",
+            role: "Daily summary",
+            jobKind: "daily_summary",
+            sentence: "Send daily summary",
+            powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
+          },
+        })
+      ).status,
+    ).toBe(200);
+
+    // Create a task and claim an attempt stamped with `characterId: "ch-port-guard-1"`.
+    const taskId = `worker-task-${crypto.randomUUID()}`;
+    expect(
+      (
+        await tenantCall(bindings, shop.tenant, "/index", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ tenant: shop.tenant, taskId }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await trustedTaskPut(
+          taskId,
+          {
+            id: taskId,
+            title: "Reply to customer",
+            objective: "Draft a reply",
+            state: "draft",
+            location: "cloud",
+            funding: "cloudBYOK",
+            criteria: [],
+            updatedAt: new Date().toISOString(),
+          },
+          shop.tenant,
+        )
+      ).status,
+    ).toBe(200);
+
+    const started = await startAttempt(
+      flowEnv,
+      { tenant: shop.tenant, taskId, executorId: "nam", characterId: "ch-port-guard-1", startedBy: OPS },
+      { flags: flagsOn },
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const googleEnv = {
+      ...flowEnv,
+      GOOGLE_CLIENT_ID: "fixture-google-client-id",
+      GOOGLE_CLIENT_SECRET: "fixture-google-secret-value",
+      PUBLIC_API_ORIGIN: "https://api.manut.test",
+    } as Env;
+    const port = workerPort(googleEnv, started.job, { flags: flagsOn });
+
+    // Custom member attempt MUST be refused on askSubmit (never for reply_customers, not_my_job for place_orders),
+    // askBooks (append_books), signIn, browserStep, and ask — NEVER falling back to built-in nam/ton powers.
+    const submitNeverRes = await port.askSubmit({
+      action: "send_reply",
+      signInId: "00000000-0000-0000-0000-000000000001",
+      url: "https://supplier.example/reply",
+      form: "#reply-form",
+      values: [{ field: "#msg", value: "Hi" }],
+    });
+    expect(submitNeverRes.ok).toBe(false);
+    if (!submitNeverRes.ok) expect(submitNeverRes.error).toBe("never");
+
+    const submitRes = await port.askSubmit({
+      action: "place_order",
+      signInId: "00000000-0000-0000-0000-000000000001",
+      url: "https://supplier.example/order",
+      form: "#order-form",
+      values: [{ field: "#qty", value: "1" }],
+    });
+    expect(submitRes.ok).toBe(false);
+    if (!submitRes.ok) expect(submitRes.error).toBe("not_my_job");
+
+    const booksRes = await port.askBooks("2026-11");
+    expect(booksRes.ok).toBe(false);
+    if (!booksRes.ok) expect(booksRes.error).toBe("not_my_job");
+
+    // Also prove a daily_summary custom member running under executorId: "ton" does NOT inherit Ton's append_books power!
+    const tonTaskId = `worker-task-${crypto.randomUUID()}`;
+    expect(
+      (
+        await tenantCall(bindings, shop.tenant, "/index", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ tenant: shop.tenant, taskId: tonTaskId }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await trustedTaskPut(
+          tonTaskId,
+          {
+            id: tonTaskId,
+            title: "Daily summary",
+            objective: "Draft daily summary",
+            state: "draft",
+            location: "cloud",
+            funding: "cloudBYOK",
+            criteria: [],
+            updatedAt: new Date().toISOString(),
+          },
+          shop.tenant,
+        )
+      ).status,
+    ).toBe(200);
+    const tonStarted = await startAttempt(
+      flowEnv,
+      { tenant: shop.tenant, taskId: tonTaskId, executorId: "ton", characterId: "ch-port-ton-1", startedBy: OPS },
+      { flags: flagsOn },
+    );
+    expect(tonStarted.ok).toBe(true);
+    if (tonStarted.ok) {
+      const tonPort = workerPort(googleEnv, tonStarted.job, { flags: flagsOn });
+      const tonBooksRes = await tonPort.askBooks("2026-11");
+      expect(tonBooksRes.ok).toBe(false);
+      if (!tonBooksRes.ok) expect(tonBooksRes.error).toBe("not_my_job");
+    }
+
+    const signInsRes = await port.signIns();
+    expect(signInsRes).toEqual({ ok: true, value: { signIns: [] } });
+
+    const signInRes = await port.signIn("00000000-0000-0000-0000-000000000001", "outpost-1");
+    expect(signInRes.ok).toBe(false);
+
+    const stepRes = await port.browserStep({
+      outpostId: "outpost-1",
+      kind: "open",
+      url: "https://supplier.example/order",
+    });
+    expect(stepRes.ok).toBe(false);
+
+    const askRes = await port.ask({
+      operationType: "linear.issue.create",
+      targetResourceId: "team-1",
+      payload: { title: "Escalation test" },
+    });
+    expect(askRes).toEqual({ ok: false, error: "member_not_allowed" });
+  });
+
+  it("fails closed on corrupted team.powers/team.characters during delete/save, preserves neverPowers on partial edits, and blocks night-reply allowance when Nam is never", async () => {
+    expect((await setFlags({ officeCloud: true, officeExternalWrites: true, officeRoutines: true })).status).toBe(200);
+    const shop = await setupShop();
+    const owner = (await linkedOwner(shop)).headers;
+    await shopConsents(shop.tenant);
+
+    // 1. GET /v1/team/characters sets Cache-Control: no-store.
+    const charGetRaw = await worker.fetch(
+      new Request("https://api.manut.test/v1/team/characters", { headers: owner }),
+      flowEnv,
+      createExecutionContext(),
+    );
+    expect(charGetRaw.status).toBe(200);
+    expect(charGetRaw.headers.get("cache-control")).toBe("no-store");
+
+    // 2. Partial character edit omitting `neverPowers` preserves previously stored `"never"` choices.
+    const created = await asSession<{ character: CharacterProfile }>(owner, "POST", "/v1/team/characters", {
+      character: {
+        ...draftFromPreset("sales_closer"),
+        id: "ch-preserve-1",
+        name: "Preserve Me",
+        role: "Drafts replies",
+        jobKind: "reply",
+        sentence: "Draft LINE replies",
+        powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
+      },
+    });
+    expect(created.status).toBe(200);
+    expect(
+      (
+        await asSession(owner, "POST", "/v1/team/powers", {
+          member: "ch-preserve-1",
+          power: "reply_customers",
+          answer: "never",
+        })
+      ).status,
+    ).toBe(200);
+
+    // PATCH character without `neverPowers` and with `externalWrites: "ask"` MUST still preserve `reply_customers: "never"`.
+    const patched = await asSession<{ character: CharacterProfile }>(owner, "PATCH", "/v1/team/characters", {
+      character: {
+        ...draftFromPreset("sales_closer"),
+        id: "ch-preserve-1",
+        name: "Preserve Renamed",
+        role: "Drafts replies",
+        jobKind: "reply",
+        sentence: "Draft LINE replies",
+        powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
+      },
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body.character.neverPowers).toEqual(["reply_customers"]);
+    expect(patched.body.character.powers.externalWrites).toBe("never");
+
+    // 3. Direct books-sheet (`prepareBooks`) & browser-writes (`prepareSubmit`) enforce built-in `"never"` fail-closed.
+    expect(
+      (await asSession(owner, "POST", "/v1/team/powers", { member: "ton", power: "append_books", answer: "never" })).status,
+    ).toBe(200);
+    expect(
+      (await asSession(owner, "POST", "/v1/team/powers", { member: "nam", power: "place_orders", answer: "never" })).status,
+    ).toBe(200);
+
+    const googleEnv = {
+      ...flowEnv,
+      GOOGLE_CLIENT_ID: "fixture-google-client-id",
+      GOOGLE_CLIENT_SECRET: "fixture-google-secret-value",
+      PUBLIC_API_ORIGIN: "https://api.manut.test",
+    } as Env;
+    const booksNever = await prepareBooks(
+      googleEnv,
+      { tenant: shop.tenant, taskId: "t-books", attemptId: "a-books", member: "ton" },
+      "2026-11",
+      Date.now(),
+    );
+    expect(booksNever).toEqual({ ok: false, error: "never" });
+
+    const submitNever = await prepareSubmit(
+      flowEnv,
+      { tenant: shop.tenant, taskId: "t-submit", attemptId: "a-submit", member: "nam" },
+      {
+        action: "place_order",
+        signInId: "00000000-0000-0000-0000-000000000001",
+        url: "https://supplier.example/order",
+        form: "#order-form",
+        values: [{ field: "#qty", value: "2" }],
+      },
+      Date.now(),
+    );
+    expect(submitNever).toEqual({ ok: false, error: "never" });
+
+    // 4. Night-reply standing allowance grant is refused `409 never` when Nam's `reply_customers` is `"never"`.
+    const madeRoutine = await asSession<{ routine: { id: string } }>(owner, "POST", "/v1/routines", {
+      name: "Night replies",
+      action: "reply",
+      trigger: { kind: "window", from: "21:00", to: "08:00" },
+    });
+    expect(madeRoutine.status).toBe(200);
+    expect(
+      (await asSession(owner, "POST", "/v1/team/powers", { member: "nam", power: "reply_customers", answer: "never" })).status,
+    ).toBe(200);
+    const grantBlocked = await asSession<{ error?: string }>(owner, "POST", "/v1/routines/allowance", {
+      routineId: madeRoutine.body.routine.id,
+      scope: "order_status_reply",
+    });
+    expect(grantBlocked.status).toBe(409);
+    expect(grantBlocked.body.error).toBe("never");
+
+    // 5. Corrupted per-member team.powers refuses PATCH character save with 503 powers_unavailable.
+    const stub = bindings.TENANT.get(bindings.TENANT.idFromName(`t:${shop.tenant}`));
+    await runInDurableObject(stub, async (_instance, state) => {
+      const key = `routines:${encodeURIComponent(shop.tenant)}`;
+      const current = state.storage.kv.get<Record<string, unknown>>(key)!;
+      const team = current.team as Record<string, unknown>;
+      state.storage.kv.put(key, {
+        ...current,
+        team: {
+          ...team,
+          powers: { "ch-preserve-1": { never: [], allowed: ["reply_customers"] } },
+        },
+      });
+    });
+    const saveCorruptPerMember = await asSession<{ error?: string }>(owner, "PATCH", "/v1/team/characters", {
+      character: {
+        ...draftFromPreset("sales_closer"),
+        id: "ch-preserve-1",
+        name: "Overwrite Attempt",
+        role: "Drafts replies",
+        jobKind: "reply",
+      },
+    });
+    expect(saveCorruptPerMember.status).toBe(503);
+    expect(saveCorruptPerMember.body.error).toBe("powers_unavailable");
+
+    // 6. Corrupted non-record `team.powers` refuses DELETE /v1/team/characters with 503 AND does NOT wipe `team.powers`.
+    await runInDurableObject(stub, async (_instance, state) => {
+      const key = `routines:${encodeURIComponent(shop.tenant)}`;
+      const current = state.storage.kv.get<Record<string, unknown>>(key)!;
+      const team = current.team as Record<string, unknown>;
+      state.storage.kv.put(key, {
+        ...current,
+        team: { ...team, powers: "tampered" },
+      });
+    });
+    const delCorrupt = await asSession<{ error?: string }>(owner, "DELETE", "/v1/team/characters?id=ch-preserve-1");
+    expect(delCorrupt.status).toBe(503);
+    expect(delCorrupt.body.error).toBe("powers_unavailable");
+    // Confirm workspace-wide `team.powers` lock is STILL intact after refused delete (never failed open!).
+    const stillCorrupt = await asSession<{ error?: string }>(owner, "GET", "/v1/team/powers?member=nam");
+    expect(stillCorrupt.status).toBe(503);
+    expect(stillCorrupt.body.error).toBe("powers_unavailable");
+
+    // 7. Corrupted non-array `team.characters` and malformed character objects fail closed cleanly without throwing TypeError.
+    expect(characterContextForWorker({ characters: {} as unknown as CharacterProfile[] }, "ch-x")).toEqual({
+      ok: false,
+      reason: "powers_unavailable",
+    });
+    expect(
+      characterContextForWorker(
+        { characters: [{ id: "ch-malformed-1", name: "Broken", connectors: null } as unknown as CharacterProfile] },
+        "ch-malformed-1",
+      ),
+    ).toEqual({ ok: false, reason: "invalid_character" });
+    await runInDurableObject(stub, async (_instance, state) => {
+      const key = `routines:${encodeURIComponent(shop.tenant)}`;
+      const current = state.storage.kv.get<Record<string, unknown>>(key)!;
+      const team = current.team as Record<string, unknown>;
+      state.storage.kv.put(key, { ...current, team: { ...team, characters: {} } });
+    });
+    const badCharsGet = await asSession<{ error?: string }>(owner, "GET", "/v1/team/characters");
+    expect(badCharsGet.status).toBe(503);
+    expect(badCharsGet.body.error).toBe("powers_unavailable");
   });
 });

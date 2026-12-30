@@ -526,6 +526,11 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   // `not_connected`) stay its own; these are for the audit log.
   not_my_job: "That job belongs to another member of the team.",
   not_connected: "The workspace had nothing connected for that job, or the sign-in was not in the vault.",
+  never: "The owner set that power to Never for this team member.",
+  powers_unavailable: "The team member's powers could not be read safely, so nothing ran.",
+  connector_not_allowed: "That channel or connection is outside what this team member may use.",
+  job_not_allowed: "That team member is not set up to run that kind of job.",
+  member_cannot_work: "That team member can talk in chat and does not run jobs yet.",
   kind_mismatch: "The write and the member's rules disagreed about what kind of approval it needs, so nobody was asked.",
   unknown_member: "The team member is not one the rules know.",
   unknown_capability: "The job is not one the rules know.",

@@ -590,7 +590,12 @@ function ShopTeam({ shop }: { shop: string | null }) {
       setAccessNotice(null);
     }
   }, [accessSnapshot]);
-  useFocusBack(viewing !== null && specialistOrigin === null, () => document.querySelector<HTMLElement>(`[data-testid="team-${viewed.current}"]`));
+  useFocusBack(
+    viewing !== null && specialistOrigin === null,
+    () =>
+      document.querySelector<HTMLElement>(`[data-testid="team-${viewed.current}"]`) ??
+      document.querySelector<HTMLElement>(`[data-testid="team-char-open-${viewed.current}"]`),
+  );
   // Members added with "Later" on the sign-in step in this session, plus the workspace's vault sign-ins so "Needs LINE" persists
   // across visits whenever a connection-backed member has no working sign-in.
   const [laterAdded, setLaterAdded] = useState<ReadonlySet<string>>(() => new Set());
@@ -1065,6 +1070,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const studioReq = useStudioRequest();
   const [studio, setStudio] = useState<{ open: boolean; editing: CharacterProfile | null }>({ open: false, editing: null });
   const [fromSentence, setFromSentence] = useState<{ open: boolean; initial: string }>({ open: false, initial: "" });
+  // Close open one-sentence modal whenever workspace changes so it never retargets another shop mid-edit.
+  useEffect(() => {
+    setFromSentence({ open: false, initial: "" });
+  }, [shop]);
   useEffect(() => {
     if (!studioReq) return;
     const req = consumeStudioRequest();
@@ -1078,6 +1087,31 @@ function ShopTeam({ shop }: { shop: string | null }) {
   }, [studioReq, characters, helped]);
 
   const viewedCharacter = viewing ? (characters.find((c) => c.id === viewing) ?? null) : null;
+  const viewedCharacterId = viewedCharacter?.id ?? null;
+  const handleUpdateCustomPower = useCallback(
+    async (power: string, answer: "ask" | "never") => {
+      if (!viewedCharacterId) return { ok: false, error: t("powers.notChanged") };
+      try {
+        const updated = await updateCharacterPower(charShop, viewedCharacterId, power, answer);
+        if (!updated.ok) return { ok: false, error: t("powers.notChanged") };
+        return { ok: true, never: updated.character.neverPowers ?? [] };
+      } catch {
+        return { ok: false, error: t("powers.notChanged") };
+      }
+    },
+    [charShop, viewedCharacterId],
+  );
+  const closeFromSentence = useCallback(() => {
+    setFromSentence({ open: false, initial: "" });
+    queueMicrotask(() => {
+      if (!document.activeElement || document.activeElement === document.body) {
+        (
+          document.querySelector<HTMLElement>('[data-testid="team-sentence-open"]') ??
+          document.querySelector<HTMLElement>('[data-testid="team-add"]')
+        )?.focus();
+      }
+    });
+  }, []);
   const effectiveViewedMember = viewedMember ?? (viewedCharacter
     ? {
         name: viewedCharacter.id,
@@ -1208,13 +1242,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
           specialist={viewedCharacter ? null : specialistPanel}
           customMember={viewedCharacter}
           {...(viewedCharacter && !helped && canCustomMemberWork(viewedCharacter)
-            ? {
-                onUpdateCustomPower: async (power, answer) => {
-                  const updated = await updateCharacterPower(charShop, viewedCharacter.id, power, answer);
-                  if (!updated.ok) return { ok: false, error: t("powers.notChanged") };
-                  return { ok: true, never: updated.character.neverPowers ?? [] };
-                },
-              }
+            ? { onUpdateCustomPower: handleUpdateCustomPower }
             : {})}
           {...(!viewedCharacter && effectiveViewedMember.name !== BUDDY && !helped ? { onEditLook: () => openLook(effectiveViewedMember.name) } : {})}
           {...(viewedCharacter && !helped
@@ -1325,7 +1353,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
           shopId={charShop}
           existingNames={[...rows.map((r) => r.displayName), ...characters.map((c) => c.name)]}
           initialSentence={fromSentence.initial}
-          onClose={() => setFromSentence({ open: false, initial: "" })}
+          onClose={closeFromSentence}
           onCreated={(created) => {
             setFromSentence({ open: false, initial: "" });
             setViewing(created.id);

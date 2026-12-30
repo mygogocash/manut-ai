@@ -392,13 +392,13 @@ function isMember(value: unknown): value is WorkerMember {
 export function isPowerEditableMember(team: Team, member: unknown): member is string {
   if (isMember(member)) return true;
   if (!isCharacterId(member)) return false;
-  return (team.characters ?? []).some((c) => c.id === member && canCustomMemberWork(c));
+  if (!Array.isArray(team.characters)) return false;
+  return team.characters.some((c) => isRecord(c) && c.id === member && canCustomMemberWork(c));
 }
 
 /// Resolves the shop's effective roster and fail-closed `MemberChoices` for `memberId` (items 386a/386b).
-/// Returns `{ ok: false, reason: "powers_unavailable" }` whenever stored `team.powers` or `team.powers[memberId]` is
-/// malformed, oversized, or carries unexpected keys (such as an injected `allowed` field). For custom working members,
-/// merges both `team.powers[memberId]` and the character's structured safety flags (`powers` / `neverPowers`) fail-closed.
+/// Returns `{ ok: false, reason: "powers_unavailable" }` whenever stored `team.powers`, `team.powers[memberId]`, or
+/// `team.characters` is malformed, oversized, or carries unexpected keys (such as an injected `allowed` field).
 export function resolveMemberPowerState(
   team: Team,
   memberId: string,
@@ -407,6 +407,9 @@ export function resolveMemberPowerState(
   | { readonly ok: true; readonly roster: Roster; readonly choices: MemberChoices }
   | { readonly ok: false; readonly reason: "powers_unavailable" } {
   if (team.powers !== undefined && !isRecord(team.powers)) {
+    return { ok: false, reason: "powers_unavailable" };
+  }
+  if (team.characters !== undefined && !Array.isArray(team.characters)) {
     return { ok: false, reason: "powers_unavailable" };
   }
   const rawChoices = team.powers !== undefined && Object.hasOwn(team.powers, memberId)
@@ -418,7 +421,7 @@ export function resolveMemberPowerState(
   const customMembers = team.characters ?? [];
   const roster = rosterWithCustomMembers(customMembers);
   const resolvedCharacter =
-    character ?? (isCharacterId(memberId) ? customMembers.find((c) => c.id === memberId) : undefined);
+    character ?? (isCharacterId(memberId) ? customMembers.find((c) => isRecord(c) && c.id === memberId) : undefined);
 
   if (resolvedCharacter && canCustomMemberWork(resolvedCharacter)) {
     const mergedNever = mergeCharacterPowersToNever(
@@ -516,6 +519,9 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
     }
     if (route === "GET /routines/team/characters") {
       const state = readState(kv, tenant);
+      if (state.team.characters !== undefined && !Array.isArray(state.team.characters)) {
+        return json({ error: "powers_unavailable" }, 503);
+      }
       return json({ characters: state.team.characters ?? [] });
     }
     if (route === "GET /routines/team/powers") {
@@ -818,6 +824,11 @@ const WRITES: Readonly<Record<string, Write>> = {
       if (trigger.kind !== "window" || trigger.from !== body.from || trigger.to !== body.to) return refuse(409, "window_changed");
     }
     if (activeAllowance(before)) return changed(kv, tenant, state, before);
+    // Refuse granting a night-reply standing allowance when the member's `reply_customers` power is set to "never"
+    // or when stored power state is corrupted (item 386b fail-closed).
+    const powerState = resolveMemberPowerState(state.team, before.member);
+    if (!powerState.ok) return refuse(503, powerState.reason);
+    if (powerState.choices.never.includes("reply_customers")) return refuse(409, "never");
     const granted = grantAllowance({ id: `alw-${crypto.randomUUID()}`, routine: before, role, grantedBy, now: nowMs });
     if (!granted.ok) {
       return granted.refused === "not_permitted" ? refuse(403, "owner_only")
@@ -1087,9 +1098,27 @@ const WRITES: Readonly<Record<string, Write>> = {
     const checked = validateCharacter(body.character, nowMs);
     if (!checked.ok) return { status: 400, body: { error: checked.reason, ...(checked.field ? { field: checked.field } : {}) } };
     const state = readState(kv, tenant);
+    if (state.team.characters !== undefined && !Array.isArray(state.team.characters)) {
+      return refuse(503, "powers_unavailable");
+    }
+    if (state.team.powers !== undefined && !isRecord(state.team.powers)) {
+      return refuse(503, "powers_unavailable");
+    }
     const list = state.team.characters ? [...state.team.characters] : [];
-    const index = list.findIndex((c) => c.id === checked.character.id);
+    const index = list.findIndex((c) => isRecord(c) && c.id === checked.character.id);
     if (body.requireExisting === true && index === -1) return refuse(404, "not_found");
+    // Fail closed if an existing per-member power entry for this character is corrupted instead of silently overwriting it.
+    const existingRawPower =
+      state.team.powers !== undefined && Object.hasOwn(state.team.powers, checked.character.id)
+        ? (state.team.powers as Record<string, unknown>)[checked.character.id]
+        : undefined;
+    const existingPowerParsed = parseStoredMemberChoices(existingRawPower);
+    if (!existingPowerParsed.ok) return refuse(503, "powers_unavailable");
+
+    const rawCharacterObj = isRecord(body.character) ? body.character : {};
+    const explicitNeverPowers = rawCharacterObj.neverPowers !== undefined;
+    const previousNever = index !== -1 ? (list[index]?.neverPowers ?? []) : [];
+
     let saved = checked.character;
     if (index === -1) {
       if (list.length >= MAX_CHARACTERS_PER_WORKSPACE) {
@@ -1105,18 +1134,24 @@ const WRITES: Readonly<Record<string, Write>> = {
       saved = { ...saved, updatedAt: Math.max(saved.updatedAt, current.updatedAt + 1) };
       list[index] = saved;
     }
-    if (state.team.powers !== undefined && !isRecord(state.team.powers)) {
-      return refuse(503, "powers_unavailable");
-    }
     const nextPowers: Record<string, MemberChoices> =
       state.team.powers !== undefined ? { ...state.team.powers } : {};
     if (canCustomMemberWork(saved)) {
-      const mergedNever = mergeCharacterPowersToNever(
-        capabilitiesForJobKind(saved.jobKind),
-        saved.powers,
-        saved.neverPowers,
-      );
-      saved = { ...saved, neverPowers: [...mergedNever] };
+      const caps = capabilitiesForJobKind(saved.jobKind);
+      // When an existing working member is edited without explicitly supplying `neverPowers`, preserve previously
+      // stored `"never"` choices conservatively so profile edits never silently widen powers back to `"ask"`.
+      const carriedNever =
+        index !== -1 && !explicitNeverPowers
+          ? [...existingPowerParsed.choices.never, ...previousNever]
+          : (saved.neverPowers ?? []);
+      const mergedNever = mergeCharacterPowersToNever(caps, saved.powers, carriedNever);
+      const writeIds = caps.filter((c) => c.access === "write").map((c) => c.id);
+      const allWritesBlocked = writeIds.every((wid) => mergedNever.includes(wid));
+      saved = {
+        ...saved,
+        neverPowers: [...mergedNever],
+        powers: { ...saved.powers, externalWrites: allWritesBlocked ? "never" : "ask" },
+      };
       list[index === -1 ? list.length - 1 : index] = saved;
       nextPowers[saved.id] = { never: [...mergedNever] };
     } else {
@@ -1134,15 +1169,28 @@ const WRITES: Readonly<Record<string, Write>> = {
   },
 
   /// `{ id }`: removes one custom AI character by ID from `team.characters`, drops any stored per-member powers for it,
-  /// and records its ID in the audit log.
+  /// and records its ID in the audit log. Fails closed if `team.characters` or `team.powers` is corrupted.
   "POST /routines/team/characters/delete": (kv, tenant, body, actor) => {
     const id = body.id;
     if (!isCharacterId(id)) return refuse(400, "invalid_id");
     const state = readState(kv, tenant);
+    if (state.team.characters !== undefined && !Array.isArray(state.team.characters)) {
+      return refuse(503, "powers_unavailable");
+    }
+    if (state.team.powers !== undefined && !isRecord(state.team.powers)) {
+      return refuse(503, "powers_unavailable");
+    }
+    const existingRawPower =
+      state.team.powers !== undefined && Object.hasOwn(state.team.powers, id)
+        ? (state.team.powers as Record<string, unknown>)[id]
+        : undefined;
+    if (!parseStoredMemberChoices(existingRawPower).ok) {
+      return refuse(503, "powers_unavailable");
+    }
     const list = state.team.characters ?? [];
-    if (!list.some((c) => c.id === id)) return refuse(404, "not_found");
+    if (!list.some((c) => isRecord(c) && c.id === id)) return refuse(404, "not_found");
     const next = list.filter((c) => c.id !== id);
-    const nextPowers = state.team.powers && isRecord(state.team.powers) ? { ...state.team.powers } : undefined;
+    const nextPowers = state.team.powers !== undefined ? { ...state.team.powers } : undefined;
     if (nextPowers) delete nextPowers[id];
     state.team = {
       ...state.team,
@@ -1176,10 +1224,14 @@ const WRITES: Readonly<Record<string, Write>> = {
       [member]: next.choices,
     };
     let nextCharacters = state.team.characters;
-    if (isCharacterId(member) && state.team.characters) {
+    if (isCharacterId(member) && Array.isArray(state.team.characters)) {
       nextCharacters = state.team.characters.map((c) => {
         if (c.id !== member || !canCustomMemberWork(c)) return c;
-        const nextExternalWrites: "ask" | "never" = next.choices.never.length > 0 ? "never" : "ask";
+        const writeIds = capabilitiesForJobKind(c.jobKind)
+          .filter((cap) => cap.access === "write")
+          .map((cap) => cap.id);
+        const allWritesBlocked = writeIds.every((wid) => next.choices.never.includes(wid));
+        const nextExternalWrites: "ask" | "never" = allWritesBlocked ? "never" : "ask";
         return {
           ...c,
           neverPowers: [...next.choices.never],

@@ -34,6 +34,7 @@ export {
 export { isCharacterId, isCharacterJobKind, makeCharacterId, sanitizeCharacter, validateCharacter } from "./validate";
 export { CHARACTER_PRESETS, draftFromPreset, type CharacterPreset } from "./presets";
 export {
+  jobTemplateSeed,
   proposeMemberFromSentence,
   type MemberSentenceProposal,
   type MemberSentenceProposalResult,

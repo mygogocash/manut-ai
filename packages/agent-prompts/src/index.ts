@@ -268,7 +268,34 @@ function isAskOrNever(value: unknown): value is "ask" | "never" {
 }
 
 function usableCharacterInput(c: CharacterPromptInput, mask: (text: string) => string): boolean {
-  if (!c || typeof c !== "object" || !c.soul || typeof c.soul !== "object" || !c.powers || typeof c.powers !== "object") {
+  if (
+    !c ||
+    typeof c !== "object" ||
+    typeof c.name !== "string" ||
+    typeof c.role !== "string" ||
+    (c.sentence !== undefined && typeof c.sentence !== "string") ||
+    !c.soul ||
+    typeof c.soul !== "object" ||
+    typeof c.soul.persona !== "string" ||
+    typeof c.soul.boundaries !== "string" ||
+    !c.powers ||
+    typeof c.powers !== "object" ||
+    !Array.isArray(c.skills) ||
+    !Array.isArray(c.connectors)
+  ) {
+    return false;
+  }
+  if (
+    !c.skills.every((s) => typeof s === "string") ||
+    !c.connectors.every(
+      (conn) =>
+        conn !== null &&
+        typeof conn === "object" &&
+        typeof conn.id === "string" &&
+        typeof conn.kind === "string" &&
+        typeof conn.label === "string",
+    )
+  ) {
     return false;
   }
   if (

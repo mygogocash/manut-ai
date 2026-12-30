@@ -114,11 +114,15 @@ export function powerSentence(id: string, answer: PowerAnswer, displayName: stri
 /** Validates a `team.powers` or `team.setPower` reply for `member`: requires an object with exact matching `member`,
  *  an array `never` of strings, and length `<= MAX_NEVER_POWERS`. Returns null on any mismatch so callers fail closed. */
 export function parseMemberPowers(raw: unknown, member: string): string[] | null {
-  if (!raw || typeof raw !== "object") return null;
-  const rec = raw as { member?: unknown; never?: unknown };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const keys = Object.keys(rec);
+  if (keys.length !== 2 || !Object.hasOwn(rec, "member") || !Object.hasOwn(rec, "never")) return null;
   if (rec.member !== member) return null;
   if (!Array.isArray(rec.never) || rec.never.length > MAX_NEVER_POWERS) return null;
-  if (!rec.never.every((item): item is string => typeof item === "string")) return null;
+  if (!rec.never.every((item): item is string => typeof item === "string" && item.length > 0 && item.length <= 64)) {
+    return null;
+  }
   return [...neverOf(rec)];
 }
 

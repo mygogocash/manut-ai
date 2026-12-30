@@ -273,6 +273,7 @@ async function teamHold(
   if (!routines) return undefined;
   if (characterId !== undefined) {
     if (routines.team.paused) return "team_paused";
+    if (routines.team.characters !== undefined && !Array.isArray(routines.team.characters)) return undefined;
     const found = (routines.team.characters ?? []).find((c) => c.id === characterId);
     return found && canCustomMemberWork(found) ? null : "member_off";
   }
@@ -357,6 +358,7 @@ export async function startAttempt(
   if (capSatang === null) return { ok: false, status: 503, error: "meter_unavailable" };
   const claimed = await taskCall(env, tenant, taskId, "/attempts", { method: "POST", body: {
     executorId: input.executorId,
+    ...(input.characterId !== undefined ? { characterId: input.characterId } : {}),
     inputRevision: `rev:${doc.rev}`,
     ...(input.maxActiveSeconds !== undefined ? { maxActiveSeconds: input.maxActiveSeconds } : {}),
     ...(input.after ? { after: input.after.attemptId, press: input.after.press } : {}),
@@ -491,8 +493,10 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
     if (refused) return refused;
     const live = await beat();
     if (!live.ok) return live;
+    // Bind control-plane browser, vault, and Google Sheets gates to the task object's authoritative custom member
+    // identity (`characterId`) whenever set, so a custom member never inherits built-in `nam`/`pim`/`ton` privileges.
     return { ok: true, value: { tenant: job.tenant, taskId: job.taskId, attemptId: job.attemptId,
-      member: live.value.executorId } };
+      member: live.value.characterId ?? live.value.executorId } };
   };
 
   return {
@@ -538,6 +542,9 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
     async ask(proposed) {
       const refused = await gate(true);
       if (refused) return refused;
+      const live = await beat();
+      if (!live.ok) return live;
+      if (live.value.characterId !== undefined) return { ok: false, error: "member_not_allowed" };
       const provider = PROVIDER_OF[proposed.operationType];
       if (!provider) return { ok: false, error: "unsupported_operation" };
       const grant = await liveGrant(env, job.tenant, provider, proposed.targetResourceId);

@@ -77,19 +77,32 @@ const LENGTH_HINT: Readonly<Record<AnswerLength, string>> = {
   detailed: "Length preference: thorough with clear steps and reasoning.",
 };
 
-/** Neutralizes angle-bracket fence delimiters and common chat-template control tokens inside untrusted persona data. */
+/** Neutralizes ASCII and full-width angle-bracket fence delimiters and chat-template control tokens inside untrusted persona data. */
 const spreadFences = (text: string): string =>
   text
+    .replace(/\uFF1C/g, "<")
+    .replace(/\uFF1E/g, ">")
+    .replace(/\uFF5C/g, "|")
+    .replace(/\uFF3B/g, "[")
+    .replace(/\uFF3D/g, "]")
     .replace(/<{3,}|>{3,}/g, (run) => [...run].join(" "))
     .replace(/<\|/g, "< |")
     .replace(/\|>/g, "| >")
-    .replace(/\[\/?INST\]/gi, "[inst]")
-    .replace(/<<\/?SYS>>/gi, "< < sys > >");
+    .replace(/\[(\/?)INST\]/gi, "[ $1inst ]")
+    .replace(/<<(\/?)SYS>>/gi, "< < $1sys > >");
+
+function clipCodePoints(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  const points = [...text];
+  return points.length <= maxChars ? text : points.slice(0, maxChars).join("");
+}
 
 function safeText(raw: string, mask?: (text: string) => string, singleLine = false, maxChars?: number): string {
-  const normalized = normalizeAnswerInstructions(mask ? mask(raw) : raw);
-  const flat = singleLine ? normalized.replace(/\s+/g, " ").trim() : normalized;
-  const bounded = maxChars !== undefined ? [...flat].slice(0, maxChars).join("").trim() : flat;
+  // Normalize BEFORE masking so zero-width/tag separators cannot split secrets past `mask`, then normalize again.
+  const preNormalized = normalizeAnswerInstructions(raw);
+  const masked = mask ? normalizeAnswerInstructions(mask(preNormalized)) : preNormalized;
+  const flat = singleLine ? masked.replace(/\s+/g, " ").trim() : masked;
+  const bounded = maxChars !== undefined ? clipCodePoints(flat, maxChars).trim() : flat;
   return spreadFences(bounded);
 }
 
@@ -168,8 +181,8 @@ export function buildCharacterSystemPrompt(
   options: CharacterPromptOptions = {},
 ): string {
   const maxChars = Math.min(options.maxChars ?? MAX_CHARACTER_PROMPT_CHARS, MAX_CHARACTER_PROMPT_CHARS);
-  const shopName = options.shopName ? safeText(options.shopName, options.mask, true) : "";
-  const shopSells = options.shopSells ? safeText(options.shopSells, options.mask, true) : "";
+  const shopName = options.shopName ? safeText(options.shopName, options.mask, true, 120) : "";
+  const shopSells = options.shopSells ? safeText(options.shopSells, options.mask, true, 160) : "";
   const shopLine = shopName
     ? `You are working inside ${shopSells ? `${shopName}, whose work is ${shopSells}` : shopName}.`
     : "You are working inside Manut AI.";
@@ -188,6 +201,39 @@ export function buildCharacterSystemPrompt(
     );
   }
 
-  const full = [...head, ...characterPromptLines(character, options.mask)].join("\n");
-  return full.length <= maxChars ? full : full.slice(0, maxChars);
+  const headText = head.join("\n");
+  const fullLines = [...head, ...characterPromptLines(character, options.mask)];
+  const full = fullLines.join("\n");
+  if ([...full].length <= maxChars) return full;
+
+  // Clip untrusted persona/boundaries inside their fence blocks so closing fence markers are NEVER truncated off
+  // and UTF-16 surrogate pairs are never split.
+  const withoutExtras: CharacterPromptInput = {
+    ...character,
+    skills: [],
+    connectors: [],
+  };
+  const compact = [...head, ...characterPromptLines(withoutExtras, options.mask)].join("\n");
+  if ([...compact].length <= maxChars) return compact;
+
+  const emptySoul: CharacterPromptInput = {
+    name: withoutExtras.name,
+    role: withoutExtras.role,
+    soul: { ...character.soul, persona: "", boundaries: "" },
+    skills: [],
+    connectors: [],
+    powers: withoutExtras.powers,
+  };
+  const skeleton = [...head, ...characterPromptLines(emptySoul, options.mask)].join("\n");
+  const budget = Math.max(0, maxChars - [...skeleton].length - 16);
+  if (budget > 0) {
+    const trimmedPersona = clipCodePoints(character.soul.persona, budget);
+    const bounded = [
+      ...head,
+      ...characterPromptLines({ ...emptySoul, soul: { ...emptySoul.soul, persona: trimmedPersona } }, options.mask),
+    ].join("\n");
+    if ([...bounded].length <= maxChars) return bounded;
+  }
+  if ([...skeleton].length <= maxChars) return skeleton;
+  return clipCodePoints(headText, maxChars);
 }

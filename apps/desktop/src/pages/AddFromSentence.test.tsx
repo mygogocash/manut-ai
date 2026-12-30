@@ -194,4 +194,62 @@ describe("AddFromSentenceCard (item 386b)", () => {
     expect(lineHeights.length).toBeGreaterThan(0);
     expect(lineHeights.every((lh) => lh >= 1.4)).toBe(true);
   });
+
+  it("refreshes soul/skills when changing job in step 2, shows draftOnlyNote, links textarea aria-describedby, and resets on shop change", async () => {
+    const created: CharacterProfile[] = [];
+    act(() =>
+      root.render(
+        <AddFromSentenceCard
+          shopId="shop-a"
+          existingNames={[]}
+          onClose={() => {}}
+          onCreated={(c) => created.push(c)}
+        />,
+      ),
+    );
+
+    const input = host.querySelector<HTMLTextAreaElement>('[data-testid="afs-input"]')!;
+    expect(input.getAttribute("aria-describedby")).toBeTruthy();
+
+    // Draft-only reply sentence shows honest draft-only note and keeps reply drafting usable.
+    act(() => setValue(input, "Named Kanya, draft replies to customers on LINE, draft only and never send"));
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="afs-preview-btn"]')!.click());
+    expect(host.querySelector('[data-testid="afs-draft-only-note"]')).not.toBeNull();
+
+    // Clearing Name updates confirm button cleanly to "Add member" instead of stale proposal name.
+    const nameInput = host.querySelector<HTMLInputElement>('[data-testid="afs-name"]')!;
+    act(() => setValue(nameInput, ""));
+    const blankBtnText = host.querySelector('[data-testid="afs-confirm"]')?.textContent ?? "";
+    expect(blankBtnText).toContain("Add member");
+    expect(blankBtnText).not.toContain("Kanya");
+    act(() => setValue(nameInput, "Kanya"));
+
+    // Switching job from reply -> price_sheet updates soul/skills so no stale reply skills persist.
+    const jobSel = host.querySelector<HTMLSelectElement>('[data-testid="afs-job-select"]')!;
+    act(() => setValue(jobSel, "price_sheet"));
+    expect(host.querySelector('[data-testid="afs-draft-only-note"]')).toBeNull();
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="afs-confirm"]')!.click());
+    await flush();
+
+    expect(created).toHaveLength(1);
+    expect(created[0].jobKind).toBe("price_sheet");
+    expect(created[0].skills).toContain("Price lists");
+    expect(created[0].skills).not.toContain("Customer replies");
+    expect(created[0].soul.boundaries).not.toContain("before replying to any customer");
+
+    // Switching shopId while on Step 2 resets cleanly back to Step 1.
+    act(() =>
+      root.render(
+        <AddFromSentenceCard
+          shopId="shop-b"
+          existingNames={[]}
+          onClose={() => {}}
+          onCreated={() => {}}
+        />,
+      ),
+    );
+    expect(host.querySelector('[data-testid="afs-preview"]')).toBeNull();
+    expect(host.querySelector('[data-testid="afs-input"]')).not.toBeNull();
+  });
 });

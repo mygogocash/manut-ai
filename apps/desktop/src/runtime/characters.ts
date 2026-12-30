@@ -13,6 +13,7 @@ import {
   draftFromPreset,
   isCharacterId,
   isCharacterJobKind,
+  jobTemplateSeed,
   proposeMemberFromSentence,
   sanitizeCharacter,
   validateCharacter,
@@ -47,6 +48,7 @@ export {
   draftFromPreset,
   isCharacterId,
   isCharacterJobKind,
+  jobTemplateSeed,
   proposeMemberFromSentence,
   sanitizeCharacter,
   validateCharacter,
@@ -306,7 +308,9 @@ export async function updateCharacterPower(
     rosterMemberForCustom({ id: existing.id, jobKind: existing.jobKind }),
   ]);
   if (!next.ok) return { ok: false, reason: "invalid_power", field: "powers" };
-  const nextExternalWrites: WriteChoice = next.choices.never.length > 0 ? "never" : "ask";
+  const writeIds = caps.filter((c) => c.access === "write").map((c) => c.id);
+  const allWritesBlocked = writeIds.every((wid) => next.choices.never.includes(wid));
+  const nextExternalWrites: WriteChoice = allWritesBlocked ? "never" : "ask";
   return saveCharacter(shopId, {
     ...existing,
     neverPowers: [...next.choices.never],

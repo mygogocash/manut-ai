@@ -246,7 +246,7 @@ describe("TeamMailService guards (item 385b)", () => {
     expect(refuseMemberApproval({ kind: "agent" })).toEqual({ ok: false, reason: "member_cannot_approve" });
     expect(refuseMemberApproval({ kind: "bot" })).toEqual({ ok: false, reason: "member_cannot_approve" });
     expect(refuseMemberApproval({ kind: "" })).toEqual({ ok: false, reason: "member_cannot_approve" });
-    for (const bare of ["nam", "pim", "ton", "kit", "manut", "buddy", "TON", "bot:helper", ""]) {
+    for (const bare of ["nam", "pim", "ton", "kit", "manut", "buddy", "TON", "bot:helper", "ch-mali-1", "CH-PLOY-2", ""]) {
       expect(refuseMemberApproval({ kind: "person", role: "owner", decidedBy: bare })).toEqual({
         ok: false,
         reason: "member_cannot_approve",

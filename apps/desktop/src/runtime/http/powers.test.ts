@@ -124,6 +124,9 @@ describe("teamPowerHandlers (items 386a / 386b)", () => {
     for (const bad of [
       { member: "pim", never: [] },
       { member: "nam", never: "reply_customers" },
+      { member: "nam", never: [""] },
+      { member: "nam", never: ["a".repeat(65)] },
+      { member: "nam", never: [], allowed: ["reply_customers"] },
       { member: "nam", never: Array.from({ length: MAX_NEVER_POWERS + 1 }, () => "reply_customers") },
     ]) {
       const malformed = makeLink({

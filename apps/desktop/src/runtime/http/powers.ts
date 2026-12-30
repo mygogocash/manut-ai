@@ -17,10 +17,15 @@ function isObj(v: unknown): v is Record<string, unknown> {
 }
 
 function decodePowers(json: unknown, member: string): MemberPowers | null {
-  if (!isObj(json) || json.member !== member || !Array.isArray(json.never) || json.never.length > MAX_NEVER_POWERS) {
+  if (!isObj(json)) return null;
+  const keys = Object.keys(json);
+  if (keys.length !== 2 || !Object.hasOwn(json, "member") || !Object.hasOwn(json, "never")) return null;
+  if (json.member !== member || !Array.isArray(json.never) || json.never.length > MAX_NEVER_POWERS) {
     return null;
   }
-  if (!json.never.every((item): item is string => typeof item === "string")) return null;
+  if (!json.never.every((item): item is string => typeof item === "string" && item.length > 0 && item.length <= 64)) {
+    return null;
+  }
   return { member, never: [...json.never] };
 }
 

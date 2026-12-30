@@ -196,4 +196,145 @@ describe("MemberPage custom members (item 386b)", () => {
     );
     expect(host.querySelectorAll('[role="radiogroup"], [role="radio"]')).toHaveLength(0);
   });
+
+  it("syncs custom working member powers via team.powers / team.setPower when a runtime client is connected and mirrors locally", async () => {
+    const calls: { op: string; params: Record<string, unknown> }[] = [];
+    const client = {
+      request: vi.fn(async (op: string, params: Record<string, unknown>) => {
+        calls.push({ op, params });
+        if (op === "team.powers") return { member: workingCustom.id, never: [] };
+        if (op === "team.setPower") return { member: workingCustom.id, never: ["reply_customers"] };
+        throw new Error(`unexpected ${op}`);
+      }),
+    };
+    const onUpdateCustomPower = vi.fn(async () => ({ ok: true, never: ["reply_customers"] }));
+
+    act(() =>
+      root.render(
+        <MemberPage
+          shop="shop-own"
+          switching={false}
+          row={{ name: workingCustom.id, displayName: workingCustom.name, role: workingCustom.role, status: "idle" }}
+          customMember={workingCustom}
+          powersClient={client as never}
+          onUpdateCustomPower={onUpdateCustomPower}
+          onBack={() => {}}
+          onMessage={() => {}}
+        />,
+      ),
+    );
+    await flush();
+
+    expect(calls).toEqual([{ op: "team.powers", params: { member: workingCustom.id, shop: "shop-own" } }]);
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="member-power-reply_customers-never"]')!.click());
+    await flush();
+
+    expect(calls).toContainEqual({
+      op: "team.setPower",
+      params: { member: workingCustom.id, power: "reply_customers", answer: "never", shop: "shop-own" },
+    });
+    expect(onUpdateCustomPower).toHaveBeenCalledWith("reply_customers", "never");
+    expect(
+      host.querySelector('[data-testid="member-power-reply_customers-never"]')?.getAttribute("aria-checked"),
+    ).toBe("true");
+  });
+
+  it("preserves live announcements, inline errors, and in-flight lock across parent re-renders with new closures and catches rejections", async () => {
+    let resolveSave!: (v: { ok: boolean; never?: readonly string[]; error?: string }) => void;
+    const firstUpdater = vi.fn(
+      () => new Promise<{ ok: boolean; never?: readonly string[]; error?: string }>((r) => { resolveSave = r; }),
+    );
+    act(() =>
+      root.render(
+        <MemberPage
+          shop="shop-own"
+          switching={false}
+          row={{ name: workingCustom.id, displayName: workingCustom.name, role: workingCustom.role, status: "idle" }}
+          customMember={workingCustom}
+          onUpdateCustomPower={firstUpdater}
+          onBack={() => {}}
+          onMessage={() => {}}
+          nowMs={1000}
+        />,
+      ),
+    );
+    await flush();
+
+    // Click Never (in-flight), then simulate a 5s TeamPage tick recreating onUpdateCustomPower & customMember references.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="member-power-reply_customers-never"]')!.click());
+    const secondUpdater = vi.fn(async () => ({ ok: true, never: [] }));
+    act(() =>
+      root.render(
+        <MemberPage
+          shop="shop-own"
+          switching={false}
+          row={{ name: workingCustom.id, displayName: workingCustom.name, role: workingCustom.role, status: "idle" }}
+          customMember={{ ...workingCustom }}
+          onUpdateCustomPower={secondUpdater}
+          onBack={() => {}}
+          onMessage={() => {}}
+          nowMs={6000}
+        />,
+      ),
+    );
+    // Double-submit lock is STILL active across the parent re-render.
+    expect(
+      host.querySelector('[data-testid="member-power-reply_customers-never"]')?.getAttribute("aria-disabled"),
+    ).toBe("true");
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="member-power-reply_customers-never"]')!.click());
+    expect(firstUpdater).toHaveBeenCalledTimes(1);
+    expect(secondUpdater).toHaveBeenCalledTimes(0);
+
+    resolveSave({ ok: true, never: ["reply_customers"] });
+    await flush();
+
+    // Live-region announcement survives another parent re-render with fresh props.
+    act(() =>
+      root.render(
+        <MemberPage
+          shop="shop-own"
+          switching={false}
+          row={{ name: workingCustom.id, displayName: workingCustom.name, role: workingCustom.role, status: "idle" }}
+          customMember={{ ...workingCustom, neverPowers: ["reply_customers"] }}
+          onUpdateCustomPower={vi.fn(async () => { throw new Error("ipc failed"); })}
+          onBack={() => {}}
+          onMessage={() => {}}
+          nowMs={11000}
+        />,
+      ),
+    );
+    expect(host.querySelector('[data-testid="member-powers-status"]')?.textContent).toContain("never");
+
+    // Rejected promise from onUpdateCustomPower surfaces an inline error without unhandled rejection.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="member-power-reply_customers-ask"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="member-power-reply_customers-error"]')?.textContent).toBeTruthy();
+  });
+
+  it("preserves jobKind, sentence, neverPowers, and look.head when editing a custom working member in CharacterStudio", async () => {
+    const { CharacterStudioCard } = await import("./CharacterStudio");
+    const saved: CharacterProfile[] = [];
+    act(() =>
+      root.render(
+        <CharacterStudioCard
+          shopId="shop-own"
+          initial={{ ...workingCustom, neverPowers: ["reply_customers"], powers: { externalWrites: "never", shellCommands: "never", spendMoney: "never" } }}
+          editable={true}
+          onClose={() => {}}
+          onSaved={(c) => saved.push(c)}
+        />,
+      ),
+    );
+    await flush();
+
+    const saveBtn = host.querySelector<HTMLButtonElement>('[data-testid="char-save"]')!;
+    act(() => saveBtn.click());
+    await flush();
+
+    expect(saved).toHaveLength(1);
+    expect(saved[0].jobKind).toBe("reply");
+    expect(saved[0].sentence).toBe("Draft warm customer replies on LINE.");
+    expect(saved[0].neverPowers).toEqual(["reply_customers"]);
+    expect(saved[0].look.head).toBe("mali");
+  });
 });

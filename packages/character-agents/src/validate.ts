@@ -298,15 +298,15 @@ export function validateCharacter(raw: unknown, nowMs: number = Date.now()): Cha
     }
     const allowedWrites = jobKind ? WRITE_CAPS_FOR_JOB[jobKind] : [];
     const seenNever = new Set<string>();
-    const checkedNever: string[] = [];
     for (const entry of raw.neverPowers) {
       if (typeof entry !== "string" || !allowedWrites.includes(entry)) {
         return { ok: false, reason: "invalid_power", field: "neverPowers" };
       }
-      if (!seenNever.has(entry)) {
-        seenNever.add(entry);
-        checkedNever.push(entry);
-      }
+      seenNever.add(entry);
+    }
+    // Keep stored `neverPowers` reconciled with `powers.externalWrites === "never"` so persisted JSON never disagrees.
+    if (jobKind && powersRes.value.externalWrites === "never") {
+      for (const writeId of allowedWrites) seenNever.add(writeId);
     }
     neverPowers = allowedWrites.filter((id) => seenNever.has(id));
   } else if (jobKind && powersRes.value.externalWrites === "never" && WRITE_CAPS_FOR_JOB[jobKind].length > 0) {

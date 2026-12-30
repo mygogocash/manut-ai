@@ -252,9 +252,12 @@ export async function runCustomMemberWorker(
   if (!routines) return { ok: false, status: 503, error: "powers_unavailable" };
   if (routines.team.paused) return { ok: false, status: 409, error: "team_paused" };
   const ctx = characterContextForWorker(routines.team, input.characterId);
-  if (!ctx.ok) return { ok: false, status: 404, error: "character_not_found" };
-  const clean = sanitizeCharacter(ctx.character);
-  if (!clean) return { ok: false, status: 503, error: "invalid_character" };
+  if (!ctx.ok) {
+    return ctx.reason === "not_found"
+      ? { ok: false, status: 404, error: "character_not_found" }
+      : { ok: false, status: 503, error: ctx.reason === "powers_unavailable" ? "powers_unavailable" : "invalid_character" };
+  }
+  const clean = ctx.character;
   if (!canCustomMemberWork(clean)) return { ok: false, status: 403, error: "member_cannot_work" };
   if (clean.jobKind !== input.job.kind) return { ok: false, status: 403, error: "job_not_allowed" };
   return runWorker(
@@ -289,12 +292,11 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRun
       job.kind === "reply" && message ? { kind: "channel", id: message.connectionId } : undefined;
     const ctx = characterContextForWorker(routines.team, characterId, requestedConnector);
     if (!ctx.ok) {
-      return ctx.reason === "not_found"
-        ? { ok: false, status: 404, error: "character_not_found" }
-        : { ok: false, status: 403, error: "connector_not_allowed" };
+      if (ctx.reason === "not_found") return { ok: false, status: 404, error: "character_not_found" };
+      if (ctx.reason === "connector_not_allowed") return { ok: false, status: 403, error: "connector_not_allowed" };
+      return { ok: false, status: 503, error: ctx.reason === "powers_unavailable" ? "powers_unavailable" : "invalid_character" };
     }
-    const clean = sanitizeCharacter(ctx.character);
-    if (!clean) return { ok: false, status: 503, error: "invalid_character" };
+    const clean = ctx.character;
     if (!canCustomMemberWork(clean)) return { ok: false, status: 403, error: "member_cannot_work" };
     if (clean.jobKind !== job.kind) return { ok: false, status: 403, error: "job_not_allowed" };
     if (input.member !== memberFor(clean.jobKind)) return { ok: false, status: 400, error: "wrong_member" };
@@ -531,10 +533,7 @@ async function work(
     if (!charCtx.ok) {
       return fail(charCtx.reason, undefined, { stepId: "step:permissions", kind: "check_permissions" });
     }
-    const cleanChar = sanitizeCharacter(charCtx.character);
-    if (!cleanChar) {
-      return fail("invalid_character", undefined, { stepId: "step:permissions", kind: "check_permissions" });
-    }
+    const cleanChar = charCtx.character;
     if (!canCustomMemberWork(cleanChar)) {
       return fail("member_cannot_work", undefined, { stepId: "step:permissions", kind: "check_permissions" });
     }
@@ -766,17 +765,23 @@ async function work(
 
 export type WorkerCharacterContext =
   | { readonly ok: true; readonly promptLines: string[]; readonly character: CharacterProfile }
-  | { readonly ok: false; readonly reason: "not_found" | "connector_not_allowed" };
+  | { readonly ok: false; readonly reason: "not_found" | "connector_not_allowed" | "invalid_character" | "powers_unavailable" };
 
 /// Builds fenced prompt lines for a workspace character and checks any requested connector ID against the
-/// character's allowlist fail-closed. Empty character connector lists leave existing workspace gating unchanged.
+/// character's allowlist fail-closed. Sanitizes stored character data before reading connectors or rendering prompt
+/// lines so malformed stored records never throw `TypeError`. Empty connector lists leave workspace gating unchanged.
 export function characterContextForWorker(
   team: { readonly characters?: readonly CharacterProfile[] },
   characterId: string,
   requestedConnector?: { readonly kind: string; readonly id: string },
 ): WorkerCharacterContext {
-  const character = team.characters?.find((c) => c.id === characterId);
-  if (!character) return { ok: false, reason: "not_found" };
+  if (team.characters !== undefined && !Array.isArray(team.characters)) {
+    return { ok: false, reason: "powers_unavailable" };
+  }
+  const raw = (team.characters ?? []).find((c) => isRecord(c) && c.id === characterId);
+  if (!raw) return { ok: false, reason: "not_found" };
+  const character = sanitizeCharacter(raw);
+  if (!character) return { ok: false, reason: "invalid_character" };
   if (requestedConnector && character.connectors.length > 0) {
     const allowed = character.connectors.some(
       (c) => c.kind === requestedConnector.kind && c.id === requestedConnector.id,
@@ -1209,6 +1214,9 @@ async function readJob(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId:
 /// the task asked for: what the owner's next step reads (item 237o2, `nextOffers`). `asked` is the owner's own words, for a job they
 /// asked for in the chat, which every run of it is given.
 export type JobToRedo = { entry: WorkerJobEntry; job: WorkerJob | null; day: string; asked?: { words: string };
+  /// Authoritative custom member (`ch-...`, item 386b) that originated this task's attempt, so `redo`/`next` never
+  /// escalate a custom-member task back to a built-in worker.
+  characterId?: string;
   newest: Omit<AttemptJSON, "fence">; actions: ActionProposalJSON["state"][] };
 
 export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string, nowMs: number):
@@ -1269,11 +1277,22 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
         : null;
       break;
   }
-  const last = claimOrder(exported.events ?? [], exported.attempts ?? []).ordered.at(-1);
+  const orderedAttempts = claimOrder(exported.events ?? [], exported.attempts ?? []).ordered;
+  const last = orderedAttempts.at(-1);
   if (!last) return null;
+  const characterId = [...orderedAttempts]
+    .reverse()
+    .find((attempt) => typeof attempt.characterId === "string" && isCharacterId(attempt.characterId))?.characterId;
   const { fence: _fence, ...newest } = last;
-  return { entry, job, day, ...(asked ? { asked: { words: objective } } : {}), newest,
-    actions: (exported.actions ?? []).map((action) => effectiveActionState(action, nowMs)) };
+  return {
+    entry,
+    job,
+    day,
+    ...(asked ? { asked: { words: objective } } : {}),
+    ...(characterId !== undefined ? { characterId } : {}),
+    newest,
+    actions: (exported.actions ?? []).map((action) => effectiveActionState(action, nowMs)),
+  };
 }
 
 /// A task's attempts in the order they were claimed, with each claim's place and time. The task keeps them by random id, and

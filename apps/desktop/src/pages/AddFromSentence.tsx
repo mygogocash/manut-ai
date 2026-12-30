@@ -6,9 +6,11 @@
 import { instructionCharCount, weakensApprovals } from "@manut/agent-prompts";
 import {
   CHARACTER_JOB_KINDS,
+  MAX_CHARACTERS_PER_WORKSPACE,
   MAX_CHARACTER_NAME_CHARS,
   MAX_CHARACTER_ROLE_CHARS,
   MAX_MEMBER_SENTENCE_CHARS,
+  jobTemplateSeed,
   type CharacterJobKind,
   type CharacterProfile,
   type MemberSentenceProposal,
@@ -21,7 +23,7 @@ import {
   type WriteChoice,
 } from "@manut/member-grants";
 import { Button, Tag } from "@manut/ui-kit";
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
@@ -56,8 +58,10 @@ function onPreviewRadioKeyDown(
   e: KeyboardEvent<HTMLDivElement>,
   powerId: string,
   current: WriteChoice,
+  busy: boolean,
   onSelect: (powerId: string, choice: WriteChoice) => void,
 ) {
+  if (busy) return;
   let next: WriteChoice | null = null;
   if (e.key === "ArrowRight" || e.key === "ArrowDown") next = current === "ask" ? "never" : "ask";
   else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = current === "never" ? "ask" : "never";
@@ -94,6 +98,26 @@ export function AddFromSentenceCard({
   const [neverPowers, setNeverPowers] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const shopRef = useRef(shopId);
+  shopRef.current = shopId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const prevShopRef = useRef(shopId);
+  useEffect(() => {
+    if (prevShopRef.current !== shopId) {
+      prevShopRef.current = shopId;
+      setStep("sentence");
+      setProposal(null);
+      setError(null);
+    }
+  }, [shopId]);
 
   const close = () => {
     if (!busy) onClose();
@@ -123,6 +147,20 @@ export function AddFromSentenceCard({
   const handleJobChange = (nextRaw: string) => {
     const nextJob = CHARACTER_JOB_KINDS.includes(nextRaw as CharacterJobKind) ? (nextRaw as CharacterJobKind) : null;
     setJobKind(nextJob);
+    if (proposal) {
+      const seed = jobTemplateSeed(nextJob, proposal.sentence);
+      setProposal((prev) =>
+        prev
+          ? {
+              ...prev,
+              look: seed.look,
+              soul: seed.soul,
+              skills: seed.skills,
+              ...(nextJob !== "reply" ? { draftOnlyHint: false } : {}),
+            }
+          : prev,
+      );
+    }
     if (!nextJob) {
       setNeverPowers([]);
       return;
@@ -169,13 +207,14 @@ export function AddFromSentenceCard({
     }
     setBusy(true);
     setError(null);
+    const targetShop = shopId;
     try {
       const writeCaps = jobKind
         ? capabilitiesForJobKind(jobKind).filter((c) => c.access === "write")
         : [];
-      const externalWrites: WriteChoice =
-        !jobKind || writeCaps.length === 0 || neverPowers.length > 0 ? "never" : "ask";
-      const res = await saveCharacter(shopId, {
+      const allWritesBlocked = !jobKind || writeCaps.every((cap) => neverPowers.includes(cap.id));
+      const externalWrites: WriteChoice = allWritesBlocked ? "never" : "ask";
+      const res = await saveCharacter(targetShop, {
         name: cleanName,
         role: cleanRole,
         look: proposal.look,
@@ -190,13 +229,20 @@ export function AddFromSentenceCard({
         ...(jobKind ? { jobKind, neverPowers: [...neverPowers] } : {}),
         sentence: proposal.sentence,
       });
+      if (!mountedRef.current || shopRef.current !== targetShop) return;
       if (!res.ok) {
-        setError(res.reason === "weakens_approvals" ? t("msent.err.weakens") : t("msent.err.saveFailed"));
+        if (res.reason === "weakens_approvals") setError(t("msent.err.weakens"));
+        else if (res.reason === "too_many_items") setError(t("msent.err.limitReached", { max: MAX_CHARACTERS_PER_WORKSPACE }));
+        else setError(t("msent.err.saveFailed"));
         return;
       }
       onCreated(res.character);
+    } catch {
+      if (mountedRef.current && shopRef.current === targetShop) {
+        setError(t("msent.err.saveFailed"));
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -254,6 +300,7 @@ export function AddFromSentenceCard({
                 id={`${id}-input`}
                 ref={inputRef}
                 className="afs-textarea"
+                aria-describedby={`${id}-hint ${id}-count`}
                 value={sentence}
                 maxLength={MAX_MEMBER_SENTENCE_CHARS}
                 placeholder={t("msent.promptPlaceholder")}
@@ -270,8 +317,8 @@ export function AddFromSentenceCard({
                 data-testid="afs-input"
               />
               <div className="afs-meta-row">
-                <p className="afs-hint">{t("msent.promptHint")}</p>
-                <span className="afs-count" data-testid="afs-count">
+                <p id={`${id}-hint`} className="afs-hint">{t("msent.promptHint")}</p>
+                <span id={`${id}-count`} className="afs-count" data-testid="afs-count">
                   {t("msent.count", { used: sentenceCount, max: MAX_MEMBER_SENTENCE_CHARS })}
                 </span>
               </div>
@@ -367,6 +414,11 @@ export function AddFromSentenceCard({
                     {t("msent.unsupportedNote", { name: previewName })}
                   </p>
                 )}
+                {proposal.draftOnlyHint && jobKind === "reply" && (
+                  <p className="afs-info" role="status" data-testid="afs-draft-only-note">
+                    {t("msent.draftOnlyNote", { name: previewName })}
+                  </p>
+                )}
               </section>
 
               <section className="afs-sec" aria-labelledby={`${id}-pow-h`} data-testid="afs-powers">
@@ -407,6 +459,7 @@ export function AddFromSentenceCard({
                                     e,
                                     p.id,
                                     p.answer === "never" ? "never" : "ask",
+                                    busy,
                                     handleChoosePower,
                                   )
                                 }
@@ -472,7 +525,7 @@ export function AddFromSentenceCard({
                   onClick={() => void handleConfirm()}
                   testId="afs-confirm"
                 >
-                  {t("msent.confirm", { name: previewName })}
+                  {name.trim() ? t("msent.confirm", { name: name.trim() }) : t("msent.confirmBlank")}
                 </Button>
               </div>
             </div>

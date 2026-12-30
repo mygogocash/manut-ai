@@ -29,6 +29,9 @@ export interface MemberSentenceProposal {
   readonly jobKind: CharacterJobKind | null;
   readonly canWork: boolean;
   readonly unsupportedHint: boolean;
+  /** True when the owner asked for draft-only/never-send replies: reply jobs always draft and wait for owner
+   *  approval rather than auto-sending, while setting `reply_customers` to `Never` stops reply drafts completely. */
+  readonly draftOnlyHint?: boolean;
   readonly look: FacePick;
   readonly soul: CharacterSoul;
   readonly skills: readonly string[];
@@ -307,20 +310,74 @@ const UNSUPPORTED_PATTERNS: readonly RegExp[] = [
   /(?:付账单|支付账单|画图|画画|生成图片|制作视频)/,
 ];
 
-/** Conservative read-only / never-send hints in the owner's sentence. */
-const NEVER_SEND_PATTERNS: readonly RegExp[] = [
-  /\b(?:never\s+send|never\s+publish|never\s+post|draft[\s-]+only|only\s+draft|do\s+not\s+send|don'?t\s+send)\b/i,
-  /(?:ร่างอย่างเดียว|ห้ามส่ง|ไม่ต้องส่ง|อย่าส่ง|ห้ามโพสต์)/,
-  /(?:送信しない|下書きのみ|投稿しない)/,
-  /(?:보내지\s*말|초안만|게시하지\s*말)/,
-  /(?:仅起草|只起草|不要发送|别发送|不发布)/,
+/** Returns the canonical soul defaults, skills, and look for `jobKind` (or talk-only when `null`), so switching
+ *  jobs in the preview UI never leaves stale boundaries or skills from a previously matched job. */
+export function jobTemplateSeed(jobKind: CharacterJobKind | null, persona: string): {
+  readonly look: FacePick;
+  readonly soul: CharacterSoul;
+  readonly skills: readonly string[];
+  readonly defaultRole: string;
+} {
+  if (!jobKind) {
+    return {
+      look: { colour: "aqua", accessory: "flower", head: "guest" },
+      soul: {
+        persona,
+        tone: "friendly",
+        length: "normal",
+        boundaries:
+          "This member can talk in chat and cannot run team jobs yet. Never claim to have sent, posted, paid, or changed anything.",
+        starterPrompts: [],
+      },
+      skills: [],
+      defaultRole: "Chat companion",
+    };
+  }
+  const seed = JOB_SEEDS[jobKind];
+  return {
+    look: { ...seed.look },
+    soul: {
+      persona,
+      tone: seed.tone,
+      length: seed.length,
+      boundaries: seed.boundaries,
+      starterPrompts: [],
+    },
+    skills: [...seed.skills],
+    defaultRole: seed.defaultRole,
+  };
+}
+
+/** Conservative draft-only / never-send hints (checked after NFKC + smart-apostrophe folding). */
+const DRAFT_ONLY_PATTERNS: readonly RegExp[] = [
+  /\b(?:never\s+send|draft[\s-]+only|only\s+draft|do\s+not\s+send|don't\s+send)\b/i,
+  /(?:ร่างอย่างเดียว|ห้ามส่ง|ไม่ต้องส่ง|อย่าส่ง)/,
+  /(?:送信しない|下書きのみ)/,
+  /(?:보내지\s*말|초안만)/,
+  /(?:仅起草|只起草|不要发送|别发送)/,
+];
+
+/** Explicit never-act hints that disable a member's write capability (including stopping reply jobs for `never reply`). */
+const NEVER_ACT_PATTERNS: readonly RegExp[] = [
+  /\b(?:never\s+(?:reply|post|publish)|(?:do\s+not|don't)\s+(?:reply|post|publish))\b/i,
+  /(?:ห้ามตอบ|ห้ามโพสต์|ไม่ต้องโพสต์|อย่าโพสต์|ไม่โพสต์)/,
+  /(?:返信しない|投稿しない)/,
+  /(?:답장하지\s*말|게시하지\s*말)/,
+  /(?:不要回复|别回复|不发布|不要发布)/,
 ];
 
 const SPREAD_FENCES = (text: string): string =>
   text
+    .replace(/\uFF1C/g, "<")
+    .replace(/\uFF1E/g, ">")
+    .replace(/\uFF5C/g, "|")
+    .replace(/\uFF3B/g, "[")
+    .replace(/\uFF3D/g, "]")
     .replace(/<{3,}|>{3,}/g, (run) => [...run].join(" "))
     .replace(/<\|/g, "< |")
-    .replace(/\|>/g, "| >");
+    .replace(/\|>/g, "| >")
+    .replace(/\[(\/?)INST\]/gi, "[ $1inst ]")
+    .replace(/<<(\/?)SYS>>/gi, "< < $1sys > >");
 
 function pickUnusedName(candidates: readonly string[], existingNames: readonly string[]): string {
   const taken = new Set(existingNames.map((n) => n.normalize("NFKC").trim().toLowerCase()));
@@ -345,16 +402,26 @@ function matchesTerm(lower: string, term: string): boolean {
   return lower.includes(term);
 }
 
-/** Extracts an explicitly given member name if the sentence starts with or includes "named X" / "called X" / "Name: X" / "ชื่อ X". */
+const CUSTOMER_SUBJECT_RE = /\b(?:customers?|clients?|buyers?|users?|shoppers?|people|person)\s+(?:who\s+is\s+)?$/i;
+
+/** Extracts an explicitly given member name if the sentence names the member ("named X" / "called X" / "Name: X" / "ชื่อ X"),
+ *  ignoring customer/client references and stopping cleanly before trailing clauses or action verbs. */
 function extractExplicitName(sentence: string): string | null {
+  const stopTail =
+    "(?=\\s+(?:who|that|to|for|and|drafts?|writes?|helps?|handles?|checks?|summarizes?|prepares?|replies|posts|makes?|does|will|can|should)\\b|\\s*[.,;!?]|$)";
   const patterns = [
-    /(?:^|\b)(?:named|called|name(?:\s+is)?)(?:\s*[:=]\s*|\s+)["']?([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} -]{0,24})["']?(?=\s*(?:[.,;!?]|who|that|to|for|and|$))/iu,
+    new RegExp(
+      `(?:^|\\b)(?:named|called|name(?:\\s+is)?)(?:\\s*[:=]\\s*|\\s+)["']?([\\p{L}\\p{M}\\p{N}][\\p{L}\\p{M}\\p{N} -]{0,24}?)["']?${stopTail}`,
+      "iu",
+    ),
     /(?:^|\s)ชื่อ(?:\s*[:=]\s*|\s*)([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}-]{0,20})(?=\s|[.,;!?]|$)/u,
   ];
   for (const pattern of patterns) {
     const match = pattern.exec(sentence);
     const candidate = match?.[1]?.trim();
-    if (!candidate) continue;
+    if (!candidate || match === null) continue;
+    const prefix = sentence.slice(0, match.index);
+    if (CUSTOMER_SUBJECT_RE.test(prefix)) continue;
     const bounded = [...candidate].slice(0, MAX_CHARACTER_NAME_CHARS).join("").trim();
     if (bounded.length > 0 && !weakensApprovals(bounded)) return bounded;
   }
@@ -386,13 +453,21 @@ export function proposeMemberFromSentence(input: {
     return { ok: false, reason: "weakens_approvals" };
   }
 
-  const safeSentence = SPREAD_FENCES(normalized);
-  const lower = normalized.normalize("NFKC").toLowerCase();
+  // Bound `safeSentence` after fence spreading so a 240-char input with `<<<` never overflows `validateCharacter`.
+  const spread = SPREAD_FENCES(normalized);
+  const safeSentence =
+    instructionCharCount(spread) <= MAX_MEMBER_SENTENCE_CHARS
+      ? spread
+      : [...spread].slice(0, MAX_MEMBER_SENTENCE_CHARS).join("").trimEnd();
+  // Fold NFKC and typographic apostrophes (macOS Smart Quotes) before matching unsupported/never-send phrases.
+  const probe = normalized.normalize("NFKC").replace(/[\u2018\u2019\u02BC]/g, "'");
+  const lower = probe.toLowerCase();
   const existingNames = Array.isArray(input.existingNames) ? input.existingNames : [];
   const explicitName = extractExplicitName(safeSentence);
 
-  const unsupported = UNSUPPORTED_PATTERNS.some((pattern) => pattern.test(normalized));
-  const neverSend = NEVER_SEND_PATTERNS.some((pattern) => pattern.test(normalized));
+  const unsupported = UNSUPPORTED_PATTERNS.some((pattern) => pattern.test(probe));
+  const draftOnly = DRAFT_ONLY_PATTERNS.some((pattern) => pattern.test(probe));
+  const neverAct = NEVER_ACT_PATTERNS.some((pattern) => pattern.test(probe));
 
   let matchedKind: CharacterJobKind | null = null;
   if (!unsupported) {
@@ -441,9 +516,19 @@ export function proposeMemberFromSentence(input: {
   const seed = JOB_SEEDS[matchedKind];
   const name = explicitName ?? pickUnusedName(seed.defaultNames, existingNames);
   const role = summarizeRole(safeSentence, seed.defaultRole);
-  const externalWrites: CharacterPowers["externalWrites"] =
-    !seed.hasExternalWrite || neverSend ? "never" : "ask";
-  const neverPowers = externalWrites === "never" ? [...seed.writeCapabilities] : [];
+  // For `post` and `daily_summary`, drafting is a read capability (`draft_posts` / `draft_books`), so setting
+  // `publish_posts` / `send_books` to `"never"` on draft-only or never-send requests keeps drafting working while
+  // blocking publishing/sending. For `reply`, `reply_customers` gates the reply job itself: only an explicit
+  // `never reply` (`neverAct`) disables `reply_customers`, while `draft only / never send` keeps `"ask"` (every
+  // worker draft already waits for owner approval and never auto-sends) and sets `draftOnlyHint: true`.
+  const blockWriteCap =
+    !seed.hasExternalWrite || neverAct || (draftOnly && matchedKind !== "reply");
+  const draftOnlyHint = matchedKind === "reply" && draftOnly && !neverAct;
+  const externalWrites: CharacterPowers["externalWrites"] = blockWriteCap ? "never" : "ask";
+  const neverPowers = blockWriteCap ? [...seed.writeCapabilities] : [];
+  const boundaries = draftOnlyHint
+    ? `${seed.boundaries} Draft replies only for the owner to review; never send or claim to have sent any message.`
+    : seed.boundaries;
 
   return {
     ok: true,
@@ -454,12 +539,13 @@ export function proposeMemberFromSentence(input: {
       jobKind: matchedKind,
       canWork: true,
       unsupportedHint: false,
+      ...(draftOnlyHint ? { draftOnlyHint: true } : {}),
       look: { ...seed.look },
       soul: {
         persona: safeSentence,
         tone: seed.tone,
         length: seed.length,
-        boundaries: seed.boundaries,
+        boundaries,
         starterPrompts: [],
       },
       skills: [...seed.skills],

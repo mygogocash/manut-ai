@@ -21,6 +21,7 @@
 /// again, after its last await, that the attempt pressed on is still the newest (`claimAttempt`'s `after`); the run reads the
 /// switches, consent and the pause hold again as it starts, and the member's permissions inside its attempt (`decide`).
 
+import { canCustomMemberWork } from "@manut/member-grants";
 import { readJsonBody } from "./body";
 import { workGate, type JobFlags, type JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";
@@ -28,7 +29,7 @@ import { callerOf, hasExactly, ownerActor, readShop, type PeopleEnv } from "./pe
 import { readRoutines } from "./routine-setup";
 import { heldFor } from "./routine-store";
 import type { NextPressJSON } from "./task-object";
-import { jobToRedo, runWorker, type JobToRedo } from "./workers";
+import { characterContextForWorker, jobToRedo, runWorker, type JobToRedo } from "./workers";
 
 export type JobsNextEnv = JobFlowEnv & PeopleEnv;
 
@@ -147,11 +148,27 @@ export async function jobsNextRoute(request: Request, url: URL, env: JobsNextEnv
   if (prior.value.press) return json({ taskId: prior.value.press.job, already: true });
 
   // Pause everyone, a member the template left off and a member paused alone hold every press, as Practice holds them; a team that
-  // cannot be read holds them too. Then the view the press was made on, and what the job offers now.
+  // cannot be read holds them too. For a custom-member task (`found.characterId`), re-verify custom member existence and
+  // declared job before retrying/restarting so `next` NEVER escalates back to a built-in worker.
   const routines = await readRoutines(env, tenant);
   if (!routines) return json({ error: "unavailable" }, 503);
-  const held = heldFor(routines.team, found.entry.member);
-  if (held) return json({ error: held }, 409);
+  if (found.characterId !== undefined) {
+    if (routines.team.paused) return json({ error: "team_paused" }, 409);
+    if (act !== "skip") {
+      const charCtx = characterContextForWorker(routines.team, found.characterId);
+      if (!charCtx.ok) {
+        if (charCtx.reason === "not_found") return json({ error: "character_not_found" }, 404);
+        return json({ error: charCtx.reason === "powers_unavailable" ? "powers_unavailable" : "invalid_character" }, 503);
+      }
+      if (!canCustomMemberWork(charCtx.character)) return json({ error: "member_cannot_work" }, 403);
+      if (found.job !== null && charCtx.character.jobKind !== found.job.kind) {
+        return json({ error: "job_not_allowed" }, 403);
+      }
+    }
+  } else {
+    const held = heldFor(routines.team, found.entry.member);
+    if (held) return json({ error: held }, 409);
+  }
   // A Skip since the screen read the job moved it too: its view still showed the failed step to try.
   if (found.newest.id !== attemptId || found.newest.skippedAt !== undefined) return json({ error: "moved" }, 409);
   if (!nextOffers(found, Date.now()).includes(act)) return json({ error: "not_offered" }, 409);
@@ -175,7 +192,11 @@ export async function jobsNextRoute(request: Request, url: URL, env: JobsNextEnv
   let run;
   try {
     run = await runWorker(env, {
-      tenant, member: found.entry.member, job, startedBy: ownerActor(caller),
+      tenant,
+      member: found.entry.member,
+      ...(found.characterId !== undefined ? { characterId: found.characterId } : {}),
+      job,
+      startedBy: ownerActor(caller),
       // A job the owner asked for in the chat (item 383b) keeps their words, in this run and on a new task.
       ...(found.asked ? { asked: found.asked } : {}),
       ...(fresh ? { fresh: { taskId: fresh, day: found.day } }

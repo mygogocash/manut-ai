@@ -132,6 +132,8 @@ const turnKey = (memberId: string, turnId: string) => `${memberId}:${turnId}`;
 
 const CONTROL_CHARS = /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]+/gu;
 const MEMBER_DECIDER_PREFIX = /^(?:member|worker|team-mail|agent|bot|mail|system|assistant):/i;
+/// Bare custom member IDs (`ch-...`) may never appear as a human approval decider.
+const CUSTOM_MEMBER_ID_RE = /^ch-[a-z0-9][a-z0-9_-]{1,40}$/i;
 /// Bare roster/agent member IDs that may never appear as a human approval decider.
 const KNOWN_MEMBER_IDS: ReadonlySet<string> = new Set(["nam", "pim", "ton", "kit", "manut", "buddy"]);
 
@@ -142,7 +144,7 @@ export function isHumanApprovalSender(sender: Sender): boolean {
 
 /// Fail-closed guard proving a team member, worker, or mail message can NEVER settle an approval.
 /// Uses strict allowlists (`kind === "person"`, `role === "owner" | "helper"`) and rejects non-human
-/// prefixes or bare roster member IDs on `decidedBy`.
+/// prefixes or bare roster/custom member IDs on `decidedBy`.
 export function refuseMemberApproval(actor: {
   readonly kind?: string;
   readonly role?: string;
@@ -159,7 +161,8 @@ export function refuseMemberApproval(actor: {
     if (
       trimmed.length === 0 ||
       MEMBER_DECIDER_PREFIX.test(trimmed) ||
-      KNOWN_MEMBER_IDS.has(trimmed.toLowerCase())
+      KNOWN_MEMBER_IDS.has(trimmed.toLowerCase()) ||
+      CUSTOM_MEMBER_ID_RE.test(trimmed)
     ) {
       return { ok: false, reason: "member_cannot_approve" };
     }

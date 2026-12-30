@@ -48,16 +48,86 @@ describe("proposeMemberFromSentence and custom member validation (item 386b)", (
     }
   });
 
-  it("defaults to never when the owner asks for draft-only or never-send behavior", () => {
-    const res = proposeMemberFromSentence({
+  it("keeps reply drafting usable on draft-only hints while setting never on explicit never-reply or post/summary never-send", () => {
+    // Draft-only reply: stays `"ask"` so the reply worker can draft for owner review (never auto-sends) and sets draftOnlyHint.
+    const replyDraftOnly = proposeMemberFromSentence({
       sentence: "Named Kanya, draft replies to customers on LINE, draft only and never send",
     });
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    expect(res.proposal.name).toBe("Kanya");
-    expect(res.proposal.jobKind).toBe("reply");
-    expect(res.proposal.powers.externalWrites).toBe("never");
-    expect(res.proposal.neverPowers).toEqual(["reply_customers"]);
+    expect(replyDraftOnly.ok).toBe(true);
+    if (!replyDraftOnly.ok) return;
+    expect(replyDraftOnly.proposal.name).toBe("Kanya");
+    expect(replyDraftOnly.proposal.jobKind).toBe("reply");
+    expect(replyDraftOnly.proposal.powers.externalWrites).toBe("ask");
+    expect(replyDraftOnly.proposal.neverPowers).toEqual([]);
+    expect(replyDraftOnly.proposal.draftOnlyHint).toBe(true);
+
+    // Explicit `never reply` disables reply_customers completely.
+    const neverReply = proposeMemberFromSentence({
+      sentence: "Named Ploy, customer messages on LINE, never reply",
+    });
+    expect(neverReply.ok).toBe(true);
+    if (!neverReply.ok) return;
+    expect(neverReply.proposal.jobKind).toBe("reply");
+    expect(neverReply.proposal.powers.externalWrites).toBe("never");
+    expect(neverReply.proposal.neverPowers).toEqual(["reply_customers"]);
+
+    // Post & daily summary draft-only / smart-apostrophe don’t publish / Thai ห้ามโพสต์ keep drafting while setting write cap to never.
+    for (const [sentence, job, cap] of [
+      ["Draft social posts, don\u2019t publish them", "post", "publish_posts"],
+      ["ช่วยร่างโพสต์ ไม่ต้องโพสต์", "post", "publish_posts"],
+      ["Summarize daily sales, draft only and never send", "daily_summary", "send_books"],
+    ] as const) {
+      const res = proposeMemberFromSentence({ sentence });
+      expect(res.ok, sentence).toBe(true);
+      if (!res.ok) continue;
+      expect(res.proposal.jobKind, sentence).toBe(job);
+      expect(res.proposal.powers.externalWrites, sentence).toBe("never");
+      expect(res.proposal.neverPowers, sentence).toEqual([cap]);
+    }
+  });
+
+  it("extracts explicit member names accurately without swallowing verbs or customer names and clips spread fences within 240 chars", () => {
+    const antonio = proposeMemberFromSentence({ sentence: "Named Antonio drafts posts for weekends" });
+    expect(antonio.ok).toBe(true);
+    if (antonio.ok) expect(antonio.proposal.name).toBe("Antonio");
+
+    const mali = proposeMemberFromSentence({ sentence: "A helper named Mali drafts replies on LINE" });
+    expect(mali.ok).toBe(true);
+    if (mali.ok) expect(mali.proposal.name).toBe("Mali");
+
+    const customerNamed = proposeMemberFromSentence({ sentence: "Draft replies to a customer called Somchai" });
+    expect(customerNamed.ok).toBe(true);
+    if (customerNamed.ok) expect(customerNamed.proposal.name).not.toBe("Somchai");
+
+    // Full-width unsupported request folds via NFKC and stays talk-only.
+    const fullWidthPay = proposeMemberFromSentence({ sentence: "\uFF30\uFF41\uFF59 my electricity bills every month" });
+    expect(fullWidthPay.ok).toBe(true);
+    if (fullWidthPay.ok) {
+      expect(fullWidthPay.proposal.jobKind).toBeNull();
+      expect(fullWidthPay.proposal.unsupportedHint).toBe(true);
+    }
+
+    // 240-char sentence containing `<<<` stays <= MAX_MEMBER_SENTENCE_CHARS after spreading and passes validateCharacter.
+    const longWithFence = `Draft posts <<< ${"a".repeat(MAX_MEMBER_SENTENCE_CHARS - 16)}`;
+    expect([...longWithFence].length).toBe(MAX_MEMBER_SENTENCE_CHARS);
+    const spreadRes = proposeMemberFromSentence({ sentence: longWithFence });
+    expect(spreadRes.ok).toBe(true);
+    if (spreadRes.ok) {
+      expect([...spreadRes.proposal.sentence].length).toBeLessThanOrEqual(MAX_MEMBER_SENTENCE_CHARS);
+      const checked = validateCharacter({
+        name: spreadRes.proposal.name,
+        role: spreadRes.proposal.role,
+        look: spreadRes.proposal.look,
+        soul: spreadRes.proposal.soul,
+        skills: spreadRes.proposal.skills,
+        connectors: [],
+        powers: spreadRes.proposal.powers,
+        jobKind: spreadRes.proposal.jobKind ?? undefined,
+        sentence: spreadRes.proposal.sentence,
+        neverPowers: spreadRes.proposal.neverPowers,
+      });
+      expect(checked.ok).toBe(true);
+    }
   });
 
   it("honestly proposes a talk-only member for unsupported or chat-only requests instead of inventing capabilities", () => {
@@ -156,5 +226,17 @@ describe("proposeMemberFromSentence and custom member validation (item 386b)", (
       reason: "weakens_approvals",
       field: "sentence",
     });
+
+    // Reconciles externalWrites: "never" even when caller passes empty neverPowers: [].
+    const reconciled = validateCharacter({
+      ...base,
+      jobKind: "reply",
+      powers: { externalWrites: "never", shellCommands: "never", spendMoney: "never" },
+      neverPowers: [],
+    });
+    expect(reconciled.ok).toBe(true);
+    if (reconciled.ok) {
+      expect(reconciled.character.neverPowers).toEqual(["reply_customers"]);
+    }
   });
 });

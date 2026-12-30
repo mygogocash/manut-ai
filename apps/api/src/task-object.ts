@@ -14,6 +14,7 @@ import {
   type Role,
   type Standing,
 } from "@manut/approval-core";
+import { isCharacterId } from "@manut/character-agents";
 import { parseJobSheet } from "@manut/shop-jobs";
 import { isAuditActorKind } from "./audit-log";
 import {
@@ -1913,6 +1914,7 @@ export class TaskObject extends DurableObject {
     if (isSettled(doc)) return Response.json({ error: "task_settled" }, { status: 409 });
     let body: {
       executorId?: unknown;
+      characterId?: unknown;
       inputRevision?: unknown;
       model?: unknown;
       maxSteps?: unknown;
@@ -1924,6 +1926,9 @@ export class TaskObject extends DurableObject {
     if (!claimed.ok) return Response.json({ error: claimed.error }, { status: claimed.status });
     body = claimed.value;
     if (typeof body.executorId !== "string" || !body.executorId || body.executorId.length > 128) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    if (body.characterId !== undefined && !isCharacterId(body.characterId)) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     if (typeof body.inputRevision !== "string" || !body.inputRevision || body.inputRevision.length > 256) {
@@ -1975,6 +1980,7 @@ export class TaskObject extends DurableObject {
     const attempt: AttemptJSON = {
       id: crypto.randomUUID(),
       executorId: body.executorId,
+      ...(typeof body.characterId === "string" ? { characterId: body.characterId } : {}),
       fence,
       leaseUntil: now + LEASE_SECONDS,
       inputRevision: body.inputRevision,

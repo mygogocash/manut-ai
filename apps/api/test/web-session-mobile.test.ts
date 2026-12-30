@@ -936,6 +936,48 @@ describe("routines, schedules, team, questions and night allowance", () => {
     expect(removed.status).toBe(200);
     expect(removed.body.characters).toEqual([]);
   });
+
+  it("supports owner reads/writes and refuses helpers and 'allowed' on /v1/web/team/powers and /v1/web/team/members/propose (item 386b)", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+
+    const readPowers = await browser.send("GET", `/v1/web/team/powers?shop=${encodeURIComponent(owned.tenant)}&member=nam`);
+    expect(readPowers.status).toBe(200);
+    expect(readPowers.body).toEqual({ member: "nam", never: [] });
+
+    const setNever = await browser.send("POST", "/v1/web/team/powers", {
+      shop: owned.tenant,
+      member: "nam",
+      power: "reply_customers",
+      answer: "never",
+    });
+    expect(setNever.status).toBe(200);
+    expect(setNever.body).toEqual({ member: "nam", never: ["reply_customers"] });
+
+    const badAllowed = await browser.send("POST", "/v1/web/team/powers", {
+      shop: owned.tenant,
+      member: "nam",
+      power: "reply_customers",
+      answer: "allowed",
+    });
+    expect(badAllowed.status).toBe(400);
+    expect(badAllowed.body).toEqual({ error: "not_offered" });
+
+    const proposed = await browser.send("POST", "/v1/web/team/members/propose", {
+      shop: owned.tenant,
+      sentence: "Draft warm replies to customers on LINE",
+    });
+    expect(proposed.status).toBe(200);
+    expect((proposed.body.proposal as { jobKind: string }).jobKind).toBe("reply");
+
+    for (const [method, path, body] of [
+      ["GET", `/v1/web/team/powers?shop=${encodeURIComponent(helped.tenant)}&member=nam`],
+      ["POST", "/v1/web/team/powers", { shop: helped.tenant, member: "nam", power: "reply_customers", answer: "never" }],
+      ["POST", "/v1/web/team/members/propose", { shop: helped.tenant, sentence: "Draft replies" }],
+    ] as [string, string, unknown?][]) {
+      const refused = await browser.send(method, path, body);
+      expect([method, path, refused.status, refused.body]).toEqual([method, path, 403, { error: "owner_only" }]);
+    }
+  });
 });
 
 describe("customize and memory", () => {
