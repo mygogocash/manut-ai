@@ -100,11 +100,11 @@ export function resolveSellerScope(
     loaded: shops?.loaded,
   };
   const pending = connected && safeShops.loaded === false;
-  // When connected with no active workspace selected yet, fail closed rather than granting local owner access.
+  // When connected, fail closed unless the active workspace is explicitly listed with role "owner".
+  const currentRow =
+    safeShops.current !== null ? safeShops.list.find((s) => s.id === safeShops.current) : undefined;
   const owner =
-    !pending &&
-    !(connected && safeShops.current === null) &&
-    isWorkspaceOwner(safeShops, connected);
+    !pending && (connected ? currentRow?.role === "owner" : isWorkspaceOwner(safeShops, false));
   const workspace = safeShops.current ?? "local";
   return { workspace, role: owner ? "owner" : "helper", owner, pending };
 }

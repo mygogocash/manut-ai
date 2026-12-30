@@ -1,0 +1,355 @@
+/* Library canvas picture cards and "Find something" search box (item 381c).
+   Uses semantic radius, colour, type-scale, and face-ground tokens only with full light/dark parity
+   and zero animations under prefers-reduced-motion. */
+
+/* ---- Unified "Find something" search box over Library ---------------------------------------- */
+.mpage[data-testid="page-artifacts"] .lib-find-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+  color: var(--aui-muted);
+  transition: border-color var(--tr-hover);
+}
+
+.mpage[data-testid="page-artifacts"] .lib-find-wrap:focus-within {
+  border-color: var(--aui-focus, var(--focus));
+  outline: 2px solid var(--aui-focus, var(--focus));
+  outline-offset: 1px;
+}
+
+.mpage[data-testid="page-artifacts"] .lib-find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--aui-ink, var(--ink));
+  font: inherit;
+  font-size: var(--fs-14);
+  line-height: var(--lh-cut, 1.5);
+  outline: none;
+}
+
+.mpage[data-testid="page-artifacts"] .lib-find-input::placeholder {
+  color: var(--aui-muted);
+}
+
+.mpage[data-testid="page-artifacts"] .lib-find-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.mpage[data-testid="page-artifacts"] .lib-find-clear {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  color: var(--aui-ink, var(--ink));
+  cursor: pointer;
+}
+
+.mpage[data-testid="page-artifacts"] .lib-find-clear:focus-visible {
+  outline: 2px solid var(--aui-focus, var(--focus));
+  outline-offset: 2px;
+}
+
+/* ---- Library picture-card grid (replaces flat rows while preserving listbox accessibility) --- */
+.mpage .made-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: none;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+/* Beside an open item canvas, keep a single readable column below 1280px so every card title keeps >= 170px
+   at the smallest 900px window and tags always stay neatly below the maker line. */
+@media (min-width: 900px) and (max-width: 1279px) {
+  .mpage .made-split.open .made-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 1280px) {
+  .mpage .made-split.open .made-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mpage .made-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--aui-border, var(--line));
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  cursor: pointer;
+  min-width: 0;
+  box-sizing: border-box;
+  transition: border-color var(--tr-hover), background-color var(--tr-hover), box-shadow var(--tr-hover);
+}
+
+.mpage .made-card.on {
+  border-color: var(--aui-primary, var(--ink));
+  background: var(--aui-subtle);
+  box-shadow: var(--aui-shadow-card);
+}
+
+@media (hover: hover) {
+  .mpage .made-card:hover {
+    border-color: var(--aui-border-strong, var(--line));
+    background: var(--soft);
+  }
+}
+
+.mpage .made-card:focus-visible {
+  outline: 2px solid var(--aui-focus, var(--focus));
+  outline-offset: 2px;
+}
+
+/* Card picture surface: dark-first (:root default) with soft member-ground pastel tints under [data-theme="light"]. */
+.mpage .made-card-pic {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 126px;
+  padding: 12px;
+  border-radius: var(--rad-lg);
+  overflow: hidden;
+  box-sizing: border-box;
+  background: var(--soft);
+  color: var(--aui-ink);
+  border: 1px solid var(--aui-border);
+}
+
+.mpage .made-card-pic[data-kind="post"] {
+  background: var(--soft);
+}
+
+.mpage .made-card-pic[data-kind="sheet"] {
+  background: var(--warnbg);
+}
+
+.mpage .made-card-pic[data-kind="page"] {
+  background: var(--bluebg);
+}
+
+.mpage .made-card-pic[data-kind="file"] {
+  background: var(--okbg);
+}
+
+[data-theme="light"] .mpage .made-card-pic {
+  border: 0;
+  color: var(--face-ink, #1f2022);
+  background: var(--aui-subtle);
+}
+
+[data-theme="light"] .mpage .made-card-pic[data-kind="post"] {
+  background: var(--face-ploy-ground, var(--aui-subtle));
+  color: var(--face-ploy-figure, #2d1840);
+}
+
+[data-theme="light"] .mpage .made-card-pic[data-kind="sheet"] {
+  background: var(--face-arm-ground, var(--aui-subtle));
+  color: var(--face-arm-figure, #3a2d0b);
+}
+
+[data-theme="light"] .mpage .made-card-pic[data-kind="page"] {
+  background: var(--face-kit-ground, var(--aui-subtle));
+  color: var(--face-kit-figure, #1b2844);
+}
+
+[data-theme="light"] .mpage .made-card-pic[data-kind="file"] {
+  background: var(--face-nok-ground, var(--aui-subtle));
+  color: var(--face-nok-figure, #123624);
+}
+
+.mpage .made-card-headline {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: var(--lh-thai-wrap, 1.4);
+  text-align: center;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.mpage .made-card-metric {
+  font-size: var(--fs-17);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-thai-wrap, 1.4);
+  text-align: center;
+}
+
+.mpage .made-card-paper {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 88%;
+  max-height: 100%;
+  padding: 9px 10px;
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  border: 1px solid var(--aui-border);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.mpage .made-card-paper-dots {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.mpage .made-card-paper-dots > span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--aui-border-strong, var(--line));
+}
+
+.mpage .made-card-paper-line {
+  display: block;
+  font-size: var(--fs-12);
+  line-height: var(--lh-thai-wrap, 1.4);
+  color: var(--aui-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mpage .made-card-paper-line.head {
+  font-weight: 600;
+  color: var(--aui-ink);
+}
+
+.mpage .made-card-paper-bar {
+  display: block;
+  height: 5px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+}
+
+.mpage .made-card-paper-bar.head {
+  width: 58%;
+  background: var(--aui-muted);
+  opacity: 0.45;
+}
+
+.mpage .made-card-paper-bar.w1 {
+  width: 92%;
+}
+
+.mpage .made-card-paper-bar.w2 {
+  width: 80%;
+}
+
+.mpage .made-card-paper-bar.w3 {
+  width: 68%;
+}
+
+.mpage .made-card-mini-table {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.mpage .made-card-mini-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 6px;
+  font-size: var(--fs-12);
+  line-height: var(--lh-thai-wrap, 1.4);
+  color: var(--aui-muted);
+}
+
+.mpage .made-card-mini-row.head {
+  font-weight: 600;
+  color: var(--aui-ink);
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--aui-border);
+}
+
+.mpage .made-card-mini-row > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.mpage .made-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 4px;
+  min-width: 0;
+}
+
+.mpage .made-card .made-title {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink, var(--ink));
+}
+
+.mpage .made-card .made-by {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-13);
+  line-height: var(--lh-thai-wrap, 1.4);
+  color: var(--aui-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mpage .made-card .made-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 2px 4px 2px;
+  min-width: 0;
+}
+
+.mpage .made-card .made-kind {
+  min-width: 0;
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+}
+
+.mpage .made-card-skel {
+  height: 204px;
+  border-radius: var(--rad-xl);
+  border: 1px solid var(--aui-border, var(--line));
+  background: var(--aui-subtle);
+  opacity: 0.6;
+}

@@ -30,7 +30,7 @@ export const DISPUTE_STEPS = [
 ] as const;
 export type DisputeStep = (typeof DISPUTE_STEPS)[number];
 
-export const DISPUTE_OUTCOMES = ["open", "won", "lost", "partly", "not_sent"] as const;
+export const DISPUTE_OUTCOMES = ["open", "sent_waiting", "won", "lost", "partly", "not_sent"] as const;
 export type DisputeOutcome = (typeof DISPUTE_OUTCOMES)[number];
 
 export const REMINDER_BUCKETS = ["now", "24h", "6h"] as const;

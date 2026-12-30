@@ -16,6 +16,7 @@ import { useStore } from "../state/store";
 import {
   classifyUrgency,
   computeDeadline,
+  deadlineProgress,
   defaultStepForMarketplace,
   formatBangkokDateTime,
   formatDisputeAmount,
@@ -65,13 +66,20 @@ import {
   type Marketplace,
 } from "./types";
 import "./disputes.css";
+import "../sellerPayout/sellersU12.css";
+
+export type DisputeFilter = "all" | "open" | "waiting" | "closed";
+
+function outcomeLabel(o: DisputeOutcome): string {
+  return o === "sent_waiting" ? t("libui.dispute.sentWaiting") : t(`dispute.outcome.${o}` as Key);
+}
 
 export type DisputesLoadState =
   | { kind: "signed_out" }
   | { kind: "owner_only" }
   | { kind: "loading" }
-  | { kind: "failed"; code: string; roleSync?: boolean }
-  | { kind: "ready"; cases: readonly DisputeCase[]; damaged: readonly DamagedCase[]; truncated?: boolean; scanLimited?: boolean };
+  | { kind: "failed"; workspace?: string; code: string; roleSync?: boolean }
+  | { kind: "ready"; workspace?: string; cases: readonly DisputeCase[]; damaged: readonly DamagedCase[]; truncated?: boolean; scanLimited?: boolean };
 
 export interface DisputeFormDraft {
   id?: string;
@@ -125,6 +133,13 @@ export interface DisputesViewProps {
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
   onRetry: () => void;
+  /** Quick outcome update (e.g. Mark sent / Staff asked for more, item U12). */
+  onQuickOutcome?: (item: DisputeCase, nextOutcome: DisputeOutcome) => void;
+  /** Active filter tab (`all` by default so every existing test sees all rows). */
+  filter?: DisputeFilter;
+  onFilterChange?: (filter: DisputeFilter) => void;
+  /** Optional Library "Find something" query narrowing displayed cases. */
+  searchQuery?: string;
   /** Extension slot inside an open case card (used by S5 for evidence pack and statement). */
   renderCaseExtra?: (item: DisputeCase) => ReactNode;
 }
@@ -243,7 +258,8 @@ function urgencyTone(u: DisputeUrgency): "ok" | "wait" | "bad" | "idle" {
 }
 
 function urgencyText(u: DisputeUrgency, c: DisputeCase, eff: EffectiveDeadline, nowMs: number): string {
-  if (u === "closed") return t(`dispute.outcome.${c.outcome}` as Key);
+  if (u === "waiting") return outcomeLabel("sent_waiting");
+  if (u === "closed") return outcomeLabel(c.outcome);
   if (u === "unknown" || eff.kind !== "known") return t("dispute.status.unknown");
   const diff = eff.deadlineMs - nowMs;
   if (diff <= 0) return t("dispute.status.past_due", { time: formatDurationText(Math.abs(diff)) });
@@ -630,7 +646,7 @@ function DisputeForm({
             >
               {DISPUTE_OUTCOMES.map((o) => (
                 <option key={o} value={o}>
-                  {t(`dispute.outcome.${o}` as Key)}
+                  {outcomeLabel(o)}
                 </option>
               ))}
             </select>
@@ -689,6 +705,7 @@ function DisputeDetail({
   busy,
   confirmDelete,
   onEdit,
+  onQuickOutcome,
   onAskDelete,
   onConfirmDelete,
   onCancelDelete,
@@ -700,6 +717,7 @@ function DisputeDetail({
   busy: boolean;
   confirmDelete: DeleteConfirmTarget | null;
   onEdit: () => void;
+  onQuickOutcome?: (nextOutcome: DisputeOutcome) => void;
   onAskDelete: () => void;
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
@@ -708,6 +726,7 @@ function DisputeDetail({
 }) {
   const eff = computeDeadline(item);
   const urgency = classifyUrgency(item.outcome, eff, nowMs);
+  const progress = deadlineProgress(item.outcome, eff, nowMs);
   const formattedAmount = formatDisputeAmount(item.amountSatang);
   const askingThis = confirmDelete !== null && !confirmDelete.damaged && confirmDelete.id === item.id;
   const deleteBtnRef = useRef<HTMLButtonElement>(null);
@@ -745,12 +764,33 @@ function DisputeDetail({
       <div className="dispute-deadline-box" data-testid="dispute-deadline-box">
         <span className="dispute-sub">{t("dispute.deadline.label")}</span>
         <span className="dispute-deadline-value" data-testid="dispute-deadline-value">
-          {eff.kind === "known"
-            ? formatBangkokDateTime(eff.deadlineMs)
-            : eff.missingAnchor
-              ? t("dispute.deadline.missingAnchor")
-              : t("dispute.deadline.unknownValue")}
+          {item.outcome === "sent_waiting"
+            ? outcomeLabel("sent_waiting")
+            : eff.kind === "known"
+              ? formatBangkokDateTime(eff.deadlineMs)
+              : eff.missingAnchor
+                ? t("dispute.deadline.missingAnchor")
+                : t("dispute.deadline.unknownValue")}
         </span>
+        {progress && (
+          <div
+            className="dispute-bar"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress.percent}
+            aria-label={t("libui.dispute.deadlineProgress")}
+            aria-valuetext={urgencyText(urgency, item, eff, nowMs)}
+            data-testid="dispute-detail-bar"
+          >
+            <span className={`dispute-bar-fill tone-${progress.tone}`} style={{ width: `${progress.percent}%` }} />
+          </div>
+        )}
+        {item.outcome === "sent_waiting" && (
+          <p className="dispute-note" data-testid="dispute-waiting-note">
+            {t("libui.dispute.waitingNote")}
+          </p>
+        )}
         <p className="dispute-source" data-testid="dispute-deadline-source">
           {deadlineSourceText(eff)}
         </p>
@@ -814,7 +854,7 @@ function DisputeDetail({
         )}
 
         <dt>{t("dispute.detail.outcome")}</dt>
-        <dd data-testid="dispute-detail-outcome">{t(`dispute.outcome.${item.outcome}` as Key)}</dd>
+        <dd data-testid="dispute-detail-outcome">{outcomeLabel(item.outcome)}</dd>
 
         {formattedAmount !== null && (
           <>
@@ -832,6 +872,28 @@ function DisputeDetail({
       </dl>
 
       <div className="art-btns">
+        {onQuickOutcome && item.outcome === "open" && (
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || askingThis}
+            onClick={() => onQuickOutcome("sent_waiting")}
+            data-testid="dispute-mark-sent"
+          >
+            {t("libui.dispute.markSent")}
+          </button>
+        )}
+        {onQuickOutcome && item.outcome === "sent_waiting" && (
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || askingThis}
+            onClick={() => onQuickOutcome("open")}
+            data-testid="dispute-reopen"
+          >
+            {t("libui.dispute.reopen")}
+          </button>
+        )}
         <button type="button" className="btn" disabled={busy || askingThis} onClick={onEdit} data-testid="dispute-edit">
           {t("dispute.edit")}
         </button>
@@ -873,6 +935,33 @@ export function DisputesView(p: DisputesViewProps) {
     () => (p.state.kind === "ready" ? sortDisputeCases(p.state.cases) : []),
     [p.state],
   );
+  const activeFilter: DisputeFilter = p.filter ?? "all";
+  const query = (p.searchQuery ?? "").trim().toLowerCase();
+  const counts = useMemo(() => {
+    let open = 0;
+    let waiting = 0;
+    let closed = 0;
+    for (const c of sorted) {
+      if (c.outcome === "open") open += 1;
+      else if (c.outcome === "sent_waiting") waiting += 1;
+      else closed += 1;
+    }
+    return { all: sorted.length, open, waiting, closed };
+  }, [sorted]);
+  const visible = useMemo(() => {
+    return sorted.filter((c) => {
+      if (activeFilter === "open" && c.outcome !== "open") return false;
+      if (activeFilter === "waiting" && c.outcome !== "sent_waiting") return false;
+      if (activeFilter === "closed" && (c.outcome === "open" || c.outcome === "sent_waiting")) return false;
+      if (!query) return true;
+      return (
+        c.orderNumber.toLowerCase().includes(query) ||
+        MARKETPLACE_NAME[c.marketplace].toLowerCase().includes(query) ||
+        t(`dispute.reason.${c.reason}` as Key).toLowerCase().includes(query) ||
+        c.notes.toLowerCase().includes(query)
+      );
+    });
+  }, [sorted, activeFilter, query]);
   const retentionDue = useMemo(
     () => sorted.filter((c) => needsRetentionPrompt(c, p.nowMs)),
     [sorted, p.nowMs],
@@ -881,7 +970,7 @@ export function DisputesView(p: DisputesViewProps) {
   const sideOpen = p.editing !== null || selected !== null;
 
   const onRowKey = (e: KeyboardEvent, index: number) => {
-    const row = sorted[index];
+    const row = visible[index];
     if (!row) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -896,11 +985,11 @@ export function DisputesView(p: DisputesViewProps) {
           : e.key === "Home"
             ? 0
             : e.key === "End"
-              ? sorted.length - 1
+              ? visible.length - 1
               : -1;
-    if (next < 0 || next >= sorted.length) return;
+    if (next < 0 || next >= visible.length) return;
     e.preventDefault();
-    rowRefs.current.get(sorted[next].id)?.focus();
+    rowRefs.current.get(visible[next].id)?.focus();
   };
 
   if (p.state.kind === "signed_out") {
@@ -934,7 +1023,7 @@ export function DisputesView(p: DisputesViewProps) {
     );
   }
 
-  const focusableId = sorted.some((c) => c.id === p.selectedId) ? p.selectedId : sorted[0]?.id;
+  const focusableId = visible.some((c) => c.id === p.selectedId) ? p.selectedId : visible[0]?.id;
 
   return (
     <section
@@ -1062,10 +1151,40 @@ export function DisputesView(p: DisputesViewProps) {
       {p.state.kind === "ready" && (
         <div className={`dispute-split${sideOpen ? " open" : ""}`} data-testid="dispute-split">
           <div className="dispute-col">
+            {sorted.length > 0 && p.onFilterChange && (
+              <div className="dispute-filters" role="group" aria-label={t("libui.dispute.filterLabel")} data-testid="dispute-filters">
+                {(["all", "open", "waiting", "closed"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    aria-pressed={activeFilter === f}
+                    className={`dispute-filter-chip${activeFilter === f ? " on" : ""}`}
+                    onClick={() => p.onFilterChange?.(f)}
+                    data-testid={`dispute-filter-${f}`}
+                  >
+                    {t(`libui.dispute.filter.${f}` as Key, { n: counts[f] })}
+                  </button>
+                ))}
+              </div>
+            )}
             {sorted.length === 0 ? (
               <div className="dispute-empty" data-testid="dispute-empty">
                 <h3>{t("dispute.emptyTitle")}</h3>
                 <p>{t("dispute.emptyText")}</p>
+              </div>
+            ) : visible.length === 0 ? (
+              <div className="dispute-empty" data-testid="dispute-filter-empty">
+                <p>{t("libui.dispute.noMatchFilter")}</p>
+                {activeFilter !== "all" && p.onFilterChange && (
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => p.onFilterChange?.("all")}
+                    data-testid="dispute-filter-reset"
+                  >
+                    {t("libui.dispute.showAll")}
+                  </button>
+                )}
               </div>
             ) : (
               <ul
@@ -1074,9 +1193,10 @@ export function DisputesView(p: DisputesViewProps) {
                 aria-label={t("dispute.listLabel")}
                 data-testid="dispute-list"
               >
-                {sorted.map((item, i) => {
+                {visible.map((item, i) => {
                   const eff = computeDeadline(item);
                   const urgency = classifyUrgency(item.outcome, eff, p.nowMs);
+                  const progress = deadlineProgress(item.outcome, eff, p.nowMs);
                   const active = p.selectedId === item.id && p.editing === null;
                   return (
                     <li
@@ -1100,6 +1220,14 @@ export function DisputesView(p: DisputesViewProps) {
                         <span className="dispute-sub">
                           {`${MARKETPLACE_NAME[item.marketplace]} · ${t(`dispute.reason.${item.reason}` as Key)}`}
                         </span>
+                        {progress && (
+                          <span className="dispute-bar" aria-hidden="true" data-testid="dispute-row-bar">
+                            <span
+                              className={`dispute-bar-fill tone-${progress.tone}`}
+                              style={{ width: `${progress.percent}%` }}
+                            />
+                          </span>
+                        )}
                       </span>
                       <span className="dispute-row-tags">
                         <Tag tone={urgencyTone(urgency)} testId="dispute-row-tag">
@@ -1132,6 +1260,7 @@ export function DisputesView(p: DisputesViewProps) {
               busy={p.busy}
               confirmDelete={p.confirmDelete}
               onEdit={() => p.onStartEdit(selected)}
+              onQuickOutcome={p.onQuickOutcome ? (next) => p.onQuickOutcome?.(selected, next) : undefined}
               onAskDelete={() => p.onAskDelete({ id: selected.id, orderNumber: selected.orderNumber, damaged: false })}
               onConfirmDelete={p.onConfirmDelete}
               onCancelDelete={p.onCancelDelete}
@@ -1154,10 +1283,29 @@ export interface DisputesSectionProps {
   host?: DisputesHost;
   renderCaseExtra?: (item: DisputeCase) => ReactNode;
   renderPolishSlot?: (args: PolishSlotArgs) => ReactNode;
+  /** Optional Library "Find something" query narrowing displayed cases. */
+  searchQuery?: string;
+  /** Optional external case selection trigger (e.g. clicking "Open case" on the Online sellers hub banner). */
+  openCaseRequest?: { readonly id: string; readonly seq: number } | null;
+  /** Reports loaded cases/status for the active owner workspace to the Online sellers summary hub (never leaks on sign-out). */
+  onCasesSnapshot?: (
+    snapshot: {
+      readonly workspace: string;
+      readonly status: "loading" | "error" | "ready";
+      readonly cases: readonly DisputeCase[];
+    } | null,
+  ) => void;
 }
 
 /** Stateful Dispute cases container mounted in Artifacts / Library. */
-export function DisputesSection({ host: providedHost, renderCaseExtra, renderPolishSlot }: DisputesSectionProps = {}) {
+export function DisputesSection({
+  host: providedHost,
+  renderCaseExtra,
+  renderPolishSlot,
+  searchQuery,
+  openCaseRequest,
+  onCasesSnapshot,
+}: DisputesSectionProps = {}) {
   const host = providedHost ?? getDisputesHost();
   const storeState = useStore();
   const sessionPhase = useSyncExternalStore(onDisputeSessionChange, disputeSessionPhase, disputeSessionPhase);
@@ -1169,6 +1317,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
     if (sessionPhase === "awaiting_shops") return { kind: "loading" };
     return scope.pending || scope.owner ? { kind: "loading" } : { kind: "owner_only" };
   });
+  const [filter, setFilter] = useState<DisputeFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<DisputeFormDraft | null>(null);
   const [pendingOpen, setPendingOpen] = useState<PendingCaseOpen | null>(null);
@@ -1191,6 +1340,9 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
   const loadStateRef = useRef(loadState);
   loadStateRef.current = loadState;
   const restoreFocusSelector = useRef<string | null>(null);
+  const lastHandledOpenSeqRef = useRef(0);
+  const mutationOpRef = useRef(0);
+  const mutationBusyRef = useRef(false);
 
   // Restore keyboard focus right after React commits the re-mounted detail or damaged-row button.
   useEffect(() => {
@@ -1249,7 +1401,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
           setReadError(t("dispute.err.roleSyncFailed"));
           return prev;
         }
-        return { kind: "failed", code: "role_sync_failed", roleSync: true };
+        return { kind: "failed", workspace: ws, code: "role_sync_failed", roleSync: true };
       });
       return;
     }
@@ -1261,6 +1413,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
       setReadError(null);
       setLoadState({
         kind: "ready",
+        workspace: ws,
         cases: res.cases,
         damaged: res.damaged,
         truncated: res.truncated,
@@ -1295,7 +1448,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
           setReadError(t("dispute.readFailed", { code }));
           return prev;
         }
-        return { kind: "failed", code };
+        return { kind: "failed", workspace: ws, code };
       });
     }
   }, [host, connected]);
@@ -1310,7 +1463,11 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
   useEffect(() => {
     scopeGen.current += 1;
     loadGen.current += 1;
+    lastHandledOpenSeqRef.current = 0;
+    mutationOpRef.current += 1;
+    mutationBusyRef.current = false;
     setSelectedId(null);
+    setFilter("all");
     setEditing(null);
     setPendingOpen(null);
     setFormError(null);
@@ -1362,6 +1519,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
       scopeGen.current += 1;
       loadGen.current += 1;
       setSelectedId(null);
+      setFilter("all");
       setEditing(null);
       setPendingOpen(null);
       setFormError(null);
@@ -1424,7 +1582,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
   };
 
   const handleSubmitForm = async () => {
-    if (!editing || busy || isDisputeSessionShut()) return;
+    if (!editing || mutationBusyRef.current || busy || isDisputeSessionShut()) return;
     const cur = scopeRef.current;
     if (!cur.owner || cur.pending) {
       setFormError(t("dispute.err.ownerOnly"));
@@ -1435,6 +1593,8 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
       setFormError(validated.error);
       return;
     }
+    const opId = ++mutationOpRef.current;
+    mutationBusyRef.current = true;
     const gen = scopeGen.current;
     const epochAtStart = disputeSessionEpoch();
     const ws = cur.workspace;
@@ -1461,7 +1621,7 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
       if (stale()) return;
       // Insert or replace the saved case locally before closing the form so a failed follow-up read still shows it.
       setLoadState((prev) => {
-        if (prev.kind !== "ready") return { kind: "ready", cases: [saved], damaged: [] };
+        if (prev.kind !== "ready") return { kind: "ready", workspace: ws, cases: [saved], damaged: [] };
         const idx = prev.cases.findIndex((c) => c.id === saved.id);
         const nextCases = idx >= 0 ? prev.cases.map((c, i) => (i === idx ? saved : c)) : [...prev.cases, saved];
         return { ...prev, cases: nextCases };
@@ -1483,17 +1643,22 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
       else if (code === "too_many_entries") setFormError(t("dispute.err.tooManyEntries"));
       else setFormError(t("dispute.err.saveFailed", { code }));
     } finally {
-      if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      if (mutationOpRef.current === opId) {
+        mutationBusyRef.current = false;
+        if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      }
     }
   };
 
   const handleConfirmDelete = async () => {
-    if (!confirmDelete || busy || isDisputeSessionShut()) return;
+    if (!confirmDelete || mutationBusyRef.current || busy || isDisputeSessionShut()) return;
     const cur = scopeRef.current;
     if (!cur.owner || cur.pending) {
       setError(t("dispute.err.ownerOnly"));
       return;
     }
+    const opId = ++mutationOpRef.current;
+    mutationBusyRef.current = true;
     const gen = scopeGen.current;
     const epochAtStart = disputeSessionEpoch();
     const ws = cur.workspace;
@@ -1544,7 +1709,10 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
       // Re-read after a failed delete so the screen reflects the true disk state.
       void load();
     } finally {
-      if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      if (mutationOpRef.current === opId) {
+        mutationBusyRef.current = false;
+        if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      }
     }
   };
 
@@ -1554,6 +1722,131 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
       restoreFocusSelector.current = `[data-testid="dispute-damaged-row"][data-case-id="${CSS.escape(prev.id)}"] [data-testid="dispute-damaged-delete"]`;
     }
     setConfirmDelete(null);
+  };
+
+  // Report live workspace-keyed status and cases upward to the Online sellers overview hub.
+  useEffect(() => {
+    if (!onCasesSnapshot) return;
+    if (loadState.kind === "owner_only" || loadState.kind === "signed_out") {
+      onCasesSnapshot(null);
+      return;
+    }
+    if (loadState.kind === "loading" || (loadState.workspace !== undefined && loadState.workspace !== scope.workspace)) {
+      onCasesSnapshot({ workspace: scope.workspace, status: "loading", cases: [] });
+      return;
+    }
+    if (loadState.kind === "failed") {
+      onCasesSnapshot({ workspace: scope.workspace, status: "error", cases: [] });
+      return;
+    }
+    const hasOpenCases = loadState.cases.some((c) => c.outcome === "open");
+    if ((loadState.damaged.length > 0 && !hasOpenCases) || (readError !== null && loadState.cases.length === 0)) {
+      onCasesSnapshot({ workspace: scope.workspace, status: "error", cases: loadState.cases });
+      return;
+    }
+    onCasesSnapshot({ workspace: scope.workspace, status: "ready", cases: loadState.cases });
+  }, [loadState, readError, scope.workspace, onCasesSnapshot]);
+
+  // Honor explicit "Open case" jumps from the Online sellers hub urgent banner strictly once per seq.
+  useEffect(() => {
+    if (!openCaseRequest) {
+      lastHandledOpenSeqRef.current = 0;
+      return;
+    }
+    if (openCaseRequest.seq <= lastHandledOpenSeqRef.current) return;
+    if (loadState.kind !== "ready") return;
+    if (loadState.workspace !== undefined && loadState.workspace !== scope.workspace) return;
+    const target = loadState.cases.find((c) => c.id === openCaseRequest.id);
+    lastHandledOpenSeqRef.current = openCaseRequest.seq;
+    if (!target) return;
+    if (editingRef.current !== null) {
+      setPendingOpen({ id: target.id, orderNumber: target.orderNumber });
+    } else {
+      setFilter("all");
+      setSelectedId(target.id);
+    }
+  }, [openCaseRequest, loadState, scope.workspace]);
+
+  const handleQuickOutcome = async (item: DisputeCase, nextOutcome: DisputeOutcome) => {
+    if (mutationBusyRef.current || busy || isDisputeSessionShut()) return;
+    const cur = scopeRef.current;
+    if (!cur.owner || cur.pending) {
+      setError(t("dispute.err.ownerOnly"));
+      return;
+    }
+    const opId = ++mutationOpRef.current;
+    mutationBusyRef.current = true;
+    const gen = scopeGen.current;
+    const epochAtStart = disputeSessionEpoch();
+    const ws = cur.workspace;
+    const stale = () =>
+      gen !== scopeGen.current ||
+      epochAtStart !== disputeSessionEpoch() ||
+      isDisputeSessionShut() ||
+      scopeRef.current.workspace !== ws ||
+      !scopeRef.current.owner;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      try {
+        await syncDisputeRoles(host, shopsRef.current, connected);
+      } catch {
+        if (stale()) return;
+        setError(t("dispute.err.roleSyncFailed"));
+        return;
+      }
+      if (stale()) return;
+      const saved = await host.save(ws, "owner", {
+        id: item.id,
+        marketplace: item.marketplace,
+        step: item.step,
+        orderNumber: item.orderNumber,
+        reason: item.reason,
+        requestAt: item.requestAt,
+        noticeAt: item.noticeAt,
+        refundAt: item.refundAt,
+        returnSentAt: item.returnSentAt,
+        returnArrivedAt: item.returnArrivedAt,
+        staffAskedAt: item.staffAskedAt,
+        manualDeadline: item.manualDeadline,
+        outcome: nextOutcome,
+        outcomeAt: nextOutcome === "open" || nextOutcome === "sent_waiting" ? null : item.outcomeAt,
+        amountSatang: item.amountSatang,
+        notes: item.notes,
+        tickedFacts: item.tickedFacts,
+        factValues: item.factValues,
+      });
+      if (stale()) return;
+      setLoadState((prev) =>
+        prev.kind === "ready"
+          ? { ...prev, cases: prev.cases.map((c) => (c.id === saved.id ? saved : c)) }
+          : prev,
+      );
+      setNotice(t("dispute.saved"));
+      await load();
+      if (!stale()) {
+        triggerDisputeReminderCheck();
+        const nextToggleSel =
+          nextOutcome === "sent_waiting" ? '[data-testid="dispute-reopen"]' : '[data-testid="dispute-mark-sent"]';
+        requestAnimationFrame(() => {
+          if (stale()) return;
+          focusIfLost(
+            document.querySelector<HTMLElement>(nextToggleSel) ??
+              document.querySelector<HTMLElement>('[data-testid="dispute-edit"]'),
+          );
+        });
+      }
+    } catch (e) {
+      if (stale()) return;
+      const code = e instanceof Error ? e.message : "io_failed";
+      setError(code === "owner_only" ? t("dispute.err.ownerOnly") : t("dispute.err.saveFailed", { code }));
+    } finally {
+      if (mutationOpRef.current === opId) {
+        mutationBusyRef.current = false;
+        if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      }
+    }
   };
 
   const handleCaseUpdated = useCallback((updated: DisputeCase) => {
@@ -1639,6 +1932,10 @@ export function DisputesSection({ host: providedHost, renderCaseExtra, renderPol
         setLoadState({ kind: "loading" });
         void load();
       }}
+      onQuickOutcome={(item, nextOutcome) => void handleQuickOutcome(item, nextOutcome)}
+      filter={filter}
+      onFilterChange={setFilter}
+      searchQuery={searchQuery}
       renderCaseExtra={renderCaseExtra ?? defaultRenderCaseExtra}
     />
   );

@@ -83,7 +83,11 @@ export function resolveDisputeScope(
     loaded: shops?.loaded,
   };
   const pending = connected && safeShops.loaded === false;
-  const owner = !pending && isWorkspaceOwner(safeShops, connected);
+  // When connected, fail closed unless the active workspace is explicitly listed with role "owner".
+  const currentRow =
+    safeShops.current !== null ? safeShops.list.find((s) => s.id === safeShops.current) : undefined;
+  const owner =
+    !pending && (connected ? currentRow?.role === "owner" : isWorkspaceOwner(safeShops, false));
   const workspace = safeShops.current ?? "local";
   return { workspace, role: owner ? "owner" : "helper", owner, pending };
 }
@@ -814,17 +818,17 @@ export class MockDisputesHost implements DisputesHost {
       id = `dc-${Date.now().toString(36)}-${(this.seq++).toString(36)}`;
     }
     const existing = existingIdx >= 0 ? b.cases[existingIdx] : null;
-    const outcomeAt = item.outcome === "open" ? null : (explicitOutcomeAt ?? existing?.outcomeAt ?? now);
+    const isActive = item.outcome === "open" || item.outcome === "sent_waiting";
+    const outcomeAt = isActive ? null : (explicitOutcomeAt ?? existing?.outcomeAt ?? now);
     const tickedFacts =
       item.tickedFacts !== undefined ? cleanMockFacts(item.tickedFacts) : structuredClone(existing?.tickedFacts ?? []);
     const factValues =
       item.factValues !== undefined ? cleanMockFactValues(item.factValues) : structuredClone(existing?.factValues ?? {});
-    const retentionDismissedAt =
-      item.outcome === "open"
-        ? null
-        : item.retentionDismissedAt !== undefined
-          ? cleanMockTs(item.retentionDismissedAt)
-          : (existing?.retentionDismissedAt ?? null);
+    const retentionDismissedAt = isActive
+      ? null
+      : item.retentionDismissedAt !== undefined
+        ? cleanMockTs(item.retentionDismissedAt)
+        : (existing?.retentionDismissedAt ?? null);
     const saved: DisputeCase = {
       version: CASE_VERSION,
       id,

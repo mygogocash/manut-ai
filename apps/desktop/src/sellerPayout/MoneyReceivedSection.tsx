@@ -50,7 +50,21 @@ import {
   type StoredIncomeFile,
   type StoredOrderFile,
 } from "./host";
+import {
+  compareMarketplaces,
+  computeFeeRateBasisPoints,
+  formatBasisPointsPercent,
+} from "./marketplaceCompare";
 import "./moneyReceived.css";
+import "./sellersU12.css";
+
+export interface MoneyHubSummary {
+  readonly workspace: string;
+  readonly status: "loading" | "error" | "empty" | "no_verified" | "ready";
+  readonly verifiedOrders: number;
+  readonly paidOutSatang: number;
+  readonly feeRateBasisPoints: number | null;
+}
 
 type DrillSelection =
   | { readonly kind: "verified"; readonly label: string; readonly keys: readonly OrderKey[] }
@@ -220,9 +234,17 @@ let nextFileSeq = 0;
 export interface MoneyReceivedSectionProps {
   /** Optional reference clock for deterministic suggested-price period display in tests. */
   asOfMs?: number;
+  /** Optional Library "Find something" query narrowing displayed products and mismatch rows. */
+  searchQuery?: string;
+  /** Reports loaded owner payout totals to the Online sellers summary hub (null when empty or signed out). */
+  onSummaryChange?: (summary: MoneyHubSummary | null) => void;
 }
 
-export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {}) {
+export function MoneyReceivedSection({
+  asOfMs,
+  searchQuery,
+  onSummaryChange,
+}: MoneyReceivedSectionProps = {}) {
   const { shops } = useStore();
   const connected = runtimeKind(startedRuntime()) === "http";
   const scope = resolveSellerScope(shops, connected);
@@ -238,6 +260,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
   const [retentionMonths, setRetentionMonths] = useState<number>(SELLER_PAYOUT_RETENTION_MONTHS);
 
   const [phase, setPhase] = useState<"loading" | "ready" | "reading" | "saving" | "damaged" | "error">("loading");
+  const [dataWorkspace, setDataWorkspace] = useState<string | null>(null);
   const [damagedCode, setDamagedCode] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [refusal, setRefusal] = useState<RefusalDetail | null>(null);
@@ -265,6 +288,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
   const costInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetLocalView = useCallback(() => {
+    setDataWorkspace(null);
     setIncomeFiles([]);
     setOrderFiles([]);
     setCosts({});
@@ -338,21 +362,25 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
         if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
         if (loaded.status === "empty") {
           setRetentionMonths(loaded.retentionMonths);
+          setDataWorkspace(myWs);
           setPhase("ready");
         } else if (loaded.status === "damaged") {
           setDamagedCode(loaded.code);
+          setDataWorkspace(myWs);
           setPhase("damaged");
         } else {
           setIncomeFiles(loaded.state.incomeFiles);
           setOrderFiles(loaded.state.orderFiles);
           setCosts(loaded.state.costs);
           setRetentionMonths(loaded.state.retentionMonths);
+          setDataWorkspace(myWs);
           setPhase("ready");
         }
       } catch {
         if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
         setLoadFailed(true);
         setErrorMsg(t("payout.loadFailed"));
+        setDataWorkspace(myWs);
         setPhase("error");
       }
     })();
@@ -606,6 +634,105 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
     return [...set];
   }, [incomeFiles, orderFiles]);
 
+  const marketplaceComparison = useMemo(
+    () => (reconciled ? compareMarketplaces(reconciled) : []),
+    [reconciled],
+  );
+
+  const normalizedQuery = (searchQuery ?? "").trim().toLowerCase();
+
+  const visibleProducts = useMemo(() => {
+    if (!reconciled) return [];
+    if (!normalizedQuery) return reconciled.products;
+    return reconciled.products.filter(
+      (row) =>
+        row.productName.toLowerCase().includes(normalizedQuery) ||
+        row.sku.toLowerCase().includes(normalizedQuery),
+    );
+  }, [reconciled, normalizedQuery]);
+
+  const visibleMismatches = useMemo(() => {
+    if (!reconciled) return [];
+    if (!normalizedQuery) return reconciled.doesNotAddUp;
+    return reconciled.doesNotAddUp.filter(
+      (item) =>
+        item.order.orderId.toLowerCase().includes(normalizedQuery) ||
+        item.fileName.toLowerCase().includes(normalizedQuery) ||
+        marketplaceLabel(item.order.marketplace).toLowerCase().includes(normalizedQuery),
+    );
+  }, [reconciled, normalizedQuery]);
+
+  useEffect(() => {
+    if (!onSummaryChange) return;
+    if (!scope.owner) {
+      onSummaryChange(null);
+      return;
+    }
+    if (scope.pending || phase === "loading" || dataWorkspace !== scope.workspace) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "loading",
+        verifiedOrders: 0,
+        paidOutSatang: 0,
+        feeRateBasisPoints: null,
+      });
+      return;
+    }
+    if (phase === "damaged" || phase === "error" || loadFailed || refusal !== null) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "error",
+        verifiedOrders: 0,
+        paidOutSatang: 0,
+        feeRateBasisPoints: null,
+      });
+      return;
+    }
+    if (incomeFiles.length === 0 && orderFiles.length === 0) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "empty",
+        verifiedOrders: 0,
+        paidOutSatang: 0,
+        feeRateBasisPoints: null,
+      });
+      return;
+    }
+    if (!reconciled || reconciled.verifiedOrders.length === 0) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "no_verified",
+        verifiedOrders: 0,
+        paidOutSatang: 0,
+        feeRateBasisPoints: null,
+      });
+      return;
+    }
+    const netAfterDiscount =
+      BigInt(Math.trunc(reconciled.summary.grossSatang)) -
+      BigInt(Math.trunc(reconciled.summary.sellerDiscountSatang));
+    const feeRateBasisPoints = computeFeeRateBasisPoints(reconciled.summary.netFeesSatang, netAfterDiscount);
+    onSummaryChange({
+      workspace: scope.workspace,
+      status: "ready",
+      verifiedOrders: reconciled.verifiedOrders.length,
+      paidOutSatang: reconciled.summary.paidOutSatang,
+      feeRateBasisPoints,
+    });
+  }, [
+    onSummaryChange,
+    scope.workspace,
+    scope.owner,
+    scope.pending,
+    dataWorkspace,
+    phase,
+    loadFailed,
+    refusal,
+    reconciled,
+    incomeFiles.length,
+    orderFiles.length,
+  ]);
+
   const openCostEditor = useCallback(
     (row: ProductProfitRow, opener: HTMLElement | null) => {
       costOpenerRef.current = opener;
@@ -677,6 +804,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
       if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
       emitSellerPayoutDataChanged("payout");
       resetLocalView();
+      setDataWorkspace(myWs);
       setStatusMsg(t("payout.deleted"));
       focusReadAfterDeleteRef.current = true;
       setPhase("ready");
@@ -921,6 +1049,76 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                   >
                     {t("payout.repeatsAction")}
                   </button>
+                </div>
+              )}
+
+              {/* Loaded files summary (item U12) */}
+              {(incomeFiles.length > 0 || orderFiles.length > 0) && (
+                <div className="mp-block" data-testid="mp-loaded-files">
+                  <h3 className="mp-block-title">{t("libui.payout.filesTitle")}</h3>
+                  <p className="mp-note">{t("libui.payout.filesPrivacy")}</p>
+                  <ul className="mp-files-list">
+                    {incomeFiles.map((f) => (
+                      <li key={f.fileId} className="mp-file-item" data-testid="mp-loaded-file-row">
+                        <span className="mp-file-name">{f.fileName}</span>
+                        <span className="mp-note">
+                          {`${marketplaceLabel(f.marketplace)} · ${fileKindLabel("income")}`}
+                        </span>
+                      </li>
+                    ))}
+                    {orderFiles.map((f) => (
+                      <li key={f.fileId} className="mp-file-item" data-testid="mp-loaded-file-row">
+                        <span className="mp-file-name">{f.fileName}</span>
+                        <span className="mp-note">
+                          {`${marketplaceLabel(f.marketplace)} · ${fileKindLabel("orders")}`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Marketplace comparison (item U12): compares only marketplaces whose income files were read. */}
+              {marketplaceComparison.length >= 2 && (
+                <div className="mp-block" data-testid="mp-market-compare">
+                  <h3 className="mp-block-title">{t("libui.payout.compareTitle")}</h3>
+                  <p className="mp-note">{t("libui.payout.compareNote")}</p>
+                  <div className="mp-table-wrap">
+                    <table className="mp-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">{t("libui.payout.compare.colMkt")}</th>
+                          <th scope="col" className="mp-num">
+                            {t("libui.payout.compare.colOrders")}
+                          </th>
+                          <th scope="col" className="mp-num">
+                            {t("libui.payout.compare.colNet")}
+                          </th>
+                          <th scope="col" className="mp-num">
+                            {t("libui.payout.compare.colFees")}
+                          </th>
+                          <th scope="col" className="mp-num">
+                            {t("libui.payout.compare.colRate")}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {marketplaceComparison.map((row) => (
+                          <tr key={row.marketplace} data-testid={`mp-compare-row-${row.marketplace}`}>
+                            <td>{marketplaceLabel(row.marketplace)}</td>
+                            <td className="mp-num">{row.verifiedOrders}</td>
+                            <td className="mp-num">{formatSignedMoney(row.paidOutSatang, { always: true })}</td>
+                            <td className="mp-num">{formatSignedMoney(row.totalFeesSatang, { always: true })}</td>
+                            <td className="mp-num">
+                              {row.feeRateBasisPoints !== null
+                                ? `${formatBasisPointsPercent(row.feeRateBasisPoints, 2)}%`
+                                : "-"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
 
@@ -1202,6 +1400,11 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
               {reconciled.hasOrderLines && reconciled.products.length > 0 && (
                 <div className="mp-block" data-testid="mp-products">
                   <h3 className="mp-block-title">{t("payout.section.products")}</h3>
+                  {visibleProducts.length === 0 && normalizedQuery ? (
+                    <p className="mp-note" data-testid="mp-products-nomatch">
+                      {t("libui.payout.noMatchSearch", { query: searchQuery?.trim() ?? "" })}
+                    </p>
+                  ) : (
                   <div className="mp-table-wrap">
                     <table className="mp-table">
                       <thead>
@@ -1223,7 +1426,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                         </tr>
                       </thead>
                       <tbody>
-                        {reconciled.products.map((row) => (
+                        {visibleProducts.map((row) => (
                           <tr key={row.sku} data-testid={`mp-product-row-${row.sku}`}>
                             <td>
                               <div>{row.productName}</div>
@@ -1318,6 +1521,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                       </tbody>
                     </table>
                   </div>
+                  )}
 
                   {editingSku && (
                     <div className="mp-cost-form" role="region" aria-label={t("payout.products.editCost")} data-testid="mp-cost-form">
@@ -1426,6 +1630,10 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                       ? t("payout.noExplicitTotalBanner")
                       : t("payout.mismatch.none")}
                   </p>
+                ) : visibleMismatches.length === 0 ? (
+                  <p className="mp-note" data-testid="mp-mismatch-nomatch">
+                    {t("libui.payout.noMatchSearch", { query: (searchQuery ?? "").trim() })}
+                  </p>
                 ) : (
                   <>
                     <p className="mp-note">{t("payout.mismatch.note")}</p>
@@ -1447,7 +1655,7 @@ export function MoneyReceivedSection({ asOfMs }: MoneyReceivedSectionProps = {})
                           </tr>
                         </thead>
                         <tbody>
-                          {reconciled.doesNotAddUp.map((item, idx) => {
+                          {visibleMismatches.map((item, idx) => {
                             const reasonText =
                               item.reason === "mismatch"
                                 ? t("payout.mismatch.reasonMismatch")

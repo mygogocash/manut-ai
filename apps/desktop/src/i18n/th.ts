@@ -84,6 +84,7 @@ import { kit } from "./th/kit";
 import { lane } from "./th/lane";
 import { lang } from "./th/lang";
 import { later } from "./th/later";
+import { libui } from "./th/libui";
 import { linkcode } from "./th/linkcode";
 import { list } from "./th/list";
 import { live } from "./th/live";
@@ -302,6 +303,7 @@ export const th: Record<Key, string> = {
   ...lane,
   ...lang,
   ...later,
+  ...libui,
   ...linkcode,
   ...list,
   ...live,

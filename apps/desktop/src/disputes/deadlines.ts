@@ -382,13 +382,14 @@ export function computeDeadline(c: CaseDeadlineFields): EffectiveDeadline {
   };
 }
 
-export type DisputeUrgency = "closed" | "unknown" | "past_due" | "urgent" | "soon" | "ok";
+export type DisputeUrgency = "closed" | "waiting" | "unknown" | "past_due" | "urgent" | "soon" | "ok";
 
 export function classifyUrgency(
   outcome: DisputeCase["outcome"],
   deadline: EffectiveDeadline,
   nowMs: number,
 ): DisputeUrgency {
+  if (outcome === "sent_waiting") return "waiting";
   if (outcome !== "open") return "closed";
   if (deadline.kind === "unknown") return "unknown";
   const remaining = deadline.deadlineMs - nowMs;
@@ -398,18 +399,39 @@ export function classifyUrgency(
   return "ok";
 }
 
+/** Visual countdown progress fill (0..100%) for an open case with a known deadline (item U12).
+ *  Always paired with explicit text, never used as the sole indicator. */
+export function deadlineProgress(
+  outcome: DisputeCase["outcome"],
+  deadline: EffectiveDeadline,
+  nowMs: number,
+): { readonly percent: number; readonly tone: "bad" | "wait" | "ok" } | null {
+  if (outcome !== "open" || deadline.kind !== "known") return null;
+  if (!Number.isFinite(deadline.deadlineMs) || !Number.isFinite(nowMs)) return null;
+  const remaining = deadline.deadlineMs - nowMs;
+  if (remaining <= 0) return { percent: 100, tone: "bad" };
+  // Window is 48 hours so urgent (<6h) fills >= 87%, soon (<24h) fills 50..87%, and ok (>24h) stays <= 50%.
+  const windowMs = 48 * HOUR_MS;
+  const elapsed = Math.max(0, windowMs - remaining);
+  const percent = Math.max(10, Math.min(96, Math.round((elapsed / windowMs) * 100)));
+  const tone = remaining <= 6 * HOUR_MS ? "bad" : remaining <= 24 * HOUR_MS ? "wait" : "ok";
+  return { percent, tone };
+}
+
 /**
  * Sort cases with the nearest deadline first:
  * 1. Open cases with a known deadline (past due and soonest first, ascending `deadlineMs`)
  * 2. Open cases with unknown deadline (newest `updatedAt` first)
- * 3. Closed cases at the bottom (newest `updatedAt` first)
+ * 3. Sent-and-waiting cases (newest `updatedAt` first)
+ * 4. Closed cases at the bottom (newest `updatedAt` first)
  */
 export function sortDisputeCases(cases: readonly DisputeCase[]): DisputeCase[] {
+  const rank = (o: DisputeCase["outcome"]): number => (o === "open" ? 0 : o === "sent_waiting" ? 1 : 2);
   return [...cases].sort((a, b) => {
-    const aOpen = a.outcome === "open";
-    const bOpen = b.outcome === "open";
-    if (aOpen !== bOpen) return aOpen ? -1 : 1;
-    if (aOpen && bOpen) {
+    const ra = rank(a.outcome);
+    const rb = rank(b.outcome);
+    if (ra !== rb) return ra - rb;
+    if (ra === 0) {
       const da = computeDeadline(a);
       const db = computeDeadline(b);
       if (da.kind === "known" && db.kind === "known") {

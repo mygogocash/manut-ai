@@ -21,7 +21,8 @@ import { Icon } from "../ui/icons";
 import { MenuIcon } from "../ui/MenuIcon";
 import { sizeText } from "./artifacts";
 import { useFocusBack } from "./focusBack";
-import { filterMade, latestEvent, makersOf, type MadeChip, type MadeState } from "./made";
+import { cardPreviewOf, filterMade, latestEvent, makersOf, type MadeChip, type MadeState } from "./made";
+import "./libraryCards.css";
 import type { ChangeNote, ChangeState } from "./madeChanges";
 import { changedSince, linksOf, linkWhenText, markText, unsourcedLinks, type LinkNotice, type LinkStopState, type MadeLinksState } from "./madeLinks";
 import { ResultRevisionCompare, type ResultRevisionNotice } from "./ResultRevisionCompare";
@@ -47,6 +48,8 @@ export interface MadeViewProps {
   team: readonly string[];
   /** the id of the item open in the canvas, or null */
   open: string | null;
+  /** optional "Find something" search query narrowing the cards (item 381c) */
+  query?: string;
   nowMs: number;
   /** whether Copy just worked for the open item */
   copied: boolean;
@@ -373,8 +376,10 @@ function Filters({ makers, p }: { makers: readonly string[]; p: MadeViewProps })
   );
 }
 
-/** Why the list is empty while there is work in it: the chips that are chosen leave none, said in their own words. */
-function nothingHere(p: Pick<MadeViewProps, "chip" | "who" | "nameOf">): string {
+/** Why the list is empty while there is work in it: the query or chips that are chosen leave none, said in their own words. */
+function nothingHere(p: Pick<MadeViewProps, "chip" | "who" | "nameOf" | "query">): string {
+  const q = p.query?.trim() ?? "";
+  if (q) return t("libui.find.noMatch", { query: q });
   if (p.who === null) return t("made.noMatch", { chip: chipText(p.chip) });
   if (p.chip === "all") return t("made.noMatchWho", { who: p.nameOf(p.who) });
   return t("made.noMatchBoth", { chip: chipText(p.chip), who: p.nameOf(p.who) });
@@ -779,6 +784,55 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
   );
 }
 
+/** Visual picture preview drawn on each Library card (item 381c). Strictly inert text/bars: never renders raw HTML. */
+function CardPicture({ item }: { item: MadeItem }) {
+  const preview = cardPreviewOf(item);
+  return (
+    <span className="made-card-pic" data-testid="made-card-pic" data-kind={item.kind} aria-hidden="true">
+      {preview.kind === "post" ? (
+        <span className="made-card-headline">{preview.headline}</span>
+      ) : preview.tableRows.length > 0 ? (
+        <span className="made-card-paper">
+          <span className="made-card-mini-table">
+            {preview.tableRows.map((row, rIdx) => (
+              <span key={rIdx} className={`made-card-mini-row${rIdx === 0 ? " head" : ""}`}>
+                <span>{row[0] ?? ""}</span>
+                <span>{row.length > 1 ? row[row.length - 1] : ""}</span>
+              </span>
+            ))}
+          </span>
+        </span>
+      ) : preview.metric && preview.kind === "sheet" ? (
+        <span className="made-card-metric">{preview.metric}</span>
+      ) : (
+        <span className="made-card-paper">
+          {preview.kind === "page" && (
+            <span className="made-card-paper-dots">
+              <span />
+              <span />
+              <span />
+            </span>
+          )}
+          {preview.lines.length > 0 ? (
+            preview.lines.slice(0, 3).map((line, idx) => (
+              <span key={idx} className={`made-card-paper-line${idx === 0 ? " head" : ""}`}>
+                {line}
+              </span>
+            ))
+          ) : (
+            <>
+              <span className="made-card-paper-bar head" />
+              <span className="made-card-paper-bar w1" />
+              <span className="made-card-paper-bar w2" />
+              <span className="made-card-paper-bar w3" />
+            </>
+          )}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function Rows({ items, p, readyLinks }: { items: MadeItem[]; p: MadeViewProps; readyLinks: Extract<MadeLinksState, { kind: "ready" }> | null }) {
   const refs = useRef(new Map<string, HTMLLIElement>());
   const onKey = (e: KeyboardEvent, i: number) => {
@@ -788,22 +842,31 @@ function Rows({ items, p, readyLinks }: { items: MadeItem[]; p: MadeViewProps; r
       p.onOpen(item.id);
       return;
     }
-    const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : -1;
+    const to =
+      e.key === "ArrowDown" || e.key === "ArrowRight"
+        ? i + 1
+        : e.key === "ArrowUp" || e.key === "ArrowLeft"
+          ? i - 1
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? items.length - 1
+              : -1;
     if (to < 0 || to >= items.length) return;
     e.preventDefault();
     refs.current.get(items[to].id)?.focus();
   };
   const focusable = items.some((i) => i.id === p.open) ? p.open : items[0]?.id;
   return (
-    <ul className="rows made-rows" role="listbox" aria-label={t("made.list")} data-testid="made-list">
+    <ul className="made-cards" role="listbox" aria-label={t("made.list")} data-testid="made-list" data-layout="cards">
       {items.map((item, i) => {
         const itemLinks = readyLinks ? linksOf(readyLinks.links, item.id) : [];
         return (
           <li key={item.id} ref={(el) => { if (el) refs.current.set(item.id, el); else refs.current.delete(item.id); }} role="option"
-            aria-selected={p.open === item.id} tabIndex={focusable === item.id ? 0 : -1} className={`rowl made-row${p.open === item.id ? " on" : ""}`}
+            aria-selected={p.open === item.id} tabIndex={focusable === item.id ? 0 : -1} className={`made-card${p.open === item.id ? " on" : ""}`}
             onClick={() => p.onOpen(item.id)} onKeyDown={(e) => onKey(e, i)} data-testid="made-item" data-id={item.id} data-kind={item.kind}>
-            <span className="made-kind" aria-hidden="true">{t(`made.kind.${item.kind}` as Key)}</span>
-            <span className="grow">
+            <CardPicture item={item} />
+            <span className="grow made-card-meta">
               <span className="l1 made-title" title={item.title}>{item.title}</span>
               <span className="l2 made-by"><Avatar bot={item.who} size={16} />{t("made.byWhen", { who: p.nameOf(item.who), when: dayText(item.at, p.nowMs) })}</span>
               {itemLinks.length > 0 && (
@@ -830,6 +893,7 @@ function Rows({ items, p, readyLinks }: { items: MadeItem[]; p: MadeViewProps; r
               })()}
             </span>
             <span className="made-tags">
+              <span className="made-kind" aria-hidden="true">{t(`made.kind.${item.kind}` as Key)}</span>
               {p.unreadIds?.has(item.id) && (
                 <span className="tag run" data-testid="made-unread">
                   {t("hchat.tasks.unreadTag")}
@@ -864,7 +928,7 @@ function useSaid(events: Record<string, string | null>): string | null {
 
 export function MadeView(p: MadeViewProps & { practice?: boolean }) {
   const s = p.state;
-  const items = s.kind === "ready" ? filterMade(s.items, p.chip, p.who) : [];
+  const items = s.kind === "ready" ? filterMade(s.items, p.chip, p.who, p.query ?? "", p.nameOf) : [];
   const makers = s.kind === "ready" ? makersOf(s.items, p.team, p.who) : [];
   const nothing = s.kind === "ready" && s.items.length > 0 && items.length === 0;
   // Show all goes as it is pressed: the keyboard goes on to the first of what it brought back.
@@ -958,8 +1022,8 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
         </div>
       )}
       {s.kind === "reading" && (
-        <ul className="rows made-rows" aria-busy="true" aria-label={t("made.reading")} data-testid="made-reading">
-          {Array.from({ length: SKELETON_ROWS }, (_, i) => <li key={i} className="rowl made-skel" aria-hidden="true" />)}
+        <ul className="made-cards" aria-busy="true" aria-label={t("made.reading")} data-testid="made-reading">
+          {Array.from({ length: SKELETON_ROWS }, (_, i) => <li key={i} className="made-skel made-card-skel" aria-hidden="true" />)}
         </ul>
       )}
       {s.kind === "failed" && (

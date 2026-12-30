@@ -7,6 +7,7 @@
 // workspace shown before never reaches the list. A failed read is a state of its own, never an empty list; a failed next page
 // keeps the list as it was. The page holds at most `MADE_HELD_MAX` items and then stops asking for more, saying so.
 import { t, type Key } from "../i18n";
+import { maskSecrets } from "../lib/secrets";
 import { MADE_HELD_MAX, type MadeItem, type MadeKind, type MadeOps } from "../runtime/made";
 
 type Answer = MadeOps["made.list"]["result"];
@@ -146,9 +147,90 @@ function held(items: readonly MadeItem[], r: Answer): { items: MadeItem[]; next:
 /** The filter chips: all, or one kind. */
 export type MadeChip = "all" | MadeKind;
 
-/** The items of one kind, or of every kind, that one person made, or everyone (`who` null, item 381b). */
-export const filterMade = (items: readonly MadeItem[], chip: MadeChip, who: string | null = null): MadeItem[] =>
-  items.filter((i) => (chip === "all" || i.kind === chip) && (who === null || i.who === who));
+/** Extract plain searchable text from a made item's body without ever interpreting markup. */
+function bodySearchText(body: MadeItem["body"]): string {
+  if (!body) return "";
+  if (body.format === "rows") return body.rows.map((r) => r.join(" ")).join(" ");
+  return body.text;
+}
+
+/** True when `item` matches a non-empty case-insensitive query across title, maker, kind, and body text. */
+export function matchesMadeQuery(item: MadeItem, query: string, nameOf?: (bot: string) => string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  if (item.title.toLowerCase().includes(q)) return true;
+  if (item.who.toLowerCase().includes(q)) return true;
+  if (item.kind.toLowerCase().includes(q)) return true;
+  if (nameOf && nameOf(item.who).toLowerCase().includes(q)) return true;
+  return bodySearchText(item.body).toLowerCase().includes(q);
+}
+
+/** Structured inert preview content for a Library picture card (item 381c). Never parses or executes HTML. */
+export interface MadeCardPreview {
+  readonly kind: MadeKind;
+  readonly headline: string;
+  readonly lines: readonly string[];
+  readonly tableRows: readonly (readonly string[])[];
+  readonly metric: string | null;
+}
+
+const MAX_PREVIEW_LINES = 4;
+const MAX_LINE_CHARS = 72;
+const BAHT_FIGURE_RE = /฿\s?\d[\d,]*(?:\.\d{2})?/;
+
+function clipLine(raw: string, max = MAX_LINE_CHARS): string {
+  const clean = maskSecrets(raw).replace(/\s+/g, " ").trim();
+  const cps = Array.from(clean);
+  if (cps.length <= max) return clean;
+  let end = Math.max(1, max - 1);
+  // Avoid separating Thai combining vowels/tone marks from their base character.
+  while (end > 1 && /\p{M}/u.test(cps[end])) end -= 1;
+  return `${cps.slice(0, end).join("")}…`;
+}
+
+/** Build a pure, inert card picture preview for a made item: headline, snippet lines, mini table rows, or key figure.
+ *  Always masks secrets across the full title/body BEFORE splitting or clipping so partial tokens never leak. */
+export function cardPreviewOf(item: MadeItem): MadeCardPreview {
+  const maskedTitle = maskSecrets(item.title);
+  const body = item.body;
+  if (!body) {
+    return { kind: item.kind, headline: clipLine(maskedTitle, 44), lines: [], tableRows: [], metric: null };
+  }
+  if (body.format === "rows") {
+    const maskedRows = body.rows.map((r) => r.map((c) => maskSecrets(c)));
+    const tableRows = maskedRows.slice(0, 4).map((r) => r.slice(0, 3).map((c) => clipLine(c, 22)));
+    const flat = maskedRows.flat().join(" ");
+    const figure = BAHT_FIGURE_RE.exec(flat)?.[0] ?? null;
+    return { kind: item.kind, headline: clipLine(maskedTitle, 44), lines: [], tableRows, metric: figure };
+  }
+  const maskedText = maskSecrets(body.text);
+  const rawLines = maskedText
+    .split(/\r?\n/)
+    .map((l) => clipLine(l))
+    .filter((l) => l.length > 0);
+  const figure = item.kind === "sheet" || item.kind === "file" ? (BAHT_FIGURE_RE.exec(maskedText)?.[0] ?? null) : null;
+  const headline = rawLines[0] ? clipLine(rawLines[0], 44) : clipLine(maskedTitle, 44);
+  return {
+    kind: item.kind,
+    headline,
+    lines: rawLines.slice(0, MAX_PREVIEW_LINES),
+    tableRows: [],
+    metric: figure,
+  };
+}
+
+/** The items of one kind, or of every kind, that one person made, or everyone (`who` null, item 381b),
+ *  optionally narrowed by the Library "Find something" search query (item 381c). */
+export const filterMade = (
+  items: readonly MadeItem[],
+  chip: MadeChip,
+  who: string | null = null,
+  query = "",
+  nameOf?: (bot: string) => string,
+): MadeItem[] =>
+  items.filter(
+    (i) => (chip === "all" || i.kind === chip) && (who === null || i.who === who) && matchesMadeQuery(i, query, nameOf),
+  );
 
 /** The people the filter offers (item 381b): whoever made something in the list as far as it is read, each once, in My team's order, then
  *  those who are no longer on the team, newest work first, since what they made is still listed. Nobody while one person made all of it:

@@ -333,8 +333,9 @@ export function EvidencePanel({
         tickedFacts: localTicked,
         factValues: liveFactValues,
         evidence: item.evidence,
+        requestAt: item.requestAt,
       }),
-    [item.reason, localTicked, liveFactValues, item.evidence],
+    [item.reason, localTicked, liveFactValues, item.evidence, item.requestAt],
   );
 
   // Clear any accepted polished text if the underlying deterministic statement changes (e.g. facts or files edited).
