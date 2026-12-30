@@ -75,6 +75,17 @@ import { JOB_TASK } from "./storage-ids";
 import { TEAM_ROSTER } from "./team-roster";
 import { credStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 import { postUpdate } from "./update-store";
+export {
+  askColleague,
+  COLLABORATOR_INPUT_INSTRUCTION,
+  decideApprovalFromActor,
+  formatCollaboratorInput,
+  readMemberExchanges,
+  refuseMemberApproval,
+  TEAM_MAIL_TOOLS,
+  type ColleagueAskInput,
+  type ColleagueAskResult,
+} from "./team-mail-service";
 
 /// The roster (team-roster.ts): every member an operator may ask.
 const WORKER_MEMBERS = TEAM_ROSTER;

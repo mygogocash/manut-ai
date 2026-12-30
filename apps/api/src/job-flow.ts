@@ -21,6 +21,7 @@
 /// own record lives in the task object.
 
 import type { ApprovalKind, ApprovalRecord, ApprovalRequest, DecideResult, Role, Standing } from "@manut/approval-core";
+import { refuseMemberApproval } from "../../../packages/team-mail/src/service";
 import { APPROVAL_LINK_TTL_MS } from "./approval-link";
 import { appendAudit, type AuditActor, type AuditOutcome } from "./audit-log";
 import { booksText } from "./books-detail";
@@ -805,6 +806,9 @@ export async function decideRequest(
   input: DecisionInput,
   options: JobOptions,
 ): Promise<{ ok: true; result: DecideResult; action: ActionProposalJSON["state"]; withdrawal?: AskWithdrawal } | Refused> {
+  // Defense-in-depth (item 385b): a team member or worker can never decide an approval request.
+  const memberRefused = refuseMemberApproval({ role: input.role, decidedBy: input.decidedBy });
+  if (memberRefused) return { ok: false, status: 403, error: memberRefused.reason };
   const { tenant, taskId, requestId } = input;
   const approving = JOB_REQUEST_OPTIONS.find((option) => option.id === input.optionId)?.effect === "approve";
   const current = await options.flags();
