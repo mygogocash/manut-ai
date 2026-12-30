@@ -20,7 +20,7 @@ import { saveText } from "./saveFile";
 // What the team made (item 237q, MadeList.tsx) is listed above the links: every post, page, sheet and file of the workspace shown,
 // opened in a canvas beside the list. Its Share… opens the same publish ask with the item's own text, never a link by itself; in
 // Practice the ask is shown with its Yes off, since Practice publishes nothing. Its read is dropped when the workspace changes.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../i18n";
 import { artifactSettings, useArtifactSettings } from "../lib/artifactLinks";
 import { openExternal } from "../lib/openExternal";
@@ -75,6 +75,8 @@ import {
 } from "./madeLinks";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { DisputesSection } from "../disputes/DisputesSection";
+import { disputeSessionPhase, onDisputeSessionChange, resolveDisputeScope } from "../disputes/host";
+import type { DisputeCase } from "../disputes/types";
 import {
   applySalesRefreshResult,
   createSyntheticSalesSnapshot,
@@ -96,10 +98,15 @@ import {
   revisePrivateDraft,
   type PromoDraftState,
 } from "./promoPublish";
-import { MoneyReceivedSection } from "../sellerPayout/MoneyReceivedSection";
-import { ParcelsAttentionSection } from "../sellerPayout/ParcelsAttentionSection";
+import { composing } from "../lib/ime";
+import { Icon } from "../ui/icons";
+import { subscribeMoneyReceivedOpen } from "../sellerPayout/chatRoute";
+import { MoneyReceivedSection, type MoneyHubSummary } from "../sellerPayout/MoneyReceivedSection";
+import { ParcelsAttentionSection, type ParcelsHubSummary } from "../sellerPayout/ParcelsAttentionSection";
+import { SellersOverview, type SellersTab } from "../sellerPayout/SellersOverview";
 import "./artifacts.css";
 import "./libraryU6.css";
+import "./libraryCards.css";
 
 /** The ask on screen: to publish a page, or to remove a link. */
 export type ArtifactAsk =
@@ -143,8 +150,15 @@ export interface ArtifactsViewProps {
   onRemove: (link: ArtifactLink) => void;
   onSettings: () => void;
   onRetry: () => void;
+  /** unified "Find something" search query across Library (item 381c); absent omits the search bar */
+  findQuery?: string;
+  onFindChange?: (query: string) => void;
   /** what the team made (item 237q), drawn above the links; absent where a surface has none */
   made?: ReactNode;
+  /** Online sellers overview hub (item U12), drawn above the three seller sections */
+  sellersOverview?: ReactNode;
+  /** active Online sellers tab controlling which seller sections stay visible (`all` by default) */
+  sellersTab?: SellersTab;
   /** local money received per order (item 405, S3), drawn beside what the team made */
   sellerPayout?: ReactNode;
   /** local parcels that need attention (item 406), beside Money Received */
@@ -315,6 +329,18 @@ export function ArtifactsView(p: ArtifactsViewProps) {
   const why = blockedReason(p.state);
   const ready = p.state.kind === "ready";
   const canShare = why === null && !p.busy && p.ask === null && !p.picking && !p.held;
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const trimmedQuery = (p.findQuery ?? "").trim();
+  const normalizedQuery = trimmedQuery.toLowerCase();
+  const visibleLinks = normalizedQuery
+    ? p.links.filter(
+        (link) =>
+          link.title.toLowerCase().includes(normalizedQuery) ||
+          (link.url ?? "").toLowerCase().includes(normalizedQuery) ||
+          kindText(link.kind).toLowerCase().includes(normalizedQuery),
+      )
+    : p.links;
+  const activeSellersTab: SellersTab = p.sellersTab ?? "all";
   return (
     <MenuPageFrame
       page="artifacts"
@@ -333,6 +359,43 @@ export function ArtifactsView(p: ArtifactsViewProps) {
       }
     >
       <div className="col art">
+        {p.onFindChange && (
+          <div className="lib-find-wrap" role="search" data-testid="library-find-box">
+            <Icon name="search" size={16} />
+            <input
+              ref={findInputRef}
+              type="search"
+              className="lib-find-input"
+              value={p.findQuery ?? ""}
+              placeholder={t("libui.find.placeholder")}
+              aria-label={t("libui.find.label")}
+              data-testid="library-find"
+              onChange={(e) => p.onFindChange?.(e.target.value)}
+              onKeyDown={(e) => {
+                if (composing(e)) return;
+                if (e.key === "Escape" && (p.findQuery ?? "").length > 0) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  p.onFindChange?.("");
+                }
+              }}
+            />
+            {(p.findQuery ?? "").length > 0 && (
+              <button
+                type="button"
+                className="lib-find-clear"
+                aria-label={t("libui.find.clear")}
+                data-testid="library-find-clear"
+                onClick={() => {
+                  p.onFindChange?.("");
+                  findInputRef.current?.focus();
+                }}
+              >
+                <Icon name="x" size={14} />
+              </button>
+            )}
+          </div>
+        )}
         {why !== null && (
           <div className="art-why" role="note" data-testid="art-why" data-state={p.state.kind}>
             <span>{why}</span>
@@ -363,9 +426,16 @@ export function ArtifactsView(p: ArtifactsViewProps) {
           </p>
         )}
         {p.made}
-        {p.sellerPayout}
-        {p.parcels}
-        {p.disputes}
+        {p.sellersOverview}
+        {p.sellerPayout && (
+          <div hidden={activeSellersTab !== "all" && activeSellersTab !== "money"}>{p.sellerPayout}</div>
+        )}
+        {p.parcels && (
+          <div hidden={activeSellersTab !== "all" && activeSellersTab !== "parcels"}>{p.parcels}</div>
+        )}
+        {p.disputes && (
+          <div hidden={activeSellersTab !== "all" && activeSellersTab !== "disputes"}>{p.disputes}</div>
+        )}
         {ready && p.links.length === 0 && (
           <Empty
             icon={<MenuIcon row="artifacts" />}
@@ -384,8 +454,13 @@ export function ArtifactsView(p: ArtifactsViewProps) {
             <div className="band" id="art-links-h">
               {t("art.links")}
             </div>
+            {visibleLinks.length === 0 && trimmedQuery ? (
+              <p className="art-warn" role="status" data-testid="art-links-nomatch">
+                {t("libui.find.noLinks", { query: trimmedQuery })}
+              </p>
+            ) : (
             <ul className="rows" data-testid="art-links" data-arrive="artifacts" data-arrive-rows=":scope > li">
-              {p.links.map((link) => (
+              {visibleLinks.map((link) => (
                 <li key={link.id} className="rowl" data-testid="art-link" data-id={link.id}>
                   <span className="grow">
                     <span className="l1">{link.title}</span>
@@ -412,6 +487,7 @@ export function ArtifactsView(p: ArtifactsViewProps) {
                 </li>
               ))}
             </ul>
+            )}
           </section>
         )}
       </div>
@@ -487,6 +563,17 @@ export function ArtifactsPage() {
   const [chip, setChip] = useState<MadeChip>("all");
   // whose work the list shows (item 381b); the workspace's, like the kind above, so both start afresh with another one
   const [who, setWho] = useState<string | null>(null);
+  // unified "Find something" search query across Library (item 381c), reset on workspace change or sign-out
+  const [findQuery, setFindQuery] = useState("");
+  // Online sellers hub state (item U12): section view tab + live owner-only summaries
+  const [sellersTab, setSellersTab] = useState<SellersTab>("all");
+  const [moneySummary, setMoneySummary] = useState<MoneyHubSummary | null>(null);
+  const [parcelsSummary, setParcelsSummary] = useState<ParcelsHubSummary | null>(null);
+  const [disputeCases, setDisputeCases] = useState<readonly DisputeCase[] | null>(null);
+  const [openDisputeReq, setOpenDisputeReq] = useState<{ readonly id: string; readonly seq: number } | null>(null);
+  const disputePhase = useSyncExternalStore(onDisputeSessionChange, disputeSessionPhase, disputeSessionPhase);
+  const sellerScope = resolveDisputeScope(shops, kind === "http");
+  const sellersHubOwner = disputePhase === "active" && !sellerScope.pending && sellerScope.owner;
   const [openItem, setOpenItem] = useState<string | null>(null);
   const [madeCopied, setMadeCopied] = useState(false);
   const [madeNote, setMadeNote] = useState<string | null>(null);
@@ -543,6 +630,12 @@ export function ArtifactsPage() {
     if (!l) return;
     setChip("all");
     setWho(null);
+    setFindQuery("");
+    setSellersTab("all");
+    setMoneySummary(null);
+    setParcelsSummary(null);
+    setDisputeCases(null);
+    setOpenDisputeReq(null);
     setOpenItem(null);
     setMadeNote(null);
     setMadeCopied(false);
@@ -557,6 +650,9 @@ export function ArtifactsPage() {
     };
     // Read again for another workspace, and when the sign-in or the switch changes, so nothing read before a sign-out stays shown.
   }, [viewing, blocked]);
+
+  // If team chat routes the user to Money Received, ensure the Money Received section is visible.
+  useEffect(() => subscribeMoneyReceivedOpen(() => setSellersTab("all")), []);
 
   // Focus goes back to the Share… that opened an ask once the ask closes, whichever way it closed.
   useEffect(() => {
@@ -1366,7 +1462,34 @@ export function ArtifactsPage() {
           setState({ kind: "reading" });
           void load();
         }}
-        disputes={<DisputesSection />}
+        findQuery={findQuery}
+        onFindChange={(q) => {
+          copyGen.current += 1;
+          setFindQuery(q);
+        }}
+        sellersTab={sellersTab}
+        sellersOverview={
+          <SellersOverview
+            owner={sellersHubOwner}
+            activeTab={sellersTab}
+            nowMs={Date.now()}
+            money={moneySummary}
+            parcels={parcelsSummary}
+            disputes={disputeCases}
+            onSelectTab={(tab) => setSellersTab(tab)}
+            onOpenUrgentCase={(caseId) => {
+              setSellersTab("all");
+              setOpenDisputeReq((prev) => ({ id: caseId, seq: (prev?.seq ?? 0) + 1 }));
+            }}
+          />
+        }
+        disputes={
+          <DisputesSection
+            searchQuery={findQuery}
+            openCaseRequest={openDisputeReq}
+            onCasesSnapshot={setDisputeCases}
+          />
+        }
         made={
           <MadeView
             state={made}
@@ -1374,6 +1497,7 @@ export function ArtifactsPage() {
             who={who}
             team={selectSidebarBots(storeState).map((b) => b.name)}
             open={openItem}
+            query={findQuery}
             nowMs={Date.now()}
             copied={madeCopied}
             note={madeNote}
@@ -1391,6 +1515,7 @@ export function ArtifactsPage() {
               copyGen.current += 1;
               setChip("all");
               setWho(null);
+              setFindQuery("");
             }}
             onOpen={(id) => {
               copyGen.current += 1;
@@ -1495,8 +1620,8 @@ export function ArtifactsPage() {
             }}
           />
         }
-        sellerPayout={<MoneyReceivedSection />}
-        parcels={<ParcelsAttentionSection />}
+        sellerPayout={<MoneyReceivedSection searchQuery={findQuery} onSummaryChange={setMoneySummary} />}
+        parcels={<ParcelsAttentionSection searchQuery={findQuery} onSummaryChange={setParcelsSummary} />}
       />
     </>
   );

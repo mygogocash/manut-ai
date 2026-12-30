@@ -111,7 +111,7 @@ export function sanitizeOrderSlug(orderNumber: string): string {
  * owner has not already dismissed the deletion prompt. Asking only; never deletes files automatically.
  */
 export function needsRetentionPrompt(c: DisputeCase, nowMs: number): boolean {
-  if (c.outcome === "open") return false;
+  if (c.outcome === "open" || c.outcome === "sent_waiting") return false;
   if (!c.evidence || c.evidence.length === 0) return false;
   if (!c.outcomeAt) return false;
   if (c.retentionDismissedAt) return false;

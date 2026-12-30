@@ -84,6 +84,7 @@ import { kit } from "./en/kit";
 import { lane } from "./en/lane";
 import { lang } from "./en/lang";
 import { later } from "./en/later";
+import { libui } from "./en/libui";
 import { linkcode } from "./en/linkcode";
 import { list } from "./en/list";
 import { live } from "./en/live";
@@ -302,6 +303,7 @@ export const en = {
   ...lane,
   ...lang,
   ...later,
+  ...libui,
   ...linkcode,
   ...list,
   ...live,

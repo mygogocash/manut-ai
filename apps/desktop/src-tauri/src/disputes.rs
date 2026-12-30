@@ -86,7 +86,7 @@ pub const STEPS: [&str; 10] = [
 ];
 
 /// Closed list of case outcomes.
-pub const OUTCOMES: [&str; 5] = ["open", "won", "lost", "partly", "not_sent"];
+pub const OUTCOMES: [&str; 6] = ["open", "sent_waiting", "won", "lost", "partly", "not_sent"];
 
 /// Closed list of reminder threshold buckets per case and deadline.
 pub const REMINDER_BUCKETS: [&str; 3] = ["now", "24h", "6h"];
@@ -1218,8 +1218,9 @@ pub fn save_case_in(
         }
     };
 
-    // Preserve outcome_at when already closed, set it when transitioning to closed, clear it when re-opened.
-    let outcome_at = if input.outcome == "open" {
+    // Preserve outcome_at when already closed, set it when transitioning to closed, clear it while open or waiting.
+    let is_active = matches!(input.outcome.as_str(), "open" | "sent_waiting");
+    let outcome_at = if is_active {
         None
     } else if let Some(explicit) = clean_optional_ts(&input.outcome_at)? {
         Some(explicit)
@@ -1252,8 +1253,8 @@ pub fn save_case_in(
             .map(|e| e.fact_values.clone())
             .unwrap_or_default(),
     };
-    // Clear retention_dismissed_at when a case is open or reopened so a later close still prompts after 90 days.
-    let retention_dismissed_at = if input.outcome == "open" {
+    // Clear retention_dismissed_at when a case is open, waiting, or reopened so a later close still prompts after 90 days.
+    let retention_dismissed_at = if is_active {
         None
     } else {
         match input.retention_dismissed_at {
@@ -2492,5 +2493,35 @@ mod tests {
                 assert!(guard < work, "{command} checks main_window_only too late");
             }
         }
+    }
+
+    #[test]
+    fn sent_waiting_outcome_round_trips_without_closing_case_and_can_reopen() {
+        let home = tmp("sent-waiting");
+        let gate = owner_gate("shop-sw");
+
+        let mut input = sample_input("SHP-WAIT-1");
+        input.outcome = "sent_waiting".into();
+        let saved = save_case(&home, &gate, "shop-sw", "owner", input).unwrap();
+        assert_eq!(saved.outcome, "sent_waiting");
+        assert_eq!(saved.outcome_at, None);
+        assert_eq!(saved.retention_dismissed_at, None);
+
+        // Transitioning to a closed outcome stamps outcome_at; moving back to sent_waiting or open clears it.
+        let mut close_in = sample_input("SHP-WAIT-1");
+        close_in.id = Some(saved.id.clone());
+        close_in.outcome = "won".into();
+        let closed = save_case(&home, &gate, "shop-sw", "owner", close_in).unwrap();
+        assert_eq!(closed.outcome, "won");
+        assert!(closed.outcome_at.is_some());
+
+        let mut reopen_in = sample_input("SHP-WAIT-1");
+        reopen_in.id = Some(saved.id.clone());
+        reopen_in.outcome = "open".into();
+        let reopened = save_case(&home, &gate, "shop-sw", "owner", reopen_in).unwrap();
+        assert_eq!(reopened.outcome, "open");
+        assert_eq!(reopened.outcome_at, None);
+
+        let _ = fs::remove_dir_all(&home);
     }
 }

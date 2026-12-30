@@ -83,6 +83,7 @@ import { kit } from "./ko/kit";
 import { lane } from "./ko/lane";
 import { lang } from "./ko/lang";
 import { later } from "./ko/later";
+import { libui } from "./ko/libui";
 import { linkcode } from "./ko/linkcode";
 import { list } from "./ko/list";
 import { live } from "./ko/live";
@@ -301,6 +302,7 @@ export const ko: Record<Key, string> = {
   ...lane,
   ...lang,
   ...later,
+  ...libui,
   ...linkcode,
   ...list,
   ...live,

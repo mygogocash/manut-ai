@@ -15,6 +15,7 @@
 //   seller centre, and saves directly into the dispute evidence pack's folder and Thai statement
 //   (item 391).
 
+import { Tag } from "@manut/ui-kit";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
 import { runtimeKind, startedRuntime } from "../runtime";
@@ -55,7 +56,16 @@ import {
   type StoredIncomeFile,
   type StoredOrderFile,
 } from "./host";
+import { formatParcelListCopy } from "./marketplaceCompare";
 import "./moneyReceived.css";
+import "./sellersU12.css";
+
+export interface ParcelsHubSummary {
+  readonly hasOrderFiles: boolean;
+  readonly attentionCount: number;
+  readonly isStale: boolean;
+  readonly fileAgeMs: number | null;
+}
 
 const PARCEL_HEADER_COL_SET: ReadonlySet<string> = new Set<string>([...PARCEL_COLUMNS, "returnStatus"]);
 
@@ -203,9 +213,17 @@ let nextParcelFileSeq = 0;
 export interface ParcelsAttentionSectionProps {
   /** Optional deterministic clock for tests. */
   nowMs?: number;
+  /** Optional Library "Find something" query narrowing displayed parcels. */
+  searchQuery?: string;
+  /** Reports parcel attention counts to the Online sellers summary hub (null when empty or signed out). */
+  onSummaryChange?: (summary: ParcelsHubSummary | null) => void;
 }
 
-export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps = {}) {
+export function ParcelsAttentionSection({
+  nowMs,
+  searchQuery,
+  onSummaryChange,
+}: ParcelsAttentionSectionProps = {}) {
   const { shops, ui } = useStore();
   const connected = runtimeKind(startedRuntime()) === "http";
   const scope = resolveSellerScope(shops, connected);
@@ -911,13 +929,45 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
   const busy = phase === "loading" || phase === "reading" || phase === "saving";
   const fileAgeLabel = attention.fileAgeMs !== null ? formatFileAge(attention.fileAgeMs) : null;
   const oldestAgeLabel = attention.oldestFileAgeMs !== null ? formatFileAge(attention.oldestFileAgeMs) : null;
+  const normalizedQuery = (searchQuery ?? "").trim().toLowerCase();
 
-  const orderedLists: readonly ParcelListResult[] = [
-    attention.lists.toSend24h,
-    attention.lists.sentNotDelivered,
-    attention.lists.deliveredNotInIncome,
-    attention.lists.returnsInTransit,
-  ];
+  const orderedLists: readonly ParcelListResult[] = useMemo(
+    () => [
+      attention.lists.toSend24h,
+      attention.lists.sentNotDelivered,
+      attention.lists.deliveredNotInIncome,
+      attention.lists.returnsInTransit,
+    ],
+    [attention.lists],
+  );
+
+  useEffect(() => {
+    if (!onSummaryChange) return;
+    if (!scope.owner || scope.pending || phase === "damaged" || loadFailed || !attention.hasOrderFiles) {
+      onSummaryChange(null);
+      return;
+    }
+    const uniqueKeys = new Set<string>();
+    for (const l of orderedLists) {
+      for (const item of l.items) uniqueKeys.add(item.record.key);
+    }
+    onSummaryChange({
+      hasOrderFiles: true,
+      attentionCount: uniqueKeys.size,
+      isStale: attention.isStale,
+      fileAgeMs: attention.fileAgeMs,
+    });
+  }, [
+    onSummaryChange,
+    scope.owner,
+    scope.pending,
+    phase,
+    loadFailed,
+    attention.hasOrderFiles,
+    attention.isStale,
+    attention.fileAgeMs,
+    orderedLists,
+  ]);
 
   return (
     <section
@@ -1057,17 +1107,43 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
                 </label>
               </div>
 
+              <div className="mp-parcels-grid" data-testid="parcels-grid">
               {orderedLists.map((list) => {
                 const heading = listTitle(list.id, attention.sentNotDeliveredDays, attention.deliveredUnpaidDays);
+                const visibleItems = normalizedQuery
+                  ? list.items.filter((item) => {
+                      const r = item.record;
+                      return (
+                        r.orderId.toLowerCase().includes(normalizedQuery) ||
+                        r.marketplace.toLowerCase().includes(normalizedQuery) ||
+                        (r.carrier ?? "").toLowerCase().includes(normalizedQuery) ||
+                        (r.trackingNumber ?? "").toLowerCase().includes(normalizedQuery) ||
+                        (r.returnStatus ?? r.orderStatus ?? "").toLowerCase().includes(normalizedQuery)
+                      );
+                    })
+                  : list.items;
+                const countTone =
+                  list.items.length === 0
+                    ? "idle"
+                    : list.id === "sent_not_delivered"
+                      ? "bad"
+                      : list.id === "to_send_24h" || list.id === "delivered_not_in_income"
+                        ? "wait"
+                        : "idle";
                 return (
                   <div key={list.id} className="mp-block" data-testid={`parcels-list-${list.id}`}>
                     <div className="mp-list-head">
                       <h3 className="mp-block-title">{heading}</h3>
-                      {fileAgeLabel && (
-                        <span className="mp-note" data-testid={`parcels-age-${list.id}`}>
-                          {t("parcels.ageFresh", { age: fileAgeLabel })}
-                        </span>
-                      )}
+                      <div className="mp-list-head-right">
+                        <Tag tone={countTone} testId={`parcels-count-${list.id}`}>
+                          {t("libui.parcels.countTag", { n: visibleItems.length })}
+                        </Tag>
+                        {fileAgeLabel && (
+                          <span className="mp-note" data-testid={`parcels-age-${list.id}`}>
+                            {t("parcels.ageFresh", { age: fileAgeLabel })}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {list.isStale && fileAgeLabel && (
@@ -1095,9 +1171,16 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
                       !list.needsIncomeFile &&
                       list.items.length === 0 && <p className="mp-note">{t("parcels.listEmpty")}</p>}
 
-                    {list.items.length > 0 && (
+                    {list.items.length > 0 && visibleItems.length === 0 && normalizedQuery && (
+                      <p className="mp-note" data-testid={`parcels-nomatch-${list.id}`}>
+                        {t("libui.parcels.noMatchSearch", { query: searchQuery?.trim() ?? "" })}
+                      </p>
+                    )}
+
+                    {visibleItems.length > 0 && (
+                      <>
                       <ul className="mp-parcel-list">
-                        {list.items.map((item) => {
+                        {visibleItems.map((item) => {
                           const r = item.record;
                           const alsoNames = item.alsoInLists.map((otherId) =>
                             listTitle(otherId, attention.sentNotDeliveredDays, attention.deliveredUnpaidDays),
@@ -1170,10 +1253,28 @@ export function ParcelsAttentionSection({ nowMs }: ParcelsAttentionSectionProps 
                           );
                         })}
                       </ul>
+                      <div className="mp-actions">
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          onClick={() =>
+                            void copyPlainText(
+                              formatParcelListCopy(heading, { ...list, items: visibleItems }),
+                              () => setStatusMsg(t("libui.parcels.listCopied")),
+                              () => setErrorMsg(t("parcels.msg.copyFailed")),
+                            )
+                          }
+                          data-testid={`parcels-copy-list-${list.id}`}
+                        >
+                          {t("libui.parcels.copyList")}
+                        </button>
+                      </div>
+                      </>
                     )}
                   </div>
                 );
               })}
+              </div>
 
               {msgTarget && (
                 <div
