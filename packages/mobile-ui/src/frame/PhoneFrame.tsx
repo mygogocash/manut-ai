@@ -51,6 +51,7 @@ import { SearchOverlay } from "../settings/SearchOverlay";
 import { SettingsSheet } from "../settings/SettingsSheet";
 import { useSettingsPrefs } from "../settings/useLook";
 import { MobileShell, PracticePill, type PracticeNote } from "../shell/MobileShell";
+import { useEscape } from "../useEscape";
 import {
   clearMobileHomeContexts,
   clearMobileWorkspaceDrafts,
@@ -1448,15 +1449,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   useEffect(() => {
     if (!specialistFollow) return;
     specialistBackRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeSpecialistPanel();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [specialistFollow, closeSpecialistPanel]);
+  }, [specialistFollow]);
+
+  useEscape(Boolean(specialistFollow), closeSpecialistPanel, "overlay");
 
   const activeWsRole = workspace?.role ?? null;
   useEffect(() => {
