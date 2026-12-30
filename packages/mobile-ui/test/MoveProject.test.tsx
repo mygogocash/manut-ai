@@ -112,6 +112,8 @@ interface FakeMachineSpec {
   refusePlan?: string;
   refuseWrite?: string;
   refuseFinish?: string;
+  holdFinish?: () => Promise<void>;
+  onFinishStart?: () => void;
   movedName?: string;
   cancelFirstPasskey?: boolean;
   cancelSourcePasskey?: boolean;
@@ -336,6 +338,8 @@ async function twoMachineFixture(specs: FakeMachineSpec[]) {
               return { t: "done" };
             }
             if (message.step === "finish") {
+              spec.onFinishStart?.();
+              if (spec.holdFinish) await spec.holdFinish();
               if (spec.refuseFinish) return { t: "refused", request: "move_in", reason: spec.refuseFinish };
               return { t: "done", moved: { name: spec.movedName ?? "atlas-copy" } };
             }
@@ -530,7 +534,9 @@ describe("moveWords 5-language dictionary & hygiene", () => {
     expect(moveWords.en.files(0, "0 B")).toContain("0 files,");
     expect(moveDeclaredBytes(makeList(makePlan({ files: [{ path: "a.bin", bytes: 200 * 1024 * 1024, sha256: HEX, exec: false }] }), 100))).toBe(200 * 1024 * 1024 + 1024);
     expect(moveDeclaredBytes(makeList(makePlan(), Number.NaN))).toBe(Number.POSITIVE_INFINITY);
+    expect(moveWords.en.folderInvalid).toContain("up to 1024 bytes");
     expect(isSafeTargetFolder("~/Developer/atlas")).toBe(true);
+    expect(isSafeTargetFolder("a".repeat(1024))).toBe(true);
     expect(isSafeTargetFolder("   ")).toBe(false);
     expect(isSafeTargetFolder("~/Developer/bad\nname")).toBe(false);
     expect(isSafeTargetFolder("a".repeat(1025))).toBe(false);
@@ -1102,6 +1108,45 @@ describe("moveRun fail-closed orchestration", () => {
     } finally {
       f.dispose();
     }
+
+    // Aborting AFTER `target.finish` has already been dispatched must emit `"finishing"` and report `uncertain: true`.
+    const finishStarted = deferred();
+    const finishHeld = deferred();
+    const fFinish = await twoMachineFixture([
+      { id: HOST_A, name: "Mac Studio" },
+      {
+        id: HOST_B,
+        name: "MacBook Pro",
+        onFinishStart: () => finishStarted.resolve(),
+        holdFinish: () => finishHeld.promise,
+      },
+    ]);
+    try {
+      const sourceRemote = fFinish.machines.entries.find((e) => e.id === HOST_A)!.remote;
+      const read = await readRemoteProject(sourceRemote, "p1");
+      if (!read.ok) throw new Error(read.why);
+      const stages: MoveStage[] = [];
+      const controller = new AbortController();
+      const pending = moveBetweenMachines({
+        machines: fFinish.machines,
+        sourceHost: HOST_A,
+        targetHost: HOST_B,
+        project: "p1",
+        list: read.list,
+        expectedDigest: read.digest,
+        folder: "~/Developer/atlas-cancel-finish",
+        signal: controller.signal,
+        onStage: (s) => stages.push(s),
+      });
+      await finishStarted.promise;
+      controller.abort();
+      const res = await pending;
+      expect(stages).toContain("finishing");
+      expect(res).toEqual({ ok: false, why: "cancelled", uncertain: true });
+      finishHeld.resolve();
+    } finally {
+      fFinish.dispose();
+    }
   });
 });
 
@@ -1266,6 +1311,42 @@ describe("MoveProjectView safety & presentation", () => {
     );
     expect(screen.getByTestId("move-stopped-note").textContent).toBe(moveWords.en.stoppedUncertain("MacBook Pro"));
     expect(screen.getByTestId("move-stopped-note").textContent).not.toContain("Nothing was built");
+
+    // Cancelled during `finishing` (`uncertain: true`) also renders `stoppedUncertain`, never "Nothing was built".
+    rerender(
+      <MoveProjectView
+        {...baseProps({
+          phase: { at: "stopped", target: "MacBook Pro", why: "cancelled", uncertain: true },
+        })}
+      />,
+    );
+    expect(screen.getByTestId("move-stopped-note").textContent).toBe(moveWords.en.stoppedUncertain("MacBook Pro"));
+    expect(screen.getByTestId("move-stopped-note").textContent).not.toContain("Nothing was built");
+
+    // Server-side project removal while focused inside `move-confirm-box` (`ready` + confirming -> `reading`) recovers focus.
+    rerender(
+      <MoveProjectView
+        {...baseProps({
+          target: HOST_B,
+          folder: "~/Developer/confirm-vanish",
+          confirming: true,
+        })}
+      />,
+    );
+    const box = screen.getByTestId("move-confirm-box");
+    box.focus();
+    expect(document.activeElement).toBe(box);
+    rerender(
+      <MoveProjectView
+        {...baseProps({
+          target: HOST_B,
+          folder: "~/Developer/confirm-vanish",
+          phase: { at: "reading" },
+          confirming: false,
+        })}
+      />,
+    );
+    expect(document.activeElement).toBe(screen.getByTestId("move-close"));
   });
 
   it("displays declaredBytes (not understated estimate), fails closed on NaN estimate, links folderHelp/errors via aria-describedby, and throttles progress live-region announcements", () => {
@@ -1894,6 +1975,101 @@ describe("MachineMovePanel & MacTab integration", () => {
     } finally {
       f.dispose();
       fOther.dispose();
+    }
+  });
+
+  it("preserves terminal done and stoppedUncertain banners across source offline/reconnect, and marks Cancel during target.finish as uncertain", async () => {
+    const finishStarted = deferred();
+    const finishHeld = deferred();
+    let holdOnce = true;
+    const f = await twoMachineFixture([
+      { id: HOST_A, name: "Mac Studio" },
+      {
+        id: HOST_B,
+        name: "MacBook Pro",
+        movedName: "atlas-on-b",
+        onFinishStart: () => {
+          if (holdOnce) finishStarted.resolve();
+        },
+        holdFinish: async () => {
+          if (holdOnce) {
+            holdOnce = false;
+            await finishHeld.promise;
+          }
+        },
+      },
+    ]);
+    try {
+      const sourceRemote = f.machines.entries.find((e) => e.id === HOST_A)!.remote;
+      const { unmount } = render(
+        <MachineMovePanel m={macEn} machines={f.machines} machineId={HOST_A} remote={sourceRemote} name="Mac Studio" />,
+      );
+      fireEvent.click(screen.getByTestId("machine-move-open"));
+      await screen.findByTestId("move-list");
+      fireEvent.change(screen.getByTestId("move-target"), { target: { value: HOST_B } });
+      fireEvent.change(screen.getByTestId("move-folder"), { target: { value: "~/Developer/finish-cancel" } });
+      fireEvent.click(screen.getByTestId("move-start"));
+      fireEvent.click(screen.getByTestId("move-confirm"));
+
+      // Cancel AFTER `target.finish` was dispatched -> immediately shows `stoppedUncertain`, NEVER "Nothing was built".
+      await finishStarted.promise;
+      fireEvent.click(screen.getByTestId("move-cancel"));
+      expect(screen.getByTestId("move-stopped").textContent).toContain(moveWords.en.whyMap.cancelled);
+      expect(screen.getByTestId("move-stopped-note").textContent).toBe(moveWords.en.stoppedUncertain("MacBook Pro"));
+      expect(screen.getByTestId("move-stopped-note").textContent).not.toContain("Nothing was built");
+      act(() => {
+        finishHeld.resolve();
+      });
+
+      // Source drops offline and reconnects while viewing `stoppedUncertain` -> banner stays intact until Look again!
+      const listsBefore = f.sent(HOST_A).filter((m) => m.t === "move_list").length;
+      act(() => {
+        sourceRemote.setOnline(false);
+      });
+      await waitFor(() => {
+        expect(sourceRemote.view.phase === "paired" && sourceRemote.view.link === "down").toBe(true);
+      });
+      expect(screen.getByTestId("move-stopped-note").textContent).toBe(moveWords.en.stoppedUncertain("MacBook Pro"));
+
+      act(() => {
+        sourceRemote.setOnline(true);
+      });
+      await waitFor(() => {
+        expect(sourceRemote.view.phase === "paired" && sourceRemote.view.link === "live" && sourceRemote.view.projects.length > 0).toBe(true);
+      });
+      expect(screen.getByTestId("move-stopped-note").textContent).toBe(moveWords.en.stoppedUncertain("MacBook Pro"));
+      expect(f.sent(HOST_A).filter((m) => m.t === "move_list").length).toBe(listsBefore);
+
+      // Clicking Look again explicitly leaves `stopped` and reads the project again, then completes to `done`.
+      fireEvent.click(screen.getByTestId("move-again"));
+      await screen.findByTestId("move-list");
+      fireEvent.change(screen.getByTestId("move-target"), { target: { value: HOST_B } });
+      fireEvent.change(screen.getByTestId("move-folder"), { target: { value: "~/Developer/done-survives" } });
+      fireEvent.click(screen.getByTestId("move-start"));
+      fireEvent.click(screen.getByTestId("move-confirm"));
+      await screen.findByTestId("move-done");
+
+      // Source drops offline and reconnects while viewing `done` -> `done` banner stays visible!
+      const listsBeforeDone = f.sent(HOST_A).filter((m) => m.t === "move_list").length;
+      act(() => {
+        sourceRemote.setOnline(false);
+      });
+      await waitFor(() => {
+        expect(sourceRemote.view.phase === "paired" && sourceRemote.view.link === "down").toBe(true);
+      });
+      expect(screen.getByTestId("move-done")).toBeTruthy();
+
+      act(() => {
+        sourceRemote.setOnline(true);
+      });
+      await waitFor(() => {
+        expect(sourceRemote.view.phase === "paired" && sourceRemote.view.link === "live" && sourceRemote.view.projects.length > 0).toBe(true);
+      });
+      expect(screen.getByTestId("move-done")).toBeTruthy();
+      expect(f.sent(HOST_A).filter((m) => m.t === "move_list").length).toBe(listsBeforeDone);
+      unmount();
+    } finally {
+      f.dispose();
     }
   });
 });

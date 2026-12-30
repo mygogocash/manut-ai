@@ -451,7 +451,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     targetNone: "No other machine can take a move right now. Another paired machine must be online with Work permission.",
     folder: "New folder on that machine",
     folderHelp: (name) => `A folder that does not exist yet, one level below a folder in that machine's home, written from ~/ (for example ~/Developer/${name}).`,
-    folderInvalid: "Enter a folder name under 1024 bytes with no control characters.",
+    folderInvalid: "Enter a folder name up to 1024 bytes with no control characters.",
     touch: "Both machines ask for your passkey for the exact list above: the target machine first, then the source machine.",
     review: "Review move",
     confirmTitle: "Confirm this project copy",

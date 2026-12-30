@@ -31,7 +31,7 @@ export interface MoveTargetChoice {
   readonly road: MoveRoad;
 }
 
-export type MoveStage = "opening_target" | "opening_source" | "streaming";
+export type MoveStage = "opening_target" | "opening_source" | "streaming" | "finishing";
 
 export type MoveReadOutcome =
   | { readonly ok: true; readonly project: string; readonly list: MoveList; readonly digest: string }
@@ -39,7 +39,7 @@ export type MoveReadOutcome =
 
 export type MoveOutcome =
   | { readonly ok: true; readonly name: string }
-  | { readonly ok: false; readonly why: string };
+  | { readonly ok: false; readonly why: string; readonly uncertain?: boolean };
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 const MAX_FOLDER_BYTES = 1024;
@@ -302,6 +302,8 @@ export async function moveBetweenMachines(args: {
   // Track whichever machine currently owns this move's in-flight `moveOpen` call so abort cancels it immediately (even while
   // awaiting challenge or `passkeys.get`), without touching unrelated operations once chunk streaming starts.
   let openingRemote: MacRemote | null = null;
+  // Once `target.finish` has been sent over the wire, an abort or lost answer cannot prove nothing was built on the target.
+  let finishDispatched = false;
   const onAbort = () => {
     const current = openingRemote;
     openingRemote = null;
@@ -370,6 +372,8 @@ export async function moveBetweenMachines(args: {
     },
     async finish(move) {
       if (args.signal?.aborted) return { ok: false, why: "cancelled" };
+      finishDispatched = true;
+      args.onStage?.("finishing");
       return await raceStepAbort(askTarget.finish(move), args.signal);
     },
     end: (move) => askTarget.end(move),
@@ -386,14 +390,20 @@ export async function moveBetweenMachines(args: {
       ...(args.progress ? { progress: args.progress } : {}),
     });
     if (!result.ok) {
-      return args.signal?.aborted ? { ok: false, why: "cancelled" } : result;
+      if (args.signal?.aborted) {
+        return finishDispatched ? { ok: false, why: "cancelled", uncertain: true } : { ok: false, why: "cancelled" };
+      }
+      return finishDispatched && result.why === "no_answer" ? { ...result, uncertain: true } : result;
     }
     if (typeof result.name !== "string" || result.name.trim() === "") {
       return { ok: false, why: "other" };
     }
     return result;
   } catch {
-    return { ok: false, why: args.signal?.aborted ? "cancelled" : "other" };
+    if (args.signal?.aborted) {
+      return finishDispatched ? { ok: false, why: "cancelled", uncertain: true } : { ok: false, why: "cancelled" };
+    }
+    return { ok: false, why: "other" };
   } finally {
     args.signal?.removeEventListener("abort", onAbort);
     openingRemote = null;

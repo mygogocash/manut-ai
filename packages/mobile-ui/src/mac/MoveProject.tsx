@@ -61,7 +61,7 @@ export type MovePhase =
       readonly targetName: string;
     }
   | { readonly at: "done"; readonly name: string; readonly source: string; readonly target: string }
-  | { readonly at: "stopped"; readonly target: string; readonly why: string }
+  | { readonly at: "stopped"; readonly target: string; readonly why: string; readonly uncertain?: boolean }
   | { readonly at: "unreadable"; readonly why: string };
 
 const H2: CSSProperties = { margin: 0, fontSize: "var(--fs-17)", fontWeight: 600, lineHeight: 1.5 };
@@ -214,7 +214,7 @@ export function MoveProjectView(p: MoveProjectViewProps) {
       return;
     }
     if (p.phase.at === "reading") {
-      if (before.at === "stopped" || before.at === "unreadable") {
+      if (before.at === "stopped" || before.at === "unreadable" || leftConfirm || !active || active === document.body) {
         focusFirst(closeBtnRef.current, projectSelectRef.current);
       }
       return;
@@ -252,6 +252,7 @@ export function MoveProjectView(p: MoveProjectViewProps) {
     if (p.phase.at !== "moving") return null;
     if (p.phase.stage === "opening_target") return w.stageOpeningTarget(moveMachineLabel(p.phase.targetName, p.unnamed));
     if (p.phase.stage === "opening_source") return w.stageOpeningSource(sourceLabel);
+    if (p.phase.stage === "finishing") return w.stageStreaming(100);
     const milestone = Math.min(100, Math.floor(pct / 25) * 25);
     return w.stageStreaming(milestone);
   })();
@@ -574,7 +575,7 @@ export function MoveProjectView(p: MoveProjectViewProps) {
             <span className="grow">{w.why(w.whyMap[moveWhyKey(p.phase.why)])}</span>
           </div>
           <p className="hint machine-move-note" data-testid="move-stopped-note">
-            {p.phase.why === "no_answer"
+            {p.phase.why === "no_answer" || p.phase.uncertain
               ? w.stoppedUncertain(moveMachineLabel(p.phase.target, p.unnamed))
               : w.stopped(moveMachineLabel(p.phase.target, p.unnamed))}
           </p>
@@ -677,7 +678,16 @@ export function MachineMovePanel({
     } else if (abortedByProps.current) {
       // If `machines` prop identity changed while a transfer was in flight, exit `"moving"` cleanly rather than hanging.
       abortedByProps.current = false;
-      setPhase((prev) => (prev.at === "moving" ? { at: "stopped", target: prev.targetName, why: "cancelled" } : prev));
+      setPhase((prev) =>
+        prev.at === "moving"
+          ? {
+              at: "stopped",
+              target: prev.targetName,
+              why: "cancelled",
+              ...(prev.stage === "finishing" ? { uncertain: true } : {}),
+            }
+          : prev,
+      );
     }
     return () => {
       mounted.current = false;
@@ -721,6 +731,8 @@ export function MachineMovePanel({
 
   const shown = view.phase === "paired" && (effectiveOpen || (sourceCanMove && targets.length > 0));
   const prevOpen = useRef(effectiveOpen);
+  const phaseAtRef = useRef<MovePhase["at"]>(effectivePhase.at);
+  phaseAtRef.current = effectivePhase.at;
 
   // Only suppress `MacTab`'s `OperationNote` while this panel actively owns the source machine's `move_out` open prompt;
   // during `opening_target` and `streaming`, sibling panels keep their own passkey `Confirm` buttons and status notes visible.
@@ -771,9 +783,10 @@ export function MachineMovePanel({
   }, [confirming, selectedTarget, sourceCanMove, currentOverLimit]);
 
   // Read the selected project's MovePlan whenever the panel opens, project changes, branch picks change, or Look again runs.
-  // This is strictly read-only (`move_list`), never starts a move, and never clobbers an in-flight transfer.
+  // This is strictly read-only (`move_list`), never starts a move, never clobbers an in-flight transfer, and never wipes a
+  // terminal `done` or `stopped` banner when the source machine disconnects or reconnects in the background.
   useEffect(() => {
-    if (!effectiveOpen || running.current !== null) return;
+    if (!effectiveOpen || running.current !== null || phaseAtRef.current === "done" || phaseAtRef.current === "stopped") return;
     if (!chosenProject) {
       latestRead.current += 1;
       lastProject.current = "";
@@ -824,7 +837,16 @@ export function MachineMovePanel({
     controller.abort();
     activeCallback.current?.(false);
     cardRef.current?.focus();
-    setPhase((prev) => (prev.at === "moving" ? { at: "stopped", target: prev.targetName, why: "cancelled" } : prev));
+    setPhase((prev) =>
+      prev.at === "moving"
+        ? {
+            at: "stopped",
+            target: prev.targetName,
+            why: "cancelled",
+            ...(prev.stage === "finishing" ? { uncertain: true } : {}),
+          }
+        : prev,
+    );
   };
 
   const closePanel = () => {
@@ -892,7 +914,12 @@ export function MachineMovePanel({
     if (result.ok) {
       setPhase({ at: "done", name: result.name, source: sourceName, target: targetName });
     } else {
-      setPhase({ at: "stopped", target: targetName, why: result.why });
+      setPhase({
+        at: "stopped",
+        target: targetName,
+        why: result.why,
+        ...(result.uncertain ? { uncertain: true } : {}),
+      });
     }
   };
 
