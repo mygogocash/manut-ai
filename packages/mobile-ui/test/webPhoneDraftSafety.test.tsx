@@ -207,7 +207,7 @@ describe("tab-scoped draft safety on web and phone", () => {
       <ManutThread
         s={appEn}
         api={api}
-        shops={[{ ...WS_OTHER_PERSON, role: "helper" }]}
+        shops={[{ ...WS_OTHER_PERSON, you: "person-helper-only", role: "helper" }]}
         needs={EMPTY_NEEDS}
         answered={new Map()}
         busy={null}
