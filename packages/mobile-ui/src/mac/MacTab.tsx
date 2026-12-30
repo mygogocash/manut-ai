@@ -22,6 +22,7 @@ import { MachinePreviewPanel } from "./Preview";
 import { MachineTerminalPanel } from "./Terminal";
 import { MachineSimulatorsPanel } from "./Simulators";
 import { MachineEditorPanel } from "./Editor";
+import { MachineMovePanel } from "./MoveProject";
 import { MachineDrafts, MachineFilesPanel } from "./Files";
 import "./machines.css";
 import type { PracticeBackend } from "./practice";
@@ -136,17 +137,18 @@ export function MacTab({ s, backend, machines: given = null, chats = true, pract
       </ul></aside>}
       <div className="machine-content">
         {newThread ? <NewThread m={m} machines={machines} close={() => setNewThread(false)} />
-          : remote && view ? <SingleMachine key={machines.selected ?? "pairing"} s={s} remote={remote} view={view} chats={chats} practice={practice} opened={opened} {...(scanner ? { scanner } : {})} now={now} />
+          : remote && view ? <SingleMachine key={machines.selected ?? "pairing"} s={s} machines={machines} machineId={machines.selected ?? remote.hostId} remote={remote} view={view} chats={chats} practice={practice} opened={opened} {...(scanner ? { scanner } : {})} now={now} />
           : entries.length > 0 ? <p className="hint" style={{ margin: 0 }}>{m.chooseMachine}</p> : null}
       </div>
     </div>
     {entries.length > 0 && !newThread && !(view?.phase === "paired" && view.open) && <Notify m={m} notify={machines.notify} remote={machines} />}
   </>;
 }
-function SingleMachine({ s, remote, view, chats, practice, opened, scanner, now }: {
-  s: AppStrings; remote: MacRemote; view: MacView; chats: boolean; practice: PracticeBackend | null; opened: OpenedLink | null; scanner?: Scanner; now: () => number;
+function SingleMachine({ s, machines, machineId, remote, view, chats, practice, opened, scanner, now }: {
+  s: AppStrings; machines: Machines; machineId: string | null; remote: MacRemote; view: MacView; chats: boolean; practice: PracticeBackend | null; opened: OpenedLink | null; scanner?: Scanner; now: () => number;
 }) {
   const m = s.mac;
+  const [moveActive, setMoveActive] = useState(false);
   if (view.phase === "checking") return <Loading label={m.checking} />;
   switch (view.phase) {
     case "unavailable": return <><Notice icon={<CloudOffIcon />} title={m.unavailableTitle} body={m.unavailableBody} /><div className="chips"><Forget m={m} remote={remote} forgetting={false} /></div></>;
@@ -158,13 +160,17 @@ function SingleMachine({ s, remote, view, chats, practice, opened, scanner, now 
     case "pairing": return <PairingCard m={m} step={view.step} practice={practice} />;
     case "paired": {
       const machineName = view.machine?.status.name ?? m.machine;
+      // Suppress OperationNote only while MachineMovePanel is mounted and owns the source machine's `move_out` passkey open.
+      const moveOwnsNote = !(chats && view.open) && Boolean(machineId) && moveActive;
       return <>
         <Paired s={s} view={view} remote={remote} chats={chats} now={now} />
         <MachineTerminalPanel m={m} remote={remote} name={machineName} />
         <MachineSimulatorsPanel m={m} remote={remote} />
         {/* Listed-project opening (item 278p) sits on the machine overview above OperationNote; an open chat shows its own lane card when it is a coding chat, never two editor cards at once. */}
         {!(chats && view.open) && <MachineEditorPanel m={m} remote={remote} name={machineName} />}
-        <OperationNote m={m} operation={view.operation} />
+        {/* Project copy to another paired machine (item 108i) stays on the machine overview and renders only when both ends hold Work and serve moves. */}
+        {!(chats && view.open) && machineId && <MachineMovePanel m={m} locale={s.locale} machines={machines} machineId={machineId} remote={remote} name={machineName} onActiveChange={setMoveActive} />}
+        {!moveOwnsNote && <OperationNote m={m} operation={view.operation} />}
         <MachineActions m={m} remote={remote} forget={<Forget m={m} remote={remote} forgetting={view.forgetting} />} />
       </>;
     }
