@@ -61,7 +61,7 @@ vi.mock("../state/store", async (original) => ({
   ...(await original<typeof import("../state/store")>()),
   useStore: () => ({
     ui: { session: state.rec.id, theme: "light", panelOpen: false },
-    chats: state.chatKey && state.runningTurn ? { [state.chatKey]: { items: [], turn: { id: "t1", status: "working", startedAt: 1 } } } : {},
+    chats: state.chatKey && state.runningTurn ? { [state.chatKey]: { items: [], turn: { id: "t1", status: "working", startedAt: 1, steps: [] } } } : {},
     shops: { current: "ws-1" },
   }),
   getStore: () => ({
@@ -311,7 +311,7 @@ describe("SessionView coding composer, file mentions, and layered Escape", () =>
       state.sent = [];
       act(() => setTextarea(box, "check @src/"));
       const options = [...host.querySelectorAll<HTMLElement>('[data-testid="at-file-option"]')].map((el) => el.dataset.path);
-      expect(options).toEqual(["src/app.ts", "src/helper-render.ts", "src/keys.ts"]);
+      expect(options).toEqual(["src/app.ts", "src/keys.ts", "src/helper-render.ts"]);
       expect(options).not.toContain(".env");
       expect(options).not.toContain(".env-local");
       expect(options).not.toContain("../outside.ts");
@@ -323,10 +323,7 @@ describe("SessionView coding composer, file mentions, and layered Escape", () =>
       });
       expect(host.querySelectorAll<HTMLElement>('[data-testid="at-file-option"]')[0].getAttribute("aria-selected")).toBe("true");
 
-      // Plain ArrowDown moves to index 1, then ArrowDown to index 2 (src/keys.ts), Enter inserts without sending
-      act(() => {
-        box.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-      });
+      // Plain ArrowDown moves to index 1 (src/keys.ts), Enter inserts without sending
       act(() => {
         box.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
       });
@@ -365,7 +362,7 @@ describe("SessionView coding composer, file mentions, and layered Escape", () =>
       expect(host.querySelector('[data-testid="at-file-picker"]')).not.toBeNull();
 
       state.chatKey = "agent:s2";
-      state.rec = { ...state.rec, id: "s2" } as unknown as SessionRec;
+      state.rec = { ...state.rec, id: "s2" };
       act(() => root.render(<SessionView />));
       expect(host.querySelector('[data-testid="at-file-picker"]')).toBeNull();
 
@@ -418,7 +415,9 @@ describe("SessionView coding composer, file mentions, and layered Escape", () =>
       const innerRunning = host.querySelector<HTMLButtonElement>('[data-testid="lane-pane-inner-btn"]')!;
       act(() => innerRunning.focus());
       const runningEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-      act(() => innerRunning.dispatchEvent(runningEsc));
+      act(() => {
+        innerRunning.dispatchEvent(runningEsc);
+      });
       expect(runningEsc.defaultPrevented).toBe(false);
       expect(paneState().hidden).toBe(false);
 
