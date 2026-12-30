@@ -20,7 +20,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.ask.share": "「{title}」を公開リンクとして公開しますか？",
   "art.ask.kind": "種類",
   "art.ask.size": "サイズ",
-  "art.ask.public": "リンクを知っている人は誰でも、サインインせずに開けます。削除するまで開いたままです。",
+  "art.ask.public": "リンクを知っている人は誰でも、サインインせずに開けます。削除するまで開いたままです。公開されるのはこのファイルだけで、チャットは非公開のままです。",
   "art.ask.yes": "公開する",
   "art.ask.no": "公開しない",
   "art.ask.remove": "「{title}」へのリンクを削除しますか？",

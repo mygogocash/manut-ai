@@ -6,7 +6,7 @@ export const ashare: Record<keyof typeof en, string> = {
   "ashare.ask": "Kit이 “{title}”을(를) 공개 링크로 게시하려고 합니다",
   "ashare.file": "파일",
   "ashare.textLabel": "게시될 페이지",
-  "ashare.exact": "이 레인의 {path}에서 읽은, 그대로 게시될 내용입니다. 링크가 있는 사람은 누구나 로그인 없이 열 수 있고, 결과물 페이지에서 삭제할 때까지 계속 열려 있습니다.",
+  "ashare.exact": "이 레인의 {path}에서 읽은, 그대로 게시될 내용입니다. 링크가 있는 사람은 누구나 로그인 없이 열 수 있고, 결과물 페이지에서 삭제할 때까지 계속 열려 있습니다. 이 파일만 공유되며 비공개 채팅은 비공개로 유지됩니다.",
   "ashare.closes": "{n}분 동안 답이 없으면 닫히고, 아무것도 게시되지 않습니다.",
   "ashare.yes": "“{title}”을(를) 공개 링크로 게시했습니다. 결과물 페이지에 있습니다.",
   "ashare.yesUrl": "“{title}”을(를) 게시했습니다: {url}",

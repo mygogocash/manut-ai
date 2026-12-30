@@ -138,13 +138,48 @@ describe("Settings › Sharing", () => {
     expect([0, 1, 7, null].map(opensWords)).toEqual(["Not opened yet", "1 open", "7 opens", "Opens not counted"]);
   });
 
-  it("has its words in all four languages", () => {
+  it("has its words in all five languages", () => {
     for (const lang of LANGS) {
       setLang(lang);
-      for (const key of ["shr.page", "shr.empty", "shr.stop", "shr.stopNamed", "shr.leftDays", "shr.opens", "shr.off"] as const) {
+      for (const key of ["shr.page", "shr.empty", "shr.stop", "shr.stopNamed", "shr.leftDays", "shr.opens", "shr.off", "shr.privacyNote", "shr.why.asking", "shr.why.busy"] as const) {
         expect(t(key, { title: "x", n: 2 }), `${lang} ${key}`).not.toBe(key);
       }
     }
+  });
+
+  it("reassures that published pages and skills keep private chats private across Sharing, publish asks, and all five languages", () => {
+    const html = draw();
+    expect(html).toContain('data-testid="sharing-privacy-note"');
+    expect(words(html)).toContain("Publishing a page or skill shares only that output. Your private chats stay private unless you share a chat directly.");
+
+    expect(t("art.ask.public")).toContain("your private chat stays private.");
+    expect(t("ashare.exact", { path: "pages/menu.html" })).toContain("your private chat stays private.");
+
+    for (const lang of LANGS) {
+      setLang(lang);
+      expect(t("art.ask.public").length, `${lang} art.ask.public`).toBeGreaterThan(20);
+      expect(t("ashare.exact", { path: "pages/menu.html" }).length, `${lang} ashare.exact`).toBeGreaterThan(30);
+    }
+  });
+
+  it("links disabled Stop sharing buttons to visible accessible reasons when offline, confirming another link, or busy", () => {
+    const offlineHtml = draw({ offline: true });
+    expect(offlineHtml).toMatch(/aria-label="Stop sharing Christmas post"[^>]*aria-describedby="[^"]+"|aria-describedby="[^"]+"[^>]*aria-label="Stop sharing Christmas post"/);
+
+    const [, page] = [...chatRows("pilot:a", [CHAT]), ...artifactRows("pilot:a", [PAGE])];
+    const askingHtml = draw({ asking: page });
+    expect(askingHtml).toContain('data-testid="sharing-disabled-why"');
+    expect(words(askingHtml)).toContain("Finish or cancel the open stop-sharing confirmation first.");
+    expect(askingHtml).toMatch(/aria-label="Stop sharing Christmas post"[^>]*aria-describedby="[^"]+"|aria-describedby="[^"]+"[^>]*aria-label="Stop sharing Christmas post"/);
+
+    const busyHtml = draw({ busy: "chat:chl-1" });
+    expect(busyHtml).toContain('data-testid="sharing-disabled-why"');
+    expect(words(busyHtml)).toContain("Wait until the current stop-sharing request finishes.");
+
+    // While confirming an artifact removal in flight (both asking and busy), busy takes precedence so confirm's aria-describedby matches.
+    const confirmingBusy = draw({ asking: page, busy: page.key });
+    expect(words(confirmingBusy)).toContain("Wait until the current stop-sharing request finishes.");
+    expect(confirmingBusy).toMatch(/data-testid="sharing-confirm"[^>]*aria-describedby="[^"]+"/);
   });
 });
 

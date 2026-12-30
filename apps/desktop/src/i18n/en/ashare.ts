@@ -4,7 +4,7 @@ export const ashare = {
   "ashare.ask": "Kit asks to publish “{title}” as a public link",
   "ashare.file": "File",
   "ashare.textLabel": "The page that would be published",
-  "ashare.exact": "This is exactly what would be published, read from {path} in this lane. Anyone with the link can open it, without signing in, until you remove it on the Library page.",
+  "ashare.exact": "This is exactly what would be published, read from {path} in this lane. Anyone with the link can open it, without signing in, until you remove it on the Library page. Only this file is shared; your private chat stays private.",
   "ashare.closes": "It closes unanswered after {n} minutes, and then nothing is published.",
   "ashare.yes": "Published “{title}” as a public link. It is on the Library page.",
   "ashare.yesUrl": "Published “{title}”: {url}",

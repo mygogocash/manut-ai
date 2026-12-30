@@ -6,7 +6,7 @@ export const ashare: Record<keyof typeof en, string> = {
   "ashare.ask": "Kit 请求把“{title}”发布为公开链接",
   "ashare.file": "文件",
   "ashare.textLabel": "将被发布的页面",
-  "ashare.exact": "这正是将被发布的内容，读自这个泳道里的 {path}。任何拿到链接的人都能打开，无需登录，直到你在成果页面删除它。",
+  "ashare.exact": "这正是将被发布的内容，读自这个泳道里的 {path}。任何拿到链接的人都能打开，无需登录，直到你在成果页面删除它。仅分享这个文件，你的私密聊天仍保持私密。",
   "ashare.closes": "{n} 分钟内没人回答就会关闭，什么都不会发布。",
   "ashare.yes": "已把“{title}”发布为公开链接。它在成果页面里。",
   "ashare.yesUrl": "已发布“{title}”：{url}",
