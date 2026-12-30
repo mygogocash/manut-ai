@@ -85,15 +85,15 @@ test("NeedsYou, ApproveMoney, ApprovePost, ApproveEdit, ApproveLong, ApproveHelp
         bot: "kami",
         request_id: "u4-money",
         title: "Send this quotation?",
-        command: "Email quotation 0127 to Khun Nid",
+        command: "Email quotation 0418 to Khun Somchai",
         how: "Email, exact words",
-        words: "Hello Khun Nid, attached is the quotation for 40 gift boxes. Valid through 31 Dec.",
+        words: "Hello Khun Somchai, attached is the quotation for 25 tote packs. Valid through 15 Feb.",
         revision: 1,
         choices: ["once", "deny"],
         kind: "money",
-        amount_satang: 1_280_000,
+        amount_satang: 875_000,
         member: "Ton",
-        recipient: "Khun Nid (Procurement)",
+        recipient: "Khun Somchai (Operations)",
       },
       {
         event: "approval.request",
@@ -102,39 +102,39 @@ test("NeedsYou, ApproveMoney, ApprovePost, ApproveEdit, ApproveLong, ApproveHelp
         title: "Post this to Facebook?",
         command: "Public post on Facebook page",
         how: "Public post, anyone can see it",
-        words: "Three-flavor gift box for New Year. ฿320.00 per box, orders open until 28 Dec.",
+        words: "Weekend roast sampler pack. ฿450.00 per pack, orders open until 12 Feb.",
         revision: 1,
         choices: ["once", "deny"],
         kind: "public_post",
         member: "Ploy",
-        recipient: "Ban Khanom Page",
+        recipient: "Northlight Studio Page",
       },
       {
         event: "approval.request",
         bot: "kami",
         request_id: "u4-long",
-        title: "Send this reply to Khun A?",
+        title: "Send this reply to Khun Tawan?",
         command: "Send on LINE",
         how: "LINE message, exact words",
-        words: Array.from({ length: 12 }, (_, i) => `${i + 1}. Wedding cake detail line for 9 Jan delivery with deposit terms.`).join("\n"),
+        words: Array.from({ length: 12 }, (_, i) => `${i + 1}. Workshop booking detail line for 18 Feb schedule with pickup notes.`).join("\n"),
         revision: 1,
         choices: ["once", "deny"],
         kind: "reply",
         member: "Nam",
-        recipient: "Khun A",
+        recipient: "Khun Tawan",
       },
       {
         event: "approval.request",
         bot: "kami",
         request_id: "u4-helper",
-        title: "Refund Khun Boy ฿320.00",
-        command: "Refund ฿320.00 for order RP-118",
+        title: "Refund Khun Krit ฿375.00",
+        command: "Refund ฿375.00 for order ORD-509",
         choices: [],
         kind: "money",
-        amount_satang: 32_000,
+        amount_satang: 37_500,
         member: "Ton",
-        recipient: "Khun Boy",
-        shop: { id: "pilot:b", name: "Riverfront Bakery", owner: "Fai", role: "helper" },
+        recipient: "Khun Krit",
+        shop: { id: "pilot:b", name: "Cedar Craft Room", owner: "Nalin", role: "helper" },
         pass_on: true,
       },
     ],
@@ -148,8 +148,8 @@ test("NeedsYou, ApproveMoney, ApprovePost, ApproveEdit, ApproveLong, ApproveHelp
   // Check concentric radii (28px outer card, 16px inner panel, pill button) and strict fact ordering.
   const moneyCard = cards.filter({ hasText: "Send this quotation?" });
   await assertFactOrder(moneyCard);
-  await expect(moneyCard.getByTestId("card-amount")).toHaveText("฿12,800.00");
-  await expect(moneyCard.getByTestId("card-recipient")).toHaveText("Khun Nid (Procurement)");
+  await expect(moneyCard.getByTestId("card-amount")).toHaveText("฿8,750.00");
+  await expect(moneyCard.getByTestId("card-recipient")).toHaveText("Khun Somchai (Operations)");
   const radii = await moneyCard.evaluate((el) => ({
     outer: getComputedStyle(el).borderRadius,
     inner: getComputedStyle(el.querySelector('[data-testid="card-message"]')!).borderRadius,
@@ -158,12 +158,12 @@ test("NeedsYou, ApproveMoney, ApprovePost, ApproveEdit, ApproveLong, ApproveHelp
   expect(radii).toEqual({ outer: "28px", inner: "16px", btn: "999px" });
 
   // Helper card shows Owner only pill tag and zero approval choices.
-  const helperCard = cards.filter({ hasText: "Refund Khun Boy" });
+  const helperCard = cards.filter({ hasText: "Refund Khun Krit" });
   await expect(helperCard.getByTestId("card-owner-tag")).toHaveText("Owner only");
   await expect(helperCard.locator("[data-choice]")).toHaveCount(0);
 
   // Long message shows "Read it all" first (black button, never sending unread words).
-  const longCard = cards.filter({ hasText: "Send this reply to Khun A?" });
+  const longCard = cards.filter({ hasText: "Send this reply to Khun Tawan?" });
   await expect(longCard.locator('[data-choice="once"]')).toHaveText("Read it all");
 
   // Wait for the M2 post-mount hold to settle so buttons show full resting contrast in screenshots.
@@ -186,7 +186,7 @@ test("NeedsYou, ApproveMoney, ApprovePost, ApproveEdit, ApproveLong, ApproveHelp
   await moneyCard.getByTestId("card-more").click();
   await page.getByTestId("card-review").click();
   await expect(page.getByTestId("review-dialog")).toBeVisible();
-  await expect(page.getByTestId("review-amount")).toHaveText("฿12,800.00");
+  await expect(page.getByTestId("review-amount")).toHaveText("฿8,750.00");
   await capture(page, testInfo, "review-en-light-1440");
   // Restore focus inside the dialog after capture()'s blur before testing Escape close.
   await page.locator('[data-testid="review-dialog"] h2').focus();
@@ -209,49 +209,49 @@ test("Thai 1440x900 light + dark, ApproveBatch (#1340 words), ApproveAfter recei
         event: "approval.request",
         bot: "kami",
         request_id: "u4-th-b1",
-        title: "ตอบคุณกานต์",
-        command: "ส่งทาง LINE: “คุกกี้ชุดปีใหม่ยังมี ชุดละ ฿320.00 รับกี่ชุดดี”",
+        title: "ตอบคุณธนา",
+        command: "ส่งทาง LINE: “ชุดสมุดโน้ตลายใหม่ยังมี ชุดละ ฿245.00 รับกี่ชุดดี”",
         how: "ส่งทาง LINE",
-        words: "คุกกี้ชุดปีใหม่ยังมี ชุดละ ฿320.00 รับกี่ชุดดี",
+        words: "ชุดสมุดโน้ตลายใหม่ยังมี ชุดละ ฿245.00 รับกี่ชุดดี",
         revision: 1,
         choices: ["once", "deny"],
         kind: "reply",
         member: "Nam",
         member_id: "nam",
-        recipient: "คุณกานต์",
+        recipient: "คุณธนา",
         batch_id: "u4-batch-th",
       },
       {
         event: "approval.request",
         bot: "kami",
         request_id: "u4-th-b2",
-        title: "ตอบคุณแพร",
-        command: "ส่งทาง LINE: “ส่งขอนแก่นได้ ถึงภายใน 30 ธ.ค. ค่าส่ง ฿60.00”",
+        title: "ตอบคุณมีน",
+        command: "ส่งทาง LINE: “ส่งเชียงใหม่ได้ ถึงภายใน 14 ก.พ. ค่าส่ง ฿55.00”",
         how: "ส่งทาง LINE",
-        words: "ส่งขอนแก่นได้ ถึงภายใน 30 ธ.ค. ค่าส่ง ฿60.00",
+        words: "ส่งเชียงใหม่ได้ ถึงภายใน 14 ก.พ. ค่าส่ง ฿55.00",
         revision: 1,
         choices: ["once", "deny"],
         kind: "reply",
         member: "Nam",
         member_id: "nam",
-        recipient: "คุณแพร",
+        recipient: "คุณมีน",
         batch_id: "u4-batch-th",
       },
       {
         event: "approval.request",
         bot: "kami",
         request_id: "u4-th-money",
-        title: "ส่งใบเสนอราคานี้ไหม",
-        command: "อีเมลใบเสนอราคา 0127 ถึงคุณนิด",
-        how: "อีเมล ตรงตามนี้ทุกคำ",
-        words: "สวัสดีคุณนิด แนบใบเสนอราคาชุดของขวัญ 40 กล่อง ราคานี้ถึง 31 ธ.ค.",
+        title: "ส่งใบเสนอราคาชุดนี้ไหม",
+        command: "อีเมลใบเสนอราคา 0418 ถึงคุณสมชาย",
+        how: "อีเมล ตามข้อความนี้",
+        words: "สวัสดีคุณสมชาย แนบใบเสนอราคาชุดกระเป๋าผ้า 25 ชุด ราคานี้ถึง 15 ก.พ.",
         revision: 1,
         choices: ["once", "deny"],
         kind: "money",
-        amount_satang: 1_280_000,
+        amount_satang: 875_000,
         member: "Ton",
         member_id: "ton",
-        recipient: "คุณนิด ฝ่ายจัดซื้อ",
+        recipient: "คุณสมชาย ฝ่ายปฏิบัติการ",
       },
     ],
   });
@@ -266,7 +266,7 @@ test("Thai 1440x900 light + dark, ApproveBatch (#1340 words), ApproveAfter recei
 
   const moneyCard = page.getByTestId("card-approval");
   await expect(moneyCard.getByTestId("card-facts")).toContainText("ยอดรวม");
-  await expect(moneyCard.getByTestId("card-amount")).toHaveText("฿12,800.00");
+  await expect(moneyCard.getByTestId("card-amount")).toHaveText("฿8,750.00");
 
   await needsStill(page);
   await capture(page, testInfo, "needs-th-light-1440");
@@ -276,8 +276,8 @@ test("Thai 1440x900 light + dark, ApproveBatch (#1340 words), ApproveAfter recei
 
   // Answer a live ask to inspect ApproveAfter settled receipt on Needs you.
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-  await mock("mock.ask", { bot: "friren", kind: "reply", words: "เค้ก 2 ปอนด์รับวันเสาร์นี้ ราคา ฿850.00" });
-  const liveCard = page.getByTestId("card-approval").filter({ hasText: "เค้ก 2 ปอนด์" });
+  await mock("mock.ask", { bot: "friren", kind: "reply", words: "ชุดแก้วเซรามิกรับวันศุกร์นี้ ราคา ฿715.00" });
+  const liveCard = page.getByTestId("card-approval").filter({ hasText: "ชุดแก้วเซรามิก" });
   await expect(liveCard).toBeVisible();
   await needsStill(page);
   await liveCard.locator('[data-choice="once"]').click();
@@ -311,32 +311,32 @@ test("Thai 1440x900 light + dark, ApproveBatch (#1340 words), ApproveAfter recei
         event: "approval.request",
         bot: "kami",
         request_id: "u4-en-b1",
-        title: "Reply to Khun Karn",
+        title: "Reply to Khun Thana",
         command: "Send on LINE",
         how: "Send on LINE",
-        words: "New Year cookie gift boxes are ready at ฿320.00 each.",
+        words: "Notebook starter sets are ready at ฿245.00 each.",
         revision: 1,
         choices: ["once", "deny"],
         kind: "reply",
         member: "Nam",
         member_id: "nam",
-        recipient: "Khun Karn",
+        recipient: "Khun Thana",
         batch_id: "u4-batch-en",
       },
       {
         event: "approval.request",
         bot: "kami",
         request_id: "u4-en-b2",
-        title: "Reply to Khun Pear",
+        title: "Reply to Khun Meen",
         command: "Send on LINE",
         how: "Send on LINE",
-        words: "Delivery to Khon Kaen arrives by 30 Dec. Shipping is ฿60.00.",
+        words: "Delivery to Chiang Mai arrives by 14 Feb. Shipping is ฿55.00.",
         revision: 1,
         choices: ["once", "deny"],
         kind: "reply",
         member: "Nam",
         member_id: "nam",
-        recipient: "Khun Pear",
+        recipient: "Khun Meen",
         batch_id: "u4-batch-en",
       },
     ],
