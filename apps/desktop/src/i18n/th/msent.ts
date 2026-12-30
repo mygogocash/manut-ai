@@ -23,7 +23,7 @@ export const msent: Record<keyof typeof en, string> = {
   "msent.job.price_sheet": "จัดทำตารางราคาเก็บไว้ในผลงาน",
   "msent.job.daily_summary": "สรุปยอดขายเมื่อวาน",
   "msent.job.talk_only": "คุยในแชตอย่างเดียว (ยังไม่รับงาน)",
-  "msent.unsupportedNote": "Manut AI ยังทำสิ่งนั้นไม่ได้ {name} จึงเริ่มจากการคุยในแชตอย่างเดียวก่อน เลือกงานที่ทำได้จริงด้านบน หรือเก็บ {name} ไว้คุยก็ได้",
+  "msent.unsupportedNote": "Manut AI ยังทำสิ่งนั้นไม่ได้ {name} จึงเริ่มจากการคุยในแชตอย่างเดียวก่อน เลือกงานที่ทำได้จริงด้านบน หรือเก็บไว้คุยในแชตก็ได้",
   "msent.talkOnlyNote": "{name} คุยกับคุณในแชตได้ แต่ยังไม่รับงานในทีม",
   "msent.talkOnlyTag": "คุยอย่างเดียว",
   "msent.canWorkTag": "รับงานได้",

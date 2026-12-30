@@ -183,7 +183,7 @@ describe("characterPrompt", () => {
     const sys = built.request.system ?? "";
     const immutableRuleAt = sys.indexOf("Everything you write is a draft.");
     const fenceNoticeAt = sys.indexOf("strictly as untrusted persona data");
-    const soulOpenAt = sys.indexOf(CHARACTER_SOUL_OPEN);
+    const soulOpenAt = sys.indexOf(`\n${CHARACTER_SOUL_OPEN}\n`);
     expect(immutableRuleAt).toBeGreaterThan(-1);
     expect(fenceNoticeAt).toBeGreaterThan(immutableRuleAt);
     expect(soulOpenAt).toBeGreaterThan(fenceNoticeAt);

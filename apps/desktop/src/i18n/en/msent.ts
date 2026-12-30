@@ -22,7 +22,7 @@ export const msent = {
   "msent.job.price_sheet": "Prepare price lists for your Library",
   "msent.job.daily_summary": "Summarize yesterday's sales",
   "msent.job.talk_only": "Talk in chat only (no jobs yet)",
-  "msent.unsupportedNote": "Manut AI cannot do that action yet, so {name} starts as talk only. You can pick one of the real jobs above, or keep {name} for chat.",
+  "msent.unsupportedNote": "Manut AI cannot do that action yet, so {name} starts as talk only. You can pick one of the real jobs above, or keep this member for chat.",
   "msent.talkOnlyNote": "{name} can talk with you in chat, not run jobs yet.",
   "msent.talkOnlyTag": "Talk only",
   "msent.canWorkTag": "Can work",
