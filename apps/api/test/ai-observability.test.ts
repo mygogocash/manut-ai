@@ -10,7 +10,17 @@ import { ProviderError, type ChatRequest, type ChatResult, type StreamPiece } fr
 
 const bindings = env as unknown as Env;
 const POSTHOG_HOST = "https://posthog.manut.test";
+const POSTHOG_ORIGIN = new URL(POSTHOG_HOST).origin;
 const withPostHog = { ...bindings, POSTHOG_PROJECT_TOKEN: "phc_test_token", POSTHOG_HOST };
+
+function isPostHogUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.origin === POSTHOG_ORIGIN && parsed.hostname === "posthog.manut.test";
+  } catch {
+    return false;
+  }
+}
 const NOW = Date.UTC(2026, 10, 23, 3, 0, 0);
 
 let counter = 0;
@@ -39,7 +49,7 @@ async function postHogBodies(): Promise<string[]> {
   const bodies: string[] = [];
   for (const [input, init] of fetchSpy.mock.calls as [RequestInfo | URL, RequestInit | undefined][]) {
     const url = input instanceof Request ? input.url : String(input);
-    if (!url.startsWith(POSTHOG_HOST)) continue;
+    if (!isPostHogUrl(url)) continue;
     const raw = new Response(init?.body ?? (input instanceof Request ? input.body : null));
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     const encoding = headers.get("content-encoding");
@@ -176,5 +186,13 @@ describe("the gateway's reports", () => {
     expect(body).toContain('"$ai_input_tokens":80');
     expect(body).toContain('"$ai_output_tokens":12');
     expect(body).not.toContain("private");
+  });
+
+  it("matches only the exact PostHog origin and ignores lookalike hostnames", async () => {
+    await fetch("https://posthog.manut.test.evil.example/capture", { method: "POST", body: "lookalike-subdomain" });
+    await fetch("https://posthog.manut.test@evil.example/capture", { method: "POST", body: "lookalike-userinfo" });
+    await fetch("http://posthog.manut.test/capture", { method: "POST", body: "wrong-scheme" });
+    await fetch("https://posthog.manut.test/batch/", { method: "POST", body: "exact-origin-event" });
+    expect(await postHogBodies()).toEqual(["exact-origin-event"]);
   });
 });

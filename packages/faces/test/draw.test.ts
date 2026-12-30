@@ -2,6 +2,7 @@
 // size tiers (16-144px), with strict render-boundary validation and the 55 approved Cast SVGs verified clean.
 import { describe, expect, it } from "vitest";
 import MARK from "../../../apps/desktop/src/assets/manut-mark.svg?raw";
+import { simplifySmall } from "../src/draw";
 import {
   CAST_HEADS,
   CORNER,
@@ -290,5 +291,49 @@ describe("grey", () => {
     expect(grey("#808080")).toBe("#808080");
     const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(grey("#D0573A").slice(i, i + 2), 16));
     expect(Math.max(r!, g!, b!) - Math.min(r!, g!, b!)).toBeLessThan(0.2 * (0xd0 - 0x3a));
+  });
+});
+
+describe("simplifySmall", () => {
+  it("strips only hair-strand strokes (widths 7,8,9,11,12) and lens glints at small sizes", () => {
+    const thin = '<path d="M0 0 L1 1" fill="none" stroke="#112233" stroke-width="8" stroke-linecap="round"/>';
+    const thick = '<path d="M0 0 L1 1" fill="none" stroke="#112233" stroke-width="14" stroke-linecap="round"/>';
+    const glint = '<path class="glint" d="M186 206 L176 226" stroke="#FFFFFF" stroke-width="8" fill="none"/>';
+    const sample = `<g>${thin}${thick}${glint}</g>`;
+    expect(simplifySmall(sample, "sm")).toBe(`<g>${thick}</g>`);
+    expect(simplifySmall(sample, "md")).toBe(sample);
+    expect(simplifySmall(sample, "lg")).toBe(sample);
+  });
+
+  it("runs in linear time on pathological repeated unclosed path and glint prefixes", () => {
+    const repeatedPath = '<path d="" fill="none" stroke="" stroke-width="7"'.repeat(10_000);
+    expect(simplifySmall(repeatedPath, "sm")).toBe(repeatedPath);
+    expect(simplifySmall(`${repeatedPath}>`, "sm")).toBe(`${repeatedPath}>`);
+
+    const repeatedGlint = '<path class="glint"'.repeat(10_000);
+    expect(simplifySmall(repeatedGlint, "sm")).toBe(repeatedGlint);
+    expect(simplifySmall(`${repeatedGlint}/>`, "sm")).toBe('<path class="glint"'.repeat(9_999));
+
+    const measure = (prefix: string, n: number): number => {
+      const input = `${prefix.repeat(n)}>`;
+      const started = performance.now();
+      for (let i = 0; i < 4; i += 1) simplifySmall(input, "sm");
+      return performance.now() - started;
+    };
+    for (const prefix of ['<path d="" fill="none" stroke="" stroke-width="7"', '<path class="glint"']) {
+      measure(prefix, 2_500);
+      let ratio = Infinity;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        let small = Infinity;
+        let large = Infinity;
+        for (let r = 0; r < 5; r += 1) {
+          small = Math.min(small, measure(prefix, 2_500));
+          large = Math.min(large, measure(prefix, 10_000));
+        }
+        ratio = large / Math.max(small, 1);
+        if (ratio < 10) break;
+      }
+      expect(ratio, prefix).toBeLessThan(10);
+    }
   });
 });

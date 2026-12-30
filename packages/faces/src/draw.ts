@@ -346,10 +346,56 @@ function castHand(side: "l" | "r", x: number, y: number, up: boolean, detail: Fa
   );
 }
 
-/** Strips hair-strand detail strokes and lens glints at small (<28px) sizes so faces stay clean at 16-24px. */
-function simplifySmall(markup: string, detail: FaceDetail): string {
+const SMALL_STRIP_WIDTHS = new Set(["7", "8", "9", "11", "12"]);
+
+function isSmallDetailPath(tag: string): boolean {
+  if (!tag.startsWith("<path ") || !tag.endsWith("/>")) return false;
+  if (tag.startsWith('<path class="glint"')) return true;
+  if (!tag.startsWith('<path d="')) return false;
+  const dEnd = tag.indexOf('"', 9);
+  if (dEnd === -1) return false;
+  const midPrefix = '" fill="none" stroke="';
+  if (!tag.startsWith(midPrefix, dEnd)) return false;
+  const strokeStart = dEnd + midPrefix.length;
+  const strokeEnd = tag.indexOf('"', strokeStart);
+  if (strokeEnd === -1) return false;
+  const widthPrefix = '" stroke-width="';
+  if (!tag.startsWith(widthPrefix, strokeEnd)) return false;
+  const widthStart = strokeEnd + widthPrefix.length;
+  const widthEnd = tag.indexOf('"', widthStart);
+  if (widthEnd === -1) return false;
+  return SMALL_STRIP_WIDTHS.has(tag.slice(widthStart, widthEnd));
+}
+
+/** Strips hair-strand detail strokes and lens glints at small (<28px) sizes in strict O(n) time so faces stay clean at 16-24px. */
+export function simplifySmall(markup: string, detail: FaceDetail): string {
   if (detail !== "sm") return markup;
-  return markup.replace(/<path d="[^"]*" fill="none" stroke="[^"]*" stroke-width="(?:7|8|9|11|12)"[^>]*\/>|<path class="glint"[^>]*\/>/g, "");
+  let out = "";
+  let cursor = 0;
+  let nextGt = -1;
+  while (cursor < markup.length) {
+    const lt = markup.indexOf("<", cursor);
+    if (lt === -1) {
+      out += markup.slice(cursor);
+      break;
+    }
+    if (lt > cursor) out += markup.slice(cursor, lt);
+    const nextLt = markup.indexOf("<", lt + 1);
+    if (nextGt <= lt) nextGt = markup.indexOf(">", lt + 1);
+    if (nextGt === -1) {
+      out += markup.slice(lt);
+      break;
+    }
+    if (nextLt !== -1 && nextLt < nextGt) {
+      out += markup.slice(lt, nextLt);
+      cursor = nextLt;
+      continue;
+    }
+    const tag = markup.slice(lt, nextGt + 1);
+    if (!isSmallDetailPath(tag)) out += tag;
+    cursor = nextGt + 1;
+  }
+  return out;
 }
 
 /** Resolves a look's head and worn state strictly at the render boundary. Any unrecognised head fails closed to a plain

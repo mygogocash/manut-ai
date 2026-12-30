@@ -67,12 +67,25 @@ export function isCharacterId(value: unknown): value is string {
 }
 
 function slugPart(name: string): string {
-  const ascii = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 18);
-  return ascii || "role";
+  let out = "";
+  let pendingDash = false;
+  for (let i = 0; i < name.length && out.length < 18; i += 1) {
+    const code = name.charCodeAt(i);
+    const isLower = code >= 0x61 && code <= 0x7a;
+    const isDigit = code >= 0x30 && code <= 0x39;
+    const isUpper = code >= 0x41 && code <= 0x5a;
+    if (isLower || isDigit || isUpper) {
+      if (pendingDash && out.length > 0) {
+        out += "-";
+        if (out.length === 18) break;
+      }
+      pendingDash = false;
+      out += isUpper ? String.fromCharCode(code + 32) : name.charAt(i);
+    } else if (out.length > 0) {
+      pendingDash = true;
+    }
+  }
+  return out || "role";
 }
 
 function randomHex(length: number): string {

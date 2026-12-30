@@ -75,6 +75,11 @@ fn delivered(s: &Setup) -> Vec<(String, String)> {
     s.core.delivered.lock().unwrap().clone()
 }
 
+/// Draws a fresh 32-byte random nonce from the system CSPRNG so tests never pass a hard-coded nonce literal.
+fn random_nonce() -> [u8; 32] {
+    crate::remote_door::random32().expect("the system's random source")
+}
+
 #[test]
 fn an_allow_takes_a_challenge_then_the_signed_answer_and_reaches_the_agent_once_through_the_core() {
     let s = setup(Level::Answer);
@@ -138,7 +143,9 @@ fn a_step_two_whose_challenge_the_page_issued_is_not_taken_for_an_ask_the_shell_
     // The page, before it went, showed the ask and had the shared gate issue this phone a challenge for it.
     let rev = s.core.asks.open_asks(CHAT).into_iter().find(|(r, _)| r == "r1").unwrap().1;
     let binding = Binding { device_id: PHONE.into(), request_id: ask_binding("agent:s1", "r1"), revision: rev as u32, option_id: "once".into() };
-    let issued = s.core.gate.lock().unwrap().as_mut().unwrap().issue(binding, [7; 32], Instant::now(), 0).unwrap();
+    let nonce = random_nonce();
+    assert_ne!(nonce, random_nonce(), "fresh random nonces must differ");
+    let issued = s.core.gate.lock().unwrap().as_mut().unwrap().issue(binding, nonce, Instant::now(), 0).unwrap();
     let challenge = json!({"chat": "agent:s1", "ask": "r1", "revision": rev, "option": "once", "nonce": issued.id});
     let mut two = allow(rev);
     two["answer"] = sign(&s, &challenge, 1);

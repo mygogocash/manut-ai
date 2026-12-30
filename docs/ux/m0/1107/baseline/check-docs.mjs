@@ -6,8 +6,8 @@
 //   node docs/ux/m0/1107/baseline/check-docs.mjs            # offline: issue links are checked for their form only
 //   node docs/ux/m0/1107/baseline/check-docs.mjs --online   # also asks GitHub, through gh, that each issue or PR exists
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from "node:fs";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BASE_REVISION } from "./lib.mjs";
 
@@ -152,6 +152,69 @@ export function readerAtBase(root, sha = BASE_REVISION, maxBytes = MAX_FILE_BYTE
   };
 }
 
+/** Classifies `abs` through its parent directory's Dirent list on platforms without `O_NOFOLLOW` (Windows),
+ *  avoiding direct `lstatSync`/`statSync` calls on `abs` while still refusing symlinks/junctions and identifying directories. */
+function classifyViaParentDir(abs) {
+  const parent = dirname(abs);
+  const name = basename(abs);
+  if (!name || parent === abs) return "dir";
+  let entries;
+  try {
+    entries = readdirSync(parent, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return "missing";
+    throw error;
+  }
+  const entry = entries.find((e) => e.name === name)
+    ?? (process.platform === "win32" ? entries.find((e) => e.name.toLowerCase() === name.toLowerCase()) : undefined);
+  if (!entry) return "missing";
+  if (entry.isSymbolicLink()) return "symlink";
+  if (entry.isDirectory()) return "dir";
+  return "other";
+}
+
+/** Opens `abs` once without following symlinks, checks size on the open descriptor, and reads at most `maxBytes` UTF-8 bytes
+ *  directly from that descriptor so there is no check-then-read filesystem race. On platforms without `O_NOFOLLOW` (Windows),
+ *  classifies the entry via its parent directory first and also handles `EISDIR` cleanly when opening a directory. */
+export function readLocalFileBounded(abs, maxBytes, { allowDir = false, noFollow = constants.O_NOFOLLOW ?? null, open = openSync } = {}) {
+  const dirResult = allowDir ? { kind: "dir", text: "" } : { kind: "dir" };
+  if (noFollow == null) {
+    const parentKind = classifyViaParentDir(abs);
+    if (parentKind === "missing") return { kind: "missing" };
+    if (parentKind === "symlink") return { kind: "symlink" };
+    if (parentKind === "dir") return dirResult;
+  }
+  const flags = constants.O_RDONLY | (noFollow ?? 0);
+  let fd;
+  try {
+    fd = open(abs, flags);
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return { kind: "missing" };
+    if (error?.code === "ELOOP" || error?.code === "EMLINK") return { kind: "symlink" };
+    if (error?.code === "EISDIR") return dirResult;
+    throw error;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (st.isDirectory()) return dirResult;
+    if (!st.isFile()) return { kind: "unsupported" };
+    if (st.size > maxBytes) return { kind: "too_large", size: st.size };
+    const chunks = [];
+    let total = 0;
+    const buf = Buffer.allocUnsafe(Math.max(1, Math.min(64 * 1024, maxBytes + 1)));
+    for (;;) {
+      const n = readSync(fd, buf, 0, Math.min(buf.length, maxBytes + 1 - total), null);
+      if (n === 0) break;
+      total += n;
+      if (total > maxBytes) return { kind: "too_large", size: total };
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    }
+    return { kind: "ok", text: Buffer.concat(chunks, total).toString("utf8") };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function lineCount(text) {
   return text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length;
 }
@@ -183,11 +246,12 @@ export function checkCitation(cit, { root, mdDir, readBase, online = false, issu
     const mine = repoPath === OWN || repoPath.startsWith(`${OWN}/`);
     if (mine) {
       const abs = join(root, repoPath);
-      if (!existsSync(abs)) return { ok: false, why: `${repoPath} does not exist in this folder` };
-      if (lstatSync(abs).isSymbolicLink()) return { ok: false, why: `${repoPath} is a symlink` };
-      const st = statSync(abs);
-      if (!st.isDirectory() && st.size > maxBytes) return { ok: false, why: `${repoPath} is ${st.size} bytes, over the check's limit of ${maxBytes}; not read` };
-      text = st.isDirectory() ? "" : readFileSync(abs, "utf8");
+      const local = readLocalFileBounded(abs, maxBytes, { allowDir: true });
+      if (local.kind === "missing") return { ok: false, why: `${repoPath} does not exist in this folder` };
+      if (local.kind === "symlink") return { ok: false, why: `${repoPath} is a symlink` };
+      if (local.kind === "too_large") return { ok: false, why: `${repoPath} is ${local.size} bytes, over the check's limit of ${maxBytes}; not read` };
+      if (local.kind !== "ok" && local.kind !== "dir") return { ok: false, why: `${repoPath} is not a regular file or directory` };
+      text = local.text;
     } else {
       text = readBase(repoPath);
       if (text === null) return { ok: false, why: `${repoPath} is not at the base ${BASE_REVISION.slice(0, 9)}` };
@@ -202,12 +266,12 @@ export function checkCitation(cit, { root, mdDir, readBase, online = false, issu
 }
 
 function markdownFiles(dir, out = []) {
-  for (const name of readdirSync(dir).sort()) {
-    const abs = join(dir, name);
-    const st = lstatSync(abs);
-    if (st.isSymbolicLink()) continue;
-    if (st.isDirectory()) markdownFiles(abs, out);
-    else if (name.endsWith(".md")) out.push(abs);
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const abs = join(dir, entry.name);
+    if (entry.isDirectory()) markdownFiles(abs, out);
+    else if (entry.name.endsWith(".md")) out.push(abs);
     if (out.length > MAX_FILES) throw new Error(`more than ${MAX_FILES} Markdown files under ${dir}`);
   }
   return out;
@@ -242,13 +306,18 @@ function main(argv) {
   const notes = new Map();
   for (const abs of files) {
     const rel = relative(root, abs).split(sep).join("/");
-    const size = statSync(abs).size;
-    if (size > MAX_FILE_BYTES) {
+    const local = readLocalFileBounded(abs, MAX_FILE_BYTES);
+    if (local.kind === "too_large") {
       failed++;
-      console.log(`FAIL ${rel}: ${size} bytes, over the check's limit of ${MAX_FILE_BYTES}; not read`);
+      console.log(`FAIL ${rel}: ${local.size} bytes, over the check's limit of ${MAX_FILE_BYTES}; not read`);
       continue;
     }
-    const md = readFileSync(abs, "utf8");
+    if (local.kind !== "ok") {
+      failed++;
+      console.log(`FAIL ${rel}: could not read Markdown file (${local.kind})`);
+      continue;
+    }
+    const md = local.text;
     for (const p of tableProblems(md)) {
       failed++;
       console.log(`FAIL ${rel}:${p.line}: ${p.problem}`);
