@@ -117,7 +117,7 @@ export function LocalModelsSection({
     <div data-testid="bai-local-section">
       <div className="st-gh">{t("bai.local.title")}</div>
       <div className="st-grp">
-        <div className="st-row u11-actions">
+        <div className="st-row">
           <div className="st-k">
             <b>{t("bai.local.title")}</b>
             <span>{t("bai.local.intro")}</span>
