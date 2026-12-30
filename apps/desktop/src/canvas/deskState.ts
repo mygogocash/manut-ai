@@ -101,13 +101,13 @@ export function deskPageInHand(job: Job, who: string, lookbackIndex: number | nu
       busy: false,
       heading: job.unsent ? deskText("desk.finding.stoppedUnsent") : deskText("desk.finding.stopped"),
       source: latestWithSaw?.tool ?? latestTrace?.tool ?? null,
-      content: latestWithSaw?.saw?.trim() || job.draft?.trim() || job.goal,
+      content: latestWithSaw?.saw?.trim() || job.draft?.trim() || job.summary?.trim() || job.goal,
       lookbackIndex: null,
     };
   }
 
   if (isDeskWorking(job.stage)) {
-    const content = latestWithSaw?.saw?.trim() || job.draft?.trim() || job.goal;
+    const content = latestWithSaw?.saw?.trim() || job.draft?.trim() || job.summary?.trim() || job.goal;
     const heading = latestWithSaw
       ? deskText("desk.page.inHand", { who: name })
       : job.draft?.trim()
