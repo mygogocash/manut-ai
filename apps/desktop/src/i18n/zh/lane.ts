@@ -549,4 +549,12 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.tryFixReady": "已填入输入框，请确认后再发送。",
   "lane.rerunWhy.none": "请先选择一个已保存的测试命令再重新运行。",
   "lane.rerunWhy.busy": "正在启动测试重新运行。",
+  "lane.preview.crashTitle": "预览已崩溃",
+  "lane.preview.crashBody": "此预览页面已崩溃或无法加载。请重新加载重试，或使用“尝试修复”查看原因。",
+  "lane.preview.crashBlank": "此预览页面加载后变为空白。请重新加载重试，或使用“尝试修复”查看原因。",
+  "lane.preview.crashExited": "预览服务意外停止。请重新加载再次启动，或使用“尝试修复”查看原因。",
+  "lane.preview.crashDraftsSaved": "重新加载后会恢复页面上尚未提交的表单内容。",
+  "lane.owner.previewCrashTitle": "预览已崩溃",
+  "lane.owner.previewCrashBody": "预览页面已崩溃或变为空白。请重新加载重试，或让 Kit 检查一下。",
+  "lane.owner.previewCrashExited": "预览意外停止。请重新加载再次启动，或让 Kit 检查一下。",
 };

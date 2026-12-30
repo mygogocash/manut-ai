@@ -9,12 +9,18 @@
 // `OwnerPreviewPane` connects it to the live stores, cancels stale reads on unmount or lane switch, guards double-starts,
 // and keeps keyboard focus inside the pane across state transitions that swap action buttons.
 import { Button } from "@manut/ui-kit";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { t, type Key } from "../i18n";
 import { useLanePorts } from "../running/ports";
 import { getStore, useStore } from "../state/store";
 import { Icon } from "../ui/icons";
 import { needsOfChat, usePreviewVersion } from "./preview";
+import {
+  captureAccessibleFormDrafts,
+  inspectFrameCrash,
+  restoreAccessibleFormDrafts,
+  type PreviewCrashReason,
+} from "./previewCrash";
 import { FRAME_SANDBOX, frameHere, framePlan, type FrameHere, type NoFrame } from "./previewFrame";
 import { isLive, previewSecrets, type PreviewPhase } from "./previewRun";
 import { openPreview, previewDisplayRun, readPreview, startPreview, stopPreview, usePreviewRecord, type PreviewRecord } from "./previewStore";
@@ -82,6 +88,11 @@ export interface OwnerPreviewPaneViewProps {
   onPaneFocus?: (e: FocusEvent<HTMLElement>) => void;
   onPaneBlur?: (e: FocusEvent<HTMLElement>) => void;
   onPaneKeyDown?: (e: KeyboardEvent<HTMLElement>) => void;
+  frameCrash?: PreviewCrashReason | null;
+  onFrameCrash?: (reason: PreviewCrashReason | null) => void;
+  frameRef?: RefObject<HTMLIFrameElement | null>;
+  onFrameLoad?: (iframe: HTMLIFrameElement) => void;
+  draftsPreserved?: boolean;
 }
 
 /** Presentational owner preview pane: one clean header, plain-word status in a single polite live region, Start/Reload/Open/Stop
@@ -102,6 +113,11 @@ export function OwnerPreviewPaneView({
   onPaneFocus,
   onPaneBlur,
   onPaneKeyDown,
+  frameCrash,
+  onFrameCrash,
+  frameRef,
+  onFrameLoad,
+  draftsPreserved = false,
 }: OwnerPreviewPaneViewProps) {
   const { plan, readWhy } = record;
   const run = previewDisplayRun(record);
@@ -221,7 +237,23 @@ export function OwnerPreviewPaneView({
             </div>
           )}
           {dir && run.phase === "stopped" && startArea(false)}
-          {dir && (run.phase === "ended" || run.phase === "failed") && startArea(true)}
+          {dir && run.phase === "ended" && (
+            <>
+              <div className="lp-crash-inline" role="alert" data-testid="owner-preview-crash-banner" data-crash="exited">
+                <p className="lp-crash-title">{t("lane.owner.previewCrashTitle")}</p>
+                <p className="mut">{t("lane.owner.previewCrashExited")}</p>
+                {canStart && (
+                  <div className="lp-acts">
+                    <Button kind="primary" busy={starting} busyLabel={t("lane.owner.previewStarting")} onClick={onStart} testId="owner-preview-crash-reload">
+                      {t("lane.preview.reload")}
+                    </Button>
+                  </div>
+                )}
+              </div>
+              {startArea(true)}
+            </>
+          )}
+          {dir && run.phase === "failed" && startArea(true)}
         </div>
         {frame && "src" in frame && (
           <>
@@ -230,11 +262,48 @@ export function OwnerPreviewPaneView({
                 key={`${frame.src}#${reloads}`}
                 className="lp-frame"
                 src={frame.src}
+                ref={
+                  frameRef || onFrameCrash
+                    ? (el) => {
+                        if (frameRef) (frameRef as { current: HTMLIFrameElement | null }).current = el;
+                        if (!el || !onFrameCrash) return;
+                        const onErr = () => onFrameCrash("load_error");
+                        el.addEventListener("error", onErr);
+                        return () => {
+                          el.removeEventListener("error", onErr);
+                          if (frameRef && frameRef.current === el) {
+                            (frameRef as { current: HTMLIFrameElement | null }).current = null;
+                          }
+                        };
+                      }
+                    : undefined
+                }
+                onLoad={(e) => {
+                  const reason = inspectFrameCrash(e.currentTarget, frame.src);
+                  onFrameCrash?.(reason);
+                  if (!reason) onFrameLoad?.(e.currentTarget);
+                }}
                 sandbox={FRAME_SANDBOX}
                 referrerPolicy="no-referrer"
                 title={t("lane.owner.previewFrame", { title })}
                 data-testid="owner-preview-frame"
               />
+              {frameCrash && (
+                <div className="lp-crash-banner" role="alert" data-testid="owner-preview-crash-banner" data-crash={frameCrash}>
+                  <p className="lp-crash-title">{t("lane.owner.previewCrashTitle")}</p>
+                  <p className="mut">{t("lane.owner.previewCrashBody")}</p>
+                  {draftsPreserved && (
+                    <p className="mut" data-testid="owner-preview-drafts-saved">
+                      {t("lane.preview.crashDraftsSaved")}
+                    </p>
+                  )}
+                  <div className="lp-acts">
+                    <Button kind="primary" onClick={onReload} testId="owner-preview-crash-reload">
+                      {t("lane.preview.reload")}
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
             <p className="mut lp-frame-note" data-testid="owner-preview-frame-note">
               {t("lane.preview.frameNote")}
@@ -323,6 +392,10 @@ export function OwnerPreviewPane({
   useLanePorts(true);
   const workspace = useStore().shops.current ?? "";
   const [reloads, setReloads] = useState(0);
+  const [frameCrash, setFrameCrash] = useState<PreviewCrashReason | null>(null);
+  const [draftsPreserved, setDraftsPreserved] = useState(false);
+  const savedDraftsRef = useRef<Record<string, string> | null>(null);
+  const frameElRef = useRef<HTMLIFrameElement | null>(null);
   const paneRef = useRef<HTMLElement | null>(null);
   const focusInPaneRef = useRef(false);
   const here = useMemo(() => frameHere(), []);
@@ -331,6 +404,15 @@ export function OwnerPreviewPane({
   const live = isLive(record.run);
   const starting = Boolean(record.starting);
   const hasPlan = Boolean(record.plan && !("none" in record.plan));
+
+  useEffect(() => {
+    setFrameCrash(null);
+    setDraftsPreserved(false);
+    savedDraftsRef.current = null;
+  }, [chatKey, record.run.since]);
+  useEffect(() => {
+    if (display.phase !== "running") setFrameCrash(null);
+  }, [display.phase]);
 
   // Read the lane's folder when the pane mounts or becomes idle so Start is only offered when a safe preview command exists.
   // Aborted on close, lane switch, or workspace switch so a stale read cannot overwrite a newer state. Never starts any script.
@@ -363,6 +445,7 @@ export function OwnerPreviewPane({
 
   const handleStart = () => {
     if (!laneDir || record.starting || isLive(record.run)) return;
+    setFrameCrash(null);
     const startWorkspace = workspace;
     void startPreview(
       chatKey,
@@ -384,9 +467,28 @@ export function OwnerPreviewPane({
       onOpen={() => void openPreview(chatKey)}
       here={here}
       reloads={reloads}
-      onReload={() => setReloads((n) => n + 1)}
+      onReload={() => {
+        const drafts = captureAccessibleFormDrafts(frameElRef.current);
+        if (drafts) {
+          savedDraftsRef.current = drafts;
+          setDraftsPreserved(true);
+        }
+        setFrameCrash(null);
+        setReloads((n) => n + 1);
+      }}
       onClose={onClose}
       paneRef={paneRef}
+      frameCrash={frameCrash}
+      onFrameCrash={setFrameCrash}
+      frameRef={frameElRef}
+      onFrameLoad={(iframe) => {
+        if (savedDraftsRef.current) {
+          restoreAccessibleFormDrafts(iframe, savedDraftsRef.current);
+          savedDraftsRef.current = null;
+          setDraftsPreserved(false);
+        }
+      }}
+      draftsPreserved={draftsPreserved}
       onPaneFocus={() => {
         focusInPaneRef.current = true;
       }}

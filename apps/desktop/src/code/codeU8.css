@@ -360,8 +360,22 @@
 }
 
 :root .lp-owner-pane .lp-page {
+  position: relative;
   border: 1px solid var(--aui-border);
   border-radius: var(--rad-lg);
+}
+
+:root .lp-owner-pane .lp-crash-banner,
+:root .lp-owner-pane .lp-crash-inline {
+  border-radius: var(--rad-lg);
+  font-size: var(--fs-13-5);
+  line-height: var(--lh-cut, 1.5);
+}
+
+:root .lp-owner-pane .lp-crash-title {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
 }
 
 /* ---- CodeDev: workspace tabs, lane list/board, sessions, tasks, and terminal panel ----------- */

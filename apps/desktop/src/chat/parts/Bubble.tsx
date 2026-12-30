@@ -312,6 +312,8 @@ function AnswerActions({
   model,
   partial,
   onRegenerate,
+  onContinue,
+  continueDisabled,
   onStop,
   flip,
   prevBtn,
@@ -327,6 +329,8 @@ function AnswerActions({
   model?: string;
   partial?: MessageItem["partial"];
   onRegenerate?: () => void;
+  onContinue?: () => void;
+  continueDisabled?: string;
   onStop?: () => void;
   flip?: { n: number; m: number; onPrev: () => void; onNext: () => void };
   prevBtn: React.RefObject<HTMLButtonElement | null>;
@@ -335,10 +339,12 @@ function AnswerActions({
 }) {
   const flipPrevWhyId = useId();
   const flipNextWhyId = useId();
+  const continueWhyId = useId();
   const subscribe = !watch && model === undefined && bot && msgId ? getStore().subscribe : noopSubscribe;
   const getModel = () => resolveAnswerModel({ prop: model, bot, messageId: msgId, watch, last, cost });
   const answerModel = useSyncExternalStore(subscribe, getModel, getModel);
-  if (!(shown.trim() || onRegenerate || (flip && flip.m > 1) || answerModel)) return null;
+  const showContinue = partial === "stopped" && !onStop && Boolean(onContinue);
+  if (!(shown.trim() || onRegenerate || showContinue || (flip && flip.m > 1) || answerModel)) return null;
   return (
     <div className={`msg-acts${last ? " last" : ""}`} role="group" aria-label={t("ans.acts")} data-testid="answer-acts">
       {/* "Copied" on the button for 2 seconds and in the box's toast for 4 (the flow's Copy); a copy the system blocked says only on
@@ -400,6 +406,29 @@ function AnswerActions({
           <span>{onStop ? t("cmp.stop") : partial ? t("ans.tryAgain") : t("cmp.regen")}</span>
         </button>
       )}
+      {showContinue && (
+        <>
+          <button
+            type="button"
+            className="msg-act msg-continue"
+            onClick={() => {
+              if (!continueDisabled) onContinue?.();
+            }}
+            disabled={Boolean(continueDisabled)}
+            title={continueDisabled || t("ans.continueTip")}
+            aria-describedby={continueDisabled ? continueWhyId : undefined}
+            data-testid="bubble-continue"
+          >
+            <Icon name="chevron-right" />
+            <span>{t("ans.continue")}</span>
+          </button>
+          {continueDisabled && (
+            <span id={continueWhyId} className="k-vh">
+              {continueDisabled}
+            </span>
+          )}
+        </>
+      )}
       {answerModel && (
         <span className="msg-cost" data-testid="answer-model">
           <span className="k-vh">{t("bub.model", { model: answerModel })}</span>
@@ -438,6 +467,8 @@ export const Bubble = memo(function Bubble({
   onQuote,
   drawingsBy,
   onRegenerate,
+  onContinue,
+  continueDisabled,
   flip,
   onStop,
   who,
@@ -482,6 +513,10 @@ export const Bubble = memo(function Bubble({
   drawingsBy?: string;
   /** The chat's last answer (regenerate.ts): Regenerate beside Copy, which is Stop while the new answer is being written. */
   onRegenerate?: () => void;
+  /** Sends an explicit localized continuation prompt for a stopped answer (`partial === "stopped"`), never auto-sent. */
+  onContinue?: () => void;
+  /** Reason Continue is disabled (e.g., another turn is running or chat is offline). */
+  continueDisabled?: string;
   /** The "1 / 2" flip between this answer and the ones it replaced (answerVersions.ts): `n` is the one shown, 1-based, of `m`. */
   flip?: { n: number; m: number; onPrev: () => void; onNext: () => void };
   /** Stops the answer being written; the control is Stop in place of Regenerate while it is given and one is. */
@@ -670,6 +705,8 @@ export const Bubble = memo(function Bubble({
       model={model}
       partial={item.partial}
       onRegenerate={onRegenerate}
+      onContinue={onContinue}
+      continueDisabled={continueDisabled}
       onStop={onStop}
       flip={flip}
       prevBtn={prevBtn}

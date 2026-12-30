@@ -33,6 +33,9 @@ export type QueueAction =
   | { type: "queue.resend"; bot: string; id: string }
   /** A send whose turn never started (Hermes ran no turn for it): stop waiting on it. */
   | { type: "queue.idle"; bot: string; id: string }
+  /** A message whose send hit an unexpected session expiry (401 before execution): kept in the queue in its original
+   *  FIFO position until the same person signs back into the same workspace, or dropped on sign-out / account / workspace change. */
+  | { type: "queue.rehold"; bot: string; id: string }
   /** A message a deliberate sign-out stopped on its way out (item 377): its row had left the queue, so `drafts.cleared` could not drop it.
    *  It goes as Delete takes one, and the chat stops waiting for its turn. */
   | { type: "queue.unsent"; bot: string; id: string };
@@ -168,6 +171,24 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
     }
     case "queue.idle":
       return c.pendingTurn === a.id ? { ...c, pendingTurn: null } : c;
+    case "queue.rehold": {
+      if (!c.items.some((i) => i.kind === "user" && i.id === a.id)) return c;
+      const items = c.items.map((i) =>
+        i.kind === "user" && i.id === a.id
+          ? (({ error: _e, unsure: _u, leaving: _l, readAt: _r, ...m }) => ({ ...m, held: true }))(i)
+          : i,
+      );
+      const rank = new Map<string, number>();
+      items.forEach((it, idx) => {
+        if (it.kind === "user") rank.set(it.id, idx);
+      });
+      const merged = [...without, a.id].sort((x, y) => (rank.get(x) ?? Infinity) - (rank.get(y) ?? Infinity));
+      return {
+        ...withItems(c, items),
+        queue: merged,
+        ...(c.pendingTurn === a.id ? { pendingTurn: null } : {}),
+      };
+    }
     case "queue.unsent": {
       // Its words are the signed-out person's and never went, so the row goes wherever it is, with nothing offered to send again. The
       // answer kept above it stays above the next row, as for `queue.drop`.

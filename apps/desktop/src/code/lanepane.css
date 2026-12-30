@@ -290,10 +290,40 @@
 /* The preview's page (LanePreview.tsx, `PageFrame`): the board draws the page in a .box under the chips; here the frame fills the
    rest of the view, with a floor so a short window still shows a part of it worth reading (the pane scrolls past it then). */
 .lpane .lp-page {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   min-height: 320px;
   overflow: hidden;
+}
+/* Explicit crash banner overlay drawn inside the preview container when the iframe fails to load or goes blank. */
+.lpane .lp-crash-banner {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  background: var(--aui-surface);
+  color: var(--ink);
+  overflow-y: auto;
+}
+.lpane .lp-crash-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--aui-danger);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+}
+.lpane .lp-crash-title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--aui-danger);
 }
 /* The desktop's own: a page that sets no background shows on white, as a browser tab shows it, in both themes. */
 .lpane .lp-frame {

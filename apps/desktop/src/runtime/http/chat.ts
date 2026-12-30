@@ -85,7 +85,7 @@ export const chatOlderPath = (id: string, before: string) => `${chatThreadPath(i
 /** The API's limits (apps/api chat-store.ts), said in the refusals when its answer does not carry them. */
 export const MAX_CHAT_TEXT = 8_000;
 const MAX_THREADS = 500;
-const MAX_THREAD_MESSAGES = 1_000;
+export const MAX_THREAD_MESSAGES = 1_000;
 const MAX_CHATS_MESSAGES = 50_000;
 const PER_HOUR = 60;
 /** A text file to Manut (item 238d): its words at most 20,000 characters, its name 120, one a message and ten a conversation. */

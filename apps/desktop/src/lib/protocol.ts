@@ -523,7 +523,8 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
     result: { passed_on: PassedOnNote };
   };
   /** The shops the person is in, the ones they own first, the one being viewed, and any the person's place in ended while
-   *  the app ran. A runtime that is not one person's view of several shops lists none. */
+   *  the app ran. A runtime that is not one person's view of several shops lists none. `account` is a process-local opaque
+   *  non-secret identifier for the signed-in account so the store can tell same-person recovery from an account change. */
   "shops.list": { params: Record<string, never>; result: { shops: ShopRow[]; current: string | null; left: ShopLeft[] } };
   /** Shows `shop` on every page from now on. Asks keep coming from every shop: they are one Needs you across the shops. */
   "shops.switch": { params: { shop: string }; result: Record<string, never> };
@@ -1041,7 +1042,7 @@ export type BridgeEvent =
   /** What a bot's chat boxes offer, or one of them chose, may have changed (`agent.box` says how they stand now). */
   | (EventBase & { event: "agent.box" })
   /** The person's shops changed: one was added, left, or is now the one viewed. `shops.list` says how they stand. */
-  | (EventBase & { event: "shops.update" })
+  | (EventBase & { event: "shops.update"; signedOut?: "expired" | "manual" })
   /** A helper signed in on a new device at a shop the person owns (docs/people.md, "A helper's new device"): said once for
    *  each sign-in the app has not said yet, and never for what it found the first time it looked at the shop. `id` is the
    *  API's id for the sign-in, `helper` the name the owner gave them ("" when none), `at` seconds. */

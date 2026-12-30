@@ -423,6 +423,8 @@ export class HttpHost {
   /** Counts the times the host forgot the shop (it stopped, or the person signed out), so a read of recent requests that ends after
    *  one closes no card of a shop that is no longer shown (`closeFromRecent`). */
   private forgotten = 0;
+  /** Process-local opaque non-secret account ids by signed-in tenant so the store can verify same-person recovery without seeing raw tenants. */
+  private readonly accountIds = new Map<string, string>();
   /** Show older's requests on their way, by the shop whose list they read ("" for the signed-in tenant's own), so a second press
    *  while one is on its way is answered by it. */
   private readonly pressing = new Map<string, Promise<{ older: OlderState }>>();
@@ -548,8 +550,9 @@ export class HttpHost {
       this.firstAsked = false;
       this.show("signed_out", NO_CACHE);
       // The shops listed were the session's: the account row and the switcher stop naming them (a deleted account's shop
-      // above all, item 124).
-      this.emit({ event: "shops.update", bot: TEAM });
+      // above all, item 124). Distinguish unexpected expiry from deliberate sign-out so the store drops waiting messages
+      // immediately on manual sign-out while allowing verified same-person + same-workspace recovery on expiry.
+      this.emit({ event: "shops.update", bot: TEAM, signedOut: s.kind === "signed_out" && s.ended === "expired" ? "expired" : "manual" });
     }
   }
 
@@ -1292,6 +1295,18 @@ export class HttpHost {
     throw new OpError(code, t(`make.fail.${code}` as Key, { limit: MADE_SHOPS_LIMIT }));
   }
 
+  /** Process-local opaque identifier for the currently signed-in account, or null when signed out. Never contains PII or tokens. */
+  accountId(): string | null {
+    const tenant = this.tenant();
+    if (!tenant) return null;
+    let id = this.accountIds.get(tenant);
+    if (!id) {
+      id = `acct-${this.accountIds.size + 1}`;
+      this.accountIds.set(tenant, id);
+    }
+    return id;
+  }
+
   /** The person's shops for the switcher: the ones they own first, the one viewed, and the ones whose place ended. */
   private shopList(): OpMap["shops.list"]["result"] {
     const snapshot = this.snapshot;
@@ -1302,7 +1317,11 @@ export class HttpHost {
       why: departure.why,
       at: departure.at === null ? null : departure.at / 1000,
     }));
-    return { shops: snapshot?.shops?.map((p) => ({ ...p.shop })) ?? [], current: snapshot?.shops ? (snapshot.viewing ?? null) : null, left };
+    return {
+      shops: snapshot?.shops?.map((p) => ({ ...p.shop })) ?? [],
+      current: snapshot?.shops ? (snapshot.viewing ?? null) : null,
+      left,
+    };
   }
 
   /** What changed between two reads, as the events the store already follows. An ask of one of several shops that is

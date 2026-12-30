@@ -83,7 +83,7 @@ import {
   answerSlot,
   applyOpened,
 } from "./helpers";
-import { folderKey, isCodingKey, isSessionChat } from "./chatKeys";
+import { folderKey, isCodingKey } from "./chatKeys";
 import { liveBeside, unsteer, consumeSteers, lastSent, markRead, ackSteer, reduceQueue, type QueueAction } from "./queue";
 import { askOpen } from "./selectors";
 import { addUsage, readModelCall, readUsage, upsertModelCall } from "./usage";
@@ -263,6 +263,8 @@ export type Action =
   | { type: "ui.restore"; ui: Pick<Ui, "panelOpen" | "panelTab" | "runId"> & { runsFull: boolean; session: string | null } }
   /** Drop a chat that is gone for good (a closed SESSIONS chat): its open asks go with it. */
   | { type: "chat.forget"; bot: string }
+  /** Re-keys a local prepared thread chat (`chat-new-...`) onto its durable API thread id after verified same-account re-sign-in. */
+  | { type: "chat.rekey"; from: string; to: string; bot: string; fromThread: string; toThread: string }
   /** A SESSIONS chat ended with `error`: its last turn, failed with that same reason, no longer repeats it (the
    *  Ended line above the composer says it once, beside Restart). */
   | { type: "turn.reasonMoved"; bot: string; error: string }
@@ -974,7 +976,10 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
     case "send.ok": {
       if (!state.chats[a.bot]) return state;
-      const read = touchChat(state, a.bot, (c) => markRead(c, a.id, a.now));
+      const read = touchChat(state, a.bot, (c) => {
+        const marked = markRead(c, a.id, a.now);
+        return a.given && marked.pendingTurn === a.id ? { ...marked, pendingTurn: null } : marked;
+      });
       return a.given ? onGiven(read, a.bot, a.id, a.given) : read;
     }
     case "send.failed":
@@ -992,6 +997,7 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
     case "queue.steered":
     case "queue.resend":
     case "queue.idle":
+    case "queue.rehold":
     case "queue.unsent":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
     case "event":
@@ -1297,6 +1303,19 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
       delete chats[a.bot];
       return { ...state, chats };
     }
+    case "chat.rekey": {
+      const existing = state.chats[a.from];
+      if (!existing || a.from === a.to) return state;
+      const chats = { ...state.chats };
+      delete chats[a.from];
+      chats[a.to] = existing;
+      const viewing = state.selectedBot === a.bot && state.ui.thread === a.fromThread;
+      return {
+        ...state,
+        chats,
+        ui: viewing ? { ...state.ui, thread: a.toThread } : state.ui,
+      };
+    }
     default:
       return undefined;
   }
@@ -1315,8 +1334,8 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       // agent:<id> chats run in the desktop shell, not through Hermes: a bridge outage does not touch them
       for (const [b, c] of Object.entries(state.chats)) {
         const ended = c.turn && !b.startsWith("agent:") ? endTurn(c, t, "interrupted", tr("live.lost")) : c;
-        // what Hermes runs is not known until the chat is read again: the steer queue waits for that
-        chats[b] = isSessionChat(b) ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        // what Hermes / Connected runs is not known until the chat is read again: the steer queue waits for that
+        chats[b] = isCodingKey(b) ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       }
       return { ...state, conn: a.status, chats };
     }

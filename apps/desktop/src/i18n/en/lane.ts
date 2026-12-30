@@ -553,4 +553,12 @@ export const lane = {
   "lane.tryFixReady": "Added to your message box. Review it and press Send.",
   "lane.rerunWhy.none": "Choose a saved test command first to re-run.",
   "lane.rerunWhy.busy": "A test re-run is already starting.",
+  "lane.preview.crashTitle": "Preview crashed",
+  "lane.preview.crashBody": "This preview page crashed or could not load. Reload to try again, or use Try fixing to inspect what went wrong.",
+  "lane.preview.crashBlank": "This preview page went blank after loading. Reload to try again, or use Try fixing to inspect what went wrong.",
+  "lane.preview.crashExited": "The preview server stopped unexpectedly. Reload to start it again, or use Try fixing to inspect what went wrong.",
+  "lane.preview.crashDraftsSaved": "Unsaved form fields from the page will be restored after reloading.",
+  "lane.owner.previewCrashTitle": "Preview crashed",
+  "lane.owner.previewCrashBody": "The preview page crashed or went blank. Reload to try again, or ask Kit to check it.",
+  "lane.owner.previewCrashExited": "The preview stopped unexpectedly. Reload to start it again, or ask Kit to check it.",
 };

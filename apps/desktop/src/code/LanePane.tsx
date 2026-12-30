@@ -54,6 +54,11 @@ import { useLaneFolderRead, useLaneReview } from "./useLaneFolder";
 import { laneTests, type LaneTests } from "./lane";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
+import {
+  captureAccessibleFormDrafts,
+  restoreAccessibleFormDrafts,
+  type PreviewCrashReason,
+} from "./previewCrash";
 import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
 import { usePreviewVault, vaultCheck } from "./previewVault";
 import { useMovedVersion, withMoved } from "./secretMove";
@@ -129,13 +134,17 @@ export function applyLaneTryFix(chatKey: string, prompt: string): boolean {
   return true;
 }
 
-/** Build a bounded, secret-masked repair prompt for a preview that failed to start or exited unexpectedly.
- *  Returns null when the preview is healthy or was stopped on purpose. Never sends automatically. */
-export function buildPreviewFixPrompt(record: PreviewRecord): string | null {
+/** Build a bounded, secret-masked repair prompt for a preview that failed to start, exited unexpectedly,
+ *  or crashed/went blank in its frame. Returns null when healthy or stopped on purpose. Never sends automatically. */
+export function buildPreviewFixPrompt(
+  record: PreviewRecord,
+  frameCrash?: PreviewCrashReason | null,
+): string | null {
   const run = previewDisplayRun(record);
   const readFailed = !record.plan && Boolean(record.readWhy) && run.phase === "idle";
   const openFailed = run.phase === "running" && Boolean(run.url) && record.openFailed;
-  const failed = run.phase === "ended" || run.phase === "failed" || readFailed || openFailed;
+  const frameFailed = run.phase === "running" && Boolean(run.url) && Boolean(frameCrash);
+  const failed = run.phase === "ended" || run.phase === "failed" || readFailed || openFailed || frameFailed;
   if (!failed) return null;
   const cmd = sanitizeFixLine(run.label || (record.plan && !("none" in record.plan) ? record.plan.label : ""));
   const lines: string[] = ["Please help fix this preview failure:"];
@@ -150,6 +159,12 @@ export function buildPreviewFixPrompt(record: PreviewRecord): string | null {
     lines.push(`- Error: ${sanitizeFixLine(t(why.key, why.vars))}`);
   } else if (openFailed) {
     lines.push("- Error: The browser could not open the preview address.");
+  } else if (frameFailed) {
+    lines.push(
+      frameCrash === "blank"
+        ? "- Error: The preview page went blank after loading."
+        : "- Error: The preview page crashed or failed to load in the frame.",
+    );
   }
   const tail = run.lines.length > 0 ? sanitizeMaskedLines(run.lines.join("\n"), SHOWN, true) : [];
   if (tail.length > 0) {
@@ -288,7 +303,7 @@ export interface TestRepairViewProps {
 }
 
 function PreviewPane({ needs, asked, onAdd, preview, samples, onTryFix, tryFixReady, tryFixSeq }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview" | "samples" | "onTryFix" | "tryFixReady" | "tryFixSeq">) {
-  const fixPrompt = preview.dir && onTryFix ? buildPreviewFixPrompt(preview.record) : null;
+  const fixPrompt = preview.dir && onTryFix ? buildPreviewFixPrompt(preview.record, preview.frameCrash) : null;
   return (
     <>
       <LanePreviewView {...preview} />
@@ -709,6 +724,10 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   const keys = useKeys();
   const [asked, setAsked] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
+  const [frameCrash, setFrameCrash] = useState<PreviewCrashReason | null>(null);
+  const [draftsPreserved, setDraftsPreserved] = useState(false);
+  const savedDraftsRef = useRef<Record<string, string> | null>(null);
+  const frameElRef = useRef<HTMLIFrameElement | null>(null);
   // Where the page runs does not change while it is open.
   const here = useMemo(() => frameHere(), []);
   const fromEvents = useChangedFiles(chat);
@@ -778,6 +797,14 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   const framed = laneDir && view === "preview" && displayed.phase === "running" && displayed.url ? framePlan(displayed.url, here) : null;
   const design = useDesignPreview(chatKey, framed && "src" in framed ? framed.src : null, here, `${reloads}:${record.run.since}`);
   const live = isLive(record.run);
+  useEffect(() => {
+    setFrameCrash(null);
+    setDraftsPreserved(false);
+    savedDraftsRef.current = null;
+  }, [chatKey, record.run.since]);
+  useEffect(() => {
+    if (displayed.phase !== "running") setFrameCrash(null);
+  }, [displayed.phase]);
   // The folder is read each time its Preview is looked at, so the command named is chosen from what the folder holds now.
   useEffect(() => {
     if (view === "preview" && laneDir && !live) void readPreview(chatKey, laneDir);
@@ -797,14 +824,34 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
     // while the folder's keychain read has not answered, nothing is known to be missing, so no sample is claimed
     samples: runSamples(record, sampleNow),
     onStart: () => {
+      setFrameCrash(null);
       if (laneDir) void startPreview(chatKey, laneDir, all, vaultCheck(vault));
     },
     onStop: () => void stopPreview(chatKey),
     onOpen: () => void openPreview(chatKey),
     here,
     reloads,
-    onReload: () => setReloads((n) => n + 1),
+    onReload: () => {
+      const drafts = captureAccessibleFormDrafts(design?.frame.current ?? frameElRef.current);
+      if (drafts) {
+        savedDraftsRef.current = drafts;
+        setDraftsPreserved(true);
+      }
+      setFrameCrash(null);
+      setReloads((n) => n + 1);
+    },
     design,
+    frameCrash,
+    onFrameCrash: setFrameCrash,
+    frameRef: frameElRef,
+    onFrameLoad: (iframe) => {
+      if (savedDraftsRef.current) {
+        restoreAccessibleFormDrafts(iframe, savedDraftsRef.current);
+        savedDraftsRef.current = null;
+        setDraftsPreserved(false);
+      }
+    },
+    draftsPreserved,
   };
   const moreFiles = folder?.moreFiles ?? 0;
   const diffSig = useMemo(() => diffSignatureOf(files, moreFiles), [files, moreFiles]);
@@ -855,7 +902,7 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   const lastTest = testsSnap.last;
   useEffect(() => {
     setTryFixState((cur) => (cur?.pane === "preview" ? null : cur));
-  }, [record.run.since, record.run.phase, record.readWhy, record.openFailed]);
+  }, [record.run.since, record.run.phase, record.readWhy, record.openFailed, frameCrash]);
   useEffect(() => {
     setTryFixState((cur) => (cur?.pane === "tests" ? null : cur));
   }, [lastTest?.at, lastTest?.tone]);

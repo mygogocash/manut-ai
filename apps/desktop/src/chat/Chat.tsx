@@ -32,6 +32,7 @@ import { NoAiSetupButton } from "./keyBox/NoAiSetupButton";
 import { KeyLimitStopCard } from "./keyLimit/KeyLimitStopCard";
 import { RouteStatusBar } from "./RouteStatusBar";
 import { LocalChatBanners } from "./LocalChatBanners";
+import { LongChatBar } from "./LongChatBar";
 import { MAIN_BUDDY_CHAT_ID } from "../runtime/localChatLog";
 import { useCharacters } from "../runtime/characters";
 import { picksTeamModel } from "./model/teamModel";
@@ -191,6 +192,8 @@ export function Chat() {
           bot={bot}
           answersOnSend={answersOnSend()}
           onRegenerate={(text) => void s.sendAway(bot.name, text)}
+          onContinue={() => void s.sendAway(bot.name, t("ans.continuePrompt"))}
+          continueDisabled={chat?.turn ? t("ans.continueBusy") : bot.status === "offline" || away ? t("ans.continueOffline") : undefined}
           onStop={() => void s.interrupt()}
           before={<ShowOlderMainMessages key={bot.name} bot={bot.name} />}
           after={
@@ -212,6 +215,14 @@ export function Chat() {
         <NoAiSetupButton botName={bot.name} />
         <FreeGeminiPiiCard chatKey={bot.name} />
         <KeyLimitStopCard chatKey={bot.name} />
+        <LongChatBar
+          chatKey={bot.name}
+          bot={bot}
+          running={!!chat?.turn}
+          offline={bot.status === "offline" || away}
+          helped={helped}
+          onStartClean={bot.host || bot.status === "offline" || away ? undefined : () => void s.newThreadWith(bot.name, "", false)}
+        />
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={bot.name} bot={bot} toolRequested={attached} />}
           key={bot.name}

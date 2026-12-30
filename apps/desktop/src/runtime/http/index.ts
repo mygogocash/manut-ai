@@ -56,6 +56,10 @@ export class HttpRuntime implements RuntimeAdapter {
 
   constructor(private readonly host: HttpHost) {}
 
+  account(): string | null {
+    return this.host.accountId();
+  }
+
   /** Joins the host and resolves once the shop has been read. Signed out or offline, it keeps waiting while the host
    *  tries again; `close` refuses the wait. */
   connect(): Promise<void> {

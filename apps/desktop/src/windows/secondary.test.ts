@@ -408,6 +408,8 @@ describe("what a window's entry can reach", () => {
       // since item 358 the line under the pane's chips can be closed, and a close in either window is a close in both: the one flag in local
       // storage and the one function that reads and writes it, importing React and nothing of the app (so the window still holds no store)
       "code/paneHint.ts",
+      // pure preview-frame crash inspection and same-origin non-password draft helpers shared by designFrame.tsx: holds no store, shell, or host
+      "code/previewCrash.ts",
       "code/previewFrame.ts",
       "code/useDesignFrame.ts",
       // the choice of view (item 251b): its key, its two values and the one question the lane's view asks of them. The window reads the

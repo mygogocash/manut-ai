@@ -21,7 +21,7 @@ import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
 import { requestNewChat } from "../app/newChat";
 import { draftGen, draftShop, setDraftShop, shopOf } from "../app/draftScope";
-import { recordDurableThread } from "../app/durableThreads";
+import { durableThreadId, recordDurableThread } from "../app/durableThreads";
 import { isThreadPendingDelete, notifyBeforeShopSwitch, notifyThreadGone } from "../threads/pendingDelete";
 import {
   armChatgptOffer,
@@ -557,7 +557,7 @@ export interface Actions {
 
 /** What the store needs of a runtime adapter (`src/runtime`); tests hand in a fake with just these. One that says nothing of what it can do
  *  (`capabilities`) is asked for nothing beyond the protocol every runtime speaks. */
-export type BridgeLike = Pick<RuntimeAdapter, "connect" | "request" | "onAny" | "onStatus"> & Partial<Pick<RuntimeAdapter, "capabilities">>;
+export type BridgeLike = Pick<RuntimeAdapter, "connect" | "request" | "onAny" | "onStatus"> & Partial<Pick<RuntimeAdapter, "capabilities" | "account">>;
 
 export interface PendingThreadRestore {
   bot: string;
@@ -689,9 +689,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const tokenNames = (text: string, bot: string) => [...new Set(findTokens(text, skillNames.get(bot) ?? []).map((k) => k.name))];
 
   // Steer queue: what each held row sends (the wire text, a Reply there target, its files, whether Manut may give it out), kept out of the
-  // state, with the number of deliberate sign-outs it was held under (app/draftScope.ts `draftGen`), the workspace it was held in (`shopLeft`)
-  // and the switches there had been then (`shopSwitches`), which its send compares after every wait (`sendHeld`)
-  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[]; mayGive?: boolean; gen: number; shop: string; sw: number }>();
+  // state, with the number of deliberate sign-outs it was held under (app/draftScope.ts `draftGen`), the workspace it was held in (`shopLeft`),
+  // the switches there had been then (`shopSwitches`), and the verified opaque account id (`account`), which its send compares after every wait (`sendHeld`).
+  type HeldEntry = { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[]; mayGive?: boolean; gen: number; shop: string; sw: number; account: string | null };
+  const held = new Map<string, HeldEntry>();
+  /** Process-local opaque account id from the latest verified `shops.list` response (null for runtimes without account scoping). */
+  let currentAccount: string | null = null;
+  /** True only while a Connected session ended unexpectedly (`ended: "expired"`), never on deliberate sign-out. */
+  let sessionExpired = false;
+  /** Verified (account, shop, draftGen) active right before an unexpected session expiry, held until re-sign-in confirms identity. */
+  let expiredScope: { shop: string | null; account: string | null; gen: number } | null = null;
   // The drain under way in each chat (`sendHeld`), by its own token, so an older drain's end never releases a newer one's reservation, and
   // whether it has handed its message over yet.
   const flushing = new Map<string, { handed: boolean }>();
@@ -774,6 +781,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "drafts.cleared" || a.type === "shop.switched") {
       pendingFirstRunRename = null;
       deferredRestore = null;
+      expiredScope = null;
+      if (a.type === "drafts.cleared") sessionExpired = false;
       if (a.type === "shop.switched") {
         shopSwitches += 1;
         dropRetryFilesForWorkspace();
@@ -1053,11 +1062,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  its way, nor one held in a workspace no longer shown (`shopLeft`): the switch's `shop.switched` takes those rows, and a switch that did not
    *  happen lets them go once it has ended (item 375). */
   const flushQueues = () => {
-    if (state.shops.switching !== null) return;
+    // Fail closed: never flush waiting messages while a workspace switch is in flight or while an expired session's returning account/workspace is unverified.
+    if (state.shops.switching !== null || expiredScope !== null || sessionExpired) return;
     for (const bot of Object.keys(state.chats)) {
       if (threadGone(bot)) continue;
       const id = queueReady(state, bot);
       const p = id ? held.get(id) : undefined;
+      if (id && p && p.account !== null && p.account !== currentAccount) {
+        held.delete(id);
+        dispatch({ type: "queue.unsent", bot, id });
+        continue;
+      }
       if (id && !flushing.has(bot) && !(p && shopLeft(p.shop))) void sendHeld(bot, id);
     }
   };
@@ -1085,7 +1100,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // stops it (`writeAt`): the runtime lets go of a file held for the next message whenever it shows another workspace, there and back
       // included (runtime/http/host.ts `switchTo`), and the message would name a file that is gone.
       let writeAt: number | null = null;
-      const stop = () => ended() || shopLeft(p.shop) !== null || shopSwitches !== p.sw || (writeAt !== null && shopMoves !== writeAt);
+      const accountMismatch = () => p.account !== null && p.account !== currentAccount;
+      const stop = () => ended() || accountMismatch() || shopLeft(p.shop) !== null || shopSwitches !== p.sw || (writeAt !== null && shopMoves !== writeAt);
       let seq = (chatSendSeq.get(bot) ?? 0) + 1;
       chatSendSeq.set(bot, seq);
       dropRetryFilesForChat(bot);
@@ -1119,6 +1135,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           dispatch({ type: "queue.unsent", bot, id });
           return;
         }
+        if (sessionExpired || expiredScope !== null) {
+          held.set(id, p);
+          dispatch({ type: "queue.rehold", bot, id });
+          return;
+        }
         // Nothing is awaited between this look and the request: from here the message is the bot's, and a sign-out leaves its row and this
         // drain's reservation (`mine.handed`, whether the hand-over began: from then on the message may have reached Hermes).
         mine.handed = true;
@@ -1130,11 +1151,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         sentOk(bot, id, sent);
         idleLater(bot, id);
       } catch (e) {
-        // A read or an attachment that failed after the sign-out, before the hand-over, leaves no row to send the signed-out person's words
-        // again. A send handed over before the sign-out may have reached Hermes: its row stays, marked as any send that failed is, and nothing
-        // sends it again by itself (CodeRabbit on #1180). One that failed after a switch is the same (item 375): no failure is said, or listed in
-        // Report a problem, of a row the workspace shown now never had.
-        if (stop() && !mine.handed) dispatch({ type: "queue.unsent", bot, id });
+        // Unexpected session expiry (401 before server execution): re-hold in original FIFO order so verified same-person
+        // same-workspace re-sign-in delivers it cleanly, while deliberate sign-out / account / workspace change drops it.
+        if (
+          isBridgeError(e) &&
+          e.code === "signed_out" &&
+          sessionExpired &&
+          !ended() &&
+          !accountMismatch() &&
+          shopSwitches === p.sw &&
+          !goneThreads.has(bot) &&
+          state.chats[bot]?.items.some((i) => i.kind === "user" && i.id === id)
+        ) {
+          held.set(id, p);
+          dispatch({ type: "queue.rehold", bot, id });
+        } else if (stop() && !mine.handed) dispatch({ type: "queue.unsent", bot, id });
         else {
           const wrong = wrongWith(e);
           dispatch({ type: "send.failed", bot, id, ...wrong });
@@ -1186,7 +1217,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const followUpOf = opts.followUp ?? (() => savedFollowUp("member"));
   const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[]; mayGive?: boolean }, row: Extract<Action, { type: "local.user" }>, how?: FollowUp, shop = draftShop()) => {
     if (!mustHold(state, key)) return false;
-    held.set(id, { bot: key, ...p, gen: draftGen(), shop, sw: shopSwitches });
+    const account = currentAccount ?? expiredScope?.account ?? null;
+    const heldShop = shop || expiredScope?.shop || "";
+    held.set(id, { bot: key, ...p, gen: draftGen(), shop: heldShop, sw: shopSwitches, account });
     const c = state.chats[key];
     // only behind rows that are themselves being steered in: never ahead of one that waits
     const ahead = (c?.queue ?? []).every((q) => c?.items.some((i) => i.kind === "user" && i.id === q && i.autoSteer));
@@ -1216,15 +1249,46 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** Hands `message`, which row `id` of chat `key` shows already, to the runtime, and marks that row with what became of it. The answer says it
    *  too (`Refusal`), for a sender who is not in that chat. When `files` went with it and the refusal is confirmed (never when `unsure` is
    *  set), keep them in memory for Try again while the same session, workspace, chat and send remain current. */
-  const handOver = async (key: string, id: string, message: OpMap["chat.send"]["params"], files?: readonly OutFile[], shop?: string): Promise<Refusal> => {
+  const handOver = async (
+    key: string,
+    id: string,
+    message: OpMap["chat.send"]["params"],
+    files?: readonly OutFile[],
+    shop?: string,
+    rehold?: { text: string; wire: string; reply_to?: string; files?: OutFile[]; mayGive?: boolean },
+  ): Promise<Refusal> => {
     const gen = draftGen();
     const sw = shopSwitches;
     const atShop = shop ?? draftShop();
+    const account = currentAccount ?? expiredScope?.account ?? null;
     const seq = chatSendSeq.get(key) ?? 0;
     try {
       sentOk(key, id, await guardedSend(message));
       return null;
     } catch (e) {
+      // Unexpected session expiry (401 before server execution): hold in original FIFO order until verified same-person
+      // same-workspace re-sign-in delivers it cleanly; never re-hold on deliberate sign-out or uncertain/other errors.
+      if (
+        rehold &&
+        isBridgeError(e) &&
+        e.code === "signed_out" &&
+        sessionExpired &&
+        draftGen() === gen &&
+        shopSwitches === sw &&
+        !goneThreads.has(key) &&
+        state.chats[key]?.items.some((i) => i.kind === "user" && i.id === id)
+      ) {
+        held.set(id, {
+          bot: key,
+          ...rehold,
+          gen,
+          shop: atShop || expiredScope?.shop || "",
+          sw,
+          account,
+        });
+        dispatch({ type: "queue.rehold", bot: key, id });
+        return null;
+      }
       const wrong = wrongWith(e);
       dispatch({ type: "send.failed", bot: key, id, ...wrong });
       if (
@@ -1260,7 +1324,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
     if (chip) dispatch({ type: "reply.set", bot, chip: null });
-    return handOver(bot, id, { bot, text: wire, ...(chip ? { reply_to: chip.session_id } : {}), ...giving(mayGive) });
+    return handOver(
+      bot,
+      id,
+      { bot, text: wire, ...(chip ? { reply_to: chip.session_id } : {}), ...giving(mayGive) },
+      undefined,
+      undefined,
+      { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}), mayGive },
+    );
   };
   const fail = (e: unknown) => dispatch({ type: "error", message: errText(e) });
   const botArg = (bot?: string) => bot ?? state.selectedBot;
@@ -1357,7 +1428,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const id = `local-${++localSeq}`;
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
     dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
-    return handOver(bot, id, { bot, text: sent, ...heldFiles(results) }, files, scope.shop);
+    return handOver(bot, id, { bot, text: sent, ...heldFiles(results) }, files, scope.shop, { text, wire: toWire(text.trim(), skillNames.get(bot) ?? []), files });
   };
   /** The rest of a message with files to a thread, once its files are attached: the bubble, the thread's first words as
    *  its title, the send. `scope` is its send's (`sendScope`), as attaching took a while, and nothing is awaited from it to the request. */
@@ -1371,7 +1442,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "local.user", bot: key, id, text: t, now: now(), files: shown, sent });
     const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
     if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
-    return handOver(key, id, { bot, session: thread, text: sent, ...heldFiles(results) }, files, scope.shop);
+    return handOver(key, id, { bot, session: thread, text: sent, ...heldFiles(results) }, files, scope.shop, { text: t, wire: t, files });
   };
 
   const watchSeen = opts.watchSeen ?? localWatchSeen;
@@ -1609,6 +1680,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
    *  the list again for the prompts that may have arrived meanwhile. */
   const resync = async () => {
+    // Verify workspace & account identity BEFORE reloading chats or flushing any waiting messages (fail closed).
+    const swBefore = shopSwitches;
+    await loadShops();
+    if (shopSwitches !== swBefore) return;
     try {
       const r = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots: r.bots });
@@ -1618,9 +1693,36 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return listFailed(e);
     }
     const names = new Set(state.bots.map((b) => b.name));
-    const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
-    const threaded = Object.keys(state.threads).filter((n) => names.has(n));
-    await Promise.allSettled([...loaded.map(loadChat), ...threaded.map(loadThreads), ...peekUnlisted(), loadElsewhere(), loadRoutines(), loadAutomations(), loadShops()]);
+    const loaded = Object.entries(state.chats)
+      .filter(([n, c]) => (c.loaded || !!c.queue?.length) && names.has(n))
+      .map(([n]) => n);
+    const threadKeysToReload = Object.entries(state.chats)
+      .filter(([k, c]) => (c.loaded || !!c.queue?.length) && threadKeys.has(k) && !goneThreads.has(k))
+      .map(([k]) => ({ key: k, ...chatTarget(k) }))
+      .filter((t): t is { key: string; bot: string; session: string } => Boolean(t.session) && names.has(t.bot));
+    const threaded = [...new Set([...Object.keys(state.threads).filter((n) => names.has(n)), ...threadKeysToReload.map((t) => t.bot)])];
+    // Reload thread lists first so Connected repopulates its conversation map before thread.open reads each thread.
+    await Promise.allSettled(threaded.map(loadThreads));
+    const threadsToOpen: { bot: string; session: string }[] = [];
+    for (const entry of threadKeysToReload) {
+      const durable = durableThreadId(state.shops.current, entry.bot, entry.session);
+      if (durable && durable !== entry.session) {
+        const nextKey = threadRoute(entry.bot, durable);
+        for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
+        dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: durable });
+        threadsToOpen.push({ bot: entry.bot, session: durable });
+      } else {
+        threadsToOpen.push({ bot: entry.bot, session: entry.session });
+      }
+    }
+    await Promise.allSettled([
+      ...loaded.map(loadChat),
+      ...threadsToOpen.map((t) => loadThread(t.bot, t.session)),
+      ...peekUnlisted(),
+      loadElsewhere(),
+      loadRoutines(),
+      loadAutomations(),
+    ]);
   };
 
   /** A switch of shops whose end the app has not seen: from the press until a `shops.list` read after the runtime answered the switch says
@@ -1752,6 +1854,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         (code === "signed_out" && (state.shops.list.length > 0 || !state.shops.loaded)) ||
         (code === "unknown_op" && !state.shops.loaded)
       ) {
+        if (code === "signed_out") {
+          if (sessionExpired && !expiredScope && state.shops.current !== null && currentAccount !== null) {
+            expiredScope = { shop: state.shops.current, account: currentAccount, gen: draftGen() };
+          } else if (!sessionExpired) {
+            expiredScope = null;
+            currentAccount = null;
+            if (held.size > 0) dispatch({ type: "drafts.cleared" });
+          }
+        }
         dispatch({ type: "shops", list: [], current: null, left: state.shops.left });
       }
       return;
@@ -1764,7 +1875,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const sure = switching === null || switching === asked;
     if (sure) listShown = seq;
     const before = state.shops;
-    dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: sure ? (r.current ?? null) : before.current, left: Array.isArray(r.left) ? r.left : [] });
+    const nextCurrent = sure ? (r.current ?? null) : before.current;
+    const rawAccount = bridge.account?.();
+    const nextAccount = typeof rawAccount === "string" ? rawAccount : null;
+    const returning = expiredScope;
+    const prevAccount = currentAccount;
+    const sameExpiredIdentity =
+      returning !== null &&
+      returning.gen === draftGen() &&
+      returning.shop !== null &&
+      nextCurrent === returning.shop &&
+      returning.account !== null &&
+      nextAccount === returning.account;
+    const identityChanged =
+      (returning !== null && !sameExpiredIdentity) ||
+      (prevAccount !== null && nextAccount !== null && nextAccount !== prevAccount);
+    expiredScope = null;
+    sessionExpired = false;
+    const nextShops = Array.isArray(r.shops) ? r.shops : [];
+    if (nextAccount !== null || nextShops.length === 0) currentAccount = nextAccount;
+    dispatch({ type: "shops", list: nextShops, current: nextCurrent, left: Array.isArray(r.left) ? r.left : [] });
     // The app now shows the shop the runtime shows, if the list was read after the switch on its way was answered: that switch is over,
     // whichever shop the list names (the runtime refused it, or kept to where it was). A list asked before then lifts nothing, whatever it names.
     const lifted = switching !== null && switching === asked;
@@ -1788,7 +1918,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           .catch(() => undefined);
       }
     }
-    if (before.loaded && before.current !== state.shops.current) {
+    if (identityChanged || (!sameExpiredIdentity && before.loaded && before.current !== state.shops.current)) {
       await showShop();
     } else if (lifted) {
       // Restore any hidden pending-delete threads cancelled by notifyBeforeShopSwitch() that are no longer pending,
@@ -2007,7 +2137,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             if (key === ev.bot) void loadAgentBox(ev.bot);
             else if (key.startsWith(folderKey(ev.bot, ""))) void loadAgentBox(ev.bot, key.slice(folderKey(ev.bot, "").length));
           }
-        if (ev.event === "shops.update") void loadShops();
+        if (ev.event === "shops.update") {
+          if (ev.signedOut === "manual") {
+            sessionExpired = false;
+            expiredScope = null;
+            currentAccount = null;
+            dispatch({ type: "drafts.cleared" });
+          } else if (ev.signedOut === "expired") {
+            sessionExpired = true;
+            if (!expiredScope && state.shops.current !== null && currentAccount !== null) {
+              expiredScope = { shop: state.shops.current, account: currentAccount, gen: draftGen() };
+            }
+          }
+          void loadShops();
+        }
         const tev = threadEvent(ev);
         if (tev) {
           if (tev.event === "thread.removed") {
@@ -3176,7 +3319,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       // the row reads the first words at once; Hermes' own title replaces them when it lands
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(text)), last: now() / 1000 } });
-      return handOver(key, id, { bot, session: thread, text: text.trim(), ...giving(mayGive) });
+      return handOver(key, id, { bot, session: thread, text: text.trim(), ...giving(mayGive) }, undefined, undefined, { text: t, wire: t, mayGive });
     },
     async postFromCard(key, shown, wire) {
       const to = chatTarget(key);

@@ -39,6 +39,8 @@ import { KeyLimitStopCard } from "../chat/keyLimit/KeyLimitStopCard";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
 import { LocalChatBanners } from "../chat/LocalChatBanners";
+import { LongChatBar } from "../chat/LongChatBar";
+import { helpedShop } from "../lib/shops";
 import { BUDDY } from "../lib/lead";
 import { chatRowActions, renameLineFor } from "../sidebar/chatActions";
 import { rowExtra } from "../sidebar/ChatList";
@@ -92,6 +94,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
     share: shareLine(actions.remove, offline),
   });
   const kindLabel = row ? kindWord(row.kind) : null;
+  const helped = helpedShop(s.shops) !== null;
   // the thread's chat stands in for a bot in the timeline and composer (its key, the bot's own picture and model)
   const as: Bot = { ...bot, name: key, model: chat?.model || bot.model, running: !!chat?.turn };
   return (
@@ -148,6 +151,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           answersOnSend={answersOnSend()}
           // Regenerate sends the last message again through the same send the box uses, so its approvals are asked as ever (item 302)
           onRegenerate={(text) => void s.threadSend(bot.name, thread, text)}
+          onContinue={talks ? () => void s.threadSend(bot.name, thread, t("ans.continuePrompt")) : undefined}
+          continueDisabled={chat?.turn ? t("ans.continueBusy") : bot.status === "offline" || away ? t("ans.continueOffline") : undefined}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // on Connected, a conversation with more than its newest 50 messages starts with Show older (item 102l-6)
           before={<ShowOlderMessages key={key} bot={bot.name} thread={thread} />}
@@ -164,6 +169,16 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
         <NoAiSetupButton botName={bot.name} />
         {bot.name === BUDDY && <FreeGeminiPiiCard chatKey={key} />}
         {bot.name === BUDDY && <KeyLimitStopCard chatKey={key} />}
+        <LongChatBar
+          chatKey={key}
+          bot={bot}
+          thread={thread}
+          threadRow={row}
+          running={!!chat?.turn}
+          offline={bot.status === "offline" || away || offline}
+          helped={helped}
+          onStartClean={bot.host || bot.status === "offline" || away || offline ? undefined : () => void s.newThreadWith(bot.name, "", false)}
+        />
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={key} bot={bot} toolRequested={attached} />}
           key={key}
