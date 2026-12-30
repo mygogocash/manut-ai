@@ -1098,5 +1098,81 @@ describe("the stand-in shell", () => {
     expect(fallbackCustom.model?.maker.length).toBeLessThanOrEqual(64);
     expect(fallbackCustom.model?.name.length).toBeGreaterThan(0);
     expect(fallbackCustom.model?.name.length).toBeLessThanOrEqual(128);
+
+    // Multi-byte UTF-8 + emoji values are truncated strictly within Rust's 64-byte maker and 128-byte name caps.
+    const utf8Encoder = new TextEncoder();
+    const emojiId = `ไทย🚀`.repeat(30);
+    const utf8Fallback = await new KeyBuddy(() => lockedHost, emojiId).describeRoad();
+    expect(utf8Fallback.real).toBe(true);
+    expect(utf8Fallback.model?.maker.length).toBeGreaterThan(0);
+    expect(utf8Encoder.encode(utf8Fallback.model!.maker).length).toBeLessThanOrEqual(64);
+    expect(utf8Fallback.model?.name.length).toBeGreaterThan(0);
+    expect(utf8Encoder.encode(utf8Fallback.model!.name).length).toBeLessThanOrEqual(128);
+
+    // Turn 2+ refresh: switching ollama from local (cloudBacked: false) to Ollama Cloud (cloudBacked: true) + new model
+    // updates road to own_key and updates name; transient errors keep cached metadata; removed connection clears cache.
+    let mode: "local" | "cloud" | "error" | "empty" | "whitespace" = "local";
+    const dynamicHost: OwnKeyHost = {
+      ...shell([]),
+      ownKeyConnections: async () => {
+        if (mode === "error") throw new Error("keychain");
+        if (mode === "empty") return [];
+        if (mode === "whitespace") {
+          return [
+            {
+              id: "conn-ws",
+              provider: "openai",
+              label: "Whitespace model",
+              freeTier: false,
+              addedAt: "2026-12-27T00:00:00Z",
+              limit: { mode: "follow_key" },
+              model: "   ",
+              level: "strongest",
+              tryout: null,
+              kept: true,
+            },
+          ];
+        }
+        return [
+          {
+            id: "ollama",
+            provider: "ollama",
+            label: "Ollama",
+            freeTier: false,
+            addedAt: "2026-12-27T00:00:00Z",
+            limit: { mode: "follow_key" },
+            model: mode === "local" ? "qwen2.5:7b" : "gpt-oss:120b-cloud",
+            cloudBacked: mode === "cloud",
+            tryout: null,
+            kept: true,
+          },
+        ];
+      },
+    };
+    const kb = new KeyBuddy(() => dynamicHost, "ollama");
+    expect(await kb.describeRoad()).toEqual({
+      real: true,
+      model: { road: "this_computer", maker: "ollama", name: "qwen2.5:7b" },
+    });
+    mode = "cloud";
+    expect(await kb.describeRoad()).toEqual({
+      real: true,
+      model: { road: "own_key", maker: "ollama", name: "gpt-oss:120b-cloud" },
+    });
+    mode = "error";
+    expect(await kb.describeRoad()).toEqual({
+      real: true,
+      model: { road: "own_key", maker: "ollama", name: "gpt-oss:120b-cloud" },
+    });
+    mode = "empty";
+    expect(await kb.describeRoad()).toEqual({
+      real: true,
+      model: { road: "this_computer", maker: "ollama", name: "ollama" },
+    });
+    mode = "whitespace";
+    expect(await new KeyBuddy(() => dynamicHost, "conn-ws").describeRoad()).toEqual({
+      real: true,
+      model: { road: "own_key", maker: "openai", name: "gpt-6.2-sol" },
+    });
   });
 });

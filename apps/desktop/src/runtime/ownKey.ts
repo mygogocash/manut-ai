@@ -536,8 +536,8 @@ export class KeyBuddy implements BuddyMind {
 
   private activeModelFor(provider: Provider): string {
     const meta = this.connMeta.get(provider);
-    if (meta?.model) return meta.model;
-    return providerModelForLevel(meta?.provider || provider, meta?.level, this.catalog);
+    if (meta?.model?.trim()) return meta.model.trim();
+    return providerModelForLevel(meta?.provider?.trim() || provider, meta?.level, this.catalog);
   }
 
   private syncConnMeta(key: Provider, activeConn: ConnectionView): void {
@@ -582,20 +582,26 @@ export class KeyBuddy implements BuddyMind {
   }
   async describeRoad(): Promise<{ real: boolean; model?: HistoryModel }> {
     const key = this.provider;
-    // Best-effort hydrate connMeta on cache miss (before the first send()) so local servers (ollama/lmstudio),
-    // Ollama Cloud (`cloudBacked: true`), and custom connectionIds resolve their real provider and non-empty model.
-    if (!this.connMeta.has(key)) {
-      const host = this.host();
-      if (host.ownKeyConnections) {
-        const conns = await host.ownKeyConnections().catch(() => null);
+    // Best-effort refresh connMeta on every describeRoad() (matching send()) so local servers (ollama/lmstudio),
+    // Ollama Cloud (`cloudBacked: true`), model/level switches on turn 2+, and custom connectionIds never keep stale
+    // metadata. On error (`conns === null`), keep any cached connMeta intact without failing describeRoad().
+    const host = this.host();
+    if (host.ownKeyConnections) {
+      const conns = await host.ownKeyConnections().catch(() => null);
+      if (conns !== null) {
         const activeConn =
-          conns?.find((c) => c.id === key) ??
-          conns?.find((c) => c.provider === key && c.kept);
-        if (activeConn) this.syncConnMeta(key, activeConn);
+          conns.find((c) => c.id === key) ??
+          conns.find((c) => c.provider === key && c.kept);
+        if (activeConn) {
+          this.syncConnMeta(key, activeConn);
+        } else if (this.connMeta.delete(key)) {
+          for (const fn of [...this.whoListeners]) fn();
+          for (const fn of [...this.boxListeners]) fn();
+        }
       }
     }
     const meta = this.connMeta.get(key);
-    const effectiveProvider = (meta?.provider || key || "unknown").trim() || "unknown";
+    const effectiveProvider = meta?.provider?.trim() || key.trim() || "unknown";
     const spec = findProvider(effectiveProvider, this.catalog);
     const road = spec?.local && !meta?.cloudBacked ? "this_computer" : "own_key";
     const maker = trimUtf8Bytes(effectiveProvider, 64) || "unknown";
