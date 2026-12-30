@@ -480,6 +480,98 @@ describe("Manut's chat box (item 80)", () => {
     expect(agent.sent()).toEqual(["Attached file (a copy Manut AI saved; open it with your tools): /home/you/.manut/buddy/files/2-receipt.png\n\nwhat is the total?"]);
   });
 
+  it("refuses seller spreadsheets and neutrally named buyer-PII CSVs on chat.attach before saving, while allowing plain CSVs", async () => {
+    const { rt, agent } = await open();
+    const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+
+    await expect(
+      rt.request("chat.attach", {
+        bot: "buddy",
+        kind: "file",
+        name: "data.csv",
+        data_base64: b64("Order ID,Buyer Name,Phone Number\n1,CANARY,089-555-0199\n"),
+      }),
+    ).rejects.toMatchObject({ code: "not_text", message: t("payout.chatRedirect") });
+
+    await expect(
+      rt.request("chat.attach", {
+        bot: "buddy",
+        kind: "file",
+        name: "data.csv",
+        data_base64: b64("รหัส,ชื่อผู้ซื้อ,เบอร์โทร\n1,สมชาย,089-555-0199\n"),
+      }),
+    ).rejects.toMatchObject({ code: "not_text", message: t("payout.chatRedirect") });
+
+    await expect(
+      rt.request("chat.attach", {
+        bot: "buddy",
+        kind: "file",
+        name: "sheet.csv",
+        data_base64: b64("orderNumber,paidPrice,status\n1,290,shipped\n"),
+      }),
+    ).rejects.toMatchObject({ code: "not_text", message: t("payout.chatRedirect") });
+
+    await expect(
+      rt.request("chat.attach", {
+        bot: "buddy",
+        kind: "file",
+        name: "export.csv",
+        data_base64: b64("a,b\n1,2\n"),
+      }),
+    ).rejects.toMatchObject({ code: "not_text", message: t("payout.chatRedirect") });
+
+    await expect(
+      rt.request("chat.attach", {
+        bot: "nam",
+        kind: "file",
+        name: "data.csv",
+        data_base64: b64("Ref,Email Address\n1,alice@example.invalid\n"),
+      }),
+    ).rejects.toMatchObject({ code: "not_text", message: t("payout.chatRedirect") });
+
+    await expect(
+      rt.request("chat.attach", {
+        bot: "buddy",
+        kind: "file",
+        name: "income.xlsx",
+        data_base64: b64("PK"),
+      }),
+    ).rejects.toMatchObject({ code: "not_text", message: t("payout.chatRedirect") });
+
+    await expect(
+      rt.request("chat.attach", {
+        bot: "buddy",
+        kind: "file",
+        name: "data.csv",
+        data_base64: btoa("\xff\xfe\xfd"),
+      }),
+    ).rejects.toMatchObject({ code: "not_text", message: t("rt.chat.fileNotText", { name: "data.csv" }) });
+
+    expect(agent.files).toEqual([]);
+
+    const ok = await rt.request("chat.attach", {
+      bot: "buddy",
+      kind: "file",
+      name: "prices.csv",
+      data_base64: b64("SKU,Price\nMUG-1,199\n"),
+    });
+    expect(agent.files).toEqual([{ name: "prices.csv", size: 20, path: "/home/you/.manut/buddy/files/1-prices.csv" }]);
+    expect(ok).toEqual({
+      kind: "file",
+      name: "prices.csv",
+      text: "",
+      ref_text: "Attached file (a copy Manut AI saved; open it with your tools): /home/you/.manut/buddy/files/1-prices.csv",
+    });
+
+    const memberOk = await rt.request("chat.attach", {
+      bot: "nam",
+      kind: "file",
+      name: "prices.csv",
+      data_base64: b64("SKU,Price\nMUG-1,199\n"),
+    });
+    expect(memberOk).toEqual({ kind: "file", name: "prices.csv", text: "", ref_text: "@file:attachments/prices.csv" });
+  });
+
   it("holds nothing for a later message when a Home send fails after attaching some of its files: a file goes only in the message that names it", async () => {
     // CodeRabbit on #291 (item 248): no op takes an attached file back. None is needed here, since the attach keeps a copy
     // and answers the line that names it, and only the message that carries the line hands the file on

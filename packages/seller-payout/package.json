@@ -1,0 +1,19 @@
+{
+  "name": "@manut/seller-payout",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Pure integer-satang reconciliation of marketplace payout files, fee breakdowns, per-product profit, and suggested price estimates.",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@manut/format": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

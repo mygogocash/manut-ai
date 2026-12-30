@@ -1,0 +1,83 @@
+{
+  "id": "tiktok-orders-v1",
+  "marketplace": "tiktok",
+  "fileKind": "orders",
+  "version": 1,
+  "checked": false,
+  "source": "https://intercom.help/peak/en/articles/13608785 and https://seller-th.tiktok.com/university/essay?knowledge_id=3269007709554433",
+  "rowModel": "order_lines",
+  "sheetNames": ["OrderSKUList", "Orders", "orders"],
+  "columns": [
+    {
+      "field": "orderId",
+      "required": true,
+      "headers": ["Order ID", "หมายเลขคำสั่งซื้อ"]
+    },
+    {
+      "field": "orderStatus",
+      "required": true,
+      "headers": ["Order status", "Order Status", "สถานะคำสั่งซื้อ"]
+    },
+    {
+      "field": "gross",
+      "required": true,
+      "headers": ["SKU Subtotal Before discount", "SKU Subtotal Before Discount", "ราคารวม SKU ก่อนหักส่วนลด"]
+    },
+    {
+      "field": "sellerDiscount",
+      "required": true,
+      "headers": ["SKU Seller Discount", "ส่วนลดผู้ขาย SKU"]
+    },
+    {
+      "field": "buyerShipping",
+      "required": true,
+      "headers": ["Shipping Fee After Discount", "Shipping fee after discount", "ค่าจัดส่งหลังหักส่วนลด"]
+    },
+    {
+      "field": "quantity",
+      "required": false,
+      "headers": ["Quantity", "จำนวน"]
+    },
+    {
+      "field": "sku",
+      "required": false,
+      "headers": ["Seller SKU", "SKU ID", "SKU"]
+    },
+    {
+      "field": "productName",
+      "required": false,
+      "headers": ["Product Name", "ชื่อสินค้า"]
+    },
+    {
+      "field": "shipByDate",
+      "required": false,
+      "headers": ["RTS SLA Time", "Shipped SLA", "Shipping Due Time", "Ship By Date", "กำหนดจัดส่ง"]
+    },
+    {
+      "field": "shippedDate",
+      "required": false,
+      "headers": ["Shipped Time", "เวลาที่จัดส่ง"]
+    },
+    {
+      "field": "deliveredDate",
+      "required": false,
+      "headers": ["Delivered Time", "เวลาที่จัดส่งสำเร็จ"]
+    },
+    {
+      "field": "carrier",
+      "required": false,
+      "headers": ["Shipping Provider Name", "บริษัทขนส่ง"]
+    },
+    {
+      "field": "trackingNumber",
+      "required": false,
+      "headers": ["Tracking ID", "หมายเลขพัสดุ"]
+    },
+    {
+      "field": "returnStatus",
+      "required": false,
+      "headers": ["Cancelation/Return Type", "Return Status", "สถานะการคืนสินค้า"]
+    }
+  ],
+  "feeColumns": []
+}

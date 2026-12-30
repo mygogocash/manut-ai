@@ -302,10 +302,10 @@ describe("own-key wording polish validation and payload hygiene", () => {
     }
   });
 
-  it("accepts all 22 statement.ts templates verbatim and rejects Thai/English polarity inversions, invisible smuggling, extended URL bypasses, and Roman numerals", () => {
+  it("accepts all 24 statement.ts templates verbatim and rejects Thai/English polarity inversions, invisible smuggling, extended URL bypasses, and Roman numerals", () => {
     const mismatchFact = ["สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป"];
 
-    // 1. All 22 statement.ts templates (18 non-numeric + 4 numeric variants) pass verbatim without false positives.
+    // 1. All 24 statement.ts templates (20 non-numeric + 4 numeric variants, including carrier_no_pickup) pass verbatim without false positives.
     const allTemplates: string[] = [];
     for (const specs of Object.values(REASON_FACTS)) {
       for (const spec of specs) {
@@ -322,7 +322,7 @@ describe("own-key wording polish validation and payload hygiene", () => {
         }
       }
     }
-    expect(allTemplates).toHaveLength(22);
+    expect(allTemplates).toHaveLength(24);
     for (const tpl of allTemplates) {
       expect(validatePolishedStatement([tpl], tpl), tpl).toEqual({ ok: true, text: tpl });
     }
@@ -376,6 +376,10 @@ describe("own-key wording polish validation and payload hygiene", () => {
       [
         "ตรวจสอบสภาพภายนอกพัสดุที่ส่งคืนแล้ว",
         "ยังไม่ตรวจสอบสภาพภายนอกพัสดุที่ส่งคืนแล้ว",
+      ],
+      [
+        "ขนส่งไม่ได้เข้ารับพัสดุตามเวลานัดหมาย",
+        "ขนส่งเข้ารับพัสดุตามเวลานัดหมาย",
       ],
     ];
     for (const [source, inverted] of thaiInversions) {

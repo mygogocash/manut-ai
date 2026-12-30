@@ -1,0 +1,109 @@
+{
+  "id": "shopee-income-v1",
+  "marketplace": "shopee",
+  "fileKind": "income",
+  "version": 1,
+  "checked": false,
+  "source": "https://www.peakaccount.com/peak-manual/api-integration/shopee-integration/shopee-reconciliation",
+  "rowModel": "one_row_per_order",
+  "sheetNames": ["Income", "รายรับของฉัน", "โอนเงินแล้ว"],
+  "columns": [
+    {
+      "field": "orderId",
+      "required": true,
+      "headers": ["Order ID", "หมายเลขคำสั่งซื้อ"]
+    },
+    {
+      "field": "paidAt",
+      "required": false,
+      "headers": ["Payout Completed Date", "Payout Date", "วันที่โอนเงิน", "วันที่โอนเงินสำเร็จ"]
+    },
+    {
+      "field": "gross",
+      "required": true,
+      "headers": ["Original Price", "Product Price", "ราคาสินค้า", "ราคาเดิมของสินค้า"]
+    },
+    {
+      "field": "sellerDiscount",
+      "required": true,
+      "headers": ["Seller Discount", "Product Promotion", "ส่วนลดจากผู้ขาย", "ส่วนลดสินค้า"]
+    },
+    {
+      "field": "refund",
+      "required": true,
+      "headers": ["Refund Amount", "ยอดคืนเงิน", "จำนวนเงินที่คืนให้ผู้ซื้อ"]
+    },
+    {
+      "field": "platformSupport",
+      "required": true,
+      "headers": ["Shopee Discount", "Shopee Rebate", "ส่วนลดจาก Shopee", "ส่วนลดแพลตฟอร์ม"]
+    },
+    {
+      "field": "sellerVoucher",
+      "required": true,
+      "headers": ["Seller Voucher", "Voucher Sponsored by Seller", "โค้ดส่วนลดจากผู้ขาย"]
+    },
+    {
+      "field": "coins",
+      "required": true,
+      "headers": ["Seller Coin Cashback", "Coin Cashback", "Coins", "ส่วนลดเหรียญจากผู้ขาย", "เหรียญ Shopee"]
+    },
+    {
+      "field": "buyerShipping",
+      "required": true,
+      "headers": ["Buyer Paid Shipping Fee", "ค่าจัดส่งที่ชำระโดยผู้ซื้อ"]
+    },
+    {
+      "field": "paidOut",
+      "required": true,
+      "headers": ["Total Released Amount", "Total Payout", "ยอดโอนเงิน", "จำนวนเงินที่โอน"]
+    }
+  ],
+  "feeColumns": [
+    {
+      "kind": "shipping",
+      "required": true,
+      "headers": ["Actual Shipping Fee", "Shipping Fee", "ค่าจัดส่ง", "ค่าจัดส่งจริง"]
+    },
+    {
+      "kind": "commission",
+      "required": true,
+      "headers": ["Commission Fee", "ค่าคอมมิชชั่น", "ค่าธรรมเนียมการขาย"]
+    },
+    {
+      "kind": "service",
+      "required": true,
+      "headers": ["Service Fee", "ค่าบริการ"]
+    },
+    {
+      "kind": "payment",
+      "required": false,
+      "headers": ["Transaction Fee", "Payment Fee", "ค่าธรรมเนียมการทำธุรกรรม"]
+    },
+    {
+      "kind": "return_shipping",
+      "required": false,
+      "headers": ["Reverse Shipping Fee", "Return Shipping Fee", "ค่าจัดส่งสินค้าคืน"]
+    },
+    {
+      "kind": "affiliate",
+      "required": false,
+      "headers": ["AMS Commission Fee", "Affiliate Commission", "ค่าคอมมิชชั่น Affiliate"]
+    },
+    {
+      "kind": "ads",
+      "required": false,
+      "headers": ["Ads Fee", "ค่าโฆษณา"]
+    },
+    {
+      "kind": "tax",
+      "required": false,
+      "headers": ["Withholding Tax", "ภาษีหัก ณ ที่จ่าย"]
+    },
+    {
+      "kind": "adjustment",
+      "required": false,
+      "headers": ["Adjustment", "ยอดปรับปรุง"]
+    }
+  ]
+}

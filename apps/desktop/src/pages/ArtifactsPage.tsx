@@ -96,6 +96,8 @@ import {
   revisePrivateDraft,
   type PromoDraftState,
 } from "./promoPublish";
+import { MoneyReceivedSection } from "../sellerPayout/MoneyReceivedSection";
+import { ParcelsAttentionSection } from "../sellerPayout/ParcelsAttentionSection";
 import "./artifacts.css";
 import "./libraryU6.css";
 
@@ -143,6 +145,10 @@ export interface ArtifactsViewProps {
   onRetry: () => void;
   /** what the team made (item 237q), drawn above the links; absent where a surface has none */
   made?: ReactNode;
+  /** local money received per order (item 405, S3), drawn beside what the team made */
+  sellerPayout?: ReactNode;
+  /** local parcels that need attention (item 406), beside Money Received */
+  parcels?: ReactNode;
   /** seller dispute cases and deadline clock (item 390, S4), beside the sales report in Library */
   disputes?: ReactNode;
   /** sharing skills (item 84); absent where a surface has none */
@@ -357,6 +363,8 @@ export function ArtifactsView(p: ArtifactsViewProps) {
           </p>
         )}
         {p.made}
+        {p.sellerPayout}
+        {p.parcels}
         {p.disputes}
         {ready && p.links.length === 0 && (
           <Empty
@@ -1487,6 +1495,8 @@ export function ArtifactsPage() {
             }}
           />
         }
+        sellerPayout={<MoneyReceivedSection />}
+        parcels={<ParcelsAttentionSection />}
       />
     </>
   );

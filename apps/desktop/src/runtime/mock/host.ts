@@ -98,6 +98,7 @@ import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type Budd
 import { aiChoice, routeScope, ChoosingBuddy, KeyBuddy, onAiChoice, SampleBuddy } from "../ownKey";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
+import { isMarketplaceCsvContent, isMarketplaceSpreadsheetFile } from "../../sellerPayout/chatRoute";
 import { t, type Key } from "../../i18n";
 import { OpError } from "../opError";
 import { chosenAnswer, decide, powersOf, type Connection } from "@manut/member-grants";
@@ -106,6 +107,22 @@ import type { MemberPowers } from "../mission";
 import { PracticePowers, PowersNotSaved } from "./powers";
 
 export { OpError } from "../opError";
+
+/** Decode base64 bytes as strict UTF-8 text without NUL bytes, or return null when undecodable. */
+function decodeUtf8Text(data_base64: string): string | null {
+  let bytes: Uint8Array;
+  try {
+    bytes = bytesOf(data_base64);
+  } catch {
+    return null;
+  }
+  if (bytes.includes(0)) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
 
 /** Ops the app sends that are not in the protocol's op map (each lane kept its own beside it). */
 interface ExtraOps {
@@ -2366,8 +2383,14 @@ export class MockHost {
       const b = this.needBot(p);
       const name = this.needText(p.name, "name");
       const data = this.needText(p.data_base64, "data_base64");
+      if (isMarketplaceSpreadsheetFile(name)) throw new OpError("not_text", t("payout.chatRedirect"));
+      if (p.kind !== "image" && p.kind !== "pdf" && p.kind !== "file") throw new OpError("bad_request", "need kind image|pdf|file");
+      if (/\.csv$/i.test(name.trim())) {
+        const text = decodeUtf8Text(data);
+        if (text === null) throw new OpError("not_text", t("rt.chat.fileNotText", { name }));
+        if (isMarketplaceCsvContent(name, text)) throw new OpError("not_text", t("payout.chatRedirect"));
+      }
       if (b.name === "buddy") {
-        if (p.kind !== "image" && p.kind !== "pdf" && p.kind !== "file") throw new OpError("bad_request", "need kind image|pdf|file");
         const kind = p.kind;
         return this.mind.saveFile(name, bytesOf(data)).then(
           (path) => ({ kind, name, text: "", ref_text: fileLine(path) }),
@@ -2378,8 +2401,7 @@ export class MockHost {
       }
       if (p.kind === "image") return { kind: p.kind, name, text: `[User attached image: ${name}]`, ref_text: "" };
       if (p.kind === "pdf") return { kind: p.kind, name, text: `[User attached PDF: ${name}]`, ref_text: "" };
-      if (p.kind === "file") return { kind: p.kind, name, text: "", ref_text: `@file:attachments/${name}` };
-      throw new OpError("bad_request", "need kind image|pdf|file");
+      return { kind: p.kind, name, text: "", ref_text: `@file:attachments/${name}` };
     },
     "media.read": () => {
       throw new OpError("not_found", "not a file this chat sent");
