@@ -519,7 +519,7 @@ export class HttpHost {
   }
 
   /** When the app's language changes, reword every waiting ask and question from the current snapshot, all of its lines together
-   *  (item 380e): `title`, `command`, `how` and `brief` on each approval, and a multi-shop question's shop prefix. */
+   *  (item 380e): `title`, `command` and `how` on each approval card, and a multi-shop question's shop prefix. */
   private onLangChange(): void {
     if (!this.running || !this.snapshot) return;
     for (const ask of pendingAsks(this.snapshot)) this.emit(ask);

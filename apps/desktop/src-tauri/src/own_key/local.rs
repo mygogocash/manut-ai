@@ -396,7 +396,7 @@ fn local_curl(url: &str, body: Option<&str>, allow_lan_ipv4: Option<Ipv4Addr>) -
     if !validate_local_probe_url(url, allow_lan_ipv4, body.is_some()) {
         return LocalHttpOutcome::Error;
     }
-    let mut config = String::with_capacity(256 + url.len() * 2 + body.map_or(0, |b| b.len() * 2));
+    let mut config = String::with_capacity(256 + url.len() * 2 + body.map_or(0, crate::api_link::config_body_room));
     crate::api_link::config_line(&mut config, "url", url);
     if let Some(b) = body {
         crate::api_link::config_line(&mut config, "request", "POST");

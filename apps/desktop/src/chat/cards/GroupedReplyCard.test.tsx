@@ -716,4 +716,119 @@ describe("GroupedReplyCard", () => {
     tell(connReply("r1", "Khun Anong", w1, "DIFFERENT COMMAND", t("rt.op.linePushHow", undefined, "ja")));
     expect(byId("card-grouped-reply")!.textContent).toContain(t("card.batch.skippedChanged", undefined, "ja"));
   });
+
+  it("renders a standalone follow-up card when a language switch lands mid-settleBatch (item 380e)", async () => {
+    const w1 = "Yes, we deliver in 2 days.";
+    const w2 = "We open at 8:00 tomorrow.";
+    const connReply = (id: string, recipient: string, text: string, command: string, how: string): Over =>
+      replyEv(id, recipient, text, { words: undefined, revision: undefined, copy_text: text, command, how });
+    let resolveFirst!: () => void;
+    const firstCall = new Promise<void>((r) => {
+      resolveFirst = r;
+    });
+    vi.spyOn(store().actions, "respondApproval").mockImplementation(async (id, choice) => {
+      answers.push([id, choice]);
+      if (id === "r1") await firstCall;
+      store().dispatch({ type: "approval.resolved", bot: BOT, request_id: id, choice, resolvedAt: AT, delivery: "sent" });
+      return { ok: true };
+    });
+
+    showBatch([
+      connReply("r1", "Khun Anong", w1, t("rt.op.linePush", { text: w1 }, "en"), t("rt.op.linePushHow", undefined, "en")),
+      connReply("r2", "Khun Beam", w2, t("rt.op.linePush", { text: w2 }, "en"), t("rt.op.linePushHow", undefined, "en")),
+    ]);
+
+    const sendBtn = byId<HTMLButtonElement>("card-batch-send")!;
+    act(() => sendBtn.click());
+
+    // Language switches while r1 is in flight and r2 is re-emitted in Thai before r1 settles.
+    act(() => {
+      setLang("th");
+      store().dispatch({ type: "ui.lang", lang: "th" });
+    });
+    tell(connReply("r2", "Khun Beam", w2, t("rt.op.linePush", { text: w2 }, "th"), t("rt.op.linePushHow", undefined, "th")));
+
+    await act(async () => {
+      resolveFirst();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(answers).toEqual([["r1", "once"]]);
+    expect(byId("card-batch-summary")).not.toBeNull();
+    expect(byId("card-batch-summary")!.textContent).toContain(t("card.batch.skippedChanged", undefined, "th"));
+    // Reply 2 stays surfaced as a standalone follow-up card below the summary (never suppressed).
+    const followup = byId("card-approval");
+    expect(followup).not.toBeNull();
+    expect(followup!.textContent).toContain(w2);
+  });
+
+  it("still flags spoofed localized commands and concurrent revision, recipient, or shop drift during a language switch (item 380e)", () => {
+    const w1 = "Yes, we deliver in 2 days.";
+    const w2 = "We open at 8:00 tomorrow.";
+    const shopA = { id: "pilot:a", name: "Studio A", owner: "Fon", role: "owner" as const };
+    const shopB = { id: "pilot:b", name: "Studio B", owner: "Fon", role: "owner" as const };
+    const connReply = (id: string, recipient: string, text: string, command: string, how: string, extra: Over = {}): Over =>
+      replyEv(id, recipient, text, { words: undefined, revision: undefined, copy_text: text, command, how, ...extra });
+
+    // Case 1: spoofed Thai wrapper carrying different inner text than copy_text.
+    showBatch([
+      connReply("s1", "Khun Anong", w1, t("rt.op.linePush", { text: w1 }, "en"), t("rt.op.linePushHow", undefined, "en")),
+      connReply("s2", "Khun Beam", w2, t("rt.op.linePush", { text: w2 }, "en"), t("rt.op.linePushHow", undefined, "en")),
+    ]);
+    act(() => {
+      setLang("th");
+      store().dispatch({ type: "ui.lang", lang: "th" });
+    });
+    tell(connReply("s1", "Khun Anong", w1, t("rt.op.linePush", { text: "OTHER" }, "th"), t("rt.op.linePushHow", undefined, "th")));
+    expect(byId("card-grouped-reply")!.textContent).toContain(t("card.batch.skippedChanged", undefined, "th"));
+
+    // Case 2: concurrent recipient drift during language switch.
+    act(() => {
+      setLang("en");
+      store().dispatch({ type: "ui.lang", lang: "en" });
+    });
+    showBatch([
+      connReply("rec1", "Khun Anong", w1, t("rt.op.linePush", { text: w1 }, "en"), t("rt.op.linePushHow", undefined, "en")),
+      connReply("rec2", "Khun Beam", w2, t("rt.op.linePush", { text: w2 }, "en"), t("rt.op.linePushHow", undefined, "en")),
+    ]);
+    act(() => {
+      setLang("th");
+      store().dispatch({ type: "ui.lang", lang: "th" });
+    });
+    tell(connReply("rec1", "Khun Different", w1, t("rt.op.linePush", { text: w1 }, "th"), t("rt.op.linePushHow", undefined, "th")));
+    expect(byId("card-grouped-reply")!.textContent).toContain(t("card.batch.skippedChanged", undefined, "th"));
+
+    // Case 3: concurrent shop.id drift during language switch.
+    act(() => {
+      setLang("en");
+      store().dispatch({ type: "ui.lang", lang: "en" });
+    });
+    showBatch([
+      connReply("sh1", "Khun Anong", w1, t("rt.op.linePush", { text: w1 }, "en"), t("rt.op.linePushHow", undefined, "en"), { shop: shopA }),
+      connReply("sh2", "Khun Beam", w2, t("rt.op.linePush", { text: w2 }, "en"), t("rt.op.linePushHow", undefined, "en"), { shop: shopA }),
+    ]);
+    act(() => {
+      setLang("th");
+      store().dispatch({ type: "ui.lang", lang: "th" });
+    });
+    tell(connReply("sh1", "Khun Anong", w1, t("rt.op.linePush", { text: w1 }, "th"), t("rt.op.linePushHow", undefined, "th"), { shop: shopB }));
+    expect(byId("card-grouped-reply")!.textContent).toContain(t("card.batch.skippedChanged", undefined, "th"));
+
+    // Case 4: concurrent revision drift during language switch.
+    act(() => {
+      setLang("en");
+      store().dispatch({ type: "ui.lang", lang: "en" });
+    });
+    showBatch([
+      replyEv("rev1", "Khun Anong", w1, { command: t("rt.op.linePush", { text: w1 }, "en"), how: t("rt.op.linePushHow", undefined, "en") }),
+      replyEv("rev2", "Khun Beam", w2, { command: t("rt.op.linePush", { text: w2 }, "en"), how: t("rt.op.linePushHow", undefined, "en") }),
+    ]);
+    act(() => {
+      setLang("th");
+      store().dispatch({ type: "ui.lang", lang: "th" });
+    });
+    tell(replyEv("rev1", "Khun Anong", w1, { revision: 2, command: t("rt.op.linePush", { text: w1 }, "th"), how: t("rt.op.linePushHow", undefined, "th") }));
+    expect(byId("card-grouped-reply")!.textContent).toContain(t("card.batch.skippedChanged", undefined, "th"));
+  });
 });

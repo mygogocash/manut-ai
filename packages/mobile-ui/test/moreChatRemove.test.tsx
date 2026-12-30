@@ -823,8 +823,12 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
       presses += 1;
     });
     watch.observe(document.body, { childList: true, subtree: true });
-    read.resolve();
-    await waitFor(() => expect(presses).toBe(1));
+    try {
+      read.resolve();
+      await waitFor(() => expect(presses).toBe(1));
+    } finally {
+      watch.disconnect();
+    }
 
     await waitFor(() => expect(within(screen.getByTestId("more-cloud-chats")).getAllByTestId("more-cloud-chat")).toHaveLength(2));
     await waitFor(() => expect(document.activeElement?.getAttribute("data-testid")).toBe("more-tile-needs"));

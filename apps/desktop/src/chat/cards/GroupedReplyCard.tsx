@@ -390,7 +390,7 @@ export function GroupedReplyCard({
     if (!existing) {
       seenMapRef.current.set(it.id, stampOf(it, activeLang));
     } else if (!it.resolved && !it.expired && stampChanged(existing, it)) {
-      if (isOnlyLineLangChange(existing, it, activeLang)) {
+      if (busy === null && batchRun === null && !changedExternalRef.current.has(it.id) && isOnlyLineLangChange(existing, it, activeLang)) {
         seenMapRef.current.set(it.id, { ...existing, command: it.command, lang: activeLang });
       } else {
         changedExternalRef.current.add(it.id);

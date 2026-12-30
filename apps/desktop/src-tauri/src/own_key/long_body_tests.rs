@@ -59,10 +59,12 @@ fn a_long_conversation_goes_whole_to_either_provider() {
         let provider = cat.provider(provider_id).unwrap();
         let body = chat_body_with(cat, provider_id, None, "You are Buddy.", &lines, None).unwrap();
         assert!(body.len() > 128 * 1024, "{} bytes", body.len());
-        // No line of the config is longer than every curl reads: the body follows it as it is.
+        // No line of the config is longer than every curl reads: the body follows `data-binary = "@-"` as it is.
         let config = curl_config_for(provider, "https://provider.example/v1/chat", Some(key), Some(&body));
         assert!(
-            config.strip_suffix(body.as_str()).is_some_and(|cfg_lines| cfg_lines.lines().all(|l| l.len() < 100 * 1024)),
+            config
+                .strip_suffix(body.as_str())
+                .is_some_and(|cfg_lines| cfg_lines.ends_with("data-binary = \"@-\"\n") && cfg_lines.lines().all(|l| l.len() < 100 * 1024)),
             "{provider_id}"
         );
         let (origin, server) = serve_once(200, "text/event-stream", sse.to_string());

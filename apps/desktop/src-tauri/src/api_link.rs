@@ -210,6 +210,16 @@ const MAX_LINE_BODY: usize = 32 * 1024;
 /// The last line of a config whose body follows it: curl reads what is left of its standard input as the body.
 const BODY_FOLLOWS: &str = "data-binary = \"@-\"\n";
 
+/// Capacity needed by [`config_body`] for `body`: verbatim (`body.len() + 32`) when streamed after `data-binary = "@-"`,
+/// or worst-case 2x escaping when written inline as `data-raw`.
+pub(crate) fn config_body_room(body: &str) -> usize {
+    if body.len() > MAX_LINE_BODY {
+        body.len() + 32
+    } else {
+        body.len() * 2 + 32
+    }
+}
+
 /// Ends a config with the request's body. Nothing may be written to `config` after it.
 ///
 /// Some versions of curl take at most 100 KiB of one config line (7.77.0 to 8.1.2, of those whose source was read). At a longer one the older
@@ -236,8 +246,10 @@ pub fn curl_config(url: &str, method: &str, bearer: Option<&str>, body: Option<&
 
 /// `curl_config` with one more line or so of its own, as a key and its value: they go before the body, which ends the config.
 pub(crate) fn curl_config_with(url: &str, method: &str, bearer: Option<&str>, body: Option<&str>, more: &[(&str, &str)]) -> Zeroizing<String> {
-    // 320: the fixed lines come to under 200 bytes, and the lines in `more` are one short one.
-    let room = 320 + url.len() + bearer.map_or(0, str::len) + body.map_or(0, |b| b.len() * 2);
+    // 320: the fixed lines come to under 200 bytes; `more`, `url`, `bearer` and `body` are sized up front so `Zeroizing<String>`
+    // never reallocates after writing the bearer token.
+    let more_room: usize = more.iter().map(|(k, v)| k.len() + v.len() * 2 + 8).sum();
+    let room = 320 + url.len() * 2 + bearer.map_or(0, |t| t.len() * 2) + more_room + body.map_or(0, config_body_room);
     let mut config = Zeroizing::new(String::with_capacity(room));
     config_line(&mut config, "url", url);
     if method != "GET" {
@@ -1018,7 +1030,14 @@ mod tests {
         assert_eq!(time_to_send(MAX_MESSAGE_BODY), Some(97));
         let url = "https://dev.manut.xyz/v1/chat/messages";
         let largest = "x".repeat(MAX_MESSAGE_BODY);
-        assert!(request_config(url, "POST", Some("tok"), Some(&largest)).split_once("max-time = \"97\"\n").is_some_and(|(_, after)| after.ends_with(&largest)));
+        let largest_cfg = request_config(url, "POST", Some("tok"), Some(&largest));
+        assert!(largest_cfg.split_once("max-time = \"97\"\n").is_some_and(|(_, after)| after.ends_with(&largest)));
+        // Verbatim `data-binary` body does not reserve 2x escaping room (~4.4 MiB saved on max-size uploads).
+        assert!(largest_cfg.capacity() < MAX_MESSAGE_BODY + 4096, "capacity {}", largest_cfg.capacity());
+        // Extra config lines in `more` are accounted for in initial capacity so Zeroizing<String> does not reallocate.
+        let long_hdr = format!("X-Extra: {}", "\"".repeat(400));
+        let with_more = curl_config_with(url, "GET", Some("tok"), None, &[("header", &long_hdr)]);
+        assert!(with_more.contains("X-Extra:"));
         for body in [Some("{}"), None] {
             assert_eq!(request_config(url, "POST", Some("tok"), body), curl_config(url, "POST", Some("tok"), body));
         }
