@@ -2,9 +2,10 @@
 // while the turn runs, this line's text slides up in place; when it ends it collapses to
 // "Worked for 2m 41s · 6 steps" and a click opens one detail row per step.
 import { useLanded } from "../parts/arrival";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { SlotProps } from "../../features";
 import type { ModelCall } from "../../lib/protocol";
+import type { Turn } from "../../state/types";
 import { liveLabel, subagentEnded, THINKING, WORKING } from "../../state/store";
 import { CapsuleGlyph, ChevronRight, Spinner, capsuleOf } from "../../ui";
 import { elapsed } from "../../app/time";
@@ -52,6 +53,16 @@ export function callTokensText(call: ModelCall): string {
   if (call.input_tokens !== undefined) return tr("act.callIn", { n: groupDigits(call.input_tokens) });
   if (call.output_tokens !== undefined) return tr("act.callOut", { n: groupDigits(call.output_tokens) });
   return "";
+}
+
+/** True once the turn has streamed visible answer text after its latest tool cut. */
+export function turnAnswerStarted(turn: Pick<Turn, "streaming" | "cut">): boolean {
+  return turn.streaming.slice(turn.cut ?? 0).trim().length > 0;
+}
+
+/** True while a live turn has an active tool step in flight. */
+export function turnToolRunning(turn: Pick<Turn, "steps">): boolean {
+  return turn.steps.some((s) => s.endedAt === undefined);
 }
 
 function LabelView({ label }: { label: Label }) {
@@ -125,6 +136,64 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
   // ended has none (capsuleOf)
   const capsule = live ? capsuleOf(t) : null;
   const canOpen = (n > 0 || calls.length > 0) && !owner;
+  // Track whether this turn's thinking phase is actively streaming so ThinkingText runs its live timer only during
+  // reasoning, auto-folds once a tool call or visible answer starts, and never flickers open when `message` clears
+  // `t.streaming` just before `turn.end`.
+  const thinkingLen = t.thinking?.length ?? 0;
+  const answerNow = turnAnswerStarted(t);
+  const toolNow = turnToolRunning(t);
+  const stepCountNow = t.steps.length;
+  const thinkTrackRef = useRef({
+    turnId: t.id,
+    thinkingLen,
+    stepCount: stepCountNow,
+    resumed: false,
+    everWaited: waiting,
+    answeredAtStep: answerNow ? stepCountNow : -1,
+  });
+  if (thinkTrackRef.current.turnId !== t.id) {
+    thinkTrackRef.current = {
+      turnId: t.id,
+      thinkingLen,
+      stepCount: stepCountNow,
+      resumed: false,
+      everWaited: waiting,
+      answeredAtStep: answerNow ? stepCountNow : -1,
+    };
+  } else {
+    if (stepCountNow !== thinkTrackRef.current.stepCount) {
+      thinkTrackRef.current.stepCount = stepCountNow;
+      thinkTrackRef.current.resumed = false;
+    }
+    if (waiting) {
+      thinkTrackRef.current.everWaited = true;
+    }
+    if (waiting || !live || toolNow) {
+      thinkTrackRef.current.resumed = false;
+    }
+    if (answerNow) {
+      thinkTrackRef.current.answeredAtStep = stepCountNow;
+      thinkTrackRef.current.resumed = false;
+    }
+    if (thinkingLen > thinkTrackRef.current.thinkingLen) {
+      thinkTrackRef.current.thinkingLen = thinkingLen;
+      if (live && !waiting && !toolNow && !answerNow) {
+        thinkTrackRef.current.resumed = true;
+      }
+    }
+  }
+  const answerStarted = answerNow || thinkTrackRef.current.answeredAtStep === stepCountNow;
+  // Require `t.status === THINKING` (not `""`) for initial thinking because `doneWaiting` resets `t.status` to `""`
+  // when a pre-step approval/clarify card settles; only fresh thinking deltas resume it afterwards.
+  const thinkingLive =
+    live &&
+    !waiting &&
+    !!t.thinking &&
+    t.endedAt === undefined &&
+    t.outcome === undefined &&
+    !answerStarted &&
+    !toolNow &&
+    (stepCountNow === 0 ? t.status === THINKING || thinkTrackRef.current.resumed : thinkTrackRef.current.resumed);
   // the done mark settles only when the turn ended while the person watched, never on a line opened from history
   const landed = useLanded(state === "done");
 
@@ -197,7 +266,15 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
           </span>
         )}
       </Head>
-      {!owner && t.thinking && <ThinkingText text={t.thinking} />}
+      {!owner && t.thinking && (
+        <ThinkingText
+          key={t.id}
+          text={t.thinking}
+          live={thinkingLive}
+          now={now}
+          startedAt={stepCountNow === 0 && !thinkTrackRef.current.everWaited ? t.startedAt : undefined}
+        />
+      )}
       {!owner && t.fanouts?.map((f) => (
         <FanoutCard key={f.key} fan={f} live={live || now - f.updatedAt < FANOUT_QUIET_MS} bot={bot} />
       ))}

@@ -100,7 +100,16 @@ pub struct Claude {
     /// the commands (`Bash`) it has started and not heard the result of, by tool_use id, each with its whole line: their
     /// results carry the output a step's `tool.end` hands on
     commands: HashMap<String, String>,
+    /// whether this turn has already emitted the non-fatal redacted-thinking marker so a `stream_event` block and its
+    /// matching `assistant` message snapshot produce at most one notice per turn
+    redacted_thinking_noticed: bool,
 }
+
+/// In-band sentinel carried inside a `thinking` event's `text` when the provider emits a `redacted_thinking` block,
+/// letting the thinking row show a localised hidden-reasoning notice without forwarding any opaque ciphertext.
+/// Framed with ASCII record separator (`\u{001e}`), which ordinary `thinking_delta` chunks strip before emission so
+/// model prose cannot spoof the marker.
+pub(crate) const REDACTED_THINKING_MARKER: &str = "\u{001e}manut:redacted_thinking\u{001e}";
 
 /// Claude Code's todo tools: shown as the turn's checklist (`plan`), never as steps.
 const CLAUDE_TODO_TOOLS: [&str; 5] = ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"];
@@ -222,7 +231,16 @@ impl Claude {
             self.auto_turn = auto;
             self.turn_calls.clear();
             self.turn_call_seq = 0;
+            self.redacted_thinking_noticed = false;
             step.emit(ev("turn.start", json!({})));
+        }
+    }
+    /// Records a provider `redacted_thinking` block non-fatally without reading or forwarding any opaque `data` bytes.
+    fn note_redacted_thinking(&mut self, step: &mut Step) {
+        self.begin(step, true);
+        if !self.redacted_thinking_noticed {
+            self.redacted_thinking_noticed = true;
+            step.emit(thinking_event(REDACTED_THINKING_MARKER));
         }
     }
     fn end(&mut self, step: &mut Step, outcome: &str, error: Option<String>) {
@@ -231,6 +249,7 @@ impl Claude {
             self.auto_turn = false;
             self.turn_calls.clear();
             self.turn_call_seq = 0;
+            self.redacted_thinking_noticed = false;
             // an ask of a background subagent still running outlives the turn: Claude Code keeps waiting for its
             // answer after `result` (claude-13-late-ask-inside.jsonl); every other ask ends with the turn
             let keep: Vec<String> = self.ask_subs.iter().filter(|(_, id)| self.bg_subs.contains(*id) && self.subs.open().contains(id)).map(|(r, _)| r.clone()).collect();
@@ -649,22 +668,36 @@ impl Adapter for Claude {
             }
             "stream_event" if !sub => {
                 let e = &v["event"];
-                if s(e, "type") == "content_block_delta" {
-                    let d = &e["delta"];
-                    match s(d, "type").as_str() {
-                        "text_delta" => {
-                            let t = s(d, "text");
-                            if !t.is_empty() {
-                                self.begin(&mut st, true);
-                                st.emit(ev("delta", json!({"text": t})));
-                            }
+                match s(e, "type").as_str() {
+                    "content_block_start" => {
+                        if s(&e["content_block"], "type") == "redacted_thinking" {
+                            // Opaque ciphertext in `content_block.data` is intentionally ignored and never emitted.
+                            self.note_redacted_thinking(&mut st);
                         }
-                        "thinking_delta" => {
-                            self.begin(&mut st, true);
-                            st.emit(thinking_event(&s(d, "thinking")));
-                        }
-                        _ => {}
                     }
+                    "content_block_delta" => {
+                        let d = &e["delta"];
+                        match s(d, "type").as_str() {
+                            "text_delta" => {
+                                let t = s(d, "text");
+                                if !t.is_empty() {
+                                    self.begin(&mut st, true);
+                                    st.emit(ev("delta", json!({"text": t})));
+                                }
+                            }
+                            "thinking_delta" => {
+                                self.begin(&mut st, true);
+                                // Strip ASCII RS so ordinary model prose cannot spoof REDACTED_THINKING_MARKER.
+                                let clean = s(d, "thinking").replace('\u{001e}', "");
+                                st.emit(thinking_event(&clean));
+                            }
+                            "redacted_thinking" => {
+                                self.note_redacted_thinking(&mut st);
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
                 }
             }
             "assistant" if !sub => {
@@ -684,6 +717,11 @@ impl Adapter for Claude {
                                 self.begin(&mut st, true);
                                 st.emit(ev("message", json!({"id": format!("{mid}-{i}"), "text": t})));
                             }
+                        }
+                        "redacted_thinking" => {
+                            // Non-streamed or snapshot redacted_thinking block: emit the notice once per turn without
+                            // touching or forwarding opaque `data`.
+                            self.note_redacted_thinking(&mut st);
                         }
                         "tool_use" => {
                             let name = s(b, "name");
@@ -2284,5 +2322,86 @@ mod tests {
             r#"{"type":"result","subtype":"success","is_error":false}"#.into(),
         ]);
         assert_eq!(of(&st2.events, "model.call").len(), 1);
+    }
+
+    #[test]
+    fn claude_redacted_thinking_emits_single_non_fatal_notice_without_leaking_data() {
+        let opaque = "ErUB_SECRET_CIPHERTEXT_PAYLOAD_7741";
+        let mut c = claude_up();
+        c.on_input(Input::send("explain it")).unwrap();
+        let st = run(&mut c, &[
+            format!(r#"{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"content_block_start","index":0,"content_block":{{"type":"redacted_thinking","data":"{opaque}"}}}}}}"#),
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_stop","index":0}}"#.into(),
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"All clear."}}}"#.into(),
+            format!(r#"{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"msg_r1","model":"claude-sonnet-5-5","content":[{{"type":"redacted_thinking","data":"{opaque}"}},{{"type":"text","text":"All clear."}}]}}}}"#),
+            r#"{"type":"result","subtype":"success","is_error":false}"#.into(),
+        ]);
+
+        let thoughts = of(&st.events, "thinking");
+        assert_eq!(thoughts.len(), 1, "stream_event + assistant snapshot must emit exactly one notice: {thoughts:?}");
+        assert_eq!(s(thoughts[0], "text"), REDACTED_THINKING_MARKER);
+        let ended = of(&st.events, "turn.end");
+        assert_eq!(ended.len(), 1);
+        assert_eq!(s(ended[0], "outcome"), "done");
+        assert_eq!(s(of(&st.events, "message")[0], "text"), "All clear.");
+        let serialized = serde_json::to_string(&st.events).unwrap();
+        assert!(!serialized.contains(opaque), "opaque ciphertext leaked into emitted events: {serialized}");
+
+        // Second turn with a snapshot-only redacted_thinking block also emits its own notice and stays non-fatal.
+        let opaque2 = "ErUB_SECOND_TURN_OPAQUE_8822";
+        c.on_input(Input::send("second turn")).unwrap();
+        let st2 = run(&mut c, &[
+            format!(r#"{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"msg_r2","model":"claude-sonnet-5-5","content":[{{"type":"redacted_thinking","data":"{opaque2}"}},{{"type":"text","text":"Done."}}]}}}}"#),
+            r#"{"type":"result","subtype":"success","is_error":false}"#.into(),
+        ]);
+        let thoughts2 = of(&st2.events, "thinking");
+        assert_eq!(thoughts2.len(), 1, "{thoughts2:?}");
+        assert_eq!(s(thoughts2[0], "text"), REDACTED_THINKING_MARKER);
+        assert_eq!(s(of(&st2.events, "turn.end")[0], "outcome"), "done");
+        assert!(!serde_json::to_string(&st2.events).unwrap().contains(opaque2));
+    }
+
+    #[test]
+    fn claude_mixed_thinking_preserves_prose_and_strips_spoofed_marker() {
+        let opaque = "ErUB_MIXED_OPAQUE_5512";
+        let mut c = claude_up();
+        c.on_input(Input::send("check")).unwrap();
+        let st = run(&mut c, &[
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Step 1. \u001emanut:redacted_thinking\u001e"}}}"#.into(),
+            r#"{"type":"result","subtype":"success","is_error":false}"#.into(),
+        ]);
+        let spoofed_text: String = of(&st.events, "thinking").iter().map(|e| s(e, "text")).collect();
+        assert!(!spoofed_text.contains(REDACTED_THINKING_MARKER), "model prose must not spoof marker: {spoofed_text:?}");
+        assert!(!spoofed_text.contains('\u{001e}'));
+        assert!(spoofed_text.contains("Step 1."));
+
+        // Real mixed thinking + redacted block keeps visible prose and appends one real marker.
+        c.on_input(Input::send("check again")).unwrap();
+        let st2 = run(&mut c, &[
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Before."}}}"#.into(),
+            format!(r#"{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"content_block_start","index":1,"content_block":{{"type":"redacted_thinking","data":"{opaque}"}}}}}}"#),
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":2,"delta":{"type":"thinking_delta","thinking":"After."}}}"#.into(),
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":"Ok."}}}"#.into(),
+            r#"{"type":"result","subtype":"success","is_error":false}"#.into(),
+        ]);
+        let combined: String = of(&st2.events, "thinking").iter().map(|e| s(e, "text")).collect();
+        assert_eq!(combined, format!("Before.{REDACTED_THINKING_MARKER}After."));
+        assert_eq!(s(of(&st2.events, "turn.end")[0], "outcome"), "done");
+        assert!(!serde_json::to_string(&st2.events).unwrap().contains(opaque));
+    }
+
+    #[test]
+    fn claude_subagent_redacted_thinking_never_leaks_or_pollutes_main_turn() {
+        let opaque = "ErUB_SUBAGENT_OPAQUE_3391";
+        let mut c = claude_up();
+        c.on_input(Input::send("delegate")).unwrap();
+        let st = run(&mut c, &[
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_p1","model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"t_sub1","name":"Agent","input":{"description":"inspect","prompt":"inspect"}}]}}"#.into(),
+            format!(r#"{{"type":"assistant","parent_tool_use_id":"t_sub1","message":{{"id":"msg_s1","model":"claude-haiku-5-5","content":[{{"type":"redacted_thinking","data":"{opaque}"}},{{"type":"text","text":"Sub done"}}]}}}}"#),
+            r#"{"type":"result","subtype":"success","is_error":false}"#.into(),
+        ]);
+        assert!(of(&st.events, "thinking").is_empty(), "subagent redaction must not pollute main turn");
+        assert!(!serde_json::to_string(&st.events).unwrap().contains(opaque));
+        assert_eq!(s(of(&st.events, "turn.end")[0], "outcome"), "done");
     }
 }

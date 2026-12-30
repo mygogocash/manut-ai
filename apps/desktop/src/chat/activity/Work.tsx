@@ -2,7 +2,9 @@
 // todo list (PlanList) and its thinking (ThinkingText). The adapters send all three in one agent-neutral shape
 // (`tool.diff`, `plan`, `thinking.text`); an agent that sends none of them shows none of these.
 import { Button } from "@manut/ui-kit";
-import { memo, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { memo, useId, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { useClock } from "../../app/clock";
+import { elapsed } from "../../app/time";
 import type { DiffFile, PlanItem } from "../../lib/protocol";
 import { maskSecrets } from "../../lib/secrets";
 import { t, type Key } from "../../i18n";
@@ -302,22 +304,190 @@ function inlineCode(text: string): ReactNode[] {
   return text.split(/`([^`\n]+)`/).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
 }
 
-/** What the agent thought: one quiet line, closed by default; a click opens the text. */
-export function ThinkingText({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
+/** In-band marker emitted by `agent_chat/claude.rs` when the provider sends a `redacted_thinking` block. */
+export const REDACTED_THINKING_MARKER = "\u001emanut:redacted_thinking\u001e";
+const REDACTED_MARKER_HEAD = "\u001emanut:redacted_thinking";
+
+export interface ParsedThinking {
+  /** Visible reasoning prose with any redacted-thinking markers removed (trimmed). */
+  visible: string;
+  /** True when the provider kept part or all of its reasoning hidden. */
+  redacted: boolean;
+}
+
+/** Splits raw turn thinking text into visible reasoning prose and whether any redacted-thinking block was reported.
+ *  Also recognises and strips a truncated trailing marker (for example if `THINKING_MAX` cut mid-marker) so internal
+ *  marker bytes never reach the screen. */
+export function parseThinkingText(raw: string, explicitRedacted = false): ParsedThinking {
+  let redacted = explicitRedacted;
+  let cleaned = raw;
+  if (cleaned.includes(REDACTED_THINKING_MARKER)) {
+    redacted = true;
+    cleaned = cleaned
+      .split(REDACTED_THINKING_MARKER)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0)
+      .join("\n\n");
+  }
+  const rsAt = cleaned.lastIndexOf("\u001e");
+  if (rsAt >= 0) {
+    const tail = cleaned.slice(rsAt);
+    if (tail.length >= 2 && REDACTED_MARKER_HEAD.startsWith(tail)) {
+      redacted = true;
+      cleaned = cleaned.slice(0, rsAt);
+    }
+    cleaned = cleaned.replaceAll("\u001e", "");
+  }
+  return { visible: cleaned.trim(), redacted };
+}
+
+export interface ThinkingTextProps {
+  text: string;
+  /** True while thinking is actively streaming; drives the live elapsed timer and auto-expand until answer or end. */
+  live?: boolean;
+  /** Shared live clock timestamp (ms) from Activity; when omitted while `live` is true, subscribes to `useClock(true)`. */
+  now?: number;
+  /** Timestamp (ms) when initial thinking began when mounted mid-stream; never used to fabricate durations from history. */
+  startedAt?: number;
+  /** Optional explicit completed duration (ms) when already measured by the caller. */
+  durationMs?: number;
+  /** Explicit redacted flag, combined with in-band marker detection in `text`. */
+  redacted?: boolean;
+}
+
+/** What the agent thought: streams open with a live elapsed timer while thinking, auto-folds once the answer begins or
+ *  the turn completes (unless the person explicitly opened it), and explains clearly when the provider kept part of the
+ *  reasoning hidden. */
+export function ThinkingText({ text, live = false, now: nowProp, startedAt, durationMs, redacted: redactedProp = false }: ThinkingTextProps) {
+  const { visible, redacted } = parseThinkingText(text, redactedProp);
+  const hasContent = !!visible || redacted;
+  // `null` follows the automatic lifecycle (open while live, auto-fold once thinking pauses or ends);
+  // `"open"` / `"closed"` preserves the person's explicit click so auto-fold never snaps shut after a manual open.
+  const [manual, setManual] = useState<"open" | "closed" | null>(null);
+  const bodyId = useId();
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const bodyFocusedRef = useRef(false);
+  // Subscribe to the shared clock ONLY when live, visible, and no parent clock was handed in; unsubscribes on end/unmount.
+  const ownNow = useClock(live && hasContent && nowProp === undefined);
+  const clockNow = nowProp ?? ownNow;
+  // While the window is hidden (`clock.ts` pauses ticks), catch up symmetrically on start, resume, and settle so
+  // hidden tool/wait intervals are never billed to thinking duration and hidden completions never settle at 0s.
+  const effectiveNow =
+    typeof document !== "undefined" && document.visibilityState === "hidden" ? Math.max(clockNow, Date.now()) : clockNow;
+
+  const initialStart = live ? (startedAt !== undefined && startedAt <= effectiveNow ? startedAt : effectiveNow) : null;
+  const timerRef = useRef<{
+    wasLive: boolean;
+    segmentStart: number | null;
+    accumulatedMs: number;
+    everLive: boolean;
+    announcedDone: boolean;
+  }>({
+    wasLive: live,
+    segmentStart: initialStart,
+    accumulatedMs: 0,
+    everLive: live,
+    announcedDone: false,
+  });
+
+  if (live && !timerRef.current.wasLive) {
+    timerRef.current.wasLive = true;
+    timerRef.current.everLive = true;
+    timerRef.current.segmentStart =
+      !timerRef.current.announcedDone && timerRef.current.accumulatedMs === 0 && startedAt !== undefined && startedAt <= effectiveNow
+        ? startedAt
+        : effectiveNow;
+  } else if (!live && timerRef.current.wasLive) {
+    if (timerRef.current.segmentStart !== null) {
+      timerRef.current.accumulatedMs += Math.max(0, effectiveNow - timerRef.current.segmentStart);
+      timerRef.current.segmentStart = null;
+    }
+    timerRef.current.wasLive = false;
+    timerRef.current.announcedDone = true;
+  }
+
+  const open = hasContent && (manual !== null ? manual === "open" : live);
+  // Return keyboard focus to the toggle button if auto-fold closes while focus was inside the scrollable body.
+  useLayoutEffect(() => {
+    if (!open && bodyFocusedRef.current) {
+      bodyFocusedRef.current = false;
+      toggleRef.current?.focus();
+    }
+  }, [open]);
+
+  if (!hasContent) return null;
+
+  const activeMs =
+    live && timerRef.current.segmentStart !== null
+      ? timerRef.current.accumulatedMs + Math.max(0, effectiveNow - timerRef.current.segmentStart)
+      : timerRef.current.accumulatedMs;
+  const settledMs = durationMs !== undefined ? Math.max(0, durationMs) : timerRef.current.everLive ? timerRef.current.accumulatedMs : undefined;
+
+  const headLabel = live
+    ? t(redacted ? "think.redactedLabel" : "think.label")
+    : settledMs !== undefined
+      ? t(redacted ? "think.forRedacted" : "think.for", { t: elapsed(settledMs) })
+      : t(redacted ? "think.redactedLabel" : "think.label");
+
+  // Announce completion politely ONCE when a watched thinking phase finishes; stay silent on every live tick and on
+  // cold renders from history so screen readers are never spammed.
+  const politeStatus = !live && timerRef.current.announcedDone ? headLabel : "";
+
+  const bodyFocusHandlers = {
+    onFocusCapture: () => {
+      bodyFocusedRef.current = true;
+    },
+    onBlurCapture: (e: FocusEvent<HTMLDivElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget)) bodyFocusedRef.current = false;
+    },
+  };
+
   return (
-    <div className={`th${open ? " open" : ""}`} data-testid="thinking">
-      <button type="button" className="th-h" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-testid="thinking-toggle">
-        {t("think.label")}
-        <span className="th-chev" aria-hidden>
+    <div
+      className={`th${open ? " open" : ""}${live ? " live" : ""}`}
+      data-testid="thinking"
+      data-live={live ? "true" : undefined}
+      data-redacted={redacted ? "true" : undefined}
+    >
+      <button
+        ref={toggleRef}
+        type="button"
+        className="th-h"
+        aria-expanded={open}
+        aria-controls={open ? bodyId : undefined}
+        onClick={() => setManual(open ? "closed" : "open")}
+        data-testid="thinking-toggle"
+      >
+        <span>{headLabel}</span>
+        {live && (
+          <span className="th-el" data-testid="thinking-elapsed" aria-hidden="true">
+            {elapsed(activeMs)}
+          </span>
+        )}
+        <span className="th-chev" aria-hidden="true">
           <ChevronRight />
         </span>
       </button>
-      {open && (
-        <div className="th-body" data-testid="thinking-text">
-          {inlineCode(text.trim())}
-        </div>
-      )}
+      <span className="dv-say" role="status" aria-live="polite" aria-atomic="true" data-find-skip data-testid="thinking-status">
+        {politeStatus}
+      </span>
+      {open &&
+        (redacted ? (
+          <div id={bodyId} className="th-body" {...bodyFocusHandlers}>
+            {visible && (
+              <div className="th-prose" data-testid="thinking-text">
+                {inlineCode(maskSecrets(visible))}
+              </div>
+            )}
+            <div className={visible ? "th-redacted with-text" : "th-redacted"} data-testid="thinking-redacted">
+              {t("think.redactedNotice")}
+            </div>
+          </div>
+        ) : (
+          <div id={bodyId} className="th-body" data-testid="thinking-text" {...bodyFocusHandlers}>
+            {inlineCode(maskSecrets(visible))}
+          </div>
+        ))}
     </div>
   );
 }

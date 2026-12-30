@@ -269,8 +269,9 @@ button.dv-n.dv-open:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* thinking: one quiet line, closed; a click opens the text */
+/* thinking: streams open with a live timer while active, auto-folds once finished; a click toggles the text */
 .th {
+  position: relative;
   margin: 1px 0;
   font-size: var(--fs-12);
 }
@@ -292,6 +293,16 @@ button.dv-n.dv-open:focus-visible {
   color: var(--body);
   background: var(--hov);
   border-color: var(--line);
+}
+.th-h:focus-visible {
+  outline: 2px solid var(--aui-border-strong);
+  outline-offset: 2px;
+}
+.th-el {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  flex: none;
 }
 .th-chev {
   display: inline-flex;
@@ -317,4 +328,13 @@ button.dv-n.dv-open:focus-visible {
 /* inline code in thinking text: as in the answer */
 .th-body code {
   background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.th-redacted {
+  color: var(--muted);
+  font-style: italic;
+}
+.th-redacted.with-text {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
 }
