@@ -237,6 +237,54 @@ describe("planned upcoming steps and replay steps (item 325b)", () => {
     });
     expect(deduped).toHaveLength(1);
     expect(deduped[0]).toMatchObject({ words: "3 confirmed facts", state: "done" });
+
+    // Terminal failure takes precedence over live.status="waiting", and non-terminal running never overwrites waiting (M3).
+    const failedOverWaiting = canvasSteps({
+      stage: "working",
+      trace: [
+        step("Waiting on approval", {
+          stepId: "a1:step:ask",
+          result: "fail",
+          confirmedDone: false,
+          live: { kind: "ask_approval", status: "waiting", customerMasked: false },
+        }),
+      ],
+    });
+    expect(failedOverWaiting[0]?.state).toBe("failed");
+
+    const waitingPreserved = canvasSteps({
+      stage: "working",
+      trace: [
+        step("Waiting on approval", {
+          stepId: "a1:step:wait",
+          result: "running",
+          confirmedDone: false,
+          ms: -1,
+          live: { kind: "ask_approval", status: "waiting", customerMasked: false },
+        }),
+        step("Still running", {
+          stepId: "a1:step:wait",
+          result: "running",
+          confirmedDone: false,
+          ms: 500,
+          live: { kind: "ask_approval", status: "running", customerMasked: false },
+        }),
+      ],
+    });
+    expect(waitingPreserved).toHaveLength(1);
+    expect(waitingPreserved[0]?.state).toBe("waiting");
+  });
+
+  it("masks secrets and PII in multiJobPartSteps titles and blocked notes (M3)", () => {
+    const masked = multiJobPartSteps([
+      { partId: "p1", member: "ton", title: "Check 081-234-5678 token=secret1234", dependsOn: [], status: "failed" },
+      { partId: "p2", member: "pim", title: "Post for ploy@shop.example", dependsOn: ["p1"], status: "blocked", blockedBy: "p1" },
+    ]);
+    expect(masked[0]?.title).not.toContain("081-234-5678");
+    expect(masked[0]?.title).not.toContain("secret1234");
+    expect(masked[1]?.title).not.toContain("ploy@shop.example");
+    expect(masked[1]?.note).not.toContain("081-234-5678");
+    expect(masked[1]?.note).not.toContain("secret1234");
   });
 
   it("projects multi-member job parts with waiting, blocked-by-failure, and stopped copy (item 385d)", () => {

@@ -6,7 +6,28 @@
 ///
 /// This module imports only types from task-object.ts, which imports it, so neither loads the other.
 
+import { LIVE_STEP_KINDS, LIVE_STEP_VERSION } from "../../../packages/agent-events/src/liveSteps";
 import type { ActionProposalJSON, AttemptJSON, DraftJSON, TaskDocJSON, TaskEventJSON } from "./task-object";
+
+const LIVE_STEP_KIND_SET: ReadonlySet<string> = new Set(LIVE_STEP_KINDS);
+const LIVE_STEP_ALLOWED_META_KEYS = [
+  "v",
+  "stepId",
+  "kind",
+  "status",
+  "member",
+  "page",
+  "refId",
+  "sources",
+  "customerMasked",
+  "reason",
+  "costSatang",
+  "tokens",
+  "askedMember",
+  "mailMessageId",
+  "partId",
+  "endedAt",
+] as const;
 
 /// The most runs one listed task carries, as the export caps them (`MAX_EXPORT_ATTEMPTS` in task-object.ts): claims grow
 /// without bound, so a task that was claimed again and again must not swell the page.
@@ -35,17 +56,68 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /// Whether this entry of a task's log is a run's claim, which is written with the run itself (task-object.ts, `claimAttempt`).
 const isClaim = (event: TaskEventJSON): boolean => (event.via ?? "").startsWith("attempt:claim:");
 
+function isValidListedLiveStep(event: TaskEventJSON): boolean {
+  if (!(event.via ?? "").startsWith("attempt:events:")) return false;
+  if (event.kind !== "agent" || !isRecord(event.event)) return false;
+  const type = event.event.type;
+  if (type !== "toolStarted" && type !== "toolUpdated") return false;
+  const liveStep = event.event.liveStep;
+  if (!isRecord(liveStep)) return false;
+  if (liveStep.v !== LIVE_STEP_VERSION) return false;
+  if (typeof liveStep.stepId !== "string" || liveStep.stepId.length === 0) return false;
+  if (typeof liveStep.kind !== "string" || !LIVE_STEP_KIND_SET.has(liveStep.kind)) return false;
+  return true;
+}
+
+/// Projects a live-step event onto an explicit allowlist before it leaves `/listing` (`GET /v1/tasks`),
+/// stripping raw `call.output`, `call.edits`, `update.output`, and any unrecognized `liveStep` fields.
+function sanitizeListedEvent(event: TaskEventJSON): TaskEventJSON {
+  if (!isValidListedLiveStep(event) || !isRecord(event.event)) return event;
+  const rawEvent = event.event;
+  const rawMeta = rawEvent.liveStep as Record<string, unknown>;
+  const safeMeta: Record<string, unknown> = {};
+  for (const key of LIVE_STEP_ALLOWED_META_KEYS) {
+    if (rawMeta[key] !== undefined) safeMeta[key] = rawMeta[key];
+  }
+  const safeEvent: Record<string, unknown> = {
+    type: rawEvent.type,
+    ...(typeof rawEvent.id === "string" ? { id: rawEvent.id } : {}),
+    liveStep: safeMeta,
+  };
+  if (rawEvent.type === "toolStarted" && isRecord(rawEvent.call)) {
+    const call = rawEvent.call;
+    safeEvent.call = {
+      ...(typeof call.id === "string" ? { id: call.id } : {}),
+      ...(typeof call.tool === "string" ? { tool: call.tool } : {}),
+      ...(typeof call.kind === "string" ? { kind: call.kind } : {}),
+      ...(typeof call.title === "string" ? { title: call.title } : {}),
+      ...(typeof call.detail === "string" ? { detail: call.detail } : {}),
+      ...(typeof call.status === "string" ? { status: call.status } : {}),
+      ...(typeof call.startedAt === "string" ? { startedAt: call.startedAt } : {}),
+    };
+  } else if (rawEvent.type === "toolUpdated" && isRecord(rawEvent.update)) {
+    const update = rawEvent.update;
+    safeEvent.update = {
+      ...(typeof update.title === "string" ? { title: update.title } : {}),
+      ...(typeof update.detail === "string" ? { detail: update.detail } : {}),
+      ...(typeof update.status === "string" ? { status: update.status } : {}),
+      ...(typeof update.cutOff === "boolean" ? { cutOff: update.cutOff } : {}),
+    };
+  }
+  return { ...event, event: safeEvent };
+}
+
 /// Whether the lists read this entry of a task's log: the entry that made the task (its time is when the task began),
 /// each run's claim (the only order runs have, and when each began), what a run reported that the lists show, a
 /// handoff note (whom it passed the job to), a spend report (its model, tokens and cost), and live worker step events
-/// carrying the versioned `liveStep` envelope (item 384b). The desktop and the operator's jobs list (workers.ts `jobOf`)
-/// read these and nothing else of the log.
+/// carrying the versioned `liveStep` (`v: 1`) envelope written through `attempt:events:` (item 384b). The desktop and
+/// the operator's jobs list (workers.ts `jobOf`) read these and nothing else of the log.
 function listsRead(event: TaskEventJSON): boolean {
   if (event.kind === "created" || isClaim(event)) return true;
   if (event.kind !== "agent" || !isRecord(event.event)) return false;
   const type = event.event.type;
   if (type === "handoffNote" || type === "spend") return true;
-  return (type === "toolStarted" || type === "toolUpdated") && isRecord(event.event.liveStep);
+  return isValidListedLiveStep(event);
 }
 
 /// Whether no run has ever started this task, as its log proves. That it has no run does not prove it: the retention sweep deletes
@@ -63,7 +135,7 @@ export function listingOf(parts: { task: TaskDocJSON; events: readonly TaskEvent
   const newest = parts.drafts.at(-1);
   return {
     task: parts.task,
-    events: parts.events.filter(listsRead),
+    events: parts.events.filter(listsRead).map(sanitizeListedEvent),
     actions: [...parts.actions],
     attempts: parts.attempts.slice(0, MAX_LISTED_ATTEMPTS).map((attempt) => ({
       id: attempt.id,

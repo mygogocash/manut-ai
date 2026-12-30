@@ -1,11 +1,14 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { foldLiveSteps } from "../../../packages/agent-events/src/liveSteps";
 import worker, { type Env } from "../src/index";
 import type { JobFlags } from "../src/job-flow";
+import { jobsStopRoute } from "../src/jobs-stop";
 import { standInProvider, type ModelProvider } from "../src/model-provider";
+import type { ListedTask } from "../src/task-listing";
 import type { AttemptJSON } from "../src/task-object";
 import { credStub, tenantCall } from "../src/tenant-data";
-import { readMultiMemberJob, runMultiMemberJob, stopMultiMemberJob } from "../src/workers";
+import { readMultiMemberJob, runMultiMemberJob, runWorker, stopMultiMemberJob } from "../src/workers";
 import { asSession, linkedOwner, setFlags, setupShop as setupLinkedShop, shopConsents } from "./people-fixtures";
 
 // Item 385d end-to-end workerd tests for several members on one job:
@@ -43,7 +46,7 @@ async function admin<T>(method: string, path: string, body?: unknown) {
       headers: OPERATOR,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     }),
-    flowEnv as Env,
+    flowEnv,
     context,
   );
   await waitOnExecutionContext(context);
@@ -290,6 +293,160 @@ describe("several members on one job (item 385d)", () => {
 
     // Calling stopMultiMemberJob again is idempotent.
     const second = await stopMultiMemberJob(flowEnv, shop.tenant, groupId, OPS);
-    expect(second).toMatchObject({ ok: true, groupId, cancelledParts: [], cancelledTasks: [] });
+    expect(second).toMatchObject({ ok: true, groupId, cancelledParts: [], cancelledTasks: [], failedTasks: [] });
+  });
+
+  it("closes the pre-attempt Stop race (Dekker fence), fails closed when TenantObject lookup fails on Stop, validates specs/members/tombstone, and threads partId into live steps (B2 / H4 / M3 / M5 / L1)", async () => {
+    const shop = await setupLinkedShop();
+    const owner = await linkedOwner(shop);
+    await shopConsents(shop.tenant);
+
+    // 1. Pre-attempt Stop race (B2): stopCheck turns true right when startAttempt commits -> 0 model calls, cancelled!
+    let checks = 0;
+    let modelCalls = 0;
+    const inner = standInProvider();
+    const provider: ModelProvider = {
+      id: inner.id,
+      missing: inner.missing,
+      async complete(req) {
+        modelCalls += 1;
+        return inner.complete(req);
+      },
+    };
+    const raced = await runWorker(
+      flowEnv,
+      {
+        tenant: shop.tenant,
+        member: "pim",
+        job: { kind: "post", topic: "morning special" },
+        startedBy: OPS,
+        partId: "part-raced",
+        // First two checks (pre-createTask, pre-startAttempt) pass; post-startAttempt check sees Stop committed!
+        stopCheck: async () => {
+          checks += 1;
+          return checks >= 3;
+        },
+      },
+      { flags: on, provider },
+    );
+    expect(raced).toMatchObject({ ok: true, outcome: "cancelled", reason: "owner_stopped" });
+    expect(modelCalls).toBe(0);
+    if (raced.ok) {
+      const expRes = await bindings.TASK.get(bindings.TASK.idFromName(raced.taskId)).fetch(
+        new Request("https://task/export", { headers: { "x-tenant": shop.tenant } }),
+      );
+      const exp = (await expRes.json()) as { attempts: AttemptJSON[]; drafts: unknown[] };
+      expect(exp.attempts[0]).toMatchObject({ status: "done", outcome: "cancelled" });
+      expect(exp.drafts).toEqual([]);
+    }
+
+    // 2. Fail-closed lookupMultiJob in POST /v1/jobs/stop (B2 / H4): when TenantObject returns 503 on
+    // /multi-job/lookup, jobsStopRoute MUST return 503 task_unavailable rather than degrading to single-task Stop!
+    const failingTenantEnv = {
+      ...flowEnv,
+      TENANT: {
+        idFromName: (name: string) => bindings.TENANT.idFromName(name),
+        get: (id: DurableObjectId) => {
+          const real = bindings.TENANT.get(id);
+          return {
+            fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+              const reqUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+              if (reqUrl.includes("/multi-job/lookup")) {
+                return Promise.resolve(Response.json({ error: "boom" }, { status: 503 }));
+              }
+              return real.fetch(input, init);
+            },
+          };
+        },
+      },
+    } as unknown as typeof flowEnv;
+    const stopReq = new Request("https://api.manut.test/v1/jobs/stop", {
+      method: "POST",
+      headers: { ...owner.headers, "content-type": "application/json" },
+      body: JSON.stringify({ taskId: "any-task-id" }),
+    });
+    const stopRes = await jobsStopRoute(stopReq, new URL(stopReq.url), failingTenantEnv);
+    expect(stopRes?.status).toBe(503);
+    expect(await stopRes?.json()).toEqual({ error: "task_unavailable" });
+
+    // 3. Duplicate groupId with mismatched spec returns 409 group_conflict, unknown member returns 400, non-finite nowMs returns 400 (H4 / M5).
+    const grp = "grp-validate-1";
+    const okCreate = await tenantCall(bindings, shop.tenant, "/multi-job/create", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-multi-job": "1" },
+      body: JSON.stringify({
+        tenant: shop.tenant,
+        groupId: grp,
+        parts: [{ partId: "p1", member: "pim", title: "Post A", dependsOn: [] }],
+      }),
+    });
+    expect(okCreate.status).toBe(200);
+
+    const conflictCreate = await tenantCall(bindings, shop.tenant, "/multi-job/create", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-multi-job": "1" },
+      body: JSON.stringify({
+        tenant: shop.tenant,
+        groupId: grp,
+        parts: [{ partId: "p1", member: "ton", title: "Different spec", dependsOn: [] }],
+      }),
+    });
+    expect(conflictCreate.status).toBe(409);
+    expect(await conflictCreate.json()).toEqual({ ok: false, error: "group_conflict" });
+
+    const badMember = await tenantCall(bindings, shop.tenant, "/multi-job/create", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-multi-job": "1" },
+      body: JSON.stringify({
+        tenant: shop.tenant,
+        groupId: "grp-bad-member",
+        parts: [{ partId: "p1", member: "not-on-roster", title: "Post", dependsOn: [] }],
+      }),
+    });
+    expect(badMember.status).toBe(400);
+
+    // 4. partId is threaded into worker live steps during runMultiMemberJob (M3).
+    const multiRun = await runMultiMemberJob(
+      flowEnv,
+      {
+        tenant: shop.tenant,
+        groupId: "grp-partid-steps",
+        startedBy: OPS,
+        parts: [{ partId: "pim-part-42", member: "pim", title: "Promo post", job: { kind: "post", topic: "iced tea" } }],
+      },
+      { flags: on },
+    );
+    expect(multiRun.ok).toBe(true);
+    if (multiRun.ok) {
+      const partTaskId = multiRun.plan.parts[0]?.taskId;
+      expect(partTaskId).toBeDefined();
+      const listRes = await bindings.TASK.get(bindings.TASK.idFromName(partTaskId!)).fetch(
+        new Request("https://task/listing", { headers: { "x-tenant": shop.tenant } }),
+      );
+      const listed = (await listRes.json()) as ListedTask;
+      const steps = foldLiveSteps(
+        listed.events.map((ev) => ({ ...(ev.attemptId ? { attemptId: ev.attemptId } : {}), at: ev.at, event: ev.event })),
+      );
+      expect(steps.length).toBeGreaterThan(0);
+      expect(steps.every((st) => st.partId === "pim-part-42")).toBe(true);
+    }
+
+    // 5. Post-wipe tombstone guard rejects late /multi-job/create with 404 (L1).
+    const wiped = await tenantCall(bindings, shop.tenant, "/tenant-wipe", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-wipe": "1" },
+      body: JSON.stringify({ tenant: shop.tenant }),
+    });
+    expect(wiped.status).toBe(200);
+    const postWipe = await tenantCall(bindings, shop.tenant, "/multi-job/create", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-multi-job": "1" },
+      body: JSON.stringify({
+        tenant: shop.tenant,
+        groupId: "grp-after-wipe",
+        parts: [{ partId: "p1", member: "pim", title: "Post", dependsOn: [] }],
+      }),
+    });
+    expect(postWipe.status).toBe(404);
   });
 });

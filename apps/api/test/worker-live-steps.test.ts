@@ -4,8 +4,8 @@ import { foldLiveSteps, type FoldLiveStepsEntry } from "../../../packages/agent-
 import worker, { type Env } from "../src/index";
 import type { JobFlags } from "../src/job-flow";
 import { standInProvider, type ModelProvider } from "../src/model-provider";
-import type { ListedTask } from "../src/task-listing";
-import type { TaskEventJSON } from "../src/task-object";
+import { listingOf, type ListedTask } from "../src/task-listing";
+import type { TaskDocJSON, TaskEventJSON } from "../src/task-object";
 import { tenantCall } from "../src/tenant-data";
 import { runWorker } from "../src/workers";
 
@@ -44,7 +44,7 @@ async function admin<T>(method: string, path: string, body?: unknown) {
       headers: OPERATOR,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     }),
-    flowEnv as Env,
+    flowEnv,
     context,
   );
   await waitOnExecutionContext(context);
@@ -222,5 +222,118 @@ describe("live worker steps (item 384b)", () => {
     expect(modelStep).toBeDefined();
     expect(modelStep?.status).not.toBe("done");
     expect(modelStep?.serviceConfirmedDone).toBe(false);
+  });
+
+  it("rejects outpost-spoofed or non-v1 liveStep events and strips raw call.output/edits/update.output in listingOf (M1 / L2)", () => {
+    const baseTask: TaskDocJSON = {
+      schema: 1,
+      id: "task-sanitize",
+      title: "Draft a post",
+      objective: "Write a post",
+      state: "draft",
+      location: "cloud",
+      funding: "cloudBYOK",
+      criteria: [],
+      updatedAt: "2026-12-30T05:00:00.000Z",
+      rev: 1,
+      tenantId: "t-1",
+    };
+    const rawEvents: TaskEventJSON[] = [
+      // Spoofed outpost event with a liveStep object MUST be dropped!
+      {
+        seq: 1,
+        rev: 1,
+        kind: "agent",
+        at: "2026-12-30T05:00:00.000Z",
+        attemptId: "att-1",
+        via: "attempt:outpost:out-1",
+        event: {
+          type: "toolStarted",
+          id: "step:spoof",
+          call: { title: "Spoofed", output: "secret-browser-dom" },
+          liveStep: { v: 1, stepId: "step:spoof", kind: "call_model" },
+        },
+      },
+      // Wrong version liveStep MUST be dropped!
+      {
+        seq: 2,
+        rev: 1,
+        kind: "agent",
+        at: "2026-12-30T05:00:01.000Z",
+        attemptId: "att-1",
+        via: "attempt:events:att-1",
+        event: {
+          type: "toolStarted",
+          id: "step:v2",
+          call: { title: "Future" },
+          liveStep: { v: 2, stepId: "step:v2", kind: "call_model" },
+        },
+      },
+      // Legitimate v1 liveStep from attempt:events MUST pass through with raw output/edits/extra fields stripped!
+      {
+        seq: 3,
+        rev: 1,
+        kind: "agent",
+        at: "2026-12-30T05:00:02.000Z",
+        attemptId: "att-1",
+        via: "attempt:events:att-1",
+        event: {
+          type: "toolStarted",
+          id: "step:ok",
+          call: {
+            id: "step:ok",
+            tool: "nam · read_facts",
+            kind: "read",
+            title: "Reading facts",
+            status: "running",
+            output: "RAW_INTERNAL_DUMP",
+            edits: [{ path: "/secret" }],
+          },
+          liveStep: {
+            v: 1,
+            stepId: "step:ok",
+            kind: "read_facts",
+            member: "nam",
+            extraUnsafeField: "LEAKED_INTERNAL_DATA",
+          },
+        },
+      },
+      {
+        seq: 4,
+        rev: 1,
+        kind: "agent",
+        at: "2026-12-30T05:00:03.000Z",
+        attemptId: "att-1",
+        via: "attempt:events:att-1",
+        event: {
+          type: "toolUpdated",
+          id: "step:ok",
+          update: {
+            title: "Read facts",
+            status: "completed",
+            output: "RAW_UPDATE_OUTPUT",
+          },
+          liveStep: {
+            v: 1,
+            stepId: "step:ok",
+            kind: "read_facts",
+            status: "done",
+            secretExtra: "SHOULD_BE_STRIPPED",
+          },
+        },
+      },
+    ];
+
+    const listed = listingOf({ task: baseTask, events: rawEvents, actions: [], attempts: [], drafts: [] });
+    expect(listed.events).toHaveLength(2);
+    const serialized = JSON.stringify(listed.events);
+    expect(serialized).not.toContain("secret-browser-dom");
+    expect(serialized).not.toContain("step:spoof");
+    expect(serialized).not.toContain("step:v2");
+    expect(serialized).not.toContain("RAW_INTERNAL_DUMP");
+    expect(serialized).not.toContain("RAW_UPDATE_OUTPUT");
+    expect(serialized).not.toContain("LEAKED_INTERNAL_DATA");
+    expect(serialized).not.toContain("SHOULD_BE_STRIPPED");
+    expect(serialized).not.toContain("/secret");
   });
 });

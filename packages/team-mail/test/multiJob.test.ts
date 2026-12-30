@@ -181,4 +181,60 @@ describe("multi-member job DAG orchestration (item 385d)", () => {
     expect(stopped.plan.parts.find((p) => p.partId === "ask")?.status).toBe("awaiting_owner");
     expect(stopped.plan.parts.find((p) => p.partId === "after")?.status).toBe("cancelled");
   });
+
+  it("does not cascade blocked from an already-done or blocked part, classifies mixed done+cancelled+blocked as partly, and sanitizes titles (H4 / M5 / M3)", () => {
+    const made = createMultiJobPlan(
+      "grp-edge",
+      [
+        { partId: "a", member: "ton", title: "Prices \u202Esecret=topsecret123", dependsOn: [] },
+        { partId: "b", member: "pim", title: "Promo post", dependsOn: ["a"] },
+        { partId: "c", member: "nam", title: "Customer note", dependsOn: [] },
+      ],
+      (s) => s.replace("topsecret123", "••••"),
+    );
+    expect(made.ok).toBe(true);
+    if (!made.ok) return;
+    // Control/bidi stripped and mask applied.
+    expect(made.plan.parts[0]?.title).toBe("Prices secret=••••");
+
+    // Complete `a` cleanly, then call failPart on already-done `a`: MUST NOT block `b`!
+    let plan = (startPart(made.plan, "a", "task-a", T0) as { ok: true; plan: typeof made.plan }).plan;
+    plan = completePart(plan, "a", T0 + 100);
+    const noopOnDone = failPart(plan, "a", "late_err", T0 + 200);
+    expect(noopOnDone.blockedPartIds).toEqual([]);
+    expect(noopOnDone.plan.parts.find((p) => p.partId === "b")?.status).toBe("pending");
+
+    // Now test failPart on an already-blocked part: MUST keep status "blocked" (not overwrite to "failed").
+    const chainPlan = createMultiJobPlan("grp-blocked-noop", [
+      { partId: "p1", member: "ton", title: "Step 1", dependsOn: [] },
+      { partId: "p2", member: "pim", title: "Step 2", dependsOn: ["p1"] },
+      { partId: "p3", member: "nam", title: "Step 3", dependsOn: ["p2"] },
+    ]);
+    if (!chainPlan.ok) return;
+    const p1Started = (startPart(chainPlan.plan, "p1", "t1", T0) as { ok: true; plan: typeof chainPlan.plan }).plan;
+    const afterP1Fail = failPart(p1Started, "p1", "budget", T0 + 100);
+    const afterP2Fail = failPart(afterP1Fail.plan, "p2", "other_err", T0 + 200);
+    expect(afterP2Fail.blockedPartIds).toEqual([]);
+    expect(afterP2Fail.plan.parts.find((p) => p.partId === "p2")?.status).toBe("blocked");
+
+    // Mixed terminal state { done: 1, cancelled: 1, blocked: 1, failed: 0, stopped: false } -> "partly".
+    const mixedPlan = createMultiJobPlan("grp-mixed", [
+      { partId: "ok", member: "ton", title: "Done part", dependsOn: [] },
+      { partId: "canc", member: "pim", title: "Cancelled part", dependsOn: [] },
+      { partId: "dep", member: "nam", title: "Waiting on canc", dependsOn: ["canc"] },
+    ]);
+    if (!mixedPlan.ok) return;
+    let mp = (startPart(mixedPlan.plan, "ok", "t-ok", T0) as { ok: true; plan: typeof mixedPlan.plan }).plan;
+    mp = completePart(mp, "ok", T0 + 50);
+    mp = (startPart(mp, "canc", "t-canc", T0 + 60) as { ok: true; plan: typeof mixedPlan.plan }).plan;
+    mp = failPart(mp, "canc", "member_paused", T0 + 100, "cancelled").plan;
+    expect(summarizeMultiJob(mp)).toMatchObject({
+      stage: "partly",
+      stopped: false,
+      done: 1,
+      cancelled: 1,
+      blocked: 1,
+      failed: 0,
+    });
+  });
 });

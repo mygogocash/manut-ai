@@ -7,6 +7,8 @@
 // the job runs (item 325b), and struck through if the job was stopped half-way; when absent, no later steps are guessed.
 // A job that waits for the owner's yes ends with that wait, since the runtime does say so (its stage is `proposed`).
 // Money is integer satang, written by job.ts.
+import { maskSecrets } from "@manut/mask-secrets";
+import { maskLiveStepText } from "../../../../packages/agent-events/src/liveSteps";
 import { t, type Key } from "../i18n";
 import type { JobPartState } from "../../../../packages/team-mail/src/multiJob";
 import type { Job, JobStage, TraceStep } from "../runtime/mission";
@@ -61,8 +63,21 @@ function isLiveTraceStep(step: Pick<TraceStep, "stepId" | "confirmedDone" | "liv
   return step.stepId !== undefined || step.confirmedDone !== undefined || step.live !== undefined;
 }
 
+function isConfirmedDoneStep(step: Pick<TraceStep, "result" | "confirmedDone" | "live">): boolean {
+  return (
+    step.result === "pass" &&
+    step.confirmedDone === true &&
+    step.live?.status !== "failed" &&
+    step.live?.status !== "stopped"
+  );
+}
+
+function isTerminalTraceStep(step: Pick<TraceStep, "result" | "confirmedDone" | "live">): boolean {
+  return isConfirmedDoneStep(step) || step.result === "fail" || step.result === "stopped" || step.result === "skipped";
+}
+
 /** Deduplicates live trace steps sharing a `stepId` (item 384b), keeping first-seen order and merging later updates
- *  without regressing a confirmed terminal step back to running. Legacy steps without a `stepId` pass through untouched. */
+ *  without regressing a confirmed terminal or waiting step back to running. Legacy steps without a `stepId` pass through untouched. */
 export function dedupeTraceSteps(trace: readonly TraceStep[]): TraceStep[] {
   const out: TraceStep[] = [];
   const indexById = new Map<string, number>();
@@ -78,9 +93,10 @@ export function dedupeTraceSteps(trace: readonly TraceStep[]): TraceStep[] {
       continue;
     }
     const prev = out[existingIdx];
-    const prevTerminal = prev.confirmedDone === true || prev.result === "fail" || prev.result === "stopped" || prev.result === "skipped";
-    if (prevTerminal) continue;
-    const nextTerminal = step.confirmedDone === true || step.result === "fail" || step.result === "stopped" || step.result === "skipped";
+    if (isTerminalTraceStep(prev)) continue;
+    const nextTerminal = isTerminalTraceStep(step);
+    // Never let a non-terminal running step overwrite an already-waiting step.
+    if (prev.live?.status === "waiting" && !nextTerminal && step.live?.status !== "waiting") continue;
     if (nextTerminal || step.live?.status === "waiting" || (step.ms >= 0 && prev.ms < 0)) {
       out[existingIdx] = { ...prev, ...step };
     }
@@ -89,13 +105,16 @@ export function dedupeTraceSteps(trace: readonly TraceStep[]): TraceStep[] {
 }
 
 function traceStepState(stage: JobStage, step: Pick<TraceStep, "result" | "stepId" | "confirmedDone" | "live">): StepState {
-  if (step.live?.status === "waiting") return "waiting";
+  // Terminal failure/stopped/skipped outcomes always take precedence over waiting.
   if (step.result === "fail") return "failed";
   if (step.result === "stopped") return "stopped";
   if (step.result === "skipped") return "skipped";
+  if (step.live?.status === "waiting") return "waiting";
   // Live service steps (item 384b) fail closed: a step NEVER shows done unless the service explicitly confirmed it.
   if (isLiveTraceStep(step)) {
-    if (step.result === "pass" && step.confirmedDone === true) return "done";
+    if (step.result === "pass" && step.confirmedDone === true && (step.live === undefined || step.live.status === "done")) {
+      return "done";
+    }
     if (stage === "proposed") return "waiting";
     if (CUT.has(stage) || jobEnded(stage)) return "stopped";
     return "current";
@@ -237,12 +256,17 @@ export interface MultiJobPartRow {
   readonly blockedBy?: string;
 }
 
+function safePartTitle(raw: string): string {
+  return maskLiveStepText(raw, { mask: maskSecrets, stripPii: true });
+}
+
 export function multiJobPartSteps(
   parts: readonly JobPartState[],
   memberLabel: (memberId: string) => string = (id) => id,
 ): MultiJobPartRow[] {
   const byId = new Map<string, JobPartState>(parts.map((p) => [p.partId, p]));
   return parts.map((part): MultiJobPartRow => {
+    const cleanTitle = safePartTitle(part.title);
     let state: StepState;
     let note: string | null = null;
     switch (part.status) {
@@ -262,7 +286,7 @@ export function multiJobPartSteps(
       case "blocked": {
         state = "stopped";
         const blocker = part.blockedBy ? byId.get(part.blockedBy) : undefined;
-        note = t("livestep.part.blocked", { what: blocker?.title ?? part.blockedBy ?? part.title });
+        note = t("livestep.part.blocked", { what: blocker ? safePartTitle(blocker.title) : safePartTitle(part.blockedBy ?? cleanTitle) });
         break;
       }
       case "cancelled":
@@ -278,7 +302,7 @@ export function multiJobPartSteps(
         if (firstUnfinishedDep) {
           note = t("livestep.part.waiting", {
             who: memberLabel(firstUnfinishedDep.member),
-            what: firstUnfinishedDep.title,
+            what: safePartTitle(firstUnfinishedDep.title),
           });
         }
         break;
@@ -287,7 +311,7 @@ export function multiJobPartSteps(
     return {
       partId: part.partId,
       member: part.member,
-      title: part.title,
+      title: cleanTitle,
       state,
       note,
       ...(part.blockedBy ? { blockedBy: part.blockedBy } : {}),

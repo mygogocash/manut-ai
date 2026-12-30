@@ -194,11 +194,16 @@ function traceStep(a: ShopAttempt, nowMs: number): TraceStep {
   };
 }
 
-/** Localized fallback label for one live worker step kind (item 384b). */
+/** Localized label for one live worker step (item 384b). Known step kinds always render in the
+ *  user's active locale (`livestep.kind.*`) rather than hardcoded English wire strings; wire
+ *  `detail`/`title` are used only as fallback for generic `"other"` steps. */
 function liveStepLabel(step: LiveStepRecord): string {
   if (step.reason && (step.status === "failed" || step.status === "stopped")) return plainStepReason(step.reason);
-  if (step.detail) return step.detail;
-  if (step.title && step.title !== step.kind) return step.title;
+  if (step.kind === "other") {
+    if (step.detail) return step.detail;
+    if (step.title && step.title !== step.kind) return step.title;
+    return t("livestep.kind.other");
+  }
   if (step.kind === "handoff" || step.kind === "ask_member") {
     return t(`livestep.kind.${step.kind}` as Key, { who: step.askedMember ? memberName(step.askedMember) : "" });
   }

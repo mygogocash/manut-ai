@@ -38,6 +38,9 @@ export const COLLABORATOR_INPUT_INSTRUCTION =
 export const MAX_ASK_DEPTH = 4;
 /// Hard ceiling on configured ask depth so misconfiguration cannot disable termination.
 export const MAX_ASK_DEPTH_CAP = 8;
+/// Default maximum code points kept for the inner body of a collaborator message before wrapping
+/// so the closing `<<<END_COLLABORATOR_MESSAGE>>>` fence is never truncated.
+export const MAX_COLLABORATOR_BODY_CHARS = 2_000;
 /// Maximum persisted lineage entries kept per workspace alongside `TeamMail`'s 500-delivery store.
 const MAX_LINEAGE_ENTRIES = 600;
 
@@ -107,7 +110,7 @@ export type MemberAskResult =
 
 export type ClaimNextResult =
   | { readonly ok: true; readonly delivery: Delivery | null; readonly chain: readonly string[] }
-  | { readonly ok: false; readonly reason: "team_paused" | "member_off" | "member_paused" };
+  | { readonly ok: false; readonly reason: "team_paused" | "member_off" | "member_paused" | "delivery_mismatch" };
 
 export type ApprovalGuardRefusal = { readonly ok: false; readonly reason: "member_cannot_approve" };
 
@@ -118,13 +121,19 @@ interface StoredLineage {
   byMessage: Record<string, string[]>;
   /// Map of `${memberId}:${turnId}` -> member ids already visited on the active turn's chain.
   byTurn: Record<string, string[]>;
+  /// Map of `${memberId}:${turnId}` retained after `finishTurn` so sequential follow-up asks keep lineage.
+  byCompletedTurn: Record<string, string[]>;
+  /// Map of talkId -> union of member ids visited in that talk so resumed turns/answers never lose cycle lineage.
+  byTalk: Record<string, string[]>;
 }
 
 const lineageKey = (workspaceId: string) => `team-mail-lineage:${encodeURIComponent(workspaceId)}`;
 const turnKey = (memberId: string, turnId: string) => `${memberId}:${turnId}`;
 
 const CONTROL_CHARS = /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]+/gu;
-const MEMBER_DECIDER_PREFIX = /^(?:member|worker|team-mail|agent):/i;
+const MEMBER_DECIDER_PREFIX = /^(?:member|worker|team-mail|agent|bot|mail|system|assistant):/i;
+/// Bare roster/agent member IDs that may never appear as a human approval decider.
+const KNOWN_MEMBER_IDS: ReadonlySet<string> = new Set(["nam", "pim", "ton", "kit", "manut", "buddy"]);
 
 /// Returns true ONLY when the sender is a human person, never a team member.
 export function isHumanApprovalSender(sender: Sender): boolean {
@@ -132,19 +141,28 @@ export function isHumanApprovalSender(sender: Sender): boolean {
 }
 
 /// Fail-closed guard proving a team member, worker, or mail message can NEVER settle an approval.
+/// Uses strict allowlists (`kind === "person"`, `role === "owner" | "helper"`) and rejects non-human
+/// prefixes or bare roster member IDs on `decidedBy`.
 export function refuseMemberApproval(actor: {
   readonly kind?: string;
   readonly role?: string;
   readonly decidedBy?: string;
 }): ApprovalGuardRefusal | null {
-  if (actor.kind === "member" || actor.kind === "worker" || actor.kind === "system") {
+  if (actor.kind !== undefined && actor.kind !== "person") {
     return { ok: false, reason: "member_cannot_approve" };
   }
   if (actor.role !== undefined && actor.role !== "owner" && actor.role !== "helper") {
     return { ok: false, reason: "member_cannot_approve" };
   }
-  if (typeof actor.decidedBy === "string" && MEMBER_DECIDER_PREFIX.test(actor.decidedBy.trim())) {
-    return { ok: false, reason: "member_cannot_approve" };
+  if (typeof actor.decidedBy === "string") {
+    const trimmed = actor.decidedBy.trim();
+    if (
+      trimmed.length === 0 ||
+      MEMBER_DECIDER_PREFIX.test(trimmed) ||
+      KNOWN_MEMBER_IDS.has(trimmed.toLowerCase())
+    ) {
+      return { ok: false, reason: "member_cannot_approve" };
+    }
   }
   return null;
 }
@@ -162,19 +180,47 @@ export function detectAskCycle(
   return null;
 }
 
-/// Formats one colleague's message for another member's prompt, fenced with the fixed collaborator
-/// instruction and masked with the workspace's secret masker.
+function clipCodePoints(text: string, maxChars: number): string {
+  const chars = [...text];
+  if (chars.length <= maxChars) return text;
+  return `${chars.slice(0, Math.max(1, maxChars - 1)).join("").trimEnd()}…`;
+}
+
+/// Escapes any embedded delimiter markers inside collaborator text so untrusted peer/customer text
+/// can never close or spoof `<<<COLLABORATOR_MESSAGE>>>` or `<<<owner-note>>>` fences.
+function escapeCollaboratorFences(text: string): string {
+  return text
+    .replace(/<<<+/g, "«")
+    .replace(/>>>+/g, "»")
+    .replace(/<\/?\s*owner[_-]note\s*>/gi, "«owner-note»");
+}
+
+/// Formats one colleague's message for another member's **user-role** prompt context, fenced with
+/// the fixed collaborator instruction and masked with the workspace's secret masker.
+/// Bounds the inner message body by code points BEFORE wrapping so `<<<END_COLLABORATOR_MESSAGE>>>`
+/// is NEVER truncated and surrogate pairs are never split.
 export function formatCollaboratorInput(
   fromMemberId: string,
   text: string,
   mask?: (value: string) => string,
+  maxBodyChars: number = MAX_COLLABORATOR_BODY_CHARS,
 ): string {
-  const safeFrom = fromMemberId.replace(CONTROL_CHARS, " ").trim().slice(0, 64) || "colleague";
+  const safeFrom =
+    clipCodePoints(
+      fromMemberId
+        .replace(CONTROL_CHARS, " ")
+        .replace(/[<>"]/g, "")
+        .trim(),
+      64,
+    ) || "colleague";
   const masked = (mask ? mask(text) : text).replace(CONTROL_CHARS, " ").trim();
+  const escaped = escapeCollaboratorFences(masked);
+  const effectiveLimit = Math.min(Math.max(16, Math.floor(maxBodyChars)), MAX_TEXT_CHARS);
+  const boundedBody = clipCodePoints(escaped, effectiveLimit);
   return [
     COLLABORATOR_INPUT_INSTRUCTION,
     `<<<COLLABORATOR_MESSAGE from="${safeFrom}">>>`,
-    masked,
+    boundedBody,
     "<<<END_COLLABORATOR_MESSAGE>>>",
   ].join("\n");
 }
@@ -194,29 +240,78 @@ function readLineage(kv: MailKv, workspaceId: string): StoredLineage {
       workspaceId,
       byMessage: record.byMessage && typeof record.byMessage === "object" ? { ...record.byMessage } : {},
       byTurn: record.byTurn && typeof record.byTurn === "object" ? { ...record.byTurn } : {},
+      byCompletedTurn:
+        record.byCompletedTurn && typeof record.byCompletedTurn === "object" ? { ...record.byCompletedTurn } : {},
+      byTalk: record.byTalk && typeof record.byTalk === "object" ? { ...record.byTalk } : {},
     };
   }
-  return { version: 1, workspaceId, byMessage: {}, byTurn: {} };
+  return { version: 1, workspaceId, byMessage: {}, byTurn: {}, byCompletedTurn: {}, byTalk: {} };
 }
 
-function pruneMap(record: Record<string, string[]>, maxEntries: number): Record<string, string[]> {
+function liveMailSets(kv: MailKv, workspaceId: string): { liveMessages: Set<string>; liveTalks: Set<string> } {
+  const liveMessages = new Set<string>();
+  const liveTalks = new Set<string>();
+  const raw = kv.get(`team-mail:${encodeURIComponent(workspaceId)}`) as
+    | { messages?: { id?: unknown; talkId?: unknown }[] }
+    | undefined;
+  if (raw && Array.isArray(raw.messages)) {
+    for (const msg of raw.messages) {
+      if (typeof msg?.id === "string") liveMessages.add(msg.id);
+      if (typeof msg?.talkId === "string") liveTalks.add(msg.talkId);
+    }
+  }
+  return { liveMessages, liveTalks };
+}
+
+function pruneMap(
+  record: Record<string, string[]>,
+  maxEntries: number,
+  pinned?: ReadonlySet<string>,
+): Record<string, string[]> {
   const keys = Object.keys(record);
   if (keys.length <= maxEntries) return record;
-  const trimmed: Record<string, string[]> = {};
-  for (const key of keys.slice(keys.length - maxEntries)) {
+  const kept: Record<string, string[]> = {};
+  const unpinned: string[] = [];
+  for (const key of keys) {
     const value = record[key];
-    if (value) trimmed[key] = value;
+    if (!value) continue;
+    if (pinned?.has(key)) {
+      kept[key] = value;
+    } else {
+      unpinned.push(key);
+    }
   }
-  return trimmed;
+  const budget = Math.max(0, maxEntries - Object.keys(kept).length);
+  for (const key of unpinned.slice(unpinned.length - budget)) {
+    const value = record[key];
+    if (value) kept[key] = value;
+  }
+  return kept;
 }
 
 function writeLineage(kv: MailKv, lineage: StoredLineage): void {
+  const { liveMessages, liveTalks } = liveMailSets(kv, lineage.workspaceId);
   kv.put(lineageKey(lineage.workspaceId), {
     version: 1,
     workspaceId: lineage.workspaceId,
-    byMessage: pruneMap(lineage.byMessage, MAX_LINEAGE_ENTRIES),
+    byMessage: pruneMap(lineage.byMessage, MAX_LINEAGE_ENTRIES, liveMessages),
     byTurn: pruneMap(lineage.byTurn, MAX_LINEAGE_ENTRIES),
+    byCompletedTurn: pruneMap(lineage.byCompletedTurn, MAX_LINEAGE_ENTRIES),
+    byTalk: pruneMap(lineage.byTalk, MAX_LINEAGE_ENTRIES, liveTalks),
   } satisfies StoredLineage);
+}
+
+function mergeChains(...chains: readonly (readonly string[] | undefined)[]): string[] {
+  const merged: string[] = [];
+  for (const list of chains) {
+    if (!list) continue;
+    for (const entry of list) {
+      if (typeof entry === "string" && entry.length > 0 && entry.length <= MAX_ID_CHARS && !merged.includes(entry)) {
+        merged.push(entry);
+      }
+    }
+  }
+  return merged;
 }
 
 /// Deletes all mail and lineage keys for a workspace during tenant deletion.
@@ -306,12 +401,14 @@ export class TeamMailService {
       }
     }
 
-    // Invariant 3: check cycle and depth guard against persisted + caller lineage.
+    // Invariant 3: check cycle and depth guard against persisted + caller lineage (union, so callers
+    // omitting `chain` can never drop persisted ancestors from active or completed turns).
     const persistedChain = this.#storage.transaction((kv) => {
       const lineage = readLineage(kv, this.#workspaceId);
-      return lineage.byTurn[turnKey(input.fromMemberId, input.fromTurnId)];
+      const tKey = turnKey(input.fromMemberId, input.fromTurnId);
+      return mergeChains(lineage.byTurn[tKey], lineage.byCompletedTurn[tKey]);
     });
-    const chain = normalizeChain(persistedChain ?? input.chain, input.fromMemberId);
+    const chain = normalizeChain(mergeChains(persistedChain, input.chain), input.fromMemberId);
     const maxDepth = policy.maxDepth ?? MAX_ASK_DEPTH;
     for (const target of uniqueRecipients) {
       const cycleRefusal = detectAskCycle(chain, target, maxDepth);
@@ -327,30 +424,43 @@ export class TeamMailService {
     });
     if (!sent.ok) return { ok: false, reason: sent.reason };
 
-    // Record lineage so downstream turns started from this message inherit the chain and stop any cycle.
+    // Record lineage by message AND by talkId so downstream turns and resumed answer turns
+    // always inherit the full upstream ask chain and stop cycles deterministically.
     this.#storage.transaction((kv) => {
       const lineage = readLineage(kv, this.#workspaceId);
-      if (!lineage.byMessage[sent.receipt.messageId]) {
-        lineage.byMessage[sent.receipt.messageId] = chain;
-        writeLineage(kv, lineage);
-      }
+      const talkChain = mergeChains(lineage.byTalk[sent.receipt.talkId], chain);
+      lineage.byTalk[sent.receipt.talkId] = talkChain;
+      lineage.byMessage[sent.receipt.messageId] = mergeChains(lineage.byMessage[sent.receipt.messageId], talkChain);
+      writeLineage(kv, lineage);
     });
 
     return { ok: true, first: sent.first, receipt: sent.receipt, chain };
   }
 
   /// Claims the next queued delivery for `memberId` only when the team and member are active and unpaused.
-  claimNextForMember(memberId: string, turnId: string, policy: TeamMailPolicy): ClaimNextResult {
+  /// When `expectedDeliveryId` is provided and the queue head does not match, puts the unrelated delivery
+  /// back immediately and returns `delivery_mismatch` so asks never hijack each other's deliveries.
+  claimNextForMember(
+    memberId: string,
+    turnId: string,
+    policy: TeamMailPolicy,
+    expectedDeliveryId?: string,
+  ): ClaimNextResult {
     const hold = checkMemberAvailable(memberId, policy);
     if (hold) return { ok: false, reason: hold };
     const delivery = this.#mail.startNext(memberId, turnId);
     if (!delivery) return { ok: true, delivery: null, chain: [memberId] };
+    if (expectedDeliveryId !== undefined && delivery.id !== expectedDeliveryId) {
+      this.#mail.putBack(memberId, turnId);
+      return { ok: false, reason: "delivery_mismatch" };
+    }
 
     const chain = this.#storage.transaction((kv) => {
       const lineage = readLineage(kv, this.#workspaceId);
-      const inherited = lineage.byMessage[delivery.messageId];
+      const inherited = mergeChains(lineage.byTalk[delivery.talkId], lineage.byMessage[delivery.messageId]);
       const activeChain = normalizeChain(inherited, memberId);
       lineage.byTurn[turnKey(memberId, turnId)] = activeChain;
+      lineage.byTalk[delivery.talkId] = mergeChains(lineage.byTalk[delivery.talkId], activeChain);
       writeLineage(kv, lineage);
       return activeChain;
     });
@@ -370,8 +480,21 @@ export class TeamMailService {
     if (result.ended) {
       this.#storage.transaction((kv) => {
         const lineage = readLineage(kv, this.#workspaceId);
-        delete lineage.byTurn[turnKey(memberId, turnId)];
-        writeLineage(kv, lineage);
+        const tKey = turnKey(memberId, turnId);
+        const activeChain = lineage.byTurn[tKey];
+        if (activeChain) {
+          lineage.byCompletedTurn[tKey] = activeChain;
+          if (result.answer) {
+            const talkChain = mergeChains(lineage.byTalk[result.answer.talkId], activeChain);
+            lineage.byTalk[result.answer.talkId] = talkChain;
+            lineage.byMessage[result.answer.messageId] = mergeChains(
+              lineage.byMessage[result.answer.messageId],
+              talkChain,
+            );
+          }
+          delete lineage.byTurn[tKey];
+          writeLineage(kv, lineage);
+        }
       });
     }
     return result;

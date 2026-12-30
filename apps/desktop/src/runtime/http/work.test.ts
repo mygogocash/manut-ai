@@ -391,5 +391,12 @@ describe("live step contract decoding on Connected jobs (item 384b)", () => {
       result: "stopped",
       confirmedDone: false,
     });
+
+    // Known step kinds render in the user's active locale instead of hardcoded English wire titles (M2 / M6).
+    setLang("th");
+    const thaiJob = jobOf(snap([liveTask]), "t1");
+    expect(thaiJob?.trace[0]?.found).toBe(t("livestep.kind.read_message"));
+    expect(thaiJob?.trace[1]?.found).toBe(t("livestep.kind.call_model"));
+    expect(thaiJob?.trace[0]?.found).not.toBe("Read customer message");
   });
 });

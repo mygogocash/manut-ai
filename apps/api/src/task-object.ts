@@ -48,6 +48,7 @@ import { drainTallies, enqueueTally, sentOf } from "./tally-queue";
 import { isRosterMember } from "./team-roster";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 import { tallyOutcome } from "@manut/member-grants";
+import { refuseMemberApproval } from "../../../packages/team-mail/src/service";
 import { actionHashable, payloadHash, requestHash } from "./task-hash";
 import {
   ALLOWANCE_ID,
@@ -1238,6 +1239,10 @@ export class TaskObject extends DurableObject {
         decidedBy.length > 128 || !isRole(role)) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
+    // Defense-in-depth at the authoritative DO boundary (item 385b): a team member, worker, or
+    // system actor can never settle an approval request directly against TaskObject.
+    const memberRefused = refuseMemberApproval({ role, decidedBy });
+    if (memberRefused) return Response.json({ error: memberRefused.reason }, { status: 403 });
     const loaded = await this.load();
     if (!loaded) return Response.json({ error: "not_found" }, { status: 404 });
     const removals = await this.removalsFor(request, loaded, requestId);
@@ -1564,16 +1569,23 @@ export class TaskObject extends DurableObject {
   /// (`approvedNotBegunSync`), so a pause never strands what the owner already approved either.
   private async endAttempt(request: Request, attemptId: string): Promise<Response> {
     if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
-    const parsed = await readJsonBody<{ fence?: unknown; outcome?: unknown; reason?: unknown; unlessWaiting?: unknown }>(
-      request, MAX_BODY_BYTES);
+    const parsed = await readJsonBody<{
+      fence?: unknown;
+      outcome?: unknown;
+      reason?: unknown;
+      unlessWaiting?: unknown;
+      events?: unknown;
+    }>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
-    const { fence, outcome, reason, unlessWaiting } = parsed.value;
+    const { fence, outcome, reason, unlessWaiting, events } = parsed.value;
     const waits = outcome === "awaiting_owner";
     if ((outcome !== "done" && outcome !== "failed" && outcome !== "cancelled" && !waits) ||
         (reason !== undefined && (outcome === "done" || waits || typeof reason !== "string" ||
           !REASON_CODE.test(reason))) ||
         (unlessWaiting !== undefined && (unlessWaiting !== true || outcome !== "cancelled")) ||
-        (fence !== undefined && typeof fence !== "string") || (waits && fence === undefined)) {
+        (fence !== undefined && typeof fence !== "string") || (waits && fence === undefined) ||
+        (events !== undefined && (fence === undefined || outcome !== "done" || !Array.isArray(events) ||
+          events.length > MAX_EVENTS_PER_REPORT || !events.every(isAgentEvent)))) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
@@ -1599,6 +1611,15 @@ export class TaskObject extends DurableObject {
       }
       if (unlessWaiting === true && this.approvedNotBegunSync(kv, attemptId, Date.now()).length > 0) {
         return { status: 409, body: { error: "approved_not_begun" } };
+      }
+      // Atomic closing events (e.g. step:handoff done, item 384b): committed only when finish("done") succeeds.
+      if (Array.isArray(events) && events.length > 0) {
+        this.appendEventsSync(kv, doc, events.map((event) => ({
+          kind: "agent" as const,
+          via: `attempt:events:${attemptId}`,
+          attemptId,
+          event,
+        })));
       }
       return { status: 200, body: this.closeAttemptSync(kv, doc, attempt, outcome, reason, nowS,
         `attempt:end:${attemptId}`) };

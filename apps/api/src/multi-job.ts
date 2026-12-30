@@ -12,6 +12,8 @@
 ///   `POST /v1/jobs/stop` — atomically marks the group stopped, cancels every pending/waiting/running
 ///   part, and calls `cancelAttempt` on every active task attempt in the group.
 
+import { maskSecrets } from "@manut/mask-secrets";
+import { maskLiveStepText } from "../../../packages/agent-events/src/liveSteps";
 import {
   awaitOwnerPart,
   completePart,
@@ -31,6 +33,7 @@ import { isValidTenant } from "./companies";
 import { cancelAttempt, workGate, type JobFlowEnv, type JobOptions, type Refused } from "./job-flow";
 import { readRoutines } from "./routine-setup";
 import { heldFor } from "./routine-store";
+import { isRosterMember } from "./team-roster";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 import { runWorker, taskTitle, type WorkerJob, type WorkerMember, type WorkerRun } from "./workers";
 
@@ -41,9 +44,34 @@ const enc = encodeURIComponent;
 const planKey = (tenant: string, groupId: string) => `multi-job:${enc(tenant)}:${enc(groupId)}`;
 const indexKey = (tenant: string) => `multi-job-index:${enc(tenant)}`;
 const taskMapKey = (tenant: string, taskId: string) => `multi-job-task:${enc(tenant)}:${enc(taskId)}`;
+const tombKey = (tenant: string) => `tomb:${tenant}`;
+
+const maskPartTitle = (title: string): string => maskLiveStepText(title, { mask: maskSecrets, stripPii: true });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isTerminalGroup(plan: MultiJobPlan | undefined): boolean {
+  if (!plan) return true;
+  return plan.parts.every(
+    (p) => p.status === "done" || p.status === "failed" || p.status === "blocked" || p.status === "cancelled",
+  );
+}
+
+function specsEqual(a: readonly JobPartSpec[], b: readonly JobPartSpec[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (!left || !right) return false;
+    if (left.partId !== right.partId || left.member !== right.member || left.title !== right.title) return false;
+    if (left.dependsOn.length !== right.dependsOn.length) return false;
+    const leftDeps = [...left.dependsOn].sort();
+    const rightDeps = [...right.dependsOn].sort();
+    if (leftDeps.some((dep, idx) => dep !== rightDeps[idx])) return false;
+  }
+  return true;
 }
 
 /// Wipes all multi-member job plans and task lookup keys for `tenant` inside `TenantObject`'s
@@ -62,26 +90,35 @@ export function wipeMultiJobTenant(storage: DurableObjectStorage, tenant: string
   storage.kv.delete(indexKey(tenant));
 }
 
-function saveGroupSync(storage: DurableObjectStorage, tenant: string, plan: MultiJobPlan): void {
+/// Persists `plan` while NEVER evicting active (`running` / `pending` / `waiting` / `awaiting_owner`)
+/// groups. Returns `false` if 100 active groups are simultaneously live and none is terminal (H4 / L2).
+function saveGroupSync(storage: DurableObjectStorage, tenant: string, plan: MultiJobPlan): boolean {
   const idxKey = indexKey(tenant);
   const existing = storage.kv.get<string[]>(idxKey) ?? [];
-  let nextIndex = existing.includes(plan.groupId) ? existing : [...existing, plan.groupId];
+  const nextIndex = existing.includes(plan.groupId) ? [...existing] : [...existing, plan.groupId];
   while (nextIndex.length > MAX_GROUPS_PER_TENANT) {
-    const oldest = nextIndex.shift();
-    if (!oldest) break;
-    const oldPlan = storage.kv.get<MultiJobPlan>(planKey(tenant, oldest));
+    const evictIdx = nextIndex.findIndex((id) => {
+      if (id === plan.groupId) return false;
+      const candidate = storage.kv.get<MultiJobPlan>(planKey(tenant, id));
+      return isTerminalGroup(candidate);
+    });
+    if (evictIdx === -1) return false;
+    const [evictedId] = nextIndex.splice(evictIdx, 1);
+    if (!evictedId) break;
+    const oldPlan = storage.kv.get<MultiJobPlan>(planKey(tenant, evictedId));
     if (oldPlan) {
       for (const part of oldPlan.parts) {
         if (part.taskId) storage.kv.delete(taskMapKey(tenant, part.taskId));
       }
     }
-    storage.kv.delete(planKey(tenant, oldest));
+    storage.kv.delete(planKey(tenant, evictedId));
   }
   storage.kv.put(idxKey, nextIndex);
   storage.kv.put(planKey(tenant, plan.groupId), plan);
   for (const part of plan.parts) {
     if (part.taskId) storage.kv.put(taskMapKey(tenant, part.taskId), plan.groupId);
   }
+  return true;
 }
 
 /// Internal `TenantObject` routes under `/multi-job/*` (requires `x-multi-job: 1`).
@@ -131,6 +168,7 @@ export async function multiJobTenantRoute(
         !isRecord(item) ||
         typeof item.partId !== "string" ||
         typeof item.member !== "string" ||
+        !isRosterMember(item.member) ||
         typeof item.title !== "string" ||
         !Array.isArray(item.dependsOn) ||
         !item.dependsOn.every((dep): dep is string => typeof dep === "string")
@@ -139,23 +177,35 @@ export async function multiJobTenantRoute(
       }
       specs.push({ partId: item.partId, member: item.member, title: item.title, dependsOn: item.dependsOn });
     }
-    const created = createMultiJobPlan(groupId, specs);
+    const created = createMultiJobPlan(groupId, specs, maskPartTitle);
     if (!created.ok) return Response.json({ ok: false, error: created.reason }, { status: 400 });
     const result = storage.transactionSync(() => {
+      if (storage.kv.get(tombKey(tenant)) !== undefined) {
+        return { ok: false as const, status: 404, error: "not_found" as const };
+      }
       const existing = storage.kv.get<MultiJobPlan>(planKey(tenant, groupId));
-      if (existing) return { ok: true as const, created: false, plan: existing };
-      saveGroupSync(storage, tenant, created.plan);
-      return { ok: true as const, created: true, plan: created.plan };
+      if (existing) {
+        if (!specsEqual(existing.parts, created.plan.parts)) {
+          return { ok: false as const, status: 409, error: "group_conflict" as const };
+        }
+        return { ok: true as const, status: 200, created: false, plan: existing };
+      }
+      if (!saveGroupSync(storage, tenant, created.plan)) {
+        return { ok: false as const, status: 409, error: "too_many_active_groups" as const };
+      }
+      return { ok: true as const, status: 200, created: true, plan: created.plan };
     });
-    return Response.json(result);
+    if (!result.ok) return Response.json({ ok: false, error: result.error }, { status: result.status });
+    return Response.json({ ok: true, created: result.created, plan: result.plan });
   }
 
   if (url.pathname === "/multi-job/start") {
     const { partId, taskId, nowMs } = body;
-    if (typeof partId !== "string" || typeof taskId !== "string" || typeof nowMs !== "number") {
+    if (typeof partId !== "string" || typeof taskId !== "string" || typeof nowMs !== "number" || !Number.isFinite(nowMs)) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     const updated = storage.transactionSync(() => {
+      if (storage.kv.get(tombKey(tenant)) !== undefined) return { ok: false as const, error: "not_found" as const };
       const existing = storage.kv.get<MultiJobPlan>(planKey(tenant, groupId));
       if (!existing) return { ok: false as const, error: "not_found" as const };
       const started = startPart(existing, partId, taskId, nowMs);
@@ -168,10 +218,11 @@ export async function multiJobTenantRoute(
 
   if (url.pathname === "/multi-job/complete") {
     const { partId, nowMs } = body;
-    if (typeof partId !== "string" || typeof nowMs !== "number") {
+    if (typeof partId !== "string" || typeof nowMs !== "number" || !Number.isFinite(nowMs)) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     const updated = storage.transactionSync(() => {
+      if (storage.kv.get(tombKey(tenant)) !== undefined) return null;
       const existing = storage.kv.get<MultiJobPlan>(planKey(tenant, groupId));
       if (!existing) return null;
       const next = completePart(existing, partId, nowMs);
@@ -183,10 +234,11 @@ export async function multiJobTenantRoute(
 
   if (url.pathname === "/multi-job/await-owner") {
     const { partId, nowMs } = body;
-    if (typeof partId !== "string" || typeof nowMs !== "number") {
+    if (typeof partId !== "string" || typeof nowMs !== "number" || !Number.isFinite(nowMs)) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     const updated = storage.transactionSync(() => {
+      if (storage.kv.get(tombKey(tenant)) !== undefined) return null;
       const existing = storage.kv.get<MultiJobPlan>(planKey(tenant, groupId));
       if (!existing) return null;
       const next = awaitOwnerPart(existing, partId, nowMs);
@@ -198,11 +250,12 @@ export async function multiJobTenantRoute(
 
   if (url.pathname === "/multi-job/fail") {
     const { partId, reason, nowMs, outcome } = body;
-    if (typeof partId !== "string" || typeof reason !== "string" || typeof nowMs !== "number") {
+    if (typeof partId !== "string" || typeof reason !== "string" || typeof nowMs !== "number" || !Number.isFinite(nowMs)) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     const kind = outcome === "cancelled" ? "cancelled" : "failed";
     const updated = storage.transactionSync(() => {
+      if (storage.kv.get(tombKey(tenant)) !== undefined) return null;
       const existing = storage.kv.get<MultiJobPlan>(planKey(tenant, groupId));
       if (!existing) return null;
       const propagated = failPart(existing, partId, reason, nowMs, kind);
@@ -214,10 +267,11 @@ export async function multiJobTenantRoute(
 
   if (url.pathname === "/multi-job/stop") {
     const { reason, nowMs } = body;
-    if (typeof reason !== "string" || typeof nowMs !== "number") {
+    if (typeof reason !== "string" || typeof nowMs !== "number" || !Number.isFinite(nowMs)) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     const updated = storage.transactionSync(() => {
+      if (storage.kv.get(tombKey(tenant)) !== undefined) return null;
       const existing = storage.kv.get<MultiJobPlan>(planKey(tenant, groupId));
       if (!existing) return null;
       const stopped = stopMultiJob(existing, reason, nowMs);
@@ -261,8 +315,13 @@ export interface MultiMemberStopResult {
   readonly plan: MultiJobPlan | null;
   readonly cancelledParts: readonly string[];
   readonly cancelledTasks: readonly string[];
+  readonly failedTasks: readonly string[];
   readonly superseded: number;
 }
+
+export type MultiJobLookupResult =
+  | { readonly ok: true; readonly found: { readonly groupId: string; readonly plan: MultiJobPlan } | null }
+  | { readonly ok: false; readonly error: "multi_job_unavailable" };
 
 async function multiCall<T>(
   env: Pick<TenantDataEnv, "TENANT">,
@@ -286,19 +345,22 @@ async function multiCall<T>(
   }
 }
 
-/// Looks up whether `taskOrGroupId` belongs to a multi-member job in `tenant`.
+/// Fail-closed lookup of whether `taskOrGroupId` belongs to a multi-member job in `tenant` (B2 / H4).
+/// Distinguishes "not a multi-member job" (`found: null`) from DO/transport errors (`ok: false`) so
+/// `POST /v1/jobs/stop` NEVER degrades silently to single-task Stop on a transient TenantObject fault.
 export async function lookupMultiJob(
   env: Pick<TenantDataEnv, "TENANT">,
   tenant: string,
   taskOrGroupId: string,
-): Promise<{ groupId: string; plan: MultiJobPlan } | null> {
+): Promise<MultiJobLookupResult> {
   const res = await multiCall<{ groupId: string | null; plan: MultiJobPlan | null }>(
     env,
     tenant,
     `/multi-job/lookup?tenant=${enc(tenant)}&id=${enc(taskOrGroupId)}`,
   );
-  if (!res || res.status !== 200 || !res.data.groupId || !res.data.plan) return null;
-  return { groupId: res.data.groupId, plan: res.data.plan };
+  if (!res || res.status !== 200) return { ok: false, error: "multi_job_unavailable" };
+  if (!res.data.groupId || !res.data.plan) return { ok: true, found: null };
+  return { ok: true, found: { groupId: res.data.groupId, plan: res.data.plan } };
 }
 
 /// Reads the persisted `MultiJobPlan` for `groupId`.
@@ -315,40 +377,56 @@ export async function readMultiMemberJob(
   return res && res.status === 200 ? res.data.plan : null;
 }
 
-/// Cancels any active attempt on `taskId`, tolerating tasks that never started or already finished.
+type CancelTaskOutcome =
+  | { readonly state: "cancelled"; readonly attemptId: string; readonly superseded: number; readonly keep?: "fenced" | "kept" | "unknown" }
+  | { readonly state: "not_running"; readonly superseded: 0 }
+  | { readonly state: "failed"; readonly error: string; readonly superseded: 0 };
+
+/// Cancels any active attempt on `taskId`, propagating real DO/cancellation failures fail-closed (B2).
 async function cancelTaskIfRunning(
   env: JobFlowEnv,
   tenant: string,
   taskId: string,
   actor: AuditActor,
-): Promise<{ cancelled: boolean; attemptId?: string; superseded: number; keep?: "fenced" | "kept" | "unknown" }> {
+): Promise<CancelTaskOutcome> {
   try {
     const currentRes = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(
       new Request("https://task/attempts/current", { headers: { "x-tenant": tenant, "x-control": "1" } }),
     );
+    if (currentRes.status === 404) {
+      await currentRes.body?.cancel();
+      return { state: "not_running", superseded: 0 };
+    }
     if (!currentRes.ok) {
       await currentRes.body?.cancel();
-      return { cancelled: false, superseded: 0 };
+      return { state: "failed", error: `task_http_${currentRes.status}`, superseded: 0 };
     }
     const current = await currentRes.json<{ attempt: { id: string } | null; running: boolean }>();
-    if (!current.running || !current.attempt) return { cancelled: false, superseded: 0 };
+    if (!current.running || !current.attempt) return { state: "not_running", superseded: 0 };
     const stopped = await cancelAttempt(env, tenant, taskId, current.attempt.id, actor);
-    if (!stopped.ok) return { cancelled: false, superseded: 0 };
+    if (!stopped.ok) {
+      if (stopped.error === "stale_attempt" || stopped.error === "not_found") {
+        return { state: "not_running", superseded: 0 };
+      }
+      return { state: "failed", error: stopped.error, superseded: 0 };
+    }
     return {
-      cancelled: true,
+      state: "cancelled",
       attemptId: stopped.attempt.id,
       superseded: stopped.superseded.length,
       keep: stopped.keep,
     };
   } catch {
-    return { cancelled: false, superseded: 0 };
+    return { state: "failed", error: "task_unavailable", superseded: 0 };
   }
 }
 
 /// Stops an entire multi-member job (by `groupId` or by any child part's `taskId`):
 /// 1. Atomically marks the group `stopped: true` in `TenantObject` and cancels every pending,
 ///    waiting, and running part so no new wave can ever start.
-/// 2. Cancels the live attempt of every running part task in the group via `cancelAttempt`.
+/// 2. Sweeps EVERY `cancelled` or `blocked` part's `taskId` (even on retry after `plan.stopped` is
+///    already true) and calls `cancelAttempt` on any running attempt, failing closed (`ok: false`)
+///    if any sibling cancellation fails while keeping `plan.stopped: true` durable for retry (B2).
 export async function stopMultiMemberJob(
   env: JobFlowEnv,
   tenant: string,
@@ -356,10 +434,19 @@ export async function stopMultiMemberJob(
   actor: AuditActor,
   reason = "owner_stopped",
 ): Promise<MultiMemberStopResult> {
-  const found = await lookupMultiJob(env, tenant, groupIdOrTaskId);
-  if (!found) {
-    return { ok: false, groupId: groupIdOrTaskId, plan: null, cancelledParts: [], cancelledTasks: [], superseded: 0 };
+  const lookup = await lookupMultiJob(env, tenant, groupIdOrTaskId);
+  if (!lookup.ok || !lookup.found) {
+    return {
+      ok: false,
+      groupId: groupIdOrTaskId,
+      plan: null,
+      cancelledParts: [],
+      cancelledTasks: [],
+      failedTasks: [],
+      superseded: 0,
+    };
   }
+  const found = lookup.found;
   const stoppedRes = await multiCall<{
     ok: true;
     plan: MultiJobPlan;
@@ -372,42 +459,57 @@ export async function stopMultiMemberJob(
     nowMs: Date.now(),
   });
   if (!stoppedRes || stoppedRes.status !== 200 || !stoppedRes.data.ok) {
-    return { ok: false, groupId: found.groupId, plan: found.plan, cancelledParts: [], cancelledTasks: [], superseded: 0 };
+    return {
+      ok: false,
+      groupId: found.groupId,
+      plan: found.plan,
+      cancelledParts: [],
+      cancelledTasks: [],
+      failedTasks: [],
+      superseded: 0,
+    };
   }
 
-  // Cancel every task that belonged to a cancelled part (and check any other part tasks still active).
+  // Sweep every task belonging to a cancelled or blocked part (including retries after plan.stopped
+  // is already true, so an orphan attempt can always be cancelled on retry).
   const taskIdsToCancel = new Set<string>(stoppedRes.data.cancelledTaskIds);
   for (const part of stoppedRes.data.plan.parts) {
-    if (part.status === "cancelled" && part.taskId) taskIdsToCancel.add(part.taskId);
+    if ((part.status === "cancelled" || part.status === "blocked") && part.taskId) {
+      taskIdsToCancel.add(part.taskId);
+    }
   }
 
   let superseded = 0;
   const cancelledTasks: string[] = [];
+  const failedTasks: string[] = [];
   await Promise.all(
     [...taskIdsToCancel].map(async (taskId) => {
       const res = await cancelTaskIfRunning(env, tenant, taskId, actor);
-      if (res.cancelled) {
+      if (res.state === "cancelled") {
         cancelledTasks.push(taskId);
         superseded += res.superseded;
+      } else if (res.state === "failed") {
+        failedTasks.push(taskId);
       }
     }),
   );
 
   return {
-    ok: true,
+    ok: failedTasks.length === 0,
     groupId: found.groupId,
     plan: stoppedRes.data.plan,
     cancelledParts: stoppedRes.data.cancelledPartIds,
     cancelledTasks,
+    failedTasks,
     superseded,
   };
 }
 
 /// Runs a multi-member job in topological waves on the live service:
-/// - Validates switches, consent, team/member pauses, and DAG acyclicity BEFORE creating any tasks.
-/// - Runs ready parts in parallel through `runWorker`.
-/// - Propagates any part failure/cancellation fail-closed to all waiting dependents (`blocked`).
-/// - Re-checks group stop state before every wave and cancels remaining parts if stopped mid-flight.
+/// - Validates switches, consent, roster membership, team/member pauses, and DAG acyclicity BEFORE creating any tasks.
+/// - Runs ready parts in parallel through `runWorker` with `partId` and Dekker `stopCheck` fencing.
+/// - Propagates any part failure/cancellation fail-closed to all waiting dependents (`blocked`), and
+///   fails closed (`503 multi_job_unavailable`) if any state-transition DO call fails (B2 / H4).
 export async function runMultiMemberJob(
   env: JobFlowEnv,
   input: MultiMemberJobInput,
@@ -420,8 +522,9 @@ export async function runMultiMemberJob(
   const routines = await readRoutines(env, tenant);
   if (!routines) return { ok: false, status: 503, error: "team_unavailable" };
 
-  // Pre-validate every participating member against team/member pauses before starting any part.
+  // Pre-validate every participating member against roster and team/member pauses before starting any part.
   for (const part of input.parts) {
+    if (!isRosterMember(part.member)) return { ok: false, status: 400, error: "invalid_member" };
     const hold = heldFor(routines.team, part.member);
     if (hold) return { ok: false, status: 409, error: hold };
   }
@@ -435,7 +538,7 @@ export async function runMultiMemberJob(
     dependsOn: part.dependsOn ?? [],
   }));
 
-  const validated = createMultiJobPlan(groupId, specs);
+  const validated = createMultiJobPlan(groupId, specs, maskPartTitle);
   if (!validated.ok) return { ok: false, status: 400, error: validated.reason };
 
   const created = await multiCall<{ ok: true; plan: MultiJobPlan } | { ok: false; error: string }>(
@@ -444,18 +547,27 @@ export async function runMultiMemberJob(
     "/multi-job/create",
     { tenant, groupId, parts: specs },
   );
-  if (!created || !created.data.ok) {
-    return { ok: false, status: created?.status ?? 503, error: created && !created.data.ok ? created.data.error : "multi_job_unavailable" };
+  if (!created || created.status !== 200 || !created.data.ok) {
+    return {
+      ok: false,
+      status: created?.status ?? 503,
+      error: created && !created.data.ok ? created.data.error : "multi_job_unavailable",
+    };
   }
 
   const partInputById = new Map<string, MultiMemberPartInput>(input.parts.map((p) => [p.partId, p]));
   const runs: Record<string, WorkerRun> = {};
   let plan: MultiJobPlan = created.data.plan;
 
+  const failClosedGroup = async (): Promise<Refused> => {
+    await stopMultiMemberJob(env, tenant, groupId, { kind: "system" }, "multi_job_unavailable").catch(() => undefined);
+    return { ok: false, status: 503, error: "multi_job_unavailable" };
+  };
+
   for (;;) {
     // Re-read authoritative plan from TenantObject so an external Stop immediately halts new waves.
     const latest = await readMultiMemberJob(env, tenant, groupId);
-    if (!latest) return { ok: false, status: 503, error: "multi_job_unavailable" };
+    if (!latest) return failClosedGroup();
     plan = latest;
     if (plan.stopped) break;
 
@@ -474,7 +586,7 @@ export async function runMultiMemberJob(
         "/multi-job/start",
         { tenant, groupId, partId: part.partId, taskId, nowMs: Date.now() },
       );
-      if (!started) return { ok: false, status: 503, error: "multi_job_unavailable" };
+      if (!started) return failClosedGroup();
       if (!started.data.ok) {
         if (started.data.plan) plan = started.data.plan;
         if (started.data.error === "stopped") break;
@@ -486,21 +598,48 @@ export async function runMultiMemberJob(
 
     if (startedParts.length === 0) break;
 
-    await Promise.all(
+    let transitionFailed = false;
+    await Promise.allSettled(
       startedParts.map(async ({ partId, taskId, spec }) => {
-        const beforeRun = await readMultiMemberJob(env, tenant, groupId);
-        if (beforeRun?.stopped) return;
-        const run = await runWorker(
-          env,
-          {
+        const stopCheck = async (): Promise<boolean> => {
+          const currentPlan = await readMultiMemberJob(env, tenant, groupId);
+          // Fail closed: if TenantObject cannot be read, do NOT launch or call the model.
+          if (!currentPlan || currentPlan.stopped) return true;
+          const currentPart = currentPlan.parts.find((p) => p.partId === partId);
+          return !currentPart || currentPart.status !== "running";
+        };
+
+        let run: WorkerRun;
+        try {
+          run = await runWorker(
+            env,
+            {
+              tenant,
+              member: spec.member,
+              job: spec.job,
+              startedBy: input.startedBy,
+              fresh: { taskId },
+              partId,
+              stopCheck,
+            },
+            options,
+          );
+        } catch {
+          const propagated = await multiCall<{ ok: true; plan: MultiJobPlan; cancelledTaskIds: string[] }>(
+            env,
             tenant,
-            member: spec.member,
-            job: spec.job,
-            startedBy: input.startedBy,
-            fresh: { taskId },
-          },
-          options,
-        );
+            "/multi-job/fail",
+            { tenant, groupId, partId, reason: "worker_exception", nowMs: Date.now(), outcome: "failed" },
+          );
+          if (!propagated || propagated.status !== 200 || !propagated.data.ok) {
+            transitionFailed = true;
+            return;
+          }
+          for (const cancelId of propagated.data.cancelledTaskIds) {
+            await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
+          }
+          return;
+        }
         runs[partId] = run;
 
         if (!run.ok) {
@@ -510,21 +649,39 @@ export async function runMultiMemberJob(
             "/multi-job/fail",
             { tenant, groupId, partId, reason: run.error, nowMs: Date.now(), outcome: "failed" },
           );
-          if (propagated?.data.ok) {
-            for (const cancelId of propagated.data.cancelledTaskIds) {
-              await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
-            }
+          if (!propagated || propagated.status !== 200 || !propagated.data.ok) {
+            transitionFailed = true;
+            return;
+          }
+          for (const cancelId of propagated.data.cancelledTaskIds) {
+            await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
           }
           return;
         }
 
         if (run.outcome === "done") {
-          await multiCall(env, tenant, "/multi-job/complete", { tenant, groupId, partId, nowMs: Date.now() });
+          const doneRes = await multiCall<{ ok: true; plan: MultiJobPlan }>(env, tenant, "/multi-job/complete", {
+            tenant,
+            groupId,
+            partId,
+            nowMs: Date.now(),
+          });
+          if (!doneRes || doneRes.status !== 200 || !doneRes.data.ok) {
+            transitionFailed = true;
+          }
           return;
         }
 
         if (run.outcome === "asked") {
-          await multiCall(env, tenant, "/multi-job/await-owner", { tenant, groupId, partId, nowMs: Date.now() });
+          const askRes = await multiCall<{ ok: true; plan: MultiJobPlan }>(env, tenant, "/multi-job/await-owner", {
+            tenant,
+            groupId,
+            partId,
+            nowMs: Date.now(),
+          });
+          if (!askRes || askRes.status !== 200 || !askRes.data.ok) {
+            transitionFailed = true;
+          }
           return;
         }
 
@@ -536,16 +693,21 @@ export async function runMultiMemberJob(
           "/multi-job/fail",
           { tenant, groupId, partId, reason: run.reason, nowMs: Date.now(), outcome },
         );
-        if (propagated?.data.ok) {
-          for (const cancelId of propagated.data.cancelledTaskIds) {
-            await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
-          }
+        if (!propagated || propagated.status !== 200 || !propagated.data.ok) {
+          transitionFailed = true;
+          return;
+        }
+        for (const cancelId of propagated.data.cancelledTaskIds) {
+          await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
         }
       }),
     );
+
+    if (transitionFailed) return failClosedGroup();
   }
 
-  const finalPlan = (await readMultiMemberJob(env, tenant, groupId)) ?? plan;
+  const finalPlan = await readMultiMemberJob(env, tenant, groupId);
+  if (!finalPlan) return failClosedGroup();
   return {
     ok: true,
     groupId,

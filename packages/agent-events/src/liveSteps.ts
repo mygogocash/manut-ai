@@ -243,7 +243,8 @@ const INLINE_WHOLE_SECRET_PATTERNS: readonly RegExp[] = [
   /\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{12,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi,
 ];
-const INLINE_KEY_VALUE_SECRET_RE = /\b(token|password|passwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*[^\s,;'"`]{4,}/gi;
+const INLINE_KEY_VALUE_SECRET_RE =
+  /(?:["'])?\b(token|password|passwd|secret|api[_-]?key|access[_-]?token)(?:["'])?\s*[:=]\s*(?:["']([^"'\r\n]{4,})["']|([^\s,;'"`]{4,}))/gi;
 
 /// PII patterns redacted from step text: emails, Thai/international phone numbers, Thai 13-digit
 /// national IDs, and 13-19 digit payment cards (Luhn-checked). Written without regex lookbehinds
@@ -291,22 +292,36 @@ function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const MAX_CUSTOMER_TEXTS = 32;
+const MAX_CUSTOMER_TEXT_CHARS = 4096;
+const MIN_CUSTOMER_CLAUSE_CHARS = 8;
+
 function maskCustomerFragments(text: string, customerTexts: readonly string[]): string {
-  let out = text;
-  for (const raw of customerTexts) {
+  const fragments = new Set<string>();
+  for (const raw of customerTexts.slice(0, MAX_CUSTOMER_TEXTS)) {
     if (typeof raw !== "string") continue;
-    const fragments = new Set<string>();
-    const whole = raw.trim();
+    const bounded = raw.length > MAX_CUSTOMER_TEXT_CHARS ? raw.slice(0, MAX_CUSTOMER_TEXT_CHARS) : raw;
+    const whole = bounded.trim();
     if (whole.length >= 3) fragments.add(whole);
-    for (const line of raw.split(/\r?\n/)) {
+    for (const line of bounded.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (trimmed.length >= 3) fragments.add(trimmed);
+      // Extract meaningful punctuation-delimited clauses (e.g., an address or request excerpt)
+      // without matching short common words.
+      for (const clause of trimmed.split(/[.!?;:,|()[\]{}"'`]+/)) {
+        const cleaned = clause.trim();
+        if (cleaned.replace(/\s+/g, "").length >= MIN_CUSTOMER_CLAUSE_CHARS) {
+          fragments.add(cleaned);
+        }
+      }
     }
-    for (const fragment of fragments) {
-      const normalized = fragment.replace(/\s+/g, " ");
-      const pattern = new RegExp(escapeRegExp(normalized).replace(/\\ /g, "\\s+"), "gi");
-      out = out.replace(pattern, LIVE_STEP_MASK);
-    }
+  }
+  const ordered = [...fragments].sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const fragment of ordered) {
+    const normalized = fragment.replace(/\s+/g, " ");
+    const pattern = new RegExp(escapeRegExp(normalized).replace(/ +/g, "\\s+"), "gi");
+    out = out.replace(pattern, LIVE_STEP_MASK);
   }
   return out;
 }
@@ -320,9 +335,22 @@ function clipChars(text: string, maxChars: number): string {
 /// Masks secrets, customer words, and personal identifiers out of any step text field, bounding
 /// length and stripping control/bidi characters.
 export function maskLiveStepText(text: string, options: LiveStepMaskOptions = {}): string {
-  let out = options.mask ? options.mask(text) : text;
+  let out = text;
+  // Run customer-fragment masking BEFORE options.mask so customer prose that also contains a
+  // secret still matches verbatim/normalized fragments before secret tokens are rewritten.
   if (options.customerTexts && options.customerTexts.length > 0) {
     out = maskCustomerFragments(out, options.customerTexts);
+  }
+  if (options.mask) {
+    out = options.mask(out);
+    // Also match masked variants of customerTexts in case `text` arrived already pre-masked.
+    if (options.customerTexts && options.customerTexts.length > 0) {
+      const maskedCustomerTexts = options.customerTexts
+        .slice(0, MAX_CUSTOMER_TEXTS)
+        .filter((s): s is string => typeof s === "string")
+        .map((s) => options.mask!(s));
+      out = maskCustomerFragments(out, maskedCustomerTexts);
+    }
   }
   for (const pattern of INLINE_WHOLE_SECRET_PATTERNS) {
     out = out.replace(pattern, LIVE_STEP_MASK);
@@ -540,12 +568,13 @@ export function decodeLiveStepEvent(rawEvent: unknown, maskOptions?: LiveStepMas
   if (!isObject(rawEvent)) return null;
   const type = readString(rawEvent, "type");
   if (type !== "toolStarted" && type !== "toolUpdated") return null;
-  const wireId = safeId(readValue(rawEvent, "id"));
+  const rawWireId = readValue(rawEvent, "id");
+  const wireId = safeId(rawWireId);
   const rawMeta = readValue(rawEvent, "liveStep");
   const meta = decodeMeta(rawMeta, wireId ?? "");
   if (!meta) return null;
-  // Require wire id to match liveStep.stepId when both are present so spoofed mismatches fail closed.
-  if (wireId && wireId !== meta.stepId) return null;
+  // Fail closed whenever rawEvent.id is present (even if malformed) and does not match liveStep.stepId.
+  if (rawWireId !== undefined && wireId !== meta.stepId) return null;
 
   if (type === "toolStarted") {
     const call = decodeToolCall(readValue(rawEvent, "call"));
@@ -576,12 +605,12 @@ export function decodeLiveStepEvent(rawEvent: unknown, maskOptions?: LiveStepMas
   if (declaredStatus === "done" && update.status === "completed" && update.cutOff !== true) {
     status = "done";
     serviceConfirmedDone = true;
-  } else if (declaredStatus === "waiting") {
-    status = "waiting";
   } else if (declaredStatus === "stopped" || update.cutOff === true) {
     status = "stopped";
   } else if (declaredStatus === "failed" || update.status === "failed" || update.status === "declined") {
     status = "failed";
+  } else if (declaredStatus === "waiting") {
+    status = "waiting";
   } else {
     // Unknown or missing status fails closed to running (never done).
     status = "running";
@@ -644,7 +673,7 @@ function mergeMeta(target: MutableStep, meta: LiveStepMeta): void {
   if (meta.member && !target.member) target.member = meta.member;
   if (meta.page && !target.page) target.page = meta.page;
   if (meta.refId && !target.refId) target.refId = meta.refId;
-  if (meta.sources && meta.sources.length > 0) target.sources = meta.sources;
+  if (meta.sources && meta.sources.length > 0 && !target.sources) target.sources = meta.sources;
   if (meta.customerMasked) target.customerMasked = true;
   if (meta.reason && !target.reason) target.reason = meta.reason;
   if (meta.costSatang !== undefined && target.costSatang === null) target.costSatang = meta.costSatang;
@@ -702,20 +731,28 @@ export function foldLiveSteps(entries: readonly FoldLiveStepsEntry[], options: F
     }
 
     current.eventCount += 1;
-    mergeMeta(current, decoded.meta);
 
     if (decoded.phase === "started") {
-      // Idempotent duplicate start or late start after end: keep original start time and never regress terminal state.
+      // Idempotent duplicate start or late start after end: keep original start time and never
+      // mutate or regress an already-settled terminal step.
       const startTs = decoded.startedAt ?? eventAt;
       if (!current.startedAt && startTs !== undefined) current.startedAt = startTs;
-      if (current.title === current.kind && decoded.title) current.title = decoded.title;
-      if (!current.detail && decoded.detail) current.detail = decoded.detail;
+      if (!isTerminalStatus(current.status)) {
+        mergeMeta(current, decoded.meta);
+        if (current.title === current.kind && decoded.title) current.title = decoded.title;
+        if (!current.detail && decoded.detail) current.detail = decoded.detail;
+      }
       continue;
     }
 
-    // End event: settle-once for terminal statuses so duplicate end reports are idempotent.
+    // End event: settle-once guard MUST run BEFORE mergeMeta so late conflicting or duplicate end
+    // reports never pollute a settled step's reason, sources, title, or detail.
     if (isTerminalStatus(current.status)) continue;
 
+    // Never regress a waiting step back to running on an unknown end status.
+    if (current.status === "waiting" && decoded.status === "running") continue;
+
+    mergeMeta(current, decoded.meta);
     current.status = decoded.status;
     current.serviceConfirmedDone = decoded.serviceConfirmedDone;
     if (decoded.title) current.title = decoded.title;

@@ -10,7 +10,7 @@ export const livestep: Record<keyof typeof en, string> = {
   "livestep.kind.save_draft": "กำลังบันทึกร่าง",
   "livestep.kind.save_made": "กำลังบันทึกลงผลงาน",
   "livestep.kind.ask_approval": "กำลังขออนุมัติจากคุณ",
-  "livestep.kind.handoff": "ส่งต่อให้ {who}",
+  "livestep.kind.handoff": "กำลังส่งต่อให้ {who}",
   "livestep.kind.ask_member": "กำลังถาม {who}",
   "livestep.kind.other": "กำลังทำขั้นตอนหนึ่ง",
   "livestep.part.waiting": "จะเริ่มเมื่อ {who} ทำ {what} เสร็จ",

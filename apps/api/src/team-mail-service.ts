@@ -50,6 +50,7 @@ export { COLLABORATOR_INPUT_INSTRUCTION, TEAM_MAIL_TOOLS, formatCollaboratorInpu
 
 const MAX_BODY_BYTES = 64 * 1024;
 const enc = encodeURIComponent;
+const tombKey = (tenant: string) => `tomb:${tenant}`;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -119,6 +120,10 @@ export async function teamMailTenantRoute(
     return Response.json({ error: "invalid_request" }, { status: 400 });
   }
   const tenant = body.tenant;
+  // Post-wipe guard (L1): deleted tenants refuse late writes atomically.
+  if (storage.kv.get(tombKey(tenant)) !== undefined) {
+    return Response.json({ error: "not_found" }, { status: 404 });
+  }
   const service = new TeamMailService(mailStorage, tenant);
 
   if (url.pathname === "/team-mail/ask") {
@@ -133,6 +138,13 @@ export async function teamMailTenantRoute(
     ) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
+    // Fail closed on malformed approval fields instead of silently stripping them (H3 / M4).
+    if (approvalRequestId !== undefined && typeof approvalRequestId !== "string") {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    if (purpose !== undefined && purpose !== "question" && purpose !== "approval_decision") {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
     const safeChain = Array.isArray(chain) ? chain.filter((c): c is string => typeof c === "string") : undefined;
     const result = service.askMember(
       {
@@ -142,20 +154,31 @@ export async function teamMailTenantRoute(
         to,
         text,
         ...(safeChain ? { chain: safeChain } : {}),
-        ...(typeof approvalRequestId === "string" ? { approvalRequestId } : {}),
-        ...(purpose === "question" || purpose === "approval_decision" ? { purpose } : {}),
+        ...(approvalRequestId !== undefined ? { approvalRequestId } : {}),
+        ...(purpose !== undefined ? { purpose } : {}),
       },
       policyFromStorage(storage, tenant),
     );
-    return Response.json(result, { status: result.ok ? 200 : 409 });
+    return Response.json(result, {
+      status: result.ok ? 200 : result.reason === "member_cannot_approve" ? 403 : 409,
+    });
   }
 
   if (url.pathname === "/team-mail/start") {
-    const { memberId, turnId } = body;
-    if (!isWorkerMember(memberId) || typeof turnId !== "string") {
+    const { memberId, turnId, expectedDeliveryId } = body;
+    if (
+      !isWorkerMember(memberId) ||
+      typeof turnId !== "string" ||
+      (expectedDeliveryId !== undefined && (typeof expectedDeliveryId !== "string" || expectedDeliveryId.length === 0))
+    ) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
-    const claimed = service.claimNextForMember(memberId, turnId, policyFromStorage(storage, tenant));
+    const claimed = service.claimNextForMember(
+      memberId,
+      turnId,
+      policyFromStorage(storage, tenant),
+      expectedDeliveryId,
+    );
     return Response.json(claimed, { status: claimed.ok ? 200 : 409 });
   }
 
@@ -216,7 +239,9 @@ export type ColleagueAskResult =
       readonly ok: true;
       readonly outcome: "answered";
       readonly mailMessageId: string;
+      readonly talkId: string;
       readonly deliveryId: string;
+      readonly toTurnId: string;
       readonly taskId: string;
       readonly answer: string;
       readonly chain: readonly string[];
@@ -225,7 +250,9 @@ export type ColleagueAskResult =
       readonly ok: true;
       readonly outcome: "asked";
       readonly mailMessageId: string;
+      readonly talkId: string;
       readonly deliveryId: string;
+      readonly toTurnId: string;
       readonly taskId: string;
       readonly requestId: string;
       readonly kind: string;
@@ -328,6 +355,15 @@ export async function askColleague(
     });
   };
 
+  const cancelQueuedDelivery = async () => {
+    if (!deliveryId) return;
+    await mailCall(env, input.tenant, "/team-mail/cancel", {
+      tenant: input.tenant,
+      memberId: input.toMember,
+      deliveryId,
+    });
+  };
+
   const closeAskingStep = async (status: "done" | "failed" | "waiting", reason?: string) => {
     if (!input.fromPort) return;
     await input.fromPort.report([
@@ -347,32 +383,46 @@ export async function askColleague(
     ]);
   };
 
-  // Claim delivery for the asked member (re-checks pauses in the same DO).
+  // Claim the exact deliveryId enqueued above (re-checks pauses in the same DO; never pops an unrelated head).
   const toTurnId = `mail-turn-${crypto.randomUUID()}`;
-  const claimed = await mailCall<{ ok: true; delivery: { id: string; text: string } | null; chain: string[] } | { ok: false; reason: string }>(
-    env,
-    input.tenant,
-    "/team-mail/start",
-    { tenant: input.tenant, memberId: input.toMember, turnId: toTurnId },
-  );
+  const claimed = await mailCall<
+    { ok: true; delivery: { id: string; text: string; talkId: string } | null; chain: string[] } | { ok: false; reason: string }
+  >(env, input.tenant, "/team-mail/start", {
+    tenant: input.tenant,
+    memberId: input.toMember,
+    turnId: toTurnId,
+    ...(deliveryId ? { expectedDeliveryId: deliveryId } : {}),
+  });
   if (!claimed) {
+    await cancelQueuedDelivery();
     await closeAskingStep("failed", "mail_unavailable");
     return { ok: false, status: 503, error: "mail_unavailable" };
   }
   if (!claimed.data.ok) {
+    await cancelQueuedDelivery();
     await closeAskingStep("failed", claimed.data.reason);
     return { ok: false, status: 409, error: claimed.data.reason };
   }
   if (!claimed.data.delivery) {
+    await cancelQueuedDelivery();
     await closeAskingStep("failed", "delivery_unavailable");
     return { ok: false, status: 409, error: "delivery_unavailable" };
   }
 
-  await mailCall(env, input.tenant, "/team-mail/running", {
+  // Verify delivery transitioned to `running` BEFORE spending any model budget (M4).
+  const markedRunning = await mailCall<{ running: boolean }>(env, input.tenant, "/team-mail/running", {
     tenant: input.tenant,
     memberId: input.toMember,
     turnId: toTurnId,
   });
+  if (!markedRunning || markedRunning.status !== 200 || markedRunning.data.running !== true) {
+    await finishDelivery(toTurnId, { status: "failed", reason: "mail_unavailable" });
+    await cancelQueuedDelivery();
+    await closeAskingStep("failed", "mail_unavailable");
+    return { ok: false, status: 503, error: "mail_unavailable" };
+  }
+
+  const talkId = claimed.data.delivery.talkId;
 
   // Strict power check: the asked member answers ONLY under its own powers.
   if (!memberOwnsJob(input.toMember, input.job)) {
@@ -388,8 +438,8 @@ export async function askColleague(
     return { ok: false, status: 403, error: "not_allowed_for_member" };
   }
 
-  // Fence colleague input so it is treated strictly as collaborator input, never system instructions.
-  const fencedWords = formatCollaboratorInput(input.fromMember, claimed.data.delivery.text, maskSecrets);
+  // Pass colleague text through the dedicated untrusted user-role collaboratorNote channel — NEVER
+  // via `asked` / `ownerAsk` (system prompt) and NEVER with `x-asked: 1` (B1 / H1).
   const workerResult: WorkerRun = await runWorker(
     env,
     {
@@ -397,7 +447,13 @@ export async function askColleague(
       member: input.toMember,
       job: input.job,
       startedBy: input.startedBy,
-      asked: { words: fencedWords.slice(0, 500) },
+      collaboratorNote: {
+        fromMember: input.fromMember,
+        text: claimed.data.delivery.text,
+        mailTurnId: toTurnId,
+        talkId,
+        chain: claimed.data.chain,
+      },
       quiet: true,
     },
     options,
@@ -417,7 +473,9 @@ export async function askColleague(
       ok: true,
       outcome: "answered",
       mailMessageId,
+      talkId,
       deliveryId,
+      toTurnId,
       taskId: workerResult.taskId,
       answer: answerText,
       chain: claimed.data.chain,
@@ -435,7 +493,9 @@ export async function askColleague(
       ok: true,
       outcome: "asked",
       mailMessageId,
+      talkId,
       deliveryId,
+      toTurnId,
       taskId: workerResult.taskId,
       requestId: workerResult.requestId,
       kind: workerResult.kind,

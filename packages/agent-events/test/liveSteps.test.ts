@@ -81,8 +81,19 @@ describe("live step wire contract (item 384b)", () => {
       { attemptId: "att-1", at: T1, event: end },
       // Late duplicate start after end must not duplicate or regress terminal done state.
       { attemptId: "att-1", at: T2, event: start },
-      // Late conflicting end after done must not overwrite the settled verdict.
-      { attemptId: "att-1", at: T2, event: buildLiveStepEnd({ stepId: "step:call_model", kind: "call_model", status: "failed", reason: "late_noise", endedAt: T2 }) },
+      // Late conflicting end after done must not overwrite the settled verdict or pollute reason/sources.
+      {
+        attemptId: "att-1",
+        at: T2,
+        event: buildLiveStepEnd({
+          stepId: "step:call_model",
+          kind: "call_model",
+          status: "failed",
+          reason: "late_noise",
+          sources: [{ kind: "facts", lineIds: ["polluted-fact"], masked: true }],
+          endedAt: T2,
+        }),
+      },
     ]);
 
     expect(folded).toHaveLength(1);
@@ -97,6 +108,8 @@ describe("live step wire contract (item 384b)", () => {
       tokens: 420,
       eventCount: 6,
     });
+    expect(folded[0]?.reason).toBeUndefined();
+    expect(folded[0]?.sources).toBeUndefined();
   });
 
   it("keeps same stepId across different attempts distinct", () => {
@@ -197,7 +210,7 @@ describe("live step wire contract (item 384b)", () => {
     expect(serialized).not.toContain("user@example.com");
   });
 
-  it("rejects mismatched wire id and liveStep.stepId fail-closed", () => {
+  it("rejects mismatched or malformed wire id and handles waiting/cutOff precedence fail-closed", () => {
     const mismatched = {
       type: "toolStarted",
       id: "step:one",
@@ -205,5 +218,81 @@ describe("live step wire contract (item 384b)", () => {
       liveStep: { v: LIVE_STEP_VERSION, stepId: "step:two", kind: "read_facts" },
     };
     expect(decodeLiveStepEvent(mismatched)).toBeNull();
+
+    // Malformed wire id must fail closed rather than bypassing the mismatch check (M3).
+    const malformedWireId = {
+      type: "toolStarted",
+      id: "bad id with spaces!",
+      call: { kind: "read", title: "Read", output: "", status: "running", edits: [], startedAt: T0 },
+      liveStep: { v: LIVE_STEP_VERSION, stepId: "step:two", kind: "read_facts" },
+    };
+    expect(decodeLiveStepEvent(malformedWireId)).toBeNull();
+
+    // cutOff=true and failed take precedence over declared status="waiting" (L1 / M3).
+    const cutOffWaiting = {
+      type: "toolUpdated",
+      id: "step:w1",
+      update: { status: "running", cutOff: true },
+      liveStep: { v: LIVE_STEP_VERSION, stepId: "step:w1", kind: "ask_approval", status: "waiting" },
+    };
+    expect(decodeLiveStepEvent(cutOffWaiting)).toMatchObject({ status: "stopped", serviceConfirmedDone: false });
+
+    const failedWaiting = {
+      type: "toolUpdated",
+      id: "step:w2",
+      update: { status: "failed" },
+      liveStep: { v: LIVE_STEP_VERSION, stepId: "step:w2", kind: "ask_approval", status: "waiting" },
+    };
+    expect(decodeLiveStepEvent(failedWaiting)).toMatchObject({ status: "failed", serviceConfirmedDone: false });
+
+    // Unknown end status never regresses a waiting step back to running (M3).
+    const waitingFold = foldLiveSteps([
+      {
+        attemptId: "att-1",
+        at: T0,
+        event: buildLiveStepStart({ stepId: "step:wait", kind: "ask_approval", title: "Ask", startedAt: T0 }),
+      },
+      {
+        attemptId: "att-1",
+        at: T1,
+        event: buildLiveStepEnd({ stepId: "step:wait", kind: "ask_approval", status: "waiting", endedAt: T1 }),
+      },
+      {
+        attemptId: "att-1",
+        at: T2,
+        event: {
+          type: "toolUpdated",
+          id: "step:wait",
+          update: { status: "running" },
+          liveStep: { v: LIVE_STEP_VERSION, stepId: "step:wait", kind: "ask_approval", status: "mystery_state" },
+        },
+      },
+    ]);
+    expect(waitingFold[0]).toMatchObject({ status: "waiting", serviceConfirmedDone: false });
+  });
+
+  it("masks customer prose containing secrets, multi-space wraps, clause excerpts, and quoted JSON secrets (H1 / M2)", () => {
+    // No comma separating prose and secret: if options.mask ran BEFORE maskCustomerFragments,
+    // rewriting abc12345 -> •••• would break matching of the customer string and leak Sukhumvit!
+    const customerWithSecret = "Deliver to 99 Sukhumvit Soi 11 token=abc12345";
+    const fakeSecretMasker = (s: string) => s.replace(/abc12345/g, "••••");
+    const maskedWithExternal = maskLiveStepText(`Note: ${customerWithSecret}`, {
+      mask: fakeSecretMasker,
+      customerTexts: [customerWithSecret],
+    });
+    expect(maskedWithExternal).not.toContain("Sukhumvit");
+    expect(maskedWithExternal).not.toContain("abc12345");
+
+    // Multi-space / newline-wrapped customer text and extracted comma-delimited clauses still match.
+    const wrapped = maskLiveStepText("Excerpt: Deliver   to\n99  Sukhumvit  Soi  11", {
+      customerTexts: ["Deliver to 99 Sukhumvit Soi 11, call after noon"],
+    });
+    expect(wrapped).not.toContain("Sukhumvit");
+
+    // Quoted JSON key-value secrets are masked even when options.mask is omitted.
+    const jsonSecret = maskLiveStepText('Payload {"token": "supersecret999", "password": "my-secret-value"}');
+    expect(jsonSecret).not.toContain("supersecret999");
+    expect(jsonSecret).not.toContain("my-secret-value");
+    expect(jsonSecret).toContain(LIVE_STEP_MASK);
   });
 });

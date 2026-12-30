@@ -100,6 +100,7 @@ export interface MultiJobSummary {
 }
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const CONTROL_AND_BIDI = /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]+/gu;
 
 const isSafeId = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= MAX_MULTI_JOB_ID_CHARS && SAFE_ID.test(value);
@@ -126,7 +127,12 @@ function hasDependencyCycle(specs: readonly JobPartSpec[]): boolean {
 }
 
 /// Creates and validates an acyclic multi-member job plan fail-closed.
-export function createMultiJobPlan(groupId: string, specs: readonly JobPartSpec[]): CreateMultiJobResult {
+/// Strips control/bidi characters from every part title and applies optional `mask` before storage.
+export function createMultiJobPlan(
+  groupId: string,
+  specs: readonly JobPartSpec[],
+  mask?: (text: string) => string,
+): CreateMultiJobResult {
   if (!isSafeId(groupId)) return { ok: false, reason: "invalid_group_id" };
   if (specs.length === 0) return { ok: false, reason: "empty_parts" };
   if (specs.length > MAX_MULTI_JOB_PARTS) return { ok: false, reason: "too_many_parts" };
@@ -137,7 +143,8 @@ export function createMultiJobPlan(groupId: string, specs: readonly JobPartSpec[
     if (!isSafeId(spec.partId)) return { ok: false, reason: "invalid_part_id" };
     if (seen.has(spec.partId)) return { ok: false, reason: "duplicate_part_id" };
     if (!isSafeId(spec.member)) return { ok: false, reason: "invalid_member" };
-    const title = spec.title.trim();
+    const maskedTitle = mask ? mask(spec.title) : spec.title;
+    const title = maskedTitle.replace(CONTROL_AND_BIDI, " ").replace(/\s+/g, " ").trim();
     if (title.length === 0) return { ok: false, reason: "empty_title" };
     const clippedTitle = [...title].length > MAX_MULTI_JOB_TITLE_CHARS
       ? `${[...title].slice(0, MAX_MULTI_JOB_TITLE_CHARS - 1).join("").trimEnd()}…`
@@ -261,7 +268,11 @@ export function failPart(
   outcome: "failed" | "cancelled" = "failed",
 ): FailurePropagationResult {
   const target = plan.parts.find((p) => p.partId === partId);
-  if (!target) return { plan, blockedPartIds: [], cancelledTaskIds: [] };
+  // Fail-closed: never cascade `blocked` from an already-`done` target and never overwrite an
+  // already-`blocked` target (H4 / M5).
+  if (!target || target.status === "done" || target.status === "blocked") {
+    return { plan, blockedPartIds: [], cancelledTaskIds: [] };
+  }
 
   const downstream = downstreamDependents(plan.parts, partId);
   const blockedPartIds: string[] = [];
@@ -270,7 +281,7 @@ export function failPart(
 
   const parts = plan.parts.map((p): JobPartState => {
     if (p.partId === partId) {
-      if (p.status === "done" || p.status === "failed" || p.status === "cancelled") return p;
+      if (p.status === "failed" || p.status === "cancelled") return p;
       return { ...p, status: outcome, reason, finishedAt: nowMs };
     }
     if (!downstream.has(p.partId)) return p;
@@ -365,8 +376,9 @@ export function summarizeMultiJob(plan: MultiJobPlan): MultiJobSummary {
   let stage: MultiJobStage;
   if (awaitingOwner > 0) stage = "proposed";
   else if (running > 0 || (waiting > 0 && !plan.stopped)) stage = "working";
-  else if (plan.stopped || (cancelled > 0 && failed === 0)) stage = "cancelled";
+  else if (plan.stopped) stage = "cancelled";
   else if (failed > 0 || blocked > 0) stage = done > 0 ? "partly" : "failed";
+  else if (cancelled > 0) stage = done > 0 ? "partly" : "cancelled";
   else stage = "done";
 
   return {

@@ -409,8 +409,8 @@ describe("a job that is not the member's", () => {
       expect.objectContaining({ type: "toolStarted", id: "step:permissions", liveStep: expect.objectContaining({ v: 1, kind: "check_permissions" }) }),
       expect.objectContaining({ type: "toolUpdated", id: "step:permissions", liveStep: expect.objectContaining({ v: 1, kind: "check_permissions", status: "done" }) }),
       expect.objectContaining({ type: "toolStarted", id: "step:handoff", liveStep: expect.objectContaining({ v: 1, kind: "handoff", askedMember: "ton" }) }),
-      expect.objectContaining({ type: "toolUpdated", id: "step:handoff", liveStep: expect.objectContaining({ v: 1, kind: "handoff", status: "done", askedMember: "ton" }) }),
       { type: "handoffNote", from: "nam", to: "ton", job: "daily_summary" },
+      expect.objectContaining({ type: "toolUpdated", id: "step:handoff", liveStep: expect.objectContaining({ v: 1, kind: "handoff", status: "done", askedMember: "ton" }) }),
       { type: "turnCompleted", status: "completed" },
     ]);
     expect(exported.drafts).toEqual([expect.objectContaining({ attemptId: ton!.id, member: "ton" })]);

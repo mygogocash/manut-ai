@@ -45,12 +45,14 @@ import {
   type LiveStepMaskOptions,
   type LiveStepStartInput,
 } from "../../../packages/agent-events/src/liveSteps";
+import { formatCollaboratorInput } from "../../../packages/team-mail/src/service";
 import { isAuditActorKind, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { bahtText as baht, isBooksMonth } from "./books-detail";
 import { entriesOf, readPayments } from "./books-sheet";
 import { isValidTenant } from "./companies";
 import {
+  cancelAttempt,
   startAttempt,
   workGate,
   workerPort,
@@ -159,6 +161,20 @@ export type WorkerRunInput = {
   /// (item 237o2, jobs-next.ts), with the id the press recorded and the day the stopped job was about, so the stopped one is kept
   /// as it was; and a job asked for in the chat (item 383b), whose id is made from the press and whose day is the usual one.
   fresh?: { taskId: string; day?: string };
+  /// Dedicated untrusted collaborator message channel (item 385b): strictly placed in a user-role
+  /// message fenced outside system-prompt owner authority, NEVER via `asked`/`ownerAsk` or `x-asked: 1`.
+  collaboratorNote?: {
+    readonly fromMember: WorkerMember;
+    readonly text: string;
+    readonly mailTurnId?: string;
+    readonly talkId?: string;
+    readonly chain?: readonly string[];
+  };
+  /// Multi-member job part identifier threaded onto every emitted live step event (item 385d).
+  partId?: string;
+  /// Fail-closed pre-start / post-start stop fence (item 385d): returns true when the parent
+  /// multi-member job was stopped or this part is no longer runnable.
+  stopCheck?: () => Promise<boolean>;
   /// The routine runner's own job: its routine's run posts how it ended to Manut's feed (routine-store.ts), so the job does
   /// not post a second line about the same work.
   quiet?: true;
@@ -172,14 +188,22 @@ export type WorkerRun =
   /// Pause everyone, pausing this member, or removing this member stopped the job once it had started (items 239 and
   /// 359b): at a step of its attempt, or at the pass-on to the next member. Nothing went wrong, so it is not a failure.
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "cancelled";
-    reason: "team_paused" | "member_off" | "member_paused" }
+    reason: "team_paused" | "member_off" | "member_paused" | "owner_stopped" }
   /// The member asked the owner for an approval and stopped: the request's id and kind. Approving it sends the write.
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "asked"; requestId: string;
     kind: string }
   | Refused;
 
 /// What the job reads before anything is created for it.
-type Inputs = { shop: PilotShopRecord; message: InboundMessage | null; day: string; note?: string; asked?: { words: string } };
+type Inputs = {
+  shop: PilotShopRecord;
+  message: InboundMessage | null;
+  day: string;
+  note?: string;
+  asked?: { words: string };
+  collaboratorNote?: NonNullable<WorkerRunInput["collaboratorNote"]>;
+  partId?: string;
+};
 
 export type WorkerRunOptions = JobOptions & {
   /// Called once, when the job's first attempt is claimed: from then on the job has started, however it ends. A run that is
@@ -215,10 +239,20 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRun
     if (read === null) return { ok: false, status: 404, error: "message_not_found" };
     message = read;
   }
-  const { again, fresh, asked } = input;
-  const inputs: Inputs = { shop, message, day: (again ?? fresh)?.day ?? bangkokYesterday(Date.now()),
-    ...(again?.note !== undefined ? { note: again.note } : {}), ...(asked ? { asked } : {}) };
+  const { again, fresh, asked, collaboratorNote, partId, stopCheck } = input;
+  const inputs: Inputs = {
+    shop,
+    message,
+    day: (again ?? fresh)?.day ?? bangkokYesterday(Date.now()),
+    ...(again?.note !== undefined ? { note: again.note } : {}),
+    ...(asked ? { asked } : {}),
+    ...(collaboratorNote ? { collaboratorNote } : {}),
+    ...(partId ? { partId } : {}),
+  };
   const taskId = again ? again.taskId : fresh ? fresh.taskId : `worker-task-${crypto.randomUUID()}`;
+  if (stopCheck && (await stopCheck())) {
+    return { ok: true, taskId, member: input.member, outcome: "cancelled", reason: "owner_stopped" };
+  }
   if (!again && !(await createTask(env, tenant, taskId, job, inputs.day, input.startedBy, asked))) {
     return { ok: false, status: 503, error: "task_unavailable" };
   }
@@ -229,10 +263,13 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRun
   // Only the job's first claim waits on the attempt the owner pressed Try again on; a member it is passed to claims after it.
   let after = again?.after;
   for (;;) {
+    const by = passedFrom !== undefined ? { passedFrom } : {};
+    if (stopCheck && (await stopCheck())) {
+      return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: "owner_stopped" };
+    }
     const started = await startAttempt(env, { tenant, taskId, executorId: member, startedBy, ...(after ? { after } : {}) },
       options);
     after = undefined;
-    const by = passedFrom !== undefined ? { passedFrom } : {};
     if (!started.ok) {
       // The job's first attempt is refused as the run is. Once one member has passed the job on, the run did start,
       // so the refusal is how it ended: a pause cancelled it, anything else failed it.
@@ -241,6 +278,12 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRun
         return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: started.error };
       }
       return { ok: true, taskId, member, ...by, outcome: "failed", reason: started.error };
+    }
+    // Dekker post-claim fence (item 385d): if Stop committed to TenantObject while startAttempt was
+    // in flight, cancel this freshly claimed attempt immediately before calling any model or write.
+    if (stopCheck && (await stopCheck())) {
+      await cancelAttempt(env, tenant, taskId, started.job.attemptId, { kind: "system" });
+      return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: "owner_stopped" };
     }
     if (passedFrom === undefined) options.started?.();
     const worked = await work(env, workerPort(env, started.job, options), member, job, inputs, passedFrom !== undefined);
@@ -286,22 +329,24 @@ async function work(
   const stepStart = ({
     customerMasked,
     ...spec
-  }: Omit<LiveStepStartInput, "member" | "mask" | "customerMasked"> & { customerMasked?: boolean }) =>
+  }: Omit<LiveStepStartInput, "member" | "mask" | "customerMasked" | "partId"> & { customerMasked?: boolean }) =>
     buildLiveStepStart({
       ...spec,
       member,
       mask: stepMask,
+      ...(inputs.partId ? { partId: inputs.partId } : {}),
       ...(customerMasked ?? isCustomerReply ? { customerMasked: true } : {}),
     });
 
   const stepEnd = ({
     customerMasked,
     ...spec
-  }: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked"> & { customerMasked?: boolean }) =>
+  }: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "partId"> & { customerMasked?: boolean }) =>
     buildLiveStepEnd({
       ...spec,
       member,
       mask: stepMask,
+      ...(inputs.partId ? { partId: inputs.partId } : {}),
       ...(customerMasked ?? isCustomerReply ? { customerMasked: true } : {}),
     });
 
@@ -362,18 +407,21 @@ async function work(
   /// would mean the roster is wrong, and the job ends rather than going round.
   const passOn = async (
     to: string,
-    closePermStep?: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "status">,
+    closePermStep?: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "partId" | "status">,
   ): Promise<Worked> => {
     if (passedAlready || !isWorkerMember(to)) return fail("not_my_job");
+    // Report stepStart + handoffNote first; commit step:handoff `done` atomically inside
+    // port.finish("done") so it NEVER shows done unless the service confirms finish("done") (L1).
     const handed = await port.report([
       ...(closePermStep ? [stepEnd({ ...closePermStep, status: "done" })] : []),
       stepStart({ stepId: "step:handoff", kind: "handoff", title: `Passing to ${to}`, askedMember: to }),
-      stepEnd({ stepId: "step:handoff", kind: "handoff", status: "done", title: `Passed to ${to}`, askedMember: to }),
       { type: "handoffNote", from: member, to, job: job.kind },
-      { type: "turnCompleted", status: "completed" },
     ]);
     if (!handed.ok) return fail(handed.error, handed);
-    const finished = await port.finish("done");
+    const finished = await port.finish("done", undefined, [
+      stepEnd({ stepId: "step:handoff", kind: "handoff", status: "done", title: `Passed to ${to}`, askedMember: to }),
+      { type: "turnCompleted", status: "completed" },
+    ]);
     if (!finished.ok) return { outcome: "failed", reason: finished.error };
     return { outcome: "passed", to };
   };
@@ -510,7 +558,7 @@ async function work(
       // A quiet day needs no model, but the owner's own words, a redo's note or a request in the chat, may ask for something the
       // fixed line cannot give (the summary in Thai, say), so a job that has them goes on to the model.
       if (summary.sales.count === 0 && summary.refunds.count === 0 && summary.flags.length === 0 && inputs.note === undefined &&
-          !inputs.asked) {
+          !inputs.asked && !inputs.collaboratorNote) {
         const payClosed = await port.report([payEnd]);
         if (!payClosed.ok) return fail(payClosed.error, payClosed);
         return keep(`No sales were recorded on ${inputs.day}.`, { about });
@@ -558,7 +606,17 @@ async function work(
   ]);
   if (!modelStart.ok) return fail(modelStart.error, modelStart);
 
-  const answered = await port.callModel(built.request);
+  const collaboratorMessage = inputs.collaboratorNote
+    ? formatCollaboratorInput(inputs.collaboratorNote.fromMember, inputs.collaboratorNote.text, maskSecrets)
+    : null;
+  const modelRequest = collaboratorMessage
+    ? {
+        ...built.request,
+        messages: [...built.request.messages, { role: "user" as const, content: collaboratorMessage }],
+      }
+    : built.request;
+
+  const answered = await port.callModel(modelRequest);
   if (!answered.ok) {
     return fail(answered.error === "budget_exceeded" ? "budget" : answered.error, answered, {
       stepId: "step:call_model",
@@ -671,15 +729,19 @@ type Steps = {
   fail: (
     reason: string,
     answer?: PortAnswer<unknown>,
-    closingStep?: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "status" | "reason">,
+    closingStep?: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "partId" | "status" | "reason">,
   ) => Promise<Worked>;
   keep: (text: string, extra: { about?: Record<string, string>; send?: DraftJSON["send"] }) => Promise<Worked>;
   passOn: (
     to: string,
-    closePermStep?: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "status">,
+    closePermStep?: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "partId" | "status">,
   ) => Promise<Worked>;
-  stepStart: (spec: Omit<LiveStepStartInput, "member" | "mask" | "customerMasked"> & { customerMasked?: boolean }) => ReturnType<typeof buildLiveStepStart>;
-  stepEnd: (spec: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked"> & { customerMasked?: boolean }) => ReturnType<typeof buildLiveStepEnd>;
+  stepStart: (
+    spec: Omit<LiveStepStartInput, "member" | "mask" | "customerMasked" | "partId"> & { customerMasked?: boolean },
+  ) => ReturnType<typeof buildLiveStepStart>;
+  stepEnd: (
+    spec: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "partId"> & { customerMasked?: boolean },
+  ) => ReturnType<typeof buildLiveStepEnd>;
 };
 
 /// Ton's append of a month of the books to the owner's Google Sheet: the port asks (books-sheet.ts), naming only the
