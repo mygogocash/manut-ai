@@ -10,8 +10,12 @@
 
 /** Default page size for incremental `GET /v1/chat/threads` paging. */
 export const CHAT_THREADS_PAGE_SIZE = 50;
-/** Maximum pages fetched during a single head-walk reconciliation (4 * 50 = 200 rows). */
+/** Maximum page size accepted by `GET /v1/chat/threads?limit=`. */
+export const CHAT_THREADS_PAGE_MAX = 200;
+/** Maximum pages fetched during a single head-walk reconciliation (capped at 200 rows total). */
 export const MAX_HEAD_RECONCILE_PAGES = 4;
+/** Maximum recency rows fetched during a single head-walk reconciliation attempt (4 * 50 = 200). */
+export const MAX_HEAD_RECONCILE_ROWS = MAX_HEAD_RECONCILE_PAGES * CHAT_THREADS_PAGE_SIZE;
 /** Maximum retries from page 1 when `orderRev` changes mid-walk before resetting to a single fresh page 1. */
 export const MAX_HEAD_RECONCILE_RETRIES = 2;
 /** Opaque recency cursor `<updatedAt15>:<threadId>` matching `chat-store.ts` `THREAD_LIST_CURSOR`. */
@@ -53,6 +57,7 @@ export interface ThreadListState<T extends PagedThreadItem> {
 export type ThreadListPageFetch<T extends PagedThreadItem> = (page: {
   before?: string;
   limit: number;
+  includeCompanion?: boolean;
 }) => Promise<ThreadListPage<T> | null>;
 
 export type ReconcilePageResult<T extends PagedThreadItem> =
@@ -85,9 +90,13 @@ export async function fetchNextThreadListPage<T extends PagedThreadItem>(
   if (state.next === null) {
     return { ok: true, state, mode: "append" };
   }
+  const pageLimit = Number.isInteger(limit) && limit >= 1 ? Math.min(limit, CHAT_THREADS_PAGE_MAX) : CHAT_THREADS_PAGE_SIZE;
+  const maxWalkPages = Math.max(1, Math.min(MAX_HEAD_RECONCILE_PAGES, Math.floor(MAX_HEAD_RECONCILE_ROWS / pageLimit)));
   const boundary = state.next;
-  const page = await fetchPage({ before: boundary, limit });
+  const page = await fetchPage({ before: boundary, limit: pageLimit });
   if (!page) return { ok: false };
+  // Fail closed on a non-advancing or reversed cursor so a misbehaving server/proxy cannot cause an infinite scroll loop.
+  if (page.next !== null && page.next >= boundary) return { ok: false };
 
   // Gap-free append when `orderRev` matches (or against a legacy server that omits `orderRev`).
   if (state.orderRev === null || page.orderRev === null || page.orderRev === state.orderRev) {
@@ -110,9 +119,10 @@ export async function fetchNextThreadListPage<T extends PagedThreadItem>(
     let mixed = false;
     let reached = false;
 
-    for (let step = 0; step < MAX_HEAD_RECONCILE_PAGES; step += 1) {
-      const head = await fetchPage(cursor === null ? { limit } : { before: cursor, limit });
+    for (let step = 0; step < maxWalkPages; step += 1) {
+      const head = await fetchPage(cursor === null ? { limit: pageLimit, includeCompanion: false } : { before: cursor, limit: pageLimit });
       if (!head) return { ok: false };
+      if (cursor !== null && head.next !== null && head.next >= cursor) return { ok: false };
       if (step === 0) {
         walkOrderRev = head.orderRev;
       } else if (head.orderRev !== walkOrderRev) {
@@ -134,7 +144,8 @@ export async function fetchNextThreadListPage<T extends PagedThreadItem>(
 
     if (reached) {
       // If the original `before=B` page shares the exact same consistent `walkOrderRev` and reaches further than `cursor`,
-      // include it too so the caller advances past `B` without combining mixed revisions.
+      // include it too so the caller advances past `B` without combining mixed revisions. Return `consistent` directly
+      // rather than merging stale `state.threads`, so remotely deleted chats and unpinned flags are never resurrected.
       const canUseOriginalPage =
         walkOrderRev !== null &&
         page.orderRev === walkOrderRev &&
@@ -146,14 +157,14 @@ export async function fetchNextThreadListPage<T extends PagedThreadItem>(
         ok: true,
         mode: "head_merged",
         state: {
-          threads: mergeThreadsById(consistent, state.threads),
+          threads: consistent,
           next: nextCursor,
           orderRev: walkOrderRev,
         },
       };
     }
 
-    // Constant `orderRev` reached MAX_HEAD_RECONCILE_PAGES before boundary `B`: replace recency list with consistent prefix.
+    // Constant `orderRev` reached `maxWalkPages` before boundary `B`: replace recency list with consistent prefix.
     return {
       ok: true,
       mode: "head_replaced",
@@ -166,7 +177,7 @@ export async function fetchNextThreadListPage<T extends PagedThreadItem>(
   }
 
   // Retry exhaustion after mid-walk `orderRev` churn: discard all mixed-revision pages and reset from a fresh page 1.
-  const fresh = await fetchPage({ limit });
+  const fresh = await fetchPage({ limit: pageLimit, includeCompanion: false });
   if (!fresh) return { ok: false };
   return {
     ok: true,

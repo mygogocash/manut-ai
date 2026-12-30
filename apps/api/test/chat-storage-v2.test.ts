@@ -778,6 +778,65 @@ describe("383f Phase 1: commit, pin, rename, auto-title, remove, O(1) caps, sear
     expect(companionHit.hits).toEqual([
       expect.objectContaining({ kind: "message", threadId: plantedId(950), messageId: "m1" }),
     ]);
+
+    // Exact multiple of SEARCH_ORDER_PAGE (25 threads) sets orderDone without false partial: true and counts companion + order keys.
+    const exact25 = await chattingShop("Exact25SearchV2");
+    await plantLegacy(
+      exact25.shop.tenant,
+      Array.from({ length: 25 }, (_, i) => plantedThread(i + 1, { count: 1, next: 2, updatedAt: 50_000 + i })),
+    );
+    await runInDurableObject(objectOf(exact25.shop.tenant), async (_i, state) => {
+      const t = enc(exact25.shop.tenant);
+      const batch: Record<string, unknown> = {};
+      for (let n = 1; n <= 25; n += 1) {
+        batch[`chat-msg:${t}:${plantedId(n)}:000001`] = {
+          id: "m1",
+          from: "owner",
+          text: n === 1 ? "oldest-exact25-needle" : `row ${n}`,
+          at: 50_000 + n,
+        };
+      }
+      await state.storage.put(batch);
+    });
+    expect((await send(exact25.owner.headers, "POST", "/v1/chat/threads/pin", { id: plantedId(1), pinned: true })).status).toBe(200);
+    const exactResult = await runInDurableObject(objectOf(exact25.shop.tenant), (_i, state) =>
+      searchChat(state.storage.kv, exact25.shop.tenant, "oldest-exact25-needle", 10, Date.now),
+    );
+    expect(exactResult.partial).toBe(false);
+    expect(exactResult.hits).toEqual([
+      expect.objectContaining({ kind: "message", threadId: plantedId(1), messageId: "m1" }),
+    ]);
+    // 1 companion key + 25 order keys + 25 thread records + 25 messages = 76 total keys read.
+    expect(exactResult.keysRead).toBe(76);
+
+    // Already-buffered message strictly newer than remaining order keys is inspected before budget-aborting on refillOrder().
+    const bufferedShop = await chattingShop("BufferedSearchV2");
+    await plantLegacy(bufferedShop.shop.tenant, [
+      plantedThread(1, { count: 2, next: 3, updatedAt: 900_000 }),
+      ...Array.from({ length: 26 }, (_, i) => plantedThread(i + 2, { count: 0, next: 1, updatedAt: 10_000 + i })),
+    ]);
+    await runInDurableObject(objectOf(bufferedShop.shop.tenant), async (_i, state) => {
+      const t = enc(bufferedShop.shop.tenant);
+      await state.storage.put({
+        [`chat-msg:${t}:${plantedId(1)}:000001`]: { id: "m1", from: "owner", text: "buffered-newer-hit", at: 899_000 },
+        [`chat-msg:${t}:${plantedId(1)}:000002`]: { id: "m2", from: "buddy", text: "plain reply", at: 900_000 },
+      });
+    });
+    expect((await send(bufferedShop.owner.headers, "POST", "/v1/chat/threads/pin", { id: plantedId(1), pinned: true })).status).toBe(200);
+    const bufferedHit = await runInDurableObject(objectOf(bufferedShop.shop.tenant), (_i, state) =>
+      searchChat(state.storage.kv, bufferedShop.shop.tenant, "buffered-newer-hit", 1, Date.now),
+    );
+    expect(bufferedHit.partial).toBe(false);
+    expect(bufferedHit.hits).toEqual([
+      expect.objectContaining({ kind: "message", threadId: plantedId(1), messageId: "m1" }),
+    ]);
+    // Stopped immediately on finding limit=1 inside thread #1 without loading the 2nd chat-order: page!
+    expect(bufferedHit.keysRead).toBeLessThanOrEqual(30);
+
+    // orderStamp clamps non-finite, negative, and >15-digit values safely into 15-digit cursors.
+    for (const bad of [Number.NaN, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY, -100, 1e16]) {
+      expect(chatOrderCursor({ id: plantedId(1), updatedAt: bad })).toMatch(/^\d{15}:cht-/);
+    }
   });
 
   it("wipes zero-leftover chat keys both before migration (legacy) and after migration (V2)", async () => {

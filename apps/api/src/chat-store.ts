@@ -298,7 +298,12 @@ export type JobEnd = Unstarted | { error: string; status: number; feature?: stri
 type JobPress = { id: string; at: number; target?: string; end?: JobEnd; used?: true };
 
 const enc = encodeURIComponent;
-const orderStamp = (updatedAt: number): string => String(Math.max(0, Math.trunc(updatedAt))).padStart(15, "0");
+/// Maximum timestamp representable in a 15-digit `chat-order:` cursor (`\d{15}`, year 33,658 CE).
+const MAX_ORDER_TIME = 999_999_999_999_999;
+const orderStamp = (updatedAt: number): string => {
+  if (!Number.isFinite(updatedAt)) return "000000000000000";
+  return String(Math.min(MAX_ORDER_TIME, Math.max(0, Math.trunc(updatedAt)))).padStart(15, "0");
+};
 /// The `chat-order:` key suffix (`<updatedAt15>:<id>`) used as the opaque `before`/`next` paging cursor.
 export function chatOrderCursor(thread: Pick<ThreadRecord, "updatedAt" | "id">): string {
   return `${orderStamp(thread.updatedAt)}:${thread.id}`;
@@ -347,7 +352,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isTime(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= MAX_ORDER_TIME;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -1590,29 +1595,45 @@ function searchChatV2(kv: SyncKvStorage, tenant: string, needle: string, limit: 
     return "ok";
   };
 
-  for (const id of kv.get<string[]>(keys.companion(tenant)) ?? []) {
+  const companionIds = kv.get<string[]>(keys.companion(tenant)) ?? [];
+  keysRead += 1;
+  for (const id of companionIds) {
     if (loadThread(id) === "budget") return { hits, partial: true, keysRead };
   }
 
   const orderPrefix = keys.orderPrefix(tenant);
   let orderEnd: string | null = null;
+  let orderEndAt: number | null = null;
   let orderDone = false;
   const orderQueue: { updatedAt: number; id: string }[] = [];
   const refillOrder = (): "ok" | "budget" => {
     if (orderDone || orderQueue.length > 0) return "ok";
     if (overBudget()) return "budget";
-    const page = [...kv.list({
+    const remaining = SEARCH_MAX_KEYS - keysRead;
+    if (remaining <= 0) return "budget";
+    // Request +1 peek key whenever budget allows so exact multiples of SEARCH_ORDER_PAGE mark `orderDone = true`
+    // immediately without an extra round-trip or false `partial: true`, while keeping `keysRead <= SEARCH_MAX_KEYS`.
+    const canPeek = remaining >= 2;
+    const pageLimit = canPeek ? Math.min(SEARCH_ORDER_PAGE, remaining - 1) : 1;
+    const raw = [...kv.list({
       prefix: orderPrefix,
       reverse: true,
-      limit: SEARCH_ORDER_PAGE,
+      limit: canPeek ? pageLimit + 1 : 1,
       ...(orderEnd !== null ? { end: orderEnd } : {}),
     })];
-    if (page.length === 0) {
+    keysRead += raw.length;
+    if (raw.length === 0) {
       orderDone = true;
       return "ok";
     }
+    const hasMore = canPeek ? raw.length > pageLimit : true;
+    const page = canPeek && raw.length > pageLimit ? raw.slice(0, pageLimit) : raw;
     orderEnd = page[page.length - 1]![0];
-    if (page.length < SEARCH_ORDER_PAGE) orderDone = true;
+    const lastSuffix = orderEnd.slice(orderPrefix.length);
+    const lastSep = lastSuffix.indexOf(":");
+    const parsedEndAt = lastSep > 0 ? Number(lastSuffix.slice(0, lastSep)) : NaN;
+    orderEndAt = Number.isFinite(parsedEndAt) ? parsedEndAt : null;
+    if (!hasMore) orderDone = true;
     for (const [key] of page) {
       const suffix = key.slice(orderPrefix.length);
       const sep = suffix.indexOf(":");
@@ -1623,11 +1644,15 @@ function searchChatV2(kv: SyncKvStorage, tenant: string, needle: string, limit: 
   };
 
   while (found < limit) {
-    if (refillOrder() === "budget") return { hits, partial: true, keysRead };
     let next: Cursor | null = null;
     for (const cursor of cursors) {
       if (cursor.buffered.length === 0 && cursor.done) continue;
       if (!next || cursor.bound > next.bound) next = cursor;
+    }
+    // Defer refilling `chat-order:` whenever `next` is already strictly newer than every remaining unread order key
+    // (`orderEndAt`), so already-buffered messages are inspected before checking budget for another index page.
+    if (!orderDone && orderQueue.length === 0 && !(next && orderEndAt !== null && next.bound > orderEndAt)) {
+      if (refillOrder() === "budget") return { hits, partial: true, keysRead };
     }
     const nextOrder = orderQueue[0];
     if (nextOrder && (!next || nextOrder.updatedAt >= next.bound)) {

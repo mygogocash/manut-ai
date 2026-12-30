@@ -215,6 +215,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   const [threads, setThreads] = useState<Part<CloudThread[]>>({ state: "none" });
   const [threadsHasMore, setThreadsHasMore] = useState(false);
   const [threadsLoadingMore, setThreadsLoadingMore] = useState(false);
+  const [threadsMoreFailed, setThreadsMoreFailed] = useState(false);
   const threadsLoadingMoreRef = useRef<number | null>(null);
   const threadsPageRef = useRef<CloudThreadsPage | null>(null);
   // The workspace the parts below were last loaded for. On the render where the active workspace has just changed, the
@@ -329,6 +330,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     threadsLoadingMoreRef.current = null;
     setThreadsHasMore(false);
     setThreadsLoadingMore(false);
+    setThreadsMoreFailed(false);
     setThreads({ state: "loading" });
     const result = await client.threads(shop);
     if (!live.current || mine !== generation.current || seq !== threadsSeq.current) return false;
@@ -357,6 +359,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     endedOnce.current = false;
     threadsLoadingMoreRef.current = seq;
     setThreadsLoadingMore(true);
+    setThreadsMoreFailed(false);
     const isCurrent = () => live.current && mine === generation.current && seq === threadsSeq.current && shopNow.current === shop;
     try {
       const read = await fetchNextCloudThreadsPage(
@@ -370,18 +373,30 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
         limit,
       );
       if (!isCurrent()) return false;
-      setThreadsLoadingMore(false);
       if (!read.ok) {
+        setThreadsMoreFailed(true);
         if (read.why === "ended") over();
         return false;
       }
       threadsPageRef.current = read.value.page;
       setThreadsHasMore(read.value.page.next !== null);
       setThreads({ state: "ok", value: read.value.page.threads });
-      keep({ threads: read.value.page.threads }, since);
+      // Persist only newly fetched or modified thread rows so scrolling stays O(N) rather than O(N^2) in offline writes.
+      const prevById = new Map(currentPage.threads.map((t) => [t.id, t]));
+      const delta = read.value.page.threads.filter((t) => {
+        const prev = prevById.get(t.id);
+        return !prev || prev.at !== t.at || prev.title !== t.title;
+      });
+      if (delta.length > 0) keep({ threads: delta }, since);
       return true;
+    } catch {
+      if (isCurrent()) setThreadsMoreFailed(true);
+      return false;
     } finally {
-      if (threadsLoadingMoreRef.current === seq) threadsLoadingMoreRef.current = null;
+      if (threadsLoadingMoreRef.current === seq) {
+        threadsLoadingMoreRef.current = null;
+        if (live.current) setThreadsLoadingMore(false);
+      }
     }
   }, [client, workspace, owner, keep, over, erasedNow]);
 
@@ -444,6 +459,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       threadsLoadingMoreRef.current = null;
       setThreadsHasMore(false);
       setThreadsLoadingMore(false);
+      setThreadsMoreFailed(false);
       setThreads({ state: "none" });
       setCompanion({ state: "none" });
       setFeed({ state: "none" });
@@ -460,6 +476,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       threadsLoadingMoreRef.current = null;
       setThreadsHasMore(false);
       setThreadsLoadingMore(false);
+      setThreadsMoreFailed(false);
       setThreads({ state: "none" });
       setCompanion({ state: "none" });
     } else {
@@ -639,6 +656,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     threads: hidden(threads),
     threadsHasMore: fresh && threadsHasMore,
     threadsLoadingMore: fresh && threadsLoadingMore,
+    threadsMoreFailed: fresh && threadsMoreFailed,
     companion: hidden(companion),
     feed: hidden(feed),
     feedPartial: fresh && feedPartial,
@@ -655,5 +673,5 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
 }
 
 type WorkspaceReadsReturn = ReturnType<typeof useWorkspaceReads>;
-export type WorkspaceReads = Omit<WorkspaceReadsReturn, "threadsHasMore" | "threadsLoadingMore" | "moreThreads"> &
-  Partial<Pick<WorkspaceReadsReturn, "threadsHasMore" | "threadsLoadingMore" | "moreThreads">>;
+export type WorkspaceReads = Omit<WorkspaceReadsReturn, "threadsHasMore" | "threadsLoadingMore" | "threadsMoreFailed" | "moreThreads"> &
+  Partial<Pick<WorkspaceReadsReturn, "threadsHasMore" | "threadsLoadingMore" | "threadsMoreFailed" | "moreThreads">>;

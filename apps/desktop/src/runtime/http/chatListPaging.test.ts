@@ -291,4 +291,107 @@ describe("chatListPaging (383f Phase 1)", () => {
     expect(result.state.threads.find((t) => t.id === idOf(8))?.title).toBe("Fresh renamed 8");
     expect(result.state.threads.some((t) => t.id === idOf(7))).toBe(true);
   });
+
+  it("does not resurrect remotely deleted or unpinned chats during head_merged", async () => {
+    let threads = [
+      makeThread(10, 10_010),
+      makeThread(9, 10_009),
+      makeThread(8, 10_008),
+      makeThread(7, 10_007),
+      makeThread(6, 10_006),
+      makeThread(5, 10_005),
+      makeThread(2, 10_002),
+      makeThread(1, 10_001, { pinned: true }),
+    ];
+    let orderRev = 1;
+    const fetcher = serveFromSnapshot(() => ({ threads, orderRev }));
+
+    // Page 1 (limit=3): recency #10, #9, #8 + old pinned #1; boundary = #8.
+    const p1 = await fetcher({ limit: 3 });
+    expect(p1.threads.map((t) => t.id)).toEqual([idOf(10), idOf(9), idOf(8), idOf(1)]);
+
+    // Remotely: delete #9, unpin #1, and promote #2 ahead of #10 (bumping orderRev).
+    threads = threads
+      .filter((t) => t.id !== idOf(9))
+      .map((t) => {
+        if (t.id === idOf(1)) return makeThread(1, 10_001);
+        if (t.id === idOf(2)) return makeThread(2, 20_000, { title: "Promoted 2" });
+        return t;
+      });
+    orderRev = 2;
+
+    const merged = await fetchNextThreadListPage(p1, fetcher, 3);
+    expect(merged.ok).toBe(true);
+    if (!merged.ok) return;
+    expect(merged.mode).toBe("head_merged");
+    // Deleted #9 must NOT be resurrected, and unpinned #1 (strictly older than page 2 #5) must NOT linger with stale pinned: true!
+    expect(merged.state.threads.some((t) => t.id === idOf(9))).toBe(false);
+    expect(merged.state.threads.some((t) => t.id === idOf(1))).toBe(false);
+    expect(merged.state.threads.map((t) => t.id)).toEqual([idOf(2), idOf(10), idOf(8), idOf(7), idOf(6), idOf(5)]);
+  });
+
+  it("fails closed on non-advancing or reversed server cursors in append and head walk", async () => {
+    const initial: ThreadListPage<TestThread> = {
+      threads: [makeThread(10, 10_010)],
+      next: cursorOf(10, 10_010),
+      orderRev: 1,
+    };
+
+    // Append mode: returning next === boundary fails closed.
+    const sameCursor = await fetchNextThreadListPage(
+      initial,
+      async () => ({ threads: [makeThread(10, 10_010)], next: cursorOf(10, 10_010), orderRev: 1 }),
+      5,
+    );
+    expect(sameCursor).toEqual({ ok: false });
+
+    // Append mode: returning next > boundary fails closed.
+    const reversedCursor = await fetchNextThreadListPage(
+      initial,
+      async () => ({ threads: [makeThread(11, 10_011)], next: cursorOf(11, 10_011), orderRev: 1 }),
+      5,
+    );
+    expect(reversedCursor).toEqual({ ok: false });
+
+    // Head walk: returning head.next >= cursor on page 2 fails closed.
+    let call = 0;
+    const loopingWalk = await fetchNextThreadListPage(
+      initial,
+      async () => {
+        call += 1;
+        if (call === 1) return { threads: [makeThread(9, 10_009)], next: cursorOf(9, 10_009), orderRev: 2 };
+        if (call === 2) return { threads: [makeThread(20, 20_020)], next: cursorOf(20, 20_020), orderRev: 2 };
+        return { threads: [makeThread(20, 20_020)], next: cursorOf(20, 20_020), orderRev: 2 };
+      },
+      5,
+    );
+    expect(loopingWalk).toEqual({ ok: false });
+  });
+
+  it("clamps limit to 200, caps walked rows at 200, and passes includeCompanion: false on head walks", async () => {
+    const reqs: { before?: string; limit: number; includeCompanion?: boolean }[] = [];
+    const initial: ThreadListPage<TestThread> = {
+      threads: [makeThread(10, 10_010)],
+      next: cursorOf(10, 10_010),
+      orderRev: 1,
+    };
+    let call = 0;
+    const res = await fetchNextThreadListPage(
+      initial,
+      async (req) => {
+        reqs.push(req);
+        call += 1;
+        if (call === 1) return { threads: [makeThread(9, 10_009)], next: cursorOf(9, 10_009), orderRev: 2 };
+        return { threads: [makeThread(500, 50_000)], next: cursorOf(500, 50_000), orderRev: 2 };
+      },
+      500, // exceeds 200 -> clamped to 200, so maxWalkPages = floor(200 / 200) = 1
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.mode).toBe("head_replaced");
+    expect(reqs).toEqual([
+      { before: cursorOf(10, 10_010), limit: 200 },
+      { limit: 200, includeCompanion: false },
+    ]);
+  });
 });
