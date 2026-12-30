@@ -38,6 +38,7 @@ import type { GoogleEnv } from "./google";
 import { fenceKeep, keepMade, keptMade, type KeepFence } from "./made";
 import type { MadeBody, MadeKind, MadeView } from "./made-store";
 import { callModel, type ModelGatewayEnv } from "./model-gateway";
+import { isModelMember, NO_MEMBER } from "./model-members";
 import { readRoutines } from "./routine-setup";
 import { pauseHold } from "./routine-store";
 import type { UsageState } from "./model-meter";
@@ -492,9 +493,13 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
     async callModel(request) {
       const refused = await gate();
       if (refused) return refused;
-      const live = await heartbeat();
+      // Read the member from the task object's authoritative attempt record (matching `browserControlAt` and `keepMade`).
+      // Known roster and workspace character executors bill under their own id; a non-team test executor (such as the
+      // Phase 2 stand-in worker) bills as `no_member`.
+      const live = await beat();
       if (!live.ok) return live;
-      const result = await callModel(env, job.tenant, "team_work", request, options.provider ? { provider: options.provider } : {});
+      const member = isModelMember(live.value.executorId) ? live.value.executorId : NO_MEMBER;
+      const result = await callModel(env, job.tenant, "team_work", member, request, options.provider ? { provider: options.provider } : {});
       if (result.ok) {
         return { ok: true, value: { text: result.text, stopReason: result.stopReason, usage: result.usage,
           costSatang: result.costSatang } };

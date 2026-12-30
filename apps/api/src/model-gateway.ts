@@ -28,7 +28,8 @@ import { CHAT_FILE_MEDIA_TYPES, chatFileBytes, MAX_CHAT_FILE_BASE64_CHARS, measu
 import { isValidTenant } from "./companies";
 import type { CapCrossing, CapNotice } from "./model-alerts";
 import { FEATURE_ORDER, isModelFeature, type MeterFeature, type ModelFeature } from "./model-features";
-import type { CapOverride, FeatureShares, UsageState } from "./model-meter";
+import { isMeterMember, isModelMember, orderMeterMembers, type MeterMember, type ModelMember } from "./model-members";
+import type { CapOverride, FeatureShares, MemberShares, UsageState } from "./model-meter";
 import {
   attachmentInputTokens,
   type AttachmentMeasure,
@@ -235,19 +236,21 @@ async function closeCall(env: ModelGatewayEnv, tenant: string, path: string, bod
 }
 
 /// One chat-completion call for `tenant`, metered and capped. `feature` is what
-/// made the call (model-features.ts), named by the caller's route in code: the
-/// meter counts the call's cost in that feature's share of the month, and a value
-/// not on the list is refused before anything is held. `provider` and `now`
-/// exist for tests and the Phase 2 stand-in worker; in production the provider
-/// comes from the environment and the time from the clock.
+/// made the call (model-features.ts) and `member` is which team member made it
+/// (model-members.ts), both named by the caller's route in code: the meter counts
+/// the call's cost in both shares of the month, and an unknown feature or member
+/// is refused before anything is held. `provider` and `now` exist for tests and
+/// the Phase 2 stand-in worker; in production the provider comes from the
+/// environment and the time from the clock.
 export async function callModel(
   env: ModelGatewayEnv,
   tenant: string,
   feature: ModelFeature,
+  member: ModelMember,
   request: ChatRequest,
   options: { provider?: ModelProvider; now?: () => number } = {},
 ): Promise<ModelCallResult> {
-  const result = await callModelNamed(env, tenant, feature, request, options);
+  const result = await callModelNamed(env, tenant, feature, member, request, options);
   // `already_sent` needs a request key, which this road never sends; were it ever answered, the meter is not behaving.
   return result.ok || result.status !== 409 ? result : { ok: false, status: 503, error: "meter_unavailable" };
 }
@@ -258,11 +261,12 @@ export async function callModelNamed(
   env: ModelGatewayEnv,
   tenant: string,
   feature: ModelFeature,
+  member: ModelMember,
   request: ChatRequest,
   options: { provider?: ModelProvider; now?: () => number; requestKey?: string } = {},
 ): Promise<ModelCallResult | { ok: false; status: 409; error: "already_sent" }> {
-  // The type keeps a caller to the list; this keeps a caller that reached round it (a cast, plain JavaScript) out too.
-  if (!isValidTenant(tenant) || !isModelFeature(feature) || !sendable(request)) {
+  // The types keep a caller to the known lists; this keeps a caller that reached round them (a cast, plain JavaScript) out too.
+  if (!isValidTenant(tenant) || !isModelFeature(feature) || !isModelMember(member) || !sendable(request)) {
     return { ok: false, status: 400, error: "invalid_request" };
   }
   const price = priceOf(request.model);
@@ -280,7 +284,7 @@ export async function callModelNamed(
 
   // A call the meter cannot hold is never made: an unmetered call is exactly
   // what the gateway exists to prevent.
-  const held = await hold(env, tenant, feature, request, price, settings.settings, now, options.requestKey);
+  const held = await hold(env, tenant, feature, member, request, price, settings.settings, now, options.requestKey);
   if (!held.ok) return held;
   const { callId } = held;
 
@@ -364,10 +368,11 @@ export async function streamModel(
   env: ModelGatewayEnv,
   tenant: string,
   feature: ModelFeature,
+  member: ModelMember,
   request: ChatRequest,
   options: { provider?: ModelProvider; now?: () => number; idleMs?: number; requestKey?: string; signal?: AbortSignal } = {},
 ): Promise<StreamOpenResult> {
-  if (!isValidTenant(tenant) || !isModelFeature(feature) || !sendable(request)) {
+  if (!isValidTenant(tenant) || !isModelFeature(feature) || !isModelMember(member) || !sendable(request)) {
     return { ok: false, status: 400, error: "invalid_request" };
   }
   const price = priceOf(request.model);
@@ -382,7 +387,7 @@ export async function streamModel(
   const now = options.now ?? Date.now;
   const { satangPerUsd } = settings.settings;
 
-  const held = await hold(env, tenant, feature, request, price, settings.settings, now, options.requestKey);
+  const held = await hold(env, tenant, feature, member, request, price, settings.settings, now, options.requestKey);
   if (!held.ok) return held;
   const { callId } = held;
 
@@ -536,7 +541,7 @@ async function nextWithin<T>(iterator: AsyncIterator<T>, idleMs: number, signal:
 type Held = { ok: true; callId: string } | Exclude<ModelCallResult, { ok: true }> | { ok: false; status: 409; error: "already_sent" };
 
 /// Holds a call's worst case in the meter, or the refusal, exactly as `callModel` does.
-async function hold(env: ModelGatewayEnv, tenant: string, feature: ModelFeature, request: ChatRequest,
+async function hold(env: ModelGatewayEnv, tenant: string, feature: ModelFeature, member: ModelMember, request: ChatRequest,
   price: NonNullable<ReturnType<typeof priceOf>>,
   settings: { satangPerUsd: number; defaultCapSatang: number }, now: () => number, requestKey?: string): Promise<Held> {
   const worst = worstCaseMillisatang(price, request, settings.satangPerUsd);
@@ -545,6 +550,7 @@ async function hold(env: ModelGatewayEnv, tenant: string, feature: ModelFeature,
     reserved = await meterWrite(env, tenant, "/model/reserve", {
       model: request.model,
       feature,
+      member,
       worstMillisatang: worst,
       defaultCapSatang: settings.defaultCapSatang,
       freeCapSatang: freeCapOrOff(env),
@@ -553,6 +559,10 @@ async function hold(env: ModelGatewayEnv, tenant: string, feature: ModelFeature,
     });
   } catch {
     return { ok: false, status: 503, error: "meter_unavailable" };
+  }
+  if (reserved.status === 400) {
+    await reserved.body?.cancel();
+    return { ok: false, status: 400, error: "invalid_request" };
   }
   if (reserved.status === 409 && requestKey !== undefined) {
     const refusal = (await reserved.json().catch(() => null)) as { error?: unknown } | null;
@@ -621,6 +631,18 @@ export function featureView(shares: FeatureShares): { feature: MeterFeature; spe
   });
 }
 
+/// A month's spend by team member as the routes show it, in roster order, then custom characters alphabetically,
+/// then `no_member`, with `before_members` last, only for members that made a call: each share's millisatang, and its
+/// satang rounded up as every spend here is, so the rounded shares can add up to a satang or two more than the
+/// rounded whole, never less.
+export function memberView(shares: MemberShares): { member: MeterMember; spentSatang: number; spentMillisatang: number; calls: number }[] {
+  return orderMeterMembers(Object.keys(shares).filter(isMeterMember)).flatMap((member) => {
+    const share = shares[member];
+    return share ? [{ member, spentSatang: ceilSatang(share.spentMillisatang), spentMillisatang: share.spentMillisatang,
+      calls: share.calls }] : [];
+  });
+}
+
 /// `GET /v1/admin/model/usage?tenant=&month=`: a shop's spend, cap and calls for
 /// one Bangkok month, the current one unless `month` (`YYYY-MM`) names another.
 /// Spend and holds are rounded up and what is left rounded down, so the page
@@ -658,8 +680,9 @@ async function readMonth(env: ModelGatewayEnv, url: URL): Promise<Response> {
     tokens: { input: state.totals.inputTokens, output: state.totals.outputTokens },
     // The thresholds the month's charged spend has reached, lowest first (docs/model-gateway.md, "Alerts near the cap").
     crossings: (state.totals.crossings ?? []).map(crossingView),
-    // The month's spend by feature (item 304f), which adds up to `spentMillisatang`.
+    // The month's spend by feature (item 304f) and by team member (item 412), each adding up to `spentMillisatang`.
     byFeature: featureView(state.totals.features),
+    byMember: memberView(state.totals.members),
     calls: state.calls,
     holds: state.holds.map((hold) => ({
       callId: hold.callId,

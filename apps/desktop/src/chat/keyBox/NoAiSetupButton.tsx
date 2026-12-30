@@ -9,6 +9,7 @@ import { answering } from "../../runtime/mock/buddy";
 import { getHost, type BuddyHost } from "../../sessions/host";
 import { getStore } from "../../state/store";
 import { requestKeyBoxFocus } from "./keyBoxFocus";
+import "../../settings/keysU11.css";
 
 export interface NoAiSetupButtonProps {
   botName: string;
@@ -65,20 +66,10 @@ export function NoAiSetupButton({ botName, host = getHost(), onOpenKeyBox }: NoA
 
   return (
     <div
-      className="st-note"
+      className="u11-setup-banner"
       role="region"
       aria-label={t("bai.noAi.label")}
       data-testid="chat-no-ai-setup"
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 10,
-        margin: "6px 12px",
-        padding: "8px 12px",
-        border: "1px solid var(--border, #ccc)",
-        borderRadius: 8,
-      }}
     >
       <span>{t("bai.noAi.hint")}</span>
       <button

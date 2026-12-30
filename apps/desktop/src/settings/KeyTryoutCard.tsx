@@ -1,9 +1,12 @@
-// Three-level model picker and 5-check smoke test ("try-out") card (item 398).
+// Three-level model picker and 5-check smoke test ("try-out") card (items 398, U11).
 // Shows Save money / Recommended / Strongest for cloud providers, and the plain-word smoke test result
-// (`ready`, `draft_only`, or `not_ready`) with a "Run check again" button. Never calls the check a quality score.
+// (`ready`, `draft_only`, or `not_ready`) with a "Run check again" button. Never calls the check a quality score
+// and never invents per-check prices.
 import { modelForLevel, type ModelLevel, type ProviderSpec } from "@manut/model-catalog";
+import { Tag, type TagTone } from "@manut/ui-kit";
 import { t, type Key } from "../i18n";
 import { modelConfigLabel, type ConnectionTryout } from "../runtime/ownKey";
+import "./keysU11.css";
 
 export interface KeyTryoutCardProps {
   spec: ProviderSpec;
@@ -37,6 +40,14 @@ function statusWords(tryout: ConnectionTryout | null, running: boolean): string 
   return t("bai.try.notReady");
 }
 
+function statusTone(tryout: ConnectionTryout | null, running: boolean): TagTone {
+  if (running) return "work";
+  if (!tryout) return "idle";
+  if (tryout.status === "ready") return "ok";
+  if (tryout.status === "draft_only") return "wait";
+  return "bad";
+}
+
 export function KeyTryoutCard({
   spec,
   level,
@@ -66,8 +77,7 @@ export function KeyTryoutCard({
     <div data-testid={`bai-tryout-card-${spec.id}`}>
       {!spec.local && spec.models.length > 0 && onSetLevel && (
         <div
-          className="st-row"
-          style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}
+          className="st-row u11-actions"
           role="radiogroup"
           aria-label={t("bai.lvl.title")}
           data-testid={`bai-level-${spec.id}`}
@@ -80,7 +90,7 @@ export function KeyTryoutCard({
               </span>
             )}
           </div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <div className="u11-tags">
             {LEVELS.map((opt) => (
               <button
                 key={opt.id}
@@ -101,16 +111,16 @@ export function KeyTryoutCard({
 
       {onRunTryout && (
         <div
-          className="st-note"
+          className="st-note u11-stack"
           data-testid={`bai-tryout-${spec.id}`}
           data-status={running ? "running" : (tryout?.status ?? "none")}
           data-stale={String(isStale)}
         >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-            <div>
+          <div className="u11-split">
+            <div className="u11-tags">
               <b>{t("bai.try.title")}: </b>
               <span role="status" data-testid={`bai-tryout-status-${spec.id}`}>
-                {statusWords(tryout, running)}
+                <Tag tone={statusTone(tryout, running)}>{statusWords(tryout, running)}</Tag>
               </span>
             </div>
             <button
@@ -123,22 +133,24 @@ export function KeyTryoutCard({
               {tryout ? t("bai.try.runAgain") : t("bai.try.run")}
             </button>
           </div>
-          <div style={{ marginTop: 4 }}>{t("bai.try.note")}</div>
+          <div>{t("bai.try.note")}</div>
           {isStale && checkedLabel && (
-            <div style={{ marginTop: 4 }} data-testid={`bai-tryout-model-${spec.id}`}>
+            <div data-testid={`bai-tryout-model-${spec.id}`}>
               {t("bai.try.checkedModel", { model: checkedLabel })}
             </div>
           )}
           {tryout?.checks && tryout.checks.length > 0 && (
             <ul
-              style={{ margin: "6px 0 0", paddingLeft: 18 }}
+              className="u11-checks"
               aria-label={t("bai.try.title")}
               data-testid={`bai-tryout-checks-${spec.id}`}
             >
               {tryout.checks.map((c) => (
                 <li key={c.id} data-check={c.id} data-passed={String(c.passed)}>
-                  <span aria-hidden="true">{c.passed ? "✓ " : "× "}</span>
-                  {CHECK_LABELS[c.id] ? t(CHECK_LABELS[c.id]) : c.id}
+                  <span className="u11-check-mark" data-passed={String(c.passed)} aria-hidden="true">
+                    {c.passed ? "✓" : "×"}
+                  </span>
+                  <span>{CHECK_LABELS[c.id] ? t(CHECK_LABELS[c.id]) : c.id}</span>
                 </li>
               ))}
             </ul>

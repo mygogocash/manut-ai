@@ -5,12 +5,14 @@
 /// - an optional cap override an operator set (`model-cap:`);
 /// - one total per Bangkok calendar month: millisatang spent, calls by outcome,
 ///   refusals and tokens, and beside them the spend and calls of each feature
-///   that made a call (item 304f, `features`), which always add up to the whole
+///   that made a call (item 304f, `features`) and of each team member that made
+///   a call (item 412, `members`), each of which always adds up to the whole
 ///   (`model-month:`);
 /// - one reservation (a "hold") per call in flight (`model-hold:`);
 /// - one metering record per call (`model-call:`): when, which model, which
-///   feature made it (model-features.ts), token counts, cost and outcome. Metadata only: no prompt or answer text is ever
-///   sent here, let alone stored;
+///   feature made it (model-features.ts), which team member made it
+///   (model-members.ts), token counts, cost and outcome. Metadata only: no prompt
+///   or answer text is ever sent here, let alone stored;
 /// - for a call whose caller named its request (`requestKey`, item 304c), the
 ///   call that request became (`model-req:`), so a second delivery of the same
 ///   request is refused before anything is held.
@@ -44,7 +46,19 @@ import { auditPutSync, type AuditAction } from "./audit-log";
 import { readJsonBody } from "./body";
 import { CAP_THRESHOLDS, capNoticeKey, queueCapNotice, type CapCrossing, type CapPercent } from "./model-alerts";
 import { BEFORE_FEATURES, FEATURE_ORDER, isModelFeature, type MeterFeature, type ModelFeature } from "./model-features";
+import {
+  BEFORE_MEMBERS,
+  isCharacterMemberId,
+  isMeterMember,
+  isModelMember,
+  isModelRosterMember,
+  NO_MEMBER,
+  orderMeterMembers,
+  type MeterMember,
+  type ModelMember,
+} from "./model-members";
 import { ceilSatang, effectiveCap, isMonth, MAX_CAP_SATANG, MILLISATANG_PER_SATANG, bangkokMonth } from "./model-price";
+import { routineStateKey } from "./routine-store";
 import { isFreeCap, SELF_SERVE_FREE_CAP_OFF, teamCap } from "./self-serve-cap";
 import { sortableId } from "./storage-ids";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
@@ -84,12 +98,15 @@ type MeterOutcome = "ok" | "failed" | "unreadable" | "abandoned";
 /// that failed, could not be read, or was abandoned. `satang` is `millisatang`
 /// rounded up, for reading; totals add millisatang. `feature` is what made the
 /// call; a record written before item 304f has none, and every read gives it
-/// `before_features` (`readRecord`).
+/// `before_features` (`readRecord`). `member` is which team member made the
+/// call; a record written before item 412 has none, and every read gives it
+/// `before_members` (`readRecord`).
 export type MeterRecord = {
   id: string;
   at: string;
   model: string;
   feature: MeterFeature;
+  member: MeterMember;
   inputTokens: number;
   outputTokens: number;
   millisatang: number;
@@ -101,6 +118,11 @@ export type MeterRecord = {
 /// many of its calls ended (settled, released or abandoned).
 export type FeatureShare = { spentMillisatang: number; calls: number };
 export type FeatureShares = Partial<Record<MeterFeature, FeatureShare>>;
+
+/// One team member's part of a month: the millisatang its calls were charged and
+/// how many of its calls ended (settled, released or abandoned).
+export type MemberShare = { spentMillisatang: number; calls: number };
+export type MemberShares = Partial<Record<MeterMember, MemberShare>>;
 
 type MonthTotals = {
   month: string;
@@ -131,6 +153,12 @@ type MonthTotals = {
   /// calls that ended. Absent on a month kept before features were counted;
   /// `featureShares` reads what is not in a feature as `before_features`.
   features?: FeatureShares;
+  /// Each team member's part of the month (item 412), written in the same step
+  /// as `features` and the whole (`close`), so its shares add up to
+  /// `spentMillisatang` and to the calls that ended. Absent on a month kept
+  /// before members were counted; `memberShares` reads what is not in a member
+  /// share as `before_members`.
+  members?: MemberShares;
 };
 
 /// A call in flight: its worst case counts against its month until it settles.
@@ -141,9 +169,18 @@ type Hold = {
   model: string;
   /// Absent on a hold made before item 304f, which settles as `before_features`.
   feature?: ModelFeature;
+  /// Absent on a hold made before item 412, which settles as `before_members`.
+  member?: ModelMember;
   worstMillisatang: number;
   at: number;
   expiresAt: number;
+};
+
+/// A hold as every read returns it: legacy or rolled-back holds without a known
+/// feature or member read as `before_features` / `before_members`.
+export type MeterHold = Omit<Hold, "feature" | "member"> & {
+  feature: MeterFeature;
+  member: MeterMember;
 };
 
 /// What `GET /model/usage` answers: one month as stored. The Worker applies the
@@ -153,8 +190,8 @@ export type UsageState = {
   /// Present, and true, only for a team its owner made that no operator has counted in (shop-waits.ts), read in the same
   /// read as the month, so a reader applies the free cap exactly as the reserve does (self-serve-cap.ts, `shownCap`).
   teamWaits?: true;
-  totals: MonthTotals & { features: FeatureShares };
-  holds: Hold[];
+  totals: MonthTotals & { features: FeatureShares; members: MemberShares };
+  holds: MeterHold[];
   calls: MeterRecord[];
 };
 
@@ -171,8 +208,12 @@ export function isRequestKey(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(value);
 }
 
+function isWholeNonNegative(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function isAmount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_AMOUNT;
+  return isWholeNonNegative(value) && value <= MAX_AMOUNT;
 }
 
 function isTime(value: unknown): value is number {
@@ -234,36 +275,97 @@ export function featureShares(totals: MonthTotals): FeatureShares {
   return shares;
 }
 
+/// A month's spend by team member as it reads and as the next write starts from:
+/// the shares it keeps, and whatever of its whole is in no share (a month kept
+/// before item 412, or written by a Worker from before it) as `before_members`.
+/// So the shares always add up to the whole, and nothing is dropped or put under
+/// another member. A share under an unrecognised name reads as `before_members`
+/// too, never as another member.
+export function memberShares(totals: MonthTotals): MemberShares {
+  const shares: MemberShares = {};
+  let spent = 0;
+  let calls = 0;
+  const raw = totals.members;
+  if (raw && typeof raw === "object") {
+    const valid = orderMeterMembers(Object.keys(raw).filter(isMeterMember));
+    for (const member of valid) {
+      const share = raw[member];
+      // Cumulative monthly totals can exceed a single call's `MAX_AMOUNT`, so check safe non-negative integers only.
+      if (!share || !isWholeNonNegative(share.spentMillisatang) || !isWholeNonNegative(share.calls)) continue;
+      shares[member] = { spentMillisatang: share.spentMillisatang, calls: share.calls };
+      spent += share.spentMillisatang;
+      calls += share.calls;
+    }
+  }
+  const restSpent = Math.max(totals.spentMillisatang - spent, 0);
+  const restCalls = Math.max(endedCalls(totals) - calls, 0);
+  if (restSpent > 0 || restCalls > 0) {
+    const before = shares[BEFORE_MEMBERS] ?? { spentMillisatang: 0, calls: 0 };
+    shares[BEFORE_MEMBERS] = { spentMillisatang: before.spentMillisatang + restSpent, calls: before.calls + restCalls };
+  }
+  return shares;
+}
+
+/// Whether `member` is known to this tenant when reserving: a built-in roster id,
+/// `no_member`, or a custom character id that currently exists in the tenant's
+/// team record (`routines:<tenant>`, `team.characters`). Unknown ids and
+/// `before_members` are refused before anything is held.
+function knownMemberForReserve(kv: SyncKvStorage, tenant: string, member: ModelMember): boolean {
+  if (isModelRosterMember(member) || member === NO_MEMBER) return true;
+  if (!isCharacterMemberId(member)) return false;
+  const state = kv.get<{ team?: { characters?: { id?: unknown }[] } }>(routineStateKey(tenant));
+  const characters = state?.team?.characters;
+  return Array.isArray(characters) && characters.some((one) => one !== null && typeof one === "object" && one.id === member);
+}
+
 /// A record as every read gives it: one written before item 304f names no
-/// feature and reads as `before_features`.
+/// feature and reads as `before_features`; one written before item 412 names no
+/// member and reads as `before_members`.
 function readRecord(record: MeterRecord): MeterRecord {
-  return isModelFeature(record.feature) || record.feature === BEFORE_FEATURES ? record : { ...record, feature: BEFORE_FEATURES };
+  const feature: MeterFeature = isModelFeature(record.feature) || record.feature === BEFORE_FEATURES ? record.feature : BEFORE_FEATURES;
+  const member: MeterMember = isMeterMember(record.member) ? record.member : BEFORE_MEMBERS;
+  return feature === record.feature && member === record.member ? record : { ...record, feature, member };
 }
 
-/// A month as every read gives it, with its spend by feature filled in.
-function readMonthTotals(totals: MonthTotals): MonthTotals & { features: FeatureShares } {
-  return { ...totals, features: featureShares(totals) };
+/// A hold as every read and settlement sees it: one written before item 304f or
+/// carrying an unrecognised rolled-back feature reads as `before_features`; one
+/// written before item 412 or carrying an unrecognised rolled-back member reads
+/// as `before_members`.
+function readHold(hold: Hold | MeterHold): MeterHold {
+  const feature: MeterFeature = isModelFeature(hold.feature) || hold.feature === BEFORE_FEATURES ? hold.feature : BEFORE_FEATURES;
+  const member: MeterMember = isMeterMember(hold.member) ? hold.member : BEFORE_MEMBERS;
+  return feature === hold.feature && member === hold.member ? (hold as MeterHold) : { ...hold, feature, member };
 }
 
-function readHolds(kv: SyncKvStorage, tenant: string): Hold[] {
-  return [...kv.list<Hold>({ prefix: keys.holds(tenant) })].map(([, hold]) => hold);
+/// A month as every read gives it, with its spend by feature and by member filled in.
+function readMonthTotals(totals: MonthTotals): MonthTotals & { features: FeatureShares; members: MemberShares } {
+  return { ...totals, features: featureShares(totals), members: memberShares(totals) };
 }
 
-/// Settles `hold` as `record` in one step: the record, the month's total and its
-/// feature's share of it, the hold's removal, and any threshold the charge took
-/// the month to. Every way a call ends goes through here, so a call is counted
-/// once, and its feature's share moves with the whole in the same write.
-function close(kv: SyncKvStorage, tenant: string, hold: Hold, record: MeterRecord, nowMs: number): void {
+function readHolds(kv: SyncKvStorage, tenant: string): MeterHold[] {
+  return [...kv.list<Hold>({ prefix: keys.holds(tenant) })].map(([, hold]) => readHold(hold));
+}
+
+/// Settles `hold` as `record` in one step: the record, the month's total, its
+/// feature's share and its member's share of it, the hold's removal, and any
+/// threshold the charge took the month to. Every way a call ends goes through
+/// here, so a call is counted once, and both breakdowns move with the whole in
+/// the same write.
+function close(kv: SyncKvStorage, tenant: string, hold: Hold | MeterHold, record: MeterRecord, nowMs: number): void {
   const totals = readTotals(kv, tenant, hold.month);
   const features = featureShares(totals);
   const share = features[record.feature] ?? { spentMillisatang: 0, calls: 0 };
   features[record.feature] = { spentMillisatang: share.spentMillisatang + record.millisatang, calls: share.calls + 1 };
+  const members = memberShares(totals);
+  const memberShare = members[record.member] ?? { spentMillisatang: 0, calls: 0 };
+  members[record.member] = { spentMillisatang: memberShare.spentMillisatang + record.millisatang, calls: memberShare.calls + 1 };
   const next: MonthTotals = {
     ...totals,
     spentMillisatang: totals.spentMillisatang + record.millisatang,
     inputTokens: totals.inputTokens + record.inputTokens,
     outputTokens: totals.outputTokens + record.outputTokens,
     features,
+    members,
   };
   next[record.outcome] += 1;
   kv.put(keys.month(tenant, hold.month), next);
@@ -340,12 +442,14 @@ function seeCap(kv: SyncKvStorage, tenant: string, month: string, capSatang: num
   checkCrossings(kv, tenant, month, nowMs);
 }
 
-function recordOf(hold: Hold, outcome: MeterOutcome, tokens: { inputTokens: number; outputTokens: number }, millisatang: number): MeterRecord {
+function recordOf(hold: Hold | MeterHold, outcome: MeterOutcome, tokens: { inputTokens: number; outputTokens: number }, millisatang: number): MeterRecord {
+  const normalized = readHold(hold);
   return {
     id: hold.callId,
     at: new Date(hold.at).toISOString(),
     model: hold.model,
-    feature: hold.feature ?? BEFORE_FEATURES,
+    feature: normalized.feature,
+    member: normalized.member,
     inputTokens: tokens.inputTokens,
     outputTokens: tokens.outputTokens,
     millisatang,
@@ -456,13 +560,14 @@ export async function modelTenantRoute(storage: DurableObjectStorage, request: R
 /// Worker, which also prices the call; both are trusted, and only the Worker
 /// can reach this path. `freeCapSatang` is the self-serve free cap the Worker
 /// read (self-serve-cap.ts); absent is off, as a Worker from before item 305c
-/// sends. `feature` is what made the call (model-features.ts): one of the list,
-/// or the reservation is refused, so no call is held without one.
+/// sends. `feature` is what made the call (model-features.ts) and `member` is
+/// which team member made it (model-members.ts): both must be known, or the
+/// reservation is refused before anything is held.
 function reserve(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>): Response {
-  const { model, feature, worstMillisatang, defaultCapSatang, nowMs, requestKey } = body;
+  const { model, feature, member, worstMillisatang, defaultCapSatang, nowMs, requestKey } = body;
   // Absent is off, as a Worker from before item 305c sends; anything present must be a free cap, null included.
   const freeCapSatang = "freeCapSatang" in body ? body.freeCapSatang : SELF_SERVE_FREE_CAP_OFF;
-  if (!bounded(model, 128) || !isModelFeature(feature) || !isAmount(worstMillisatang) || worstMillisatang === 0 || !isTime(nowMs) ||
+  if (!bounded(model, 128) || !isModelFeature(feature) || !isModelMember(member) || !isAmount(worstMillisatang) || worstMillisatang === 0 || !isTime(nowMs) ||
       typeof defaultCapSatang !== "number" || !Number.isSafeInteger(defaultCapSatang) || defaultCapSatang < 0 ||
       defaultCapSatang > MAX_CAP_SATANG || !isFreeCap(freeCapSatang) ||
       (requestKey !== undefined && !isRequestKey(requestKey))) {
@@ -470,6 +575,11 @@ function reserve(storage: DurableObjectStorage, tenant: string, body: Record<str
   }
   const answer = storage.transactionSync(() => {
     const kv = storage.kv;
+    // A custom character id must exist on this workspace's team right now: an unknown or deleted character id is refused
+    // before any request key is checked, any cap refusal is counted, or anything is held.
+    if (!knownMemberForReserve(kv, tenant, member)) {
+      return { status: 400, body: { error: "invalid_request" } };
+    }
     // A request already held or settled in this month is a second delivery: refused, with nothing held, counted or sent. The
     // claim is written below in this same transaction as the hold, so two deliveries racing are checked one after the other.
     // The claim lives in its month, wiped with the tenant; the month a day before is read too, so a second delivery just past
@@ -512,7 +622,7 @@ function reserve(storage: DurableObjectStorage, tenant: string, body: Record<str
       };
     }
     const callId = sortableId("call", nowMs, 0);
-    const hold: Hold = { callId, month, model, feature, worstMillisatang, at: nowMs, expiresAt: nowMs + HOLD_TTL_MS };
+    const hold: Hold = { callId, month, model, feature, member, worstMillisatang, at: nowMs, expiresAt: nowMs + HOLD_TTL_MS };
     kv.put(keys.hold(tenant, callId), hold);
     if (claim !== null) kv.put(claim, { callId });
     return {

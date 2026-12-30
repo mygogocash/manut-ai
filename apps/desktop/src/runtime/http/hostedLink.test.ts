@@ -10,11 +10,20 @@ import { hostedLink } from "./hostedLink";
 
 type Sent = { method: "read" | "write"; shop: string | null; path: string; body?: unknown };
 
-function owner(opts: { viewed?: { shop: string; role: ShopRole } | null; live?: () => void; answer?: ShopAnswer; viewedGate?: Promise<void> } = {}) {
+function owner(
+  opts: {
+    viewed?: { shop: string; role: ShopRole } | null;
+    live?: () => void;
+    answer?: ShopAnswer;
+    answers?: Record<string, ShopAnswer>;
+    viewedGate?: Promise<void>;
+  } = {},
+) {
   const sent: Sent[] = [];
   const departed = vi.fn((shop: string) => new OpError("left", shop));
   let viewing = opts.viewed === undefined ? { shop: "shop-a", role: "owner" as ShopRole } : opts.viewed;
   const answer = opts.answer ?? { kind: "ok", status: 200, json: { text: "Hi" } };
+  const replyFor = (path: string) => opts.answers?.[path] ?? answer;
   const link = {
     live: opts.live ?? (() => {}),
     viewed: async () => {
@@ -24,8 +33,8 @@ function owner(opts: { viewed?: { shop: string; role: ShopRole } | null; live?: 
     },
     roleAt: () => "owner",
     inShops: () => true,
-    read: async (shop: string | null, path: string) => (sent.push({ method: "read", shop, path }), answer),
-    write: async (shop: string | null, path: string, body: unknown) => (sent.push({ method: "write", shop, path, body }), answer),
+    read: async (shop: string | null, path: string) => (sent.push({ method: "read", shop, path }), replyFor(path)),
+    write: async (shop: string | null, path: string, body: unknown) => (sent.push({ method: "write", shop, path, body }), replyFor(path)),
     put: async () => answer,
     writeOnce: async () => answer,
     writeVia: async () => answer,
@@ -108,8 +117,26 @@ describe("a message to the allowance", () => {
 
 describe("the allowance's state", () => {
   it("is read with the shown workspace's session and decoded strictly", async () => {
-    const on = owner({ answer: { kind: "ok", status: 200, json: { on: true, allowanceSatang: 5000, spentSatang: 250, byFeature: [{ feature: "manut_chat", spentSatang: 250 }] } } });
-    expect(await hostedLink(on.link).status()).toEqual({ on: true, allowanceSatang: 5000, spentSatang: 250, byFeature: [{ feature: "manut_chat", spentSatang: 250 }] });
+    const on = owner({
+      answer: {
+        kind: "ok",
+        status: 200,
+        json: {
+          on: true,
+          allowanceSatang: 5000,
+          spentSatang: 250,
+          byFeature: [{ feature: "manut_chat", spentSatang: 250 }],
+          byMember: [{ member: "manut", spentSatang: 250 }],
+        },
+      },
+    });
+    expect(await hostedLink(on.link).status()).toEqual({
+      on: true,
+      allowanceSatang: 5000,
+      spentSatang: 250,
+      byFeature: [{ feature: "manut_chat", spentSatang: 250 }],
+      byMember: [{ member: "manut", spentSatang: 250 }],
+    });
     expect(on.sent).toEqual([{ method: "read", shop: "shop-a", path: "/v1/buddy/hosted" }]);
     expect(await hostedLink(owner({ answer: { kind: "ok", status: 200, json: { on: false, allowanceSatang: null, spentSatang: null } } }).link).status()).toEqual({ on: false });
   });
@@ -135,5 +162,98 @@ describe("the allowance's state", () => {
     expect([...helper.sent, ...none.sent]).toEqual([]);
     // a helper's 403 while it is on says the same
     expect(await hostedLink(owner({ answer: { kind: "refused", status: 403, code: "owner_only", json: {} } }).link).status()).toEqual({ on: false });
+  });
+
+  it("reads cloud team character names when byMember includes custom characters, and fails soft if that read fails", async () => {
+    const hostedOk: ShopAnswer = {
+      kind: "ok",
+      status: 200,
+      json: {
+        on: true,
+        allowanceSatang: 5000,
+        spentSatang: 300,
+        byFeature: [{ feature: "manut_chat", spentSatang: 300 }],
+        byMember: [
+          { member: "ch-mali-1a2b3c4d", spentSatang: 200 },
+          { member: "ch-gone-9999bbbb", spentSatang: 100 },
+        ],
+      },
+    };
+    const withCloud = owner({
+      answers: {
+        "/v1/buddy/hosted": hostedOk,
+        "/v1/team/characters": {
+          kind: "ok",
+          status: 200,
+          json: {
+            characters: [
+              { id: "ch-mali-1a2b3c4d", name: "  Mali  " },
+              { id: "not-a-character", name: "Ignored" },
+            ],
+          },
+        },
+      },
+    });
+    expect(await hostedLink(withCloud.link).status()).toEqual({
+      on: true,
+      allowanceSatang: 5000,
+      spentSatang: 300,
+      byFeature: [{ feature: "manut_chat", spentSatang: 300 }],
+      byMember: [
+        { member: "ch-mali-1a2b3c4d", spentSatang: 200 },
+        { member: "ch-gone-9999bbbb", spentSatang: 100 },
+      ],
+      memberNames: { "ch-mali-1a2b3c4d": "Mali" },
+    });
+    expect(withCloud.sent).toEqual([
+      { method: "read", shop: "shop-a", path: "/v1/buddy/hosted" },
+      { method: "read", shop: "shop-a", path: "/v1/team/characters" },
+    ]);
+
+    // Soft-fail when /v1/team/characters is unavailable: status still returns cleanly and flags memberNamesUnread.
+    const failedCloud = owner({
+      answers: {
+        "/v1/buddy/hosted": hostedOk,
+        "/v1/team/characters": { kind: "unavailable", status: 503, code: "routines_unavailable" },
+      },
+    });
+    expect(await hostedLink(failedCloud.link).status()).toEqual({
+      on: true,
+      allowanceSatang: 5000,
+      spentSatang: 300,
+      byFeature: [{ feature: "manut_chat", spentSatang: 300 }],
+      byMember: [
+        { member: "ch-mali-1a2b3c4d", spentSatang: 200 },
+        { member: "ch-gone-9999bbbb", spentSatang: 100 },
+      ],
+      memberNamesUnread: true,
+    });
+
+    // Malformed /v1/team/characters payload flags memberNamesUnread, while a valid empty list does not.
+    const malformedCloud = owner({
+      answers: {
+        "/v1/buddy/hosted": hostedOk,
+        "/v1/team/characters": { kind: "ok", status: 200, json: { characters: "not-an-array" } },
+      },
+    });
+    expect(await hostedLink(malformedCloud.link).status()).toMatchObject({ on: true, memberNamesUnread: true });
+
+    const emptyCloud = owner({
+      answers: {
+        "/v1/buddy/hosted": hostedOk,
+        "/v1/team/characters": { kind: "ok", status: 200, json: { characters: [] } },
+      },
+    });
+    const emptyRead = await hostedLink(emptyCloud.link).status();
+    expect(emptyRead).toEqual({
+      on: true,
+      allowanceSatang: 5000,
+      spentSatang: 300,
+      byFeature: [{ feature: "manut_chat", spentSatang: 300 }],
+      byMember: [
+        { member: "ch-mali-1a2b3c4d", spentSatang: 200 },
+        { member: "ch-gone-9999bbbb", spentSatang: 100 },
+      ],
+    });
   });
 });
