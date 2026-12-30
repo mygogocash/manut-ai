@@ -334,7 +334,7 @@ const slidingSheetMovesCleanly: Check = (sheet) =>
 const modalSheetUsed = sheets.some((s) => s.rules.some((r) => SLIDING_SHEET_SEL.test(r.selector)));
 
 /** The classes that are a button or a link in the markup, so a rule for them is a touch target as much as `button` is. */
-const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".ps-tab", ".ps-practice-exit", ".pc-composer", ".pc-input", ".pc-send", ".pc-again", ".pc-plus", ".pc-attach-btn", ".pc-field", ".pc-chip-x", ".mh-tile", ".mh-open", ".mh-more", ".mh-item", ".mh-choice", ".mh-search", ".pf-act", ".pf-act-sr", ".pf-new", ".pf-join-btn", ".pf-feed-open"]);
+const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".ps-tab", ".ps-practice-exit", ".pc-composer", ".pc-input", ".pc-send", ".pc-again", ".pc-plus", ".pc-attach-btn", ".pc-field", ".pc-chip-x", ".mh-tile", ".mh-open", ".mh-more", ".mh-item", ".mh-choice", ".mh-search", ".pf-act", ".pf-act-sr", ".pf-new", ".pf-join-btn", ".pf-feed-open", ".hs-news-way", ".hs-see-all", ".hs-needs-row", ".hs-team-row", ".dk-live-line", ".dk-done-btn", ".dk-stop-btn", ".dk-close-btn", ".dk-back-btn", ".dk-step-btn"]);
 const COMPOSER_CLASSES = [".pf-pill", ".pf-round", ".pf-send", ".pf-box", ".pc-composer", ".pc-input", ".pc-send", ".pc-plus"];
 const TOUCH_TOKEN = /^var\(--touch(?:-[\w-]+)?\)$/;
 

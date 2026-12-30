@@ -11,10 +11,12 @@
 // The screen draws what it is handed and decides nothing about an ask. The composer pill is a separate piece
 // (`HomeComposer`) because the shell docks it above the tab bar, outside the page's scroll.
 import { Tag } from "@manut/ui-kit";
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { MESSAGE_MAX } from "../../chat/Composer";
 import { CloseIcon, NewChatIcon, SendIcon } from "../../frame/icons";
+import { MemberFace } from "../../frame/Face";
 import { fill, type FrameWords } from "../../strings/frame";
+import { teamHomeWordsFor, type TeamHomeWords } from "../../strings/teamHome";
 import { useMic } from "../../voiceui/useVoice";
 import { MicButton } from "../../voiceui/VoiceUi";
 
@@ -23,6 +25,8 @@ export type HomeWords = Pick<FrameWords, "phone.greetNamed" | "phone.homeAsk" | 
 export type ComposerWords = Pick<FrameWords, "phone.askAnything" | "phone.cannotStart">;
 import type { CardGo, ComposerState, HomeCard } from "./model";
 import { THAI_SURFACE_LABELS, type MobileHomeContext } from "./chatHomeModel";
+import { HomeNeedsList, HomeNewsSentence, TeamChatList } from "./TeamChatList";
+import type { PhoneNeedsItem, PhoneNewsPart, PhoneTeamRow } from "./teamHomeModel";
 import "./home.css";
 
 export interface HomeScreenProps {
@@ -32,7 +36,7 @@ export interface HomeScreenProps {
   /** The person's name where the host knows it (`greetName`); never made up. */
   name: string | null;
   /** How many ask, and the oldest one's line; null when nothing waits. */
-  needs: { count: number; title: string } | null;
+  needs: { count: number; title: string; face?: string | null; who?: string | null } | null;
   /** Where a card goes when pressed: a chat, or More. Only ever moves the person. */
   open: (to: NonNullable<CardGo>) => void;
   deck: readonly HomeCard[];
@@ -49,6 +53,20 @@ export interface HomeScreenProps {
   /** Optional Thai-first workspace chat context (UX H01, #1150): current shop, แชต / งาน / ผลงาน + Code destinations,
    *  returning thread/signed reply/next action/review route or empty starter, provider fallback, and retained context age. */
   workspaceContext?: MobileHomeContext | null;
+  /** Team-first Home news sentence parts (item 387a Part 1). Replaces the generic prompt line when provided. */
+  teamNews?: readonly PhoneNewsPart[] | null;
+  /** Team as a chat list rows (item 387a Part 1): face, name, time, what each member is doing. */
+  teamRows?: readonly PhoneTeamRow[] | null;
+  /** Oldest-first waiting asks for the Needs a yes surface (item 387a Part 1). Item 0 sits in Card 1; items 1..2 render below. */
+  needsItems?: readonly PhoneNeedsItem[] | null;
+  /** Total waiting asks for the "See all N" link when more than 3 wait. */
+  needsTotal?: number;
+  /** Exact count shown on "See all N" (0 hides the button when the target page would not include all asks). */
+  needsSeeAllCount?: number;
+  /** Opens the full Needs you page from "See all N". */
+  onSeeAllNeeds?: () => void;
+  /** Five-language strings for the team-first Home sections (defaults to English). */
+  teamWords?: TeamHomeWords;
 }
 
 function Card({ card, open }: { card: HomeCard; open: HomeScreenProps["open"] }) {
@@ -103,10 +121,46 @@ export function HomeScreen(props: HomeScreenProps) {
   // to the page; it goes to the deck's heading, the list's own name, instead (CodeRabbit on #889).
   const deckList = useRef<HTMLUListElement>(null);
   const deckTitle = useRef<HTMLHeadingElement>(null);
+  const needsCardRef = useRef<HTMLButtonElement>(null);
+  const greetingRef = useRef<HTMLHeadingElement>(null);
+  // Tracks focus inside collapsible team-first sections and the Needs card so when any of them unmount
+  // (e.g. asks drop 2 -> 1 -> 0 or team empties 1 -> 0), focus lands on a persistent Home landmark instead of `document.body`.
+  const focusedSectionRef = useRef<{ el: HTMLElement; zone: "needs" | "needs-card" | "team" } | null>(null);
   const stop = deck.length > 1;
   useLayoutEffect(() => {
     if (!stop && deckList.current && document.activeElement === deckList.current) deckTitle.current?.focus({ preventScroll: true });
   }, [stop]);
+  useLayoutEffect(() => {
+    const held = focusedSectionRef.current;
+    if (!held || held.el.isConnected) return;
+    focusedSectionRef.current = null;
+    if (document.activeElement === document.body || document.activeElement === null) {
+      const target =
+        held.zone === "needs" && needsCardRef.current?.isConnected
+          ? needsCardRef.current
+          : greetingRef.current;
+      target?.focus({ preventScroll: true });
+    }
+  });
+  const onHomeFocusCapture = (e: FocusEvent<HTMLDivElement>) => {
+    if (!(e.target instanceof HTMLElement)) {
+      focusedSectionRef.current = null;
+      return;
+    }
+    if (e.target.closest('[data-testid="phone-home-needs"]')) {
+      focusedSectionRef.current = { el: e.target, zone: "needs-card" };
+    } else if (e.target.closest('[data-testid="phone-needs-surface"]')) {
+      focusedSectionRef.current = { el: e.target, zone: "needs" };
+    } else if (e.target.closest('[data-testid="phone-home-team"]')) {
+      focusedSectionRef.current = { el: e.target, zone: "team" };
+    } else {
+      focusedSectionRef.current = null;
+    }
+  };
+  const onHomeBlurCapture = (e: FocusEvent<HTMLDivElement>) => {
+    if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
+    focusedSectionRef.current = null;
+  };
   const ws = props.workspaceContext ?? null;
   // Deduplicate returning-context pieces already shown on Home: the oldest approval title in `phone-home-needs`,
   // a brief summary already drawn in `deck`, and a `nextAction` button whose label duplicates `reviewRoute` beside it.
@@ -129,11 +183,19 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const showReviewRoute = Boolean(ws?.reviewRoute);
   const showReturningCard = showCurrentThread || showSignedReply || showNextAction || showReviewRoute;
+  const tw = props.teamWords ?? teamHomeWordsFor("en");
+  const hasTeamNews = props.teamNews != null;
   return (
     <div className="pf-scroll">
-      <div className="pf-page hs-page" data-testid="home">
+      <div
+        className="pf-page hs-page"
+        data-testid="home"
+        onFocusCapture={onHomeFocusCapture}
+        onBlurCapture={onHomeBlurCapture}
+      >
         {needs && (
           <button
+            ref={needsCardRef}
             type="button"
             className="pf-card hs-needs"
             data-testid="phone-home-needs"
@@ -141,17 +203,36 @@ export function HomeScreen(props: HomeScreenProps) {
             onClick={props.openNeeds}
           >
             <span className="hs-needs-head">
+              {needs.face && <MemberFace member={needs.face} state="ask" size={24} />}
               <Tag tone="wait">{fill(words["phone.needsYouCount"], { count: needs.count })}</Tag>
+              {needs.who && <span className="hs-needs-who">{needs.who}</span>}
             </span>
             <span className="pf-card-title">{needs.title}</span>
           </button>
         )}
         <div className="hs-hello">
-          <h2 className="hs-greet" data-testid="home-greeting">
+          <h2 ref={greetingRef} tabIndex={-1} className="hs-greet" data-testid="home-greeting">
             {hello}
           </h2>
-          <p className="hs-ask-line">{words["phone.homeAsk"]}</p>
+          {hasTeamNews ? (
+            <HomeNewsSentence parts={props.teamNews!} words={tw} open={props.open} openNeeds={props.openNeeds} />
+          ) : (
+            <p className="hs-ask-line">{words["phone.homeAsk"]}</p>
+          )}
         </div>
+        {props.needsItems && props.needsItems.length > 0 && (
+          <HomeNeedsList
+            items={props.needsItems}
+            total={props.needsTotal ?? props.needsItems.length}
+            {...(props.needsSeeAllCount !== undefined ? { seeAllCount: props.needsSeeAllCount } : {})}
+            words={tw}
+            open={props.open}
+            {...(props.onSeeAllNeeds ? { onSeeAll: props.onSeeAllNeeds } : {})}
+          />
+        )}
+        {props.teamRows && props.teamRows.length > 0 && (
+          <TeamChatList rows={props.teamRows} words={tw} open={props.open} />
+        )}
         {props.workspaceContext && (
           <section
             className="hs-ws"
@@ -317,7 +398,7 @@ export function HomeScreen(props: HomeScreenProps) {
             )}
           </section>
         )}
-        {!needs && props.clear && (
+        {!needs && props.clear && !hasTeamNews && (
           <p className="hs-clear" role="status" data-testid="home-clear">
             {words["phone.allClear"]}
           </p>

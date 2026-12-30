@@ -3099,6 +3099,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     termAgain,
     histBack,
     adopts,
+    onPtyChange: () => {
+      for (const l of [...listeners]) l();
+    },
   });
   const { termRuns, disposeTerm, closeTermChecked, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
 
