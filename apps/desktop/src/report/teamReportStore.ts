@@ -785,8 +785,30 @@ export function extractKnownNamesFromRuntime(
 }
 
 /**
+ * Runtime refusal codes that mean a source is legitimately absent for this account or bridge (not a transient read
+ * failure): a helper cannot read owner-only `people.list`, a shop-less account has no shop list, a local bridge may
+ * not implement `people.list`/`jobs.list`, and a job deleted between `jobs.list` and `jobs.get` returns `not_found`.
+ */
+const EXPECTED_ABSENT_SOURCE_CODES: ReadonlySet<string> = new Set([
+  "unknown_op",
+  "not_yet",
+  "owner_only",
+  "not_owner",
+  "no_shop",
+  "not_found",
+]);
+
+function isExpectedAbsentSourceError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const code = (err as { code?: unknown }).code;
+  return typeof code === "string" && EXPECTED_ABSENT_SOURCE_CODES.has(code);
+}
+
+/**
  * Loads workspace helpers, invites, away cover, and recent job recipients without caching in the store.
- * Reports `failed: true` if any source threw so `TeamReportCard` warns the person to review the preview extra carefully.
+ * Reports `failed: true` if any source fails unexpectedly (offline, unavailable, timeout, signed out) so
+ * `TeamReportCard` pauses Send and offers Retry; expected non-error refusals (`owner_only`, `no_shop`, `unknown_op`,
+ * `not_yet`, `not_found`) leave `failed: false` so helpers and bridges without those ops are not permanently blocked.
  */
 export async function loadRuntimeKnownNames(
   sources: {
@@ -799,14 +821,14 @@ export async function loadRuntimeKnownNames(
   let failed = false;
   const [people, jobsList] = await Promise.all([
     sources.peopleList
-      ? sources.peopleList().catch(() => {
-          failed = true;
+      ? sources.peopleList().catch((err: unknown) => {
+          if (!isExpectedAbsentSourceError(err)) failed = true;
           return null;
         })
       : Promise.resolve(null),
     sources.missionJobs
-      ? sources.missionJobs().catch(() => {
-          failed = true;
+      ? sources.missionJobs().catch((err: unknown) => {
+          if (!isExpectedAbsentSourceError(err)) failed = true;
           return null;
         })
       : Promise.resolve(null),
@@ -816,8 +838,8 @@ export async function loadRuntimeKnownNames(
     sources.missionJob && recentIds.length > 0
       ? await Promise.all(
           recentIds.map((id) =>
-            sources.missionJob!(id).catch(() => {
-              failed = true;
+            sources.missionJob!(id).catch((err: unknown) => {
+              if (!isExpectedAbsentSourceError(err)) failed = true;
               return null;
             }),
           ),

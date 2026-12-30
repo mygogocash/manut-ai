@@ -361,7 +361,7 @@ describe("teamReportStore and TeamReportCard", () => {
     }
   });
 
-  it("reports failed=true from loadRuntimeKnownNames when any workspace read rejects", async () => {
+  it("reports failed=true from loadRuntimeKnownNames on real read failures, while allowing expected absent-source refusals", async () => {
     const okRes = await loadRuntimeKnownNames({
       peopleList: async () => ({ owner: { name: "Owner A" } }),
       missionJobs: async () => ({ jobs: [{ id: "j1" }] }),
@@ -378,6 +378,42 @@ describe("teamReportStore and TeamReportCard", () => {
       missionJobs: async () => ({ jobs: [] }),
     });
     expect(failRes.failed).toBe(true);
+
+    // Transient unavailable/signed_out refusals still fail closed so Send stays paused.
+    for (const code of ["unavailable", "signed_out"]) {
+      const transient = await loadRuntimeKnownNames({
+        peopleList: async () => {
+          throw Object.assign(new Error(code), { code });
+        },
+        missionJobs: async () => ({ jobs: [] }),
+      });
+      expect(transient.failed, code).toBe(true);
+    }
+
+    // Permanent non-error refusals (helper `owner_only`, `no_shop`, bridge `unknown_op`, `not_yet`, `not_found`)
+    // must NOT lock Send permanently while still scrubbing any sources that did load.
+    const helperRes = await loadRuntimeKnownNames({
+      peopleList: async () => {
+        throw Object.assign(new Error("owner only"), { code: "owner_only" });
+      },
+      missionJobs: async () => ({ jobs: [{ id: "j1" }, { id: "j2" }] }),
+      missionJob: async (id) => {
+        if (id === "j2") throw Object.assign(new Error("gone"), { code: "not_found" });
+        return { recipients: [{ name: "Cust C" }] };
+      },
+    });
+    expect(helperRes.failed).toBe(false);
+    expect(helperRes.customers).toContain("Cust C");
+
+    const bridgeRes = await loadRuntimeKnownNames({
+      peopleList: async () => {
+        throw Object.assign(new Error("no such op"), { code: "unknown_op" });
+      },
+      missionJobs: async () => {
+        throw Object.assign(new Error("no such op"), { code: "unknown_op" });
+      },
+    });
+    expect(bridgeRes.failed).toBe(false);
   });
 
   it("detects job_failed, answer_corrected, and cannot_do without copying raw chat text", () => {
