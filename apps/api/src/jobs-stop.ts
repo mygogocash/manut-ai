@@ -16,6 +16,7 @@
 
 import { readJsonBody } from "./body";
 import { cancelAttempt, type JobFlowEnv } from "./job-flow";
+import { lookupMultiJob, stopMultiMemberJob } from "./multi-job";
 import { callerOf, hasExactly, ownerActor, readShop, type PeopleEnv } from "./people";
 import type { AttemptJSON } from "./task-object";
 
@@ -64,6 +65,26 @@ export async function jobsStopRoute(request: Request, url: URL, env: JobsStopEnv
     return json({ error: "shop_unavailable" }, 503);
   }
   if (shop === null) return json({ error: "not_found" }, 404);
+
+  // Multi-member job (item 385d): fail closed on DO lookup errors (never degrade to single-task
+  // Stop); when the stopped id is a multi-job group or any part of one, Stop stops EVERY pending,
+  // waiting, and running part across the whole group atomically and sweeps running sibling tasks.
+  const multi = await lookupMultiJob(env, tenant, taskId);
+  if (!multi.ok) return json({ error: "task_unavailable" }, 503);
+  if (multi.found) {
+    const cascaded = await stopMultiMemberJob(env, tenant, multi.found.groupId, ownerActor(caller));
+    if (!cascaded.ok) return json({ error: "task_unavailable" }, 503);
+    if (cascaded.cancelledParts.length === 0 && cascaded.cancelledTasks.length === 0) {
+      return json({ error: "not_running" }, 409);
+    }
+    return json({
+      taskId,
+      groupId: multi.found.groupId,
+      cancelledParts: cascaded.cancelledParts,
+      cancelledTasks: cascaded.cancelledTasks,
+      superseded: cascaded.superseded,
+    });
+  }
 
   const current = await readCurrent(env, tenant, taskId);
   if (current === "not_found") return json({ error: "not_found" }, 404);

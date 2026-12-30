@@ -21,6 +21,8 @@
 /// own record lives in the task object.
 
 import type { ApprovalKind, ApprovalRecord, ApprovalRequest, DecideResult, Role, Standing } from "@manut/approval-core";
+import { canCustomMemberWork } from "@manut/shop-jobs";
+import { refuseMemberApproval } from "../../../packages/team-mail/src/service";
 import { APPROVAL_LINK_TTL_MS } from "./approval-link";
 import { appendAudit, type AuditActor, type AuditOutcome } from "./audit-log";
 import { booksText } from "./books-detail";
@@ -91,6 +93,9 @@ export type Job = {
   attemptId: string;
   /// The member the attempt was started for (the attempt's executor), which a pause of that member alone holds.
   executorId: string;
+  /// Optional custom workspace member id (`ch-...`, item 386b) running on this attempt so team pause and custom
+  /// member deletion hold/cancel it without conflating built-in member availability.
+  characterId?: string;
   /// Fences every later step: only the holder of this attempt can report, ask or finish in it.
   fence: string;
   /// The task's objective.
@@ -164,7 +169,11 @@ export interface WorkerPort {
   keepMade(made: { kind: MadeKind; name: string; body: MadeBody }):
     Promise<PortAnswer<{ item: MadeView | null; again: boolean }>>;
   waitForOwner(): Promise<PortAnswer<{ outcome: "awaiting_owner" }>>;
-  finish(outcome: "done" | "failed", reason?: string): Promise<PortAnswer<{ outcome: "done" | "failed" }>>;
+  finish(
+    outcome: "done" | "failed",
+    reason?: string,
+    events?: readonly unknown[],
+  ): Promise<PortAnswer<{ outcome: "done" | "failed" }>>;
   /// Browser control (docs/browser-control.md): a one-time grant for the outpost named to type one of the shop's site
   /// sign-ins in this attempt's browser step. It names the grant and never holds an account or a password.
   signIn(signInId: string, outpostId: string): Promise<PortAnswer<SignInGrant>>;
@@ -255,10 +264,21 @@ export async function workGate(env: Pick<TenantDataEnv, "TENANT">, tenant: strin
 /// (`member_off`, item 359b), the owner's pause of that member alone (`member_paused`), or null. Undefined when the
 /// shop's routines cannot be read, which starts and continues nothing, as a team the operator's start cannot read starts
 /// nothing (workers.ts).
-async function teamHold(env: Pick<TenantDataEnv, "TENANT">, tenant: string, member: string):
-  Promise<"team_paused" | "member_off" | "member_paused" | null | undefined> {
+async function teamHold(
+  env: Pick<TenantDataEnv, "TENANT">,
+  tenant: string,
+  member: string,
+  characterId?: string,
+): Promise<"team_paused" | "member_off" | "member_paused" | null | undefined> {
   const routines = await readRoutines(env, tenant);
-  return routines ? pauseHold(routines.team, member) : undefined;
+  if (!routines) return undefined;
+  if (characterId !== undefined) {
+    if (routines.team.paused) return "team_paused";
+    if (routines.team.characters !== undefined && !Array.isArray(routines.team.characters)) return undefined;
+    const found = (routines.team.characters ?? []).find((c) => c.id === characterId);
+    return found && canCustomMemberWork(found) ? null : "member_off";
+  }
+  return pauseHold(routines.team, member);
 }
 
 /// What a missing team read, a paused team, or a removed member means for one step of a running attempt (items 239 and
@@ -284,7 +304,7 @@ type PauseStep = "read" | "act" | "carry";
 const HELD = new Set(["waiting_for_owner", "approved_not_begun"]);
 async function pausedStop(env: JobFlowEnv, job: Job, step: PauseStep):
   Promise<{ ok: false; error: string; ended?: true } | null> {
-  const held = await teamHold(env, job.tenant, job.executorId);
+  const held = await teamHold(env, job.tenant, job.executorId, job.characterId);
   if (held === undefined) return { ok: false, error: "team_unavailable" };
   if (!held) return null;
   const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId,
@@ -316,7 +336,7 @@ async function remainingSatang(env: JobFlowEnv, tenant: string, nowMs: number): 
 /// `startedBy` as the one who started it: an operator through the console, or Manut AI's system (the default).
 export async function startAttempt(
   env: JobFlowEnv,
-  input: { tenant: string; taskId: string; executorId: string; maxActiveSeconds?: number; startedBy?: AuditActor;
+  input: { tenant: string; taskId: string; executorId: string; characterId?: string; maxActiveSeconds?: number; startedBy?: AuditActor;
     /// The owner's Try this step again (item 237o2): the claim is made only while `attemptId` is still the task's newest and
     /// taken by `press`, which the task object checks in the claim itself, and refuses `moved` otherwise.
     after?: { attemptId: string; press: string } },
@@ -328,7 +348,7 @@ export async function startAttempt(
   // Pause everyone starts nothing (item 239): not a routine's run, not the operator's, and not the next member a job is
   // passed on to, so a pass-on is a safe point where the job stops. Nothing is queued to start on resume either: a job a
   // pause stopped stays stopped, and one waiting for the owner waits on its own request, as it would without a pause.
-  const team = await teamHold(env, tenant, input.executorId);
+  const team = await teamHold(env, tenant, input.executorId, input.characterId);
   if (team === undefined) return { ok: false, status: 503, error: "team_unavailable" };
   if (team) return { ok: false, status: 409, error: team };
   const read = await taskCall(env, tenant, taskId, "/");
@@ -339,6 +359,7 @@ export async function startAttempt(
   if (capSatang === null) return { ok: false, status: 503, error: "meter_unavailable" };
   const claimed = await taskCall(env, tenant, taskId, "/attempts", { method: "POST", body: {
     executorId: input.executorId,
+    ...(input.characterId !== undefined ? { characterId: input.characterId } : {}),
     inputRevision: `rev:${doc.rev}`,
     ...(input.maxActiveSeconds !== undefined ? { maxActiveSeconds: input.maxActiveSeconds } : {}),
     ...(input.after ? { after: input.after.attemptId, press: input.after.press } : {}),
@@ -352,6 +373,7 @@ export async function startAttempt(
     taskId,
     attemptId: attempt.id,
     executorId: input.executorId,
+    ...(input.characterId !== undefined ? { characterId: input.characterId } : {}),
     fence: String(attempt.fence),
     goal: doc.objective,
     capSatang,
@@ -386,8 +408,13 @@ async function endAndRecord(
   tenant: string,
   taskId: string,
   attemptId: string,
-  end: { fence?: string; outcome: "done" | "failed" | "cancelled" | "awaiting_owner"; reason?: string;
-    unlessWaiting?: true },
+  end: {
+    fence?: string;
+    outcome: "done" | "failed" | "cancelled" | "awaiting_owner";
+    reason?: string;
+    unlessWaiting?: true;
+    events?: readonly unknown[];
+  },
   actor: AuditActor,
 ): Promise<Ended> {
   const response = await taskCall(env, tenant, taskId, `/attempts/${enc(attemptId)}/end`, { method: "POST", body: end,
@@ -467,8 +494,10 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
     if (refused) return refused;
     const live = await beat();
     if (!live.ok) return live;
+    // Bind control-plane browser, vault, and Google Sheets gates to the task object's authoritative custom member
+    // identity (`characterId`) whenever set, so a custom member never inherits built-in `nam`/`pim`/`ton` privileges.
     return { ok: true, value: { tenant: job.tenant, taskId: job.taskId, attemptId: job.attemptId,
-      member: live.value.executorId } };
+      member: live.value.characterId ?? live.value.executorId } };
   };
 
   return {
@@ -518,6 +547,9 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
     async ask(proposed) {
       const refused = await gate(true);
       if (refused) return refused;
+      const live = await beat();
+      if (!live.ok) return live;
+      if (live.value.characterId !== undefined) return { ok: false, error: "member_not_allowed" };
       const provider = PROVIDER_OF[proposed.operationType];
       if (!provider) return { ok: false, error: "unsupported_operation" };
       const grant = await liveGrant(env, job.tenant, provider, proposed.targetResourceId);
@@ -615,9 +647,13 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
       return { ok: true, value: { outcome: "awaiting_owner" } };
     },
 
-    async finish(outcome, reason) {
-      const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId,
-        { fence: job.fence, outcome, ...(reason !== undefined ? { reason } : {}) }, worker);
+    async finish(outcome, reason, events) {
+      const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId, {
+        fence: job.fence,
+        outcome,
+        ...(reason !== undefined ? { reason } : {}),
+        ...(events !== undefined && events.length > 0 ? { events } : {}),
+      }, worker);
       if (!ended.ok) return portRefusal(ended.response);
       return { ok: true, value: { outcome } };
     },
@@ -810,6 +846,9 @@ export async function decideRequest(
   input: DecisionInput,
   options: JobOptions,
 ): Promise<{ ok: true; result: DecideResult; action: ActionProposalJSON["state"]; withdrawal?: AskWithdrawal } | Refused> {
+  // Defense-in-depth (item 385b): a team member or worker can never decide an approval request.
+  const memberRefused = refuseMemberApproval({ role: input.role, decidedBy: input.decidedBy });
+  if (memberRefused) return { ok: false, status: 403, error: memberRefused.reason };
   const { tenant, taskId, requestId } = input;
   const approving = JOB_REQUEST_OPTIONS.find((option) => option.id === input.optionId)?.effect === "approve";
   const current = await options.flags();

@@ -396,6 +396,23 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       target: callRoutines,
     },
   }],
+  ["/v1/web/team/powers", {
+    GET: { innerPath: "/v1/team/powers", query: ["member"], target: callRoutines },
+    POST: {
+      method: "POST",
+      innerPath: "/v1/team/powers",
+      keys: { exact: ["member", "power", "answer"] },
+      target: callRoutines,
+    },
+  }],
+  ["/v1/web/team/members/propose", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/team/members/propose",
+      keys: { exact: ["sentence"] },
+      target: callRoutines,
+    },
+  }],
   ["/v1/web/questions/answer", {
     POST: { method: "POST", innerPath: "/v1/questions/answer", keys: { exact: ["questionId", "text"] }, target: callRoutines },
   }],

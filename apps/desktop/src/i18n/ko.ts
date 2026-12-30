@@ -87,6 +87,7 @@ import { lchat } from "./ko/lchat";
 import { linkcode } from "./ko/linkcode";
 import { list } from "./ko/list";
 import { live } from "./ko/live";
+import { livestep } from "./ko/livestep";
 import { lk } from "./ko/lk";
 import { local } from "./ko/local";
 import { look } from "./ko/look";
@@ -106,6 +107,8 @@ import { move } from "./ko/move";
 import { mfeed } from "./ko/mfeed";
 import { alwoffer } from "./ko/alwoffer";
 import { mp } from "./ko/mp";
+import { mpow } from "./ko/mpow";
+import { msent } from "./ko/msent";
 import { nav } from "./ko/nav";
 import { nc } from "./ko/nc";
 import { needs } from "./ko/needs";
@@ -304,6 +307,7 @@ export const ko: Record<Key, string> = {
   ...linkcode,
   ...list,
   ...live,
+  ...livestep,
   ...lk,
   ...local,
   ...look,
@@ -323,6 +327,8 @@ export const ko: Record<Key, string> = {
   ...mfeed,
   ...alwoffer,
   ...mp,
+  ...mpow,
+  ...msent,
   ...nav,
   ...nc,
   ...needs,

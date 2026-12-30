@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ROSTER, PRACTICE_DAYS, decide, mayChoose, newConnection, powersOf, standingAnswer, type Capability } from "../src";
+import {
+  DEFAULT_ROSTER,
+  PRACTICE_DAYS,
+  WRITE_CHOICES,
+  decide,
+  mayChoose,
+  memberPowerStates,
+  newConnection,
+  offeredChoices,
+  offeredNow,
+  powersOf,
+  standingAnswer,
+  type Capability,
+  type Roster,
+} from "../src";
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 1, 9, 0);
@@ -36,5 +50,54 @@ describe("a member's powers", () => {
   it("can be allowed, asked about or never done for a read, which only makes or checks something inside the app", () => {
     const reads = DEFAULT_ROSTER.flatMap((m) => m.capabilities).filter((c) => c.access === "read");
     for (const c of reads) for (const answer of ["allowed", "ask", "never"] as const) expect(mayChoose(c, answer), `${c.id} ${answer}`).toBe(true);
+  });
+
+  it("offers ONLY ask and never for every write (send, post, pay, delete, command) and NO control for reads (item 386a)", () => {
+    expect(WRITE_CHOICES).toEqual(["ask", "never"]);
+    expect(Object.isFrozen(WRITE_CHOICES)).toBe(true);
+
+    const syntheticRoster: Roster = [
+      ...DEFAULT_ROSTER,
+      {
+        id: "custom",
+        capabilities: [
+          { id: "read_catalog", access: "read", needsConnection: false },
+          { id: "send_notice", access: "write", kind: "message", needsConnection: true },
+          { id: "post_update", access: "write", kind: "public_post", needsConnection: true },
+          { id: "pay_vendor", access: "write", kind: "money", needsConnection: true },
+          { id: "delete_records", access: "write", kind: "command", needsConnection: true },
+        ],
+      },
+    ];
+
+    for (const m of syntheticRoster) {
+      for (const c of m.capabilities) {
+        if (c.access === "write") {
+          expect(offeredChoices(c), `${m.id}.${c.id}`).toEqual(["ask", "never"]);
+          expect(offeredChoices(c) as readonly string[]).not.toContain("allowed");
+          expect(offeredNow(c, "allowed"), `${m.id}.${c.id} allowed`).toBe(false);
+          expect(offeredNow(c, "ask"), `${m.id}.${c.id} ask`).toBe(true);
+          expect(offeredNow(c, "never"), `${m.id}.${c.id} never`).toBe(true);
+        } else {
+          expect(offeredChoices(c), `${m.id}.${c.id}`).toEqual([]);
+          expect(offeredNow(c, "allowed"), `${m.id}.${c.id} allowed`).toBe(true);
+          expect(offeredNow(c, "ask"), `${m.id}.${c.id} ask`).toBe(false);
+          expect(offeredNow(c, "never"), `${m.id}.${c.id} never`).toBe(false);
+        }
+      }
+      const states = memberPowerStates(m.id, undefined, syntheticRoster);
+      expect(states).toHaveLength(m.capabilities.length);
+      for (const s of states) {
+        expect(s.hasControl).toBe(s.capability.access === "write");
+        if (s.capability.access === "read") {
+          expect(s.choices).toEqual([]);
+          expect(s.answer).toBe("allowed");
+        } else {
+          expect(s.choices).toEqual(["ask", "never"]);
+          expect(s.answer).toBe("ask");
+        }
+      }
+    }
+    expect(memberPowerStates("nobody")).toEqual([]);
   });
 });

@@ -853,4 +853,27 @@ describe("the run's own object", () => {
     expect((await asked("/start", "PUT")).status).toBe(405);
     expect(await tasksOf(one.shop.tenant)).toEqual([]);
   });
+
+  it("refuses starting a chat job when the member's capability is set to never or team.powers is corrupted (item 386b)", async () => {
+    const one = await askingShop();
+    expect(
+      (await asSession(one.headers, "POST", "/v1/team/powers", { member: "nam", power: "reply_customers", answer: "never" })).status,
+    ).toBe(200);
+    const blockedNever = await post(one.headers, press(one, "Reply to the customer"), scripted({ job: "reply" }));
+    expect(blockedNever.status).toBe(409);
+    expect(blockedNever.body).toMatchObject({ error: "never" });
+
+    // Corrupted team.powers fails closed 503 powers_unavailable without starting a task.
+    await runInDurableObject(bindings.TENANT.get(bindings.TENANT.idFromName(`t:${one.shop.tenant}`)), (_instance, state) =>
+      state.storage.put(routineStateKey(one.shop.tenant), {
+        team: { paused: false, since: null, members: null, powers: "corrupted" },
+        routines: [],
+        questions: [],
+      }),
+    );
+    const blockedCorrupt = await post(one.headers, press(one, POST_WORDS), scripted({ job: "post" }));
+    expect(blockedCorrupt.status).toBe(503);
+    expect(blockedCorrupt.body).toMatchObject({ error: "powers_unavailable" });
+    expect(await tasksOf(one.shop.tenant)).toEqual([]);
+  });
 });

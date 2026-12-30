@@ -88,6 +88,7 @@ import { lchat } from "./en/lchat";
 import { linkcode } from "./en/linkcode";
 import { list } from "./en/list";
 import { live } from "./en/live";
+import { livestep } from "./en/livestep";
 import { lk } from "./en/lk";
 import { local } from "./en/local";
 import { look } from "./en/look";
@@ -107,6 +108,8 @@ import { move } from "./en/move";
 import { mfeed } from "./en/mfeed";
 import { alwoffer } from "./en/alwoffer";
 import { mp } from "./en/mp";
+import { mpow } from "./en/mpow";
+import { msent } from "./en/msent";
 import { nav } from "./en/nav";
 import { nc } from "./en/nc";
 import { needs } from "./en/needs";
@@ -305,6 +308,7 @@ export const en = {
   ...linkcode,
   ...list,
   ...live,
+  ...livestep,
   ...lk,
   ...local,
   ...look,
@@ -324,6 +328,8 @@ export const en = {
   ...mfeed,
   ...alwoffer,
   ...mp,
+  ...mpow,
+  ...msent,
   ...nav,
   ...nc,
   ...needs,
