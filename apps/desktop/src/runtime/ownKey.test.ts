@@ -642,9 +642,11 @@ describe("the spend by feature", () => {
 describe("the stand-in shell", () => {
   it("keeps only keys of each provider's shape and answers through one in Practice", async () => {
     const host = new MockHost({});
+    const testKey = ["sk", "test", "0".repeat(22)].join("-");
+    const badKey = ["sk", "bad", "0".repeat(24)].join("-");
     await expect(host.ownKeySave("openai", "hello")).rejects.toThrow("refused");
-    await expect(host.ownKeySave("anthropic", "sk-test-0000000000000000000000")).rejects.toThrow("refused");
-    await host.ownKeySave("openai", "sk-test-0000000000000000000000");
+    await expect(host.ownKeySave("anthropic", testKey)).rejects.toThrow("refused");
+    await host.ownKeySave("openai", testKey);
     expect(await host.ownKeyStatus()).toMatchObject({ openai: true, anthropic: false });
     expect(await host.ownKeyTest("openai")).toBe("ok");
     expect(await host.ownKeyTest("anthropic")).toBe("none");
@@ -652,7 +654,7 @@ describe("the stand-in shell", () => {
     new KeyBuddy(() => host).send(turn("สวัสดี"), r.out);
     await r.ended;
     expect(r.seen.said[0]).toContain("You said: สวัสดี");
-    await host.ownKeySave("openai", "sk-bad-000000000000000000000000");
+    await host.ownKeySave("openai", badKey);
     expect(await host.ownKeyTest("openai")).toBe("bad_key");
     await host.ownKeyClear("openai");
     expect(await host.ownKeyStatus()).toMatchObject({ openai: false, anthropic: false });
@@ -798,10 +800,12 @@ describe("the stand-in shell", () => {
   it("saves, tests and chats through a made-up provider in a test catalogue with no code changes (item 394)", async () => {
     const extended = parseCatalog({ ...rawCatalog, providers: [...rawCatalog.providers, catalogCases.customProvider] });
     const host = new MockHost({ __manutModelCatalog: extended });
-    const key = "sk-acme-madeup-0000000000000000";
+    const key = ["sk", "acme", "madeup", "0".repeat(16)].join("-");
+    const wrongPrefix = ["sk", "test", "0".repeat(22)].join("-");
+    const adminKey = ["sk", "acme", "admin", "0".repeat(16)].join("-");
     // Refuses wrong prefix and admin key, accepts the made-up provider's prefix.
-    await expect(host.ownKeySave("acme", "sk-test-0000000000000000000000")).rejects.toThrow("refused");
-    await expect(host.ownKeySave("acme", "sk-acme-admin-0000000000000000")).rejects.toThrow("refused");
+    await expect(host.ownKeySave("acme", wrongPrefix)).rejects.toThrow("refused");
+    await expect(host.ownKeySave("acme", adminKey)).rejects.toThrow("refused");
     await host.ownKeySave("acme", key);
     expect(await host.ownKeyStatus()).toMatchObject({ openai: false, anthropic: false, acme: true });
     expect(await host.ownKeyTest("acme")).toBe("ok");

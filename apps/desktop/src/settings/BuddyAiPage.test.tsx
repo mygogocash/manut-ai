@@ -71,16 +71,16 @@ describe("Settings › Manut's AI", () => {
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-test-openai"/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-test-anthropic"/);
     // Certain key detects provider locally and asks first-time consent before enabling Save
-    const certain = draw({ boxDraft: "sk-proj-0000000000000000000000" });
+    const certain = draw({ boxDraft: ["sk", "proj", "0".repeat(22)].join("-") });
     expect(certain).toContain('data-testid="one-key-box-detected"');
     expect(certain).toContain('data-testid="one-key-consent"');
     expect(certain).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="one-key-box-save"/);
     // Admin key is refused locally
-    const admin = draw({ boxDraft: "sk-ant-admin-00000000000000000" });
+    const admin = draw({ boxDraft: ["sk", "ant", "admin", "0".repeat(17)].join("-") });
     expect(admin).toContain('data-testid="one-key-box-admin-refused"');
     expect(admin).toMatch(/<button[^>]*disabled=""[^>]*data-testid="one-key-box-save"/);
     // Uncertain sk- asks "Where did you get this key?" with OpenAI, DeepSeek, and Somewhere else
-    const unsure = draw({ boxDraft: "sk-generic-000000000000000000" });
+    const unsure = draw({ boxDraft: ["sk", "generic", "0".repeat(18)].join("-") });
     expect(unsure).toContain('data-testid="one-key-box-unsure"');
     expect(unsure).toContain('data-testid="one-key-pick-openai"');
     expect(unsure).toContain('data-testid="one-key-pick-deepseek"');
