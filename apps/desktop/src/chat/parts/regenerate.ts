@@ -15,7 +15,7 @@ export interface RegenerateTarget {
  *  when:
  *  - the last thing said is the person's (nothing answers it yet, and Stop is the control then);
  *  - that message failed, is held or queued, or was steered into a turn (it is not one plain turn to repeat);
- *  - it carried files, which are never read back (`SentFile`), so sending its words alone would be another question;
+ *  - it carried files (`SentFile` or reopened `kept` attachments), which are never read back, so sending its words alone would be another question;
  *  - the answer is an automation's (`watch`), which answers a delivered result and not the person. */
 export function regenerateTarget(items: readonly TimelineItem[]): RegenerateTarget | null {
   let answerAt = -1;
@@ -23,7 +23,7 @@ export function regenerateTarget(items: readonly TimelineItem[]): RegenerateTarg
     const it = items[i];
     if (it.kind === "user") {
       if (answerAt < 0) return null;
-      if (it.error || it.wait || it.held || it.steered || it.steerUnknown || it.files?.length || !it.text.trim()) return null;
+      if (it.error || it.wait || it.held || it.steered || it.steerUnknown || it.files?.length || it.kept?.length || !it.text.trim()) return null;
       const answer = items[answerAt];
       if (answer.kind !== "assistant" || answer.watch || answer.id.startsWith("clarify-note-") || !answer.text.trim()) return null;
       return { answer: answer.id, text: it.text };

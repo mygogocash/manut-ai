@@ -213,6 +213,10 @@ export function parseMoney(raw, options = {}) {
     if (!allowNegative) return null;
     negative = true;
     body = `฿${body.slice(2).trim()}`;
+  } else if (/^THB\s*-(?!\s)/i.test(body)) {
+    if (!allowNegative) return null;
+    negative = true;
+    body = `THB ${body.replace(/^THB\s*-/i, "").trim()}`;
   }
 
   const finish = (satang) => {
@@ -349,20 +353,28 @@ function maskNonMoney(normalized) {
 }
 
 const NUM_CAPTURE = String.raw`(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?`;
+// Leading unary minus directly before a number or currency symbol, never matching range dashes (`200-300 บาท`)
+// or spaced subtraction / list bullets (`450 - 200 บาท`, `- 400 บาท`).
+const OPT_UNARY_MINUS = String.raw`(?:(?<![\d.,])(-)(?!\s))?`;
 const THAI_WORDS_RUN = `(?:${THAI_NUM_WORD_ALT})(?:\\s*(?:${THAI_NUM_WORD_ALT}))*`;
 
 // Currency-marked patterns checked in order so `<baht> บาท <satang> สตางค์` consumes both parts once.
 const CURRENCY_PATTERNS = [
-  // `450 บาท 50 สตางค์` or `450 บาท ห้าสิบสตางค์`
+  // `450 บาท 50 สตางค์`, `-450 บาท 50 สตางค์`, or `450 บาท ห้าสิบสตางค์`
   {
     source: "baht_satang",
-    regex: new RegExp(`(?<![\\d,])(?:฿\\s*)?${NUM_CAPTURE}\\s*บาท\\s*(?:(\\d{1,2})|(${THAI_WORDS_RUN}))\\s*(?:สตางค์|สต\\.)`, "gu"),
+    regex: new RegExp(
+      `(?:${OPT_UNARY_MINUS}(?:฿\\s*)?|฿\\s*(?:(-)(?!\\s))?)(?<![\\d,])${NUM_CAPTURE}\\s*บาท\\s*(?:(\\d{1,2})|(${THAI_WORDS_RUN}))\\s*(?:สตางค์|สต\\.)`,
+      "gu",
+    ),
     parse: (m) => {
-      const baht = numericPartsToSatang(m[1], m[2], false);
-      if (baht === null || m[2] !== undefined) return null;
-      const st = m[3] !== undefined ? Number(m[3]) : parseThaiNumberWords(m[4]);
+      const negative = m[1] === "-" || m[2] === "-";
+      const baht = numericPartsToSatang(m[3], m[4], false);
+      if (baht === null || m[4] !== undefined) return null;
+      const st = m[5] !== undefined ? Number(m[5]) : parseThaiNumberWords(m[6]);
       if (st === null || st < 0 || st >= 100) return null;
-      return baht + st;
+      const mag = baht + st;
+      return negative && mag !== 0 ? -mag : mag;
     },
   },
   // Thai-word `<words> บาท <words|digits> สตางค์`
@@ -377,23 +389,26 @@ const CURRENCY_PATTERNS = [
       return total <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(total) : null;
     },
   },
-  // `฿1,290.50`, `฿ 1,290.-`, `฿450`, `THB 1,290.00` (with optional trailing `บาท`/`.-`)
+  // `฿1,290.50`, `-฿550`, `฿-550`, `฿ 1,290.-`, `THB 1,290.00`, `-THB 200`, `THB -200` (with optional trailing `บาท`/`.-`)
   {
     source: "symbol_prefix",
-    regex: new RegExp(`(?:฿|THB)\\s*${NUM_CAPTURE}(?:\\.-)?(?:\\s*(?:บาทถ้วน|บาท|บ\\.))?`, "giu"),
-    parse: (m) => numericPartsToSatang(m[1], m[2], false),
+    regex: new RegExp(
+      `(?:${OPT_UNARY_MINUS}(?:฿|(?<![A-Za-z])THB)\\s*|(?:฿|(?<![A-Za-z])THB)\\s*(-)(?!\\s))${NUM_CAPTURE}(?:\\.-)?(?:\\s*(?:บาทถ้วน|บาท|บ\\.))?`,
+      "giu",
+    ),
+    parse: (m) => numericPartsToSatang(m[3], m[4], m[1] === "-" || m[2] === "-"),
   },
-  // `1,290.50 บาท`, `450 บาทถ้วน`, `450 บ.`
+  // `1,290.50 บาท`, `-200 บาท`, `450 บาทถ้วน`, `450 บ.`
   {
     source: "baht_suffix",
-    regex: new RegExp(`(?<![\\d,])${NUM_CAPTURE}(?:\\.-)?\\s*(?:บาทถ้วน|บาท|บ\\.)`, "gu"),
-    parse: (m) => numericPartsToSatang(m[1], m[2], false),
+    regex: new RegExp(`${OPT_UNARY_MINUS}(?<![\\d,])${NUM_CAPTURE}(?:\\.-)?\\s*(?:บาทถ้วน|บาท|บ\\.)`, "gu"),
+    parse: (m) => numericPartsToSatang(m[2], m[3], m[1] === "-"),
   },
-  // `450.-`, `1,290.-` (flat baht suffix; never followed by another digit)
+  // `450.-`, `-450.-`, `1,290.-` (flat baht suffix; never followed by another digit)
   {
     source: "dot_dash",
-    regex: /(?<![\d,])(\d{1,3}(?:,\d{3})+|\d+)\.-(?![\d])/gu,
-    parse: (m) => numericPartsToSatang(m[1], undefined, false),
+    regex: new RegExp(`${OPT_UNARY_MINUS}(?<![\\d,])(\\d{1,3}(?:,\\d{3})+|\\d+)\\.-(?![\\d])`, "gu"),
+    parse: (m) => numericPartsToSatang(m[2], undefined, m[1] === "-"),
   },
   // Thai-word `<words> บาท` / `<words> บาทถ้วน`
   {
@@ -406,20 +421,21 @@ const CURRENCY_PATTERNS = [
       return scaled <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(scaled) : null;
     },
   },
-  // Standalone `<digits|words> สตางค์` / `สต.`
+  // Standalone `<digits|words> สตางค์` / `สต.` (including `-50 สตางค์`)
   {
     source: "satang_only",
-    regex: new RegExp(`(?:(?<![\\d,])(\\d{1,4})|(${THAI_WORDS_RUN}))\\s*(?:สตางค์|สต\\.)`, "gu"),
+    regex: new RegExp(`(?:${OPT_UNARY_MINUS}(?<![\\d,])(\\d{1,4})|(${THAI_WORDS_RUN}))\\s*(?:สตางค์|สต\\.)`, "gu"),
     parse: (m) => {
-      const st = m[1] !== undefined ? Number(m[1]) : parseThaiNumberWords(m[2]);
-      return st !== null && Number.isSafeInteger(st) ? st : null;
+      const st = m[2] !== undefined ? Number(m[2]) : parseThaiNumberWords(m[3]);
+      if (st === null || !Number.isSafeInteger(st)) return null;
+      return m[1] === "-" && st !== 0 ? -st : st;
     },
   },
 ];
 
-// Labeled plain amounts without currency symbols (e.g. `ก่อน VAT: 1,205.61`, `VAT 7%: 84.39`, `สุทธิ = 1,650`).
+// Labeled plain amounts without currency symbols (e.g. `ก่อน VAT: 1,205.61`, `VAT 7%: 84.39`, `สุทธิ = 1,650`, `ส่วนต่าง -20`).
 const LABELED_AMOUNT = new RegExp(
-  `(?:ราคา(?:ใหม่|เดิม|ขาย|ปลีก|ส่ง)?|ยอด(?:รวม|สุทธิ|ขาย|โอน|คืน|ชำระ|ก่อน\\s*VAT|ก่อนภาษี|หัก)?|ก่อน\\s*VAT|ก่อนภาษี|ภาษีมูลค่าเพิ่ม|ภาษี|VAT(?:\\s*7%)?|สุทธิ|ขาด(?:อีก)?|เกิน(?:มา)?|ส่วนลด|ค่าส่ง|ค่าจัดส่ง|ค่าธรรมเนียม|ค่าบริการ|ค่าคอมมิชชัน|ค่าคอม|ค่าชำระ|หักรวม|รับสุทธิ|คืนเงิน|amount|before_vat|vat|total|net|fee|shortfall)(?:\\s*\\([^)]{0,24}\\))?\\s*(?:[:=]|อยู่(?:ที่)?|เป็น|คือ)?\\s*${NUM_CAPTURE}(?!\\s*(?:%|เปอร์เซ็นต์|\\d))`,
+  `(?:ราคา(?:ใหม่|เดิม|ขาย|ปลีก|ส่ง)?|ยอด(?:รวม|สุทธิ|ขาย|โอน|คืน|ชำระ|ก่อน\\s*VAT|ก่อนภาษี|หัก)?|ก่อน\\s*VAT|ก่อนภาษี|ภาษีมูลค่าเพิ่ม|ภาษี|VAT(?:\\s*7%)?|สุทธิ|ขาด(?:อีก)?|เกิน(?:มา)?|ส่วนต่าง|ส่วนลด|ค่าส่ง|ค่าจัดส่ง|ค่าธรรมเนียม|ค่าบริการ|ค่าคอมมิชชัน|ค่าคอม|ค่าชำระ|หักรวม|รับสุทธิ|คืนเงิน|amount|before_vat|vat|total|net|fee|shortfall)(?:\\s*\\([^)]{0,24}\\))?\\s*(?:[:=]|อยู่(?:ที่)?|เป็น|คือ)?\\s*${OPT_UNARY_MINUS}${NUM_CAPTURE}(?!\\s*(?:%|เปอร์เซ็นต์|\\d))`,
   "giu",
 );
 
@@ -517,7 +533,7 @@ export function extractAmountMatches(text) {
   LABELED_AMOUNT.lastIndex = 0;
   let labeled;
   while ((labeled = LABELED_AMOUNT.exec(work)) !== null) {
-    const satang = numericPartsToSatang(labeled[1], labeled[2], false);
+    const satang = numericPartsToSatang(labeled[2], labeled[3], labeled[1] === "-");
     if (satang !== null) {
       results.push({ satang, raw: labeled[0].trim(), source: "labeled" });
       work = maskSpan(work, labeled.index, labeled.index + labeled[0].length);

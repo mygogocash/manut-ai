@@ -19,7 +19,7 @@
 //
 // Usage:
 //   node .github/scripts/borders.mjs [--root <dir>] [--exceptions <file>]
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -120,6 +120,62 @@ const MODEL_API_PATTERN = new RegExp(
 );
 
 const SHOP_JOB_KIND_PATTERN = /\b(daily_summary|books_sheet|price_sheet)\b/g;
+
+/** Extracts unique lowercased model provider API hosts from comment-stripped source text. */
+export function findModelApiHosts(code) {
+  MODEL_API_PATTERN.lastIndex = 0;
+  const hosts = new Set();
+  let m;
+  while ((m = MODEL_API_PATTERN.exec(code)) !== null) hosts.add(m[1].toLowerCase());
+  return [...hosts].sort();
+}
+
+/**
+ * Opens a regular file without following symlinks, checks size on the open descriptor, and reads UTF-8 text.
+ * Uses `O_NOFOLLOW | O_NONBLOCK` on POSIX so symlinks fail atomically and FIFOs cannot block before `fstatSync`;
+ * on platforms without `O_NOFOLLOW` (Windows), verifies `lstatSync` after opening (and on `ENOENT` for dangling
+ * symlinks) so symlinks are still refused without a check-before-open stat race.
+ */
+function readRegularFileNoFollow(filePath, { symlinkMessage, maxBytes, label }) {
+  const noFollowSupported = constants.O_NOFOLLOW !== undefined;
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  let fd;
+  try {
+    fd = openSync(filePath, flags);
+  } catch (err) {
+    if (err && (err.code === "ELOOP" || err.code === "EMLINK")) {
+      throw new Error(symlinkMessage);
+    }
+    if (!noFollowSupported && err && err.code === "ENOENT") {
+      let isLink = false;
+      try {
+        isLink = lstatSync(filePath).isSymbolicLink();
+      } catch {
+        // genuinely missing path; rethrow original ENOENT below
+      }
+      if (isLink) throw new Error(symlinkMessage);
+    }
+    throw err;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      throw new Error(`refusing to read non-regular file: ${label}`);
+    }
+    if (!noFollowSupported) {
+      const lst = lstatSync(filePath);
+      if (lst.isSymbolicLink() || lst.dev !== st.dev || lst.ino !== st.ino) {
+        throw new Error(symlinkMessage);
+      }
+    }
+    if (maxBytes !== undefined && st.size > maxBytes) {
+      throw new Error(`file ${label} (${st.size} bytes) exceeds MAX_FILE_BYTES (${maxBytes})`);
+    }
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** Whether a repo-relative POSIX path is a test or fixture file. Shipped Practice mocks (`runtime/mock/`) are NOT tests. */
 export function isTestOrFixture(relPath) {
@@ -794,10 +850,12 @@ export function validateExceptions(raw) {
 }
 
 export function loadExceptions(path = DEFAULT_EXCEPTIONS_PATH) {
-  if (lstatSync(path).isSymbolicLink()) {
-    throw new Error(`refusing to read symlinked exceptions file: ${path}`);
-  }
-  const parsed = JSON.parse(readFileSync(path, "utf8"));
+  const text = readRegularFileNoFollow(path, {
+    symlinkMessage: `refusing to read symlinked exceptions file: ${path}`,
+    maxBytes: MAX_FILE_BYTES,
+    label: path,
+  });
+  const parsed = JSON.parse(text);
   return validateExceptions(parsed);
 }
 
@@ -869,11 +927,11 @@ export function checkBorders(root, exceptions) {
 
     if (!isPackageManifest && !needsModelScan && !needsJsScan && !needsJobScan) continue;
 
-    const size = lstatSync(abs).size;
-    if (size > MAX_FILE_BYTES) {
-      throw new Error(`file ${rel} (${size} bytes) exceeds MAX_FILE_BYTES (${MAX_FILE_BYTES})`);
-    }
-    const raw = readFileSync(abs, "utf8");
+    const raw = readRegularFileNoFollow(abs, {
+      symlinkMessage: `refusing to traverse symlink inside scanned tree: ${rel}`,
+      maxBytes: MAX_FILE_BYTES,
+      label: rel,
+    });
 
     // Rule 2 (manifest check): no package manifest may depend on an app package (by name or `file:`/`link:` path).
     if (isPackageManifest) {
@@ -908,15 +966,12 @@ export function checkBorders(root, exceptions) {
 
     // Rule 1: model maker API address in shipped code only in the two allowed files.
     if (needsModelScan && !allowedModelSet.has(rel)) {
-      MODEL_API_PATTERN.lastIndex = 0;
-      const hosts = new Set();
-      let m;
-      while ((m = MODEL_API_PATTERN.exec(code)) !== null) hosts.add(m[1].toLowerCase());
-      if (hosts.size > 0) {
+      const hosts = findModelApiHosts(code);
+      if (hosts.length > 0) {
         violations.push({
           file: rel,
           rule: "model-api-host",
-          detail: `contains model provider API address(es): ${[...hosts].sort().join(", ")}`,
+          detail: `contains model provider API address(es): ${hosts.join(", ")}`,
           instead: RULES["model-api-host"].instead,
         });
       }

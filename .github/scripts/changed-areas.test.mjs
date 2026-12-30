@@ -66,11 +66,24 @@ describe("what a changed file needs", () => {
     assert.deepEqual(on(areasOf(["apps/phone/src-tauri/Cargo.lock"])), ["desktop", "typecheck", "web"]);
   });
 
-  it("runs every app's jobs for a shared package, and Rust only for the masker's and approval-core's case file, which the shell reads", () => {
+  it("runs every app's jobs for a shared package, and Rust only for packages embedded into the desktop shell via include_str!", () => {
     assert.deepEqual(on(areasOf(["packages/approval-core/src/index.ts"])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"]);
-    for (const path of ["packages/mask-secrets/src/secrets.json", "packages/mask-secrets/test/secrets.cases.json",
-      "packages/mask-secrets/src/index.ts", "packages/approval-core/test/cases.json"]) {
+    for (const path of [
+      "packages/mask-secrets/src/secrets.json",
+      "packages/mask-secrets/test/secrets.cases.json",
+      "packages/mask-secrets/src/index.ts",
+      "packages/step-risk/src/words.json",
+      "packages/step-risk/test/names.cases.json",
+      "packages/step-risk/src/index.ts",
+      "packages/connection-catalog/src/catalog.json",
+      "packages/connection-catalog/test/catalog.cases.json",
+      "packages/connection-catalog/src/index.ts",
+      "packages/approval-core/test/cases.json",
+    ]) {
       assert.deepEqual(on(areasOf([path])), ["api", "desktop", "e2e", "packages", "phones", "rust", "typecheck", "web"], path);
+    }
+    for (const sibling of ["packages/step-risk-extra/src/index.ts", "packages/connection-catalog-extra/src/index.ts"]) {
+      assert.deepEqual(on(areasOf([sibling])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"], sibling);
     }
   });
 

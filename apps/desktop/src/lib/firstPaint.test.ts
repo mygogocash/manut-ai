@@ -252,4 +252,28 @@ describe("interrupt-safe FLIP slides and Move tokens", () => {
     flip();
     expect(calls.map((x) => x.key)).toEqual(["b"]);
   });
+
+  it("skips FLIP slides when the list container width changes (such as opening a side canvas)", () => {
+    const list = makeList(["a", "b"]);
+    const [a, b] = [...list.children] as HTMLLIElement[];
+    flip();
+    expect(calls).toHaveLength(0);
+
+    // Narrowing the container reflows rows without reordering: cancel any slide and do not animate.
+    list.getBoundingClientRect = () => ({
+      top: 0,
+      left: 0,
+      right: 120,
+      bottom: 88,
+      width: 120,
+      height: 88,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    layoutTops.set(a, 0);
+    layoutTops.set(b, 64);
+    flip();
+    expect(calls).toHaveLength(0);
+  });
 });

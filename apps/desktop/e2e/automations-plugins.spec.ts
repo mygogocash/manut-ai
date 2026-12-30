@@ -363,7 +363,7 @@ test("the language picker switches at once (ko, ja); both pages translate and sh
   await expect(seg.getByRole("radio", { name: "English" })).toHaveAttribute("aria-checked", "true");
 
   await seg.getByRole("radio", { name: "한국어" }).click();
-  expect(await page.evaluate(() => localStorage.getItem("manut.lang"))).toBe("ko");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("manut.lang"))).toBe("ko");
   // the side menu is behind the Settings window (item 326), so `openMore` first closes the window by its ×, whatever language it is in
   await openMore(page, "customize");
   // Customize's entry is "All routines" since item 85i

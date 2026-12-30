@@ -24,13 +24,35 @@ export function bootstrapDesktop(): Promise<void> {
       }
     }
     // The chosen language's dictionary is in place before any window renders, so no first frame is in English.
-    // Imported on the spot, not at the top, so the page's first script still reaches only the shell's commands.
-    await (await import("../i18n")).ready;
+    // Imported alongside the chosen window entry only after the shell has named this window, so neither entry
+    // waits serially on the other and a non-main window still never imports main's modules.
+    const i18nReady = () => import("../i18n").then((m) => m.ready);
     if (!role || role.role === "main") {
-      const { startMain } = await import("./main");
+      // In a Vite dev server (never a built app or Vitest), once the shell has confirmed this window is main, start
+      // main via a module script element just as `src/main.tsx` does for a page with no shell so the window load event
+      // waits for the unbundled module graph to finish loading before navigation resolves.
+      if (
+        import.meta.env?.DEV &&
+        import.meta.env?.MODE !== "test" &&
+        role &&
+        typeof document !== "undefined" &&
+        typeof document.createElement === "function" &&
+        document.head
+      ) {
+        await new Promise<void>((resolve) => {
+          const start = document.createElement("script");
+          start.type = "module";
+          start.src = "/src/windows/browserStart.ts";
+          start.addEventListener("load", () => resolve(), { once: true });
+          start.addEventListener("error", () => resolve(), { once: true });
+          document.head.append(start);
+        });
+        return;
+      }
+      const [, { startMain }] = await Promise.all([i18nReady(), import("./main")]);
       startMain();
     } else {
-      const { startSecondary } = await import("./secondary");
+      const [, { startSecondary }] = await Promise.all([i18nReady(), import("./secondary")]);
       await startSecondary(role);
     }
   })());

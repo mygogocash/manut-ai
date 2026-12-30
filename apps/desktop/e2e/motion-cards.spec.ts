@@ -69,6 +69,7 @@ test.describe("motion M2 on Needs you", () => {
 
   for (const theme of ["light", "dark"] as const) {
     test(`answered card folds, waiting card slides with no overshoot, and held buttons keep >= 3:1 contrast (${theme})`, async ({ page }, testInfo) => {
+      await page.clock.install();
       await page.addInitScript((t) => localStorage.setItem("manut.theme", t), theme);
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await openApp(page);
@@ -77,10 +78,12 @@ test.describe("motion M2 on Needs you", () => {
         { bot: "friren", kind: "reply", words: "We open at nine tomorrow." },
       ]);
 
-      // Freeze WAAPI playback right before clicking so we can inspect start, middle, and end frames deterministically.
+      // Freeze WAAPI playback and timers right before clicking so the ghost's fallback cleanup timer cannot expire
+      // while we inspect start, middle, and end frames deterministically.
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Animation.enable");
       await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
+      await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
 
       const firstCardWidth = (await askOf(page, "Kami").locator(".card").boundingBox())!.width;
       const firstBtn = askOf(page, "Kami").locator('[data-choice="once"]');
@@ -151,8 +154,9 @@ test.describe("motion M2 on Needs you", () => {
 
       await shot(page, testInfo, `mid-${theme}`);
 
-      // Resume playback; slide finishes, ghost removes itself, hold lifts after 700 ms, buttons return to opacity 1.
+      // Resume playback and timers; slide finishes, ghost removes itself, hold lifts after 700 ms, buttons return to opacity 1.
       await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+      await page.clock.resume();
       await expect(ghost).toHaveCount(0);
       await needsStill(page);
       // Move pointer away from where Friren's Send it slid under it so :hover's 0.88 does not mask resting opacity 1.

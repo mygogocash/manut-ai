@@ -119,8 +119,8 @@ describe("a helper's usual hours", () => {
       ["helper.hours_allowed", { kind: "owner", id: owner.accountId }],
     ]);
     for (const entry of ours) expect(entry.subject).toEqual({ helperId: mint.id });
-    // The log never holds the hours or a name.
-    const text = JSON.stringify(log);
+    // The log never holds the hours or a name (omit `at` timestamps so UTC wall-clock minutes like :18:00 never collide).
+    const text = JSON.stringify(log, (key, value: unknown) => (key === "at" ? undefined : value));
     for (const kept of ["18:00", "22:00", "02:00", "Mint"]) expect(text).not.toContain(kept);
   });
 

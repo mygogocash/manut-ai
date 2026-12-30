@@ -38,7 +38,7 @@ interface StubOpts {
   holdBefore?: string | null;
   holdReject?: boolean;
   theme?: "dark" | "light";
-  lang?: "en" | "ko" | "ja" | "zh";
+  lang?: (typeof LANGS)[number];
 }
 
 interface StageWindow {
@@ -251,7 +251,7 @@ async function stubConnectedShell(page: Page, opts: StubOpts = {}) {
       holdBefore: opts.holdBefore ?? null,
       holdReject: opts.holdReject ?? false,
       theme: opts.theme ?? "dark",
-      lang: opts.lang ?? "en",
+      lang: opts.lang ?? null,
     },
   );
 }
@@ -574,25 +574,27 @@ test("destination chip stays visible and removable until send, restores prior de
   await expect(page.getByTestId("composer")).toHaveValue("Follow up on policy");
 });
 
-test("supports all four locales (en, ko, ja, zh) without horizontal overflow", async ({ page }) => {
-  await Promise.all(LANGS.map(loadLang));
+test.describe("supports all locales without horizontal overflow", () => {
   for (const lang of LANGS) {
-    await stubConnectedShell(page, { lang, failBefore: { m71: 1 } });
-    await waitForApp(page);
-    await openThread(page, "cht-long");
-    await openFind(page);
-    await page.getByTestId("chat-find-input").fill("deposit");
-    await expect(page.getByTestId("chat-find-older-text"), lang).toHaveText(DICT[lang]["find.olderMayExist"]);
-    await expect(page.getByTestId("chat-find-older-btn"), lang).toHaveAccessibleName(DICT[lang]["find.searchOlder"]);
-    expect(await fits(page), `${lang}-incomplete`).toBe(true);
+    test(`renders find-older states and destination chip cleanly in ${lang}`, async ({ page }) => {
+      await loadLang(lang);
+      await stubConnectedShell(page, { lang, failBefore: { m71: 1 } });
+      await waitForApp(page);
+      await openThread(page, "cht-long");
+      await openFind(page);
+      await page.getByTestId("chat-find-input").fill("deposit");
+      await expect(page.getByTestId("chat-find-older-text"), lang).toHaveText(DICT[lang]["find.olderMayExist"]);
+      await expect(page.getByTestId("chat-find-older-btn"), lang).toHaveAccessibleName(DICT[lang]["find.searchOlder"]);
+      expect(await fits(page), `${lang}-incomplete`).toBe(true);
 
-    await page.getByTestId("chat-find-older-btn").click();
-    await expect(page.getByTestId("chat-find-retry"), lang).toHaveText(DICT[lang]["find.olderRetry"]);
-    expect(await fits(page), `${lang}-error`).toBe(true);
+      await page.getByTestId("chat-find-older-btn").click();
+      await expect(page.getByTestId("chat-find-retry"), lang).toHaveText(DICT[lang]["find.olderRetry"]);
+      expect(await fits(page), `${lang}-error`).toBe(true);
 
-    await page.getByTestId("chat-find-reply").click();
-    await expect(page.getByTestId("reply-dest-chip"), lang).toContainText(DICT[lang]["cmp.replyDest"].replace("{place}", "Order Policy"));
-    expect(await fits(page), `${lang}-chip`).toBe(true);
+      await page.getByTestId("chat-find-reply").click();
+      await expect(page.getByTestId("reply-dest-chip"), lang).toContainText(DICT[lang]["cmp.replyDest"].replace("{place}", "Order Policy"));
+      expect(await fits(page), `${lang}-chip`).toBe(true);
+    });
   }
 });
 
