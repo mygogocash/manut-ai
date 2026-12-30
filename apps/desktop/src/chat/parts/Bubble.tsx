@@ -185,7 +185,7 @@ const MODEL_BLOCKED_WORDS = new Set([
 ]);
 const MODEL_LEAF_RE = /^[A-Za-z][A-Za-z0-9 ._:+-]{0,63}$/;
 const MODEL_IPV4_RE = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
-const MODEL_HOST_PORT_RE = /:\d{1,5}(?:$|\b)/;
+const MODEL_HOST_PORT_RE = /:\d{1,5}(?=$|[\s/])/;
 const MODEL_DOMAIN_RE = /\b[a-z0-9-]+\.[a-z]{2,}\b/i;
 
 /** Fail-closed ASCII model-name allowlist: returns a clean display model name only, rejecting keys, accounts,
@@ -280,15 +280,13 @@ export function resolveAnswerModel(opts: {
     if (!hasLiveTurn) return null;
     if (
       opts.items === undefined &&
-      activityTurnId !== null &&
-      activityTurnId !== storeChat?.turn?.id &&
-      activityTurnId !== storeChat?.lastTurn?.id
+      (activityTurnId === null || (activityTurnId !== storeChat?.turn?.id && activityTurnId !== storeChat?.lastTurn?.id))
     ) {
       return null;
     }
     for (let i = items.length - 1; i > idx; i -= 1) {
       const later = items[i];
-      if (later.kind === "assistant" && !later.watch) return null;
+      if ((later.kind === "assistant" && !later.watch) || later.kind === "activity") return null;
     }
     const picked = opts.items !== undefined ? Boolean(opts.modelPicked) : Boolean(storeChat?.picked?.model);
     if (!picked) {
