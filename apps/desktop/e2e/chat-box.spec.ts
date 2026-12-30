@@ -282,24 +282,32 @@ test.describe("Manut's chat in Practice", () => {
     expect(c.filter((x) => x.op === "buddy.file").map((x) => x.path)).toEqual([expect.stringMatching(/message\.txt$/)]);
   });
 
-  test("a real paste into a box already at the limit is kept whole and offered as a file, while a key still adds nothing (item 324)", async ({ page, context }) => {
+  test("a real paste into a box already at the limit stays inline when short and auto-collapses when long, while a key still adds nothing (item 324)", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const field = page.getByTestId("composer");
     const length = () => field.evaluate((e) => (e as HTMLTextAreaElement).value.length);
     await field.fill("a".repeat(20_000));
-    await page.evaluate(() => navigator.clipboard.writeText("b".repeat(500)));
+    await page.evaluate(() => navigator.clipboard.writeText("b".repeat(20)));
     await field.press("End");
     await page.keyboard.type("c");
     expect(await length()).toBe(20_000);
-    // the clipboard's words come in as the system pastes them: past the limit, every one kept, Send waiting, and the words go as a file
+    // a short paste past the limit stays inline with every word kept, Send waiting, and Attach as file moving it to message.txt
     await page.keyboard.press("ControlOrMeta+V");
-    await expect.poll(length).toBe(20_500);
+    await expect.poll(length).toBe(20_020);
     await expect(page.getByTestId("composer-count")).toHaveClass(/over/);
     await expect(page.getByTestId("send")).toBeDisabled();
     await expect(page.getByTestId("composer-too-long")).toBeVisible();
     await page.getByTestId("composer-as-file").click();
     await expect(field).toHaveValue("");
     await expect(page.getByTestId("attach-chip")).toContainText("message.txt");
+    // a longer paste overflowing the limit auto-collapses into a numbered file chip while keeping existing box text
+    await page.getByTestId("attach-chip").getByRole("button", { name: /remove/i }).click();
+    await field.fill("a".repeat(20_000));
+    await page.evaluate(() => navigator.clipboard.writeText("b".repeat(500)));
+    await field.press("End");
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(page.getByTestId("attach-chip")).toContainText("pasted text");
+    expect(await length()).toBe(20_000);
   });
 
   test("the field is fitted again when the window is made shorter or taller, with the words as they were (item 324)", async ({ page }) => {

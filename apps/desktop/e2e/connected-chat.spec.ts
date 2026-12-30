@@ -1050,7 +1050,9 @@ test("a conversation of 120 messages opens with the newest 50, and Show older re
 // written in it is not hidden; the message goes with exactly `{ name, mediaType, data }` and the line goes with the chip; a type the API does
 // not take (an SVG) is refused in words and nothing is posted.
 const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media", "chart.png"));
-const PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+const PDF = Buffer.from(
+  "%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n3 0 obj<< /Type /Page /Parent 2 0 R >>endobj\ntrailer<< /Root 1 0 R >>\n%%EOF\n",
+);
 
 async function pick(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {
   // Manut's box has one row to offer (Files), so the button opens the chooser itself and there is no menu
@@ -1099,8 +1101,8 @@ test("a picture of a type the API does not take is refused in words and nothing 
   await openChat(page, "buddy", "Manut");
   await pick(page, [{ name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>') }]);
   await page.getByTestId("composer").fill("Read the logo");
-  await page.getByTestId("send").click();
-  await expect(page.getByTestId("attach-error").or(page.locator(".msg-err"))).toContainText("Manut can read text files, PNG, JPEG and WebP pictures, and PDFs, not logo.svg, so nothing was sent.");
+  await expect(page.getByTestId("send")).toBeDisabled();
+  await expect(page.getByTestId("attach-error").or(page.locator(".msg-err"))).toContainText("Manut can read text files, PNG, JPEG and WebP pictures, and PDFs, not logo.svg. Remove it to send.");
   await shot(page, "attach-refused");
   expect((await calls(page)).filter((c) => c.path === "/v1/chat/messages")).toEqual([]);
 });
