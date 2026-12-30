@@ -27,7 +27,7 @@ const SHEET: MadeItem = {
 const READY: MadeState = { kind: "ready", shop: "ws-a", items: [SHEET], next: null, missing: [], older: false, more: "idle", capped: false };
 const noop = () => {};
 
-function Harness({ initialChange = { kind: "idle" } as ChangeState }: { initialChange?: ChangeState }) {
+function Harness({ initialChange = { kind: "idle" } }: { initialChange?: ChangeState }) {
   const [open, setOpen] = useState<string | null>("s1");
   const [changeState, setChangeState] = useState<ChangeState>(initialChange);
   const changes: ChangeProps = {

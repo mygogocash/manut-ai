@@ -344,6 +344,51 @@ describe("SessionView coding composer, file mentions, and layered Escape", () =>
     }
   });
 
+  it("steps Escape one layer at a time inside terminal-preview-pane: inner control -> panel root -> close to toggle", () => {
+    state.codeView = "developer";
+    state.chatKey = null;
+    state.laneChat = false;
+    state.rec = {
+      id: "s1",
+      agent: "shell",
+      openAs: "terminal",
+      view: "terminal",
+      status: "running",
+      cwd: WORKSPACE,
+      lane: { name: "kit/demo", base: "main", dir: WORKSPACE, worktree: WORKSPACE },
+    } as unknown as SessionRec;
+    setTermPreviewOpen("term:s1", true);
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => root.render(<SessionView />));
+      const pane = host.querySelector<HTMLElement>('[data-testid="terminal-preview-pane"]')!;
+      const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="terminal-preview-close"]')!;
+      expect(pane).not.toBeNull();
+      act(() => closeBtn.focus());
+      expect(document.activeElement).toBe(closeBtn);
+
+      // Escape #1: focuses panel root without closing the terminal preview pane
+      act(() => {
+        closeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(host.querySelector('[data-testid="terminal-preview-pane"]')).not.toBeNull();
+      expect(document.activeElement).toBe(pane);
+
+      // Escape #2: closes the terminal preview pane and restores focus to its header toggle
+      act(() => {
+        pane.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(host.querySelector('[data-testid="terminal-preview-pane"]')).toBeNull();
+      expect(document.activeElement).toBe(host.querySelector('[data-testid="terminal-preview-toggle"]'));
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
   it("sets a two-visible-line resting floor and 40vh cap on coding chat composers in sessionBox.css", () => {
     const css = readFileSync(join(__dirname, "sessionBox.css"), "utf8");
     expect(css).toMatch(/\.ss-chat\s+\.composer\s+textarea\s*\{[^}]*min-height:\s*calc\(var\(--lh-box,\s*20px\)\s*\*\s*2/s);
