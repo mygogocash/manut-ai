@@ -357,13 +357,23 @@ fn resolve_pinned_secret_service_owner(conn: &Connection, euid: u32) -> Result<S
     Ok(pinned)
 }
 
+/// Copies a D-Bus object path into an owned `String` only after enforcing
+/// [`MAX_OBJECT_PATH_LEN`], avoiding unbounded pre-validation allocations.
+fn bounded_path_string(path: dbus::Path<'_>) -> Result<String, StoreError> {
+    let raw: &str = &path;
+    if raw.len() > MAX_OBJECT_PATH_LEN {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(raw.to_owned())
+}
+
 /// Decodes a `GetSecret` reply zero-copy via `Get<'a> for &'a [u8]`
 /// (`dbus_message_iter_get_fixed_array`), validating `parameters.is_empty()` and
 /// `1..=MAX_VALUE_BYTES` before allocating once at exact capacity inside
 /// `Zeroizing<Vec<u8>>`.
 fn decode_get_secret_reply(reply: &Message) -> Result<RawSecret, StoreError> {
     let mut iter = reply.iter_init();
-    if &*iter.signature() != "(oayays)" {
+    if iter.arg_type() != ArgType::Struct || &*iter.signature() != "(oayays)" {
         return Err(StoreError::Corrupt);
     }
     let mut st = iter.recurse(ArgType::Struct).ok_or(StoreError::Corrupt)?;
@@ -395,11 +405,12 @@ fn decode_get_secret_reply(reply: &Message) -> Result<RawSecret, StoreError> {
         return Err(StoreError::ValueTooLarge);
     }
 
+    let session = bounded_path_string(ret_session)?;
     let mut value_buf = Zeroizing::new(Vec::with_capacity(value.len()));
     value_buf.extend_from_slice(value);
 
     Ok(RawSecret {
-        session: ret_session.to_string(),
+        session,
         parameters: Zeroizing::new(Vec::new()),
         value: value_buf,
         content_type: content_type.to_owned(),
@@ -424,7 +435,7 @@ fn decode_attributes_property_reply(
 ) -> Result<BTreeMap<String, String>, StoreError> {
     let mut iter = reply.iter_init();
     let mut var = iter.recurse(ArgType::Variant).ok_or(StoreError::Corrupt)?;
-    if &*var.signature() != "a{ss}" {
+    if var.arg_type() != ArgType::Array || &*var.signature() != "a{ss}" {
         return Err(StoreError::Corrupt);
     }
     let mut arr = var.recurse(ArgType::Array).ok_or(StoreError::Corrupt)?;
@@ -433,9 +444,11 @@ fn decode_attributes_property_reply(
     }
 
     let mut out = BTreeMap::new();
+    let mut entry_count: usize = 0;
     let mut total_bytes: usize = 0;
     while arr.arg_type() != ArgType::Invalid {
-        if out.len() >= MAX_ITEM_ATTRIBUTES {
+        entry_count += 1;
+        if entry_count > MAX_ITEM_ATTRIBUTES {
             return Err(StoreError::Corrupt);
         }
         let mut entry = arr.recurse(ArgType::DictEntry).ok_or(StoreError::Corrupt)?;
@@ -454,7 +467,9 @@ fn decode_attributes_property_reply(
         if total_bytes > MAX_ATTRIBUTE_TOTAL_BYTES {
             return Err(StoreError::Corrupt);
         }
-        out.insert(k.to_owned(), v.to_owned());
+        if out.insert(k.to_owned(), v.to_owned()).is_some() {
+            return Err(StoreError::Corrupt);
+        }
         arr.next();
     }
     Ok(out)
@@ -464,7 +479,7 @@ fn decode_attributes_property_reply(
 /// bounded object paths.
 fn decode_search_items_reply(reply: &Message) -> Result<Vec<String>, StoreError> {
     let mut iter = reply.iter_init();
-    if &*iter.signature() != "ao" {
+    if iter.arg_type() != ArgType::Array || &*iter.signature() != "ao" {
         return Err(StoreError::Corrupt);
     }
     let mut arr = iter.recurse(ArgType::Array).ok_or(StoreError::Corrupt)?;
@@ -478,11 +493,7 @@ fn decode_search_items_reply(reply: &Message) -> Result<Vec<String>, StoreError>
             return Err(StoreError::Corrupt);
         }
         let p: dbus::Path<'_> = arr.get().ok_or(StoreError::Corrupt)?;
-        let s = p.to_string();
-        if s.len() > MAX_OBJECT_PATH_LEN {
-            return Err(StoreError::Corrupt);
-        }
-        paths.push(s);
+        paths.push(bounded_path_string(p)?);
         arr.next();
     }
     Ok(paths)
@@ -599,7 +610,7 @@ impl SecretServiceRpc for DbusSecretService {
         if iter.next() {
             return Err(StoreError::Corrupt);
         }
-        Ok(path.to_string())
+        bounded_path_string(path)
     }
 
     fn is_collection_locked(&self, collection: &str) -> Result<bool, StoreError> {
@@ -685,7 +696,7 @@ impl SecretServiceRpc for DbusSecretService {
         if iter.next() {
             return Err(StoreError::Corrupt);
         }
-        Ok(session_path.to_string())
+        bounded_path_string(session_path)
     }
 
     fn close_session(&self, session: &str) {
@@ -770,7 +781,9 @@ impl SecretServiceRpc for DbusSecretService {
         if iter.next() {
             return Err(StoreError::Corrupt);
         }
-        Ok((item_path.to_string(), prompt_path.to_string()))
+        let item = bounded_path_string(item_path)?;
+        let prompt = bounded_path_string(prompt_path)?;
+        Ok((item, prompt))
     }
 
     fn delete_item(&self, item: &str) -> Result<Option<String>, StoreError> {
@@ -784,7 +797,7 @@ impl SecretServiceRpc for DbusSecretService {
                 if iter.next() {
                     return Err(StoreError::Corrupt);
                 }
-                Ok(Some(prompt_path.to_string()))
+                Ok(Some(bounded_path_string(prompt_path)?))
             }
             Err(err) if is_no_such_object(&err) => Ok(None),
             Err(err) => Err(map_dbus_error(&err)),
@@ -1012,6 +1025,126 @@ mod tests {
         assert_eq!(
             resolve_session_bus_address_from(None, None, Some(OsStr::new("relative/dir")), me),
             Err(StoreError::PermissionDenied)
+        );
+    }
+
+    #[test]
+    fn empty_zero_arg_replies_return_corrupt_without_panicking() {
+        let empty_msg = Message::new_method_call(
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/collection/login/1",
+            IFACE_ITEM,
+            "GetSecret",
+        )
+        .unwrap();
+
+        assert_eq!(
+            decode_get_secret_reply(&empty_msg).unwrap_err(),
+            StoreError::Corrupt
+        );
+        assert_eq!(
+            decode_search_items_reply(&empty_msg),
+            Err(StoreError::Corrupt)
+        );
+        assert_eq!(
+            decode_attributes_property_reply(&empty_msg),
+            Err(StoreError::Corrupt)
+        );
+        assert_eq!(
+            decode_bool_property_reply(&empty_msg),
+            Err(StoreError::Corrupt)
+        );
+
+        let mut wrong_var = Message::new_method_call(
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/collection/login/1",
+            IFACE_PROPERTIES,
+            "Get",
+        )
+        .unwrap();
+        {
+            let mut ap = IterAppend::new(&mut wrong_var);
+            ap.append(Variant("not-an-array"));
+        }
+        assert_eq!(
+            decode_attributes_property_reply(&wrong_var),
+            Err(StoreError::Corrupt)
+        );
+    }
+
+    #[test]
+    fn attributes_decoder_rejects_duplicate_and_repeated_empty_keys() {
+        let mut dup_msg = Message::new_method_call(
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/collection/login/1",
+            IFACE_PROPERTIES,
+            "Get",
+        )
+        .unwrap();
+        let dup_pairs = [("k", "v1"), ("k", "v2")];
+        let dup_dict = dbus::arg::Dict::new(dup_pairs.iter().copied());
+        {
+            let mut ap = IterAppend::new(&mut dup_msg);
+            ap.append(Variant(dup_dict));
+        }
+        assert_eq!(
+            decode_attributes_property_reply(&dup_msg),
+            Err(StoreError::Corrupt)
+        );
+
+        let mut flood_msg = Message::new_method_call(
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/collection/login/1",
+            IFACE_PROPERTIES,
+            "Get",
+        )
+        .unwrap();
+        let repeated_empty = vec![("", ""); MAX_ITEM_ATTRIBUTES + 1];
+        let flood_dict = dbus::arg::Dict::new(repeated_empty.iter().copied());
+        {
+            let mut ap = IterAppend::new(&mut flood_msg);
+            ap.append(Variant(flood_dict));
+        }
+        assert_eq!(
+            decode_attributes_property_reply(&flood_msg),
+            Err(StoreError::Corrupt)
+        );
+    }
+
+    #[test]
+    fn bounded_path_string_enforces_max_object_path_len() {
+        let exact = format!("/{}", "a".repeat(MAX_OBJECT_PATH_LEN - 1));
+        assert_eq!(
+            bounded_path_string(dbus::Path::new(exact.clone()).unwrap()),
+            Ok(exact)
+        );
+
+        let over = format!("/{}", "a".repeat(MAX_OBJECT_PATH_LEN));
+        assert_eq!(
+            bounded_path_string(dbus::Path::new(over.clone()).unwrap()),
+            Err(StoreError::Corrupt)
+        );
+
+        let over_secret = make_secret_reply(&over, &[], b"ok", "text/plain");
+        assert_eq!(
+            decode_get_secret_reply(&over_secret).unwrap_err(),
+            StoreError::Corrupt
+        );
+
+        let mut over_search = Message::new_method_call(
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/collection/login",
+            IFACE_COLLECTION,
+            "SearchItems",
+        )
+        .unwrap();
+        {
+            let mut ap = IterAppend::new(&mut over_search);
+            ap.append(vec![dbus::Path::new(over).unwrap()]);
+        }
+        assert_eq!(
+            decode_search_items_reply(&over_search),
+            Err(StoreError::Corrupt)
         );
     }
 }

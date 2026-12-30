@@ -726,6 +726,10 @@ fn store_error_carries_zero_payload_bytes() {
 #[test]
 fn cargo_toml_allows_only_pinned_dbus_libc_and_zeroize() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(
+        !manifest_dir.join("build.rs").exists(),
+        "crates/linux-secrets/build.rs is forbidden"
+    );
     let toml_text = fs::read_to_string(manifest_dir.join("Cargo.toml")).expect("read Cargo.toml");
     let errors = audit_cargo_toml(&toml_text);
     assert!(
