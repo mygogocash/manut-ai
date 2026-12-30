@@ -382,15 +382,17 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     });
   }
 
-  /** Ends the signed-in session in memory immediately and wipes the sealed offline copy after `POST /v1/web/account/deletion`
-   *  answered 200. Leaves the signed-in phase before awaiting the offline wipe so private workspace data never remains
-   *  rendered during a slow erase, invalidates any in-flight workspace check, and never clobbers a newer sign-in if cleanup
-   *  finishes late. */
-  async function accountDeleted(): Promise<void> {
+  /** Leaves the signed-in phase in memory immediately and wipes the sealed offline copy, invalidating any in-flight
+   *  workspace check and never clobbering a newer sign-in if cleanup finishes late. Only deliberate account deletion
+   *  (`clearDrafts = true`) wipes tab-scoped companion drafts; recoverable session expiry keeps them scoped for the
+   *  same person to restore after signing back in. */
+  async function endLocalSession(clearDrafts: boolean): Promise<void> {
     const mine = ++seq.current;
-    // Clear tab-scoped companion drafts synchronously before leaving the signed-in phase or unmounting ManutThread.
-    clearCompanionDrafts();
-    if (typeof window !== "undefined") window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+    if (clearDrafts) {
+      // Clear tab-scoped companion drafts synchronously before leaving the signed-in phase or unmounting ManutThread.
+      clearCompanionDrafts();
+      if (typeof window !== "undefined") window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+    }
     if (live.current) {
       setCode("");
       setEmailError(null);
@@ -403,6 +405,18 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     if (!live.current || mine !== seq.current) return;
   }
 
+  /** Ends the signed-in session in memory immediately and wipes the sealed offline copy and tab drafts after
+   *  `POST /v1/web/account/deletion` answered 200. */
+  function accountDeleted(): Promise<void> {
+    return endLocalSession(true);
+  }
+
+  /** Ends the signed-in session in memory immediately and wipes the sealed offline copy after a recoverable
+   *  `401 signed_out` API refusal, preserving tab-scoped companion drafts for the same person. */
+  function sessionExpired(): Promise<void> {
+    return endLocalSession(false);
+  }
+
   /** Says that the deletion went through but this device could not clear its session, once the card is signed out. */
   function deletionCleanupFailed(): void {
     if (live.current) setSignOutError(w.signOutEnded);
@@ -410,7 +424,7 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
 
   return {
     phase, email, code, busy, emailError, codeError, notice, signOutError, waitLeft,
-    check, start, cancel, sendCode, resend, signIn, typeCode, typeEmail, anotherEmail, signOut, accountDeleted, deletionCleanupFailed,
+    check, start, cancel, sendCode, resend, signIn, typeCode, typeEmail, anotherEmail, signOut, accountDeleted, sessionExpired, deletionCleanupFailed,
   };
 }
 

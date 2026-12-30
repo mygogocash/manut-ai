@@ -41,6 +41,12 @@ export function useAttach({ words, disabled, held, onAttach, onAfterAttach, onCl
   const [open, setOpen] = useState(false);
   const plusRef = useRef<HTMLButtonElement>(null);
   const sheetId = useId();
+  // Reset open whenever a file or collapsed paste chip becomes held so removing it later never spontaneously
+  // reopens the sheet or steals focus from the composer.
+  useEffect(() => {
+    if (held) setOpen(false);
+  }, [held]);
+  const shown = open && !held;
   const close = () => {
     setOpen(false);
     if ((disabled || held || plusRef.current?.disabled) && onCloseFocus) onCloseFocus();
@@ -52,30 +58,29 @@ export function useAttach({ words, disabled, held, onAttach, onAfterAttach, onCl
       type="button"
       className="pc-plus"
       aria-label={words.attach}
-      aria-expanded={open}
-      aria-controls={open ? sheetId : undefined}
+      aria-expanded={shown}
+      aria-controls={shown ? sheetId : undefined}
       disabled={disabled || held}
-      onClick={() => setOpen(!open)}
+      onClick={() => setOpen((was) => !was)}
       data-testid="chat-attach"
     >
       <PlusIcon />
     </button>
   );
-  const sheet =
-    open && !held ? (
-      <AttachSheet
-        id={sheetId}
-        words={words}
-        close={close}
-        attach={(file) => {
-          // Move focus to the enabled destination before state disables `+` so keyboard focus never drops to body.
-          if (onAfterAttach) onAfterAttach();
-          else plusRef.current?.focus();
-          onAttach(file);
-          setOpen(false);
-        }}
-      />
-    ) : null;
+  const sheet = shown ? (
+    <AttachSheet
+      id={sheetId}
+      words={words}
+      close={close}
+      attach={(file) => {
+        // Move focus to the enabled destination before state disables `+` so keyboard focus never drops to body.
+        if (onAfterAttach) onAfterAttach();
+        else plusRef.current?.focus();
+        onAttach(file);
+        setOpen(false);
+      }}
+    />
+  ) : null;
   return { plus, sheet };
 }
 
