@@ -7,6 +7,7 @@
 // 3. Back to now: returns to the live view whenever the person opened an earlier step's page or flipped to a source page.
 //
 // Also exports `DeskWorkingNotice`, the quiet truthful bar for words typed while a member works (item 384d).
+import { useId, useRef } from "react";
 import { Button, Tag } from "@manut/ui-kit";
 import type { Job } from "../runtime/mission";
 import { Avatar } from "../ui";
@@ -23,8 +24,37 @@ export interface DeskPageProps {
   onBackToNow: () => void;
 }
 
+function nextTabIdx(current: number, total: number, key: string): number | null {
+  if (total <= 1) return null;
+  if (key === "ArrowRight") return (current + 1) % total;
+  if (key === "ArrowLeft") return (current - 1 + total) % total;
+  if (key === "Home") return 0;
+  if (key === "End") return total - 1;
+  return null;
+}
+
 export function DeskPage({ job, page, headline, onSelectStep, onBackToNow }: DeskPageProps) {
   const faceState = page.busy ? "work" : page.mode === "waiting" ? "ask" : undefined;
+  const baseId = useId();
+  const panelId = `${baseId}-panel`;
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const hasTabs = page.pages.length >= 2 && Boolean(onSelectStep);
+
+  const selectedTabIndex = hasTabs
+    ? page.pages.findIndex((p) =>
+        page.activeStepIndex !== null ? p.stepIndex === page.activeStepIndex : p.pageKind === page.pageKind,
+      )
+    : -1;
+  const focusableTabIndex = selectedTabIndex >= 0 ? selectedTabIndex : 0;
+
+  const activatePageTab = (stepIndex: number) => {
+    if (!onSelectStep) return;
+    if (page.liveStepIndex !== null && stepIndex === page.liveStepIndex) {
+      onBackToNow();
+      return;
+    }
+    onSelectStep(stepIndex);
+  };
 
   return (
     <section
@@ -36,29 +66,62 @@ export function DeskPage({ job, page, headline, onSelectStep, onBackToNow }: Des
       data-page-kind={page.pageKind ?? undefined}
     >
       {/* Worker-reported page switcher (message, confirmed facts, draft) shown only when the worker reported 2+ pages. */}
-      {page.pages.length >= 2 && onSelectStep && (
-        <div className="dk-page-tabs" role="group" aria-label={deskText("desk.pages.label")} data-testid="desk-page-tabs">
-          {page.pages.map((p) => {
-            const active = page.pageKind === p.pageKind;
+      {hasTabs && (
+        <div
+          className="dk-page-tabs"
+          role="tablist"
+          aria-label={deskText("desk.pages.label")}
+          data-testid="desk-page-tabs"
+        >
+          {page.pages.map((p, idx) => {
+            const active = idx === selectedTabIndex;
+            const tabId = `${baseId}-tab-${idx}`;
             return (
               <button
-                key={p.pageKind}
+                key={p.key}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                id={tabId}
                 type="button"
+                role="tab"
                 className={`dk-page-tab${active ? " on" : ""}`}
-                aria-pressed={active}
-                onClick={() => onSelectStep(p.stepIndex)}
-                data-testid={`desk-page-tab-${p.pageKind}`}
+                aria-selected={active}
+                aria-controls={panelId}
+                tabIndex={idx === focusableTabIndex ? 0 : -1}
+                onClick={() => activatePageTab(p.stepIndex)}
+                onKeyDown={(e) => {
+                  const next = nextTabIdx(idx, page.pages.length, e.key);
+                  if (next === null) return;
+                  e.preventDefault();
+                  tabRefs.current[next]?.focus();
+                  activatePageTab(page.pages[next].stepIndex);
+                }}
+                data-testid={`desk-page-tab-${p.key}`}
                 data-has-marks={p.hasMarkedLines ? "true" : undefined}
               >
                 <span>{p.label}</span>
-                {p.hasMarkedLines && <span className="dk-mark-dot" aria-hidden="true" />}
+                {p.hasMarkedLines && (
+                  <>
+                    <span className="dk-mark-dot" aria-hidden="true" />
+                    <span className="vh">{deskText("desk.pages.hasMarks")}</span>
+                  </>
+                )}
               </button>
             );
           })}
         </div>
       )}
 
-      <div className="dk-page" data-testid="desk-page" data-mode={page.mode} data-page-kind={page.pageKind ?? undefined}>
+      <div
+        id={panelId}
+        role={hasTabs ? "tabpanel" : undefined}
+        aria-labelledby={hasTabs && selectedTabIndex >= 0 ? `${baseId}-tab-${selectedTabIndex}` : undefined}
+        className="dk-page"
+        data-testid="desk-page"
+        data-mode={page.mode}
+        data-page-kind={page.pageKind ?? undefined}
+      >
         <div className="dk-page-head">
           <span className="dk-page-who">
             <Avatar bot={job.bot} size={22} state={faceState} />
@@ -102,7 +165,7 @@ export function DeskPage({ job, page, headline, onSelectStep, onBackToNow }: Des
             {page.sources.length > 0 && (
               <div className="dk-sources" data-testid="desk-sources">
                 <span className="dk-sources-label">{deskText("desk.sources.label")}</span>
-                {page.sources.map((src, idx) => {
+                {page.sources.map((src) => {
                   const detail = src.lineIds.length > 0 ? deskText("desk.sources.lines", { n: src.lineIds.length }) : null;
                   const body = (
                     <>
@@ -112,10 +175,10 @@ export function DeskPage({ job, page, headline, onSelectStep, onBackToNow }: Des
                   );
                   return src.targetStepIndex !== null && onSelectStep ? (
                     <button
-                      key={`${src.kind}-${src.refId ?? idx}`}
+                      key={src.chipKey}
                       type="button"
                       className="dk-source-chip interactive"
-                      onClick={() => onSelectStep(src.targetStepIndex!)}
+                      onClick={() => activatePageTab(src.targetStepIndex!)}
                       data-testid="desk-source-chip"
                       data-source-kind={src.kind}
                       data-ref-id={src.refId ?? undefined}
@@ -124,7 +187,7 @@ export function DeskPage({ job, page, headline, onSelectStep, onBackToNow }: Des
                     </button>
                   ) : (
                     <span
-                      key={`${src.kind}-${src.refId ?? idx}`}
+                      key={src.chipKey}
                       className="dk-source-chip"
                       data-testid="desk-source-chip"
                       data-source-kind={src.kind}

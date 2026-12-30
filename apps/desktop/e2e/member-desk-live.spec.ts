@@ -167,7 +167,7 @@ test("switches between worker-reported pages, highlights exact reported source l
   await page.getByTestId("desk-member-ask-toggle").click();
   await expect(page.getByTestId("desk-member-ask-body")).toBeVisible();
   await expect(page.getByTestId("desk-member-ask-said")).toContainText("Ton confirmed orders leave at 09:00.");
-  await expect(page.getByTestId("desk-member-ask-boundary")).toContainText("never approve sending, posting, or paying");
+  await expect(page.getByTestId("desk-member-ask-boundary")).toContainText("never approve sending, posting, paying, or deleting");
 
   // Verify Thai locale renders cleanly for both 384c and 385c labels.
   await inLanguage(page, "th");

@@ -867,9 +867,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 30px;
+  min-height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--aui-border);
+  border: 1px solid var(--aui-border-strong);
   border-radius: var(--rad-pill);
   background: var(--main);
   color: var(--aui-muted);
@@ -902,13 +902,15 @@
   width: 6px;
   height: 6px;
   border-radius: var(--rad-pill);
-  background: var(--aui-amber);
+  background: var(--aui-warning);
 }
 .dk-page-tab.on .dk-mark-dot {
   background: currentColor;
 }
 .dk-used-line {
-  padding: 1px 4px;
+  padding: 1px 6px;
+  border-left: 3px solid var(--aui-warning);
+  border-bottom: 1px solid var(--aui-warning);
   border-radius: var(--rad-sm);
   background: var(--warnbg);
   color: var(--aui-ink);
@@ -917,6 +919,7 @@
   display: inline-block;
   margin-left: 8px;
   padding: 1px 6px;
+  border: 1px solid var(--aui-border-strong);
   border-radius: var(--rad-pill);
   background: var(--soft);
   color: var(--aui-muted);
@@ -948,8 +951,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 10px;
-  border: 1px solid var(--aui-border);
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--aui-border-strong);
   border-radius: var(--rad-pill);
   background: var(--soft);
   color: var(--aui-ink);
@@ -965,6 +969,12 @@
   .dk-source-chip.interactive:hover {
     background: var(--hov);
     border-color: var(--aui-border-strong);
+  }
+}
+@media (pointer: coarse) {
+  .dk-page-tab,
+  .dk-source-chip.interactive {
+    min-height: 44px;
   }
 }
 .dk-source-meta {
