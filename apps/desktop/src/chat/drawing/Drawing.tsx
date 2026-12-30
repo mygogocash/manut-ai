@@ -228,8 +228,10 @@ function DrawingCard({ code, by, onTryFix }: { code: string; by: string; onTryFi
       </div>
       {!prepared.ok ? (
         <>
-          <div className="dw-still" data-testid="drawing-refused" data-why={prepared.why}>
-            <span>{prepared.why === "empty" ? t("dw.empty") : prepared.why === "too_many" ? t("dw.tooMany") : t("dw.unsafe")}</span>
+          <div className="dw-still">
+            <span data-testid="drawing-refused" data-why={prepared.why}>
+              {prepared.why === "empty" ? t("dw.empty") : prepared.why === "too_many" ? t("dw.tooMany") : t("dw.unsafe")}
+            </span>
             {canFix && (
               <button
                 type="button"

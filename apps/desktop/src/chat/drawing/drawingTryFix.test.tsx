@@ -114,4 +114,32 @@ describe("Drawing Try fixing composer focus scoping and drafted lifecycle", () =
     });
     expect(host.querySelector('[data-testid="drawing-try-fix-ready"]')).toBeNull();
   });
+
+  it("keeps drawing-refused text exact by rendering Try fixing as a sibling outside drawing-refused", () => {
+    const onTryFix = vi.fn();
+    act(() => {
+      root.render(
+        <DrawingChatContext.Provider value="buddy">
+          <DrawableCode code="<!-- nothing drawable -->" by="Kami" onTryFix={onTryFix}><pre /></DrawableCode>
+        </DrawingChatContext.Provider>,
+      );
+    });
+
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="drawing-show"]')!.click();
+    });
+
+    const refused = host.querySelector('[data-testid="drawing-refused"]');
+    expect(refused).not.toBeNull();
+    expect(refused?.getAttribute("data-why")).toBe("empty");
+    expect(refused?.textContent).toBe("Nothing in this block can be drawn.");
+
+    const tryFixBtn = host.querySelector<HTMLButtonElement>('[data-testid="drawing-try-fix"]');
+    expect(tryFixBtn).not.toBeNull();
+    expect(refused?.contains(tryFixBtn)).toBe(false);
+
+    act(() => tryFixBtn!.click());
+    expect(onTryFix).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-testid="drawing-try-fix-ready"]')).not.toBeNull();
+  });
 });
