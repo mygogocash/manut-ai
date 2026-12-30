@@ -644,7 +644,8 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
       const nextBatchId = ev.kind === "reply" && typeof ev.batch_id === "string" && ev.batch_id.trim() ? ev.batch_id.trim() : undefined;
       const nextAct = askActFields(ev);
       const actChanged = nextAct.how !== known.how || nextAct.amountSatang !== known.amountSatang;
-      if (!known.resolved && !known.expired && (actChanged || nextAsker.member !== known.member || nextAsker.memberId !== known.memberId || nextRecipient !== known.recipient || nextCopyText !== known.copyText || nextBatchId !== known.batchId)) {
+      const wordsChanged = ev.title !== known.title || ev.command !== known.command;
+      if (!known.resolved && !known.expired && (wordsChanged || actChanged || nextAsker.member !== known.member || nextAsker.memberId !== known.memberId || nextRecipient !== known.recipient || nextCopyText !== known.copyText || nextBatchId !== known.batchId)) {
         return withItems(
           c,
           c.items.map((i) => {
@@ -653,6 +654,8 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
             const { member: _member, memberId: _memberId, recipient: _recipient, copyText: _copyText, batchId: _batchId, how: _how, amountSatang: _amount, ...baseKnown } = known;
             return {
               ...baseKnown,
+              title: ev.title,
+              command: ev.command,
               ...nextAct,
               ...nextAsker,
               ...(nextRecipient ? { recipient: nextRecipient } : {}),
