@@ -225,7 +225,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   const [file, setFile] = useState<Attachment | null>(null);
   const [showJump, setShowJump] = useState(false);
   const [deskOpenForKey, setDeskOpenForKey] = useState<string | null>(null);
-  const [sentDuringRun, setSentDuringRun] = useState(false);
+  const [sentDuringRunFor, setSentDuringRunFor] = useState<string | null>(null);
+  const chatRunKey = `${place.host}\0${place.chat}`;
   const syncScrollState = useCallback((el: HTMLDivElement) => {
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     atEnd.current = dist <= 80;
@@ -289,7 +290,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
     // The attached file goes with this message, once: it leaves the box with the words, and Try again sends it again.
     const sent = again ? again.file : (file ?? undefined);
     if (!again) setFile(null);
-    if (open?.loaded && open.view.state === "working") setSentDuringRun(true);
+    if (open?.loaded && open.view.state === "working") setSentDuringRunFor(chatRunKey);
     atEnd.current = true;
     setOutgoing((was) => (again ? withReceipt(was, key, "sending") : [...was, { key, text, receipt: "sending", before: ids, ...(sent ? { file: sent } : {}) }]));
     const was = remote.view.phase === "paired" ? remote.view.operation : null;
@@ -319,8 +320,10 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   const asking = openAskIds.length > 0;
   const liveCurrent =
     paired !== null && !paired.cleared && open?.loaded === true && chatLive(paired) && paired.partial !== true;
+  const isWorkingNow = liveCurrent && open.view.state === "working";
   const stoppedHereNow = liveCurrent && open.stopNote === "stopped" && open.view.state !== "working";
-  const hasDeskSnapshot = liveCurrent && (open.view.state === "working" || stoppedHereNow);
+  const hasDeskSnapshot = isWorkingNow || stoppedHereNow;
+  const sentDuringRun = isWorkingNow && sentDuringRunFor === chatRunKey;
   const deskContextKey = `${place.host}\0${place.chat}\0${openAskIds}\0${hasDeskSnapshot ? "1" : "0"}`;
   // Synchronously derive open state from the exact chat/host/ask/live context at tap time so incoming
   // approvals, host/chat switches, or link drops close DeskSheet on the same render with zero 1-frame overlap.
@@ -331,8 +334,32 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
     if (!deskSheetOpen && deskOpenForKey !== null) setDeskOpenForKey(null);
   }, [deskSheetOpen, deskOpenForKey]);
   useEffect(() => {
-    if (!hasDeskSnapshot) setSentDuringRun(false);
-  }, [place.host, place.chat, remote, hasDeskSnapshot]);
+    if (!isWorkingNow || sentDuringRunFor !== chatRunKey) setSentDuringRunFor(null);
+  }, [place.host, place.chat, remote, isWorkingNow, sentDuringRunFor, chatRunKey]);
+  const focusAfterDeskClose = useCallback(() => {
+    const candidates = [
+      document.querySelector<HTMLElement>('[data-testid="phone-live-desk-line"]'),
+      document.querySelector<HTMLElement>('[data-testid="phone-desk-done-line"]'),
+      document.querySelector<HTMLElement>(".pf-send textarea:not([disabled])"),
+      scroller.current,
+    ];
+    for (const el of candidates) {
+      if (el?.isConnected && !el.closest("[inert], [hidden]")) {
+        el.focus({ preventScroll: true });
+        return;
+      }
+    }
+  }, []);
+  // In React 19, unmounting DeskSheet runs its cleanup before sibling `inert` attributes are cleared during mutation
+  // commit; recover focus here in commitLayoutEffects (after `inert` is gone) only if focus landed on body/null.
+  const wasDeskOpen = useRef(false);
+  useLayoutEffect(() => {
+    const was = wasDeskOpen.current;
+    wasDeskOpen.current = deskSheetOpen;
+    if (!was || deskSheetOpen) return;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    focusAfterDeskClose();
+  }, [deskSheetOpen, focusAfterDeskClose]);
   const voice = useCall(
     call,
     {
@@ -512,8 +539,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   const openDesk = () => setDeskOpenForKey(deskContextKey);
   const closeDesk = () => setDeskOpenForKey(null);
   const typedPhase =
-    pending.some((o) => o.receipt === "queued" || o.receipt === "sending") ||
-    (sentDuringRun && receipt?.receipt === "queued")
+    sentDuringRun &&
+    (pending.some((o) => o.receipt === "queued" || o.receipt === "sending") || receipt?.receipt === "queued")
       ? "queued"
       : deskSnapshot?.stage === "working" && sentDuringRun && receipt?.receipt === "seen"
         ? "read"
@@ -530,20 +557,6 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
           deskWords,
         )
       : null;
-  const focusAfterDeskClose = () => {
-    const candidates = [
-      document.querySelector<HTMLElement>('[data-testid="phone-live-desk-line"]'),
-      document.querySelector<HTMLElement>('[data-testid="phone-desk-done-line"]'),
-      document.querySelector<HTMLElement>(".pf-send textarea:not([disabled])"),
-      scroller.current,
-    ];
-    for (const el of candidates) {
-      if (el?.isConnected && !el.closest("[inert], [hidden]")) {
-        el.focus({ preventScroll: true });
-        return;
-      }
-    }
-  };
   return (
     <>
       <div

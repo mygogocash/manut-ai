@@ -629,7 +629,7 @@ describe("ChatPage integration (item 387a Part 2)", () => {
       <ChatPage s={s} words={f} remote={mkRemote(openView())} place={{ host: "mac0", chat: "agent:7" }} now={NOW} />,
     );
 
-    // 1. Open DeskSheet, then drop link -> closes; reconnect -> MUST NOT auto-reopen!
+    // 1. Open DeskSheet, then drop link -> closes, recovers focus off body (even after React 19 inert teardown); reconnect -> MUST NOT auto-reopen!
     fireEvent.click(screen.getByTestId("phone-live-desk-line"));
     expect(screen.getByTestId("phone-desk-sheet")).toBeTruthy();
     rerender(
@@ -642,10 +642,29 @@ describe("ChatPage integration (item 387a Part 2)", () => {
       />,
     );
     expect(screen.queryByTestId("phone-desk-sheet")).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
     rerender(
       <ChatPage s={s} words={f} remote={mkRemote(openView())} place={{ host: "mac0", chat: "agent:7" }} now={NOW} />,
     );
     expect(screen.queryByTestId("phone-desk-sheet")).toBeNull();
+
+    // 1b. Open DeskSheet, then turn finishes normally (working -> done) -> closes and recovers focus off document.body!
+    fireEvent.click(screen.getByTestId("phone-live-desk-line"));
+    expect(screen.getByTestId("phone-desk-sheet")).toBeTruthy();
+    rerender(
+      <ChatPage
+        s={s}
+        words={f}
+        remote={mkRemote(openView({ state: "done", step: null }))}
+        place={{ host: "mac0", chat: "agent:7" }}
+        now={NOW}
+      />,
+    );
+    expect(screen.queryByTestId("phone-desk-sheet")).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    rerender(
+      <ChatPage s={s} words={f} remote={mkRemote(openView())} place={{ host: "mac0", chat: "agent:7" }} now={NOW} />,
+    );
 
     // 2. Open DeskSheet, then an approval arrives -> closes synchronously with zero overlap.
     fireEvent.click(screen.getByTestId("phone-live-desk-line"));
@@ -702,5 +721,53 @@ describe("ChatPage integration (item 387a Part 2)", () => {
     );
     expect(screen.queryByTestId("phone-live-desk-line")).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("does not leak sentDuringRun across direct working -> working chat switches and uses sequential display numbers in lookback heading", () => {
+    // 1. Lookback heading uses deduplicated displayIndex + 1 (not rawIndex + 1) for [A, A, B].
+    const dupedDesk = sampleDesk({
+      steps: [
+        { id: "a1", words: "Checked prices", state: "done", time: "10:00", snapshot: "Prices v1" },
+        { id: "a2", words: "Checked prices", state: "done", time: "10:00", snapshot: "Prices v1" },
+        { id: "b1", words: "Drafting reply", state: "working", time: "10:01", snapshot: "Draft text" },
+      ],
+    });
+    const rDesk = render(<DeskSheet desk={dupedDesk} words={DESK_SHEET_WORDS.en} open onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("phone-desk-step-2"));
+    expect(screen.getByTestId("phone-desk-page-heading").textContent).toBe("Looking back at step 2");
+    rDesk.unmount();
+
+    // 2. Sending a message in working chat A must NOT leak "has read this." / "queued" into working chat B on direct switch.
+    const sendMessage = vi.fn(async () => ({ t: "done" }));
+    const chatAView = openView({
+      chat: "agent:7",
+      state: "working",
+      messages: [{ id: "m1", role: "user", text: "Hello", ts: NOW / 1000 - 10, seenAt: NOW }],
+    });
+    const chatBView = openView({
+      chat: "agent:8",
+      state: "working",
+      messages: [{ id: "m2", role: "user", text: "Start B", ts: NOW / 1000 - 10, seenAt: NOW }],
+    });
+    const mkRemote = (v: MacView) =>
+      ({ view: v, may: () => true, sendMessage, stop: vi.fn(async () => undefined) }) as unknown as MacRemote;
+
+    const { rerender } = render(
+      <ChatPage s={s} words={f} remote={mkRemote(chatAView)} place={{ host: "mac0", chat: "agent:7" }} now={NOW} />,
+    );
+    const textarea = document.querySelector<HTMLTextAreaElement>(".pf-send textarea")!;
+    fireEvent.change(textarea, { target: { value: "Follow-up during work" } });
+    fireEvent.submit(textarea.closest("form")!);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    // Switch directly to live working chat B (whose opening prompt already has seenAt) and open DeskSheet.
+    rerender(
+      <ChatPage s={s} words={f} remote={mkRemote(chatBView)} place={{ host: "mac0", chat: "agent:8" }} now={NOW} />,
+    );
+    fireEvent.click(screen.getByTestId("phone-live-desk-line"));
+    const typed = screen.getByTestId("phone-desk-typed").textContent ?? "";
+    expect(typed).toBe("Kit reads new messages next.");
+    expect(typed).not.toContain("has read this");
+    expect(typed).not.toContain("will read this");
   });
 });

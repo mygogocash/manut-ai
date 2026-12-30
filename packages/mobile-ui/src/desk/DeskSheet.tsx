@@ -67,15 +67,14 @@ export function DeskSheet({
     setLookbackStepId(null);
   }, [open, desk.member, desk.title]);
 
-  const lookbackIndex =
-    lookbackStepId !== null ? desk.steps.findIndex((step) => step.id === lookbackStepId) : -1;
-  const resolvedLookback = lookbackIndex >= 0 ? lookbackIndex : null;
-
   // Focus dialog synchronously on open and safely return focus on close without stealing focus from another dialog (e.g. AskSheet).
   useLayoutEffect(() => {
     if (!open) return;
     const sheetEl = sheetRef.current;
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const before =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
     sheetEl?.focus({ preventScroll: true });
     return () => {
       const active = document.activeElement;
@@ -117,7 +116,10 @@ export function DeskSheet({
   const who = safeLine(desk.name) || "Manut";
   const face = faceIdForMember(desk.member);
   const steps = dedupePhoneDeskSteps(desk.steps);
-  const page = phoneDeskPageInHand(desk, resolvedLookback, words);
+  const lookbackPos =
+    lookbackStepId !== null ? steps.findIndex(({ step }) => step.id === lookbackStepId) : -1;
+  const resolvedLookback = lookbackPos >= 0 ? steps[lookbackPos]!.rawIndex : null;
+  const page = phoneDeskPageInHand(desk, resolvedLookback, words, lookbackPos >= 0 ? lookbackPos + 1 : undefined);
   const headline = phoneDeskHeadline(desk, steps, words);
   const faceState = page.busy ? "work" : page.mode === "waiting" ? "ask" : "idle";
   const showStop = canStop && Boolean(onStop) && desk.stage === "working";

@@ -108,6 +108,7 @@ export function phoneDeskPageInHand(
   desk: PhoneDeskSnapshot,
   lookbackIndex: number | null,
   words: DeskSheetWords,
+  displayNumber?: number,
 ): PhoneDeskPageView {
   const who = safeLine(desk.name) || "Manut";
   if (lookbackIndex !== null && lookbackIndex >= 0 && lookbackIndex < desk.steps.length) {
@@ -117,7 +118,7 @@ export function phoneDeskPageInHand(
     return {
       mode: "lookback",
       busy: false,
-      heading: fill(words.pageLookback, { n: lookbackIndex + 1 }),
+      heading: fill(words.pageLookback, { n: displayNumber ?? lookbackIndex + 1 }),
       source: step.source ? safeLine(step.source) : null,
       content: snapshot || fallbackWords || safeLine(desk.title),
       lookbackIndex,
