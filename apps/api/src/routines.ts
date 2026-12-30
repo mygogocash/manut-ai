@@ -34,8 +34,10 @@
 /// 4. How the job ended, written on the run with its audit entry.
 
 import { inNightWindow, type StandingAllowance } from "@manut/approval-core";
-import { isCharacterId } from "@manut/character-agents";
+import { isCharacterId, proposeMemberFromSentence } from "@manut/character-agents";
 import { maskSecrets } from "@manut/mask-secrets";
+import { parseWriteChoice } from "@manut/member-grants";
+import { capabilitiesForJobKind } from "@manut/shop-jobs";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
 import { notUsedReason, type Fact, type NotUsedReason } from "@manut/shop-memory";
 import { appendAudit, type AuditActor } from "./audit-log";
@@ -54,7 +56,15 @@ import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity, proposeRoutineReply, sendAllowedReply, type PilotEnv } from "./pilot";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { ClaimAnswer, Question, RoutineRun, RoutineState, StoredRoutine, Team } from "./routine-store";
-import { activeAllowance, ADD_ID, createFingerprintDigest, PRESS_ID, RECENT_RUNS_LIMIT, ROUTINE_ID } from "./routine-store";
+import {
+  activeAllowance,
+  ADD_ID,
+  createFingerprintDigest,
+  PRESS_ID,
+  RECENT_RUNS_LIMIT,
+  resolveMemberPowerState,
+  ROUTINE_ID,
+} from "./routine-store";
 import type { ActionProposalJSON, DraftJSON } from "./task-object";
 import {
   buildRoutine,
@@ -145,6 +155,7 @@ const SESSION_ROUTES = new Set(["GET /v1/routines", "GET /v1/routines/runs", "PO
   "GET /v1/team/face", "POST /v1/routines/allowance", "POST /v1/routines/run",
   "POST /v1/routines/allowance/revoke", "POST /v1/routines/allowance/decline",
   "GET /v1/team/characters", "POST /v1/team/characters", "PATCH /v1/team/characters", "DELETE /v1/team/characters",
+  "GET /v1/team/powers", "POST /v1/team/powers", "POST /v1/team/members/propose",
   ...Object.keys(MEMBER_ROUTES)]);
 
 /// The owner's three removal steps and the exact fields each takes (item 238b, docs/connected-writes.md, 2). The shop and
@@ -196,6 +207,12 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (route === "GET /v1/team/face") return readFace(env, tenant, url.searchParams.get("member"));
   if (path === "/v1/team/characters") {
     return handleCharactersRoute(request, url, env, tenant, body, ownerActor(caller));
+  }
+  if (path === "/v1/team/powers") {
+    return handleTeamPowersRoute(request, url, env, tenant, body, ownerActor(caller));
+  }
+  if (route === "POST /v1/team/members/propose") {
+    return handleProposeMemberRoute(env, tenant, body);
   }
   if (route === "GET /v1/routines/runs") return listRoutineRuns(env, tenant, url.searchParams.get("routineId"));
   if (!body) return listRoutines(env, tenant, true);
@@ -472,53 +489,55 @@ async function handleCharactersRoute(
   body: Record<string, unknown> | null,
   actor: AuditActor,
 ): Promise<Response> {
+  const answer = (data: unknown, status = 200) =>
+    Response.json(data, { status, headers: { "cache-control": "no-store" } });
   if (request.method === "GET") {
     try {
       const response = await tenantCall(env, tenant, `/routines/team/characters?tenant=${enc(tenant)}`);
-      if (!response.ok) {
+      if (![200, 503].includes(response.status)) {
         await response.body?.cancel();
-        return json({ error: "routines_unavailable" }, 503);
+        return answer({ error: "routines_unavailable" }, 503);
       }
       const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-      return data ? json(data, 200) : json({ error: "routines_unavailable" }, 503);
+      return data ? answer(data, response.status) : answer({ error: "routines_unavailable" }, 503);
     } catch {
-      return json({ error: "routines_unavailable" }, 503);
+      return answer({ error: "routines_unavailable" }, 503);
     }
   }
   if (request.method === "DELETE") {
     if (url.searchParams.has("expectedShop")) {
       const expected = url.searchParams.get("expectedShop");
-      if (!isValidTenant(expected)) return json({ error: "invalid_request" }, 400);
-      if (expected !== tenant) return json({ error: "shop_mismatch" }, 409);
+      if (!isValidTenant(expected)) return answer({ error: "invalid_request" }, 400);
+      if (expected !== tenant) return answer({ error: "shop_mismatch" }, 409);
     }
     let id = url.searchParams.get("id");
     if (!id) {
       const read = await bodyOf(request, MAX_BODY_BYTES);
       if (read instanceof Response) return read;
-      if ("tenant" in read) return json({ error: "invalid_request" }, 400);
+      if ("tenant" in read) return answer({ error: "invalid_request" }, 400);
       if ("expectedShop" in read) {
-        if (!isValidTenant(read.expectedShop)) return json({ error: "invalid_request" }, 400);
-        if (read.expectedShop !== tenant) return json({ error: "shop_mismatch" }, 409);
+        if (!isValidTenant(read.expectedShop)) return answer({ error: "invalid_request" }, 400);
+        if (read.expectedShop !== tenant) return answer({ error: "shop_mismatch" }, 409);
       }
       id = typeof read.id === "string" ? read.id : null;
     }
-    if (!id || !isCharacterId(id)) return json({ error: "invalid_id" }, 400);
+    if (!id || !isCharacterId(id)) return answer({ error: "invalid_id" }, 400);
     const response = await routineWrite(env, tenant, "/routines/team/characters/delete", { id, actor });
-    if (!response || ![200, 400, 404].includes(response.status)) {
+    if (!response || ![200, 400, 404, 503].includes(response.status)) {
       await response?.body?.cancel();
-      return json({ error: "routines_unavailable" }, 503);
+      return answer({ error: "routines_unavailable" }, 503);
     }
-    const answer = await response.json().catch(() => null);
-    return answer ? json(answer, response.status) : json({ error: "routines_unavailable" }, 503);
+    const data = await response.json().catch(() => null);
+    return data ? answer(data, response.status) : answer({ error: "routines_unavailable" }, 503);
   }
-  if (!body) return json({ error: "invalid_request" }, 400);
+  if (!body) return answer({ error: "invalid_request" }, 400);
   if ("expectedUpdatedAt" in body && (typeof body.expectedUpdatedAt !== "number" || !Number.isFinite(body.expectedUpdatedAt))) {
-    return json({ error: "invalid_request" }, 400);
+    return answer({ error: "invalid_request" }, 400);
   }
   const candidate = isRecord(body.character) ? body.character : body;
   const requireExisting = request.method === "PATCH";
   if (requireExisting && !isCharacterId(candidate.id)) {
-    return json({ error: "invalid_id" }, 400);
+    return answer({ error: "invalid_id" }, 400);
   }
   const response = await routineWrite(env, tenant, "/routines/team/characters/save", {
     character: candidate,
@@ -527,12 +546,104 @@ async function handleCharactersRoute(
     nowMs: Date.now(),
     actor,
   });
-  if (!response || ![200, 400, 404, 409].includes(response.status)) {
+  if (!response || ![200, 400, 404, 409, 503].includes(response.status)) {
     await response?.body?.cancel();
-    return json({ error: "routines_unavailable" }, 503);
+    return answer({ error: "routines_unavailable" }, 503);
   }
-  const answer = await response.json().catch(() => null);
-  return answer ? json(answer, response.status) : json({ error: "routines_unavailable" }, 503);
+  const data = await response.json().catch(() => null);
+  return data ? answer(data, response.status) : answer({ error: "routines_unavailable" }, 503);
+}
+
+/// `GET /v1/team/powers?member=` and `POST /v1/team/powers` with exact `{ member, power, answer }` (items 386a/386b).
+/// Owner-only (enforced by `routinesRoute`), tenant-scoped, and strictly fail-closed: only `"ask"` or `"never"` is
+/// accepted for write powers, never `"allowed"`.
+async function handleTeamPowersRoute(
+  request: Request,
+  url: URL,
+  env: RoutineEnv,
+  tenant: string,
+  body: Record<string, unknown> | null,
+  actor: AuditActor,
+): Promise<Response> {
+  const answer = (data: unknown, status = 200) =>
+    Response.json(data, { status, headers: { "cache-control": "no-store" } });
+  if (request.method === "GET") {
+    const member = url.searchParams.get("member") ?? "";
+    if (!isTeamMember(member) && !isCharacterId(member)) return answer({ error: "not_found" }, 404);
+    try {
+      const response = await tenantCall(
+        env,
+        tenant,
+        `/routines/team/powers?tenant=${enc(tenant)}&member=${enc(member)}`,
+      );
+      if (![200, 404, 503].includes(response.status)) {
+        await response.body?.cancel();
+        return answer({ error: "powers_unavailable" }, 503);
+      }
+      const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      return data ? answer(data, response.status) : answer({ error: "powers_unavailable" }, 503);
+    } catch {
+      return answer({ error: "powers_unavailable" }, 503);
+    }
+  }
+  if (!body || !hasExactly(body, ["member", "power", "answer"])) return answer({ error: "invalid_request" }, 400);
+  if (
+    typeof body.member !== "string" ||
+    (!isTeamMember(body.member) && !isCharacterId(body.member)) ||
+    typeof body.power !== "string" ||
+    body.power.length === 0 ||
+    body.power.length > 64
+  ) {
+    return answer({ error: "invalid_request" }, 400);
+  }
+  const choice = parseWriteChoice(body.answer);
+  if (choice === null) return answer({ error: "not_offered" }, 400);
+  const response = await routineWrite(env, tenant, "/routines/team/powers", {
+    member: body.member,
+    power: body.power,
+    answer: choice,
+    nowMs: Date.now(),
+    actor,
+  });
+  if (!response || ![200, 400, 404, 503].includes(response.status)) {
+    await response?.body?.cancel();
+    return answer({ error: "powers_unavailable" }, 503);
+  }
+  const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  return data ? answer(data, response.status) : answer({ error: "powers_unavailable" }, 503);
+}
+
+/// `POST /v1/team/members/propose` with exact `{ sentence }` (item 386b): owner-only preview that shapes a single sentence
+/// into a structured member proposal grounded in real worker jobs with conservative `ask`/`never` powers. Never persists
+/// anything; the owner reviews and confirms separately through `POST /v1/team/characters`.
+async function handleProposeMemberRoute(
+  env: RoutineEnv,
+  tenant: string,
+  body: Record<string, unknown> | null,
+): Promise<Response> {
+  const answer = (data: unknown, status = 200) =>
+    Response.json(data, { status, headers: { "cache-control": "no-store" } });
+  if (!body || !hasExactly(body, ["sentence"]) || typeof body.sentence !== "string") {
+    return answer({ error: "invalid_request" }, 400);
+  }
+  const routines = await readRoutines(env, tenant);
+  if (!routines) return answer({ error: "routines_unavailable" }, 503);
+  if (routines.team.characters !== undefined && !Array.isArray(routines.team.characters)) {
+    return answer({ error: "powers_unavailable" }, 503);
+  }
+  const existingNames = [
+    ...Object.values(routines.team.names ?? {}).filter((n): n is string => typeof n === "string" && n.length > 0),
+    ...(routines.team.characters ?? []).map((c) => c.name),
+    "Nam",
+    "Pim",
+    "Ton",
+    "Kit",
+    "Manut",
+  ];
+  const proposed = proposeMemberFromSentence({ sentence: body.sentence, existingNames });
+  if (!proposed.ok) return answer({ error: proposed.reason }, 400);
+  const capabilities = proposed.proposal.jobKind ? capabilitiesForJobKind(proposed.proposal.jobKind) : [];
+  return answer({ proposal: { ...proposed.proposal, capabilities } }, 200);
 }
 
 /// `GET /v1/team/face?member=` answers `{ rev, data }`, or 404 `not_found` for a member with no face. A member's picture is the
@@ -1179,7 +1290,12 @@ async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: s
   const state = await readRoutines(env, tenant);
   const routine = state?.routines.find((candidate) => candidate.id === routineId);
   const allowance = routine ? activeAllowance(routine) : null;
-  if (!allowance) return asks("revoked", null);
+  if (!allowance || !state) return asks("revoked", null);
+  // Fail closed on per-shop member powers before settling a standing night-reply allowance (item 386b):
+  // if the owner switched Nam's `reply_customers` to `"never"` (or stored powers are corrupted), never auto-send.
+  const powerState = resolveMemberPowerState(state.team, "nam");
+  if (!powerState.ok) return asks("powers_unavailable", allowance);
+  if (powerState.choices.never.includes("reply_customers")) return asks("never", allowance);
   const answer = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request(
     `https://task/requests/${enc(actionId)}/allowance`, { method: "POST",
       headers: { "content-type": "application/json", "x-tenant": tenant, "x-routines": "1" },

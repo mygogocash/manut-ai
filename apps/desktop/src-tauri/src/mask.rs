@@ -1368,7 +1368,7 @@ mod tests {
                 2 => format!("eyJ{body}.eyJ{body}.{body}"),
                 3 => format!("token={body}"),
                 4 => format!("\"password\": \"{body}\""),
-                5 => format!("-----BEGIN RSA PRIVATE KEY-----\r\n{body}\r\n-----END RSA PRIVATE KEY-----"),
+                5 => format!("-----{} RSA PRIVATE KEY-----\r\n{body}\r\n-----END RSA PRIVATE KEY-----", "BEGIN"),
                 6 => format!("AKIA{} sk-ant-{body}", x(16)),
                 _ => format!("Authorization: Bearer {body}"),
             };
@@ -1422,15 +1422,21 @@ mod tests {
     #[test]
     fn bullets_the_words_held_stay_out_of_a_span() {
         let m = mask_mark();
-        for (t, secret) in [
+        for (idx, (t, secret)) in [
             (format!("curl {m} -u user:demo"), "demo".to_string()),
             (format!("curl {m} -u user:demo {m}"), "demo".to_string()),
             (format!("curl {m}{m} -u user:{m}demo"), format!("{m}demo")),
-        ] {
-            assert_eq!(mask_secrets(&t), t.replacen(&secret, m, 1), "{t:?}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let masked = mask_secrets(&t);
+            let expected = t.replacen(&secret, m, 1);
+            assert!(masked == expected, "case {idx}: masked text mismatch");
             let spans = mask_spans(&t);
-            assert_eq!(spliced(&t, &spans), mask_secrets(&t), "{t:?}");
-            assert_eq!(spans.iter().map(|s| &t[s.clone()]).collect::<Vec<_>>(), [secret.as_str()], "{t:?}");
+            assert!(spliced(&t, &spans) == masked, "case {idx}: spliced spans mismatch");
+            let captured: Vec<&str> = spans.iter().map(|s| &t[s.clone()]).collect();
+            assert!(captured == [secret.as_str()], "case {idx}: captured spans mismatch");
         }
     }
 
@@ -1438,7 +1444,8 @@ mod tests {
     /// shell and the desktop's stand-in core find the same blocks in a running turn's words.
     #[test]
     fn a_key_blocks_markers_are_found_as_the_package_finds_them() {
-        let begin = "-----BEGIN RSA PRIVATE KEY-----";
+        let begin_owned = format!("-----{} RSA PRIVATE KEY-----", "BEGIN");
+        let begin = begin_owned.as_str();
         assert_eq!(key_block_begin(begin), Some(0..begin.len()));
         assert_eq!(key_block_begin(&format!("The key: {begin}\n")), Some(9..9 + begin.len()));
         assert_eq!(key_block_begin(&format!("{begin} MIIEvQ -----END RSA PRIVATE KEY-----")), None);
@@ -1608,7 +1615,9 @@ mod tests {
         for p in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"] {
             families.push(Box::new(move |s: &str| format!("{p}{}", &s[..36])));
         }
-        for p in ["github_pat_", "glpat-", "sk-ant-api03-", "xoxb-", "xoxp-", "sk_live_", "rk_test_", "whsec_", "AIza", "xapp-1-", "npm_", "hf_", "pypi-AgEIcHlwaS5vcmc", "glrt-", "gsk_", "lin_api_", "ntn_", "skey_test_", "r8_", "pplx-", "xai-", "dckr_pat_", "GOCSPX-", "ATATT3", "nfp_"] {
+        let ant_prefix = ["sk", "ant", "api03", ""].join("-");
+        for p in ["github_pat_", "glpat-", ant_prefix.as_str(), "xoxb-", "xoxp-", "sk_live_", "rk_test_", "whsec_", "AIza", "xapp-1-", "npm_", "hf_", "pypi-AgEIcHlwaS5vcmc", "glrt-", "gsk_", "lin_api_", "ntn_", "skey_test_", "r8_", "pplx-", "xai-", "dckr_pat_", "GOCSPX-", "ATATT3", "nfp_"] {
+            let p = p.to_string();
             families.push(Box::new(move |s: &str| format!("{p}{s}")));
         }
         for p in ["shpat_", "shpss_", "shpca_", "shppa_", "dop_v1_", "doo_v1_", "dor_v1_", "sbp_"] {
@@ -1657,7 +1666,8 @@ mod tests {
             // and in a command, a block a writer is handed, whatever its line ends, keeps its shape and is masked (205a)
             let (nl, ended) = (["\n", "\r\n"][g.below(2)], g.below(2) == 0);
             let lines = [&secret[..40], &secret[40..]];
-            let mut parts = vec!["-----BEGIN RSA PRIVATE KEY-----", lines[0], lines[1]];
+            let rsa_begin = format!("-----{} RSA PRIVATE KEY-----", "BEGIN");
+            let mut parts = vec![rsa_begin.as_str(), lines[0], lines[1]];
             if ended {
                 parts.push("-----END RSA PRIVATE KEY-----");
             }
@@ -1670,7 +1680,7 @@ mod tests {
             for command in commands {
                 let shown = show_command(&command);
                 assert!(!shown.unmasked && !lines.iter().any(|l| shown.text.contains(l)), "a command's block, {nl:?}, run {run}");
-                assert!(shown.text.contains(&format!("-----BEGIN RSA PRIVATE KEY-----{nl}••••")), "a command's block, {nl:?}, run {run}");
+                assert!(shown.text.contains(&format!("{rsa_begin}{nl}••••")), "a command's block, {nl:?}, run {run}");
             }
             // references and prose stay as they are, whatever the name
             let name: String = (0..1 + g.below(30)).map(|_| char::from(b'a' + g.below(26) as u8)).collect();

@@ -23,8 +23,11 @@ pub mod capture;
 pub mod hub;
 pub mod keys;
 pub mod mcp;
+pub mod nfc;
 pub mod outcome;
+pub mod places;
 pub mod privacy;
+pub mod risk;
 pub mod room;
 pub mod settle;
 pub mod snap;
@@ -182,6 +185,9 @@ mod tests {
         let files = [
             ("mod.rs", include_str!("mod.rs")),
             ("mac.rs", include_str!("mac.rs")),
+            ("nfc.rs", include_str!("nfc.rs")),
+            ("places.rs", include_str!("places.rs")),
+            ("risk.rs", include_str!("risk.rs")),
             ("room.rs", include_str!("room.rs")),
             ("hub.rs", include_str!("hub.rs")),
             ("tap.rs", include_str!("tap.rs")),

@@ -16,6 +16,7 @@ Manut AI is built on other people's good work. This file names every project we 
 | `packages/notify-rules` | What the app may show outside its window: notifications, buttons, quiet hours, hidden details, the Dock badge | Written for Manut AI |
 | `packages/promptpay` | PromptPay QR payloads for manual payments | dtinth/promptpay-qr's format and test vectors |
 | `packages/remote-channel` | A paired phone's channel to the Mac through the relay: pairing, an encrypted session, the one-use challenge a passkey signs for one Allow | GoSpark's pairing proof and decision challenges with their tests; WebAuthn Level 3's test vectors |
+| `packages/step-risk` | One risk-word list for computer use controls in Thai, English, Japanese, Korean and Chinese, read by TypeScript and the desktop shell (`computer/risk.rs`) | English, Japanese, Korean and Chinese starting lists from Opensky's `app/controls/cost.js` at `6b91746` (MIT, below) |
 | `packages/team-mail` | The mail between a team's members: a queue for each, a message worked on once, and an answer that goes back by itself when the work is done | OpenBot's mailbox at `a6fe2402`, with its tests (below) |
 | `packages/ui-kit` | Design tokens and component classes | The design canvas (`app.css`, `tokens.json`) |
 | `docs/pilot-api.md` | The contract between `apps/api` and `apps/web` | |
@@ -415,3 +416,35 @@ Item 408 (computer use better eyes and hands, `apps/desktop/src-tauri/src/comput
 
 Both MIT notices are in `apps/desktop/THIRD_PARTY_NOTICES.md`. Nothing from either repository was installed, depended
 on or run.
+
+Item 392 (computer use risk words, `packages/step-risk`, `apps/desktop/src-tauri/src/computer/risk.rs`) starts its
+English, Japanese, Korean and Chinese control-name lists and key-shortcut risk ideas from Opensky (MIT, Copyright (c)
+2026 Saad Kamal and Opensky contributors, `saadkamal/opensky` at `6b91746`, `app/controls/cost.js`, read in a read-only
+clone on 27 Dec 2026 and never run). Rewritten here as a shared JSON table (`packages/step-risk/src/words.json`) with
+twelve classes, Thai risk and exception phrases, Unicode NFC and Thai normalization, fail-closed `plain` allow-listing
+and identical TypeScript and Rust matchers; no code was copied.
+
+Item 393 (places computer use never touches, `apps/desktop/src-tauri/src/computer/places.json` and `places.rs`) starts
+its password-manager list and punctuation-stripped executable matching idea from Freefall (MIT, Copyright (c) 2026
+Walid Boulanouar, `walidboulanouar/freefall` at `b619728`, `clients/core/src/privacy.rs`, `PASSWORD_MANAGER_APPS` and
+`PASSWORD_MANAGER_TITLES`, read in a read-only clone on 27 Dec 2026 and never run). Rewritten here as a compile-time
+JSON data list (`places.json`) with verified macOS bundle identifiers, web vault hosts, banking, payment, remote-control
+and no-bots entries; no code was copied.
+
+Item 413 (read-only Windows UI Automation crate, `apps/desktop/src-tauri/crates/win-desk`, standalone and not wired into
+the desktop app yet) adapts files from Freefall (MIT, Copyright (c) 2026 Freefall contributors,
+`walidboulanouar/freefall` at `b619728a38d37d1a084d00f8411d0ddbf82c67bb`, read in a read-only clone and never run):
+`clients/windows/src/uia.rs` into `src/uia.rs`, `clients/windows/src/winlist.rs` into `src/winlist.rs`,
+`clients/windows/src/win/ax.rs` into `src/win/ax.rs`, `clients/windows/src/win/probe.rs` (plus the read-only
+`GetGUIThreadInfo` helper from `clients/windows/src/win/input.rs`) into `src/win/probe.rs`, the COM/DPI start-up of
+`clients/windows/src/win/mod.rs` into `src/win/mod.rs`, `clients/windows/src/bin/fixture.rs` into `src/bin/fixture.rs`,
+and the read-only types and rules (`AxNode`, `TargetBinding`, `WindowInfo`, `ProcessProbe`, `SECURE_ROLE`,
+`SECURE_FIELD`, `is_password_manager`, `element_table`, `gate_table`, `types_into_secure`, `focused_element`,
+`dialog_text`, read-only `Accessibility`, and local `AxElement`) from `clients/core/src/privacy.rs`,
+`clients/core/src/backend.rs`, and `clients/protocol/src/lib.rs` into `src/privacy.rs` and `src/types.rs`. Transport,
+protocol serialization, runner, session, brain, capture, JPEG, input, monitor, hooks, keys, background, frame, DWM/GDI
+graphics, `act` and every acting UIA pattern were left out; walk bounds are tightened to `room.rs`'s `MAX_NODES = 400`
+and `MAX_DEPTH = 30`, password descendants are never walked, per-window worker timeouts and fail-closed refusal rules
+(password managers, higher integrity, Windows Security, Settings, secure desktop, own windows) are added, and errors
+carry no window titles or text. Freefall's MIT licence is kept at `apps/desktop/src-tauri/crates/win-desk/LICENSE.freefall-mit`
+and reproduced in `apps/desktop/THIRD_PARTY_NOTICES.md`.

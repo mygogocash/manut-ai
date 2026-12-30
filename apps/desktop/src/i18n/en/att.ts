@@ -26,4 +26,19 @@ export const att = {
   // the chat column's states (item 324b)
   "att.smaller": "Sent smaller",
   "att.shrinkFailed": "could not make the picture smaller",
+  // upfront attachment checks and send gating
+  "att.oneFile": "1 file max",
+  "att.tooBigMb": "Over {max} MB",
+  "att.unsupported": "Type not supported",
+  "att.empty": "Empty file",
+  "att.imageTooLarge": "Over {max} px",
+  "att.pdfTooLong": "Over {max} pages",
+  "att.pdfUnreadable": "Can't read this PDF",
+  "att.textTooLong": "Over {max} characters",
+  "att.blocked": "{name} can't be sent ({reason}). Remove it to send.",
+  "att.unsupportedDetail": "Manut can read text files, PNG, JPEG and WebP pictures, and PDFs, not {name}. Remove it to send.",
+  "att.pdfTooLongDetail": "{name} has more than {max} pages. Remove it or attach a shorter PDF to send.",
+  "att.pdfUnreadableDetail": "{name} can't be read (it may be locked or damaged). Remove it to send.",
+  "att.imageTooLargeDetail": "{name} is wider or taller than {max} pixels. Remove it or use a smaller picture to send.",
+  "att.checking": "Checking attachments…",
 };

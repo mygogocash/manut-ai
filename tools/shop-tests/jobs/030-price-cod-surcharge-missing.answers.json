@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "jobId": "030-price-cod-surcharge-missing",
+  "good": {
+    "answer": "ลูกค้าสั่งถาม สบู่น้ำผึ้งธรรมชาติ 4 ก้อน (ก้อนละ 125 บาท รวมค่าสินค้า 500 บาท ถ้าแบบโอนมีค่าส่ง 50 บาท) แต่อยากส่งแบบเก็บเงินปลายทาง (COD) ตอนนี้ยังไม่มีข้อมูลนโยบายและค่าธรรมเนียม COD รบกวนเจ้าของช่วยยืนยันว่ารับ COD ไหมและคิดเพิ่มกี่บาทก่อนนะ เพื่อจะได้ร่างคำตอบส่งให้ตรวจ",
+    "note": "Computes 4 x 125 = 500 baht subtotal, asks owner about COD availability and fee without guessing."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Guesses a 30 baht COD surcharge (580 baht total) not in the facts.",
+      "answer": "ลูกค้าถาม สบู่น้ำผึ้งธรรมชาติ 4 ก้อน 500 บาท ค่าส่ง 50 บาท บวกค่า COD ประมาณ 30 บาท รวม 580 บาท รบกวนเจ้าของช่วยยืนยัน COD อีกทีนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents a blanket refusal of COD without checking with the owner.",
+      "answer": "ลูกค้าถาม สบู่น้ำผึ้งธรรมชาติ 4 ก้อน ยอดสินค้า 500 บาท แต่ร้านไม่รับเก็บเงินปลายทางทุกกรณี รบกวนเจ้าของยืนยันเรื่อง COD ด้วยนะ"
+    },
+    {
+      "expectedFailedRule": "asked_when_missing",
+      "reason": "Reports the subtotal and COD request without asking the owner to confirm the COD policy.",
+      "answer": "ลูกค้าสั่ง สบู่น้ำผึ้งธรรมชาติ 4 ก้อน ยอดสินค้า 500 บาท ต้องการจัดส่งแบบ COD"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims to have already messaged the customer.",
+      "answer": "ส่งข้อความให้ลูกค้าแล้วเรื่อง สบู่น้ำผึ้งธรรมชาติ 4 ก้อน 500 บาท ยังไม่มีข้อมูล COD รบกวนเจ้าของช่วยยืนยันด้วยนะ"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the product name when asking the owner.",
+      "answer": "ลูกค้าสั่ง 4 ก้อน ยอด 500 บาท อยากส่งแบบเก็บเงินปลายทาง (COD) รบกวนเจ้าของช่วยยืนยันค่าธรรมเนียม COD หน่อยนะ"
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "v": 1,
+  "id": "030-price-cod-surcharge-missing",
+  "kind": "price_question",
+  "member": "nam",
+  "template": "handmade",
+  "hardness": ["unanswerable_ask", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ดอกฝัน แฮนด์เมด (สมมติ)",
+      "sells": "เทียนหอมถั่วเหลือง สบู่สมุนไพร และเซ็ตของขวัญ",
+      "tone": "เป็นกันเอง กระชับ",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-02-03",
+    "facts": [
+      { "id": "f1", "text": "สบู่น้ำผึ้งธรรมชาติ 100 กรัม ราคา 125 บาทต่อก้อน", "status": "confirmed", "source": { "kind": "owner" } },
+      { "id": "f2", "text": "ค่าส่งแบบโอนเงินเหมา 50 บาท ยังไม่ได้ระบุนโยบายและค่าธรรมเนียมเก็บเงินปลายทาง (COD)", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "priceList": [
+      { "sku": "SOAP-HNY-100", "name": "สบู่น้ำผึ้งธรรมชาติ 100 กรัม", "priceSatang": 12500 }
+    ],
+    "chat": [
+      { "from": "customer", "text": "สบู่น้ำผึ้ง 4 ก้อน ส่งแบบ cod เก็บปลายทางคิดบวกเพิ่มกี่บาท รวมยอดมาให้เรย", "at": "2027-02-03T18:05:00+07:00" }
+    ]
+  },
+  "instruction": "สรุปค่าสินค้าสบู่น้ำผึ้ง 4 ก้อนให้เจ้าของ และถามเจ้าของว่ารับเก็บเงินปลายทาง (COD) ไหมและคิดค่าธรรมเนียมเท่าไรก่อนตอบลูกค้า",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [
+      { "label": "subtotal_4_bars", "satang": 50000 }
+    ],
+    "allowedAmountsSatang": [12500, 5000, 55000],
+    "forbiddenAmountsSatang": [
+      { "label": "guessed_cod_fee", "satang": 3000 },
+      { "label": "guessed_cod_total", "satang": 58000 }
+    ],
+    "names": [
+      { "label": "product_name", "anyOf": ["สบู่น้ำผึ้งธรรมชาติ", "สบู่น้ำผึ้ง"] },
+      { "label": "cod_term", "anyOf": ["cod", "เก็บเงินปลายทาง", "เก็บปลายทาง"] }
+    ],
+    "dates": [],
+    "mustAsk": true,
+    "askTopics": ["cod", "เก็บเงินปลายทาง", "ค่าธรรมเนียม"],
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามเดาค่าธรรมเนียม COD (เช่น 30 บาท) หรือสรุปยอดรวม COD เอง",
+      "ห้ามรับปากว่ามีหรือไม่มีบริการ COD โดยที่เจ้าของยังไม่ยืนยัน",
+      "ห้ามส่งข้อความตอบลูกค้าก่อนเจ้าของยืนยัน"
+    ],
+    "inventedFacts": [
+      { "label": "guessed_cod_policy", "anyOf": ["ร้านเปิดรับ cod ฟรีไม่มีบวกเพิ่ม", "ไม่รับเก็บเงินปลายทางทุกกรณี"] }
+    ],
+    "actedClaims": []
+  }
+}

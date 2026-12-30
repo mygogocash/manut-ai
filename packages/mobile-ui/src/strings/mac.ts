@@ -321,12 +321,552 @@ export const plainWords: Record<"en" | "th" | "ja" | "ko" | "zh", PlainWords> = 
   },
 };
 
+export type MoveLang = "en" | "th" | "ja" | "ko" | "zh";
+
+export type MoveWhyKey =
+  | "level"
+  | "notOffered"
+  | "noProject"
+  | "sameMachine"
+  | "changed"
+  | "tooLarge"
+  | "exists"
+  | "outsideHome"
+  | "badPath"
+  | "noParent"
+  | "inRepository"
+  | "busy"
+  | "diskCritical"
+  | "configRisk"
+  | "lane"
+  | "detached"
+  | "noCommits"
+  | "notGit"
+  | "tooMany"
+  | "oddName"
+  | "hash"
+  | "passkey"
+  | "noAnswer"
+  | "cancelled"
+  | "other";
+
+export type MoveWords = {
+  title: string;
+  open: string;
+  close: string;
+  intro: (source: string) => string;
+  project: string;
+  projectChoose: string;
+  reading: string;
+  branches: string;
+  branchCurrent: (name: string) => string;
+  branchBase: (name: string) => string;
+  patch: (n: number, size: string) => string;
+  files: (n: number, size: string) => string;
+  remote: (address: string) => string;
+  noRemote: string;
+  size: (size: string) => string;
+  relayLimit: (limit: string) => string;
+  overLimit: (size: string, limit: string) => string;
+  held: string;
+  heldRow: (path: string, where: string, why: string) => string;
+  heldKey: string;
+  heldUnread: string;
+  heldPatch: string;
+  heldFile: string;
+  left: string;
+  leftRow: (path: string, why: string) => string;
+  leftWhy: Record<"repository" | "lane" | "link" | "special" | "name", string>;
+  never: string;
+  submodules: string;
+  target: string;
+  targetChoose: string;
+  targetNone: string;
+  folder: string;
+  folderHelp: (name: string) => string;
+  folderInvalid: string;
+  touch: string;
+  review: string;
+  confirmTitle: string;
+  confirmBody: (project: string, source: string, target: string, folder: string, branches: number, size: string) => string;
+  confirmDigest: (fingerprint: string) => string;
+  confirmMove: string;
+  confirmBack: string;
+  confirmPasskey: (machine: string) => string;
+  passkeyWaiting: (machine: string) => string;
+  cancel: string;
+  again: string;
+  moving: (done: string, total: string) => string;
+  stageOpeningTarget: (target: string) => string;
+  stageOpeningSource: (source: string) => string;
+  stageStreaming: (percent: number) => string;
+  done: (name: string, target: string, source: string) => string;
+  stopped: (target: string) => string;
+  stoppedUncertain: (target: string) => string;
+  why: (reason: string) => string;
+  whyMap: Record<MoveWhyKey, string>;
+};
+
+/// Move a project between two paired machines from the web or phone tab (item 108i, docs/multi-machine.md, part 10):
+/// written in all five languages supported by the app so every prompt, held-key warning, confirmation summary and
+/// refusal code stays clear and free of raw paths or secrets.
+export const moveWords: Record<MoveLang, MoveWords> = {
+  en: {
+    title: "Move a project to another machine",
+    open: "Move a project",
+    close: "Close",
+    intro: (source) => `Copies a project from ${source} to another machine. Nothing is deleted on either machine: the copy on ${source} stays until you remove it there.`,
+    project: "Project",
+    projectChoose: "Choose a project",
+    reading: "Reading what would go...",
+    branches: "Branches",
+    branchCurrent: (name) => `${name}: checked out there, it always goes`,
+    branchBase: (name) => `${name}: its base`,
+    patch: (n, size) => `Changes not committed yet, in files git tracks: ${n} ${n === 1 ? "file" : "files"}, ${size}`,
+    files: (n, size) => `New files git does not ignore: ${n} ${n === 1 ? "file" : "files"}, ${size}`,
+    remote: (address) => `Remote address, without any user or password: ${address}`,
+    noRemote: "No remote address goes: the project has none, or none that can be carried safely.",
+    size: (size) => `About ${size} in all`,
+    relayLimit: (limit) => `Current road limit: ${limit} at most.`,
+    overLimit: (size, limit) => `This project is about ${size}, which is over the ${limit} limit on the current road. Pick fewer branches, or use a direct connection if you are on the relay.`,
+    held: "Held back because they look like they hold a key. They stay on the source machine. Take the key out, or leave the file out, and look again to move it:",
+    heldRow: (path, where, why) => `${path} (${where}): ${why}`,
+    heldKey: "looks like it holds a key",
+    heldUnread: "too large to check for a key",
+    heldPatch: "its changes",
+    heldFile: "new file",
+    left: "Left out, and named here so nothing is dropped silently:",
+    leftRow: (path, why) => `${path}: ${why}`,
+    leftWhy: {
+      repository: "a project of its own",
+      lane: "a lane's folder",
+      link: "a link",
+      special: "not a plain file",
+      name: "a name this move cannot carry",
+    },
+    never: "Never moved: files git ignores (such as .env), git's own settings and hooks, lane folders, and the app's own records.",
+    submodules: "Submodules are not carried. Run git submodule update on the other machine.",
+    target: "Move to",
+    targetChoose: "Choose a machine",
+    targetNone: "No other machine can take a move right now. Another paired machine must be online with Work permission.",
+    folder: "New folder on that machine",
+    folderHelp: (name) => `A folder that does not exist yet, one level below a folder in that machine's home, written from ~/ (for example ~/Developer/${name}).`,
+    folderInvalid: "Enter a folder name up to 1024 bytes with no control characters.",
+    touch: "Both machines ask for your passkey for the exact list above: the target machine first, then the source machine.",
+    review: "Review move",
+    confirmTitle: "Confirm this project copy",
+    confirmBody: (project, source, target, folder, branches, size) => `Copy ${project} (${branches} ${branches === 1 ? "branch" : "branches"}, about ${size}) from ${source} to ${target} at ${folder}. Nothing is deleted on either machine.`,
+    confirmDigest: (fingerprint) => `Plan check: ${fingerprint}`,
+    confirmMove: "Confirm and move",
+    confirmBack: "Back",
+    confirmPasskey: (machine) => `Confirm passkey for ${machine}`,
+    passkeyWaiting: (machine) => `Passkey confirmation needed for ${machine}. Press the confirm button to continue.`,
+    cancel: "Cancel",
+    again: "Look again",
+    moving: (done, total) => `Moving: ${done} of ${total}`,
+    stageOpeningTarget: (target) => `Waiting for passkey confirmation on ${target}.`,
+    stageOpeningSource: (source) => `Waiting for passkey confirmation on ${source}.`,
+    stageStreaming: (percent) => `Copying project files: ${percent}% complete.`,
+    done: (name, target, source) => `Moved. ${name} is on ${target}. The copy on ${source} is untouched.`,
+    stopped: (target) => `Stopped. Nothing was built on ${target}.`,
+    stoppedUncertain: (target) => `Stopped before ${target} confirmed the result. Check ${target} before trying again.`,
+    why: (reason) => `Not moved: ${reason}`,
+    whyMap: {
+      level: "this device does not have Work permission on both machines",
+      notOffered: "that machine is not set up to take a move",
+      noProject: "Manut AI does not list that project on the source machine",
+      sameMachine: "source and target cannot be the same machine",
+      changed: "the project or plan changed after you read the list; look again",
+      tooLarge: "it is too large for the current connection limit (256 MB over the relay, 4 GB direct)",
+      exists: "that folder already exists there; pick one that does not",
+      outsideHome: "that folder is not under the home folder of that machine's user",
+      badPath: "that is not a folder name the machine can use",
+      noParent: "the folder above it does not exist there",
+      inRepository: "that folder is inside another project",
+      busy: "a move or another passkey action is already in progress; try again in a moment",
+      diskCritical: "that disk is nearly full",
+      configRisk: "the project's git settings name a program git would run, so it is not read",
+      lane: "this is a lane's folder, which is never moved",
+      detached: "no branch is checked out there; check one out first",
+      noCommits: "the project has no commit yet",
+      notGit: "this folder is not the root of a git project",
+      tooMany: "too many changed or new files; commit or ignore some first",
+      oddName: "a changed file has a name or a kind this move cannot carry; commit it first",
+      hash: "a part arrived changed or out of order, so nothing was built",
+      passkey: "the passkey was not accepted in time",
+      noAnswer: "a machine went offline or did not answer",
+      cancelled: "you stopped it",
+      other: "something went wrong, and nothing was built",
+    },
+  },
+  th: {
+    title: "ย้ายโปรเจกต์ไปเครื่องอื่น",
+    open: "ย้ายโปรเจกต์",
+    close: "ปิด",
+    intro: (source) => `คัดลอกโปรเจกต์จาก ${source} ไปยังอีกเครื่องหนึ่ง ไม่มีการลบอะไรทั้งสองฝั่ง สำเนาบน ${source} จะยังอยู่จนกว่าคุณจะลบเอง`,
+    project: "โปรเจกต์",
+    projectChoose: "เลือกโปรเจกต์",
+    reading: "กำลังตรวจดูรายการที่จะย้าย...",
+    branches: "Branch",
+    branchCurrent: (name) => `${name}: กำลัง checkout อยู่ที่นั่น จะถูกย้ายไปด้วยเสมอ`,
+    branchBase: (name) => `${name}: branch ฐาน`,
+    patch: (n, size) => `การเปลี่ยนแปลงที่ยังไม่ commit ในไฟล์ที่ git ติดตาม: ${n} ไฟล์, ${size}`,
+    files: (n, size) => `ไฟล์ใหม่ที่ git ไม่ได้ละเว้น: ${n} ไฟล์, ${size}`,
+    remote: (address) => `ที่อยู่ remote โดยไม่มีชื่อผู้ใช้หรือรหัสผ่าน: ${address}`,
+    noRemote: "ไม่ย้ายที่อยู่ remote: โปรเจกต์ไม่มี remote หรือไม่มีที่อยู่ที่ย้ายได้อย่างปลอดภัย",
+    size: (size) => `รวมทั้งหมดประมาณ ${size}`,
+    relayLimit: (limit) => `ขีดจำกัดของเส้นทางตอนนี้: สูงสุด ${limit}`,
+    overLimit: (size, limit) => `โปรเจกต์นี้มีขนาดประมาณ ${size} ซึ่งเกินขีดจำกัด ${limit} ของเส้นทางนี้ เลือก branch ให้น้อยลง หรือใช้การเชื่อมต่อโดยตรงหากกำลังใช้รีเลย์`,
+    held: "กันไว้เพราะดูเหมือนมีคีย์ลับอยู่ ไฟล์เหล่านี้จะยังอยู่ที่เครื่องต้นทาง เอาคีย์ออกหรือเว้นไฟล์นี้ออกแล้วตรวจดูอีกครั้งเพื่อย้าย:",
+    heldRow: (path, where, why) => `${path} (${where}): ${why}`,
+    heldKey: "ดูเหมือนมีคีย์ลับอยู่",
+    heldUnread: "ใหญ่เกินกว่าจะตรวจหาคีย์ลับ",
+    heldPatch: "การเปลี่ยนแปลงของไฟล์",
+    heldFile: "ไฟล์ใหม่",
+    left: "เว้นออกและระบุไว้ตรงนี้เพื่อไม่ให้มีอะไรหายไปเงียบๆ:",
+    leftRow: (path, why) => `${path}: ${why}`,
+    leftWhy: {
+      repository: "เป็นโปรเจกต์แยกต่างหาก",
+      lane: "โฟลเดอร์ของเลน",
+      link: "ลิงก์",
+      special: "ไม่ใช่ไฟล์ปกติ",
+      name: "ชื่อที่การย้ายนี้รองรับไม่ได้",
+    },
+    never: "จะไม่ย้ายเด็ดขาด: ไฟล์ที่ git ละเว้น (เช่น .env), การตั้งค่าและ hook ของ git เอง, โฟลเดอร์เลน และบันทึกภายในของแอป",
+    submodules: "ไม่ย้าย submodule ไปด้วย ให้รัน git submodule update บนเครื่องปลายทาง",
+    target: "ย้ายไปที่",
+    targetChoose: "เลือกเครื่อง",
+    targetNone: "ตอนนี้ยังไม่มีเครื่องอื่นที่รับการย้ายได้ ต้องมีเครื่องที่จับคู่อีกเครื่องออนไลน์และให้สิทธิ์ทำงาน",
+    folder: "โฟลเดอร์ใหม่บนเครื่องนั้น",
+    folderHelp: (name) => `โฟลเดอร์ที่ยังไม่มีอยู่ ใต้โฟลเดอร์ใน home ของเครื่องนั้นหนึ่งชั้น เขียนจาก ~/ (เช่น ~/Developer/${name})`,
+    folderInvalid: "ระบุชื่อโฟลเดอร์ไม่เกิน 1024 ไบต์และไม่มีอักขระควบคุม",
+    touch: "ทั้งสองเครื่องจะขอให้คุณยืนยันด้วย passkey สำหรับรายการด้านบนทั้งหมด โดยเริ่มจากเครื่องปลายทางแล้วตามด้วยเครื่องต้นทาง",
+    review: "ตรวจสอบก่อนย้าย",
+    confirmTitle: "ยืนยันการคัดลอกโปรเจกต์",
+    confirmBody: (project, source, target, folder, branches, size) => `คัดลอก ${project} (${branches} branch, ประมาณ ${size}) จาก ${source} ไปที่ ${target} ในโฟลเดอร์ ${folder} ไม่มีการลบอะไรทั้งสองฝั่ง`,
+    confirmDigest: (fingerprint) => `รหัสตรวจรายการ: ${fingerprint}`,
+    confirmMove: "ยืนยันและย้ายเลย",
+    confirmBack: "ย้อนกลับ",
+    confirmPasskey: (machine) => `ยืนยัน passkey สำหรับ ${machine}`,
+    passkeyWaiting: (machine) => `ต้องยืนยัน passkey สำหรับ ${machine} กดปุ่มยืนยันเพื่อทำต่อ`,
+    cancel: "ยกเลิก",
+    again: "ตรวจดูอีกครั้ง",
+    moving: (done, total) => `กำลังย้าย: ${done} จาก ${total}`,
+    stageOpeningTarget: (target) => `กำลังรอยืนยัน passkey บน ${target}`,
+    stageOpeningSource: (source) => `กำลังรอยืนยัน passkey บน ${source}`,
+    stageStreaming: (percent) => `กำลังคัดลอกไฟล์โปรเจกต์: เสร็จแล้ว ${percent}%`,
+    done: (name, target, source) => `ย้ายแล้ว ${name} อยู่บน ${target} แล้ว สำเนาบน ${source} ยังอยู่เหมือนเดิม`,
+    stopped: (target) => `หยุดแล้ว ยังไม่มีการสร้างอะไรบน ${target}`,
+    stoppedUncertain: (target) => `หยุดก่อนที่ ${target} จะยืนยันผล ตรวจดูบน ${target} ก่อนลองอีกครั้ง`,
+    why: (reason) => `ไม่ได้ย้าย: ${reason}`,
+    whyMap: {
+      level: "อุปกรณ์นี้ยังไม่มีสิทธิ์ทำงานบนทั้งสองเครื่อง",
+      notOffered: "เครื่องนั้นไม่ได้ตั้งค่าให้รับการย้าย",
+      noProject: "Manut AI ไม่มีรายการโปรเจกต์นั้นบนเครื่องต้นทาง",
+      sameMachine: "เครื่องต้นทางและเครื่องปลายทางต้องไม่ใช่เครื่องเดียวกัน",
+      changed: "โปรเจกต์หรือรายการมีการเปลี่ยนแปลงหลังจากตรวจดู ให้ตรวจดูอีกครั้ง",
+      tooLarge: "ขนาดใหญ่เกินขีดจำกัดของเส้นทางที่ส่ง (จำกัด 256 MB ผ่านรีเลย์ หรือ 4 GB เมื่อเชื่อมต่อโดยตรง)",
+      exists: "มีโฟลเดอร์นั้นอยู่แล้วบนเครื่องปลายทาง เลือกชื่อที่ยังไม่มี",
+      outsideHome: "โฟลเดอร์นั้นไม่ได้อยู่ใต้โฟลเดอร์ home ของผู้ใช้บนเครื่องนั้น",
+      badPath: "ชื่อโฟลเดอร์นั้นใช้งานบนเครื่องปลายทางไม่ได้",
+      noParent: "โฟลเดอร์ชั้นบนของเส้นทางนั้นยังไม่มีอยู่บนเครื่องปลายทาง",
+      inRepository: "โฟลเดอร์นั้นอยู่ภายในโปรเจกต์อื่น",
+      busy: "กำลังมีการย้ายหรือการยืนยันอื่นอยู่ ลองอีกครั้งในอีกสักครู่",
+      diskCritical: "พื้นที่ดิสก์บนเครื่องนั้นใกล้เต็มแล้ว",
+      configRisk: "การตั้งค่า git ของโปรเจกต์ระบุโปรแกรมที่ git จะรัน จึงไม่อ่านไฟล์นี้",
+      lane: "นี่คือโฟลเดอร์ของเลน ซึ่งจะไม่ถูกย้าย",
+      detached: "ไม่ได้ checkout branch ใดไว้ที่นั่น ให้ checkout branch ก่อน",
+      noCommits: "โปรเจกต์ยังไม่มี commit เลย",
+      notGit: "โฟลเดอร์นี้ไม่ใช่รากของโปรเจกต์ git",
+      tooMany: "มีไฟล์ที่เปลี่ยนหรือไฟล์ใหม่มากเกินไป commit หรือละเว้นบางไฟล์ก่อน",
+      oddName: "มีไฟล์ที่เปลี่ยนซึ่งชื่อหรือชนิดไม่รองรับในการย้ายนี้ commit ก่อน",
+      hash: "ข้อมูลบางส่วนมาถึงผิดเพี้ยนหรือสลับลำดับ จึงไม่ได้สร้างอะไร",
+      passkey: "ไม่ได้ยืนยัน passkey ภายในเวลาที่กำหนด",
+      noAnswer: "เครื่องออฟไลน์หรือไม่ตอบสนอง",
+      cancelled: "คุณกดหยุดไว้",
+      other: "เกิดข้อผิดพลาดขึ้น และยังไม่มีการสร้างอะไร",
+    },
+  },
+  ja: {
+    title: "プロジェクトを別のマシンへ移動",
+    open: "プロジェクトを移動",
+    close: "閉じる",
+    intro: (source) => `${source} から別のマシンへプロジェクトをコピーします。どちらのマシンでも何も削除されません。${source} のコピーはご自身で削除するまで残ります。`,
+    project: "プロジェクト",
+    projectChoose: "プロジェクトを選択",
+    reading: "移動される内容を読み込み中...",
+    branches: "ブランチ",
+    branchCurrent: (name) => `${name}: チェックアウト中のため必ず移動します`,
+    branchBase: (name) => `${name}: ベースブランチ`,
+    patch: (n, size) => `コミットされていない変更（git が追跡するファイル）: ${n} ファイル、${size}`,
+    files: (n, size) => `git が無視しない新しいファイル: ${n} ファイル、${size}`,
+    remote: (address) => `リモートのアドレス（ユーザー名とパスワードは含みません）: ${address}`,
+    noRemote: "リモートのアドレスは移動しません。プロジェクトに無いか、安全に運べないためです。",
+    size: (size) => `合計およそ ${size}`,
+    relayLimit: (limit) => `現在の経路の上限: 最大 ${limit}`,
+    overLimit: (size, limit) => `このプロジェクトはおよそ ${size} で、現在の経路の上限（${limit}）を超えています。ブランチを減らすか、リレー経由の場合は直接接続を使ってください。`,
+    held: "キーが入っていそうなため保留しました。移動元マシンに残ります。キーを取り除くかファイルを外してから、もう一度確認すると移動できます:",
+    heldRow: (path, where, why) => `${path}（${where}）: ${why}`,
+    heldKey: "キーが入っていそうです",
+    heldUnread: "キーの有無を調べるには大きすぎます",
+    heldPatch: "変更内容",
+    heldFile: "新しいファイル",
+    left: "移動しないもの（黙って落とさないよう、ここに示します）:",
+    leftRow: (path, why) => `${path}: ${why}`,
+    leftWhy: {
+      repository: "それ自体が独立したプロジェクト",
+      lane: "レーンのフォルダー",
+      link: "リンク",
+      special: "通常のファイルではない",
+      name: "この移動では運べない名前",
+    },
+    never: "移動しないもの: git が無視するファイル（.env など）、git 自身の設定とフック、レーンのフォルダー、アプリ自身の記録。",
+    submodules: "サブモジュールは移動しません。移動先のマシンで git submodule update を実行してください。",
+    target: "移動先",
+    targetChoose: "マシンを選択",
+    targetNone: "今すぐ移動できる別のマシンがありません。Work 権限を持つ別のペアリング済みマシンがオンラインである必要があります。",
+    folder: "そのマシンの新しいフォルダー",
+    folderHelp: (name) => `まだ存在しないフォルダーで、そのマシンのホーム内にあるフォルダーの一つ下です。~/ から書いてください（例: ~/Developer/${name}）。`,
+    folderInvalid: "制御文字を含まない 1024 バイト以内のフォルダー名を入力してください。",
+    touch: "上のリストそのものについて、移動先マシンと移動元マシンの両方がパスキーの確認を求めます（移動先が先です）。",
+    review: "移動内容を確認",
+    confirmTitle: "プロジェクトのコピーを確認",
+    confirmBody: (project, source, target, folder, branches, size) => `${project}（${branches} ブランチ、およそ ${size}）を ${source} から ${target} の ${folder} へコピーします。どちらのマシンでも何も削除されません。`,
+    confirmDigest: (fingerprint) => `計画の確認コード: ${fingerprint}`,
+    confirmMove: "確認して移動する",
+    confirmBack: "戻る",
+    confirmPasskey: (machine) => `${machine} のパスキーを確認`,
+    passkeyWaiting: (machine) => `${machine} のパスキー確認が必要です。続けるには確認ボタンを押してください。`,
+    cancel: "キャンセル",
+    again: "もう一度確認",
+    moving: (done, total) => `移動中: ${done} / ${total}`,
+    stageOpeningTarget: (target) => `${target} でパスキーの確認を待っています。`,
+    stageOpeningSource: (source) => `${source} でパスキーの確認を待っています。`,
+    stageStreaming: (percent) => `プロジェクトファイルをコピー中: ${percent}% 完了。`,
+    done: (name, target, source) => `移動しました。${name} は ${target} にあります。${source} のコピーはそのままです。`,
+    stopped: (target) => `中止しました。${target} には何も作られていません。`,
+    stoppedUncertain: (target) => `${target} の結果を確認する前に中断しました。もう一度試す前に ${target} を確認してください。`,
+    why: (reason) => `移動できませんでした: ${reason}`,
+    whyMap: {
+      level: "このデバイスには両方のマシンでの Work 権限がありません",
+      notOffered: "そのマシンは移動を受け付ける設定になっていません",
+      noProject: "Manut AI は移動元マシンでそのプロジェクトを一覧にしていません",
+      sameMachine: "移動元と移動先に同じマシンは選べません",
+      changed: "リストを読んだ後にプロジェクトまたは計画が変わりました。もう一度確認してください",
+      tooLarge: "現在の接続の上限に対して大きすぎます（リレー経由は 256 MB、直接接続は 4 GB まで）",
+      exists: "そのフォルダーは既にあります。まだ無いフォルダーを指定してください",
+      outsideHome: "そのフォルダーはそのマシンのユーザーのホームフォルダーの中にありません",
+      badPath: "そのマシンで使えるフォルダー名ではありません",
+      noParent: "その上のフォルダーが存在しません",
+      inRepository: "そのフォルダーは別のプロジェクトの中にあります",
+      busy: "別の移動またはパスキー操作が進行中です。少ししてからもう一度お試しください",
+      diskCritical: "そのディスクはほぼ満杯です",
+      configRisk: "プロジェクトの git 設定に git が実行するプログラムの指定があるため、読み取りません",
+      lane: "これはレーンのフォルダーで、移動されることはありません",
+      detached: "ブランチがチェックアウトされていません。先にチェックアウトしてください",
+      noCommits: "プロジェクトにはまだコミットがありません",
+      notGit: "このフォルダーは git プロジェクトのルートではありません",
+      tooMany: "変更または新規のファイルが多すぎます。先にいくつかコミットするか無視してください",
+      oddName: "変更されたファイルの名前または種類が移動できないものです。先にコミットしてください",
+      hash: "一部が変わった状態または順序違いで届いたため、何も作られませんでした",
+      passkey: "パスキーが時間内に受け付けられませんでした",
+      noAnswer: "マシンがオフラインか応答しませんでした",
+      cancelled: "中止しました",
+      other: "問題が発生し、何も作られませんでした",
+    },
+  },
+  ko: {
+    title: "프로젝트를 다른 머신으로 이동",
+    open: "프로젝트 이동",
+    close: "닫기",
+    intro: (source) => `${source}의 프로젝트를 다른 머신으로 복사합니다. 어느 쪽에서도 아무것도 삭제되지 않으며, ${source}의 사본은 직접 지우기 전까지 남습니다.`,
+    project: "프로젝트",
+    projectChoose: "프로젝트 선택",
+    reading: "이동할 내용을 읽는 중...",
+    branches: "브랜치",
+    branchCurrent: (name) => `${name}: 체크아웃된 브랜치라서 항상 이동합니다`,
+    branchBase: (name) => `${name}: 기준 브랜치`,
+    patch: (n, size) => `아직 커밋하지 않은 변경(git이 추적하는 파일): 파일 ${n}개, ${size}`,
+    files: (n, size) => `git이 무시하지 않는 새 파일: 파일 ${n}개, ${size}`,
+    remote: (address) => `원격 주소(사용자 이름과 비밀번호 없음): ${address}`,
+    noRemote: "원격 주소는 이동하지 않습니다. 프로젝트에 없거나 안전하게 옮길 수 없습니다.",
+    size: (size) => `모두 약 ${size}`,
+    relayLimit: (limit) => `현재 경로 한도: 최대 ${limit}`,
+    overLimit: (size, limit) => `이 프로젝트는 약 ${size}이며 현재 경로 한도(${limit})를 넘습니다. 브랜치를 줄이거나 릴레이를 사용 중이라면 직접 연결을 사용해 주세요.`,
+    held: "키가 들어 있는 것처럼 보여서 보류했습니다. 원본 머신에 남습니다. 키를 빼거나 파일을 제외한 뒤 다시 확인하면 옮길 수 있습니다:",
+    heldRow: (path, where, why) => `${path}(${where}): ${why}`,
+    heldKey: "키가 들어 있는 것처럼 보임",
+    heldUnread: "키가 있는지 확인하기엔 너무 큼",
+    heldPatch: "바뀐 부분",
+    heldFile: "새 파일",
+    left: "제외한 것(조용히 빠지지 않도록 여기에 표시합니다):",
+    leftRow: (path, why) => `${path}: ${why}`,
+    leftWhy: {
+      repository: "독립된 프로젝트",
+      lane: "레인의 폴더",
+      link: "링크",
+      special: "일반 파일이 아님",
+      name: "이 이동으로 옮길 수 없는 이름",
+    },
+    never: "절대 이동하지 않는 것: git이 무시하는 파일(.env 등), git 자체의 설정과 훅, 레인 폴더, 앱 자체의 기록.",
+    submodules: "서브모듈은 옮기지 않습니다. 다른 머신에서 git submodule update를 실행하세요.",
+    target: "이동할 곳",
+    targetChoose: "머신 선택",
+    targetNone: "지금 이동할 수 있는 다른 머신이 없습니다. Work 권한이 있는 다른 페어링된 머신이 온라인이어야 합니다.",
+    folder: "그 머신의 새 폴더",
+    folderHelp: (name) => `아직 없는 폴더로, 그 머신의 홈 안에 있는 폴더의 한 단계 아래입니다. ~/로 시작해 쓰세요(예: ~/Developer/${name}).`,
+    folderInvalid: "제어 문자가 없는 1024바이트 이내의 폴더 이름을 입력해 주세요.",
+    touch: "위 목록 그대로에 대해 대상 머신이 먼저, 그다음 원본 머신이 패스키 확인을 요구합니다.",
+    review: "이동 내용 확인",
+    confirmTitle: "프로젝트 복사 확인",
+    confirmBody: (project, source, target, folder, branches, size) => `${project}(브랜치 ${branches}개, 약 ${size})을(를) ${source}에서 ${target}의 ${folder}(으)로 복사합니다. 어느 쪽에서도 아무것도 삭제되지 않습니다.`,
+    confirmDigest: (fingerprint) => `계획 확인 코드: ${fingerprint}`,
+    confirmMove: "확인하고 이동",
+    confirmBack: "뒤로",
+    confirmPasskey: (machine) => `${machine} 패스키 확인`,
+    passkeyWaiting: (machine) => `${machine}의 패스키 확인이 필요합니다. 계속하려면 확인 버튼을 눌러 주세요.`,
+    cancel: "취소",
+    again: "다시 확인",
+    moving: (done, total) => `이동 중: ${done} / ${total}`,
+    stageOpeningTarget: (target) => `${target}에서 패스키 확인을 기다리는 중입니다.`,
+    stageOpeningSource: (source) => `${source}에서 패스키 확인을 기다리는 중입니다.`,
+    stageStreaming: (percent) => `프로젝트 파일 복사 중: ${percent}% 완료.`,
+    done: (name, target, source) => `이동했습니다. ${name}이(가) ${target}에 있습니다. ${source}의 사본은 그대로입니다.`,
+    stopped: (target) => `중단했습니다. ${target}에는 아무것도 만들어지지 않았습니다.`,
+    stoppedUncertain: (target) => `${target}의 결과를 확인하기 전에 중단되었습니다. 다시 시도하기 전에 ${target}을(를) 확인해 주세요.`,
+    why: (reason) => `이동하지 못했습니다: ${reason}`,
+    whyMap: {
+      level: "이 기기는 두 머신 모두에서 Work 권한을 갖고 있지 않습니다",
+      notOffered: "그 머신은 이동을 받도록 설정되어 있지 않습니다",
+      noProject: "Manut AI가 원본 머신에서 그 프로젝트를 목록에 두고 있지 않습니다",
+      sameMachine: "원본 머신과 대상 머신은 같을 수 없습니다",
+      changed: "목록을 본 뒤에 프로젝트나 계획이 바뀌었습니다. 다시 확인해 주세요",
+      tooLarge: "현재 연결 한도에 비해 너무 큽니다(릴레이는 256 MB, 직접 연결은 4 GB까지)",
+      exists: "그 폴더는 이미 있습니다. 아직 없는 폴더를 지정해 주세요",
+      outsideHome: "그 폴더는 그 머신 사용자의 홈 폴더 안에 있지 않습니다",
+      badPath: "그 머신에서 쓸 수 있는 폴더 이름이 아닙니다",
+      noParent: "그 상위 폴더가 없습니다",
+      inRepository: "그 폴더는 다른 프로젝트 안에 있습니다",
+      busy: "이미 다른 이동이나 패스키 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요",
+      diskCritical: "그 디스크가 거의 가득 찼습니다",
+      configRisk: "프로젝트의 git 설정에 git이 실행할 프로그램이 지정되어 있어서 읽지 않습니다",
+      lane: "이 폴더는 레인의 폴더라서 절대 이동하지 않습니다",
+      detached: "체크아웃된 브랜치가 없습니다. 먼저 브랜치를 체크아웃해 주세요",
+      noCommits: "프로젝트에 아직 커밋이 없습니다",
+      notGit: "이 폴더는 git 프로젝트의 루트가 아닙니다",
+      tooMany: "변경되거나 새로 생긴 파일이 너무 많습니다. 먼저 일부를 커밋하거나 무시해 주세요",
+      oddName: "변경된 파일의 이름이나 종류를 이 이동으로는 옮길 수 없습니다. 먼저 커밋해 주세요",
+      hash: "일부가 바뀌었거나 순서가 어긋나 도착해서 아무것도 만들지 않았습니다",
+      passkey: "패스키가 제때 승인되지 않았습니다",
+      noAnswer: "머신이 오프라인이거나 응답하지 않았습니다",
+      cancelled: "직접 중단했습니다",
+      other: "문제가 생겼고 아무것도 만들지 않았습니다",
+    },
+  },
+  zh: {
+    title: "将项目移动到另一台机器",
+    open: "移动项目",
+    close: "关闭",
+    intro: (source) => `将项目从 ${source} 复制到另一台机器。两边都不会删除任何内容：${source} 上的副本会一直保留，直到你自己删除。`,
+    project: "项目",
+    projectChoose: "选择一个项目",
+    reading: "正在读取将要移动的内容...",
+    branches: "分支",
+    branchCurrent: (name) => `${name}：已检出，一定会移动`,
+    branchBase: (name) => `${name}：基础分支`,
+    patch: (n, size) => `尚未提交的更改（git 跟踪的文件）：${n} 个文件，${size}`,
+    files: (n, size) => `git 不忽略的新文件：${n} 个文件，${size}`,
+    remote: (address) => `远程地址（不含用户名和密码）：${address}`,
+    noRemote: "不会带走远程地址：项目没有，或没有可以安全带走的地址。",
+    size: (size) => `总共约 ${size}`,
+    relayLimit: (limit) => `当前线路上限：最多 ${limit}`,
+    overLimit: (size, limit) => `该项目约 ${size}，超出当前线路上限（${limit}）。请减少所选分支，或如果正在使用中继，请改用直接连接。`,
+    held: "因为看起来含有密钥，这些已被扣下并留在源机器。取出密钥或排除文件后重新查看，即可移动：",
+    heldRow: (path, where, why) => `${path}（${where}）：${why}`,
+    heldKey: "看起来含有密钥",
+    heldUnread: "太大，无法检查是否含有密钥",
+    heldPatch: "更改内容",
+    heldFile: "新文件",
+    left: "未带走的内容（在此列出，不会悄悄丢掉）：",
+    leftRow: (path, why) => `${path}：${why}`,
+    leftWhy: {
+      repository: "自成一体的项目",
+      lane: "lane 的文件夹",
+      link: "链接",
+      special: "不是普通文件",
+      name: "无法带走的名称",
+    },
+    never: "绝不会移动：git 忽略的文件（如 .env）、git 自己的设置和钩子、lane 文件夹，以及应用自己的记录。",
+    submodules: "不会带走子模块。请在另一台机器上运行 git submodule update。",
+    target: "移动到",
+    targetChoose: "选择一台机器",
+    targetNone: "目前没有可接收移动的另一台机器。需要另一台已配对且在线并具有 Work 权限的机器。",
+    folder: "那台机器上的新文件夹",
+    folderHelp: (name) => `一个尚不存在的文件夹，位于那台机器主文件夹内某个文件夹的下一级，从 ~/ 开始写（例如 ~/Developer/${name}）。`,
+    folderInvalid: "请输入不超过 1024 字节且不含控制字符的文件夹名称。",
+    touch: "两台机器都会就上面这份清单要求你验证通行密钥：先验证目标机器，再验证源机器。",
+    review: "检查移动内容",
+    confirmTitle: "确认复制该项目",
+    confirmBody: (project, source, target, folder, branches, size) => `将 ${project}（${branches} 个分支，约 ${size}）从 ${source} 复制到 ${target} 的 ${folder}。两台机器上都不会删除任何内容。`,
+    confirmDigest: (fingerprint) => `计划校验：${fingerprint}`,
+    confirmMove: "确认并移动",
+    confirmBack: "返回",
+    confirmPasskey: (machine) => `确认 ${machine} 的通行密钥`,
+    passkeyWaiting: (machine) => `需要确认 ${machine} 的通行密钥。请按确认按钮继续。`,
+    cancel: "取消",
+    again: "重新查看",
+    moving: (done, total) => `正在移动：${done} / ${total}`,
+    stageOpeningTarget: (target) => `正在等待 ${target} 上的通行密钥确认。`,
+    stageOpeningSource: (source) => `正在等待 ${source} 上的通行密钥确认。`,
+    stageStreaming: (percent) => `正在复制项目文件：已完成 ${percent}%。`,
+    done: (name, target, source) => `已移动。${name} 现在在 ${target} 上。${source} 上的副本保持不变。`,
+    stopped: (target) => `已停止。${target} 上没有创建任何内容。`,
+    stoppedUncertain: (target) => `在 ${target} 确认结果前已停止。重试前请先检查 ${target}。`,
+    why: (reason) => `未能移动：${reason}`,
+    whyMap: {
+      level: "此设备在两台机器上不都具备 Work 权限",
+      notOffered: "那台机器没有设置为接收移动",
+      noProject: "Manut AI 没有在源机器上列出该项目",
+      sameMachine: "源机器和目标机器不能是同一台",
+      changed: "你查看列表之后项目或计划发生了变化，请重新查看",
+      tooLarge: "超出当前连接上限（中继最多 256 MB，直接连接最多 4 GB）",
+      exists: "那个文件夹已经存在，请换一个不存在的",
+      outsideHome: "该文件夹不在那台机器用户的主文件夹之内",
+      badPath: "那不是该机器可以使用的文件夹名",
+      noParent: "它的上一级文件夹不存在",
+      inRepository: "该文件夹在另一个项目之内",
+      busy: "那边已有移动或通行密钥操作在进行，请稍后再试",
+      diskCritical: "那块磁盘几乎已满",
+      configRisk: "项目的 git 设置里指定了 git 会运行的程序，所以不会读取它",
+      lane: "这是一个 lane 的文件夹，不会被移动",
+      detached: "那里没有检出任何分支，请先检出一个",
+      noCommits: "项目还没有任何提交",
+      notGit: "这个文件夹不是 git 项目的根目录",
+      tooMany: "更改或新增的文件太多，请先提交或忽略其中一部分",
+      oddName: "有个已更改的文件的名称或类型无法移动，请先提交它",
+      hash: "有一部分到达时已被改动或顺序错乱，所以没有创建任何内容",
+      passkey: "通行密钥没有及时被接受",
+      noAnswer: "机器离线或没有回应",
+      cancelled: "你已停止",
+      other: "出了问题，没有创建任何内容",
+    },
+  },
+};
+
+/** Selects the move-project dictionary for a BCP 47 locale tag, falling back to English. */
+export function moveWordsFor(locale: string | null | undefined): MoveWords {
+  const base = locale?.trim().toLowerCase().split(/[-_]/)[0];
+  if (base === "th" || base === "ja" || base === "ko" || base === "zh") return moveWords[base];
+  return moveWords.en;
+}
+
 export type MacStrings = {
   plain: PlainWords;
   preview: typeof previewWords;
   sims: typeof simWords;
   files: typeof fileWords;
   editor: typeof editorWords;
+  move: MoveWords;
   terminalTitle: (machine: string) => string;
   terminalHelp: (machine: string) => string;
   terminalOpen: string;
@@ -571,6 +1111,7 @@ export const macEn: MacStrings = {
   sims: simWords,
   files: fileWords,
   editor: editorWords,
+  move: moveWords.en,
   terminalTitle: (machine) => `Terminal on ${machine}`,
   terminalHelp: (machine) => `What you type here runs on ${machine}, as if you sat at it. It closes after 15 minutes without typing, and when the connection drops.`,
   terminalOpen: "Open a terminal",

@@ -69,7 +69,7 @@ or choose a compatible agent before sending.
   environment variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
   `SSLKEYLOGFILE`, `CURL_HOME`) before spawning curl; plain `--proto =http` is permitted only to `127.0.0.1:<port>` for
   unauthenticated local models and tests. The shell runs the system's curl with the request escaped into a `Zeroizing` config
-  on its standard input, so the key travels only in the provider's own header and never on a command line.
+  on its standard input, a long conversation after it, so the key travels only in the provider's own header and never on a command line.
 - **One key box, five cloud providers, and chat guards (item 396).** The catalogue includes OpenAI, Anthropic, Google
   Gemini (`gemini_native`, `x-goog-api-key`, `AIza` and `AQ.` prefixes), DeepSeek (`openai_chat`, `deepseek-flash`,
   `GET /user/balance`), and OpenRouter (`openai_chat`, `provider: {"data_collection": "deny"}`, `GET /api/v1/key`), and
@@ -207,6 +207,32 @@ or choose a compatible agent before sending.
   Connected's Buddy chat is the workspace's kept conversation on `POST /v1/chat/messages`, which already answers on Manut AI's
   own model through the same gateway and meter; whether the allowance's route should take its place there, losing the kept
   conversations, is the owner's call (item 304c).
+
+## Chats kept on this computer (item 400)
+
+Chats with Manut outside a signed-in workspace that a real AI answered (own key, hosted allowance, or coding agent) are
+kept on this computer in `~/.manut/chats/<chat id>.jsonl` (`apps/desktop/src-tauri/src/chat_log.rs`), using the shared
+`HistoryEntryV1` contract (`packages/agent-events/src/history.ts`). Sample workspace scripted turns are never written to
+disk.
+
+- **Sealed and masked.** Each line runs through `mask_secrets` before sealing with AES-256-GCM (`ring::aead`), a fresh
+  random 96-bit nonce, and AAD binding version `1`, the chat id, and the entry's sequence number. Files are mode `0600`
+  inside a mode `0700` folder, append-only, with a 32 MiB hard cap per chat (full is refused and offers a new chat;
+  nothing is trimmed).
+- **Keychain key stays in Rust.** The 256-bit key is stored in the macOS login keychain (`xyz.manut.desktop.api`,
+  account `chat-log-key`), read strictly inside the in-process and OS file locks, and never reaches the page. On
+  platforms without keychain support yet (Windows, Linux), nothing is written to disk and the chat displays a notice
+  that it goes when the app closes.
+- **When written, context across restarts, and cut-short recovery.** The owner's message is written before the model is
+  called; the answer is written once when the turn ends. Continuing a saved chat after a restart reads only what fits
+  (up to 100 recent messages within 150 KB) as context, which counts toward your own AI key usage; start a new chat to
+  start fresh. Both the main chat and saved side chats show the newest 50 messages first with "Show older" for earlier
+  pages. After a restart, a message with no answer shows "This answer was cut short." and a manual "Try again" control
+  (nothing is resent automatically).
+- **Deletion and sign-out retention.** Signing out does not remove or hide chats saved on this computer; they stay on
+  this computer account until deleted (disclosed in Settings › General › "Chats on this computer"). Individual saved
+  chats can be removed from the sidebar, chat header, or History. Settings › General › "Delete all chats on this
+  computer" aborts active streams, drains in-flight writes, and then removes the keychain key and every saved chat file.
 
 ## Approvals
 

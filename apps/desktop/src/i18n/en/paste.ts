@@ -6,4 +6,7 @@ export const paste = {
   "paste.more": "and {n} more",
   "paste.ok": "Paste",
   "paste.cancel": "Cancel",
+  "paste.chipName": "pasted text",
+  "paste.chipNameN": "pasted text ({n})",
+  "paste.collapsed": "Attached as {name}",
 };

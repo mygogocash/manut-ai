@@ -125,6 +125,12 @@ export type AppStrings = {
     noOwned: string;
     /// Why it could not be read, or a message not sent.
     why: Record<CompanionRefusal, string>;
+    /// Rate-limit copy when the server reports when the next send is allowed.
+    rateLimitedAt?: (when: string) => string;
+    /// Plain-language note shown after reload or session expiry when an attached file was not kept.
+    reattachNote?: string;
+    /// Label for dismissing the reattach note.
+    dismissNote?: string;
     /// Reading earlier messages failed because the connection did: nothing was being sent, so it says only that.
     olderOffline: string;
     /// A helper handing the owner a request they may not decide.
@@ -709,6 +715,9 @@ export const en: AppStrings = {
       bad_file: "That file can't be sent. Attach a text file of up to 20,000 characters.",
       unavailable: "Manut couldn't answer just now. Try again in a moment.",
     },
+    rateLimitedAt: (when) => `That's a lot of messages this hour. Try again at ${when}.`,
+    reattachNote: "Your attached file wasn't kept. Add it again before sending.",
+    dismissNote: "Dismiss",
     passOnNote: (owner) => `A note for ${owner}`,
     passOn: (owner) => `Pass on to ${owner}`,
     passingOn: "Passing on",

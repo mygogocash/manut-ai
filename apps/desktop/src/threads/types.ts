@@ -51,6 +51,7 @@ interface ThreadMessage {
   files?: { name: string; chars: number }[];
   job?: MsgJob;
   given?: MsgGiven;
+  cut_short?: true;
 }
 
 export interface ThreadOpenResult {
@@ -67,6 +68,8 @@ export interface ThreadOpenResult {
    *  the cursor `thread.older` reads the page before `messages` with. Left out when these are the first messages, and by every
    *  runtime that gives a thread whole. */
   older?: string;
+  /** item 400: true when a local sealed chat file could not be read (tampered, renamed, missing key, or newer version). */
+  unreadable?: true;
 }
 
 export type RemovalApproval = { id: string; revision: number };

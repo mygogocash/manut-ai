@@ -86,6 +86,8 @@ export const AUDIT_ACTIONS = [
   // The owner saving or removing a custom AI character (routine-store.ts): names the character by its id only.
   "team.character_saved",
   "team.character_removed",
+  // The owner changing a write power for a built-in or custom team member (`ask` or `never`, never `allowed`): member id only.
+  "team.power_changed",
   "template.applied",
   "question.answered",
   // The people around the shop (people-store.ts): the owner's changes from their own session or through the console, and

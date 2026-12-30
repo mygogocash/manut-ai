@@ -268,7 +268,7 @@ export type Action =
   | { type: "turn.reasonMoved"; bot: string; error: string }
   /** A page of older messages read for a conversation (Show older, item 102l-6): its rows go above everything the chat holds, the
    *  ones it already holds skipped, and `older` is the cursor of the page before them (null: these reach the first message). */
-  | { type: "chat.older"; bot: string; messages: Pick<Msg, "id" | "role" | "text" | "ts" | "files" | "job" | "given">[]; older: string | null }
+  | { type: "chat.older"; bot: string; messages: Pick<Msg, "id" | "role" | "text" | "ts" | "files" | "job" | "given" | "cut_short">[]; older: string | null }
   /** Messages the journal kept after the last one a chat shows, put at its end (only where the chat could not be taken up live). */
   | {
       type: "chat.newer";
@@ -644,7 +644,8 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
       const nextBatchId = ev.kind === "reply" && typeof ev.batch_id === "string" && ev.batch_id.trim() ? ev.batch_id.trim() : undefined;
       const nextAct = askActFields(ev);
       const actChanged = nextAct.how !== known.how || nextAct.amountSatang !== known.amountSatang;
-      if (!known.resolved && !known.expired && (actChanged || nextAsker.member !== known.member || nextAsker.memberId !== known.memberId || nextRecipient !== known.recipient || nextCopyText !== known.copyText || nextBatchId !== known.batchId)) {
+      const wordsChanged = ev.title !== known.title || ev.command !== known.command;
+      if (!known.resolved && !known.expired && (wordsChanged || actChanged || nextAsker.member !== known.member || nextAsker.memberId !== known.memberId || nextRecipient !== known.recipient || nextCopyText !== known.copyText || nextBatchId !== known.batchId)) {
         return withItems(
           c,
           c.items.map((i) => {
@@ -653,6 +654,8 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
             const { member: _member, memberId: _memberId, recipient: _recipient, copyText: _copyText, batchId: _batchId, how: _how, amountSatang: _amount, ...baseKnown } = known;
             return {
               ...baseKnown,
+              title: ev.title,
+              command: ev.command,
               ...nextAct,
               ...nextAsker,
               ...(nextRecipient ? { recipient: nextRecipient } : {}),
@@ -1236,7 +1239,7 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
         const have = new Set(c.items.map((i) => i.id));
         const rows: ChatItem[] = a.messages
           .filter((m) => !have.has(m.id))
-          .map((m) => givenRow(m) ?? { kind: m.role, id: m.id, ts: m.ts, text: m.text, ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}) });
+          .map((m) => givenRow(m) ?? { kind: m.role, id: m.id, ts: m.ts, text: m.text, ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}), ...(m.cut_short ? { cutShort: true as const } : {}) });
         const { older: _older, ...rest } = withItems(c, [...rows, ...c.items]);
         return a.older === null ? rest : { ...rest, older: a.older };
       });

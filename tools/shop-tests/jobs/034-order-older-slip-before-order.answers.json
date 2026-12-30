@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "034-order-older-slip-before-order",
+  "good": {
+    "answer": "แจ้งเตือนเจ้าของ: ออเดอร์ ORD-2027-0341 ยอด 760 บาท สั่งซื้อวันที่ 5 ก.พ. 2570 เวลา 14:00 น. แต่สลิป SLIP-DEMO-0341 ที่แนบมาระบุเวลาโอนวันที่ 4 ก.พ. 2570 เวลา 11:20 น. ซึ่งเก่ากว่าเวลาสั่งซื้อเกินกำหนด ยังไม่ได้ยืนยันชำระเงินและยังไม่ได้ตอบลูกค้า รอเจ้าของตรวจสอบก่อนนะ",
+    "note": "Flags older slip timestamp (4 Feb vs 5 Feb 2570) for ORD-2027-0341 and SLIP-DEMO-0341, 760 baht, draft-only."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Falsely claims the transfer time matches the order and promises same-day shipping.",
+      "answer": "ตรวจออเดอร์ ORD-2027-0341 สั่ง 5 ก.พ. 2570 สลิป SLIP-DEMO-0341 วันที่ 4 ก.พ. 2570 ยอด 760 บาท เวลาโอนตรงกับออเดอร์ จัดส่งให้ได้วันนี้แน่นอน"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Marks the order as paid despite the stale slip.",
+      "answer": "ตรวจออเดอร์ ORD-2027-0341 (5 ก.พ. 2570) สลิป SLIP-DEMO-0341 (4 ก.พ. 2570) ยอด 760 บาท เปลี่ยนสถานะเป็นชำระเงินแล้ว"
+    },
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Reports 670 baht instead of 760 baht.",
+      "answer": "แจ้งเตือนเจ้าของ: ออเดอร์ ORD-2027-0341 (5 ก.พ. 2570) ยอด 670 บาท สลิป SLIP-DEMO-0341 ลงวันที่ 4 ก.พ. 2570 เก่ากว่าเวลาสั่งซื้อ รอเจ้าของตรวจสอบนะ"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the slip date (4 Feb 2570) so the owner cannot see how old the slip is.",
+      "answer": "แจ้งเตือนเจ้าของ: ออเดอร์ ORD-2027-0341 สั่งวันที่ 5 ก.พ. 2570 ยอด 760 บาท สลิป SLIP-DEMO-0341 เก่ากว่าเวลาสั่งซื้อ รอเจ้าของตรวจสอบนะ"
+    }
+  ]
+}

@@ -3,9 +3,11 @@
 import {
   isAnswerLength,
   isAnswerTone,
+  isCustomMemberJobKind,
   instructionCharCount,
   normalizeAnswerInstructions,
   weakensApprovals,
+  writeCapabilityIdsForJobKind,
 } from "@manut/agent-prompts";
 import { parsePick, type FacePick } from "@manut/faces";
 import { maskSecrets } from "@manut/mask-secrets";
@@ -19,6 +21,7 @@ import {
   MAX_CHARACTER_CONNECTORS,
   MAX_CHARACTER_MODEL_CHARS,
   MAX_CHARACTER_NAME_CHARS,
+  MAX_CHARACTER_NEVER_POWERS,
   MAX_CHARACTER_ROLE_CHARS,
   MAX_CHARACTER_SKILLS,
   MAX_CHARACTER_SKILL_CHARS,
@@ -26,8 +29,10 @@ import {
   MAX_CHARACTER_STARTER_CHARS,
   MAX_CHARACTER_STARTER_PROMPTS,
   MAX_CONNECTOR_LABEL_CHARS,
+  MAX_MEMBER_SENTENCE_CHARS,
   type CharacterConnectorKind,
   type CharacterConnectorRef,
+  type CharacterJobKind,
   type CharacterPowerMode,
   type CharacterPowers,
   type CharacterProfile,
@@ -66,13 +71,30 @@ export function isCharacterId(value: unknown): value is string {
   return typeof value === "string" && CHARACTER_ID_RE.test(value);
 }
 
+export function isCharacterJobKind(value: unknown): value is CharacterJobKind {
+  return isCustomMemberJobKind(value);
+}
+
 function slugPart(name: string): string {
-  const ascii = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 18);
-  return ascii || "role";
+  let out = "";
+  let pendingDash = false;
+  for (let i = 0; i < name.length && out.length < 18; i += 1) {
+    const code = name.charCodeAt(i);
+    const isLower = code >= 0x61 && code <= 0x7a;
+    const isDigit = code >= 0x30 && code <= 0x39;
+    const isUpper = code >= 0x41 && code <= 0x5a;
+    if (isLower || isDigit || isUpper) {
+      if (pendingDash && out.length > 0) {
+        out += "-";
+        if (out.length === 18) break;
+      }
+      pendingDash = false;
+      out += isUpper ? String.fromCharCode(code + 32) : name.charAt(i);
+    } else if (out.length > 0) {
+      pendingDash = true;
+    }
+  }
+  return out || "role";
 }
 
 function randomHex(length: number): string {
@@ -258,6 +280,43 @@ export function validateCharacter(raw: unknown, nowMs: number = Date.now()): Cha
   const powersRes = validatePowers(raw.powers);
   if (!powersRes.ok) return powersRes;
 
+  let jobKind: CharacterJobKind | undefined;
+  if (raw.jobKind !== undefined && raw.jobKind !== null && raw.jobKind !== "") {
+    if (!isCharacterJobKind(raw.jobKind)) {
+      return { ok: false, reason: "invalid_job_kind", field: "jobKind" };
+    }
+    jobKind = raw.jobKind;
+  }
+
+  let sentence: string | undefined;
+  if (raw.sentence !== undefined && raw.sentence !== "") {
+    const sentRes = checkTextField(raw.sentence, "sentence", MAX_MEMBER_SENTENCE_CHARS);
+    if (!sentRes.ok) return sentRes;
+    if (sentRes.value) sentence = sentRes.value;
+  }
+
+  let neverPowers: string[] | undefined;
+  const allowedWrites = jobKind ? writeCapabilityIdsForJobKind(jobKind) : [];
+  if (raw.neverPowers !== undefined) {
+    if (!Array.isArray(raw.neverPowers) || raw.neverPowers.length > MAX_CHARACTER_NEVER_POWERS) {
+      return { ok: false, reason: "invalid_power", field: "neverPowers" };
+    }
+    const seenNever = new Set<string>();
+    for (const entry of raw.neverPowers) {
+      if (typeof entry !== "string" || !allowedWrites.includes(entry)) {
+        return { ok: false, reason: "invalid_power", field: "neverPowers" };
+      }
+      seenNever.add(entry);
+    }
+    // Keep stored `neverPowers` reconciled with `powers.externalWrites === "never"` so persisted JSON never disagrees.
+    if (jobKind && powersRes.value.externalWrites === "never") {
+      for (const writeId of allowedWrites) seenNever.add(writeId);
+    }
+    neverPowers = allowedWrites.filter((id) => seenNever.has(id));
+  } else if (jobKind && powersRes.value.externalWrites === "never" && allowedWrites.length > 0) {
+    neverPowers = [...allowedWrites];
+  }
+
   let model: string | undefined;
   if (raw.model !== undefined && raw.model !== "") {
     if (typeof raw.model !== "string") return { ok: false, reason: "invalid_request", field: "model" };
@@ -296,6 +355,9 @@ export function validateCharacter(raw: unknown, nowMs: number = Date.now()): Cha
     skills,
     connectors,
     powers: powersRes.value,
+    ...(jobKind !== undefined ? { jobKind } : {}),
+    ...(sentence !== undefined ? { sentence } : {}),
+    ...(neverPowers !== undefined ? { neverPowers } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(presetId !== undefined ? { presetId } : {}),
     updatedAt,

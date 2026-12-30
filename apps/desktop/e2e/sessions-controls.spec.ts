@@ -109,14 +109,14 @@ test("an agent without modes gets no mode control", async ({ page }) => {
 
 test("reasoning effort sits next to the model, with the agent's own levels", async ({ page }) => {
   await running(page);
-  await expect(page.getByTestId("reasoning-label")).toHaveText("High");
+  await expect(page.getByTestId("reasoning-label")).toHaveText("High effort");
   // the effort card (item 132): one stop for each of the agent's levels
   await page.getByTestId("model-pill").click();
   await expect(page.getByTestId("effort-stop")).toHaveCount(5);
   await page.getByTestId("effort-slider").press("Home");
-  await expect(page.getByTestId("effort-level")).toHaveText("Low");
+  await expect(page.getByTestId("effort-level")).toHaveText("Low effort");
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("reasoning-label")).toHaveText("Low");
+  await expect(page.getByTestId("reasoning-label")).toHaveText("Low effort");
   await page.getByTestId("model-pill").click();
   expect((await inputs(page)).filter((i) => i.kind === "effort")).toEqual([{ kind: "effort", effort: "low" }]);
   // "Applies to this session" stays

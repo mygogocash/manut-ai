@@ -1,0 +1,483 @@
+{
+  "about": "Sites and apps computer use never looks at or works (item 393, apps/desktop/src-tauri/src/computer/places.rs). Password manager names started from walidboulanouar/freefall clients/core/src/privacy.rs (b619728, MIT).",
+  "groups": {
+    "bank": {
+      "label": "bank",
+      "reason": "Computer use never touches bank windows or sites ({name}). Ask the person to do this step themselves."
+    },
+    "payment": {
+      "label": "payment",
+      "reason": "Computer use never touches payment or wallet windows or sites ({name}). Ask the person to do this step themselves."
+    },
+    "no_bots": {
+      "label": "no_bots",
+      "reason": "Computer use never touches sites that do not allow automated use ({name}). Use a file or a connector instead."
+    },
+    "passwords": {
+      "label": "passwords",
+      "reason": "Computer use never touches password managers ({name}). Ask the person to do this step themselves."
+    },
+    "remote_control": {
+      "label": "remote_control",
+      "reason": "Computer use never touches remote control apps or sites ({name}). Ask the person to do this step themselves."
+    }
+  },
+  "browsers": {
+    "bundles": [
+      "com.apple.Safari",
+      "com.apple.SafariTechnologyPreview",
+      "com.google.Chrome",
+      "com.google.Chrome.beta",
+      "com.google.Chrome.canary",
+      "com.google.Chrome.dev",
+      "org.chromium.Chromium",
+      "org.mozilla.firefox",
+      "org.mozilla.firefoxdeveloperedition",
+      "org.mozilla.nightly",
+      "com.brave.Browser",
+      "com.brave.Browser.beta",
+      "com.brave.Browser.nightly",
+      "com.microsoft.edgemac",
+      "com.microsoft.edgemac.Beta",
+      "company.thebrowser.Browser",
+      "company.thebrowser.dia",
+      "com.vivaldi.Vivaldi",
+      "com.operasoftware.Opera",
+      "com.operasoftware.OperaGX",
+      "com.kagi.kagimacOS",
+      "app.zen-browser.zen",
+      "com.duckduckgo.macos.browser",
+      "org.torproject.torbrowser",
+      "net.waterfox.waterfox",
+      "org.mozilla.librewolf",
+      "org.mozilla.floorp",
+      "net.mullvad.mullvadbrowser",
+      "com.sigmaos.sigmaos.macos",
+      "ai.perplexity.comet"
+    ],
+    "programs": [
+      "safari",
+      "safaritechnologypreview",
+      "googlechrome",
+      "googlechromebeta",
+      "googlechromecanary",
+      "googlechromedev",
+      "chromium",
+      "firefox",
+      "firefoxdeveloperedition",
+      "firefoxnightly",
+      "bravebrowser",
+      "bravebrowserbeta",
+      "bravebrowsernightly",
+      "microsoftedge",
+      "microsoftedgebeta",
+      "arc",
+      "dia",
+      "vivaldi",
+      "opera",
+      "operagx",
+      "orion",
+      "zen",
+      "zenbrowser",
+      "duckduckgo",
+      "torbrowser",
+      "waterfox",
+      "librewolf",
+      "floorp",
+      "mullvadbrowser",
+      "sigmaos",
+      "comet"
+    ]
+  },
+  "entries": [
+    {
+      "name": "Shopee Thailand",
+      "group": "no_bots",
+      "hosts": ["seller.shopee.co.th", "accounts.shopee.co.th"],
+      "titles": ["shopee account login", "เข้าสู่ระบบผู้ขาย shopee"],
+      "source": "https://help.shopee.co.th/portal/4/article/77243",
+      "note": "Thai seller portal and sign-in hosts verified 27 Dec 2026 on seller.shopee.co.th and accounts.shopee.co.th."
+    },
+    {
+      "name": "Lazada Thailand",
+      "group": "no_bots",
+      "hosts": ["sellercenter.lazada.co.th", "login.lazada.com", "member.lazada.co.th"],
+      "titles": ["lazada seller center"],
+      "source": "https://www.lazada.co.th/terms-conditions/",
+      "note": "Thai seller portal and sign-in hosts verified 27 Dec 2026 via HTTP redirects from sellercenter.lazada.co.th/apps/register/login (to login.lazada.com) and member.lazada.co.th/user/login."
+    },
+    {
+      "name": "TikTok Shop Thailand",
+      "group": "no_bots",
+      "hosts": ["seller-th.tiktok.com"],
+      "titles": ["tiktok shop seller center"],
+      "source": "https://seller-th.tiktok.com/",
+      "note": "Thai seller portal and its /account/login sign-in host verified 27 Dec 2026."
+    },
+    {
+      "name": "Thaimart",
+      "group": "no_bots",
+      "hosts": ["thaimart.com"],
+      "titles": ["thaimart"],
+      "source": "https://thaimart.com/terms-conditions",
+      "note": "Clause 6.1.8 bars bots, emulators, automatic scripts and unauthorised software; clause 3.1.3 bars automated collection of data without permission (read 27 Dec 2026). The page gives no effective date, and the separate Online Seller Agreement, which wins where the two differ, has not been read."
+    },
+    {
+      "name": "Facebook and Meta Business Suite",
+      "group": "no_bots",
+      "hosts": ["facebook.com", "fb.com"],
+      "titles": ["meta business suite", "facebook"],
+      "source": "https://www.facebook.com/terms",
+      "note": "Covers www.facebook.com, m.facebook.com and business.facebook.com (Meta Business Suite, verified 27 Dec 2026)."
+    },
+    {
+      "name": "Instagram",
+      "group": "no_bots",
+      "hosts": ["instagram.com"],
+      "titles": ["instagram"],
+      "source": "https://help.instagram.com/581066165581870",
+      "note": "Instagram Terms of Use verified 27 Dec 2026."
+    },
+    {
+      "name": "FlowAccount",
+      "group": "no_bots",
+      "hosts": ["flowaccount.com"],
+      "titles": ["flowaccount"],
+      "source": "https://my.flowaccount.com/terms",
+      "note": "Covers flowaccount.com and my.flowaccount.com (both verified 27 Dec 2026)."
+    },
+    {
+      "name": "Kasikornbank (KBank)",
+      "group": "bank",
+      "hosts": ["kasikornbank.com"],
+      "titles": ["k biz", "kasikornbank", "k-cash connect"],
+      "source": "https://www.kasikornbank.com/en/business/digital-banking/pages/k-biz.aspx",
+      "note": "Covers kbiz.kasikornbank.com and kcashconnectplus.kasikornbank.com (verified 27 Dec 2026)."
+    },
+    {
+      "name": "Siam Commercial Bank (SCB)",
+      "group": "bank",
+      "hosts": ["scb.co.th", "scbbusinessanywhere.com"],
+      "titles": ["scb business anywhere", "siam commercial bank"],
+      "source": "https://www.scbbusinessanywhere.com/",
+      "note": "Both hosts verified 27 Dec 2026; personal scbeasy.com no longer resolves."
+    },
+    {
+      "name": "Bangkok Bank",
+      "group": "bank",
+      "hosts": ["bangkokbank.com"],
+      "titles": ["bangkok bank", "biz ibanking", "bualuang ibanking"],
+      "source": "https://bizibanking.bangkokbank.com/",
+      "note": "Covers bizibanking.bangkokbank.com (verified 27 Dec 2026); personal ibanking.bangkokbank.com redirects to a discontinuation notice."
+    },
+    {
+      "name": "Krungthai Bank",
+      "group": "bank",
+      "hosts": ["krungthai.com"],
+      "titles": ["krungthai", "krungthai business", "krungthai corporate online"],
+      "source": "https://business.krungthai.com/",
+      "note": "Covers business.krungthai.com and www.krungthai.com (verified 27 Dec 2026)."
+    },
+    {
+      "name": "Bank of Ayudhya (Krungsri)",
+      "group": "bank",
+      "hosts": ["krungsri.com", "krungsribizonline.com"],
+      "titles": ["krungsri biz online", "krungsri online"],
+      "source": "https://www.krungsribizonline.com/",
+      "note": "Both hosts verified 27 Dec 2026; personal krungsrionline.com redirects to a discontinuation notice."
+    },
+    {
+      "name": "TMBThanachart Bank (ttb)",
+      "group": "bank",
+      "hosts": ["ttbbank.com", "ttbbusinessone.com"],
+      "titles": ["ttb business one"],
+      "source": "https://www.ttbbusinessone.com/",
+      "note": "Both hosts verified 27 Dec 2026."
+    },
+    {
+      "name": "United Overseas Bank (Thai) (UOB)",
+      "group": "bank",
+      "hosts": ["uob.co.th", "pib.uob.com.sg", "uobgroup.com"],
+      "titles": ["uob personal internet banking", "uob infinity", "uob thailand"],
+      "source": "https://www.uob.co.th/",
+      "note": "www.uob.co.th links directly to pib.uob.com.sg/auth/ and www.uobgroup.com (verified 27 Dec 2026)."
+    },
+    {
+      "name": "CIMB Thai Bank",
+      "group": "bank",
+      "hosts": ["cimbthai.com"],
+      "titles": ["bizchannel@cimb", "cimb thai"],
+      "source": "https://www.bizchannel.cimbthai.com/",
+      "note": "Covers www.bizchannel.cimbthai.com corporate banking login (verified 27 Dec 2026)."
+    },
+    {
+      "name": "Kiatnakin Phatra Bank (KKP)",
+      "group": "bank",
+      "hosts": ["kkpfg.com"],
+      "titles": ["kkp e-banking", "kkp biz e-banking"],
+      "source": "https://ebanking.kkpfg.com/",
+      "note": "Covers ebanking.kkpfg.com (verified 27 Dec 2026)."
+    },
+    {
+      "name": "TISCO Bank",
+      "group": "bank",
+      "hosts": ["tisco.co.th", "tiscoonline.com"],
+      "titles": ["tisco online", "tisco bank"],
+      "source": "https://online.tisco.co.th/",
+      "note": "Covers online.tisco.co.th and tiscoonline.com linked from www.tisco.co.th (verified 27 Dec 2026)."
+    },
+    {
+      "name": "Land and Houses Bank (LH Bank)",
+      "group": "bank",
+      "hosts": ["lhbank.co.th", "lhbbizconnect.com", "lhbankspeedy.com"],
+      "titles": ["lhb biz connect", "lh bank"],
+      "source": "https://www.lhbank.co.th/en/personal/",
+      "note": "www.lhbank.co.th links directly to www.lhbbizconnect.com and www.lhbankspeedy.com (verified 27 Dec 2026)."
+    },
+    {
+      "name": "ICBC (Thai)",
+      "group": "bank",
+      "hosts": ["icbcthai.com", "myebank.icbc.com.cn"],
+      "titles": ["icbc (thai)", "icbc internet banking"],
+      "source": "https://www.icbcthai.com/",
+      "note": "www.icbcthai.com links directly to myebank.icbc.com.cn (verified 27 Dec 2026)."
+    },
+    {
+      "name": "Bank of China (Thai)",
+      "group": "bank",
+      "hosts": ["bankofchina.co.th"],
+      "titles": ["bank of china (thai)"],
+      "source": "https://www.bankofchina.co.th/",
+      "note": "Main Thailand site verified 27 Dec 2026."
+    },
+    {
+      "name": "Standard Chartered Bank (Thai)",
+      "group": "bank",
+      "hosts": ["sc.com", "s2b.standardchartered.com"],
+      "titles": ["straight2bank", "standard chartered"],
+      "source": "https://www.sc.com/th/",
+      "note": "www.sc.com/th/ links directly to s2b.standardchartered.com (verified 27 Dec 2026)."
+    },
+    {
+      "name": "Thai Credit Bank",
+      "group": "bank",
+      "hosts": ["thaicreditbank.com"],
+      "titles": ["thai credit bank"],
+      "source": "https://www.thaicreditbank.com/",
+      "note": "Main Thailand site verified 27 Dec 2026."
+    },
+    {
+      "name": "Government Savings Bank (GSB)",
+      "group": "bank",
+      "hosts": ["gsb.or.th"],
+      "titles": ["gsb corporate internet banking", "government savings bank"],
+      "source": "https://corporate.gsb.or.th/",
+      "note": "Covers corporate.gsb.or.th corporate login (verified 27 Dec 2026)."
+    },
+    {
+      "name": "Bank for Agriculture and Agricultural Cooperatives (BAAC)",
+      "group": "bank",
+      "hosts": ["baac.or.th"],
+      "titles": ["baac internet banking", "ธนาคารเพื่อการเกษตรและสหกรณ์การเกษตร"],
+      "source": "https://www.baac.or.th/",
+      "note": "Main site verified 27 Dec 2026; corp.baac.or.th did not resolve."
+    },
+    {
+      "name": "Government Housing Bank (GH Bank)",
+      "group": "bank",
+      "hosts": ["ghbank.co.th"],
+      "titles": ["gh bank", "government housing bank"],
+      "source": "https://www.ghbank.co.th/",
+      "note": "Main site verified 27 Dec 2026."
+    },
+    {
+      "name": "Export-Import Bank of Thailand (EXIM Thailand)",
+      "group": "bank",
+      "hosts": ["exim.go.th"],
+      "titles": ["exim thailand", "my exim"],
+      "source": "https://exim1.exim.go.th/",
+      "note": "Covers exim1.exim.go.th online banking portal (verified 27 Dec 2026)."
+    },
+    {
+      "name": "SME Development Bank of Thailand (SME D Bank)",
+      "group": "bank",
+      "hosts": ["smebank.co.th"],
+      "titles": ["sme d bank"],
+      "source": "https://www.smebank.co.th/",
+      "note": "Covers coreportal.smebank.co.th, dx.smebank.co.th and loanrequest.smebank.co.th (verified 27 Dec 2026)."
+    },
+    {
+      "name": "Islamic Bank of Thailand (iBank)",
+      "group": "bank",
+      "hosts": ["ibank.co.th"],
+      "titles": ["islamic bank of thailand"],
+      "source": "https://www.ibank.co.th/en",
+      "note": "Main site verified 27 Dec 2026; iclick.ibank.co.th did not resolve."
+    },
+    {
+      "name": "PayPal",
+      "group": "payment",
+      "hosts": ["paypal.com"],
+      "titles": ["paypal"],
+      "source": "https://www.paypal.com/th/home",
+      "note": "Covers PayPal wallet and checkout pages (verified 27 Dec 2026)."
+    },
+    {
+      "name": "Stripe",
+      "group": "payment",
+      "hosts": ["stripe.com"],
+      "titles": ["stripe checkout", "stripe dashboard"],
+      "source": "https://dashboard.stripe.com/login",
+      "note": "Covers checkout.stripe.com, billing.stripe.com and dashboard.stripe.com (verified 27 Dec 2026)."
+    },
+    {
+      "name": "2C2P",
+      "group": "payment",
+      "hosts": ["2c2p.com"],
+      "titles": ["2c2p"],
+      "source": "https://2c2p.com/",
+      "note": "Covers my.2c2p.com, client.2c2p.com, pgw.2c2p.com and t.2c2p.com (verified 27 Dec 2026)."
+    },
+    {
+      "name": "Omise (Opn Payments)",
+      "group": "payment",
+      "hosts": ["omise.co", "opn.ooo"],
+      "titles": ["omise", "opn payments"],
+      "source": "https://dashboard.omise.co/",
+      "note": "Covers dashboard.omise.co, omise.co and opn.ooo (verified 27 Dec 2026)."
+    },
+    {
+      "name": "TrueMoney",
+      "group": "payment",
+      "hosts": ["truemoney.com"],
+      "titles": ["truemoney"],
+      "source": "https://www.truemoney.com/",
+      "note": "Covers www.truemoney.com and wallet.truemoney.com (verified 27 Dec 2026)."
+    },
+    {
+      "name": "1Password",
+      "group": "passwords",
+      "hosts": ["1password.com", "1password.eu", "1password.ca"],
+      "bundles": ["com.1password.1password", "com.agilebits.onepassword7", "com.agilebits.onepassword-osx"],
+      "programs": ["1password"],
+      "titles": ["1password"],
+      "source": "https://1password.com/",
+      "note": "Official regional domains (1password.com, 1password.eu, 1password.ca) and Mac bundle identifiers from 1Password support documentation; process name started from walidboulanouar/freefall clients/core/src/privacy.rs (b619728, MIT)."
+    },
+    {
+      "name": "Bitwarden",
+      "group": "passwords",
+      "hosts": ["bitwarden.com", "bitwarden.eu"],
+      "bundles": ["com.bitwarden.desktop"],
+      "programs": ["bitwarden"],
+      "titles": ["bitwarden"],
+      "source": "https://raw.githubusercontent.com/bitwarden/clients/main/apps/desktop/electron-builder.json",
+      "note": "Covers bitwarden.com and bitwarden.eu (including vault/id/sso subdomains); appId com.bitwarden.desktop read from bitwarden/clients on 27 Dec 2026; process name started from Freefall."
+    },
+    {
+      "name": "KeePassXC",
+      "group": "passwords",
+      "bundles": ["org.keepassxc.keepassxc"],
+      "programs": ["keepassxc"],
+      "titles": ["keepassxc"],
+      "source": "https://raw.githubusercontent.com/keepassxreboot/keepassxc/develop/src/CMakeLists.txt",
+      "note": "MACOSX_BUNDLE_GUI_IDENTIFIER org.keepassxc.keepassxc read from keepassxreboot/keepassxc on 27 Dec 2026; process name started from Freefall."
+    },
+    {
+      "name": "KeePass",
+      "group": "passwords",
+      "programs": ["keepass"],
+      "titles": ["keepass"],
+      "source": "https://github.com/walidboulanouar/freefall/blob/b619728/clients/core/src/privacy.rs",
+      "note": "Process name from Freefall PASSWORD_MANAGER_APPS; no official native macOS bundle identifier."
+    },
+    {
+      "name": "Dashlane",
+      "group": "passwords",
+      "hosts": ["dashlane.com"],
+      "bundles": ["com.dashlane.Dashlane"],
+      "programs": ["dashlane"],
+      "titles": ["dashlane"],
+      "source": "https://www.dashlane.com/",
+      "note": "Covers app.dashlane.com and Mac bundle com.dashlane.Dashlane; process name started from Freefall."
+    },
+    {
+      "name": "LastPass",
+      "group": "passwords",
+      "hosts": ["lastpass.com"],
+      "bundles": ["com.lastpass.LastPass"],
+      "programs": ["lastpass"],
+      "titles": ["lastpass"],
+      "source": "https://www.lastpass.com/",
+      "note": "Covers lastpass.com web vault and Mac bundle com.lastpass.LastPass; process name started from Freefall."
+    },
+    {
+      "name": "Proton Pass",
+      "group": "passwords",
+      "hosts": ["pass.proton.me"],
+      "bundles": ["me.proton.pass.electron"],
+      "programs": ["protonpass"],
+      "titles": ["proton pass"],
+      "source": "https://raw.githubusercontent.com/ProtonMail/WebClients/main/applications/pass-desktop/forge.config.ts",
+      "note": "appBundleId me.proton.pass.electron read from ProtonMail/WebClients on 27 Dec 2026; process name started from Freefall."
+    },
+    {
+      "name": "AnyDesk",
+      "group": "remote_control",
+      "bundles": ["com.philandro.anydesk"],
+      "programs": ["anydesk"],
+      "titles": ["anydesk"],
+      "source": "https://anydesk.com/",
+      "note": "com.philandro.anydesk verified from AnyDesk macOS deployment documentation."
+    },
+    {
+      "name": "Apple Screen Sharing",
+      "group": "remote_control",
+      "bundles": ["com.apple.ScreenSharing"],
+      "programs": ["screensharing"],
+      "titles": ["screen sharing"],
+      "source": "https://support.apple.com/guide/mac-help/share-the-screen-of-another-mac-mh14066/mac",
+      "note": "CFBundleIdentifier com.apple.ScreenSharing verified from /System/Applications/Utilities/Screen Sharing.app/Contents/Info.plist on 27 Dec 2026."
+    },
+    {
+      "name": "Apple iPhone Mirroring",
+      "group": "remote_control",
+      "bundles": ["com.apple.ScreenContinuity"],
+      "programs": ["iphonemirroring"],
+      "titles": ["iphone mirroring"],
+      "source": "https://support.apple.com/en-us/120421",
+      "note": "CFBundleIdentifier com.apple.ScreenContinuity verified from /System/Applications/iPhone Mirroring.app/Contents/Info.plist on 27 Dec 2026."
+    },
+    {
+      "name": "TeamViewer",
+      "group": "remote_control",
+      "bundles": ["com.teamviewer.TeamViewer", "com.teamviewer.TeamViewerHost", "com.teamviewer.TeamViewerQS"],
+      "programs": ["teamviewer"],
+      "titles": ["teamviewer"],
+      "source": "https://www.teamviewer.com/apac/",
+      "note": "Full client, Host and QuickSupport Mac bundle identifiers verified from TeamViewer macOS documentation."
+    },
+    {
+      "name": "RustDesk",
+      "group": "remote_control",
+      "bundles": ["com.carriez.rustdesk", "com.carriez.flutterHbb"],
+      "programs": ["rustdesk"],
+      "titles": ["rustdesk"],
+      "source": "https://raw.githubusercontent.com/rustdesk/rustdesk/master/flutter/macos/Runner/Configs/AppInfo.xcconfig",
+      "note": "PRODUCT_BUNDLE_IDENTIFIER values read from rustdesk/rustdesk macOS Xcode configuration on 27 Dec 2026."
+    },
+    {
+      "name": "Chrome Remote Desktop",
+      "group": "remote_control",
+      "hosts": ["remotedesktop.google.com"],
+      "bundles": [
+        "com.google.chromeremotedesktop.me2me-host",
+        "com.google.chrome.remote_desktop.native-messaging-host",
+        "com.google.chrome.remote_desktop.remote-assistance-host-v2"
+      ],
+      "titles": ["chrome remote desktop"],
+      "source": "https://remotedesktop.google.com/",
+      "note": "Web portal and macOS host bundle identifiers verified 27 Dec 2026."
+    }
+  ]
+}

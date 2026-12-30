@@ -8,6 +8,7 @@ import type { Job } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
 import { threadKey } from "../threads/types";
 import { CanvasPane } from "./CanvasPane";
+import { clearDeskAutoOpenPending, isDeskAutoOpenPending, markDeskDismissed } from "./deskAutoOpen";
 import { DESK_MANY_ENABLED, DeskMany, isDeskManyEnabled } from "./DeskMany";
 import { JobCanvas, type CanvasEscapeControl } from "./JobCanvas";
 import { u3Text } from "../chat/u3Copy";
@@ -182,6 +183,12 @@ export function CanvasHost({
 
   const activeJobId = canvas?.job ?? null;
   const stopQueueVer = useStopQueueVersion();
+  // Pure read during render (no render-phase mutation): whether this `(shop, job)` opened automatically so CanvasPane
+  // preserves chat-box focus; cleared in a commit effect keyed on both `shop` and `activeJobId`.
+  const autoOpened = activeJobId !== null && isDeskAutoOpenPending(shop, activeJobId);
+  useEffect(() => {
+    if (activeJobId) clearDeskAutoOpenPending(shop, activeJobId);
+  }, [shop, activeJobId]);
 
   const tabs = useMemo(() => (showTabs ? orderCanvasTabs(chatRefs, tabMeta) : []), [showTabs, chatRefs, tabMeta]);
   const bgAlerts = useMemo(
@@ -239,8 +246,12 @@ export function CanvasHost({
   return (
     <CanvasPane
       label={t("canvas.region", { title: t(canvas.kind === "draft" ? "canvas.tag.draft" : "job.title") })}
-      onClose={() => s.closeCanvas()}
+      onClose={() => {
+        markDeskDismissed(shop, canvas.job);
+        s.closeCanvas();
+      }}
       inert={inert}
+      autoFocus={!autoOpened}
       shows={showMany ? `many:${refsKey}` : `${canvas.kind}:${canvas.job}`}
       onOver={report}
       onEscape={onEscape}
@@ -329,7 +340,10 @@ export function CanvasHost({
             s.openCanvas({ kind: tab.kind, job: tab.id });
           }}
           onViewOne={() => setManyOpen(false)}
-          onClose={() => s.closeCanvas()}
+          onClose={() => {
+            markDeskDismissed(shop, canvas.job);
+            s.closeCanvas();
+          }}
         />
       ) : (
         /* One wrapper in both cases, so tabs appearing or disappearing never remounts JobCanvas (an open Replay or correction form

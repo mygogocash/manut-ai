@@ -1,6 +1,7 @@
 export {
   CHARACTER_CONNECTOR_KINDS,
   CHARACTER_ID_RE,
+  CHARACTER_JOB_KINDS,
   CHARACTER_POWER_MODES,
   CONNECTOR_REF_ID_RE,
   DEFAULT_CHARACTER_POWERS,
@@ -8,6 +9,7 @@ export {
   MAX_CHARACTER_CONNECTORS,
   MAX_CHARACTER_MODEL_CHARS,
   MAX_CHARACTER_NAME_CHARS,
+  MAX_CHARACTER_NEVER_POWERS,
   MAX_CHARACTER_ROLE_CHARS,
   MAX_CHARACTER_SKILLS,
   MAX_CHARACTER_SKILL_CHARS,
@@ -16,9 +18,11 @@ export {
   MAX_CHARACTER_STARTER_PROMPTS,
   MAX_CHARACTERS_PER_WORKSPACE,
   MAX_CONNECTOR_LABEL_CHARS,
+  MAX_MEMBER_SENTENCE_CHARS,
   type CharacterConnectorKind,
   type CharacterConnectorRef,
   type CharacterDraftInput,
+  type CharacterJobKind,
   type CharacterPowerMode,
   type CharacterPowers,
   type CharacterProfile,
@@ -27,5 +31,12 @@ export {
   type CharacterValidation,
 } from "./schema";
 
-export { isCharacterId, makeCharacterId, sanitizeCharacter, validateCharacter } from "./validate";
+export { isCharacterId, isCharacterJobKind, makeCharacterId, sanitizeCharacter, validateCharacter } from "./validate";
 export { CHARACTER_PRESETS, draftFromPreset, type CharacterPreset } from "./presets";
+export {
+  jobTemplateSeed,
+  proposeMemberFromSentence,
+  type MemberSentenceProposal,
+  type MemberSentenceProposalResult,
+  type SentenceProposalRefusal,
+} from "./sentence";

@@ -4,10 +4,14 @@
 /// Data and pure functions only: no I/O, no member names, and no copy of the audit log's actor list (callers pass the audit
 /// log's own actor-kind predicate to `parseJobSheet`).
 
-import { DEFAULT_ROSTER, type Roster } from "@manut/member-grants";
+import { DEFAULT_ROSTER, type Capability, type Member, type Roster } from "@manut/member-grants";
 import {
+  CUSTOM_JOB_CAPABILITY_IDS,
+  CUSTOM_JOB_MATCH_ORDER,
+  CUSTOM_JOB_SEEDS,
   JOB_ICON_KINDS,
   JOB_INPUT_SHAPES,
+  JOB_LABEL_IDS,
   JOB_MAKES,
   JOB_PLACES,
   JOB_START_SOURCES,
@@ -16,9 +20,11 @@ import {
   MAX_MESSAGE_ID,
   MAX_TOPIC,
   SHOP_JOBS,
+  type CustomJobSeed,
   type JobDefinition,
   type JobIcon,
   type JobInputShape,
+  type JobLabelId,
   type JobMakes,
   type JobPlace,
   type JobRegister,
@@ -26,8 +32,12 @@ import {
 } from "./register";
 
 export {
+  CUSTOM_JOB_CAPABILITY_IDS,
+  CUSTOM_JOB_MATCH_ORDER,
+  CUSTOM_JOB_SEEDS,
   JOB_ICON_KINDS,
   JOB_INPUT_SHAPES,
+  JOB_LABEL_IDS,
   JOB_MAKES,
   JOB_PLACES,
   JOB_START_SOURCES,
@@ -36,9 +46,11 @@ export {
   MAX_MESSAGE_ID,
   MAX_TOPIC,
   SHOP_JOBS,
+  type CustomJobSeed,
   type JobDefinition,
   type JobIcon,
   type JobInputShape,
+  type JobLabelId,
   type JobMakes,
   type JobPlace,
   type JobRegister,
@@ -332,4 +344,123 @@ export function parseJobSheet<AskedBy extends string, R extends JobRegister = ty
     place: row.place,
     askedBy: raw.askedBy,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Custom (workspace-created) team members grounded in chat-startable register jobs (item 386b)
+// ---------------------------------------------------------------------------
+
+/// The real worker job kinds a custom member may be assigned today (derived from chat-startable register entries).
+export const CUSTOM_MEMBER_JOB_KINDS: readonly ChatJobKind[] = CHAT_JOB_KINDS;
+export type CustomMemberJobKind = ChatJobKind;
+
+export function isCustomMemberJobKind(value: unknown): value is CustomMemberJobKind {
+  return isJobKind(value) && canStartFromChat(value);
+}
+
+/// Short label suffix for `kind` from `JOB_LABEL_IDS`, or null when `kind` has no registered label suffix.
+export function jobLabelIdFor(kind: string): JobLabelId | null {
+  if (!Object.hasOwn(JOB_LABEL_IDS, kind)) return null;
+  return (JOB_LABEL_IDS as Readonly<Record<string, JobLabelId>>)[kind] ?? null;
+}
+
+/// Canonical sentence-matching seed for `kind`, or undefined when none is registered.
+export function customJobSeedFor(kind: string): CustomJobSeed | undefined {
+  if (!Object.hasOwn(CUSTOM_JOB_SEEDS, kind)) return undefined;
+  return CUSTOM_JOB_SEEDS[kind];
+}
+
+/// Ordered chat-startable job kinds used when matching a one-sentence owner request.
+export function customJobMatchOrder(): readonly CustomMemberJobKind[] {
+  const ordered: CustomMemberJobKind[] = [];
+  const seen = new Set<string>();
+  for (const kind of CUSTOM_JOB_MATCH_ORDER) {
+    if (isCustomMemberJobKind(kind) && !seen.has(kind)) {
+      seen.add(kind);
+      ordered.push(kind);
+    }
+  }
+  for (const kind of CUSTOM_MEMBER_JOB_KINDS) {
+    if (!seen.has(kind)) {
+      seen.add(kind);
+      ordered.push(kind);
+    }
+  }
+  return ordered;
+}
+
+const ROSTER_CAP_BY_ID: ReadonlyMap<string, Capability> = new Map(
+  DEFAULT_ROSTER.flatMap((member) => member.capabilities.map((cap) => [cap.id, cap] as const)),
+);
+
+function pickRosterCaps(ids: readonly string[]): readonly Capability[] {
+  return Object.freeze(
+    ids.map((id) => {
+      const cap = ROSTER_CAP_BY_ID.get(id);
+      if (!cap) throw new Error(`missing capability in DEFAULT_ROSTER: ${id}`);
+      return Object.freeze({ ...cap });
+    }),
+  );
+}
+
+const CUSTOM_CAPABILITIES_CACHE = new Map<string, readonly Capability[]>();
+
+/// Least-privilege capabilities for a custom member that runs `kind`, lifted 1:1 from `DEFAULT_ROSTER`.
+export function capabilitiesForJobKind(kind: CustomMemberJobKind): readonly Capability[] {
+  const cached = CUSTOM_CAPABILITIES_CACHE.get(kind);
+  if (cached) return cached;
+  const ids = Object.hasOwn(CUSTOM_JOB_CAPABILITY_IDS, kind)
+    ? CUSTOM_JOB_CAPABILITY_IDS[kind]!
+    : [SHOP_JOBS[kind].capability];
+  const resolved = pickRosterCaps(ids);
+  CUSTOM_CAPABILITIES_CACHE.set(kind, resolved);
+  return resolved;
+}
+
+/// Write capability ids for `kind` (the subset that offers strictly `["ask", "never"]` controls).
+export function writeCapabilityIdsForJobKind(kind: CustomMemberJobKind): readonly string[] {
+  return capabilitiesForJobKind(kind)
+    .filter((c) => c.access === "write")
+    .map((c) => c.id);
+}
+
+/// Primary capability id checked when executing `kind`, directly from `SHOP_JOBS`.
+export function primaryCapabilityForJobKind(kind: CustomMemberJobKind): string {
+  return SHOP_JOBS[kind].capability;
+}
+
+export interface CustomRosterMemberInput {
+  readonly id: string;
+  readonly jobKind?: CustomMemberJobKind | null;
+}
+
+/// Whether a custom member profile declares a real job it can run (false for legacy talk-only characters).
+export function canCustomMemberWork(
+  member: { readonly jobKind?: unknown } | null | undefined,
+): member is { readonly jobKind: CustomMemberJobKind } {
+  return member !== null && member !== undefined && isCustomMemberJobKind(member.jobKind);
+}
+
+/// Builds a `Member` entry for a custom member. Talk-only members (no valid `jobKind`) receive `[]` capabilities.
+export function rosterMemberForCustom(input: CustomRosterMemberInput): Member {
+  return {
+    id: input.id,
+    capabilities: isCustomMemberJobKind(input.jobKind) ? capabilitiesForJobKind(input.jobKind) : [],
+  };
+}
+
+/// Appends workspace-created custom members to `base` (`DEFAULT_ROSTER` by default). Refuses ID collisions with built-in
+/// members or duplicate custom IDs so a custom entry can never shadow or widen a built-in member's roster record.
+export function rosterWithCustomMembers(
+  custom: readonly CustomRosterMemberInput[],
+  base: Roster = DEFAULT_ROSTER,
+): Roster {
+  const seen = new Set(base.map((m) => m.id));
+  const extended: Member[] = [...base];
+  for (const entry of custom) {
+    if (!entry || typeof entry.id !== "string" || entry.id === "" || seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    extended.push(rosterMemberForCustom(entry));
+  }
+  return extended;
 }

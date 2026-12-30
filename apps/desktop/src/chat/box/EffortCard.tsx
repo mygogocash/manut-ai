@@ -13,12 +13,11 @@
 // A drag shows each stop it crosses (the title follows, and each crossing ticks with item 131's effort sound) and sends
 // the level it lets go on, once, so an agent is not sent every level the knob passed over. A click sends the stop
 // clicked, a key the stop it moves to (and ticks for it).
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import "./effort.css";
 import { ChevronRight, Icon, ModelIcon } from "../../ui";
-import { Toggle } from "../../pages/kit";
 import { t } from "../../i18n";
-import { effortTitle, isTop, keyStep, pointerFraction, restingIndex, stopFraction, stopTracker } from "./effort";
+import { effortHintKey, effortTitle, isTop, keyStep, pointerFraction, restingIndex, stopFraction, stopTracker } from "./effort";
 import type { UltrathinkRow } from "./ultrathink";
 
 export interface EffortCardProps {
@@ -49,12 +48,24 @@ export interface EffortCardProps {
 export function EffortCard(p: EffortCardProps) {
   // the stop under the pointer while a drag is on, so the title names it before it is sent
   const [preview, setPreview] = useState<number | null>(null);
+  const hintId = useId();
+  const noneId = useId();
+  const lockedWhyId = useId();
+  const levelsKey = p.levels.join("\u0000");
+  useEffect(() => {
+    setPreview(null);
+  }, [levelsKey]);
   const count = p.levels.length;
-  const resting = restingIndex(p.levels, p.level);
-  const shown = preview ?? resting;
-  const title = count ? effortTitle(p.levels[shown]) : t("ef.standard");
-  const top = isTop(shown, count);
+  const resting = count > 0 ? Math.min(Math.max(restingIndex(p.levels, p.level), 0), count - 1) : 0;
+  const shown = count > 0 ? Math.min(Math.max(preview ?? resting, 0), count - 1) : -1;
+  const shownLevel = shown >= 0 ? p.levels[shown] : "";
+  const title = count > 0 ? effortTitle(shownLevel) : t("ef.standard");
+  const hintKey = count > 0 ? effortHintKey(shownLevel) : null;
+  const top = count > 0 && isTop(shown, count);
   const style = { "--ef-brand": p.brand ?? "var(--ink)" } as CSSProperties;
+  const resetWhy = !count ? t("ef.why.noLevels") : !p.canPick ? t("ef.why.cannotPick") : undefined;
+  const resetDescribedBy = !count ? noneId : !p.canPick ? lockedWhyId : undefined;
+  const sliderDescribedBy = [hintKey ? hintId : "", !p.canPick ? lockedWhyId : ""].filter(Boolean).join(" ");
   return (
     <div className="ef-card" style={style} data-top={top || undefined} data-brand={p.brand ? "colour" : "ink"} data-testid="effort-card">
       <div className="ef-head">
@@ -74,26 +85,42 @@ export function EffortCard(p: EffortCardProps) {
           onClick={p.onReset}
           disabled={!p.canPick || !count}
           aria-label={t("ef.reset")}
-          title={t("ef.reset")}
+          aria-describedby={resetDescribedBy}
+          title={resetWhy ?? t("ef.reset")}
           data-testid="effort-reset"
         >
           <Icon name="rotate-ccw" />
         </button>
       </div>
       {count ? (
-        <EffortSlider
-          levels={p.levels}
-          index={resting}
-          shown={shown}
-          title={title}
-          disabled={!p.canPick}
-          onPreview={setPreview}
-          onPick={(i) => p.onLevel(p.levels[i])}
-          sliderRef={p.sliderRef}
-        />
+        <>
+          <EffortSlider
+            levels={p.levels}
+            index={resting}
+            shown={shown}
+            title={title}
+            disabled={!p.canPick}
+            describedBy={sliderDescribedBy}
+            onPreview={setPreview}
+            onPick={(i) => {
+              if (i >= 0 && i < p.levels.length) p.onLevel(p.levels[i]);
+            }}
+            sliderRef={p.sliderRef}
+          />
+          {hintKey && (
+            <p className="ef-rl" id={hintId} data-testid="effort-hint">
+              {t(hintKey)}
+            </p>
+          )}
+          {!p.canPick && (
+            <p className="ef-rl" id={lockedWhyId} data-testid="effort-disabled-why">
+              {t("ef.why.cannotPick")}
+            </p>
+          )}
+        </>
       ) : (
-        <div className="ef-none" data-testid="effort-none">
-          {p.empty}
+        <div className="ef-none" id={noneId} data-testid="effort-none">
+          {p.empty || t("ef.why.noLevels")}
         </div>
       )}
       {p.ultrathink && p.ultrathink.row.kind !== "hidden" && <UltrathinkLine row={p.ultrathink.row} onChange={p.ultrathink.onChange} />}
@@ -109,6 +136,7 @@ function EffortSlider({
   shown,
   title,
   disabled,
+  describedBy,
   onPreview,
   onPick,
   sliderRef,
@@ -118,6 +146,7 @@ function EffortSlider({
   shown: number;
   title: string;
   disabled: boolean;
+  describedBy?: string;
   onPreview: (i: number | null) => void;
   onPick: (i: number) => void;
   sliderRef?: Ref<HTMLDivElement>;
@@ -131,6 +160,12 @@ function EffortSlider({
   const [moving, setMoving] = useState(false);
   // the drag under way: the stop under the pointer, which ticks as the knob crosses into it (effort.ts)
   const drag = useRef<ReturnType<typeof stopTracker> | null>(null);
+  const levelsKey = levels.join("\u0000");
+  useEffect(() => {
+    drag.current = null;
+    setHeld(null);
+    setMoving(false);
+  }, [levelsKey]);
   const at = (e: PointerEvent) => {
     const r = track.current?.getBoundingClientRect();
     return r ? pointerFraction(e.clientX - r.left, r.width) : stopFraction(index, count);
@@ -156,7 +191,11 @@ function EffortSlider({
     // keep the knob's own focus ring off the text and take the keys from here on
     e.preventDefault();
     e.currentTarget.focus();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      /* synthetic or already-ended pointer */
+    }
     drag.current = stopTracker(index, count);
     follow(at(e));
   };
@@ -179,6 +218,7 @@ function EffortSlider({
       aria-valuemax={count - 1}
       aria-valuenow={shown}
       aria-valuetext={title}
+      aria-describedby={describedBy || undefined}
       aria-disabled={disabled || undefined}
       data-testid="effort-slider"
       onKeyDown={onKeyDown}
@@ -215,8 +255,10 @@ function EffortSlider({
 /** One switch under the slider: its glyph, a title over the line that says what it does (or why it cannot be turned
  *  on), and the app's switch. */
 function UltrathinkLine({ row, onChange }: { row: UltrathinkRow; onChange: (on: boolean) => void }) {
+  const lineId = useId();
   const on = row.kind === "typed" || (row.kind === "toggle" && row.on);
   const line = row.kind === "typed" ? t("ef.utTyped") : row.kind === "slash" ? t("ef.utSlash") : t("ef.utAdds");
+  const locked = row.kind !== "toggle";
   return (
     <div className="ef-rows">
       <div className="ef-row" data-testid="ultrathink-row" data-state={row.kind}>
@@ -225,11 +267,27 @@ function UltrathinkLine({ row, onChange }: { row: UltrathinkRow; onChange: (on: 
         </span>
         <span className="ef-rt">
           <span className="ef-rn">{t("ef.utTitle")}</span>
-          <span className="ef-rl" data-testid="ultrathink-line">
+          <span id={lineId} className="ef-rl" data-testid="ultrathink-line">
             {line}
           </span>
         </span>
-        <Toggle on={on} label={t("ef.utTitle")} onChange={onChange} disabled={row.kind !== "toggle"} testId="ultrathink-switch" />
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label={t("ef.utTitle")}
+          aria-describedby={lineId}
+          title={locked ? line : undefined}
+          className="pg-tog"
+          disabled={locked}
+          onClick={(e) => {
+            e.stopPropagation();
+            onChange(!on);
+          }}
+          data-testid="ultrathink-switch"
+        >
+          <span />
+        </button>
       </div>
     </div>
   );

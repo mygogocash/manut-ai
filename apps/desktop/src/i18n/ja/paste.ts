@@ -8,4 +8,7 @@ export const paste: Record<keyof typeof en, string> = {
   "paste.more": "ほか{n}行",
   "paste.ok": "貼り付け",
   "paste.cancel": "キャンセル",
+  "paste.chipName": "貼り付けたテキスト",
+  "paste.chipNameN": "貼り付けたテキスト ({n})",
+  "paste.collapsed": "{name} として添付しました",
 };

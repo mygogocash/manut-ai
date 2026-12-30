@@ -18,7 +18,7 @@ export const art = {
   "art.ask.share": "Publish “{title}” as a public link?",
   "art.ask.kind": "Kind",
   "art.ask.size": "Size",
-  "art.ask.public": "Anyone with the link can open it, without signing in. It stays open until you remove it.",
+  "art.ask.public": "Anyone with the link can open it, without signing in. It stays open until you remove it. Only this published file is shared; your private chat stays private.",
   "art.ask.yes": "Publish",
   "art.ask.no": "Don't publish",
   "art.ask.remove": "Remove the link to “{title}”?",

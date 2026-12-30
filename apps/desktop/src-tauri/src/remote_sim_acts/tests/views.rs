@@ -425,11 +425,15 @@ fn a_view_and_a_frame_are_named_as_the_phone_takes_them() {
     let ok = |id: &str| vector["viewIds"].as_array().unwrap().iter().find(|c| c["id"] == id).map(|c| c["ok"] == true);
     let bytes: [u8; 16] = data_encoding::HEXLOWER.decode(b"0123456789abcdef0123456789abcdef").unwrap().try_into().unwrap();
     let (view, frame) = (uuid(bytes, 8), uuid(bytes, 4));
-    assert_eq!((ok(&view), ok(&frame)), (Some(true), Some(true)), "{view} {frame}");
+    assert_eq!(
+        (ok(&view), ok(&frame)),
+        (Some(true), Some(true)),
+        "generated shell view and frame ids must match vector"
+    );
     assert!(is_shell_view(&view) && !is_shell_view(&frame));
-    for case in vector["viewIds"].as_array().unwrap() {
+    for (idx, case) in vector["viewIds"].as_array().unwrap().iter().enumerate() {
         let id = case["id"].as_str().unwrap();
-        assert_eq!(is_shell_view(id), id == view, "{id}");
+        assert_eq!(is_shell_view(id), id == view, "viewIds vector case {idx}");
     }
 }
 

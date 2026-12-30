@@ -2,7 +2,7 @@
 // use, refuses a Never before any ask is made, reads a missing or unreadable record as nothing set to Never, and no record can
 // make a write answer Allowed.
 import { describe, expect, it } from "vitest";
-import { MAX_NEVER_POWERS, PRACTICE_DAYS, chosenAnswer, decide, newConnection, neverOf, offeredNow, powersOf, withChoice } from "../src";
+import { MAX_NEVER_POWERS, PRACTICE_DAYS, chosenAnswer, decide, memberPowerStates, newConnection, neverOf, offeredNow, powersOf, withChoice } from "../src";
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 1, 9, 0);
@@ -99,5 +99,25 @@ describe("choosing an answer", () => {
     expect(chosenAnswer(write!, { never: ["bogus"] })).toBe("ask");
     expect(chosenAnswer(read!, undefined)).toBe("allowed");
     expect(neverOf({ never: ["a", "a"] }).size).toBe(1);
+  });
+
+  it("exposes write-only choices [ask, never] and zero controls for reads across memberPowerStates", () => {
+    const states = memberPowerStates("nam", { never: ["reply_customers", "read_orders"], allowed: ["place_orders"] });
+    const reads = states.filter((s) => s.capability.access === "read");
+    const writes = states.filter((s) => s.capability.access === "write");
+    expect(reads.length).toBeGreaterThan(0);
+    expect(writes.length).toBeGreaterThan(0);
+    for (const r of reads) {
+      expect(r.answer).toBe("allowed");
+      expect(r.choices).toEqual([]);
+      expect(r.hasControl).toBe(false);
+    }
+    for (const w of writes) {
+      expect(w.choices).toEqual(["ask", "never"]);
+      expect(w.hasControl).toBe(true);
+      expect(w.answer).not.toBe("allowed");
+    }
+    expect(states.find((s) => s.capability.id === "reply_customers")?.answer).toBe("never");
+    expect(states.find((s) => s.capability.id === "place_orders")?.answer).toBe("ask");
   });
 });

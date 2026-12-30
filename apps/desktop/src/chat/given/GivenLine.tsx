@@ -69,7 +69,7 @@ function useHeld(next: () => HTMLElement | null) {
 }
 
 /** One line of the chat `chat`, with what is known of its job. */
-export function GivenLine({ item, chat, view: { now, stop, seen } }: { item: GivenItem; chat: string; view: GivenView }) {
+export function GivenLine({ item, chat, view: { now, stop, seen, doneTitle } }: { item: GivenItem; chat: string; view: GivenView }) {
   const s = useStore();
   const own = useId();
   const line = useRef<HTMLDivElement>(null);
@@ -102,9 +102,10 @@ export function GivenLine({ item, chat, view: { now, stop, seen } }: { item: Giv
   const stops = now !== null && now.stops && canStopJobs(s.shops, runtimeKind() === "http");
   const kept = stop?.kind === "kept";
   const note = stops && stop && stop.kind !== "going" ? stopWords(stop) : null;
+  const ended = now !== null && now.mark !== null && now.mark !== "goes" && now.mark !== "proposed" && now.mark !== "paused";
 
   return (
-    <div className="gv" ref={line} data-testid="given-line" data-job={job} {...hold}>
+    <div className="gv" ref={line} data-testid="given-line" data-job={job} data-ended={ended ? "true" : undefined} {...hold}>
       <p className="gv-to" data-testid="given-to">
         {tx("given.to", {
           lead: <FaceName id={BUDDY} name={lead} size={FACE} className="gv-named" />,
@@ -126,6 +127,11 @@ export function GivenLine({ item, chat, view: { now, stop, seen } }: { item: Giv
                 <p className="gv-says" id={`${own}says`} tabIndex={-1} data-testid="given-says">
                   {t(now.say, { who: givenName(s.bots, now.who) })}
                 </p>
+                {ended && doneTitle && (
+                  <span className="gv-done-title" data-testid="given-done-title">
+                    {doneTitle}
+                  </span>
+                )}
                 {now.since !== null && <Since since={now.since} />}
                 {now.took !== null && (
                   <span className="gv-time" data-testid="given-time">

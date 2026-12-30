@@ -631,6 +631,7 @@
   outline-offset: 1px;
 }
 .lpane .lp-repair-note {
+  margin: 0;
   font-size: var(--fs-12);
   line-height: 1.5;
   overflow-wrap: anywhere;

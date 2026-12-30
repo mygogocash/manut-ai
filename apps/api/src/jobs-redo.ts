@@ -14,14 +14,14 @@
 /// asks for the month again instead. A job still running is refused `running` (stop it first), and the switches, the shop's
 /// consent, Pause everyone and a member the template left off hold it back as they hold back any job.
 
-import { SHOP_JOBS } from "@manut/shop-jobs";
+import { canCustomMemberWork, SHOP_JOBS } from "@manut/shop-jobs";
 import { readJsonBody } from "./body";
 import type { JobFlags, JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";
 import { callerOf, hasExactly, ownerActor, readShop, type PeopleEnv } from "./people";
 import { readRoutines } from "./routine-setup";
 import { heldFor } from "./routine-store";
-import { jobToRedo, runWorker } from "./workers";
+import { characterContextForWorker, jobToRedo, runWorker } from "./workers";
 
 export type JobsRedoEnv = JobFlowEnv & PeopleEnv;
 
@@ -84,7 +84,7 @@ export async function jobsRedoRoute(request: Request, url: URL, env: JobsRedoEnv
   const found = await jobToRedo(env, tenant, taskId, Date.now());
   if (found === undefined) return json({ error: "task_unavailable" }, 503);
   if (found === null) return json({ error: "not_found" }, 404);
-  const { entry, job, day, asked, actions } = found;
+  const { entry, job, day, asked, actions, characterId } = found;
   // An unconfirmed external action may already have gone out, so redo is blocked until reconciled to prevent duplicates (#1156).
   if (actions.includes("unknown")) {
     return json({ error: "unconfirmed" }, 409);
@@ -102,13 +102,33 @@ export async function jobsRedoRoute(request: Request, url: URL, env: JobsRedoEnv
 
   // Pause everyone, a member the shop's template left off, and a member paused alone start nothing new (`heldFor`), as
   // the operator's start and the owner's ask for the books keep it. A team that cannot be read starts nothing either.
+  // For a custom-member task (`characterId`), verify the custom member still exists and may run this job so redoing
+  // NEVER escalates back to a built-in worker (`nam`/`pim`/`ton`).
   const routines = await readRoutines(env, tenant);
   if (!routines) return json({ error: "unavailable" }, 503);
-  const held = heldFor(routines.team, entry.member);
-  if (held) return json({ error: held }, 409);
+  if (characterId !== undefined) {
+    if (routines.team.paused) return json({ error: "team_paused" }, 409);
+    const charCtx = characterContextForWorker(routines.team, characterId);
+    if (!charCtx.ok) {
+      if (charCtx.reason === "not_found") return json({ error: "character_not_found" }, 404);
+      return json({ error: charCtx.reason === "powers_unavailable" ? "powers_unavailable" : "invalid_character" }, 503);
+    }
+    if (!canCustomMemberWork(charCtx.character)) return json({ error: "member_cannot_work" }, 403);
+    if (charCtx.character.jobKind !== job.kind) return json({ error: "job_not_allowed" }, 403);
+  } else {
+    const held = heldFor(routines.team, entry.member);
+    if (held) return json({ error: held }, 409);
+  }
 
-  const run = await runWorker(env, { tenant, member: entry.member, job, startedBy: ownerActor(caller),
-    ...(asked ? { asked } : {}), again: { taskId, day, note } }, { flags: options.flags, ...(options.provider ? { provider: options.provider } : {}) });
+  const run = await runWorker(env, {
+    tenant,
+    member: entry.member,
+    ...(characterId !== undefined ? { characterId } : {}),
+    job,
+    startedBy: ownerActor(caller),
+    ...(asked ? { asked } : {}),
+    again: { taskId, day, note },
+  }, { flags: options.flags, ...(options.provider ? { provider: options.provider } : {}) });
   if (!run.ok) return json({ error: run.error, ...(run.feature ? { feature: run.feature } : {}) }, run.status);
   const { ok: _ok, ...answer } = run;
   return json(answer);

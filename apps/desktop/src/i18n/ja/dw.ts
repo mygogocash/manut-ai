@@ -15,4 +15,7 @@ export const dw: Record<keyof typeof en, string> = {
   "dw.empty": "このブロックには描けるものがありません。",
   "dw.tooBig": "大きすぎて図として表示できません（256 KB 超）。",
   "dw.tooMany": "大きすぎて描けません。5,000 個を超える図形を描くことになります。",
+  "dw.tryFix": "修正を試す",
+  "dw.tryFixTip": "秘密情報を隠したエラー内容をメッセージ欄に入れます。確認してから送信できます。",
+  "dw.tryFixReady": "メッセージ欄に入れました。内容を確認してから送信してください。",
 };

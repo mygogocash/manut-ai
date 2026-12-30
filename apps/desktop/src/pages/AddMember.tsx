@@ -37,6 +37,8 @@ export interface AddMemberProps {
   onAdded: (name: string, displayName: string, later: boolean) => void;
   /** when provided, unlocks Start from scratch to open Character Studio instead of the disabled fallback */
   onStartFromScratch?: () => void;
+  /** when provided, lets the owner shape a new custom member directly from their typed sentence (item 386b) */
+  onCreateFromSentence?: (sentence: string) => void;
 }
 
 /** The dialog over the app. */
@@ -117,7 +119,7 @@ function RoleTile({
 }
 
 /** The dialog itself, drawn where it is put (AddMember puts it over the app; a test draws it on its own). */
-export function AddMemberCard({ offer, first, onClose, onTeam, onAdded, onStartFromScratch }: AddMemberProps) {
+export function AddMemberCard({ offer, first, onClose, onTeam, onAdded, onStartFromScratch, onCreateFromSentence }: AddMemberProps) {
   const s = useStore();
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -359,6 +361,17 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded, onStartF
                   <p className="u5-sentence-note" role="status" data-testid="addm-sentence-nomatch">
                     {t("team.add.sentenceNoMatch")}
                   </p>
+                )}
+                {sentence.trim() !== "" && onCreateFromSentence && (
+                  <div>
+                    <Button
+                      kind="secondary"
+                      onClick={() => onCreateFromSentence(sentence.trim())}
+                      testId="addm-sentence-create"
+                    >
+                      {t("msent.fromAddMember")}
+                    </Button>
+                  </div>
                 )}
               </div>
             )}

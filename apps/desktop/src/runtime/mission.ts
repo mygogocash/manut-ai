@@ -9,6 +9,7 @@
 
 import type { Key } from "../i18n";
 import type { RemovalApproval } from "./removalIntent";
+import type { LiveStepKind, LiveStepPageKind, LiveStepSourceRef, LiveStepStatus } from "../../../../packages/agent-events/src/liveSteps";
 
 /** The members a shop's owner can add to the team, each from its template (item 237e; `@manut/shop-templates`' members past
  *  Buddy, who always leads, and apps/api's workers): the name each goes by and what each does, in the onboarding's words. Kit
@@ -77,6 +78,20 @@ export type TraceResult = "pass" | "fail" | "running" | "stopped" | "skipped";
  *  start. Each is the owner's own press: nothing is ever retried by itself (flows/approvals.md, Error). */
 export type JobNextAct = "retry" | "skip" | "restart";
 
+/** Structured live step metadata reported by the cloud worker (items 384b, 384c, 385b/385c, 385d). */
+export interface TraceLiveMeta {
+  readonly kind: LiveStepKind;
+  readonly status: LiveStepStatus;
+  readonly member?: string;
+  readonly page?: LiveStepPageKind;
+  readonly refId?: string;
+  readonly sources?: readonly LiveStepSourceRef[];
+  readonly customerMasked: boolean;
+  readonly askedMember?: string;
+  readonly mailMessageId?: string;
+  readonly partId?: string;
+}
+
 /** One tool call or model call of a job, for the developers' view. */
 export interface TraceStep {
   tool: string;
@@ -91,6 +106,12 @@ export interface TraceStep {
   /** what the member saw at this step, in plain words, when the runtime keeps step snapshots for Replay (item 325b);
    *  absent when the runtime only records the summary in `found` */
   saw?: string;
+  /** stable step id from the live service (item 384b); used for idempotent deduplication across redeliveries */
+  stepId?: string;
+  /** true ONLY when the live service explicitly confirmed this step finished (item 384b); fail-closed on the canvas */
+  confirmedDone?: boolean;
+  /** structured live step envelope for the desk, page-line attribution (384c), peer asks (385c), and multi-part jobs (385d) */
+  live?: TraceLiveMeta;
 }
 
 /** A job, whole: what the owner reads on top of its page and what a developer reads under the hood. */

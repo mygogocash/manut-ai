@@ -200,6 +200,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@manut/agent-events':
+        specifier: workspace:*
+        version: link:../../packages/agent-events
       '@manut/agent-prompts':
         specifier: workspace:*
         version: link:../../packages/agent-prompts
@@ -270,6 +273,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@manut/agent-events':
+        specifier: workspace:*
+        version: link:../../packages/agent-events
       '@manut/agent-prompts':
         specifier: workspace:*
         version: link:../../packages/agent-prompts
@@ -686,6 +692,15 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  packages/connection-catalog:
+    devDependencies:
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(jsdom@31.3.0)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2))
+
   packages/dev-url:
     devDependencies:
       typescript:
@@ -960,6 +975,15 @@ importers:
         version: 5.1.2(@types/node@26.6.12)(jsdom@31.3.0)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2))
 
   packages/slip-rules:
+    devDependencies:
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(jsdom@31.3.0)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2))
+
+  packages/step-risk:
     devDependencies:
       typescript:
         specifier: 7.0.2

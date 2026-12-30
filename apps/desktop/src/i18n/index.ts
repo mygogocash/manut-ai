@@ -78,16 +78,33 @@ export function loadLang(l: Lang): Promise<boolean> {
 }
 
 let current: Lang = "en";
+const langListeners = new Set<(l: Lang) => void>();
 export const lang = (): Lang => current;
 /** The current language as a locale tag, for `toLocaleDateString` and friends. */
 export const locale = (): string => LANG_TAG[current];
+/** Runs `fn` whenever the active language changes (`setLang`), so waiting asks can be worded again in the new language
+ *  (item 380e). Returns an unsubscribe function. */
+export function onLangChange(fn: (l: Lang) => void): () => void {
+  langListeners.add(fn);
+  return () => langListeners.delete(fn);
+}
 /** Switch the language for strings read from now on and tell the page (`<html lang>` picks the CJK glyphs). The
  *  store's `setLanguage` calls it and then re-renders. */
 export const setLang = (l: Lang) => {
   // A language whose dictionary is not in place yet is not switched to: `t` would answer in English for every key.
   if (!DICT[l]) return;
+  const changed = current !== l;
   current = l;
   if (typeof document !== "undefined") document.documentElement.lang = LANG_TAG[l];
+  if (changed) {
+    for (const fn of [...langListeners]) {
+      try {
+        fn(l);
+      } catch {
+        /* one listener's failure never blocks switching the app's language */
+      }
+    }
+  }
 };
 
 let switchGen = 0;

@@ -1,5 +1,5 @@
 import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import worker, { type Env } from "../src/index";
 import { JOB_INSTRUCTION } from "../src/chat-jobs";
 import { startAttempt, type JobFlags } from "../src/job-flow";
@@ -24,10 +24,7 @@ beforeEach(async () => {
   await begin();
 });
 
-afterEach(() => {
-  finish();
-  vi.restoreAllMocks();
-});
+afterEach(finish);
 
 async function admin<T>(method: string, path: string, body?: unknown) {
   const context = createExecutionContext();

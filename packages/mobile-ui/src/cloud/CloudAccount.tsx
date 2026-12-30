@@ -13,6 +13,7 @@ import { useMobileHost } from "../host";
 import { cloudEn, type CloudWords } from "../strings/cloud";
 import { offlineErasing, type OfflineStore } from "../offline/model";
 import { cloudClient, type CloudClient, type CloudRefusal, type CloudWorkspace } from "./client";
+import { clearCompanionDrafts, COMPANION_SIGN_OUT_EVENT } from "./companion";
 
 /** A sign-in code is exactly six digits. */
 export const CODE_LENGTH = 6;
@@ -345,13 +346,20 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
       const over = result.ok || (result.refusal.kind === "failed" && result.refusal.sessionEnded);
       // The session is over from here on, so a check that began before it and answers signed in (from an older cookie the
       // jar has since dropped) is not allowed to put the card back. A check begun after a later sign-in is a newer one.
-      if (over) seq.current += 1;
-      if (over) await signedOut();
+      if (over) {
+        seq.current += 1;
+        // Clear tab-scoped drafts synchronously before state transitions unmount ManutThread.
+        clearCompanionDrafts();
+        if (typeof window !== "undefined") window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+        await signedOut();
+      }
       // A connection that dropped after the server's answer can have emptied the jar already, so the card is made to match
       // the jar and not left offering Sign out for a session that is gone. The copy goes with an empty jar even when the
       // card has been closed meanwhile.
       if (!result.ok && offline(result.refusal) && (await client.jarEmpty())) {
         seq.current += 1;
+        clearCompanionDrafts();
+        if (typeof window !== "undefined") window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
         await signedOut();
         if (live.current) setPhase({ name: "out" });
         return;
@@ -374,12 +382,17 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     });
   }
 
-  /** Ends the signed-in session in memory immediately and wipes the sealed offline copy after `POST /v1/web/account/deletion`
-   *  answered 200. Leaves the signed-in phase before awaiting the offline wipe so private workspace data never remains
-   *  rendered during a slow erase, invalidates any in-flight workspace check, and never clobbers a newer sign-in if cleanup
-   *  finishes late. */
-  async function accountDeleted(): Promise<void> {
+  /** Leaves the signed-in phase in memory immediately and wipes the sealed offline copy, invalidating any in-flight
+   *  workspace check and never clobbering a newer sign-in if cleanup finishes late. Only deliberate account deletion
+   *  (`clearDrafts = true`) wipes tab-scoped companion drafts; recoverable session expiry keeps them scoped for the
+   *  same person to restore after signing back in. */
+  async function endLocalSession(clearDrafts: boolean): Promise<void> {
     const mine = ++seq.current;
+    if (clearDrafts) {
+      // Clear tab-scoped companion drafts synchronously before leaving the signed-in phase or unmounting ManutThread.
+      clearCompanionDrafts();
+      if (typeof window !== "undefined") window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+    }
     if (live.current) {
       setCode("");
       setEmailError(null);
@@ -392,6 +405,18 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     if (!live.current || mine !== seq.current) return;
   }
 
+  /** Ends the signed-in session in memory immediately and wipes the sealed offline copy and tab drafts after
+   *  `POST /v1/web/account/deletion` answered 200. */
+  function accountDeleted(): Promise<void> {
+    return endLocalSession(true);
+  }
+
+  /** Ends the signed-in session in memory immediately and wipes the sealed offline copy after a recoverable
+   *  `401 signed_out` API refusal, preserving tab-scoped companion drafts for the same person. */
+  function sessionExpired(): Promise<void> {
+    return endLocalSession(false);
+  }
+
   /** Says that the deletion went through but this device could not clear its session, once the card is signed out. */
   function deletionCleanupFailed(): void {
     if (live.current) setSignOutError(w.signOutEnded);
@@ -399,7 +424,7 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
 
   return {
     phase, email, code, busy, emailError, codeError, notice, signOutError, waitLeft,
-    check, start, cancel, sendCode, resend, signIn, typeCode, typeEmail, anotherEmail, signOut, accountDeleted, deletionCleanupFailed,
+    check, start, cancel, sendCode, resend, signIn, typeCode, typeEmail, anotherEmail, signOut, accountDeleted, sessionExpired, deletionCleanupFailed,
   };
 }
 

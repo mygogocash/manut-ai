@@ -141,5 +141,41 @@ describe("@manut/character-agents", () => {
     const id = makeCharacterId("Sales Closer #1!");
     expect(isCharacterId(id)).toBe(true);
     expect(id.startsWith("ch-sales-closer-1-")).toBe(true);
+    expect(makeCharacterId("---")).toMatch(/^ch-role-[0-9a-f]{8}$/);
+    expect(makeCharacterId("กขค")).toMatch(/^ch-role-[0-9a-f]{8}$/);
+    expect(makeCharacterId("---hello---world---")).toMatch(/^ch-hello-world-[0-9a-f]{8}$/);
+    expect(makeCharacterId("abcdefghijklmnopq---")).toMatch(/^ch-abcdefghijklmnopq-[0-9a-f]{8}$/);
+  });
+
+  it("mints IDs in linear time on pathological repeated-dash inputs", () => {
+    const onlyDashes = makeCharacterId("-".repeat(10_000));
+    expect(onlyDashes).toMatch(/^ch-role-[0-9a-f]{8}$/);
+
+    const trailingDashes = makeCharacterId(`a${"-".repeat(10_000)}!`);
+    expect(trailingDashes).toMatch(/^ch-a-[0-9a-f]{8}$/);
+
+    const bridged = makeCharacterId(`a${"-".repeat(50_000)}b`);
+    expect(bridged).toMatch(/^ch-a-b-[0-9a-f]{8}$/);
+
+    // 4x input growth must stay linear rather than quadratic on repeated dashes.
+    const measure = (n: number): number => {
+      const input = `a${"-".repeat(n)}!`;
+      const started = performance.now();
+      for (let i = 0; i < 4; i += 1) makeCharacterId(input);
+      return performance.now() - started;
+    };
+    measure(5_000);
+    let ratio = Infinity;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      let small = Infinity;
+      let large = Infinity;
+      for (let r = 0; r < 5; r += 1) {
+        small = Math.min(small, measure(5_000));
+        large = Math.min(large, measure(20_000));
+      }
+      ratio = large / Math.max(small, 1);
+      if (ratio < 10) break;
+    }
+    expect(ratio).toBeLessThan(10);
   });
 });

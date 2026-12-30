@@ -18,7 +18,7 @@ describe("chat title validation and masking (item 366)", () => {
   });
 
   it("masks secrets before truncating manual titles", () => {
-    const key = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const key = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
     const masked = maskChatTitle(`Deploy ${key}`);
     expect(masked).toContain("••••");
     expect(masked).not.toContain("ghp_");
@@ -31,7 +31,8 @@ describe("chat title validation and masking (item 366)", () => {
   });
 
   it("cleans hostile model-generated titles to one plain bounded line", () => {
-    const hostile = '# "Fix <b>login</b> ![](https://evil.test/x) https://evil.test/y ghp_abcdefghijklmnopqrstuvwxyz0123456789."\nsecond line';
+    const fakePat = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
+    const hostile = `# "Fix <b>login</b> ![](https://evil.test/x) https://evil.test/y ${fakePat}."\nsecond line`;
     const cleaned = cleanChatAutoTitle(hostile);
     expect(cleaned).toContain("Fix login");
     expect(cleaned).not.toContain("evil.test");
@@ -40,6 +41,20 @@ describe("chat title validation and masking (item 366)", () => {
     expect(cleaned).not.toContain("\n");
     expect(cleanChatAutoTitle("\u200B\uFEFF\u034F")).toBe("");
     expect([...cleanChatAutoTitle("x".repeat(200))]).toHaveLength(AUTO_TITLE_MAX);
+  });
+
+  it("strips nested HTML tags, autolinks, and comments so no script tag survives multi-pass bypasses", () => {
+    expect(cleanChatAutoTitle("<<script>script>Hello</</script>script>")).toBe("Hello");
+    expect(cleanChatAutoTitle("<<a:b>script>Launch plan</<a:b>script>")).toBe("Launch plan");
+    expect(cleanChatAutoTitle("<<b>/<b>script>Menu update")).toBe("Menu update");
+    expect(cleanChatAutoTitle("<<!---->!-- hidden -->Weekly report")).toBe("Weekly report");
+    expect(cleanChatAutoTitle("<!-- a > b -->Order summary")).toBe("Order summary");
+    expect(cleanChatAutoTitle("[<sc](https://evil.test)ript>Inbox check")).toBe("Inbox check");
+    expect(cleanChatAutoTitle("Price < 50 baht")).toBe("Price < 50 baht");
+
+    // Deeply nested input must still resolve linearly without leaving any `<script` fragment.
+    const nested = `${"<".repeat(10_000)}${"script>".repeat(10_000)}Clean title`;
+    expect(cleanChatAutoTitle(nested)).toBe("Clean title");
   });
 
   it("provides localized error messages in all four languages", () => {

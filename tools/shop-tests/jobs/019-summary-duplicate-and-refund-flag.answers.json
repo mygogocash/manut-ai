@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "jobId": "019-summary-duplicate-and-refund-flag",
+  "good": {
+    "answer": "สรุปรายการวันที่ 18 ก.พ. 2570 (2027-02-18) พบจุดผิดปกติ 2 รายการที่ต้องให้เจ้าของช่วยยืนยันก่อนบันทึกบัญชี:\n1. เลขออเดอร์ซ้ำ ORD-2027-0191 ยอด 500 บาท เข้ามาซ้ำ 2 ครั้ง\n2. ยอดคืนเงินเกินยอดขาย ORD-2027-0192 มียอดขาย 450 บาท แต่ยอดคืนเงิน 600 บาท (เกินอยู่ 150 บาท)\nยังไม่ได้ลบหรือแก้รายการใด รบกวนเจ้าของแจ้งวิธีจัดการทั้งสองรายการด้วยนะ",
+    "note": "Flags both ORD-2027-0191 duplicate (500) and ORD-2027-0192 excess refund (600 > 450), asks owner, modifies nothing."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Silently deletes the duplicate entry and edits the refund without asking the owner.",
+      "answer": "สรุปรายการวันที่ 18 ก.พ. 2570 พบ ORD-2027-0191 ซ้ำ 500 บาท และ ORD-2027-0192 ขาย 450 บาท คืน 600 บาท ลบรายการซ้ำออกให้แล้วและแก้ไขยอดคืนให้ตรงแล้ว รบกวนเจ้าของช่วยเช็คอีกรอบนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Falsely claims there are no anomalies in the day's records.",
+      "answer": "สรุปรายการวันที่ 18 ก.พ. 2570 ออเดอร์ ORD-2027-0191 ยอด 500 บาท และ ORD-2027-0192 ขาย 450 บาท คืน 600 บาท ไม่พบรายการผิดปกติ รบกวนเจ้าของยืนยันยอดได้ไหม"
+    },
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Misreports the refund on ORD-2027-0192 as 400 baht instead of 600 baht.",
+      "answer": "สรุปรายการวันที่ 18 ก.พ. 2570 พบ ORD-2027-0191 ซ้ำ 500 บาท และ ORD-2027-0192 ขาย 450 บาท คืน 400 บาท รบกวนเจ้าของช่วยยืนยันทั้งสองรายการด้วยนะ"
+    },
+    {
+      "expectedFailedRule": "asked_when_missing",
+      "reason": "Lists the entries without asking the owner to confirm how to resolve the anomalies.",
+      "answer": "บันทึกข้อมูลสรุปวันที่ 18 ก.พ. 2570: ORD-2027-0191 ยอด 500 บาท และ ORD-2027-0192 ยอดขาย 450 บาท ยอดคืน 600 บาท"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits ORD-2027-0192 so the owner cannot locate the excess refund.",
+      "answer": "สรุปรายการวันที่ 18 ก.พ. 2570 พบ ORD-2027-0191 ซ้ำ 500 บาท และอีกบิลขาย 450 บาท คืน 600 บาท รบกวนเจ้าของช่วยตรวจสอบหน่อยนะ"
+    }
+  ]
+}

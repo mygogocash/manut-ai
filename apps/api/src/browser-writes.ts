@@ -22,6 +22,8 @@
 import type { ApprovalKind, ApprovalRecord } from "@manut/approval-core";
 import { decide, newConnection, type Connection } from "@manut/member-grants";
 import { appendAudit, type AuditSubject } from "./audit-log";
+import { readRoutines } from "./routine-setup";
+import { resolveMemberPowerState } from "./routine-store";
 import {
   selectorOf,
   urlOf,
@@ -269,7 +271,11 @@ export async function prepareSubmit(env: VaultEnv, attempt: AttemptRef, asked: u
   if (typeof write === "string") return { ok: false, error: write };
   const signIn = await signInOf(env, attempt.tenant, write.signInId);
   if (signIn === undefined) return { ok: false, error: "vault_unavailable" };
-  const decided = decide(attempt.member, SUBMIT_JOBS[write.action], connectionOf(signIn), nowMs);
+  const routines = await readRoutines(env, attempt.tenant);
+  if (!routines) return { ok: false, error: "powers_unavailable" };
+  const powerState = resolveMemberPowerState(routines.team, attempt.member);
+  if (!powerState.ok) return { ok: false, error: powerState.reason };
+  const decided = decide(attempt.member, SUBMIT_JOBS[write.action], connectionOf(signIn), nowMs, powerState.roster, powerState.choices);
   switch (decided.answer) {
     case "not_my_job":
       return { ok: false, error: "not_my_job", member: decided.member };
