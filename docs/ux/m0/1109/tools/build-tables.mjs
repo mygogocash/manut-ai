@@ -42,8 +42,25 @@ const TABLES = [
 const LISTED = new Set(["source", "test_owner"]);
 const PATH = /(^|[\s(;,])((?:apps|packages|docs)\/[\w./-]*\w)/g;
 
+/** Escapes backslashes and pipes so a backslash before a pipe can never leave an unescaped pipe in a Markdown cell. */
+export function escapeCell(value) {
+  return value.replace(/\r?\n/g, " ").replace(/[\\|]/g, "\\$&").trim();
+}
+
+/** True when a rendered Markdown table cell holds a pipe that is not escaped by an odd number of backslashes. */
+export function hasUnescapedPipe(text) {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\\") {
+      i += 1;
+      continue;
+    }
+    if (text[i] === "|") return true;
+  }
+  return false;
+}
+
 function cell(value, name) {
-  const text = value.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+  const text = escapeCell(value);
   const marked = text.replace(PATH, (_all, lead, path) => `${lead}\`${path}\``);
   return LISTED.has(name) ? marked.split("; ").join("<br>") : marked;
 }
@@ -54,7 +71,7 @@ function table(title, columns, rows) {
   for (const row of rows) {
     const cells = columns.map(([name]) => cell(row[name], name));
     // A bare pipe inside a cell would split it in two and shift every cell after it, so it is refused before it is written.
-    for (const text of cells) if (text.replace(/\\\|/g, "").includes("|")) throw new Error(`table '${title}', row ${row.id}: a cell holds an unescaped pipe`);
+    for (const text of cells) if (hasUnescapedPipe(text)) throw new Error(`table '${title}', row ${row.id}: a cell holds an unescaped pipe`);
     out.push(line(cells));
   }
   return out.join("\n");

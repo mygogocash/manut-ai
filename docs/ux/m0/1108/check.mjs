@@ -10,7 +10,7 @@
 //
 // Usage, from anywhere in the repository: node docs/ux/m0/1108/check.mjs
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -265,12 +265,52 @@ export function githubLinks(text) {
   return [...text.matchAll(re)].map((m) => ({ rev: m[1], path: m[2] ?? null, at: m.index }));
 }
 
+const HTML_ENTITIES = {
+  "&nbsp;": " ",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&amp;": "&",
+};
+
+/** Removes HTML tags in a single linear pass, tracking nested `<` offsets so nested payloads like `<<script>script>`
+ *  cannot reassemble into a tag after inner markup is stripped. */
+function stripHtmlTags(input) {
+  const out = [];
+  const tagStarts = [];
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === "<") {
+      tagStarts.push(out.length);
+      out.push(ch);
+    } else if (ch === ">" && tagStarts.length > 0) {
+      out.length = tagStarts.pop();
+    } else {
+      out.push(ch);
+    }
+  }
+  // Drop any unclosed tag fragment that starts like an HTML tag or declaration (e.g. `<<script`),
+  // including any leading `<` characters immediately preceding it.
+  for (const start of tagStarts) {
+    const next = out[start + 1];
+    if (next !== undefined && /[A-Za-z!?/]/.test(next)) {
+      let cut = start;
+      while (cut > 0 && out[cut - 1] === "<") cut -= 1;
+      out.length = cut;
+      break;
+    }
+  }
+  return out.join("");
+}
+
 /** The text of every cell of words.html, the term list of record, without its markup. */
 export function wordCells(html) {
   const cells = new Set();
   for (const m of html.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)) {
-    const text = m[1].replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
+    const text = stripHtmlTags(m[1])
+      .replace(/&(?:nbsp|lt|gt|quot|#39|amp);/g, (entity) => HTML_ENTITIES[entity])
+      .trim();
     cells.add(text);
   }
   return cells;
@@ -331,9 +371,13 @@ export function gitIo(root, { base = BASE, maxBytes = MAX_FILE_BYTES } = {}) {
   };
   const own = (path) => {
     const at = join(root, path);
-    if (!existsSync(at)) return null;
-    if (statSync(at).isDirectory()) throw new Error(`${path} in this item is a directory, not a file`);
-    return readFileSync(at, "utf8");
+    try {
+      return readFileSync(at, "utf8");
+    } catch (error) {
+      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null;
+      if (error?.code === "EISDIR") throw new Error(`${path} in this item is a directory, not a file`, { cause: error });
+      throw error;
+    }
   };
   return {
     text: (path) => (isOwn(path) ? own(path) : show(path)),

@@ -2,11 +2,12 @@
 //   node --test docs/ux/m0/1107/baseline/*.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkCitation, findCitations, parseLink, pathToken, readerAtBase, tableProblems } from "./check-docs.mjs";
+import { checkCitation, findCitations, parseLink, pathToken, readLocalFileBounded, readerAtBase, tableProblems } from "./check-docs.mjs";
 import { BASE_REVISION } from "./lib.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..");
@@ -128,4 +129,26 @@ test("a fence closes only at a fence of its own character and at least its lengt
   assert.deepEqual(findCitations(["```apps/inline.ts:7```", "`apps/next.ts:8`"].join("\n")).map((c) => c.target), ["apps/inline.ts:7", "apps/next.ts:8"]);
   // a table inside a long fence is not checked, and one after it is
   assert.deepEqual(tableProblems(["````", "```", "| a | b |", "````", "| a |", "| --- |", "| 1 | 2 |"].join("\n")), [{ line: 7, problem: "2 cells where the header has 1" }]);
+});
+
+test("readLocalFileBounded reads through one descriptor, refuses symlinks and oversize files, and handles missing/dirs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "check-docs-fd-"));
+  try {
+    const file = join(dir, "sample.md");
+    const sub = join(dir, "sub");
+    const link = join(dir, "link.md");
+    writeFileSync(file, "hello");
+    mkdirSync(sub);
+    symlinkSync(file, link);
+
+    assert.deepEqual(readLocalFileBounded(file, 5), { kind: "ok", text: "hello" });
+    assert.deepEqual(readLocalFileBounded(file, 4), { kind: "too_large", size: 5 });
+    assert.deepEqual(readLocalFileBounded(join(dir, "missing.md"), 10), { kind: "missing" });
+    assert.deepEqual(readLocalFileBounded(join(file, "child"), 10), { kind: "missing" });
+    assert.deepEqual(readLocalFileBounded(link, 10), { kind: "symlink" });
+    assert.deepEqual(readLocalFileBounded(sub, 10, { allowDir: true }), { kind: "dir", text: "" });
+    assert.deepEqual(readLocalFileBounded(sub, 10), { kind: "dir" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

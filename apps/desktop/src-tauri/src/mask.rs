@@ -1422,15 +1422,21 @@ mod tests {
     #[test]
     fn bullets_the_words_held_stay_out_of_a_span() {
         let m = mask_mark();
-        for (t, secret) in [
+        for (idx, (t, secret)) in [
             (format!("curl {m} -u user:demo"), "demo".to_string()),
             (format!("curl {m} -u user:demo {m}"), "demo".to_string()),
             (format!("curl {m}{m} -u user:{m}demo"), format!("{m}demo")),
-        ] {
-            assert_eq!(mask_secrets(&t), t.replacen(&secret, m, 1), "{t:?}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let masked = mask_secrets(&t);
+            let expected = t.replacen(&secret, m, 1);
+            assert!(masked == expected, "case {idx}: masked text mismatch");
             let spans = mask_spans(&t);
-            assert_eq!(spliced(&t, &spans), mask_secrets(&t), "{t:?}");
-            assert_eq!(spans.iter().map(|s| &t[s.clone()]).collect::<Vec<_>>(), [secret.as_str()], "{t:?}");
+            assert!(spliced(&t, &spans) == masked, "case {idx}: spliced spans mismatch");
+            let captured: Vec<&str> = spans.iter().map(|s| &t[s.clone()]).collect();
+            assert!(captured == [secret.as_str()], "case {idx}: captured spans mismatch");
         }
     }
 

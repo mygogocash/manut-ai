@@ -2,10 +2,10 @@
 
 use std::ffi::{OsStr, c_void};
 use std::marker::PhantomData;
-use std::mem::size_of;
+use std::mem::{MaybeUninit, offset_of, size_of};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::ptr;
+use std::ptr::{self, NonNull};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -225,6 +225,29 @@ impl OwnedSid {
         Ok(out)
     }
 
+    fn from_valid_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < crate::ace::MIN_SID_BYTES || bytes.len() > size_of::<[u64; 16]>() {
+            return None;
+        }
+        let mut raw = [0u8; size_of::<[u64; 16]>()];
+        raw[..bytes.len()].copy_from_slice(bytes);
+        let mut words = [0u64; 16];
+        for (slot, chunk) in words.iter_mut().zip(raw.chunks_exact(8)) {
+            *slot = u64::from_ne_bytes(chunk.try_into().ok()?);
+        }
+        let out = Self { words };
+        // SAFETY: `out.words` is 8-byte aligned and holds the full copied SID bytes.
+        if unsafe { IsValidSid(out.as_psid()) } == 0 {
+            return None;
+        }
+        // SAFETY: `out.as_psid()` was validated by `IsValidSid`.
+        let len = unsafe { GetLengthSid(out.as_psid()) } as usize;
+        if len != bytes.len() {
+            return None;
+        }
+        Some(out)
+    }
+
     fn as_psid(&self) -> PSID {
         self.words.as_ptr() as PSID
     }
@@ -439,9 +462,9 @@ fn inspect_handle_security(
     handle: HANDLE,
     sids: &ProcessSids,
 ) -> Result<SecurityAudit, StoreError> {
-    let mut owner_sid: PSID = ptr::null_mut();
-    let mut dacl: *mut ACL = ptr::null_mut();
-    let mut raw_sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    let mut owner_sid = MaybeUninit::<PSID>::uninit();
+    let mut dacl = MaybeUninit::<*mut ACL>::uninit();
+    let mut raw_sd = MaybeUninit::<PSECURITY_DESCRIPTOR>::uninit();
 
     // SAFETY: `handle` is an open file or directory handle with `READ_CONTROL`.
     let status = unsafe {
@@ -449,17 +472,25 @@ fn inspect_handle_security(
             handle,
             SE_FILE_OBJECT,
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-            &mut owner_sid,
+            owner_sid.as_mut_ptr(),
             ptr::null_mut(),
-            &mut dacl,
+            dacl.as_mut_ptr(),
             ptr::null_mut(),
-            &mut raw_sd,
+            raw_sd.as_mut_ptr(),
         )
     };
-    if status != ERROR_SUCCESS || raw_sd.is_null() {
+    if status != ERROR_SUCCESS {
+        return Err(StoreError::PermissionDenied);
+    }
+    // SAFETY: `GetSecurityInfo` returned `ERROR_SUCCESS`, initializing all
+    // requested out-pointers (`raw_sd`, `owner_sid`, `dacl`).
+    let raw_sd = unsafe { raw_sd.assume_init() };
+    if raw_sd.is_null() {
         return Err(StoreError::PermissionDenied);
     }
     let sd_guard = LocalMem(raw_sd);
+    let owner_sid = unsafe { owner_sid.assume_init() };
+    let dacl = NonNull::new(unsafe { dacl.assume_init() });
 
     let owner_is_ours = !owner_sid.is_null()
         && unsafe { IsValidSid(owner_sid) } != 0
@@ -483,23 +514,37 @@ fn inspect_handle_security(
 
 fn verify_strict_dacl(
     control: u16,
-    dacl: *const ACL,
+    dacl: Option<NonNull<ACL>>,
     sids: &ProcessSids,
 ) -> Result<bool, StoreError> {
+    // Compile-time guard verifying our safe binary ACE parser matches Win32 ABI layout.
+    const _: () = {
+        assert!(size_of::<ACL>() == crate::ace::ACL_HEADER_LEN);
+        assert!(size_of::<ACE_HEADER>() == crate::ace::ACE_HEADER_LEN);
+        assert!(size_of::<ACCESS_ALLOWED_ACE>() == crate::ace::MIN_ACCESS_ALLOWED_ACE_LEN);
+        assert!(offset_of!(ACCESS_ALLOWED_ACE, Mask) == crate::ace::ACE_MASK_OFFSET);
+        assert!(offset_of!(ACCESS_ALLOWED_ACE, SidStart) == crate::ace::ACE_SID_OFFSET);
+        assert!(SECURITY_MAX_SID_SIZE as usize == crate::ace::MAX_SID_BYTES);
+    };
+
     // A NULL DACL grants Everyone full access; require an explicit protected DACL.
-    if (control & SE_DACL_PRESENT) == 0 || (control & SE_DACL_PROTECTED) == 0 || dacl.is_null() {
+    if (control & SE_DACL_PRESENT) == 0 || (control & SE_DACL_PROTECTED) == 0 {
         return Ok(false);
     }
+    let Some(dacl_nn) = dacl else {
+        return Ok(false);
+    };
+    let dacl_ptr = dacl_nn.as_ptr().cast_const();
 
     let mut size_info = ACL_SIZE_INFORMATION {
         AceCount: 0,
         AclBytesInUse: 0,
         AclBytesFree: 0,
     };
-    // SAFETY: `dacl` is a valid non-null ACL inside the live security descriptor.
+    // SAFETY: `dacl_ptr` is a valid non-null ACL inside the live security descriptor.
     if unsafe {
         GetAclInformation(
-            dacl,
+            dacl_ptr,
             (&mut size_info as *mut ACL_SIZE_INFORMATION).cast::<c_void>(),
             size_of::<ACL_SIZE_INFORMATION>() as u32,
             AclSizeInformation,
@@ -513,46 +558,47 @@ fn verify_strict_dacl(
         return Ok(false);
     }
 
+    let acl_len = size_info.AclBytesInUse as usize;
+    if acl_len < size_of::<ACL>() || acl_len > u16::MAX as usize {
+        return Err(StoreError::PermissionDenied);
+    }
+    // SAFETY: `dacl_ptr` is a non-null ACL inside the live security descriptor
+    // with `acl_len` valid bytes in use, and `u8` has alignment 1.
+    let acl_bytes = unsafe { core::slice::from_raw_parts(dacl_ptr.cast::<u8>(), acl_len) };
+    let dacl_addr = dacl_ptr.addr();
+
     let mut saw_user = false;
     let mut saw_system = false;
 
     for idx in 0..size_info.AceCount {
-        let mut ace_ptr: *mut c_void = ptr::null_mut();
-        // SAFETY: `idx < size_info.AceCount`.
-        if unsafe { GetAce(dacl, idx, &mut ace_ptr) } == 0 || ace_ptr.is_null() {
+        let mut raw_ace = MaybeUninit::<*mut c_void>::uninit();
+        // SAFETY: `idx < size_info.AceCount` and `dacl_ptr` is a validated ACL.
+        if unsafe { GetAce(dacl_ptr, idx, raw_ace.as_mut_ptr()) } == 0 {
             return Err(StoreError::PermissionDenied);
         }
-        // SAFETY: every ACE in a valid ACL begins with `ACE_HEADER`.
-        let header = unsafe { ptr::read_unaligned(ace_ptr as *const ACE_HEADER) };
-        if header.AceType != ACCESS_ALLOWED_ACE_TYPE as u8 {
+        // SAFETY: `GetAce` succeeded and initialized `raw_ace`.
+        let Some(ace_nn) = NonNull::new(unsafe { raw_ace.assume_init() }) else {
+            return Err(StoreError::PermissionDenied);
+        };
+        let Some(ace_offset) =
+            crate::ace::checked_ace_offset(dacl_addr, acl_len, ace_nn.as_ptr().addr())
+        else {
+            return Err(StoreError::PermissionDenied);
+        };
+        let Some(sid_bytes) = crate::ace::parse_strict_access_allowed_ace(
+            &acl_bytes[ace_offset..],
+            ACCESS_ALLOWED_ACE_TYPE as u8,
+            INHERITED_ACE | INHERIT_ONLY_ACE,
+            FILE_ALL_ACCESS,
+        ) else {
             return Ok(false);
-        }
-        if (header.AceFlags as u32 & (INHERITED_ACE | INHERIT_ONLY_ACE)) != 0 {
+        };
+        let Some(ace_sid) = OwnedSid::from_valid_bytes(sid_bytes) else {
             return Ok(false);
-        }
-        if (header.AceSize as usize) < size_of::<ACCESS_ALLOWED_ACE>() {
-            return Ok(false);
-        }
+        };
 
-        let allowed = ace_ptr as *const ACCESS_ALLOWED_ACE;
-        // Require full access so restricted or partial ACEs trigger tightening.
-        let mask = unsafe { ptr::addr_of!((*allowed).Mask).read_unaligned() };
-        if (mask & FILE_ALL_ACCESS) != FILE_ALL_ACCESS {
-            return Ok(false);
-        }
-        // SAFETY: `header.AceSize >= size_of::<ACCESS_ALLOWED_ACE>()` and `SidStart`
-        // is the first DWORD of the inline SID inside the ACE.
-        let sid = unsafe { ptr::addr_of!((*allowed).SidStart) } as PSID;
-        if unsafe { IsValidSid(sid) } == 0 {
-            return Ok(false);
-        }
-        let sid_len = unsafe { GetLengthSid(sid) } as usize;
-        if 8usize.saturating_add(sid_len) > header.AceSize as usize {
-            return Ok(false);
-        }
-
-        let is_user = unsafe { EqualSid(sid, sids.user.as_psid()) } != 0;
-        let is_system = unsafe { EqualSid(sid, sids.system.as_psid()) } != 0;
+        let is_user = unsafe { EqualSid(ace_sid.as_psid(), sids.user.as_psid()) } != 0;
+        let is_system = unsafe { EqualSid(ace_sid.as_psid(), sids.system.as_psid()) } != 0;
         if !is_user && !is_system {
             return Ok(false);
         }
