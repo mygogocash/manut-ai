@@ -19,7 +19,7 @@
 //
 // Usage:
 //   node .github/scripts/borders.mjs [--root <dir>] [--exceptions <file>]
-import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -124,9 +124,20 @@ const SHOP_JOB_KIND_PATTERN = /\b(daily_summary|books_sheet|price_sheet)\b/g;
 /** Whether a repo-relative POSIX path is a test or fixture file. Shipped Practice mocks (`runtime/mock/`) are NOT tests. */
 export function isTestOrFixture(relPath) {
   return (
-    /(?:^|\/)(?:tests?|Tests|e2e|fixtures|__fixtures__|test-data|testkit|[^/]+_fixtures)(?:\/|$)/.test(relPath) ||
-    /(?:\.test|\.spec|_tests?)\.[^/]+$/.test(relPath) ||
-    /(?:^|\/)tests\.rs$/.test(relPath)
+    // Top-level workspace test / e2e directories (`apps/<app>/test/`, `apps/<app>/e2e/`, `packages/<pkg>/test/`).
+    /^(?:apps|packages)\/[^/]+\/(?:test|tests|e2e)\//.test(relPath) ||
+    // Rust integration tests, fixture data, and crate tests under `apps/desktop/src-tauri/`.
+    /^apps\/desktop\/src-tauri\/(?:tests|test-data)\//.test(relPath) ||
+    /^apps\/desktop\/src-tauri\/crates\/[^/]+\/tests\//.test(relPath) ||
+    /^apps\/desktop\/src-tauri\/src\/(?:[^/]+\/tests\/|[^/]+_fixtures\/)/.test(relPath) ||
+    // Swift Package Manager test targets under `apps/phone/src-tauri/*/core/Tests/`.
+    /^apps\/phone\/src-tauri\/[^/]+\/core\/Tests\//.test(relPath) ||
+    // Explicitly named app-local `__fixtures__/` or `testkit/` directories (never exempt `packages/*/src/`).
+    /^apps\/.+\/(?:__fixtures__|testkit)\//.test(relPath) ||
+    // Explicit `.test.<ext>` / `.spec.<ext>` filenames across languages.
+    /(?:\.test|\.spec)\.[^/]+$/.test(relPath) ||
+    // Rust inline test modules ONLY (`tests.rs`, `*_test.rs`, `*_tests.rs`) — never match TS/JS `*_test(s).ts`.
+    /(?:^|\/)(?:tests|[^/]+_tests?)\.rs$/.test(relPath)
   );
 }
 
@@ -137,7 +148,7 @@ export function isTestOrFixture(relPath) {
 export function stripComments(source, ext) {
   if (ext === ".json") return source;
   if (ext === ".py" || ext === ".sh" || ext === ".yaml" || ext === ".yml" || ext === ".toml") {
-    return stripHashComments(source);
+    return stripHashComments(source, ext);
   }
   if (ext === ".rs") return stripRustComments(source);
   if (ext === ".swift") return stripSwiftComments(source);
@@ -148,6 +159,8 @@ export function stripComments(source, ext) {
 const REGEX_PREV_KEYWORDS = new Set([
   "return", "case", "throw", "typeof", "void", "delete", "in", "instanceof", "new", "of", "yield", "await", "else", "do",
 ]);
+
+const CONTROL_PAREN_KEYWORDS = new Set(["if", "while", "for", "with"]);
 
 function canPrecedeRegex(prevToken) {
   if (!prevToken) return true;
@@ -161,6 +174,7 @@ function stripJsTsComments(src) {
   let i = 0;
   let prevToken = "";
   const templateBraceDepth = [];
+  const parenControlStack = [];
 
   while (i < n) {
     const ch = src[i];
@@ -337,7 +351,16 @@ function stripJsTsComments(src) {
     }
 
     out += ch;
-    if (!/\s/.test(ch)) prevToken = ch;
+    if (ch === "(") {
+      parenControlStack.push(CONTROL_PAREN_KEYWORDS.has(prevToken));
+      prevToken = "(";
+    } else if (ch === ")") {
+      const wasControl = parenControlStack.length > 0 ? parenControlStack.pop() : false;
+      // After `if (...)` / `while (...)` / `for (...)` / `with (...)`, a `/` begins a regex literal, not division.
+      prevToken = wasControl ? ";" : ")";
+    } else if (!/\s/.test(ch)) {
+      prevToken = ch;
+    }
     i += 1;
   }
 
@@ -391,12 +414,42 @@ function stripJsoncComments(src) {
   return out;
 }
 
+function matchRustCharLiteral(src, i) {
+  // Handle byte-char (`b'...'`) and Unicode char (`'...'`) literals without swallowing lifetimes (`'static`, `'a`).
+  const isByte = src[i] === "b" && src[i + 1] === "'" && (i === 0 || !/[A-Za-z0-9_]/.test(src[i - 1]));
+  const startQuote = isByte ? i + 1 : i;
+  if (src[startQuote] !== "'") return -1;
+  const next = src[startQuote + 1];
+  if (next === undefined || next === "\n" || next === "\r") return -1;
+  if (next === "\\") {
+    const rest = src.slice(startQuote, startQuote + 16);
+    const esc = /^'\\(?:[nrt0\\'"]|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]{1,6}\})'/.exec(rest);
+    return esc ? startQuote + esc[0].length : -1;
+  }
+  const cp = src.codePointAt(startQuote + 1);
+  if (cp === undefined || next === "'") return -1;
+  const step = cp > 0xffff ? 2 : 1;
+  if (src[startQuote + 1 + step] === "'") {
+    return startQuote + 1 + step + 1;
+  }
+  return -1;
+}
+
 function stripRustComments(src) {
   const n = src.length;
   let out = "";
   let i = 0;
   while (i < n) {
     const ch = src[i];
+    // Char and byte-char literals (`'"'`, `'/'`, `'\''`, `b'"'`), leaving lifetimes (`'static`) untouched.
+    if (ch === "'" || (ch === "b" && src[i + 1] === "'")) {
+      const charEnd = matchRustCharLiteral(src, i);
+      if (charEnd !== -1) {
+        out += src.slice(i, charEnd);
+        i = charEnd;
+        continue;
+      }
+    }
     // Raw strings: r"...", r#"..."#, br#"..."#, cr#"..."#.
     const rawPrefix =
       (ch === "r" || ((ch === "b" || ch === "c") && src[i + 1] === "r")) &&
@@ -476,6 +529,29 @@ function stripSwiftComments(src) {
   let i = 0;
   while (i < n) {
     const ch = src[i];
+    // Swift raw strings (`#"..."#`, `##"..."##`, `#"""..."""#`).
+    if (ch === "#") {
+      let j = i;
+      while (j < n && src[j] === "#") j += 1;
+      const hashes = j - i;
+      if (src.startsWith('"""', j)) {
+        const close = `"""${"#".repeat(hashes)}`;
+        const end = src.indexOf(close, j + 3);
+        if (end !== -1) {
+          out += src.slice(i, end + close.length);
+          i = end + close.length;
+          continue;
+        }
+      } else if (src[j] === '"') {
+        const close = `"${"#".repeat(hashes)}`;
+        const end = src.indexOf(close, j + 1);
+        if (end !== -1) {
+          out += src.slice(i, end + close.length);
+          i = end + close.length;
+          continue;
+        }
+      }
+    }
     if (src.startsWith('"""', i)) {
       const end = src.indexOf('"""', i + 3);
       if (end !== -1) {
@@ -536,22 +612,53 @@ function stripSwiftComments(src) {
   return out;
 }
 
-function stripHashComments(src) {
+function stripHashComments(src, ext) {
+  const isYaml = ext === ".yaml" || ext === ".yml";
+  const isPython = ext === ".py";
   const n = src.length;
   let out = "";
   let i = 0;
   while (i < n) {
     const ch = src[i];
-    if (ch === "'" || ch === '"') {
+    // Python triple-quoted strings (`"""..."""` and `'''...'''`).
+    if (isPython && (src.startsWith('"""', i) || src.startsWith("'''", i))) {
+      const delim = src.slice(i, i + 3);
+      out += delim;
+      i += 3;
+      while (i < n) {
+        if (src[i] === "\\") {
+          out += src.slice(i, i + 2);
+          i += 2;
+        } else if (src.startsWith(delim, i)) {
+          out += delim;
+          i += 3;
+          break;
+        } else {
+          out += src[i];
+          i += 1;
+        }
+      }
+      continue;
+    }
+    const prev = i > 0 ? src[i - 1] : "\n";
+    const canStartQuote = !isYaml || /[\s:[\]{},]/.test(prev);
+    if ((ch === "'" || ch === '"') && canStartQuote) {
       const quote = ch;
       out += ch;
       i += 1;
       while (i < n) {
-        if (src[i] === "\\" && quote === '"') {
+        if (src[i] === "\\" && (quote === '"' || isPython)) {
           out += src.slice(i, i + 2);
+          i += 2;
+        } else if (isYaml && quote === "'" && src[i] === "'" && src[i + 1] === "'") {
+          out += "''";
           i += 2;
         } else if (src[i] === quote) {
           out += quote;
+          i += 1;
+          break;
+        } else if (src[i] === "\n" && isYaml) {
+          out += "\n";
           i += 1;
           break;
         } else {
@@ -561,7 +668,8 @@ function stripHashComments(src) {
       }
       continue;
     }
-    if (ch === "#") {
+    const canStartComment = !isYaml || i === 0 || prev === "\n" || prev === " " || prev === "\t";
+    if (ch === "#" && canStartComment) {
       while (i < n && src[i] !== "\n") {
         out += " ";
         i += 1;
@@ -574,7 +682,7 @@ function stripHashComments(src) {
   return out;
 }
 
-/** Extracts static `import`/`export ... from`, side-effect `import`, dynamic `import()`, and `require()` specifiers. */
+/** Extracts static `import`/`export ... from`, side-effect `import`, dynamic `import()`, `require()`, `new URL(..., import.meta.url)`, and `import.meta.glob()`. */
 export function extractImportSpecifiers(commentStrippedCode) {
   const found = [];
   const patterns = [
@@ -583,14 +691,29 @@ export function extractImportSpecifiers(commentStrippedCode) {
     // Static `import ... from "..."` and `export ... from "..."` (default, namespace, named, mixed, multiline, `type`).
     // Mutually exclusive clause branches bounded by `;` keep matching linear-time on large files.
     /\b(?:import|export)(?:\s+type)?(?:\s+[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{[^};]*\}|\*\s*as\s+[A-Za-z_$][\w$]*))?\s+from|\s*\{[^};]*\}\s*from|\s*\*(?:\s*as\s+[A-Za-z_$][\w$]*)?\s+from)\s*["']([^"'\n]+)["']/g,
-    // Dynamic `import("...")` and CommonJS `require("...")`.
-    /\b(?:import|require)\s*\(\s*["']([^"'\n]+)["']\s*\)/g,
+    // Dynamic `import(...)` and CommonJS `require(...)` (quotes or interpolation-free backticks, optional import attributes / trailing comma).
+    /\b(?:import|require)\s*\(\s*(?:["']([^"'\n]+)["']|`([^`${}\n]+)`)\s*(?:,|\))/g,
+    // Module-relative `new URL("...", import.meta.url)`.
+    /\bnew\s+URL\s*\(\s*(?:["']([^"'\n]+)["']|`([^`${}\n]+)`)\s*,\s*import\.meta\.url\s*\)/g,
   ];
   for (const pattern of patterns) {
     pattern.lastIndex = 0;
     let match;
     while ((match = pattern.exec(commentStrippedCode)) !== null) {
-      found.push([match.index, match[1]]);
+      const spec = match[1] ?? match[2];
+      if (spec) found.push([match.index, spec]);
+    }
+  }
+  // Vite `import.meta.glob("..." | ["...", ...])`.
+  const globRe = /\bimport\.meta\.glob\s*\(\s*(\[[^\]]*\]|["'][^"'\n]+["']|`[^`${}\n]+`)/g;
+  const litRe = /["']([^"'\n]+)["']|`([^`${}\n]+)`/g;
+  let globMatch;
+  while ((globMatch = globRe.exec(commentStrippedCode)) !== null) {
+    litRe.lastIndex = 0;
+    let lit;
+    while ((lit = litRe.exec(globMatch[1])) !== null) {
+      const spec = lit[1] ?? lit[2];
+      if (spec) found.push([globMatch.index + lit.index, spec]);
     }
   }
   found.sort((a, b) => a[0] - b[0]);
@@ -613,6 +736,8 @@ function importsFromApp(relFile, spec) {
   const clean = cleanSpecifier(spec);
   const pkgRoot = clean.split("/").slice(0, 2).join("/");
   if (APP_PACKAGES.has(pkgRoot)) return true;
+  if (clean.startsWith("/apps/") || clean === "/apps") return true;
+  if (/^file:\/\/.*\/apps(?:\/|$)/.test(clean)) return true;
   const resolved = resolveImportPath(relFile, clean);
   return resolved === "apps" || resolved.startsWith("apps/");
 }
@@ -627,7 +752,7 @@ function importsLineModule(relFile, spec) {
   ) {
     return true;
   }
-  if (/(?:^|\/)owner-line(?:[^/]*)$/.test(resolved)) return true;
+  if (/(?:^|\/)owner-line(?:[^/]*)(?:\/|$)/.test(resolved)) return true;
   return false;
 }
 
@@ -744,13 +869,13 @@ export function checkBorders(root, exceptions) {
 
     if (!isPackageManifest && !needsModelScan && !needsJsScan && !needsJobScan) continue;
 
-    const size = statSync(abs).size;
+    const size = lstatSync(abs).size;
     if (size > MAX_FILE_BYTES) {
       throw new Error(`file ${rel} (${size} bytes) exceeds MAX_FILE_BYTES (${MAX_FILE_BYTES})`);
     }
     const raw = readFileSync(abs, "utf8");
 
-    // Rule 2 (manifest check): no package manifest may depend on an app package.
+    // Rule 2 (manifest check): no package manifest may depend on an app package (by name or `file:`/`link:` path).
     if (isPackageManifest) {
       let pkg;
       try {
@@ -762,8 +887,10 @@ export function checkBorders(root, exceptions) {
       for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
         const map = pkg?.[field];
         if (!map || typeof map !== "object") continue;
-        for (const dep of Object.keys(map)) {
-          if (APP_PACKAGES.has(dep)) badDeps.push(`${field}:${dep}`);
+        for (const [dep, specVal] of Object.entries(map)) {
+          if (APP_PACKAGES.has(dep) || (typeof specVal === "string" && /(?:^|[/:])apps(?:\/|$)/.test(specVal))) {
+            badDeps.push(`${field}:${dep}`);
+          }
         }
       }
       if (badDeps.length > 0) {
@@ -916,7 +1043,7 @@ function parseArgs(argv) {
   return { root, exceptionsPath };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let parsed;
   try {
     parsed = parseArgs(process.argv.slice(2));

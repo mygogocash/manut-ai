@@ -48,32 +48,59 @@ function withFixture(files, fn) {
 }
 
 describe("borders helpers", () => {
-  it("strips comments across JS/TS, Rust and Swift while preserving URLs and regex literals", () => {
+  it("strips comments across JS/TS, Rust, Swift, Python and YAML without quote or regex desync", () => {
     const js = [
       "// api.openai.com in a line comment",
       "/* daily_summary in a block comment */",
       'const u = "https://api.openai.com/v1/chat/completions";',
       "const re = /https?:\\/\\/example\\.com/;",
+      "if (ok) /\\/\\*/.test(s);",
+      'const afterRegex = "https://api.anthropic.com/v1/messages";',
       "const tpl = `url // not comment ${/* block */ 1}`;",
     ].join("\n");
     const strippedJs = stripComments(js, ".ts");
     assert.doesNotMatch(strippedJs, /line comment|daily_summary|block comment/);
     assert.match(strippedJs, /https:\/\/api\.openai\.com\/v1\/chat\/completions/);
+    assert.match(strippedJs, /https:\/\/api\.anthropic\.com\/v1\/messages/);
     assert.match(strippedJs, /not comment/);
 
     const rs = [
       "// api.openai.com in rust comment",
       "/* outer /* nested api.anthropic.com */ still comment */",
       'let lifetime: &\'static str = "https://api.anthropic.com/v1/messages";',
+      "let q = '\"'; let slash = '/'; let bq = b'\"';",
+      'let afterChar = "https://api.deepseek.com/v1"; /* ok */',
       'let raw = r#"https://api.openai.com/v1/models"#;',
     ].join("\n");
     const strippedRs = stripComments(rs, ".rs");
     assert.doesNotMatch(strippedRs, /rust comment|nested/);
     assert.match(strippedRs, /api\.anthropic\.com\/v1\/messages/);
+    assert.match(strippedRs, /api\.deepseek\.com\/v1/);
     assert.match(strippedRs, /api\.openai\.com\/v1\/models/);
+
+    const swift = [
+      'let raw = #"/*"#',
+      'let host = "https://api.openai.com/v1/models"',
+      'let multi = #"""/* keep https://api.anthropic.com/v1 */"""#',
+      "/* strip https://api.deepseek.com/v1 */",
+    ].join("\n");
+    const strippedSwift = stripComments(swift, ".swift");
+    assert.match(strippedSwift, /api\.openai\.com\/v1\/models/);
+    assert.match(strippedSwift, /api\.anthropic\.com\/v1/);
+    assert.doesNotMatch(strippedSwift, /api\.deepseek\.com/);
+
+    const py = 'doc = """# https://api.openai.com/v1"""\n# strip api.anthropic.com\n';
+    const strippedPy = stripComments(py, ".py");
+    assert.match(strippedPy, /api\.openai\.com\/v1/);
+    assert.doesNotMatch(strippedPy, /api\.anthropic\.com/);
+
+    const yaml = "note: don't touch this\nhost: api.openai.com # strip api.anthropic.com\n";
+    const strippedYaml = stripComments(yaml, ".yaml");
+    assert.match(strippedYaml, /api\.openai\.com/);
+    assert.doesNotMatch(strippedYaml, /api\.anthropic\.com/);
   });
 
-  it("extracts static, side-effect, re-export, dynamic import and require specifiers", () => {
+  it("extracts static, side-effect, re-export, dynamic import/require (incl. backticks & options), URL, and glob specifiers", () => {
     const code = [
       'import { a } from "./connectors/line";',
       'import type { B } from "../owner-line-rules";',
@@ -81,6 +108,11 @@ describe("borders helpers", () => {
       'export { x } from "@manut/desktop/src/foo";',
       'const m = await import("./owner-line-store");',
       'const r = require("../../../apps/api/src/index");',
+      "const bt = await import(`./connectors/line/signing`);",
+      "const br = require(`../../../apps/web/src/index`);",
+      'const opts = await import("./owner-line/helper", { with: { type: "json" } });',
+      'const url = new URL("./connectors/line", import.meta.url);',
+      'const globs = import.meta.glob(["./owner-line-messages", "../../../apps/desktop/src/app/App.tsx"]);',
     ].join("\n");
     assert.deepEqual(extractImportSpecifiers(code), [
       "./connectors/line",
@@ -89,17 +121,30 @@ describe("borders helpers", () => {
       "@manut/desktop/src/foo",
       "./owner-line-store",
       "../../../apps/api/src/index",
+      "./connectors/line/signing",
+      "../../../apps/web/src/index",
+      "./owner-line/helper",
+      "./connectors/line",
+      "./owner-line-messages",
+      "../../../apps/desktop/src/app/App.tsx",
     ]);
   });
 
-  it("distinguishes tests and fixtures from shipped code (keeping runtime/mock as shipped)", () => {
+  it("distinguishes tests and fixtures from shipped code (restricting _test(s) to .rs and keeping runtime/mock & src/ shipped)", () => {
     assert.equal(isTestOrFixture("apps/api/test/model-gateway.test.ts"), true);
     assert.equal(isTestOrFixture("apps/desktop/src/runtime/ownKey.test.ts"), true);
     assert.equal(isTestOrFixture("apps/desktop/src/lib/__fixtures__/big-run.json"), true);
     assert.equal(isTestOrFixture("apps/desktop/e2e/buddy-ai.spec.ts"), true);
     assert.equal(isTestOrFixture("apps/desktop/src-tauri/src/remote_pairing/tests.rs"), true);
     assert.equal(isTestOrFixture("apps/desktop/src-tauri/src/own_key/tier_tests.rs"), true);
+    assert.equal(isTestOrFixture("apps/desktop/src-tauri/src/remote_sim_acts/tests/views.rs"), true);
+    assert.equal(isTestOrFixture("apps/phone/src-tauri/api/core/Tests/ApiCoreTests/ApiClientTests.swift"), true);
     assert.equal(isTestOrFixture("packages/faces/test/draw.test.ts"), true);
+    // Shipped files that happen to contain _test(s), fixtures/, or test/ under src/ must NEVER be skipped.
+    assert.equal(isTestOrFixture("apps/api/src/ab_test.ts"), false);
+    assert.equal(isTestOrFixture("packages/foo/src/helper_tests.ts"), false);
+    assert.equal(isTestOrFixture("packages/foo/src/fixtures/prod.ts"), false);
+    assert.equal(isTestOrFixture("apps/api/src/ab/test/router.ts"), false);
     assert.equal(isTestOrFixture("apps/desktop/src/runtime/mock/seed.ts"), false);
     assert.equal(isTestOrFixture("apps/api/src/model-provider.ts"), false);
     assert.equal(isTestOrFixture("packages/format/src/index.ts"), false);
@@ -152,12 +197,17 @@ describe("rule 1: model-api-host", () => {
 });
 
 describe("rule 2: package-app-import", () => {
-  it("fails whenever shipped package code or package.json imports an app, with zero exceptions", () => {
+  it("fails whenever shipped package code (including _tests.ts or src/fixtures/) or package.json imports an app, with zero exceptions", () => {
     withFixture(
       {
         "packages/foo/src/a.ts": 'import { x } from "../../../apps/desktop/src/runtime/ownKey";\n',
         "packages/foo/src/b.ts": 'export { y } from "@manut/api/src/index";\n',
-        "packages/foo/package.json": JSON.stringify({ name: "@manut/foo", dependencies: { "@manut/web": "workspace:*" } }),
+        "packages/foo/src/helper_tests.ts": 'import { z } from "/apps/api/src/index";\n',
+        "packages/foo/src/fixtures/prod.ts": 'const m = await import(`../../../../apps/web/src/index`);\n',
+        "packages/foo/package.json": JSON.stringify({
+          name: "@manut/foo",
+          dependencies: { "@manut/web": "workspace:*", "alias-app": "file:../../apps/desktop" },
+        }),
       },
       (dir) => {
         const res = checkBorders(dir, EMPTY_EXCEPTIONS);
@@ -168,6 +218,8 @@ describe("rule 2: package-app-import", () => {
             ["packages/foo/package.json", "package-app-import"],
             ["packages/foo/src/a.ts", "package-app-import"],
             ["packages/foo/src/b.ts", "package-app-import"],
+            ["packages/foo/src/fixtures/prod.ts", "package-app-import"],
+            ["packages/foo/src/helper_tests.ts", "package-app-import"],
           ],
         );
         assert.match(formatReport(res), /Instead: Move the shared code into a package under packages\//);
@@ -235,18 +287,22 @@ describe("rule 3: line-module-import", () => {
     );
   });
 
-  it("does not flag connectors/linear as a LINE module, but flags nested connectors/line/* subpaths", () => {
+  it("does not flag connectors/linear as a LINE module, but flags nested connectors/line/* and owner-line/* subpaths", () => {
     withFixture(
       {
         "apps/api/src/linear-only.ts": 'import { issue } from "./connectors/linear";\nimport { sub } from "./connectors/linear/client";\n',
         "apps/api/src/line-subpath.ts": 'import { helper } from "./connectors/line/signing";\n',
+        "apps/api/src/owner-line-subpath.ts": 'const mod = await import("./owner-line/helper", { with: { type: "json" } });\n',
       },
       (dir) => {
         const res = checkBorders(dir, EMPTY_EXCEPTIONS);
         assert.equal(res.ok, false);
         assert.deepEqual(
           res.violations.map((v) => [v.file, v.rule]),
-          [["apps/api/src/line-subpath.ts", "line-module-import"]],
+          [
+            ["apps/api/src/line-subpath.ts", "line-module-import"],
+            ["apps/api/src/owner-line-subpath.ts", "line-module-import"],
+          ],
         );
       },
     );
