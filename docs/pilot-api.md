@@ -1149,7 +1149,14 @@ Under the admin gate, as an exact `ADMIN_METHODS` entry. The body is `{ tenant, 
   - `{ kind: "price_sheet", topic }`: a price list of what the topic names, 1 to 500 characters once trimmed, which Ton writes as
     a sheet from the topic and the facts the owner confirmed, and keeps privately in the Library the same way.
 
-A reply is Nam's job, a post and a page Pim's, and a summary, an append and a price list Ton's. A job asked of another member is passed to the member whose job
+A reply is Nam's job, a post and a page Pim's, and a summary, an append and a price list Ton's. The six kinds live in
+`@manut/shop-jobs` (item 399), which binds each kind's input shape, `@manut/member-grants` capability, output token cap,
+output form (`draft`, `file` or `rows`), start surfaces (`books_sheet` is not startable from a chat), and activity icon
+without naming any member. Every worker task created by the runner stamps an immutable `sheet` (`JobSheetV1`, `v: 1`)
+with its kind, input, output form, capabilities, per-job satang cap (`null` for workspace cap only), place (`"api"`),
+and starter (`AuditActor["kind"]`); tasks created before item 399 carry no `sheet` and read as before, readers refuse
+newer or malformed sheet versions rather than guessing, and `GET /v1/tasks` omits `sheet` alongside `objective` for
+helpers on chat-asked jobs so private owner words never leak. A job asked of another member is passed to the member whose job
 it is, and the answer says who did it.
 
 While the shop's team is paused (Pause everyone), nothing new starts: 409 `team_paused`. A member the shop's template

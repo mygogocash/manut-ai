@@ -14,6 +14,7 @@
 /// asks for the month again instead. A job still running is refused `running` (stop it first), and the switches, the shop's
 /// consent, Pause everyone and a member the template left off hold it back as they hold back any job.
 
+import { SHOP_JOBS } from "@manut/shop-jobs";
 import { readJsonBody } from "./body";
 import type { JobFlags, JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";
@@ -92,9 +93,10 @@ export async function jobsRedoRoute(request: Request, url: URL, env: JobsRedoEnv
   if (entry.ending.state === "running" || entry.ending.state === "awaiting_owner" || actions.includes("dispatching")) {
     return json({ error: "running" }, 409);
   }
-  // Ton's append calls no model and its rows are the shop's own, so a note has nothing to change: the owner asks for the month
-  // again. A reply made before its task kept the message id (item 238g2) and that failed before any draft cannot be rebuilt, so it is not done again either.
-  if (entry.job === "books_sheet" || job === null || job.kind === "books_sheet") {
+  // A job whose register row sets maxOutputTokens to 0 (Ton's append) calls no model, so a note has nothing to change: the
+  // owner asks for the month again. A reply made before its task kept the message id (item 238g2) and that failed before any
+  // draft cannot be rebuilt, so it is not done again either.
+  if (job === null || SHOP_JOBS[entry.job].maxOutputTokens === 0 || SHOP_JOBS[job.kind].maxOutputTokens === 0) {
     return json({ error: "not_redoable" }, 409);
   }
 

@@ -30,6 +30,7 @@
     "@manut/preview-command": "workspace:*",
     "@manut/remote-channel": "workspace:*",
     "@manut/routine-rules": "workspace:*",
+    "@manut/shop-jobs": "workspace:*",
     "@manut/shop-memory": "workspace:*",
     "@manut/ui-kit": "workspace:*",
     "@manut/voice": "workspace:*",

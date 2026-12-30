@@ -3,6 +3,11 @@
 // from `task-object.ts` so the class file is not also the file everything else reads the shapes from (rfc7a: moved
 // out of it unchanged; `task-object.ts` still exports each name it exported before).
 import type { ApprovalRecord, DecideResult } from "@manut/approval-core";
+import type { JobSheetV1 as ShopJobSheetV1 } from "@manut/shop-jobs";
+import type { AuditActor } from "./audit-log";
+
+/// The versioned job sheet kept on a worker task (item 399), bound to the audit log's own `AuditActor["kind"]`.
+export type JobSheetV1 = ShopJobSheetV1<AuditActor["kind"]>;
 
 export type TaskCriterionJSON = {
   id: string;
@@ -30,6 +35,10 @@ export type TaskRecordJSON = {
   /// objective holds otherwise. Never trusted from the client body (see PUT), and kept with the title and the objective by
   /// every later write of the task.
   asked?: { messageId?: string };
+  /// The versioned sheet the worker runner gave this task when creating it (item 399). Absent on tasks made before item 399,
+  /// which continue to read from their title and objective. Never trusted from a client body (see PUT), and preserved across
+  /// every later write of the task.
+  sheet?: JobSheetV1;
   /// Owning company, stamped by the worker after it verifies membership and
   /// grants — never trusted from the client body (see PUT). Absent on tasks
   /// outside any company, which keep tenant-only isolation.
