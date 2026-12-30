@@ -54,7 +54,7 @@ import { buildBuddyChat, hasUnstartedMark, type ChatAttached, type ChatFile, typ
 import { isCharacterId, sanitizeCharacter, type CharacterProfile } from "@manut/character-agents";
 // The app's one masker for keys (item 113 and item 121), the package the desktop and its shell's twin read too, so a key is
 // masked the same way on every surface.
-import { maskSecrets } from "@manut/mask-secrets";
+import { createStreamMasker, maskSecrets } from "@manut/mask-secrets";
 import { emptyState } from "@manut/shop-memory";
 import { readWorkspaceAnswerStyle } from "./answer-style";
 import { sha256Hex } from "./auth";
@@ -85,10 +85,10 @@ import {
 } from "./chat-store";
 import { usableFacts } from "./memory";
 import type { ChatAttachment } from "./model-attachment";
-import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
+import { callModel, callModelNamed, streamModel, type ModelCallResult, type ModelGatewayEnv, type ModelStream } from "./model-gateway";
 import { isCharacterMemberId, NO_MEMBER, type ModelMember } from "./model-members";
 import { isRequestKey } from "./model-meter";
-import { gatewaySettings, MODEL_PRICES, priceOf } from "./model-price";
+import { ceilSatang, gatewaySettings, MODEL_PRICES, priceOf } from "./model-price";
 import type { ModelProvider } from "./model-provider";
 import { bearer, callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
 import { OWNER_SESSION } from "./owner-session";
@@ -96,8 +96,14 @@ import { tenantCall } from "./tenant-data";
 
 export type ChatEnv = PeopleEnv & ModelGatewayEnv;
 export type ChatFlags = () => Promise<{ buddyChat: boolean }>;
-/// The gateway's call and the clock, for tests, as `callModel` takes them. The Worker passes neither.
-export type ChatOptions = { provider?: ModelProvider; now?: () => number };
+/// The gateway's call, clock, background waitUntil hook, and stream timers. In production the Worker passes only `waitUntil`.
+export type ChatOptions = {
+  provider?: ModelProvider;
+  now?: () => number;
+  waitUntil?: (work: Promise<unknown>) => void;
+  idleMs?: number;
+  continueTimeoutMs?: number;
+};
 
 /// Buddy's model on the API: the gateway's cheapest (docs/model-gateway.md, "The price table").
 export const CHAT_MODEL = "claude-haiku-5-5";
@@ -109,6 +115,7 @@ const TITLE_MAX_OUTPUT_TOKENS = 64;
 const TITLE_MATERIAL_PART_CHARS = 1_500;
 
 const CHAT_MESSAGES_PATH = "/v1/chat/messages";
+const CHAT_STOP_PATH = "/v1/chat/stop";
 const CHAT_THREADS_PATH = "/v1/chat/threads";
 const CHAT_COMPANION_PATH = "/v1/chat/companion";
 const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
@@ -149,6 +156,68 @@ const LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
 const ANSWERED = new Set([200, 404, 409, 429]);
 /// Every chat answer holds the owner's words or Buddy's, so no browser or proxy keeps a copy.
 const NO_STORE = { "cache-control": "no-store" };
+const REQUEST_ID_HEADER = "x-manut-request-id";
+const NDJSON_MEDIA_TYPE = "application/x-ndjson";
+const NDJSON_CONTENT_TYPE = "application/x-ndjson; charset=utf-8";
+const STREAM_RESPONSE_HEADERS = {
+  "content-type": NDJSON_CONTENT_TYPE,
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  vary: "Accept",
+};
+/// How long an in-flight stream continues in the background after the client disconnects without pressing Stop.
+const CONTINUE_AFTER_CLOSE_MS = 25_000;
+const STOP_REASON_RE = /^[a-z_]{1,32}$/;
+const Q_VALUE_RE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
+const utf8 = new TextEncoder();
+/// Active streamed chat turns in this Worker isolate, keyed by `${shop}\0${requestId}`, so an explicit Stop landing in
+/// the same isolate aborts the upstream provider call immediately.
+const ACTIVE_STREAMS = new Map<string, () => void>();
+
+/// Whether `request` explicitly asks for `application/x-ndjson` with positive quality (`q > 0`).
+/// Never matches wildcards (`*/*`, `application/*`) or `q=0`.
+function wantsNdjson(request: Request): boolean {
+  const header = request.headers.get("accept");
+  if (!header) return false;
+  for (const rawRange of header.split(",")) {
+    const parts = rawRange.split(";");
+    const media = parts[0]?.trim().toLowerCase();
+    if (media !== NDJSON_MEDIA_TYPE) continue;
+    let q = 1;
+    let seenQ = false;
+    let valid = true;
+    for (const rawParam of parts.slice(1)) {
+      const eq = rawParam.indexOf("=");
+      if (eq < 0) {
+        valid = false;
+        break;
+      }
+      const key = rawParam.slice(0, eq).trim().toLowerCase();
+      const val = rawParam.slice(eq + 1).trim();
+      if (key === "q") {
+        if (seenQ || !Q_VALUE_RE.test(val)) {
+          valid = false;
+          break;
+        }
+        seenQ = true;
+        q = Number(val);
+      }
+    }
+    if (valid && q > 0) return true;
+  }
+  return false;
+}
+
+/// Validates the optional `X-Manut-Request-Id` header fail-closed.
+function requestIdHeader(request: Request): { ok: true; value: string | null } | { ok: false } {
+  const raw = request.headers.get(REQUEST_ID_HEADER);
+  if (raw === null) return { ok: true, value: null };
+  return isRequestKey(raw) ? { ok: true, value: raw } : { ok: false };
+}
+
+function validStopReason(reason: string | null | undefined, fallback: string): string {
+  return typeof reason === "string" && STOP_REASON_RE.test(reason) ? reason : fallback;
+}
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return Response.json(data, { status, headers: { ...NO_STORE, ...headers } });
@@ -313,6 +382,7 @@ export async function chatRoute(request: Request, url: URL, env: ChatEnv, flags:
   Promise<Response | null> {
   if (!isChatPath(url.pathname)) return null;
   const removing = [CHAT_REMOVE_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH].includes(url.pathname);
+  const stopping = url.pathname === CHAT_STOP_PATH;
   const pinning = url.pathname === CHAT_PIN_PATH;
   const renaming = url.pathname === CHAT_RENAME_PATH;
   const titling = url.pathname === CHAT_TITLE_PATH;
@@ -320,13 +390,14 @@ export async function chatRoute(request: Request, url: URL, env: ChatEnv, flags:
   // Static thread action paths are never read as a thread id.
   const threadMatch = removing || pinning || renaming || titling ? null : THREAD_PATH.exec(url.pathname);
   const reading = url.pathname === CHAT_THREADS_PATH || url.pathname === CHAT_COMPANION_PATH;
-  if (url.pathname !== CHAT_MESSAGES_PATH && !reading && !removing && !pinning && !renaming && !titling && !modelChoice && !threadMatch) {
+  if (url.pathname !== CHAT_MESSAGES_PATH && !stopping && !reading && !removing && !pinning && !renaming && !titling && !modelChoice && !threadMatch) {
     return json({ error: "not_found" }, 404);
   }
   const caller = await callerOf(request, env);
   if (caller instanceof Response) return caller;
   if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
   if (url.pathname === CHAT_MESSAGES_PATH) return sendMessage(request, url, env, flags, caller, options);
+  if (stopping) return stopMessage(request, url, env, caller);
   if (reading) return listThreads(request, url, env, flags, caller.shop, url.pathname === CHAT_COMPANION_PATH ? "companion" : "threads");
   if (removing) return removeThread(request, url, env, caller);
   if (pinning) return pinThread(request, url, env, caller);
@@ -358,6 +429,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (queryNamesSession(url) || url.search !== "") return json({ error: "invalid_request" }, 400);
+  const parsedRequestId = requestIdHeader(request);
+  if (!parsedRequestId.ok) return json({ error: "invalid_request" }, 400);
+  const clientRequestId = parsedRequestId.value;
   const parsed = await readJsonBody<unknown>(request, MESSAGE_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   const body = parsed.value;
@@ -453,13 +527,7 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   const modelRequest = media === undefined ? built.request : { ...built.request,
     messages: built.request.messages.map((one, index, all) => index === all.length - 1 ? { ...one, attachment: media.attachment } : one) };
   const member: ModelMember = character && isCharacterMemberId(character.id) ? character.id : "manut";
-  const answered = await callModel(env, caller.shop, "manut_chat", member, modelRequest, options);
-  if (!answered.ok) return gatewayRefusal(answered);
-
-  // What is kept of the message: the owner's words alone, masked, with the title of the conversation they were sent on from if
-  // they were, and, if a note went with it, only that it did. The note is not kept anywhere. Why the app started nothing for the
-  // words is kept when there is something to say of it in a later turn.
-  const kept = await chatWrite(env, caller.shop, "/chat/commit", {
+  const commitBase: Record<string, unknown> = {
     thread,
     owner: maskSecrets(text),
     ...(sentOnFrom !== undefined ? { sentOnFrom } : {}),
@@ -470,10 +538,43 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
       : {}),
     sentAtMs,
     seenAtMs,
+    model,
+    actor: ownerActor(caller),
+  };
+
+  // Text & text-file turns with explicit `Accept: application/x-ndjson` stream over NDJSON.
+  // Media attachments (images & PDFs) and callers without `application/x-ndjson` stay on synchronous JSON.
+  if (wantsNdjson(request) && media === undefined) {
+    return streamMessage({
+      request,
+      env,
+      caller,
+      member,
+      model,
+      modelRequest,
+      clientRequestId,
+      seenAtMs,
+      commitBase,
+      options,
+    });
+  }
+
+  const answered = clientRequestId === null
+    ? await callModel(env, caller.shop, "manut_chat", member, modelRequest, options)
+    : await callModelNamed(env, caller.shop, "manut_chat", member, modelRequest, { ...options, requestKey: clientRequestId });
+  if (!answered.ok) {
+    if (answered.status === 409) return json({ error: "already_sent" }, 409, { vary: "Accept" });
+    return gatewayRefusal(answered);
+  }
+
+  // What is kept of the message: the owner's words alone, masked, with the title of the conversation they were sent on from if
+  // they were, and, if a note went with it, only that it did. The note is not kept anywhere. Why the app started nothing for the
+  // words is kept when there is something to say of it in a later turn.
+  const kept = await chatWrite(env, caller.shop, "/chat/commit", {
+    ...commitBase,
     answer: [...maskSecrets(answered.text)].slice(0, MAX_ANSWER_CHARS).join(""),
     stopReason: answered.stopReason,
     nowMs: Math.max(now(), seenAtMs),
-    actor: ownerActor(caller),
   }).catch(() => null);
   if (!kept || !ANSWERED.has(kept.status)) {
     await kept?.body?.cancel();
@@ -488,7 +589,306 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     messageViewToHistoryEntry(exchange.thread.id, exchange.message),
     messageViewToHistoryEntry(exchange.thread.id, exchange.answer, model),
   ].filter((e): e is Record<string, unknown> => e !== null);
-  return json({ ...exchange, entries, costSatang: answered.costSatang });
+  return json({ ...exchange, entries, costSatang: answered.costSatang }, 200, { vary: "Accept" });
+}
+
+type StreamMessageArgs = {
+  request: Request;
+  env: ChatEnv;
+  caller: Owner;
+  member: ModelMember;
+  model: string;
+  modelRequest: Parameters<typeof streamModel>[4];
+  clientRequestId: string | null;
+  seenAtMs: number;
+  commitBase: Record<string, unknown>;
+  options: ChatOptions;
+};
+
+/// Streams one chat answer as NDJSON (`start` -> `delta`* -> `done`) with incremental secret masking.
+/// Never wires `request.signal` directly into `streamModel`:
+/// - An explicit Stop (`POST /v1/chat/stop`) aborts the upstream provider call immediately and commits any non-empty
+///   masked partial with `stopReason: "stopped"`.
+/// - A closed client connection without Stop checks the shop's TenantObject RAM stop table ONCE; if Stop was not noted,
+///   the stream keeps running inside `waitUntil` for up to 25 seconds (injectable via `continueTimeoutMs`) so answers
+///   finishing in time save normally, and longer answers abort cleanly with `stopReason: "stream_timeout"`.
+async function streamMessage(args: StreamMessageArgs): Promise<Response> {
+  const { request, env, caller, member, model, modelRequest, clientRequestId, seenAtMs, commitBase, options } = args;
+  const now = options.now ?? Date.now;
+  const continueTimeoutMs = options.continueTimeoutMs ?? CONTINUE_AFTER_CLOSE_MS;
+  const waitUntil = options.waitUntil ?? ((work: Promise<unknown>) => {
+    void work;
+  });
+  const requestId = clientRequestId ?? `req-${crypto.randomUUID().replaceAll("-", "")}`;
+  const streamKey = `${caller.shop}\0${requestId}`;
+
+  if (ACTIVE_STREAMS.has(streamKey)) {
+    return json({ error: "already_sent" }, 409, { vary: "Accept" });
+  }
+
+  const modelAbort = new AbortController();
+  let explicitStop = false;
+  let timedOut = false;
+  let clientGone = false;
+  let streamDone = false;
+  let activeCall: ModelStream | null = null;
+  let continueTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopCheckPromise: Promise<boolean> | null = null;
+
+  const clearContinueTimer = () => {
+    if (continueTimer !== undefined) {
+      clearTimeout(continueTimer);
+      continueTimer = undefined;
+    }
+  };
+
+  const triggerExplicitStop = () => {
+    if (explicitStop) return;
+    explicitStop = true;
+    clearContinueTimer();
+    modelAbort.abort();
+    activeCall?.stop();
+  };
+
+  const checkStopInDo = async (): Promise<boolean> => {
+    const res = await chatWrite(env, caller.shop, "/chat/stop/check", { requestId }).catch(() => null);
+    if (!res || res.status !== 200) {
+      await res?.body?.cancel();
+      return false;
+    }
+    const data = (await res.json().catch(() => null)) as { stopped?: unknown } | null;
+    return data?.stopped === true;
+  };
+
+  const onClientDisconnected = () => {
+    if (clientGone) return;
+    clientGone = true;
+    if (explicitStop || streamDone) return;
+    stopCheckPromise ??= checkStopInDo();
+    void stopCheckPromise.then((stoppedInDo) => {
+      if (streamDone) return;
+      if (stoppedInDo || explicitStop) {
+        triggerExplicitStop();
+        return;
+      }
+      if (continueTimer === undefined) {
+        continueTimer = setTimeout(() => {
+          continueTimer = undefined;
+          if (streamDone || explicitStop) return;
+          timedOut = true;
+          modelAbort.abort();
+          activeCall?.stop();
+        }, continueTimeoutMs);
+      }
+    });
+  };
+
+  const releaseActive = () => {
+    if (ACTIVE_STREAMS.get(streamKey) === triggerExplicitStop) {
+      ACTIVE_STREAMS.delete(streamKey);
+    }
+  };
+
+  ACTIVE_STREAMS.set(streamKey, triggerExplicitStop);
+  request.signal.addEventListener("abort", onClientDisconnected, { once: true });
+  if (request.signal.aborted) onClientDisconnected();
+
+  const opened = await streamModel(env, caller.shop, "manut_chat", member, modelRequest, {
+    ...(options.provider ? { provider: options.provider } : {}),
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
+    requestKey: requestId,
+    signal: modelAbort.signal,
+  });
+
+  if (!opened.ok) {
+    streamDone = true;
+    clearContinueTimer();
+    request.signal.removeEventListener("abort", onClientDisconnected);
+    releaseActive();
+    if (opened.status === 409) return json({ error: "already_sent" }, 409, { vary: "Accept" });
+    if (explicitStop && (opened.status === 502 || opened.status === 503)) {
+      const startFrame = JSON.stringify({ type: "start", requestId, model, seenAt: new Date(seenAtMs).toISOString() });
+      const doneFrame = JSON.stringify({ type: "done", outcome: "stopped", committed: false, model, costSatang: null });
+      return new Response(`${startFrame}\n${doneFrame}\n`, { status: 200, headers: STREAM_RESPONSE_HEADERS });
+    }
+    return gatewayRefusal(opened);
+  }
+
+  activeCall = opened.stream;
+  // If an explicit Stop or background timeout fired between streamModel resolving and assigning activeCall, enforce it now.
+  if (explicitStop || timedOut) activeCall.stop();
+
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let closed = false;
+
+  const closeStream = () => {
+    if (closed) return;
+    closed = true;
+    try {
+      controller.close();
+    } catch {
+      // Downstream already closed or cancelled.
+    }
+  };
+
+  const emit = (frame: Record<string, unknown>) => {
+    if (closed || clientGone) return;
+    try {
+      controller.enqueue(utf8.encode(`${JSON.stringify(frame)}\n`));
+    } catch {
+      closed = true;
+      onClientDisconnected();
+    }
+  };
+
+  const readable = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      controller = ctrl;
+    },
+    cancel() {
+      closed = true;
+      onClientDisconnected();
+    },
+  });
+
+  emit({ type: "start", requestId, model, seenAt: new Date(seenAtMs).toISOString() });
+
+  const runStream = async (): Promise<void> => {
+    const call = opened.stream;
+    const masker = createStreamMasker();
+    let fullRaw = "";
+    try {
+      for await (const chunk of call.text) {
+        fullRaw += chunk;
+        const safe = masker.push(chunk);
+        if (safe !== "" && !explicitStop) emit({ type: "delta", text: safe });
+      }
+      const end = await call.ended;
+      clearContinueTimer();
+
+      const stoppedByUser = explicitStop;
+      const stoppedByTimeout = !stoppedByUser && timedOut;
+      let doneOutcome: "done" | "stopped" | "stream_timeout" | "cut" | "error";
+      let commitStopReason: string;
+      if (end.outcome === "done") {
+        doneOutcome = "done";
+        commitStopReason = validStopReason(end.stopReason, "end_turn");
+      } else if (stoppedByUser) {
+        doneOutcome = "stopped";
+        commitStopReason = "stopped";
+      } else if (stoppedByTimeout) {
+        doneOutcome = "stream_timeout";
+        commitStopReason = "stream_timeout";
+      } else if (end.outcome === "cut") {
+        doneOutcome = "cut";
+        commitStopReason = "cut";
+      } else if (end.outcome === "stopped") {
+        doneOutcome = "stopped";
+        commitStopReason = "stopped";
+      } else {
+        doneOutcome = "error";
+        commitStopReason = "stream_error";
+      }
+
+      // Emit any held tail from the streaming masker on normal completion. On explicit Stop or background timeout,
+      // avoid trailing deltas after stop; the terminal `done` frame carries the authoritative saved answer.
+      if (doneOutcome === "done" || doneOutcome === "cut" || doneOutcome === "error") {
+        const tail = masker.flush();
+        if (tail !== "") emit({ type: "delta", text: tail });
+      }
+
+      const finalMasked = [...maskSecrets(fullRaw)].slice(0, MAX_ANSWER_CHARS).join("");
+      const costSatang = end.costMillisatang === null ? null : ceilSatang(end.costMillisatang);
+      const shouldCommit = doneOutcome === "done" || finalMasked.trim() !== "";
+
+      if (!shouldCommit) {
+        emit({ type: "done", outcome: doneOutcome, committed: false, model, costSatang });
+        return;
+      }
+
+      const kept = await chatWrite(env, caller.shop, "/chat/commit", {
+        ...commitBase,
+        answer: finalMasked,
+        stopReason: commitStopReason,
+        nowMs: Math.max(now(), seenAtMs),
+      }).catch(() => null);
+
+      if (!kept || !ANSWERED.has(kept.status)) {
+        await kept?.body?.cancel();
+        emit({ type: "done", outcome: doneOutcome, committed: false, model, costSatang, error: "chat_unavailable" });
+        return;
+      }
+      if (kept.status !== 200) {
+        const refusal = (await kept.json().catch(() => null)) as { error?: unknown } | null;
+        emit({
+          type: "done",
+          outcome: doneOutcome,
+          committed: false,
+          model,
+          costSatang,
+          error: typeof refusal?.error === "string" ? refusal.error : "commit_refused",
+        });
+        return;
+      }
+      const exchange = await kept.json<{ thread: ThreadView; message: MessageView; answer: MessageView }>();
+      const entries = [
+        messageViewToHistoryEntry(exchange.thread.id, exchange.message),
+        messageViewToHistoryEntry(exchange.thread.id, exchange.answer, model),
+      ].filter((e): e is Record<string, unknown> => e !== null);
+      emit({
+        type: "done",
+        outcome: doneOutcome,
+        committed: true,
+        model,
+        ...exchange,
+        entries,
+        costSatang,
+      });
+    } catch {
+      call.stop();
+      await call.ended.catch(() => undefined);
+      emit({ type: "done", outcome: "error", committed: false, model, costSatang: null, error: "stream_error" });
+    } finally {
+      streamDone = true;
+      clearContinueTimer();
+      request.signal.removeEventListener("abort", onClientDisconnected);
+      releaseActive();
+      closeStream();
+    }
+  };
+
+  waitUntil(runStream());
+  return new Response(readable, { status: 200, headers: STREAM_RESPONSE_HEADERS });
+}
+
+/// `POST /v1/chat/stop` with exactly `{ requestId }`: stops an active streamed chat answer for the owner's shop.
+/// Records the stop in the shop's TenantObject in-memory RAM table first (so a Stop landing in another Worker isolate
+/// still reaches the owning stream on disconnect), then immediately aborts the local in-isolate controller if active here.
+async function stopMessage(request: Request, url: URL, env: ChatEnv, caller: Owner): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (queryNamesSession(url) || url.search !== "") return json({ error: "invalid_request" }, 400);
+  const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+  if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+  const body = parsed.value;
+  if (!isRecord(body) || !hasExactly(body, ["requestId"]) || !isRequestKey(body.requestId)) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const shop = await shopOf(env, caller.shop);
+  if (shop instanceof Response) return shop;
+  if (!shop) return json({ error: "not_found" }, 404);
+  const requestId = body.requestId;
+  const noted = await chatWrite(env, caller.shop, "/chat/stop", { requestId }).catch(() => null);
+  const notedOk = noted?.status === 200;
+  await noted?.body?.cancel();
+  const localStop = ACTIVE_STREAMS.get(`${caller.shop}\0${requestId}`);
+  let delivered = false;
+  if (localStop) {
+    localStop();
+    delivered = true;
+  }
+  if (!notedOk && !delivered) return json({ error: "chat_unavailable" }, 503);
+  return json({ ok: true, delivered });
 }
 
 /// The model Buddy answers this shop with (item 238i): the owner's choice when it is one the gateway still prices, else the
@@ -617,8 +1017,10 @@ async function readThread(request: Request, url: URL, env: ChatEnv, tenant: stri
 }
 
 function historyEndedOf(stopReason: string | undefined): HistoryEnded {
-  if (stopReason === "max_tokens") return "cut";
-  if (stopReason === "refusal") return "failed";
+  if (stopReason === "max_tokens" || stopReason === "stopped" || stopReason === "stream_timeout" || stopReason === "cut") {
+    return "cut";
+  }
+  if (stopReason === "refusal" || stopReason === "stream_error") return "failed";
   return "whole";
 }
 
@@ -653,6 +1055,7 @@ export function messageViewToHistoryEntry(chatId: string, m: MessageView, modelN
         text: m.text,
         ...(!isOwner ? { ended: historyEndedOf(m.stopReason) } : {}),
       };
+  const resolvedModel = modelName ?? m.model;
   const entry: HistoryEntryV1 = {
     v: HISTORY_VERSION,
     id: `${chatId}/${m.id}`,
@@ -662,7 +1065,7 @@ export function messageViewToHistoryEntry(chatId: string, m: MessageView, modelN
     place: "cloud",
     by,
     what,
-    ...(!isOwner && !isJobOnly && modelName ? { model: { road: "manut", maker: modelMakerOf(modelName), name: modelName } } : {}),
+    ...(!isOwner && !isJobOnly && resolvedModel ? { model: { road: "manut", maker: modelMakerOf(resolvedModel), name: resolvedModel } } : {}),
   };
   return encodeHistoryEntry(entry);
 }

@@ -11,7 +11,7 @@ import { FEED_CLOSE, ShopFeed } from "./feed";
 import type { AttentionItem } from "./inbound";
 import { memoryTenantRoute, wipeMemoryTenant } from "./memory-store";
 import { nextNoticeAt, noticesUnsent, sendCapNotices } from "./model-alerts";
-import { holdsExpired, modelTenantRoute, nextSweepAt, sweepExpiredHolds, wipeModelTenant } from "./model-meter";
+import { holdsExpired, isRequestKey, modelTenantRoute, nextSweepAt, sweepExpiredHolds, wipeModelTenant } from "./model-meter";
 import { ownerLineTenantRoute } from "./owner-line-store";
 import { peopleTenantRoute, wipePeopleTenant } from "./people-store";
 import { pilotTenantRoute, wipePilotTenant } from "./pilot-store";
@@ -63,6 +63,9 @@ const MAX_ATTENTION_ITEMS = 200;
 /// within about seven hours, so this many recent ids covers both with room
 /// to spare for one tenant's sandbox workspace.
 const MAX_REMEMBERED_DELIVERIES = 1000;
+/// In-memory Stop markers for active chat streams live in Durable Object RAM for two minutes (zero storage writes).
+const CHAT_STOP_TTL_MS = 2 * 60 * 1000;
+const MAX_CHAT_STOPS = 1_000;
 
 /// Per-tenant state: cloud-work consent, the task index for export and
 /// deletion, the approval lookup that says which task holds each approval
@@ -114,6 +117,10 @@ export class TenantObject extends DurableObject {
   /// The tenants whose backfill has a step running now. A second read while one runs leaves it to finish rather than
   /// read the same tasks again; the step's own check of its place keeps two steps from both writing either way.
   private readonly backfilling = new Set<string>();
+
+  /// In-memory Stop markers for streaming chat turns, keyed by `${tenant}\0${requestId}` -> expiry epoch ms.
+  /// Kept strictly in RAM so cross-isolate Stop works with zero DO storage writes and zero migrations.
+  private readonly chatStops = new Map<string, number>();
 
   /// The model gateway's two jobs: the sweep, which charges every reservation
   /// nothing settled in time as abandoned (model-meter.ts), and sending the
@@ -314,6 +321,9 @@ export class TenantObject extends DurableObject {
     // this object's own, costs no call, and happens only once the write committed: a refusal, an admit or an approval step
     // pings nothing, nor does a job whose line was there already (200, where one just written is 201). A pin set or cleared
     // pings too (item 343), so the person's other device moves the chat in or out of its Pinned section.
+    if (url.pathname === "/chat/stop" || url.pathname === "/chat/stop/check") {
+      return this.chatStopRoute(request, url);
+    }
     if (url.pathname.startsWith("/chat/")) {
       const response = await chatTenantRoute(this.ctx.storage, request, url);
       const shown = url.pathname === "/chat/jobs/keep" ? response.status === 201
@@ -384,6 +394,41 @@ export class TenantObject extends DurableObject {
       return Response.json({ tombstone: tombstone ?? null });
     }
     return new Response("Method Not Allowed", { status: 405 });
+  }
+
+  /// `POST /chat/stop` and `POST /chat/stop/check` with `{ tenant, requestId }` and `x-chat: 1`:
+  /// records or queries an explicit Stop for an active chat stream in DO RAM (2-minute TTL, zero storage writes).
+  private async chatStopRoute(request: Request, url: URL): Promise<Response> {
+    if (request.headers.get("x-chat") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    if (request.method !== "POST") return Response.json({ error: "not_found" }, { status: 404 });
+    const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const body = parsed.value;
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const record = body as Record<string, unknown>;
+    const own = Object.keys(record);
+    if (own.length !== 2 || !isValidTenant(record.tenant) || !isRequestKey(record.requestId)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const now = Date.now();
+    for (const [k, exp] of this.chatStops) {
+      if (exp <= now) this.chatStops.delete(k);
+    }
+    const key = `${record.tenant}\0${record.requestId}`;
+    if (url.pathname === "/chat/stop") {
+      this.chatStops.delete(key);
+      this.chatStops.set(key, now + CHAT_STOP_TTL_MS);
+      while (this.chatStops.size > MAX_CHAT_STOPS) {
+        const oldest = this.chatStops.keys().next().value;
+        if (oldest === undefined) break;
+        this.chatStops.delete(oldest);
+      }
+      return Response.json({ ok: true });
+    }
+    const exp = this.chatStops.get(key);
+    return Response.json({ stopped: exp !== undefined && exp > now });
   }
 
   /// `POST /feed/ticket`, a ticket the Worker minted for a session it checked (feed.ts `mintTicket`); `GET /feed`, the
@@ -653,7 +698,11 @@ export class TenantObject extends DurableObject {
       wipeSuggestionsTenant(this.ctx.storage, wipedTenant);
     });
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from
-    // its next read.
+    // its next read. Clear any in-memory chat stop markers for the wiped tenant as well.
+    const stopPrefix = `${wipedTenant}\0`;
+    for (const key of this.chatStops.keys()) {
+      if (key.startsWith(stopPrefix)) this.chatStops.delete(key);
+    }
     this.feed.closeAll(FEED_CLOSE.shopDeleted, "shop_deleted");
     // Nothing the wipe left has work for the alarm, so it is cleared rather than left to wake for nothing.
     await this.arm();

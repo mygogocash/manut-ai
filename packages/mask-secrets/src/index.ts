@@ -596,3 +596,11 @@ export function showCommand(command: string): ShownCommand {
 export function maskCommand(text: string): string {
   return showCommand(text).text;
 }
+
+export {
+  auditStreamMaskerSpec,
+  createStreamMasker,
+  STREAM_MASK_HOLD_MAX,
+  type StreamMasker,
+  type StreamMaskerSpec,
+} from "./stream";

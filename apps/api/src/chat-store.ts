@@ -219,6 +219,8 @@ type MessageRecord = {
   text: string;
   at: number;
   stopReason?: string;
+  /// A message of Buddy's only: the priced model id that produced it.
+  model?: string;
   /// An owner's message only: the title of the conversation its words were sent on from.
   sentOnFrom?: string;
   /// An owner's message only: it went with Manut AI's note to Buddy (the note itself is not kept).
@@ -247,6 +249,7 @@ export type MessageView = {
   text: string;
   at: string;
   stopReason?: string;
+  model?: string;
   sentOnFrom?: string;
   noted?: true;
   file?: { name: string; chars: number } | KeptMediaFile;
@@ -311,6 +314,7 @@ function threadView(thread: ThreadRecord): ThreadView {
 function messageView(message: MessageRecord): MessageView {
   return { id: message.id, from: message.from, text: message.text, at: iso(message.at),
     ...(message.stopReason !== undefined ? { stopReason: message.stopReason } : {}),
+    ...(message.model !== undefined ? { model: message.model } : {}),
     ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
     ...(message.noted === true ? { noted: true as const } : {}),
     ...(message.file !== undefined ? { file: fileView(message.file) } : {}),
@@ -907,6 +911,8 @@ type Exchange = {
   answer: string;
   /// How Buddy's answer ended. A job's line is no answer of a model's, and has none.
   stopReason?: string;
+  /// Priced model id that produced Buddy's answer. Omitted for job-only entries and older records.
+  model?: string;
   /// The job the owner's words were given to the team as, in place of an answer (item 383c1).
   job?: KeptJob;
   /// Why the app started nothing for the owner's words, when it read them first (item 383c2).
@@ -927,7 +933,7 @@ const isOwnerText = (text: unknown): text is string =>
 /// times), and why the app started nothing for the words if it read them first (`unstarted`, a press's end that is no refusal).
 /// Null for anything else.
 function keptExchange(body: Record<string, unknown>): Exchange | null {
-  const { owner, sentOnFrom, noted, file, sentAtMs, seenAtMs, answer, stopReason, press, nowMs } = body;
+  const { owner, sentOnFrom, noted, file, sentAtMs, seenAtMs, answer, stopReason, model, press, nowMs } = body;
   const unstarted = body.unstarted === undefined ? undefined : jobEndOf(body.unstarted);
   if (unstarted === null || (unstarted && !("unclear" in unstarted))) return null;
   if (press !== undefined && (!isRequestKey(press) || unstarted === undefined)) return null;
@@ -937,11 +943,13 @@ function keptExchange(body: Record<string, unknown>): Exchange | null {
   if (file !== undefined && !isKeptFile(file)) return null;
   if (typeof answer !== "string" || [...answer].length > MAX_ANSWER_CHARS) return null;
   if (typeof stopReason !== "string" || !STOP_REASON.test(stopReason)) return null;
+  if (model !== undefined && (typeof model !== "string" || priceOf(model) === null)) return null;
   if (!isTime(sentAtMs) || !isTime(nowMs) || sentAtMs > nowMs) return null;
   if (seenAtMs !== undefined && (!isTime(seenAtMs) || seenAtMs < sentAtMs || seenAtMs > nowMs)) return null;
   return { owner, ...(sentOnFrom !== undefined ? { sentOnFrom } : {}), ...(noted === true ? { noted } : {}),
     ...(file !== undefined ? { file: isMediaFile(file) ? keptMedia(file) : { name: file.name, text: file.text } } : {}), sentAtMs,
-    ...(seenAtMs !== undefined ? { seenAtMs } : {}), answer, stopReason, ...(unstarted ? { unstarted } : {}),
+    ...(seenAtMs !== undefined ? { seenAtMs } : {}), answer, stopReason,
+    ...(model !== undefined ? { model } : {}), ...(unstarted ? { unstarted } : {}),
     ...(press !== undefined ? { press } : {}), nowMs };
 }
 
@@ -980,7 +988,9 @@ function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exch
     ...(kept.file ? { file: kept.file } : {}), ...(kept.seenAtMs !== undefined ? { seenAt: kept.seenAtMs } : {}),
     ...(unstarted ? { unstarted } : {}) };
   const buddys: MessageRecord = { id: `m${thread.next + 1}`, from: "buddy", text: kept.answer, at: kept.nowMs,
-    ...(kept.stopReason !== undefined ? { stopReason: kept.stopReason } : {}), ...(kept.job ? { job: kept.job } : {}) };
+    ...(kept.stopReason !== undefined ? { stopReason: kept.stopReason } : {}),
+    ...(kept.model !== undefined ? { model: kept.model } : {}),
+    ...(kept.job ? { job: kept.job } : {}) };
   kv.put(keys.message(tenant, thread.id, thread.next), mine);
   kv.put(keys.message(tenant, thread.id, thread.next + 1), buddys);
   if (kept.job) kv.put(keys.jobLine(tenant, kept.job.taskId), { thread: thread.id, n: thread.next } satisfies JobLine);
