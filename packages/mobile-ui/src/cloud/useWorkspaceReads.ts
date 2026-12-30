@@ -215,7 +215,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   const [threads, setThreads] = useState<Part<CloudThread[]>>({ state: "none" });
   const [threadsHasMore, setThreadsHasMore] = useState(false);
   const [threadsLoadingMore, setThreadsLoadingMore] = useState(false);
-  const threadsLoadingMoreRef = useRef(false);
+  const threadsLoadingMoreRef = useRef<number | null>(null);
   const threadsPageRef = useRef<CloudThreadsPage | null>(null);
   // The workspace the parts below were last loaded for. On the render where the active workspace has just changed, the
   // stored parts are still the previous workspace's, so they are hidden until `load` has begun for the new one.
@@ -326,7 +326,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   const readThreads = useCallback(async (shop: string, mine: number, since: number = erasedNow()): Promise<boolean> => {
     const seq = ++threadsSeq.current;
     threadsPageRef.current = null;
-    threadsLoadingMoreRef.current = false;
+    threadsLoadingMoreRef.current = null;
     setThreadsHasMore(false);
     setThreadsLoadingMore(false);
     setThreads({ state: "loading" });
@@ -347,35 +347,42 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
 
   /** Loads the next page of task chats on scroll with bounded head-walk reconciliation when `orderRev` changes. */
   const moreThreads = useCallback(async (limit = THREADS_PAGE_SIZE): Promise<boolean> => {
-    if (!workspace || !owner || threadsLoadingMoreRef.current) return false;
+    if (!workspace || !owner || threadsLoadingMoreRef.current !== null) return false;
     const currentPage = threadsPageRef.current;
     if (!currentPage || currentPage.next === null) return false;
     const shop = workspace.id;
     const mine = generation.current;
     const seq = ++threadsSeq.current;
     const since = erasedNow();
-    threadsLoadingMoreRef.current = true;
+    endedOnce.current = false;
+    threadsLoadingMoreRef.current = seq;
     setThreadsLoadingMore(true);
-    const read = await fetchNextCloudThreadsPage(
-      currentPage,
-      async (page) => readAnswer(await client.threads(shop, page), taskThreadsPageOf),
-      limit,
-    );
-    if (!live.current || mine !== generation.current || seq !== threadsSeq.current || shopNow.current !== shop) {
-      threadsLoadingMoreRef.current = false;
-      return false;
+    const isCurrent = () => live.current && mine === generation.current && seq === threadsSeq.current && shopNow.current === shop;
+    try {
+      const read = await fetchNextCloudThreadsPage(
+        currentPage,
+        async (page) => {
+          if (!isCurrent()) return { ok: false, why: "failed" };
+          const result = await client.threads(shop, page);
+          if (!isCurrent()) return { ok: false, why: "failed" };
+          return readAnswer(result, taskThreadsPageOf);
+        },
+        limit,
+      );
+      if (!isCurrent()) return false;
+      setThreadsLoadingMore(false);
+      if (!read.ok) {
+        if (read.why === "ended") over();
+        return false;
+      }
+      threadsPageRef.current = read.value.page;
+      setThreadsHasMore(read.value.page.next !== null);
+      setThreads({ state: "ok", value: read.value.page.threads });
+      keep({ threads: read.value.page.threads }, since);
+      return true;
+    } finally {
+      if (threadsLoadingMoreRef.current === seq) threadsLoadingMoreRef.current = null;
     }
-    threadsLoadingMoreRef.current = false;
-    setThreadsLoadingMore(false);
-    if (!read.ok) {
-      if (read.why === "ended") over();
-      return false;
-    }
-    threadsPageRef.current = read.value.page;
-    setThreadsHasMore(read.value.page.next !== null);
-    setThreads({ state: "ok", value: read.value.page.threads });
-    keep({ threads: read.value.page.threads }, since);
-    return true;
   }, [client, workspace, owner, keep, over, erasedNow]);
 
   /** Reads only the chat list again (the drawer's Try again). The conversation and the box's unsent words are left alone,
@@ -434,7 +441,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     if (!workspace) {
       // No workspace (signed out): nothing read under the last one stays on screen.
       threadsPageRef.current = null;
-      threadsLoadingMoreRef.current = false;
+      threadsLoadingMoreRef.current = null;
       setThreadsHasMore(false);
       setThreadsLoadingMore(false);
       setThreads({ state: "none" });
@@ -450,7 +457,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     if (!owner) {
       // A helper's workspace has no conversations of its own to show: what an owner's workspace read stays off the screen.
       threadsPageRef.current = null;
-      threadsLoadingMoreRef.current = false;
+      threadsLoadingMoreRef.current = null;
       setThreadsHasMore(false);
       setThreadsLoadingMore(false);
       setThreads({ state: "none" });

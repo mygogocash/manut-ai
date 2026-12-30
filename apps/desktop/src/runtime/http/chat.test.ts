@@ -2283,4 +2283,26 @@ describe("a text file to Manut (item 238d)", () => {
     expect(afterMore.find((r) => r.thread === chatId(2))?.title).toBe("Promoted 2");
     expect(afterMore.map((r) => r.thread)).toEqual(expect.arrayContaining([chatId(5), chatId(4), chatId(3), chatId(2), chatId(1)]));
   });
+
+  it("drops stale rows() responses after forget() without repopulating conversations or cursors", async () => {
+    const gate = Promise.withResolvers<void>();
+    const { api, host } = await opened({}, (path) => (path === "/v1/chat/threads" ? gate.promise : null));
+    const chat = (host as unknown as {
+      chat: { rows(): Promise<{ thread: string }[]>; hasMoreRows(): boolean; forget(): void; knows(id: string): boolean };
+    }).chat;
+    api.on("GET", "/v1/chat/threads", {
+      status: 200,
+      json: {
+        threads: [{ id: chatId(9), title: "Leaked", createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString(), messageCount: 2 }],
+        next: `${String(NOW).padStart(15, "0")}:${chatId(9)}`,
+        orderRev: 1,
+      },
+    });
+    const inflight = chat.rows();
+    chat.forget();
+    gate.resolve();
+    expect(await inflight).toEqual([]);
+    expect(chat.knows(chatId(9))).toBe(false);
+    expect(chat.hasMoreRows()).toBe(false);
+  });
 });

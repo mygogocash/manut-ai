@@ -164,4 +164,84 @@ describe("mobile-ui chat list paging and head reconciliation (383f Phase 1)", ()
     expect(reset.value.page.threads.map((t) => t.id)).toEqual([idOf(99)]);
     expect(reset.value.page.orderRev).toBe(40);
   });
+
+  it("preserves descending id tie order across page boundaries and stops stale head walks on retryThreads", async () => {
+    const tieMs = Date.UTC(2026, 11, 5, 0, 0, 0);
+    // Page 1 has #4, #3 tied at tieMs; page 2 has #2, #1 tied at the SAME tieMs.
+    const merged = await fetchNextCloudThreadsPage(
+      {
+        threads: [
+          { id: idOf(4), title: "Chat 4", at: tieMs },
+          { id: idOf(3), title: "Chat 3", at: tieMs },
+        ],
+        next: cursorOf(3, tieMs),
+        orderRev: 5,
+      },
+      async () => ({
+        ok: true,
+        value: {
+          threads: [
+            { id: idOf(2), title: "Chat 2", at: tieMs },
+            { id: idOf(1), title: "Chat 1", at: tieMs },
+          ],
+          next: null,
+          orderRev: 5,
+        },
+      }),
+      2,
+    );
+    expect(merged.ok).toBe(true);
+    if (!merged.ok) return;
+    expect(merged.value.page.threads.map((t) => t.id)).toEqual([idOf(4), idOf(3), idOf(2), idOf(1)]);
+
+    // Stale moreThreads() abandoned by retryThreads() must abort its head walk and never unlock a newer moreThreads().
+    const gate = Promise.withResolvers<void>();
+    let morePageCalls = 0;
+    const transport: CloudTransport = {
+      async send(req): Promise<CloudAnswer> {
+        if (req.path === "/v1/web/chat/threads" && req.query?.before) {
+          morePageCalls += 1;
+          if (morePageCalls === 1) {
+            await gate.promise;
+            // Divergent orderRev would trigger a head walk if staleness were not checked.
+            return { status: 200, body: { threads: [], next: null, orderRev: 99 } };
+          }
+          return { status: 200, body: { threads: [wireThread(1)], next: null, orderRev: 1 } };
+        }
+        if (req.path === "/v1/web/chat/threads") {
+          return { status: 200, body: { threads: [wireThread(2)], next: cursorOf(2), orderRev: 1 } };
+        }
+        return { status: 200, body: { approvals: [] } };
+      },
+      async forget() {
+        return true;
+      },
+    };
+    const client = cloudClient(transport);
+    const { result } = renderHook(() =>
+      useWorkspaceReads({
+        client,
+        workspace: OWNER,
+        ended: () => {},
+        offline: null,
+        keepWords: { you: "You", manut: "Manut" },
+        feedWords: null,
+        reason: "r",
+        skipCompanion: true,
+        skipAsks: true,
+      }),
+    );
+    await waitFor(() => expect(result.current.threads.state).toBe("ok"));
+    const staleMore = result.current.moreThreads(1);
+    await act(async () => {
+      await result.current.retryThreads();
+    });
+    gate.resolve();
+    expect(await staleMore).toBe(false);
+    // Head walk was never fired for the abandoned staleMore, and a fresh moreThreads() works cleanly.
+    await act(async () => {
+      expect(await result.current.moreThreads(1)).toBe(true);
+    });
+    expect(morePageCalls).toBe(2);
+  });
 });

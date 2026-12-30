@@ -84,15 +84,19 @@ export interface CloudThreadsPage {
   readonly orderRev: number | null;
 }
 
-const compareCloudThreads = (a: CloudThread, b: CloudThread): number => b.at - a.at;
+const compareCloudThreadsByTime = (a: CloudThread, b: CloudThread): number => b.at - a.at;
+const compareCloudThreadsMerged = (a: CloudThread, b: CloudThread): number => {
+  if (b.at !== a.at) return b.at - a.at;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+};
 
-/** Merges two cloud thread lists deduplicated by `id`, `primary` winning on conflicts, sorted newest-first while preserving
- *  the server's tie order. */
+/** Merges two cloud thread lists deduplicated by `id`, `primary` winning on conflicts, sorted newest-first with
+ *  descending `id` tie-breaks matching server `chat-order:` across page boundaries. */
 export function mergeCloudThreads(primary: readonly CloudThread[], secondary: readonly CloudThread[]): CloudThread[] {
   const byId = new Map<string, CloudThread>();
+  for (const t of secondary) byId.set(t.id, t);
   for (const t of primary) byId.set(t.id, t);
-  for (const t of secondary) if (!byId.has(t.id)) byId.set(t.id, t);
-  return [...byId.values()].toSorted(compareCloudThreads);
+  return [...byId.values()].toSorted(compareCloudThreadsMerged);
 }
 
 /** The task conversations of a `GET /v1/web/chat/threads` answer, newest first: a companion segment (`companion: true`)
@@ -108,7 +112,7 @@ export function taskThreadsOf(body: Obj): CloudThread[] | null {
     seen.add(t.id);
     out.push({ id: t.id, title: t.title, at, ...(t.pinned === true ? { pinned: true as const } : {}) });
   }
-  return out.sort(compareCloudThreads);
+  return out.toSorted(compareCloudThreadsByTime);
 }
 
 /** One page of a `GET /v1/web/chat/threads` answer with its `next` cursor and `orderRev` (item 383f). Fails closed (`null`)
@@ -192,7 +196,7 @@ export async function fetchNextCloudThreadsPage(
         page.orderRev === walkOrderRev &&
         cursor !== null &&
         (cursor === boundary || page.next === null || page.next < cursor);
-      const consistent = canUseOriginalPage ? mergeCloudThreads(page.threads, walked) : walked;
+      const consistent = canUseOriginalPage ? mergeCloudThreads(walked, page.threads) : walked;
       const nextCursor = canUseOriginalPage ? page.next : cursor;
       return {
         ok: true,

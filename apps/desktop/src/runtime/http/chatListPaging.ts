@@ -140,7 +140,7 @@ export async function fetchNextThreadListPage<T extends PagedThreadItem>(
         page.orderRev === walkOrderRev &&
         cursor !== null &&
         (cursor === boundary || page.next === null || page.next < cursor);
-      const consistent = canUseOriginalPage ? mergeThreadsById(page.threads, walked) : walked;
+      const consistent = canUseOriginalPage ? mergeThreadsById(walked, page.threads) : walked;
       const nextCursor = canUseOriginalPage ? page.next : cursor;
       return {
         ok: true,

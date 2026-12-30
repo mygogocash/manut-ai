@@ -444,6 +444,10 @@ export class BuddyChat {
   private moves = 0;
   /** Per-shop cursor and `orderRev` from the latest paged `GET /v1/chat/threads` read (item 383f). */
   private readonly listPages = new Map<string, { next: string | null; orderRev: number | null }>();
+  /** Per-shop monotonic sequence shared by `rows()` and `moreRows()` so stale responses never overwrite newer paging state. */
+  private readonly listSeq = new Map<string, number>();
+  /** Per-shop active `moreRows()` lock so concurrent scroll requests do not race and cancel each other. */
+  private readonly pagingMore = new Set<string>();
   /** The presses of Send whose words are read as a request for the team (item 383c3c). */
   private readonly presses: ChatPresses;
 
@@ -493,6 +497,8 @@ export class BuddyChat {
     this.byApi.clear();
     this.gone.clear();
     this.listPages.clear();
+    this.listSeq.clear();
+    this.pagingMore.clear();
   }
 
   /** `chat.send` to Buddy: one message, posted once with the owner session of the chat's shop, and Buddy's answer as one turn. `note`:
@@ -639,11 +645,18 @@ export class BuddyChat {
     // while the read was on its way may be missing from an answer the API gave before it, and is kept.
     const before = new Set([...this.convs.values()].filter((c) => c.shop === shop && c.api !== null).map((c) => c.api));
     const beforeTitleGen = this.titleGen;
+    const forgot = this.forgottenGen;
+    const seq = (this.listSeq.get(shop) ?? 0) + 1;
+    this.listSeq.set(shop, seq);
     const answer = await this.link.read(shop, CHAT_THREADS_PATH);
+    if (forgot !== this.forgottenGen) return [];
     const page = answer.kind === "ok" ? decodeChatThreadsPage(answer.json) : null;
     if (answer.kind === "left") {
       this.link.departed(shop, answer.departure);
       return [];
+    }
+    if (this.listSeq.get(shop) !== seq) {
+      return [...this.convs.values()].filter((c) => c.shop === shop).map(rowOf);
     }
     if (page) {
       this.listPages.set(shop, { next: page.next, orderRev: page.orderRev });
@@ -684,60 +697,77 @@ export class BuddyChat {
     } catch {
       return [];
     }
+    if (this.pagingMore.has(shop)) {
+      return [...this.convs.values()].filter((c) => c.shop === shop).map(rowOf);
+    }
     const cursorState = this.listPages.get(shop);
     if (!cursorState || cursorState.next === null) {
       return [...this.convs.values()].filter((c) => c.shop === shop).map(rowOf);
     }
+    const before = new Set([...this.convs.values()].filter((c) => c.shop === shop && c.api !== null).map((c) => c.api));
     const beforeTitleGen = this.titleGen;
     const forgot = this.forgottenGen;
-    const currentViews: ChatThreadView[] = [...this.convs.values()]
-      .filter((c) => c.shop === shop && c.api !== null)
-      .map((c) => ({
-        id: c.api!,
-        title: c.title,
-        createdAt: c.createdAt,
-        updatedAt: c.updatedAt,
-        messageCount: c.count,
-        ...(c.titleCustom ? { titleCustom: true as const } : {}),
-      }));
-    let departed: Departure | null = null;
-    const reconciled = await fetchNextThreadListPage(
-      { threads: currentViews, next: cursorState.next, orderRev: cursorState.orderRev },
-      async (reqPage) => {
-        const answer = await this.link.read(shop, chatThreadsPagePath(reqPage));
-        if (answer.kind === "left") {
-          departed = answer.departure;
-          return null;
+    const seq = (this.listSeq.get(shop) ?? 0) + 1;
+    this.listSeq.set(shop, seq);
+    this.pagingMore.add(shop);
+    try {
+      const currentViews: ChatThreadView[] = [...this.convs.values()].flatMap((c) =>
+        c.shop === shop && c.api !== null
+          ? [{
+              id: c.api,
+              title: c.title,
+              createdAt: c.createdAt,
+              updatedAt: c.updatedAt,
+              messageCount: c.count,
+              ...(c.titleCustom ? { titleCustom: true as const } : {}),
+            }]
+          : [],
+      );
+      let departed: Departure | null = null;
+      const isCurrent = () => forgot === this.forgottenGen && this.listSeq.get(shop) === seq && this.link.viewing() === shop;
+      const reconciled = await fetchNextThreadListPage(
+        { threads: currentViews, next: cursorState.next, orderRev: cursorState.orderRev },
+        async (reqPage) => {
+          if (!isCurrent()) return null;
+          const answer = await this.link.read(shop, chatThreadsPagePath(reqPage));
+          if (!isCurrent()) return null;
+          if (answer.kind === "left") {
+            departed = answer.departure;
+            return null;
+          }
+          return answer.kind === "ok" ? decodeChatThreadsPage(answer.json) : null;
+        },
+        limit,
+      );
+      if (forgot !== this.forgottenGen) return [];
+      if (departed) {
+        this.link.departed(shop, departed);
+        return [];
+      }
+      if (!isCurrent()) return [];
+      if (!reconciled.ok) {
+        return [...this.convs.values()].filter((c) => c.shop === shop).map(rowOf);
+      }
+      this.listPages.set(shop, { next: reconciled.state.next, orderRev: reconciled.state.orderRev });
+      const nextIds = new Set(reconciled.state.threads.map((v) => v.id));
+      if (reconciled.mode === "head_replaced" || reconciled.mode === "reset_page1") {
+        // Discard replaced recency rows that existed before this read while keeping unsent or newly created conversations.
+        for (const conv of this.convs.values()) {
+          if (conv.shop === shop && conv.api !== null && before.has(conv.api) && !nextIds.has(conv.api)) this.drop(conv);
         }
-        return answer.kind === "ok" ? decodeChatThreadsPage(answer.json) : null;
-      },
-      limit,
-    );
-    if (forgot !== this.forgottenGen) return [];
-    if (departed) {
-      this.link.departed(shop, departed);
-      return [];
-    }
-    if (!reconciled.ok) {
+      }
+      for (const view of reconciled.state.threads) {
+        if (this.gone.has(view.id)) continue;
+        const known = this.convs.get(this.byApi.get(view.id) ?? view.id);
+        if (!known || known.updatedAt <= view.updatedAt) {
+          const keepLocalTitle = !!known && known.titleVer > beforeTitleGen;
+          this.remember(shop, keepLocalTitle ? { ...view, title: known.title, ...(known.titleCustom ? { titleCustom: true as const } : {}) } : view);
+        }
+      }
       return [...this.convs.values()].filter((c) => c.shop === shop).map(rowOf);
+    } finally {
+      if (forgot === this.forgottenGen) this.pagingMore.delete(shop);
     }
-    this.listPages.set(shop, { next: reconciled.state.next, orderRev: reconciled.state.orderRev });
-    const nextIds = new Set(reconciled.state.threads.map((v) => v.id));
-    if (reconciled.mode === "head_replaced" || reconciled.mode === "reset_page1") {
-      // Discard replaced recency rows from prior mixed/stale pages while keeping unsent locally prepared conversations.
-      for (const conv of this.convs.values()) {
-        if (conv.shop === shop && conv.api !== null && !nextIds.has(conv.api)) this.drop(conv);
-      }
-    }
-    for (const view of reconciled.state.threads) {
-      if (this.gone.has(view.id)) continue;
-      const known = this.convs.get(this.byApi.get(view.id) ?? view.id);
-      if (!known || known.updatedAt <= view.updatedAt) {
-        const keepLocalTitle = !!known && known.titleVer > beforeTitleGen;
-        this.remember(shop, keepLocalTitle ? { ...view, title: known.title, ...(known.titleCustom ? { titleCustom: true as const } : {}) } : view);
-      }
-    }
-    return [...this.convs.values()].filter((c) => c.shop === shop).map(rowOf);
   }
 
   /** `thread.open` of a conversation: its newest messages, oldest first, read with the owner session of its shop. A prepared one has

@@ -726,8 +726,10 @@ function listThreadsPage(kv: SyncKvStorage, tenant: string, url: URL): Response 
     const recency: ThreadRecord[] = [];
     const seen = new Set<string>();
     for (const [key] of pageEntries) {
-      const id = key.slice(prefix.length + 16);
-      const rec = kv.get<ThreadRecord>(keys.threadRecord(tenant, id));
+      const suffix = key.slice(prefix.length);
+      const sep = suffix.indexOf(":");
+      const id = sep >= 0 ? suffix.slice(sep + 1) : "";
+      const rec = id ? kv.get<ThreadRecord>(keys.threadRecord(tenant, id)) : undefined;
       if (rec && !rec.companion && !seen.has(rec.id)) {
         seen.add(rec.id);
         recency.push(rec);
@@ -1596,8 +1598,9 @@ function searchChatV2(kv: SyncKvStorage, tenant: string, needle: string, limit: 
   let orderEnd: string | null = null;
   let orderDone = false;
   const orderQueue: { updatedAt: number; id: string }[] = [];
-  const refillOrder = () => {
-    if (orderDone || orderQueue.length > 0) return;
+  const refillOrder = (): "ok" | "budget" => {
+    if (orderDone || orderQueue.length > 0) return "ok";
+    if (overBudget()) return "budget";
     const page = [...kv.list({
       prefix: orderPrefix,
       reverse: true,
@@ -1606,18 +1609,21 @@ function searchChatV2(kv: SyncKvStorage, tenant: string, needle: string, limit: 
     })];
     if (page.length === 0) {
       orderDone = true;
-      return;
+      return "ok";
     }
     orderEnd = page[page.length - 1]![0];
     if (page.length < SEARCH_ORDER_PAGE) orderDone = true;
     for (const [key] of page) {
       const suffix = key.slice(orderPrefix.length);
-      orderQueue.push({ updatedAt: Number(suffix.slice(0, 15)), id: suffix.slice(16) });
+      const sep = suffix.indexOf(":");
+      if (sep <= 0) continue;
+      orderQueue.push({ updatedAt: Number(suffix.slice(0, sep)), id: suffix.slice(sep + 1) });
     }
+    return "ok";
   };
 
   while (found < limit) {
-    refillOrder();
+    if (refillOrder() === "budget") return { hits, partial: true, keysRead };
     let next: Cursor | null = null;
     for (const cursor of cursors) {
       if (cursor.buffered.length === 0 && cursor.done) continue;
@@ -1625,9 +1631,8 @@ function searchChatV2(kv: SyncKvStorage, tenant: string, needle: string, limit: 
     }
     const nextOrder = orderQueue[0];
     if (nextOrder && (!next || nextOrder.updatedAt >= next.bound)) {
-      if (overBudget()) return { hits, partial: true, keysRead };
+      if (loadThread(nextOrder.id) === "budget") return { hits, partial: true, keysRead };
       orderQueue.shift();
-      loadThread(nextOrder.id);
       continue;
     }
     if (!next) break;

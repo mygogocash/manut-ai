@@ -256,4 +256,39 @@ describe("chatListPaging (383f Phase 1)", () => {
     expect(nextOk.mode).toBe("append");
     expect(nextOk.state.threads.map((t) => t.id)).toEqual([idOf(300), idOf(299), idOf(298)]);
   });
+
+  it("prefers fresher walked metadata over earlier page metadata when head_merged overlaps", async () => {
+    const initial: ThreadListPage<TestThread> = {
+      threads: [makeThread(10, 10_010), makeThread(9, 10_009)],
+      next: cursorOf(9, 10_009),
+      orderRev: 1,
+    };
+    let step = 0;
+    const result = await fetchNextThreadListPage(
+      initial,
+      async (req) => {
+        step += 1;
+        if (step === 1) {
+          expect(req.before).toBe(cursorOf(9, 10_009));
+          return { threads: [makeThread(8, 10_008, { title: "Stale title 8" }), makeThread(7, 10_007)], next: null, orderRev: 2 };
+        }
+        if (step === 2) {
+          expect(req.before).toBeUndefined();
+          return { threads: [makeThread(11, 20_000), makeThread(10, 10_010)], next: cursorOf(10, 10_010), orderRev: 2 };
+        }
+        // Page 2 of walk passes boundary #9 down to #8, now renamed on the server without bumping orderRev.
+        return {
+          threads: [makeThread(9, 10_009), makeThread(8, 10_008, { title: "Fresh renamed 8" })],
+          next: cursorOf(8, 10_008),
+          orderRev: 2,
+        };
+      },
+      2,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.mode).toBe("head_merged");
+    expect(result.state.threads.find((t) => t.id === idOf(8))?.title).toBe("Fresh renamed 8");
+    expect(result.state.threads.some((t) => t.id === idOf(7))).toBe(true);
+  });
 });
