@@ -809,17 +809,19 @@ describe("383f Phase 1: commit, pin, rename, auto-title, remove, O(1) caps, sear
     // 1 companion key + 25 order keys + 25 thread records + 25 messages = 76 total keys read.
     expect(exactResult.keysRead).toBe(76);
 
-    // Already-buffered message strictly newer than remaining order keys is inspected before budget-aborting on refillOrder().
+    // Already-buffered message strictly newer than the peeked 26th order key is inspected without fetching page 2 even
+    // after 25 newer threads drain `orderQueue` completely.
     const bufferedShop = await chattingShop("BufferedSearchV2");
     await plantLegacy(bufferedShop.shop.tenant, [
-      plantedThread(1, { count: 2, next: 3, updatedAt: 900_000 }),
-      ...Array.from({ length: 26 }, (_, i) => plantedThread(i + 2, { count: 0, next: 1, updatedAt: 10_000 + i })),
+      plantedThread(1, { count: 2, next: 3, updatedAt: 900_024 }),
+      ...Array.from({ length: 24 }, (_, i) => plantedThread(i + 2, { count: 0, next: 1, updatedAt: 900_000 + i })),
+      ...Array.from({ length: 10 }, (_, i) => plantedThread(i + 26, { count: 0, next: 1, updatedAt: 10_000 + i })),
     ]);
     await runInDurableObject(objectOf(bufferedShop.shop.tenant), async (_i, state) => {
       const t = enc(bufferedShop.shop.tenant);
       await state.storage.put({
         [`chat-msg:${t}:${plantedId(1)}:000001`]: { id: "m1", from: "owner", text: "buffered-newer-hit", at: 899_000 },
-        [`chat-msg:${t}:${plantedId(1)}:000002`]: { id: "m2", from: "buddy", text: "plain reply", at: 900_000 },
+        [`chat-msg:${t}:${plantedId(1)}:000002`]: { id: "m2", from: "buddy", text: "plain reply", at: 900_024 },
       });
     });
     expect((await send(bufferedShop.owner.headers, "POST", "/v1/chat/threads/pin", { id: plantedId(1), pinned: true })).status).toBe(200);
@@ -830,8 +832,8 @@ describe("383f Phase 1: commit, pin, rename, auto-title, remove, O(1) caps, sear
     expect(bufferedHit.hits).toEqual([
       expect.objectContaining({ kind: "message", threadId: plantedId(1), messageId: "m1" }),
     ]);
-    // Stopped immediately on finding limit=1 inside thread #1 without loading the 2nd chat-order: page!
-    expect(bufferedHit.keysRead).toBeLessThanOrEqual(30);
+    // 1 companion + 26 page-1 order keys (25 + 1 peek) + 25 thread records (T1..T25) + 2 messages = 54; zero page-2 order reads!
+    expect(bufferedHit.keysRead).toBe(54);
 
     // orderStamp clamps non-finite, negative, and >15-digit values safely into 15-digit cursors.
     for (const bad of [Number.NaN, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY, -100, 1e16]) {

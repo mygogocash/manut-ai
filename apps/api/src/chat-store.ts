@@ -1629,9 +1629,12 @@ function searchChatV2(kv: SyncKvStorage, tenant: string, needle: string, limit: 
     const hasMore = canPeek ? raw.length > pageLimit : true;
     const page = canPeek && raw.length > pageLimit ? raw.slice(0, pageLimit) : raw;
     orderEnd = page[page.length - 1]![0];
-    const lastSuffix = orderEnd.slice(orderPrefix.length);
-    const lastSep = lastSuffix.indexOf(":");
-    const parsedEndAt = lastSep > 0 ? Number(lastSuffix.slice(0, lastSep)) : NaN;
+    // Parse `orderEndAt` from the already-peeked next unread key (`raw[pageLimit]`) when available so it gives the true
+    // upper bound on remaining unread order keys after `orderQueue` drains `page`.
+    const boundKey = canPeek && raw.length > pageLimit ? raw[pageLimit]![0] : orderEnd;
+    const boundSuffix = boundKey.slice(orderPrefix.length);
+    const boundSep = boundSuffix.indexOf(":");
+    const parsedEndAt = boundSep > 0 ? Number(boundSuffix.slice(0, boundSep)) : NaN;
     orderEndAt = Number.isFinite(parsedEndAt) ? parsedEndAt : null;
     if (!hasMore) orderDone = true;
     for (const [key] of page) {
