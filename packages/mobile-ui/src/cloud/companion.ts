@@ -1,3 +1,4 @@
+import { maskSecrets } from "@manut/mask-secrets";
 import { parseMessageJob, type MessageJob } from "./given";
 
 /// The workspace's lifelong conversation with Manut (item 342, Gate G4; docs/pilot-api.md, "Chat", "The companion"), apart
@@ -14,8 +15,9 @@ import { parseMessageJob, type MessageJob } from "./given";
 /// Everything here is read field by field from the answer, as the app reads approvals (asks.ts), and kept in the page's
 /// memory only. Sending is the one write, `thread: "companion"`, the owner's words alone.
 
-/// A web route's answer: its status and its JSON body, whatever the status.
-export type WebAnswer = { status: number; body: unknown };
+/// A web route's answer: its status and its JSON body, whatever the status. `retryAfter` carries whole seconds from a
+/// `retry-after` header when a transport provides it alongside the body.
+export type WebAnswer = { status: number; body: unknown; retryAfter?: number };
 
 /// The four calls the conversation needs, each answering whatever the status and throwing only when no answer came: `/app/`
 /// gives its `PilotApi`'s web routes, the phone the shared cloud client. `reopen` reads the person's workspaces, which opens
@@ -45,6 +47,8 @@ export type CompanionMessage = {
   file?: { name: string; chars: number };
   /// A buddy message with no words of its own that says a request was given to a team member (item 383c5).
   job?: MessageJob;
+  /// Assistant replies only: the sanitized model name that wrote this answer, never a key, account, secret, or price.
+  model?: string;
 };
 
 export type Segment = { id: string; segment: number };
@@ -73,6 +77,54 @@ export const finalCompanionRefusal = (why: CompanionRefusal): boolean => FINAL.h
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
+const MODEL_NAME_MAX_CHARS = 80;
+const KNOWN_PROVIDER_PREFIX = /^(?:anthropic|openai|google|deepseek|mistral|xai|qwen|meta|cohere)\//i;
+const MODEL_SAFE_CHARS = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,79}$/;
+const MODEL_KEY_PREFIX = /^(?:sk|pk|rk|ak|pat|ghp|gho|ghu|ghs|xox[baprs]|AIza|eyJ|Bearer\s|Basic\s|Token\s)/i;
+const MODEL_FORBIDDEN_WORDS =
+  /(?:api[_-]?key|secret|token|password|passwd|auth|cookie|session|account|acct|email|user|owner|org|usd|thb|eur|gbp|jpy|baht|satang|cost|price|cents?|micros|per\s*1m|\/\s*1m|tokens?)/i;
+const MODEL_FORBIDDEN_SYMBOLS = /[฿$€£¥@?&=]|[\p{Cc}\p{Zl}\p{Zp}]|:\/\//u;
+
+/// Extracts a safe displayable model name only, rejecting keys, tokens, secrets, accounts, emails, URLs, and prices.
+export function sanitizeModelName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed === "" || [...trimmed].length > MODEL_NAME_MAX_CHARS) return null;
+  if (MODEL_FORBIDDEN_SYMBOLS.test(trimmed)) return null;
+  if (maskSecrets(trimmed) !== trimmed) return null;
+  const candidate = trimmed.replace(KNOWN_PROVIDER_PREFIX, "").trim();
+  if (candidate === "" || [...candidate].length > MODEL_NAME_MAX_CHARS) return null;
+  if (!MODEL_SAFE_CHARS.test(candidate)) return null;
+  if (MODEL_KEY_PREFIX.test(candidate) || MODEL_FORBIDDEN_WORDS.test(candidate)) return null;
+  if (maskSecrets(candidate) !== candidate) return null;
+  return candidate;
+}
+
+const MAX_RETRY_AFTER_SECONDS = 7 * 24 * 60 * 60;
+
+function positiveSeconds(v: unknown): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return undefined;
+  return Math.min(MAX_RETRY_AFTER_SECONDS, Math.max(1, Math.ceil(v)));
+}
+
+/// Whole seconds until the next request is allowed, read from the JSON body first and falling back to a transport header.
+export function retryAfterOf(answer: WebAnswer): number | undefined {
+  const fromBody = isObj(answer.body) ? positiveSeconds(answer.body.retryAfter) : undefined;
+  return fromBody ?? positiveSeconds(answer.retryAfter);
+}
+
+/// Absolute reset timestamp in milliseconds when the server provides `resetAt` (ISO string or epoch ms).
+export function resetAtOf(answer: WebAnswer): number | undefined {
+  if (!isObj(answer.body) || answer.body.resetAt === undefined) return undefined;
+  const raw = answer.body.resetAt;
+  if (typeof raw === "string") {
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 1_000_000_000_000) return raw;
+  return undefined;
+}
+
 function segmentOf(v: unknown): Segment | null {
   if (!isObj(v) || typeof v.id !== "string" || v.id === "") return null;
   return { id: v.id, segment: typeof v.segment === "number" && Number.isFinite(v.segment) ? v.segment : 0 };
@@ -86,8 +138,9 @@ function messageOf(segment: string, v: unknown): CompanionMessage | null {
   const file = mine && isObj(v.file) && typeof v.file.name === "string" && typeof v.file.chars === "number" && Number.isSafeInteger(v.file.chars)
     ? { name: v.file.name, chars: v.file.chars } : null;
   const job = !mine ? parseMessageJob(v.job) : undefined;
+  const model = !mine && !job ? sanitizeModelName(v.model) : null;
   return { key: `${segment}/${v.id}`, from: v.from, text: v.text, at: Number.isNaN(at) ? 0 : at,
-    ...(Number.isNaN(seenAt) ? {} : { seenAt }), ...(file ? { file } : {}), ...(job ? { job } : {}) };
+    ...(Number.isNaN(seenAt) ? {} : { seenAt }), ...(file ? { file } : {}), ...(job ? { job } : {}), ...(model ? { model } : {}) };
 }
 
 /// What a refused answer means, by its status and `error`.
@@ -140,7 +193,16 @@ export type Pager = {
   canSend: boolean;
 };
 
-export type Read<T> = { ok: true; value: T } | { ok: false; why: CompanionRefusal };
+export type Read<T> = { ok: true; value: T } | { ok: false; why: CompanionRefusal; retryAfter?: number; resetAt?: number };
+
+function failRead(why: CompanionRefusal, retryAfter?: number, resetAt?: number): Extract<Read<never>, { ok: false }> {
+  return {
+    ok: false,
+    why,
+    ...(retryAfter !== undefined ? { retryAfter } : {}),
+    ...(resetAt !== undefined ? { resetAt } : {}),
+  };
+}
 
 async function ask(run: () => Promise<WebAnswer>): Promise<Read<Obj> & { status?: number; error?: string; callId?: string }> {
   let answer: WebAnswer;
@@ -152,12 +214,17 @@ async function ask(run: () => Promise<WebAnswer>): Promise<Read<Obj> & { status?
   if (answer.status !== 200 || !isObj(answer.body)) {
     const error = isObj(answer.body) && typeof answer.body.error === "string" ? answer.body.error : "";
     const callId = isObj(answer.body) && typeof answer.body.callId === "string" ? answer.body.callId : "";
+    const why = refusalOf(answer);
+    const retryAfter = why === "rate_limited" ? retryAfterOf(answer) : undefined;
+    const resetAt = why === "rate_limited" ? resetAtOf(answer) : undefined;
     return {
       ok: false,
-      why: refusalOf(answer),
+      why,
       status: answer.status,
       ...(error ? { error } : {}),
       ...(callId ? { callId } : {}),
+      ...(retryAfter !== undefined ? { retryAfter } : {}),
+      ...(resetAt !== undefined ? { resetAt } : {}),
     };
   }
   return { ok: true, value: answer.body };
@@ -199,7 +266,7 @@ export async function readOlder(api: CompanionApi, shop: string, pager: Pager, w
       }
       continue;
     }
-    if (!read.ok) return { ok: false, why: read.why };
+    if (!read.ok) return failRead(read.why, read.retryAfter, read.resetAt);
     const page = Array.isArray(read.value.messages) ? read.value.messages : [];
     const older = page.map((one) => messageOf(segment.id, one)).filter((one): one is CompanionMessage => one !== null);
     const fresh = older.filter((one) => !held.has(one.key));
@@ -225,7 +292,7 @@ export async function openCompanion(api: CompanionApi, shop: string, want = COMP
     }
     read = await ask(() => api.companion(shop));
   }
-  if (!read.ok) return { ok: false, why: read.why };
+  if (!read.ok) return failRead(read.why, read.retryAfter, read.resetAt);
   const current = segmentOf(read.value.current);
   const earlier = (Array.isArray(read.value.earlier) ? read.value.earlier : []).map(segmentOf).filter((one): one is Segment => one !== null);
   // Newest first by number, whatever order the answer came in; a segment named twice is read once.
@@ -251,7 +318,7 @@ export async function readCanSend(api: CompanionApi, shop: string): Promise<bool
 /// failure (where it keeps what it knew).
 export async function readCanSendWhy(api: CompanionApi, shop: string): Promise<Read<boolean>> {
   const read = await ask(() => api.companion(shop));
-  return read.ok ? { ok: true, value: read.value.canSend !== false } : { ok: false, why: read.why };
+  return read.ok ? { ok: true, value: read.value.canSend !== false } : failRead(read.why, read.retryAfter, read.resetAt);
 }
 
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
@@ -282,11 +349,13 @@ export async function sendToCompanion(
     // Pre-admission 503 `chat_unavailable` carries no `callId` and stays retryable (`"unavailable"`).
     const unconfirmed =
       read.status === 200 || (read.status === 503 && read.error === "chat_unavailable" && Boolean(read.callId));
-    return { ok: false, why: unconfirmed ? "offline" : read.why };
+    return unconfirmed ? { ok: false, why: "offline" } : failRead(read.why, read.retryAfter, read.resetAt);
   }
   const thread = segmentOf(read.value.thread);
   const sentMessage = thread ? messageOf(thread.id, read.value.message) : null;
-  const answer = thread ? messageOf(thread.id, read.value.answer) : null;
+  const rawAnswer = thread ? messageOf(thread.id, read.value.answer) : null;
+  const topModel = rawAnswer && !rawAnswer.model && !rawAnswer.job ? sanitizeModelName(read.value.model) : null;
+  const answer = rawAnswer ? (topModel ? { ...rawAnswer, model: topModel } : rawAnswer) : null;
   // A 200 whose receipt lacks a valid segment or exchange cannot prove the commit landed safely: treat as unconfirmed
   // ("offline", never clearing the outgoing message or inviting a second POST).
   if (!thread || !sentMessage || !answer) return { ok: false, why: "offline" };
@@ -379,4 +448,125 @@ async function readTail(api: CompanionApi, shop: string, tailSegment: string | u
     out.push(...more);
   }
   return out;
+}
+
+/// Tab-scoped draft persistence (`sessionStorage` only, never `localStorage`): keyed strictly by person and workspace,
+/// cleared immediately on sign-out, and never storing attached file bytes, text, or filenames.
+export const COMPANION_DRAFT_PREFIX = "manut.companion.draft.v1:";
+export const COMPANION_SIGN_OUT_EVENT = "manut:sign-out";
+const COMPANION_DRAFT_MAX_CHARS = 20_000;
+
+export interface CompanionDraftScope {
+  readonly person: string;
+  readonly workspace: string;
+}
+
+export interface CompanionDraft {
+  readonly text: string;
+  readonly hadFile?: true;
+}
+
+function defaultTabStorage(): Storage | null {
+  try {
+    return typeof sessionStorage === "undefined" ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function companionDraftKey(scope: CompanionDraftScope | null | undefined): string | null {
+  if (!scope) return null;
+  const person = scope.person.trim();
+  const workspace = scope.workspace.trim();
+  if (!person || !workspace) return null;
+  return `${COMPANION_DRAFT_PREFIX}${encodeURIComponent(person)}/${encodeURIComponent(workspace)}`;
+}
+
+/// Reads the tab-scoped draft for `(person, workspace)`, returning null when absent, empty, unscoped, or unreadable.
+export function readCompanionDraft(
+  scope: CompanionDraftScope | null | undefined,
+  storage: Storage | null = defaultTabStorage(),
+): CompanionDraft | null {
+  const key = companionDraftKey(scope);
+  if (!key || !storage) return null;
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isObj(parsed) || typeof parsed.text !== "string") return null;
+    const text = [...parsed.text].length <= COMPANION_DRAFT_MAX_CHARS ? parsed.text : [...parsed.text].slice(0, COMPANION_DRAFT_MAX_CHARS).join("");
+    const hadFile = parsed.hadFile === true;
+    if (text === "" && !hadFile) return null;
+    return hadFile ? { text, hadFile: true } : { text };
+  } catch {
+    return null;
+  }
+}
+
+/// Saves typed draft text (and only a boolean `hadFile` flag, never file bytes or names) into tab-scoped `sessionStorage`.
+/// Removes the key when empty so idle sessions write nothing to browser storage.
+export function writeCompanionDraft(
+  scope: CompanionDraftScope | null | undefined,
+  draft: CompanionDraft,
+  storage: Storage | null = defaultTabStorage(),
+): void {
+  const key = companionDraftKey(scope);
+  if (!key || !storage) return;
+  try {
+    const hadFile = draft.hadFile === true;
+    if (draft.text === "" && !hadFile) {
+      storage.removeItem(key);
+      return;
+    }
+    const payload = hadFile ? { text: draft.text, hadFile: true } : { text: draft.text };
+    storage.setItem(key, JSON.stringify(payload));
+  } catch {
+    // Ignore blocked or full sessionStorage; in-memory composer state stays intact.
+  }
+}
+
+/// Removes saved tab drafts: one exact `(person, workspace)` key, one person's drafts, or every draft on sign-out.
+export function clearCompanionDrafts(
+  scope?: Partial<CompanionDraftScope>,
+  storage: Storage | null = defaultTabStorage(),
+): void {
+  if (!storage) return;
+  try {
+    if (scope?.person && scope?.workspace) {
+      const exact = companionDraftKey({ person: scope.person, workspace: scope.workspace });
+      if (exact) storage.removeItem(exact);
+      return;
+    }
+    const prefix = scope?.person?.trim()
+      ? `${COMPANION_DRAFT_PREFIX}${encodeURIComponent(scope.person.trim())}/`
+      : COMPANION_DRAFT_PREFIX;
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key && key.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) storage.removeItem(key);
+  } catch {
+    // Ignore blocked sessionStorage.
+  }
+}
+
+/// Immediately purges any tab drafts belonging to a different person when a new person opens this tab.
+export function purgeOtherPersonCompanionDrafts(
+  person: string,
+  storage: Storage | null = defaultTabStorage(),
+): void {
+  const active = person.trim();
+  if (!active || !storage) return;
+  const keepPrefix = `${COMPANION_DRAFT_PREFIX}${encodeURIComponent(active)}/`;
+  try {
+    const doomed: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key && key.startsWith(COMPANION_DRAFT_PREFIX) && !key.startsWith(keepPrefix)) doomed.push(key);
+    }
+    for (const key of doomed) storage.removeItem(key);
+  } catch {
+    // Ignore blocked sessionStorage.
+  }
 }
