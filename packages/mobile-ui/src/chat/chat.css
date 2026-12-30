@@ -403,6 +403,31 @@
   color: var(--ink);
   font: inherit;
 }
+.pc-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.pc-paste-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.pc-paste-note {
+  margin: 0;
+  color: var(--aui-danger);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pc-model {
+  color: var(--mut);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
 
 /* ---- what the person asked of their phone -------------------------------------------------------------------------- */
 @media (prefers-reduced-transparency: reduce) {

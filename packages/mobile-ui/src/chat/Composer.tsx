@@ -10,16 +10,111 @@
 // With `mic` given and a voice engine in the host (item 346b), a microphone sits before Send: the words heard appear in the
 // box after what was typed, and nothing is sent by itself. Typing, Send or Escape ends the listening (Escape and the
 // button keep the words), and while an ask waits in the chat (`mic.asking`) the microphone is not shown.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { SendIcon, StopIcon } from "../frame/icons";
+//
+// Long pasted text/code collapses into numbered chips (`pasted text`, `pasted text (2)`) instead of being silently truncated
+// by native `maxLength`, and async clipboard string conversion queues any immediate Enter until conversion settles so a fast
+// paste-then-Enter never sends an empty message.
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { isBinaryText } from "./attachRules";
+import { CloseIcon, SendIcon, StopIcon } from "../frame/icons";
+import { fill } from "../strings/frame";
+import { composerSafetyWordsFor, type ComposerSafetyWords } from "../strings/composerSafety";
 import { useMic, useVoiceHost } from "../voiceui/useVoice";
 import { MicButton } from "../voiceui/VoiceUi";
 import "./chat.css";
 
 /** The most a message to a coding chat may hold, as the Mac's message form allows (mac/MachineWork.tsx `SendMessage`). */
 export const MESSAGE_MAX = 32000;
+/** Pasted text at or above this many code points collapses cleanly into a numbered attachment chip. */
+export const LONG_PASTE_CHARS = 1500;
+/** Pasted text at or above this many lines collapses cleanly into a numbered attachment chip. */
+export const LONG_PASTE_LINES = 25;
 
-export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MAX, attach = null, hasFile = false, inputRef, enterToSend = false, working = false, onStop, stopLabel }: {
+/** One collapsed block of pasted text held in memory until the person removes it or sends the message. */
+export interface PastedText {
+  readonly id: number;
+  readonly label: string;
+  readonly text: string;
+}
+
+const charsOf = (text: string): number => [...text].length;
+
+/** Formats the 1-based chip label (`pasted text`, `pasted text (2)`, ...). */
+export function nextPastedLabel(
+  index: number,
+  words: Pick<ComposerSafetyWords, "pastedText" | "pastedTextNumbered">,
+): string {
+  return index <= 1 ? words.pastedText : fill(words.pastedTextNumbered, { n: index });
+}
+
+/** Strips HTML markup (including script/style blocks) into clean plain text when a clipboard lacks `text/plain`. */
+export function stripHtmlToPlainText(html: string): string {
+  if (!html) return "";
+  if (typeof DOMParser !== "undefined") {
+    try {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      for (const el of doc.querySelectorAll("script, style, noscript, template")) el.remove();
+      return (doc.body?.textContent ?? "").replace(/\r\n?/g, "\n");
+    } catch {
+      // Fall through to plain regex stripping.
+    }
+  }
+  return html
+    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\r\n?/g, "\n");
+}
+
+/** Wire character length of collapsed pasted chips once joined into one text attachment. */
+function pastedWireChars(chips: readonly PastedText[]): number {
+  if (chips.length === 0) return 0;
+  if (chips.length === 1) return charsOf(chips[0]!.text);
+  const combined = chips.map((c) => `--- ${c.label} ---\n${c.text}`).join("\n\n");
+  return charsOf(combined);
+}
+
+/** Combines typed words with collapsed pasted chips for callers that send one text body without a separate file field. */
+function combineTextAndPasted(typed: string, chips: readonly PastedText[]): string {
+  if (chips.length === 0) return typed;
+  const parts = typed.trim() !== "" ? [typed, ...chips.map((c) => c.text)] : chips.map((c) => c.text);
+  return parts.join("\n\n");
+}
+
+export function Composer({
+  label,
+  sendLabel,
+  locked,
+  send,
+  mic,
+  max = MESSAGE_MAX,
+  attach = null,
+  hasFile = false,
+  inputRef,
+  enterToSend = false,
+  working = false,
+  onStop,
+  stopLabel,
+  initialText = "",
+  restoreDraft = null,
+  onDraftChange,
+  locale,
+  pasteLimit,
+  pasteBlockedByFile = false,
+  onPastedChange,
+  sendWithPasted,
+}: {
   /** The box's name for a screen reader, and its placeholder. */
   label: string;
   sendLabel: string;
@@ -55,15 +150,68 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   working?: boolean;
   onStop?: () => void;
   stopLabel?: string;
+  /** Optional initial draft restored when the composer mounts (e.g., from tab-scoped sessionStorage). */
+  initialText?: string;
+  /** Optional draft restore signal from the host (for example after a definite send refusal). */
+  restoreDraft?: { readonly seq: number; readonly text: string; readonly force?: boolean } | null;
+  /** Called whenever the box's draft text changes. */
+  onDraftChange?: (text: string) => void;
+  /** Optional BCP 47 locale tag for five-language paste chip labels and notices. */
+  locale?: string;
+  /** Maximum characters allowed across collapsed pasted chips (defaults to `max`). */
+  pasteLimit?: number;
+  /** True when the host already has a separate file attached and cannot also carry collapsed paste chips. */
+  pasteBlockedByFile?: boolean;
+  /** Called whenever collapsed pasted chips change. */
+  onPastedChange?: (chips: readonly PastedText[]) => void;
+  /** Optional send handler receiving typed text and collapsed pasted chips separately. */
+  sendWithPasted?: (text: string, pasted: readonly PastedText[]) => void | boolean | Promise<boolean>;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
+  const [pastedChips, setPastedChips] = useState<readonly PastedText[]>([]);
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const pastedChipsRef = useRef<readonly PastedText[]>(pastedChips);
+  pastedChipsRef.current = pastedChips;
+  const pasteSeqRef = useRef(0);
+  const pasteIdRef = useRef(0);
+  const pasteInFlightRef = useRef(0);
+  const queuedSubmitRef = useRef(false);
+  const mountedRef = useRef(true);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const hasFileRef = useRef(hasFile);
+  hasFileRef.current = hasFile;
+  const pasteBlockedRef = useRef(pasteBlockedByFile);
+  pasteBlockedRef.current = pasteBlockedByFile;
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  const onPastedChangeRef = useRef(onPastedChange);
+  onPastedChangeRef.current = onPastedChange;
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const sendWithPastedRef = useRef(sendWithPasted);
+  sendWithPastedRef.current = sendWithPasted;
+  const safetyWords = composerSafetyWordsFor(locale);
+  const safetyWordsRef = useRef(safetyWords);
+  safetyWordsRef.current = safetyWords;
+  const effectivePasteLimit = pasteLimit ?? max;
+  const effectivePasteLimitRef = useRef(effectivePasteLimit);
+  effectivePasteLimitRef.current = effectivePasteLimit;
+  const maxRef = useRef(max);
+  maxRef.current = max;
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+
   // Counts edits, so a send that went clears the box only when nothing was typed since it began, even when the person
   // typed and then restored the very words that were sent (CodeRabbit on #571).
   const edits = useRef(0);
+  const lastRestoreSeq = useRef(0);
   const id = useId();
   const box = useRef<HTMLTextAreaElement>(null);
   const placeCaret = useRef<number | null>(null);
-  const ready = (text.trim() !== "" || hasFile) && !locked;
+  const ready = (text.trim() !== "" || pastedChips.length > 0 || hasFile) && !locked;
   const hosted = useVoiceHost() !== null;
   const voice = useMic({
     enabled: mic !== undefined && !mic.unsure,
@@ -78,13 +226,36 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
     // Words heard are edits too: a send that went must not clear them.
     setText: (heard, caret) => {
       edits.current += 1;
+      textRef.current = heard;
       if (caret !== undefined) placeCaret.current = caret;
       setText(heard);
+      onDraftChangeRef.current?.(heard);
     },
     asking: mic?.asking ?? false,
     max,
     scopeKey: mic?.scopeKey,
   });
+  const dictation = useRef(voice);
+  dictation.current = voice;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      queuedSubmitRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!restoreDraft || restoreDraft.seq === lastRestoreSeq.current) return;
+    lastRestoreSeq.current = restoreDraft.seq;
+    if (!restoreDraft.force && textRef.current !== "") return;
+    edits.current += 1;
+    textRef.current = restoreDraft.text;
+    setText(restoreDraft.text);
+    onDraftChangeRef.current?.(restoreDraft.text);
+  }, [restoreDraft]);
+
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -105,42 +276,199 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
       // ignore if textarea cannot set selection in headless environments
     }
   }, [text]);
+
   // Call is asked for on this chat: dictation lets go of the one microphone first, keeping the words already in the box, so Call is not
   // refused as busy by the engine the box still held.
   const callOn = mic?.off ?? false;
-  const dictation = useRef(voice);
-  dictation.current = voice;
   useEffect(() => {
     if (callOn) dictation.current.cancel();
   }, [callOn]);
-  const submit = (e?: FormEvent) => {
-    e?.preventDefault();
-    if (!ready) return;
+
+  const clearComposer = useCallback(() => {
+    edits.current += 1;
+    textRef.current = "";
+    pastedChipsRef.current = [];
+    pasteSeqRef.current = 0;
+    setText("");
+    setPastedChips([]);
+    setPasteNotice(null);
+    onPastedChangeRef.current?.([]);
+    onDraftChangeRef.current?.("");
+  }, []);
+
+  const submitNow = useCallback(() => {
+    const curText = textRef.current;
+    const curChips = pastedChipsRef.current;
+    const canGo = (curText.trim() !== "" || curChips.length > 0 || hasFileRef.current) && !lockedRef.current;
+    if (!canGo) return;
     // Sending ends the listening at once; what was heard is already in the box and goes with the message.
     // A send whose page locks the box disables Send, so focus leaves it first and does not fall to the page (CodeRabbit rule: focus moves before the state change).
     if (document.activeElement instanceof HTMLButtonElement && document.activeElement.form === box.current?.form) box.current?.focus();
-    voice.cancel();
-    const sent = text;
+    dictation.current.cancel();
     const revision = edits.current;
-    const result = send(sent);
+    const result = sendWithPastedRef.current
+      ? sendWithPastedRef.current(curText, curChips)
+      : sendRef.current(combineTextAndPasted(curText, curChips));
     if (result instanceof Promise) {
       // Cleared only if it went, and only if the person has not already changed the words meanwhile.
       void result.then((went) => {
-        if (went !== false && edits.current === revision) setText("");
+        if (went !== false && edits.current === revision && mountedRef.current) clearComposer();
       }, () => undefined);
       return;
     }
-    if (result !== false) {
-      edits.current += 1;
-      setText("");
+    if (result !== false) clearComposer();
+  }, [clearComposer]);
+
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (pasteInFlightRef.current > 0) {
+      queuedSubmitRef.current = true;
+      return;
     }
+    submitNow();
   };
+
+  const applyPastedPlainText = useCallback(
+    (
+      plain: string,
+      selection: { start: number; end: number },
+      allowNativeInsert: boolean,
+      preventDefault?: () => void,
+    ) => {
+      if (plain === "") return;
+      const cur = textRef.current;
+      const start = Math.max(0, Math.min(cur.length, selection.start));
+      const end = Math.max(start, Math.min(cur.length, selection.end));
+      const pastedChars = charsOf(plain);
+      const pastedLines = plain.split(/\r?\n/).length;
+      const resultingChars = charsOf(cur.slice(0, start)) + pastedChars + charsOf(cur.slice(end));
+      const shouldCollapse =
+        pastedChars >= LONG_PASTE_CHARS || pastedLines >= LONG_PASTE_LINES || resultingChars > maxRef.current;
+
+      if (!shouldCollapse) {
+        setPasteNotice(null);
+        if (allowNativeInsert) return;
+        preventDefault?.();
+        dictation.current.cancel();
+        const next = `${cur.slice(0, start)}${plain}${cur.slice(end)}`;
+        edits.current += 1;
+        textRef.current = next;
+        placeCaret.current = start + plain.length;
+        setText(next);
+        onDraftChangeRef.current?.(next);
+        return;
+      }
+
+      preventDefault?.();
+      const sw = safetyWordsRef.current;
+      if (isBinaryText(plain)) {
+        setPasteNotice(sw.pasteBinary);
+        return;
+      }
+      if (pasteBlockedRef.current) {
+        setPasteNotice(sw.pasteWithFile);
+        return;
+      }
+      const nextIndex = pasteSeqRef.current + 1;
+      const chip: PastedText = {
+        id: ++pasteIdRef.current,
+        label: nextPastedLabel(nextIndex, sw),
+        text: plain,
+      };
+      const candidateList = [...pastedChipsRef.current, chip];
+      const limit = effectivePasteLimitRef.current;
+      const totalChars = sendWithPastedRef.current
+        ? pastedWireChars(candidateList)
+        : charsOf(combineTextAndPasted(cur, candidateList));
+      if (totalChars > limit) {
+        setPasteNotice(fill(sw.pasteTooLong, { max: limit.toLocaleString(localeRef.current ?? "en-GB") }));
+        return;
+      }
+      pasteSeqRef.current = nextIndex;
+      edits.current += 1;
+      dictation.current.cancel();
+      pastedChipsRef.current = candidateList;
+      setPastedChips(candidateList);
+      setPasteNotice(null);
+      onPastedChangeRef.current?.(candidateList);
+    },
+    [],
+  );
+
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    const selection = {
+      start: box.current?.selectionStart ?? textRef.current.length,
+      end: box.current?.selectionEnd ?? textRef.current.length,
+    };
+    const plain = dt.getData("text/plain");
+    if (plain !== "") {
+      applyPastedPlainText(plain, selection, true, () => e.preventDefault());
+      return;
+    }
+    // Rich HTML-only paste: strip tags safely to plain text instead of dropping or inserting markup noise.
+    const html = dt.getData("text/html");
+    if (html !== "") {
+      const stripped = stripHtmlToPlainText(html);
+      if (stripped.trim() !== "") {
+        applyPastedPlainText(stripped, selection, false, () => e.preventDefault());
+      }
+      return;
+    }
+    // Async clipboard string item race guard: queue Enter while getAsString is in flight so fast paste+Enter never sends empty.
+    const items = dt.items ? Array.from(dt.items) : [];
+    const asyncItem =
+      items.find((item) => item.kind === "string" && item.type === "text/plain") ??
+      items.find((item) => item.kind === "string" && item.type === "text/html");
+    if (!asyncItem || typeof asyncItem.getAsString !== "function") return;
+    e.preventDefault();
+    const isHtml = asyncItem.type === "text/html";
+    pasteInFlightRef.current += 1;
+    let settled = false;
+    asyncItem.getAsString((raw) => {
+      if (settled) return;
+      settled = true;
+      pasteInFlightRef.current = Math.max(0, pasteInFlightRef.current - 1);
+      if (!mountedRef.current) {
+        queuedSubmitRef.current = false;
+        return;
+      }
+      const extracted = isHtml ? stripHtmlToPlainText(raw) : raw;
+      if (extracted.trim() !== "") {
+        applyPastedPlainText(extracted, selection, false);
+      }
+      if (pasteInFlightRef.current === 0 && queuedSubmitRef.current) {
+        queuedSubmitRef.current = false;
+        if (textRef.current.trim() !== "" || pastedChipsRef.current.length > 0 || hasFileRef.current) {
+          submitNow();
+        }
+      }
+    });
+  };
+
+  const removePastedChip = (chipId: number) => {
+    // Return keyboard focus to the composer before removing the chip button.
+    box.current?.focus();
+    const next = pastedChipsRef.current.filter((c) => c.id !== chipId);
+    pastedChipsRef.current = next;
+    if (next.length === 0) pasteSeqRef.current = 0;
+    edits.current += 1;
+    setPastedChips(next);
+    setPasteNotice(null);
+    onPastedChangeRef.current?.(next);
+  };
+
   const isImeComposing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(e)) return;
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (enterToSend && !e.shiftKey))) {
       e.preventDefault();
-      submit();
+      if (pasteInFlightRef.current > 0) {
+        queuedSubmitRef.current = true;
+        return;
+      }
+      submitNow();
     }
   };
   // Escape is read on the form, so it stops dictation wherever focus is inside it: the box, or the microphone that was started
@@ -150,6 +478,33 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
     if (e.key === "Escape" && voice.on) voice.stop();
   };
   const showStop = working && Boolean(onStop) && !ready;
+  const pasteChrome =
+    pastedChips.length > 0 || pasteNotice !== null ? (
+      <div className="pc-paste-stack">
+        {pasteNotice && (
+          <p className="pc-paste-note" role="alert" data-testid="composer-paste-notice">
+            {pasteNotice}
+          </p>
+        )}
+        {pastedChips.map((chip) => (
+          <div key={chip.id} className="pc-chip" data-testid="composer-paste-chip">
+            <span className="pc-chip-name">{chip.label}</span>
+            <span className="pc-chip-size">
+              {fill(safetyWords.chars, { count: charsOf(chip.text).toLocaleString(locale ?? "en-GB") })}
+            </span>
+            <button
+              type="button"
+              className="pc-chip-x"
+              aria-label={fill(safetyWords.removePasted, { name: chip.label })}
+              onClick={() => removePastedChip(chip.id)}
+              data-testid="composer-paste-remove"
+            >
+              <CloseIcon />
+            </button>
+          </div>
+        ))}
+      </div>
+    ) : null;
   const form = (
     <form className="pc-composer" onSubmit={submit} onKeyDown={onFormKey} data-testid="chat-composer">
       {attach}
@@ -168,11 +523,15 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
         value={text}
         placeholder={label}
         maxLength={max}
+        onPaste={onPaste}
         onChange={(e) => {
           edits.current += 1;
           // A key typed ends the listening; the words heard so far stay.
           voice.cancel();
+          textRef.current = e.target.value;
           setText(e.target.value);
+          setPasteNotice(null);
+          onDraftChangeRef.current?.(e.target.value);
         }}
         onKeyDown={onKey}
       />
@@ -188,12 +547,20 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
       )}
     </form>
   );
-  // Without voice the form stands alone, as it did before item 346b.
-  if (mic === undefined || !hosted) return form;
+  // Keep a stable wrapper so adding or removing collapsed paste chips never unmounts the textarea or drops focus.
+  if (mic === undefined || !hosted) {
+    return (
+      <div className="pc-stack">
+        {pasteChrome}
+        {form}
+      </div>
+    );
+  }
   return (
     <div className="vu-box">
       {voice.card}
       {voice.line}
+      {pasteChrome}
       {form}
     </div>
   );

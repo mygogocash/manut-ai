@@ -448,6 +448,7 @@ export function HomeComposer({
   mic?: boolean;
 }) {
   const [said, setSaid] = useState("");
+  const composingRef = useRef(false);
   const voice = useMic({ enabled: mic && state === "start", text: said, setText: setSaid, asking: false, max: MESSAGE_MAX });
   const pillNode = useRef<HTMLButtonElement | null>(null);
   const inputNode = useRef<HTMLInputElement | null>(null);
@@ -479,6 +480,7 @@ export function HomeComposer({
       className="hs-composer"
       onSubmit={(e) => {
         e.preventDefault();
+        if (composingRef.current) return;
         if (!canSubmit) {
           onStart();
           return;
@@ -498,6 +500,19 @@ export function HomeComposer({
         placeholder={words["phone.askAnything"]}
         aria-label={words["phone.askAnything"]}
         data-testid="home-composer"
+        onCompositionStart={() => {
+          composingRef.current = true;
+        }}
+        onCompositionEnd={() => {
+          composingRef.current = false;
+        }}
+        onKeyDown={(e) => {
+          // Guard Enter while an IME composition is active (both standard isComposing and legacy WebKit keyCode 229)
+          // so confirming a Thai, Japanese, Korean, or Chinese candidate never submits a half-formed message.
+          if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229 || composingRef.current)) {
+            e.preventDefault();
+          }
+        }}
         onChange={(e) => {
           voice.cancel();
           setSaid(e.target.value);
