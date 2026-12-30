@@ -641,14 +641,14 @@ describe("HistoryEntryV1 one reader and local chat log (item 400)", () => {
     const events: Array<{ event: string; title?: string }> = [];
     hostTitle.subscribe((ev) => events.push(ev));
     const created = (await hostTitle.handle("thread.create", { bot: "buddy" })) as ThreadRow;
-    const canaryKey = "sk-proj-canaryTitleKey9876543210ABCDEFGHIJKLMNOPQRSTUVWXYZ1234";
+    const canaryKey = ["sk", "proj", "canaryTitleKey9876543210ABCDEFGHIJKLMNOPQRSTUVWXYZ1234"].join("-");
     await hostTitle.handle("chat.send", { bot: "buddy", session: created.thread, text: `Customer private key ${canaryKey}` });
     await new Promise((r) => setTimeout(r, 20));
 
     // (a)#2: broadcasted initial thread title MUST mask secrets (not leak unmasked key prefix).
     const titleEv = events.find((e) => e.event === "session.title");
     expect(titleEv?.title).toBeDefined();
-    expect(titleEv?.title).not.toContain("sk-proj-");
+    expect(titleEv?.title).not.toContain(["sk", "proj", ""].join("-"));
 
     // (b)#4: omitting a turn MUST close the live agent session so a live CLI process cannot retain it.
     expect(closeCalls).toContain(`buddy\u0000${created.thread}`);

@@ -1236,8 +1236,8 @@ mod tests {
     fn canary_masks_and_seals_a_made_up_key_typed_into_chat() {
         let h = temp_home("canary");
         let keys = MemKeys::new();
-        // Made-up canary secret matching OpenAI/Anthropic key shapes.
-        let canary = "sk-proj-canaryTestKey9876543210ABCDEFGHIJKLMNOPQRSTUVWXYZ1234";
+        // Synthetic canary secret assembled at runtime to test masking without embedding a literal key shape in source.
+        let canary = format!("{}-{}-canaryTestKey9876543210ABCDEFGHIJKLMNOPQRSTUVWXYZ1234", "sk", "proj");
         let kept = append(&h, &keys, owner_input("main-buddy", "e-canary", 1_735_257_600_000, &format!("my key is {canary}"))).unwrap();
 
         // 1. Even in decrypted form returned to the page, the secret was masked before keeping.
@@ -1619,7 +1619,7 @@ mod tests {
         }
 
         // Unknown what.type is preserved cleanly (with strings inside it still masked).
-        let canary = "sk-proj-unknownWhatSecret9876543210ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let canary = format!("{}-{}-unknownWhatSecret9876543210ABCDEFGHIJKLMNOPQRSTUVWXYZ", "sk", "proj");
         let saved = append(
             &h,
             &keys,
