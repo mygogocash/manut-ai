@@ -31,6 +31,7 @@ import { isBinaryText } from "./attachRules";
 import { CloseIcon, SendIcon, StopIcon } from "../frame/icons";
 import { fill } from "../strings/frame";
 import { composerSafetyWordsFor, type ComposerSafetyWords } from "../strings/composerSafety";
+import { useEscape } from "../useEscape";
 import { useMic, useVoiceHost } from "../voiceui/useVoice";
 import { MicButton } from "../voiceui/VoiceUi";
 import "./chat.css";
@@ -108,6 +109,10 @@ export function Composer({
   working = false,
   onStop,
   stopLabel,
+  stopBusy = false,
+  canQueue = false,
+  queueLabel,
+  topChrome = null,
   initialText = "",
   restoreDraft = null,
   onDraftChange,
@@ -150,8 +155,14 @@ export function Composer({
   enterToSend?: boolean;
   /** Optional inline Stop button rendered in the right action slot when a turn is running and `onStop` is provided. */
   working?: boolean;
-  onStop?: () => void;
-  stopLabel?: string;
+  onStop?: (() => void) | undefined;
+  stopLabel?: string | undefined;
+  stopBusy?: boolean;
+  /** True when the host supports queueing a typed follow-up while a turn is running (renders inline Stop beside Queue/Send). */
+  canQueue?: boolean;
+  queueLabel?: string | undefined;
+  /** Optional chrome rendered above the composer pill (such as a removable Quote chip or queued follow-up chip) without unmounting the textarea. */
+  topChrome?: ReactNode;
   /** Optional initial draft restored when the composer mounts (e.g., from tab-scoped sessionStorage). */
   initialText?: string;
   /** Optional draft restore signal from the host (for example after a definite send refusal or sign-out clear). */
@@ -214,8 +225,18 @@ export function Composer({
   const lastRestoreSeq = useRef(0);
   const id = useId();
   const box = useRef<HTMLTextAreaElement>(null);
+  const primaryBtnRef = useRef<HTMLButtonElement>(null);
+  const primaryFocusedRef = useRef(false);
+  const inlineStopBtnRef = useRef<HTMLButtonElement>(null);
+  const inlineStopFocusedRef = useRef(false);
   const placeCaret = useRef<number | null>(null);
-  const ready = (text.trim() !== "" || pastedChips.length > 0 || hasFile) && !locked;
+  const hasDraft = text.trim() !== "" || pastedChips.length > 0 || hasFile;
+  const ready = hasDraft && !locked;
+  const morphToStop = working && Boolean(onStop) && !hasDraft;
+  const showInlineStop = working && Boolean(onStop) && hasDraft;
+  const primaryDisabled = !morphToStop && !ready;
+  const prevPrimaryDisabledRef = useRef(primaryDisabled);
+  const prevShowInlineStopRef = useRef(showInlineStop);
   const hosted = useVoiceHost() !== null;
   const voice = useMic({
     enabled: mic !== undefined && !mic.unsure,
@@ -279,17 +300,31 @@ export function Composer({
     }
   }, [restoreDraft]);
 
-  useLayoutEffect(() => {
+  const resizeBox = useCallback(() => {
     const el = box.current;
     if (!el) return;
     // JS auto-resize fallback for browsers without CSS `field-sizing: content` (older Safari/Firefox).
-    const supportsFieldSizing = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+    const supportsFieldSizing =
+      typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
     if (!supportsFieldSizing) {
+      const vvHeight = typeof window !== "undefined" ? window.visualViewport?.height : undefined;
+      const vh =
+        typeof window !== "undefined"
+          ? (typeof vvHeight === "number" && vvHeight > 0 ? vvHeight : window.innerHeight) || 600
+          : 600;
+      const cap = Math.min(320, Math.max(144, Math.floor(vh * 0.4)));
       el.style.height = "auto";
       if (el.scrollHeight > 0) {
-        el.style.height = `${Math.min(144, Math.max(48, el.scrollHeight))}px`;
+        el.style.height = `${Math.min(cap, Math.max(48, el.scrollHeight))}px`;
+        el.style.overflowY = el.scrollHeight > cap ? "auto" : "hidden";
       }
     }
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    resizeBox();
     if (placeCaret.current === null) return;
     const pos = Math.max(0, Math.min(text.length, placeCaret.current));
     placeCaret.current = null;
@@ -298,7 +333,42 @@ export function Composer({
     } catch {
       // ignore if textarea cannot set selection in headless environments
     }
-  }, [text]);
+  }, [text, resizeBox]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", resizeBox);
+    window.addEventListener("resize", resizeBox);
+    return () => {
+      vv?.removeEventListener("resize", resizeBox);
+      window.removeEventListener("resize", resizeBox);
+    };
+  }, [resizeBox]);
+
+  // Keep keyboard focus off a disabled button when Stop finishes with an empty draft or a lock engages.
+  useLayoutEffect(() => {
+    const wasDisabled = prevPrimaryDisabledRef.current;
+    prevPrimaryDisabledRef.current = primaryDisabled;
+    if (wasDisabled || !primaryDisabled) return;
+    const active = document.activeElement;
+    if (active === primaryBtnRef.current || (primaryFocusedRef.current && (active === null || active === document.body))) {
+      primaryFocusedRef.current = false;
+      box.current?.focus();
+    }
+  }, [primaryDisabled]);
+
+  // Restore keyboard focus to the textarea if the secondary inline Stop button unmounts while holding focus.
+  useLayoutEffect(() => {
+    const wasShown = prevShowInlineStopRef.current;
+    prevShowInlineStopRef.current = showInlineStop;
+    if (!wasShown || showInlineStop) return;
+    const active = document.activeElement;
+    if (inlineStopFocusedRef.current && (active === null || active === document.body || active === inlineStopBtnRef.current)) {
+      inlineStopFocusedRef.current = false;
+      box.current?.focus();
+    }
+  }, [showInlineStop]);
 
   // Call is asked for on this chat: dictation lets go of the one microphone first, keeping the words already in the box, so Call is not
   // refused as busy by the engine the box still held.
@@ -320,14 +390,20 @@ export function Composer({
     onPastedChangeRef.current?.([]);
   }, []);
 
+  const onStopRef = useRef(onStop);
+  onStopRef.current = onStop;
+
   const submitNow = useCallback(() => {
     const curText = textRef.current;
     const curChips = pastedChipsRef.current;
     const canGo = (curText.trim() !== "" || curChips.length > 0 || hasFileRef.current) && !lockedRef.current;
     if (!canGo) return;
     // Sending ends the listening at once; what was heard is already in the box and goes with the message.
-    // A send whose page locks the box disables Send, so focus leaves it first and does not fall to the page (CodeRabbit rule: focus moves before the state change).
-    if (document.activeElement instanceof HTMLButtonElement && document.activeElement.form === box.current?.form) box.current?.focus();
+    // A send whose page locks the box (without morphing Send into an enabled Stop) disables Send, so focus leaves it
+    // first and does not fall to the page (CodeRabbit rule: focus moves before the state change).
+    if (!onStopRef.current && document.activeElement instanceof HTMLButtonElement && document.activeElement.form === box.current?.form) {
+      box.current?.focus();
+    }
     dictation.current.cancel();
     const revision = edits.current;
     const result = sendWithPastedRef.current
@@ -526,13 +602,13 @@ export function Composer({
       submitNow();
     }
   };
-  // Escape is read on the form, so it stops dictation wherever focus is inside it: the box, or the microphone that was started
-  // with Enter or Space and keeps focus.
-  const onFormKey = (e: KeyboardEvent<HTMLFormElement>) => {
-    if (isImeComposing(e)) return;
-    if (e.key === "Escape" && voice.on) voice.stop();
-  };
-  const showStop = working && Boolean(onStop) && !ready;
+  // Register voice dictation in the shared layered Escape stack ("composer" tier: below overlays, above streaming Stop).
+  useEscape(voice.on, () => voice.stop(), "composer");
+  const primaryLabel = morphToStop
+    ? (stopLabel ?? sendLabel)
+    : working && canQueue && hasDraft
+      ? (queueLabel ?? sendLabel)
+      : sendLabel;
   const pasteChrome =
     pastedChips.length > 0 || pasteNotice !== null ? (
       <div className="pc-paste-stack">
@@ -561,7 +637,7 @@ export function Composer({
       </div>
     ) : null;
   const form = (
-    <form className="pc-composer" onSubmit={submit} onKeyDown={onFormKey} data-testid="chat-composer">
+    <form className="pc-composer" onSubmit={submit} data-testid="chat-composer">
       {attach}
       <label htmlFor={id} className="k-vh">
         {label}
@@ -591,21 +667,50 @@ export function Composer({
         onKeyDown={onKey}
       />
       {voice.available && !mic?.off && <MicButton on={voice.on} onPress={voice.press} testId="chat-mic" />}
-      {showStop ? (
-        <button type="button" className="pc-send" aria-label={stopLabel ?? sendLabel} onClick={onStop} data-testid="phone-stop">
+      {showInlineStop ? (
+        <button
+          ref={inlineStopBtnRef}
+          type="button"
+          className="pc-stop-inline"
+          aria-label={stopLabel ?? sendLabel}
+          aria-busy={stopBusy || undefined}
+          onClick={onStop}
+          onFocus={() => {
+            inlineStopFocusedRef.current = true;
+          }}
+          onBlur={(e) => {
+            if (e.relatedTarget instanceof Node) inlineStopFocusedRef.current = false;
+          }}
+          data-testid="phone-stop"
+        >
           <StopIcon />
         </button>
-      ) : (
-        <button type="submit" className="pc-send" aria-label={sendLabel} disabled={!ready} data-testid="chat-send">
-          <SendIcon />
-        </button>
-      )}
+      ) : null}
+      <button
+        ref={primaryBtnRef}
+        type={morphToStop ? "button" : "submit"}
+        className="pc-send"
+        aria-label={primaryLabel}
+        aria-busy={morphToStop && stopBusy ? true : undefined}
+        disabled={primaryDisabled}
+        onClick={morphToStop ? onStop : undefined}
+        onFocus={() => {
+          primaryFocusedRef.current = true;
+        }}
+        onBlur={() => {
+          primaryFocusedRef.current = false;
+        }}
+        data-testid={morphToStop ? "phone-stop" : "chat-send"}
+      >
+        {morphToStop ? <StopIcon /> : <SendIcon />}
+      </button>
     </form>
   );
-  // Keep a stable wrapper so adding or removing collapsed paste chips never unmounts the textarea or drops focus.
+  // Keep a stable wrapper so adding or removing collapsed paste chips or quote chips never unmounts the textarea or drops focus.
   if (mic === undefined || !hosted) {
     return (
       <div className="pc-stack">
+        {topChrome}
         {pasteChrome}
         {form}
       </div>
@@ -615,6 +720,7 @@ export function Composer({
     <div className="vu-box">
       {voice.card}
       {voice.line}
+      {topChrome}
       {pasteChrome}
       {form}
     </div>

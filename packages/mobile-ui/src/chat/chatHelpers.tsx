@@ -88,14 +88,20 @@ export function JumpToBottomButton({ onClick, label = "Jump to latest" }: { onCl
   );
 }
 
-/** Inline subtle thinking indicator shown while a send is in flight. */
-export function ThinkingDots({ label }: { label: string }) {
+/** Inline subtle thinking indicator shown while a send is in flight. Set `silent` when the host owns a dedicated 2-event ARIA live region. */
+export function ThinkingDots({ label, silent = false }: { label: string; silent?: boolean }) {
   return (
-    <div className="pc-thinking" role="status" aria-live="polite" data-testid="companion-thinking">
+    <div
+      className="pc-thinking"
+      role={silent ? undefined : "status"}
+      aria-live={silent ? undefined : "polite"}
+      aria-hidden={silent ? "true" : undefined}
+      data-testid="companion-thinking"
+    >
       <span className="pc-thinking-dot" aria-hidden="true" />
       <span className="pc-thinking-dot" aria-hidden="true" />
       <span className="pc-thinking-dot" aria-hidden="true" />
-      <span className="k-vh">{label}</span>
+      {!silent && <span className="k-vh">{label}</span>}
     </div>
   );
 }

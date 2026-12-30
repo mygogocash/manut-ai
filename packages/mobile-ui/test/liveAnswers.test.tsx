@@ -1,0 +1,1838 @@
+// End-to-end component & behavior tests for web and phone live streamed answers:
+// - Single-route 200 application/json fallback (zero retry / zero double-send)
+// - 7-state turn lifecycle, 0ms optimistic bubble, real server seenAt, 1s elapsed timer + 10s/60s hints
+// - Exact server `answer` replacement on committed `done` + sanitized `model` live & on reload
+// - Stop calls POST /v1/web/chat/stop FIRST, aborts on delivered:false / error / >400ms; unmount NEVER stops
+// - Stop partial preservation + Continue / Try again (honest reload parity) + 0-char Stop draft restore
+// - Unexpected dropped stream reloads chat & clears failed state when answer landed (zero 2nd POST)
+// - Same-node Send-to-Stop morph, focus preservation, inline Stop while drafting, ChatPage unification
+// - Strict 2-event ARIA live region (zero per-token chatter, never dumps reply text, silent ThinkingDots)
+// - Unlocked mid-turn drafting + 1-slot follow-up queue (Edit/Remove, auto-dispatch ONLY on clean done, restore on stop/fail/session-end/workspace-switch)
+// - Taller upward-expanding composer CSS + visualViewport JS fallback
+// - Layered Escape in ManutThread (overlay -> stream, 1 layer per press, NEVER touches open AskCard)
+// - 1-tap & 1-click Quote-to-Reply (excerpt, selection, chip, > serialization, 8000-char limit, blocks AskCard/alerts)
+// - CloudChatPage live streaming, Stop, Continue/Try again, dropped-stream reconciliation, Quote, Escape
+// - 5-locale parity (en, th, ja, ko, zh) with plain Thai copy rules
+import { maskSecrets } from "@manut/mask-secrets";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import chatCss from "../src/chat/chat.css?raw";
+import {
+  appEn,
+  cloudClient,
+  CloudChatPage,
+  cloudReadsEn,
+  COMPANION_MESSAGE_MAX,
+  LIVE_ANSWERS_LOCALES,
+  LIVE_ANSWERS_WORDS,
+  ManutThread,
+  STOP_GRACE_MS,
+  stopReasonNoteFor,
+  type ChatSendStreamOutcome,
+  type ChatStopResult,
+  type ChatStreamCallbacks,
+  type CloudReply,
+  type CloudRequest,
+  type CloudStreamReply,
+  type CloudStreamRequest,
+  type CloudWorkspace,
+  type CompanionApi,
+  type WebAnswer,
+} from "../src";
+import { openCompanion, readCompanionDraft, sendToCompanionStream } from "../src/cloud/companion";
+import type { Ask, NeedsRead } from "../src/cloud/needs";
+import { Composer } from "../src/chat/Composer";
+import { ChatPage } from "../src/frame/ChatPage";
+import type { MacRemote, MacView } from "@manut/machine-client";
+import { phoneStrings, phoneWords } from "./words";
+
+const NOW = Date.parse("2026-12-30T03:00:00Z");
+const iso = (ms: number) => new Date(ms).toISOString();
+
+const WS_A: CloudWorkspace = { id: "ws_a", name: "Studio North", ownerName: "Fon", role: "owner", you: "person-fon", ready: true };
+const WS_B: CloudWorkspace = { id: "ws_b", name: "Studio South", ownerName: "Fon", role: "owner", you: "person-fon", ready: true };
+
+const EMPTY_NEEDS: NeedsRead = {
+  ok: true,
+  asks: [],
+  recent: [],
+  settledIds: [],
+  recentRead: [],
+  problems: [],
+  unreadable: 0,
+  shops: null,
+};
+
+interface StreamHarness {
+  readonly requestId: string;
+  readonly text: string;
+  readonly file: { name: string; text: string } | undefined;
+  readonly signal: AbortSignal | undefined;
+  emitStart(opts?: { requestId?: string; model?: string; seenAt?: string }): void;
+  emitDelta(text: string): void;
+  finish(outcome: ChatSendStreamOutcome): void;
+}
+
+type TestMessage = {
+  id: string;
+  from: "owner" | "buddy";
+  text: string;
+  at: string;
+  model?: string;
+  seenAt?: string;
+  stopReason?: string;
+};
+
+function makeStreamingApi(opts: {
+  initialMessages?: TestMessage[];
+  stopResult?: ChatStopResult | (() => Promise<ChatStopResult>);
+  onThreadRead?: () => TestMessage[] | Promise<WebAnswer>;
+  onCompanionRead?: () => Promise<WebAnswer>;
+} = {}) {
+  const streams: StreamHarness[] = [];
+  const stops: Array<{ shop: string; requestId: string }> = [];
+  const threadMessages: TestMessage[] = opts.initialMessages ?? [
+    { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000), seenAt: iso(NOW - 119_000) },
+    { id: "m2", from: "buddy", text: "Hi there. Here is the summary for today.", at: iso(NOW - 60_000), model: "alpha-model-4" },
+  ];
+  let threadReadCount = 0;
+
+  const api: CompanionApi & { passOn: (input: { shop: string; requestId: string; note: string }) => Promise<WebAnswer> } = {
+    companion: vi.fn(async (): Promise<WebAnswer> => {
+      if (opts.onCompanionRead) return opts.onCompanionRead();
+      return {
+        status: 200,
+        body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true },
+      };
+    }),
+    thread: vi.fn(async (): Promise<WebAnswer> => {
+      threadReadCount += 1;
+      if (opts.onThreadRead) {
+        const res = opts.onThreadRead();
+        if (res instanceof Promise) return res;
+        return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: res, next: null } };
+      }
+      return {
+        status: 200,
+        body: { thread: { id: "cht-1", segment: 1 }, messages: threadMessages, next: null },
+      };
+    }),
+    send: vi.fn(async (): Promise<WebAnswer> => ({ status: 500, body: {} })),
+    sendStream: vi.fn((input, callbacks: ChatStreamCallbacks) => {
+      return new Promise<ChatSendStreamOutcome>((resolve) => {
+        let settled = false;
+        const finish = (outcome: ChatSendStreamOutcome) => {
+          if (settled) return;
+          settled = true;
+          resolve(outcome);
+        };
+        callbacks.signal?.addEventListener(
+          "abort",
+          () => {
+            finish({ kind: "stream_aborted" });
+          },
+          { once: true },
+        );
+        streams.push({
+          requestId: callbacks.requestId,
+          text: input.text,
+          file: input.file,
+          signal: callbacks.signal,
+          emitStart: ({ requestId = callbacks.requestId, model = "alpha-model-4", seenAt = iso(NOW) } = {}) => {
+            callbacks.onStart?.({ type: "start", requestId, model, seenAt });
+          },
+          emitDelta: (delta) => {
+            callbacks.onDelta?.(delta);
+          },
+          finish,
+        });
+      });
+    }),
+    stopChatTurn: vi.fn(async (shop: string, requestId: string): Promise<ChatStopResult> => {
+      stops.push({ shop, requestId });
+      if (typeof opts.stopResult === "function") return opts.stopResult();
+      return opts.stopResult ?? { ok: true, delivered: true };
+    }),
+    passOn: vi.fn(async (): Promise<WebAnswer> => ({ status: 200, body: {} })),
+  };
+  return { api, streams, stops, getThreadReadCount: () => threadReadCount };
+}
+
+function makeOpenAsk(): Ask {
+  return {
+    shop: WS_A,
+    approval: {
+      record: {
+        request: {
+          id: "req-ask-1",
+          revision: 1,
+          kind: "reply.send",
+          createdAt: NOW - 30_000,
+          detail: { text: "Send apology message to customer?", operationType: "reply.send", targetResourceId: "cust-1" },
+          options: [
+            { id: "opt-yes", label: "Approve", effect: "approve" },
+            { id: "opt-no", label: "Decline", effect: "decline" },
+          ],
+        },
+        decisions: [],
+      },
+      standing: { state: "open" },
+      passedOn: null,
+    },
+  } as unknown as Ask;
+}
+
+beforeEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("live streamed answers lifecycle, exact server answer replacement & sanitized model attribution", () => {
+  it("falls back seamlessly to 200 application/json in 1 round trip with zero retry and displays sanitized model", async () => {
+    const { api, streams } = makeStreamingApi();
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box, { target: { value: "Check fallback" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+
+    expect(api.sendStream).toHaveBeenCalledTimes(1);
+    expect(api.send).not.toHaveBeenCalled();
+
+    await act(async () => {
+      streams[0]!.finish({
+        kind: "json",
+        status: 200,
+        body: {
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m3", from: "owner", text: "Check fallback", at: iso(NOW), seenAt: iso(NOW) },
+          answer: { id: "m4", from: "buddy", text: "Fallback worked once.", at: iso(NOW + 500), model: "beta-model-5" },
+        },
+      });
+    });
+
+    expect(await screen.findByText("Fallback worked once.")).toBeTruthy();
+    expect(api.sendStream).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByTestId("companion-model").map((el) => el.textContent)).toContain("beta-model-5");
+  });
+
+  it("shows 0ms optimistic bubble, Seen ONLY after real server seenAt, 1s elapsed timer + 10s/60s hints, replaces streamed words with exact saved server answer, and keeps strict 2-event ARIA live announcements", async () => {
+    const { api, streams } = makeStreamingApi();
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "Date"],
+    });
+    const announce = screen.getByTestId("companion-announce");
+    expect(announce.textContent).toBe("");
+
+    fireEvent.change(box, { target: { value: "Summarize sales" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+
+    // 0ms optimistic bubble appears immediately; Seen is NOT shown before server seenAt.
+    expect(screen.getByTestId("companion-outgoing").textContent).toContain("Summarize sales");
+    expect(screen.queryAllByTestId("companion-seen")).toHaveLength(1); // only older m1 has seenAt
+    expect(screen.getByTestId("companion-turn-phase").textContent).toContain(LIVE_ANSWERS_WORDS.en.connecting);
+    // Strict 2-event ARIA: Event 1 (start) emitted; ThinkingDots is aria-hidden (no duplicate status noise).
+    expect(announce.textContent).toBe(LIVE_ANSWERS_WORDS.en.announceStart);
+    expect(screen.getByTestId("companion-turn-status").getAttribute("aria-hidden")).toBe("true");
+    // Zero fake progress bar.
+    expect(document.querySelector('[role="progressbar"]')).toBeNull();
+
+    // Server emits `start` frame with real `seenAt` and sanitized `model` -> phase moves to `thinking`, `Seen` appears!
+    act(() => {
+      streams[0]!.emitStart({ model: "gamma-model-3", seenAt: iso(NOW + 100) });
+    });
+    expect(screen.getByTestId("companion-outgoing").querySelector('[data-testid="companion-seen"]')?.textContent).toBe(appEn.companion.seen);
+    expect(screen.getByTestId("companion-turn-phase").textContent).toContain(LIVE_ANSWERS_WORDS.en.thinking);
+
+    // Honest 1s elapsed timer -> 4s, 10s quiet slow hint, 60s stop hint.
+    act(() => {
+      vi.advanceTimersByTime(4_000);
+    });
+    expect(screen.getByTestId("companion-turn-phase").textContent).toContain("Thinking · 4s");
+    expect(screen.queryByTestId("companion-slow-hint")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(6_000);
+    });
+    expect(screen.getByTestId("companion-slow-hint").textContent).toBe(LIVE_ANSWERS_WORDS.en.slowHint);
+
+    act(() => {
+      vi.advanceTimersByTime(50_000);
+    });
+    expect(screen.getByTestId("companion-slow-hint").textContent).toBe(LIVE_ANSWERS_WORDS.en.verySlowHint);
+
+    // Stream 20 deltas -> ARIA live region MUST NOT update per token (strict 2-event rule)!
+    const ariaChanges: string[] = [];
+    const obs = new MutationObserver(() => ariaChanges.push(announce.textContent ?? ""));
+    obs.observe(announce, { childList: true, characterData: true, subtree: true });
+    try {
+      act(() => {
+        for (let i = 1; i <= 20; i += 1) {
+          streams[0]!.emitDelta(`tok${i} `);
+        }
+        vi.advanceTimersByTime(60);
+      });
+      expect(screen.getByTestId("companion-streaming").textContent).toContain("tok1 ");
+      expect(screen.getByTestId("companion-streaming").className).toContain("pc-streaming");
+      expect(within(screen.getByTestId("companion-streaming")).getByTestId("companion-model").textContent).toBe("gamma-model-3");
+      expect(ariaChanges).toEqual([]);
+      expect(announce.textContent).toBe(LIVE_ANSWERS_WORDS.en.announceStart);
+
+      // Committed `done` MUST replace streamed words with exact saved server `answer`!
+      await act(async () => {
+        streams[0]!.finish({
+          kind: "stream_done",
+          frame: {
+            type: "done",
+            outcome: "done",
+            committed: true,
+            model: "gamma-model-3",
+            thread: { id: "cht-1", segment: 1 },
+            message: { id: "m3", from: "owner", text: "Summarize sales", at: iso(NOW), seenAt: iso(NOW + 100) },
+            answer: {
+              id: "m4",
+              from: "buddy",
+              text: "Exact saved masked answer from server.",
+              at: iso(NOW + 2000),
+              model: "gamma-model-3",
+            },
+            costSatang: 25,
+          },
+        });
+      });
+
+      expect(screen.queryByTestId("companion-streaming")).toBeNull();
+      expect(screen.getByText("Exact saved masked answer from server.")).toBeTruthy();
+      expect(screen.queryByText(/tok1 tok2/)).toBeNull();
+      // Event 2 (end) emitted once, never dumps full reply text.
+      expect(announce.textContent).toBe(LIVE_ANSWERS_WORDS.en.announceDone);
+      expect(announce.textContent).not.toContain("Exact saved masked answer");
+    } finally {
+      obs.disconnect();
+    }
+  });
+});
+
+describe("Stop vs leaving, partial preservation, Continue & Try again", () => {
+  it("calls POST /v1/web/chat/stop FIRST, aborts on delivered:false or >400ms grace, preserves partial with Continue & Try again, and NEVER calls Stop on unmount", async () => {
+    // 1. Cross-isolate Stop ({ delivered: false }): aborts stream immediately after /stop responds.
+    const { api, streams, stops } = makeStreamingApi({ stopResult: { ok: true, delivered: false } });
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "Date"],
+    });
+    const sendBtnBefore = screen.getByTestId<HTMLButtonElement>("chat-send");
+
+    fireEvent.change(box, { target: { value: "Write a long report" } });
+    fireEvent.click(sendBtnBefore);
+
+    // Same-node Send-to-Stop morph: exact same <button> DOM element!
+    const stopBtnDuring = screen.getByTestId<HTMLButtonElement>("phone-stop");
+    expect(stopBtnDuring).toBe(sendBtnBefore);
+
+    act(() => {
+      streams[0]!.emitStart({ model: "alpha-4" });
+      streams[0]!.emitDelta("Part one of the report.");
+      vi.advanceTimersByTime(60);
+    });
+    expect(screen.getByTestId("companion-streaming").textContent).toContain("Part one of the report.");
+
+    // Click Stop -> calls /v1/web/chat/stop FIRST, receives delivered: false, aborts stream!
+    await act(async () => {
+      fireEvent.click(stopBtnDuring);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(stops).toEqual([{ shop: WS_A.id, requestId: streams[0]!.requestId }]);
+    expect(streams[0]!.signal?.aborted).toBe(true);
+    expect(screen.getByTestId("companion-partial").textContent).toContain("Part one of the report.");
+    expect(screen.getByTestId("companion-stopped-bar")).toBeTruthy();
+
+    // Pressing Continue sends explicit localized continuation prompt (never auto-sent).
+    expect(api.sendStream).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-continue"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(api.sendStream).toHaveBeenCalledTimes(2);
+    expect(streams[1]!.text).toBe(LIVE_ANSWERS_WORDS.en.continuePrompt);
+
+    // Complete Continue cleanly, then test Stop with delivered:true + >400ms grace abort + Try again (`regenerating`).
+    await act(async () => {
+      streams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "stopped",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m5", from: "owner", text: LIVE_ANSWERS_WORDS.en.continuePrompt, at: iso(NOW + 1000) },
+          answer: { id: "m6", from: "buddy", text: "Part two saved.", at: iso(NOW + 2000), model: "alpha-4" },
+          costSatang: 5,
+        },
+      });
+    });
+
+    // Click Try again after committed stopped turn: shows "Trying again…" honestly.
+    fireEvent.click(screen.getByTestId("companion-try-again"));
+    expect(api.sendStream).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId("companion-turn-phase").textContent).toContain(LIVE_ANSWERS_WORDS.en.tryingAgain);
+    expect(screen.getByTestId("companion-announce").textContent).toBe(LIVE_ANSWERS_WORDS.en.announceRetrying);
+
+    // Unmounting while active MUST NOT call /v1/web/chat/stop!
+    const stopsBeforeUnmount = stops.length;
+    cleanup();
+    expect(stops.length).toBe(stopsBeforeUnmount);
+  });
+
+  it("aborts after STOP_GRACE_MS (400ms) when /stop returns delivered:true but server emits no done frame, and restores draft with no empty bubble when stopped at 0 chars", async () => {
+    const { api, streams, stops } = makeStreamingApi({ stopResult: { ok: true, delivered: true } });
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "Date"],
+    });
+    fireEvent.change(box, { target: { value: "Draft restored on 0-char stop" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+
+    // Stop before any deltas arrive
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    expect(stops).toHaveLength(1);
+    expect(streams[0]!.signal?.aborted).toBe(false);
+
+    // After 400ms grace period without a `done` frame, client aborts!
+    await act(async () => {
+      vi.advanceTimersByTime(STOP_GRACE_MS + 10);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(streams[0]!.signal?.aborted).toBe(true);
+    // 0 streamed chars: NO empty partial bubble, and draft is restored cleanly into composer!
+    expect(screen.queryByTestId("companion-partial")).toBeNull();
+    expect(screen.queryByTestId("companion-stopped-bar")).toBeNull();
+    expect(box.value).toBe("Draft restored on 0-char stop");
+  });
+});
+
+describe("unexpected dropped stream reloads chat and displays saved answer without a failed banner", () => {
+  it("reconciles on reconnect/visibility/focus when the server finished saving during disconnect, with ZERO 2nd POST", async () => {
+    let serverSaved = false;
+    const { api, streams } = makeStreamingApi({
+      onThreadRead: () =>
+        serverSaved
+          ? [
+              { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+              { id: "m2", from: "buddy", text: "Hi there.", at: iso(NOW - 60_000) },
+              { id: "m3", from: "owner", text: "Did this save?", at: iso(NOW), seenAt: iso(NOW) },
+              { id: "m4", from: "buddy", text: "Yes, saved on the server!", at: iso(NOW + 2000), model: "alpha-model-4" },
+            ]
+          : [
+              { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+              { id: "m2", from: "buddy", text: "Hi there.", at: iso(NOW - 60_000) },
+            ],
+    });
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box, { target: { value: "Did this save?" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+
+    // Unexpected disconnect (NOT Stop): first immediate check sees server hasn't finished saving yet.
+    await act(async () => {
+      streams[0]!.finish({ kind: "stream_dropped" });
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-unconfirmed-drop")).toBeTruthy());
+
+    // Now the server finishes in waitUntil and the browser regains network (`online` event).
+    serverSaved = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    expect(await screen.findByText("Yes, saved on the server!")).toBeTruthy();
+    expect(screen.queryByTestId("companion-unconfirmed-drop")).toBeNull();
+    expect(screen.queryByTestId("companion-receipt")).toBeNull();
+    expect(api.sendStream).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Unlocked mid-turn drafting, inline Stop while typing, and 1-slot follow-up queue", () => {
+  it("keeps textarea unlocked synced to sessionStorage, shows inline Stop alongside Queue button while typing, supports Edit/Remove, auto-dispatches ONLY on clean done, and restores on Stop or workspace switch", async () => {
+    const { api, streams } = makeStreamingApi();
+    const view = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box, { target: { value: "Turn 1" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+
+    // Empty draft while working: morphed Stop button only.
+    expect(screen.getByTestId("phone-stop")).toBeTruthy();
+    expect(screen.queryByTestId("chat-send")).toBeNull();
+
+    // Typing a follow-up while Turn 1 runs: textarea is unlocked, draft syncs to sessionStorage,
+    // AND secondary 48x48 inline Stop button renders beside primary Queue button so Stop NEVER vanishes!
+    fireEvent.change(box, { target: { value: "Follow-up draft" } });
+    expect(box.disabled).toBe(false);
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })?.text).toBe("Follow-up draft");
+    expect(screen.getByTestId("phone-stop").className).toContain("pc-stop-inline");
+    expect(screen.getByTestId("chat-send").getAttribute("aria-label")).toBe(LIVE_ANSWERS_WORDS.en.queueSend);
+
+    // Queue the follow-up: zero 2nd concurrent POST; Queued chip appears with Edit and Remove.
+    fireEvent.click(screen.getByTestId("chat-send"));
+    expect(api.sendStream).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("companion-queued").textContent).toContain("Follow-up draft");
+    expect(screen.getByTestId("companion-queue-full-hint")).toBeTruthy();
+
+    // Edit moves queued message back to composer; re-queue with edited text.
+    fireEvent.click(screen.getByTestId("companion-queued-edit"));
+    expect(screen.queryByTestId("companion-queued")).toBeNull();
+    expect(box.value).toBe("Follow-up draft");
+    fireEvent.change(box, { target: { value: "Edited follow-up" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    expect(screen.getByTestId("companion-queued").textContent).toContain("Edited follow-up");
+
+    // Clean `outcome === "done"` auto-dispatches the queued follow-up!
+    await act(async () => {
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m3", from: "owner", text: "Turn 1", at: iso(NOW) },
+          answer: { id: "m4", from: "buddy", text: "Done 1.", at: iso(NOW + 500) },
+          costSatang: 1,
+        },
+      });
+    });
+    await waitFor(() => expect(api.sendStream).toHaveBeenCalledTimes(2));
+    expect(streams[1]!.text).toBe("Edited follow-up");
+    expect(screen.queryByTestId("companion-queued")).toBeNull();
+
+    // Queue a 3rd message during Turn 2, then press Stop -> queued follow-up restores cleanly to composer and NEVER auto-sends!
+    fireEvent.change(box, { target: { value: "Do not auto-send on stop" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    expect(screen.getByTestId("companion-queued")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      streams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "stopped",
+          committed: false,
+          model: "alpha-4",
+          costSatang: 0,
+        },
+      });
+    });
+    expect(api.sendStream).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("companion-queued")).toBeNull();
+    expect(box.value).toBe("Do not auto-send on stop");
+
+    // Queue during a fresh Turn 3, then switch workspace -> restores into Workspace A's draft without auto-sending!
+    fireEvent.change(box, { target: { value: "Turn 3" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    fireEvent.change(box, { target: { value: "Queued before switch" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    view.rerender(
+      <ManutThread s={appEn} api={api} shops={[WS_B]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })?.text).toBe("Queued before switch");
+    expect(api.sendStream).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("Layered Escape in ManutThread & AskCard safety", () => {
+  it("unwinds AttachSheet before stopping an active stream (1 layer per Escape) and NEVER approves/declines/closes an open AskCard", async () => {
+    const ask = makeOpenAsk();
+    const needsWithAsk: NeedsRead = { ...EMPTY_NEEDS, asks: [ask] };
+    const onAnswer = vi.fn();
+    const { api, stops } = makeStreamingApi({ stopResult: { ok: true, delivered: false } });
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={needsWithAsk} answered={new Map()} busy={null} live onAnswer={onAnswer} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    expect(screen.getByTestId("companion-ask")).toBeTruthy();
+
+    // Start streaming AND open the AttachSheet overlay.
+    fireEvent.change(box, { target: { value: "Start turn" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    expect(screen.getByTestId("chat-attach-sheet")).toBeTruthy();
+
+    // 1st Escape closes AttachSheet ONLY; stream keeps running!
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("chat-attach-sheet")).toBeNull();
+    expect(stops).toHaveLength(0);
+    expect(screen.getByTestId("companion-ask")).toBeTruthy();
+
+    // 2nd Escape stops the active stream; open AskCard is completely untouched!
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "Escape" });
+    });
+    expect(stops).toHaveLength(1);
+    expect(screen.getByTestId("companion-ask")).toBeTruthy();
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    // 3rd Escape with nothing active still NEVER touches open AskCard!
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByTestId("companion-ask")).toBeTruthy();
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+});
+
+describe("1-tap & 1-click Quote-to-Reply", () => {
+  it("quotes an assistant reply via 1-tap button or text selection popover, serializes > <quoted>\\n\\n<typed>, enforces 8000-char max, and blocks quoting AskCard", async () => {
+    const ask = makeOpenAsk();
+    const { api, streams } = makeStreamingApi();
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={{ ...EMPTY_NEEDS, asks: [ask] }} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // 1-tap Quote button beside CopyReplyButton on assistant reply
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Hi there. Here is the summary for today.");
+
+    // Send with typed message -> wire text is `> <quoted>\n\n<typed>` and chip clears
+    fireEvent.change(box, { target: { value: "Can you break down the morning?" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(streams[0]!.text).toBe("> Hi there. Here is the summary for today.\n\nCan you break down the morning?");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+
+    // Complete first turn cleanly
+    await act(async () => {
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m3", from: "owner", text: streams[0]!.text, at: iso(NOW) },
+          answer: { id: "m4", from: "buddy", text: "Morning was 6,000 baht.", at: iso(NOW + 1000) },
+          costSatang: 2,
+        },
+      });
+    });
+
+    // Selection inside AskCard MUST NOT surface floating Quote button
+    const askTextNode = screen.getByTestId("companion-ask").querySelector("p")?.firstChild;
+    expect(askTextNode).toBeTruthy();
+    const range = document.createRange();
+    range.selectNodeContents(askTextNode!);
+    const sel0 = window.getSelection();
+    sel0?.removeAllRanges();
+    sel0?.addRange(range);
+    fireEvent(document, new Event("selectionchange"));
+    expect(screen.queryByTestId("floating-quote-btn")).toBeNull();
+
+    // Selection inside assistant reply surfaces floating Quote button; clicking applies exact selection
+    const replyEl = document.querySelector('article.pf-reply[data-message="cht-1/m4"] p.pf-text');
+    expect(replyEl?.firstChild).toBeTruthy();
+    const replyRange = document.createRange();
+    replyRange.setStart(replyEl!.firstChild!, 0);
+    replyRange.setEnd(replyEl!.firstChild!, 11); // "Morning was"
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(replyRange);
+    fireEvent(document, new Event("selectionchange"));
+    const floatBtn = screen.getByTestId("floating-quote-btn");
+    fireEvent.click(floatBtn);
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Morning was");
+
+    // Combined quote + message exceeding COMPANION_MESSAGE_MAX is refused cleanly with alert notice
+    fireEvent.change(box, { target: { value: "x".repeat(COMPANION_MESSAGE_MAX - 5) } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(screen.getByTestId("companion-quote-notice")).toBeTruthy();
+    expect(api.sendStream).toHaveBeenCalledTimes(1);
+
+    // Removing the quote chip clears it cleanly
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+
+    // Re-attaching a quote and broadcasting deliberate same-realm sign-out clears the quote chip cleanly
+    const quoteButtons = screen.getAllByTestId("reply-quote");
+    fireEvent.click(quoteButtons[0]!);
+    expect(screen.getByTestId("composer-quote-chip")).toBeTruthy();
+    const sender = new BroadcastChannel("manut-web-session");
+    try {
+      act(() => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin
+        sender.postMessage("signed_out");
+      });
+      await waitFor(() => expect(screen.queryByTestId("composer-quote-chip")).toBeNull());
+    } finally {
+      sender.close();
+    }
+  });
+});
+
+describe("Taller upward-expanding composer & ChatPage Stop/Send controls", () => {
+  it("defines clamp(144px, calc((100dvh - var(--pf-kb, 0px)) * 0.4), 320px) in chat.css and applies JS visualViewport fallback up to 320px", () => {
+    expect(chatCss).toContain("max-height: clamp(144px, calc((100dvh - var(--pf-kb, 0px)) * 0.4), 320px);");
+    expect(chatCss).toContain("@media (min-width: 720px)");
+    expect(chatCss).toContain("min-height: 56px;");
+
+    vi.stubGlobal("CSS", { supports: () => false });
+    Object.defineProperty(window, "innerHeight", { value: 900, configurable: true });
+    render(<Composer label="Message" sendLabel="Send" locked={false} send={vi.fn()} />);
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    Object.defineProperty(box, "scrollHeight", { value: 260, configurable: true });
+    fireEvent.change(box, { target: { value: "line1\nline2\nline3\nline4\nline5\nline6\nline7" } });
+    expect(box.style.height).toBe("260px");
+    expect(box.style.overflowY).toBe("hidden");
+
+    Object.defineProperty(box, "scrollHeight", { value: 450, configurable: true });
+    fireEvent.change(box, { target: { value: "very\nlong\ndraft\n".repeat(30) } });
+    expect(box.style.height).toBe("320px");
+    expect(box.style.overflowY).toBe("auto");
+  });
+
+  it("keeps Send message (chat-send) visible beside phone-stop while a paired-Mac coding chat is working, supports Escape-to-stop, and keeps standalone Stop in watch-only mode", () => {
+    const stop = vi.fn(async () => null);
+    const makeRemote = (allowed: string[]): MacRemote =>
+      ({
+        view: {
+          phase: "paired",
+          link: "live",
+          down: null,
+          forgotten: false,
+          cleared: false,
+          partial: false,
+          confirmedAt: NOW,
+          operation: { busy: false, note: null, confirm: null },
+          chats: [],
+          open: {
+            loaded: true,
+            current: true,
+            asOf: NOW,
+            slow: false,
+            stopping: false,
+            stopNote: null,
+            asks: new Map(),
+            view: { chat: "agent:7", title: "Build", state: "working", step: null, messages: [], asks: [] },
+          },
+        } as unknown as MacView,
+        may: (cap: string) => allowed.includes(cap),
+        stop,
+        sendMessage: vi.fn(async () => null),
+      }) as unknown as MacRemote;
+
+    // canSend + canStop: Send message stays mounted in Composer while Stop sits beside it and Escape stops the turn
+    const first = render(
+      <ChatPage
+        s={phoneStrings()}
+        words={phoneWords.frame}
+        remote={makeRemote(["send", "stop"])}
+        place={{ host: "h1", chat: "agent:7" }}
+        now={NOW}
+      />,
+    );
+    expect(screen.getByRole("button", { name: phoneStrings().mac.sendMessage })).toBe(screen.getByTestId("chat-send"));
+    expect(screen.getAllByTestId("phone-stop")).toHaveLength(1);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(stop).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    // Watch-only (!canSend && canStop): standalone Stop beside phone-box-locked
+    render(
+      <ChatPage
+        s={phoneStrings()}
+        words={phoneWords.frame}
+        remote={makeRemote(["stop"])}
+        place={{ host: "h1", chat: "agent:7" }}
+        now={NOW}
+      />,
+    );
+    expect(screen.getByTestId("phone-box-locked")).toBeTruthy();
+    expect(screen.getAllByTestId("phone-stop")).toHaveLength(1);
+  });
+});
+
+describe("CloudChatPage live streaming, Stop, Continue/Try again, dropped-stream reload, Escape & Quote", () => {
+  it("streams NDJSON into CloudChatPage, replaces on committed done, handles Stop/Continue/Quote/Escape, and reconciles dropped streams", async () => {
+    const streamCalls: Array<{ req: CloudStreamRequest; emitStart: () => void; emitDelta: (t: string) => void; finish: (r: CloudStreamReply) => void }> = [];
+    const stops: unknown[] = [];
+    let threadMessages = [
+      { id: "m1", from: "owner", text: "Initial task", at: iso(NOW - 60_000), seenAt: iso(NOW - 59_000) },
+      { id: "m2", from: "buddy", text: "Initial cloud answer.", at: iso(NOW - 30_000), model: "alpha-model-4" },
+    ];
+
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-task") {
+          return { status: 200, body: { thread: { id: "cht-task" }, messages: threadMessages, next: null } };
+        }
+        if (r.path === "/v1/web/chat/stop") {
+          stops.push(r.body);
+          return { status: 200, body: { ok: true, delivered: false } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> => {
+        return new Promise<CloudStreamReply>((resolve) => {
+          let settled = false;
+          const finish = (reply: CloudStreamReply) => {
+            if (settled) return;
+            settled = true;
+            resolve(reply);
+          };
+          req.signal?.addEventListener("abort", () => finish({ kind: "stream_aborted" }), { once: true });
+          streamCalls.push({
+            req,
+            emitStart: () =>
+              req.onStart?.({
+                type: "start",
+                requestId: req.requestId,
+                model: "delta-model-2",
+                seenAt: iso(NOW),
+              }),
+            emitDelta: (t) => req.onDelta?.(t),
+            finish,
+          });
+        });
+      },
+    });
+
+    const keepWords = {
+      you: "You",
+      manut: "Manut",
+      gaveTo: (who: string) => `Gave to ${who}`,
+    };
+
+    render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-task"
+        title="Task chat"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Initial cloud answer.")).toBeTruthy();
+    expect(screen.getByTestId("cloud-chat-model").textContent).toBe("alpha-model-4");
+
+    // 1-tap Quote in CloudChatPage + streaming send + Escape Stop
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    expect(screen.getByTestId("composer-quote-chip")).toBeTruthy();
+    const box = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box, { target: { value: "Expand this" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    expect(streamCalls).toHaveLength(1);
+    expect(streamCalls[0]!.req.body).toEqual({
+      shop: WS_A.id,
+      thread: "cht-task",
+      text: "> Initial cloud answer.\n\nExpand this",
+    });
+
+    act(() => {
+      streamCalls[0]!.emitStart();
+      streamCalls[0]!.emitDelta("Streaming cloud partial...");
+    });
+    await waitFor(() => expect(screen.getByTestId("cloud-chat-streaming").textContent).toContain("Streaming cloud partial..."));
+
+    // Escape stops active cloud stream via /v1/web/chat/stop
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "Escape" });
+    });
+    await waitFor(() => expect(stops).toHaveLength(1));
+    expect(await screen.findByTestId("cloud-chat-stopped-bar")).toBeTruthy();
+
+    // Continue -> server drops stream unexpectedly after saving -> reloads and displays saved answer!
+    threadMessages = [
+      ...threadMessages,
+      { id: "m3", from: "owner", text: LIVE_ANSWERS_WORDS.en.continuePrompt, at: iso(NOW + 1000), seenAt: iso(NOW + 1000) },
+      { id: "m4", from: "buddy", text: "Reconciled cloud answer.", at: iso(NOW + 2000), model: "delta-model-2" },
+    ];
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("cloud-chat-continue"));
+    });
+    await waitFor(() => expect(streamCalls).toHaveLength(2));
+    await act(async () => {
+      streamCalls[1]!.finish({ kind: "stream_dropped" });
+    });
+    expect(await screen.findByText("Reconciled cloud answer.")).toBeTruthy();
+    expect(screen.queryByTestId("cloud-reply-error")).toBeNull();
+  });
+});
+
+describe("5-locale parity & plain Thai rules for LIVE_ANSWERS_WORDS", () => {
+  it("covers all 5 locales with matching placeholders and zero Thai polite particles, em-dashes, emojis, or dev jargon", () => {
+    const enKeys = Object.keys(LIVE_ANSWERS_WORDS.en).sort();
+    const placeholdersOf = (value: string) => [...value.matchAll(/\{[a-zA-Z0-9_]+\}/g)].map((m) => m[0]).sort();
+
+    for (const locale of LIVE_ANSWERS_LOCALES) {
+      const table = LIVE_ANSWERS_WORDS[locale];
+      expect(Object.keys(table).sort(), locale).toEqual(enKeys);
+      for (const key of enKeys) {
+        if (key === "lang") continue;
+        const val = table[key as keyof typeof table];
+        const enVal = LIVE_ANSWERS_WORDS.en[key as keyof typeof table];
+        expect(typeof val, `${locale}.${key}`).toBe("string");
+        expect(val.trim().length, `${locale}.${key}`).toBeGreaterThan(0);
+        expect(placeholdersOf(val), `${locale}.${key}`).toEqual(placeholdersOf(enVal));
+        // No em-dashes, emojis, or banned terms across any locale
+        expect(val, `${locale}.${key}`).not.toContain("—");
+        expect(val, `${locale}.${key}`).not.toMatch(/\p{Extended_Pictographic}/u);
+        expect(val, `${locale}.${key}`).not.toMatch(/\b(buddy|shop)\b/i);
+      }
+    }
+
+    // Thai-specific check: zero polite particles ครับ / ค่ะ / คะ
+    for (const [key, val] of Object.entries(LIVE_ANSWERS_WORDS.th)) {
+      if (key === "lang") continue;
+      expect(val, `th.${key}`).not.toMatch(/ครับ|ค่ะ|คะ/);
+    }
+    expect(LIVE_ANSWERS_WORDS.ja.quotedPrefix).toBe("引用：");
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "stopped")).toBe(LIVE_ANSWERS_WORDS.en.stopped);
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "stream_timeout")).toBe(LIVE_ANSWERS_WORDS.en.timedOut);
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "cut")).toBe(LIVE_ANSWERS_WORDS.en.interrupted);
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "stream_error")).toBe(LIVE_ANSWERS_WORDS.en.streamError);
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "error")).toBe(LIVE_ANSWERS_WORDS.en.streamError);
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "end_turn")).toBeNull();
+  });
+});
+
+describe("Review-fix regressions: requestId continuity, sign-out & leave aborts, stopReason parity, CloudChatPage scroll-follow, Continue guards & polish", () => {
+  it("reuses the exact same requestId across 401 session_ended reopen retry and syncs onStart requestId for Stop in ManutThread & CloudChatPage", async () => {
+    const seenRequestIds: string[] = [];
+    const reopen = vi.fn(async () => ({ ok: true }));
+    let attempt = 0;
+    const retryApi: CompanionApi = {
+      companion: vi.fn(async () => ({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } })),
+      thread: vi.fn(async () => ({ status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: [], next: null } })),
+      send: vi.fn(async () => ({ status: 500, body: {} })),
+      reopen,
+      sendStream: vi.fn(async (_input, cb): Promise<ChatSendStreamOutcome> => {
+        attempt += 1;
+        seenRequestIds.push(cb.requestId);
+        if (attempt === 1) {
+          return { kind: "json", status: 401, body: { error: "session_ended" } };
+        }
+        return {
+          kind: "stream_done",
+          frame: {
+            type: "done",
+            outcome: "done",
+            committed: true,
+            model: "alpha-4",
+            thread: { id: "cht-1", segment: 1 },
+            message: { id: "m1", from: "owner", text: "Retry me", at: iso(NOW) },
+            answer: { id: "m2", from: "buddy", text: "Reopened and saved.", at: iso(NOW + 100) },
+            costSatang: 1,
+          },
+        };
+      }),
+    };
+    const opened = await openCompanion(retryApi, WS_A.id);
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+
+    const sent = await sendToCompanionStream(retryApi, WS_A.id, "Retry me", opened.value, { requestId: "req_reopen_same_id_1234" });
+    expect(sent.ok).toBe(true);
+    expect(reopen).toHaveBeenCalledTimes(1);
+    expect(seenRequestIds).toEqual(["req_reopen_same_id_1234", "req_reopen_same_id_1234"]);
+
+    // Aborting signal while api.reopen() is in flight bails out cleanly without firing a 2nd sendStream call.
+    const abortCtrl = new AbortController();
+    const abortSendStream = vi.fn(async (): Promise<ChatSendStreamOutcome> => ({ kind: "json", status: 401, body: { error: "session_ended" } }));
+    const abortApi: CompanionApi = {
+      ...retryApi,
+      sendStream: abortSendStream,
+      reopen: vi.fn(async () => {
+        abortCtrl.abort();
+      }),
+    };
+    const abortedAfterReopen = await sendToCompanionStream(abortApi, WS_A.id, "Abort on reopen", opened.value, {
+      requestId: "req_abort_reopen_1234567",
+      signal: abortCtrl.signal,
+    });
+    expect(abortedAfterReopen).toEqual({ ok: false, why: "offline", aborted: true });
+    expect(abortSendStream).toHaveBeenCalledTimes(1);
+
+    // ManutThread: server onStart supplies an authoritative requestId -> Stop posts that exact requestId.
+    const { api, streams, stops } = makeStreamingApi({ stopResult: { ok: true, delivered: false } });
+    const view = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box, { target: { value: "Check server requestId" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    act(() => {
+      streams[0]!.emitStart({ requestId: "srv_synced_req_12345678" });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    expect(stops).toEqual([{ shop: WS_A.id, requestId: "srv_synced_req_12345678" }]);
+    view.unmount();
+
+    // CloudChatPage: server onStart supplies requestId -> Stop posts that exact requestId.
+    const cloudStops: unknown[] = [];
+    const cloudStreams: Array<{ req: CloudStreamRequest }> = [];
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-sync") {
+          return { status: 200, body: { thread: { id: "cht-sync" }, messages: [], next: null } };
+        }
+        if (r.path === "/v1/web/chat/stop") {
+          cloudStops.push(r.body);
+          return { status: 200, body: { ok: true, delivered: false } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          req.signal?.addEventListener("abort", () => resolve({ kind: "stream_aborted" }), { once: true });
+          cloudStreams.push({ req });
+        }),
+    });
+    render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-sync"
+        title="Sync chat"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const cBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(cBox, { target: { value: "Cloud sync id" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    act(() => {
+      cloudStreams[0]!.req.onStart?.({ type: "start", requestId: "cloud_synced_req_98765432", model: "alpha-4", seenAt: iso(NOW) });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    expect(cloudStops).toEqual([{ shop: WS_A.id, requestId: "cloud_synced_req_98765432" }]);
+  });
+
+  it("aborts active streams immediately on cross-tab signed_out without calling /stop and ignores late deltas/commits", async () => {
+    const { api, streams, stops } = makeStreamingApi();
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box, { target: { value: "Private payroll" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    act(() => {
+      streams[0]!.emitStart({ model: "alpha-4" });
+      streams[0]!.emitDelta("Confidential draft...");
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-streaming").textContent).toContain("Confidential draft..."));
+
+    // Deliberate cross-tab sign-out fires mid-stream.
+    const sender = new BroadcastChannel("manut-web-session");
+    try {
+      act(() => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin
+        sender.postMessage("signed_out");
+      });
+      await waitFor(() => expect(streams[0]!.signal?.aborted).toBe(true));
+    } finally {
+      sender.close();
+    }
+
+    // Zero /v1/web/chat/stop calls, activeTurn cleared immediately, and late deltas/commits never render.
+    expect(stops).toHaveLength(0);
+    expect(screen.queryByTestId("companion-streaming")).toBeNull();
+    expect(screen.queryByTestId("companion-outgoing")).toBeNull();
+
+    await act(async () => {
+      streams[0]!.emitDelta("Late leaked token");
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m9", from: "owner", text: "Private payroll", at: iso(NOW) },
+          answer: { id: "m10", from: "buddy", text: "Leaked committed answer", at: iso(NOW + 500) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(screen.queryByText(/Late leaked token/)).toBeNull();
+    expect(screen.queryByText(/Leaked committed answer/)).toBeNull();
+  });
+
+  it("aborts client AbortSignal on unmount and workspace/thread switch with 0 calls to /v1/web/chat/stop", async () => {
+    // 1. ManutThread workspace switch and unmount
+    const { api, streams, stops } = makeStreamingApi();
+    const view = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const boxA = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(boxA, { target: { value: "Stream in A" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(streams[0]!.signal?.aborted).toBe(false);
+
+    // Switch workspace WS_A -> WS_B aborts A's client reader without calling /stop
+    view.rerender(
+      <ManutThread s={appEn} api={api} shops={[WS_B]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    expect(streams[0]!.signal?.aborted).toBe(true);
+    expect(stops).toHaveLength(0);
+
+    const boxB = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(boxB, { target: { value: "Stream in B" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(streams[1]!.signal?.aborted).toBe(false);
+
+    // Unmount aborts B's client reader without calling /stop
+    view.unmount();
+    expect(streams[1]!.signal?.aborted).toBe(true);
+    expect(stops).toHaveLength(0);
+
+    // 2. CloudChatPage thread switch and unmount
+    const cloudStops: unknown[] = [];
+    const cloudSignals: Array<AbortSignal | undefined> = [];
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path.startsWith("/v1/web/chat/threads/")) {
+          const id = r.path.slice("/v1/web/chat/threads/".length);
+          return { status: 200, body: { thread: { id }, messages: [], next: null } };
+        }
+        if (r.path === "/v1/web/chat/stop") {
+          cloudStops.push(r.body);
+          return { status: 200, body: { ok: true, delivered: true } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          cloudSignals.push(req.signal);
+          req.signal?.addEventListener("abort", () => resolve({ kind: "stream_aborted" }), { once: true });
+        }),
+    });
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    const cloudView = render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-1"
+        title="One"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const cBox1 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(cBox1, { target: { value: "Cloud 1" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(cloudSignals[0]?.aborted).toBe(false);
+
+    // Switch thread -> aborts first reader, 0 /stop calls
+    cloudView.rerender(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-2"
+        title="Two"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    expect(cloudSignals[0]?.aborted).toBe(true);
+    expect(cloudStops).toHaveLength(0);
+
+    const cBox2 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(cBox2, { target: { value: "Cloud 2" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(cloudSignals[1]?.aborted).toBe(false);
+
+    // Unmount -> aborts second reader, 0 /stop calls
+    cloudView.unmount();
+    expect(cloudSignals[1]?.aborted).toBe(true);
+    expect(cloudStops).toHaveLength(0);
+  });
+
+  it("handles terminal stream_done chat_unavailable (reconciles via reload), committed error/timeout/cut outcomes, and persisted message.stopReason notes including empty stream_error in ManutThread & CloudChatPage", async () => {
+    // 1. Persisted stopReason notes on reload in ManutThread (non-empty + empty stream_error)
+    let savedForDrop = false;
+    const persisted: TestMessage[] = [
+      { id: "m1", from: "owner", text: "Q1", at: iso(NOW - 100_000) },
+      { id: "m2", from: "buddy", text: "Partial stopped reply", at: iso(NOW - 90_000), stopReason: "stopped" },
+      { id: "m3", from: "buddy", text: "Timed out partial", at: iso(NOW - 80_000), stopReason: "stream_timeout" },
+      { id: "m4", from: "buddy", text: "Cut partial", at: iso(NOW - 70_000), stopReason: "cut" },
+      { id: "m5", from: "buddy", text: "", at: iso(NOW - 60_000), stopReason: "stream_error" },
+    ];
+    const { api, streams } = makeStreamingApi({
+      onThreadRead: () =>
+        savedForDrop
+          ? [
+              ...persisted,
+              { id: "m6", from: "owner", text: "Commit uncertain", at: iso(NOW) },
+              { id: "m7", from: "buddy", text: "Saved despite chat_unavailable!", at: iso(NOW + 100) },
+            ]
+          : persisted,
+    });
+    const view = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // Verify all 4 persisted stopReason notes rendered cleanly
+    const notes = screen.getAllByTestId("companion-stop-reason");
+    expect(notes.map((n) => n.textContent)).toEqual([
+      LIVE_ANSWERS_WORDS.en.stopped,
+      LIVE_ANSWERS_WORDS.en.timedOut,
+      LIVE_ANSWERS_WORDS.en.interrupted,
+      LIVE_ANSWERS_WORDS.en.streamError,
+    ]);
+    // Empty-text stream_error bubble shows ONLY the note (no empty pf-text paragraph, no Copy/Quote buttons)
+    const emptyErrBubble = document.querySelector('article[data-message="cht-1/m5"]');
+    expect(emptyErrBubble).toBeTruthy();
+    expect(emptyErrBubble?.querySelector(".pf-text")).toBeNull();
+    expect(emptyErrBubble?.querySelector('[data-testid="reply-quote"]')).toBeNull();
+    expect(emptyErrBubble?.querySelector('[data-testid="reply-copy"]')).toBeNull();
+
+    // 2. stream_done committed:false + error:"chat_unavailable" triggers reload reconciliation (no double-send prompt)
+    savedForDrop = true;
+    fireEvent.change(box, { target: { value: "Commit uncertain" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "error",
+          committed: false,
+          model: "alpha-4",
+          error: "chat_unavailable",
+          costSatang: 0,
+        },
+      });
+    });
+    expect(await screen.findByText("Saved despite chat_unavailable!")).toBeTruthy();
+    expect(screen.queryByTestId("companion-receipt")).toBeNull();
+
+    // 3. Committed outcome: "error" announces announceFailed (NOT announceDone) and shows streamError + Continue/Try again
+    fireEvent.change(box, { target: { value: "Upstream fails mid-stream" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "error",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m8", from: "owner", text: "Upstream fails mid-stream", at: iso(NOW + 200) },
+          answer: { id: "m9", from: "buddy", text: "Partial before upstream fail", at: iso(NOW + 300), stopReason: "stream_error" },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(screen.getByTestId("companion-announce").textContent).toBe(LIVE_ANSWERS_WORDS.en.announceFailed);
+    expect(screen.getByTestId("companion-stopped-label").textContent).toBe(LIVE_ANSWERS_WORDS.en.streamError);
+    expect(screen.getByTestId("companion-continue")).toBeTruthy();
+    expect(screen.getByTestId("companion-try-again")).toBeTruthy();
+    view.unmount();
+
+    // 4. Same verification in CloudChatPage: persisted stopReasons + chat_unavailable drop reconcile + committed error outcome
+    let cloudSaved = false;
+    const cloudPersisted: TestMessage[] = [
+      { id: "c1", from: "buddy", text: "Cloud cut text", at: iso(NOW - 50_000), stopReason: "cut" },
+      { id: "c2", from: "buddy", text: "", at: iso(NOW - 40_000), stopReason: "stream_error" },
+    ];
+    const cloudStreams: Array<{ finish: (r: CloudStreamReply) => void }> = [];
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-parity") {
+          const msgs = cloudSaved
+            ? [
+                ...cloudPersisted,
+                { id: "c3", from: "owner", text: "Cloud uncertain", at: iso(NOW) },
+                { id: "c4", from: "buddy", text: "Cloud answer landed!", at: iso(NOW + 50) },
+              ]
+            : cloudPersisted;
+          return { status: 200, body: { thread: { id: "cht-parity" }, messages: msgs, next: null } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          cloudStreams.push({ finish: resolve });
+        }),
+    });
+    render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-parity"
+        title="Parity chat"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const cloudNotes = await screen.findAllByTestId("cloud-chat-stop-reason");
+    expect(cloudNotes.map((n) => n.textContent)).toEqual([
+      LIVE_ANSWERS_WORDS.en.interrupted,
+      LIVE_ANSWERS_WORDS.en.streamError,
+    ]);
+    const emptyCloudBubble = document.querySelector('article[data-message="c2"]');
+    expect(emptyCloudBubble?.querySelector(".pf-text")).toBeNull();
+    expect(emptyCloudBubble?.querySelector('[data-testid="reply-quote"]')).toBeNull();
+
+    const cBox = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    cloudSaved = true;
+    fireEvent.change(cBox, { target: { value: "Cloud uncertain" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await act(async () => {
+      cloudStreams[0]!.finish({
+        kind: "stream_done",
+        frame: { type: "done", outcome: "error", committed: false, model: "alpha-4", error: "chat_unavailable", costSatang: 0 },
+      });
+    });
+    expect(await screen.findByText("Cloud answer landed!")).toBeTruthy();
+    expect(screen.queryByTestId("cloud-reply-error")).toBeNull();
+
+    fireEvent.change(cBox, { target: { value: "Cloud timeout" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await act(async () => {
+      cloudStreams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "stream_timeout",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-parity" },
+          message: { id: "c5", from: "owner", text: "Cloud timeout", at: iso(NOW + 200) },
+          answer: { id: "c6", from: "buddy", text: "Partial before timeout", at: iso(NOW + 300), stopReason: "stream_timeout" },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(screen.getByTestId("cloud-chat-announce").textContent).toBe(LIVE_ANSWERS_WORDS.en.announceFailed);
+    expect(screen.getByTestId("cloud-chat-stopped-label").textContent).toBe(LIVE_ANSWERS_WORDS.en.timedOut);
+  });
+
+  it("follows scroll in CloudChatPage when at bottom, never yanks scrolled-up readers, and jumps to bottom on JumpToBottomButton click", async () => {
+    const cloudStreams: Array<{ emitDelta: (t: string) => void; finish: (r: CloudStreamReply) => void }> = [];
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-scroll") {
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cht-scroll" },
+              messages: [{ id: "m1", from: "buddy", text: "Start", at: iso(NOW - 10_000) }],
+              next: null,
+            },
+          };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          cloudStreams.push({
+            emitDelta: (t) => req.onDelta?.(t),
+            finish: resolve,
+          });
+        }),
+    });
+
+    render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-scroll"
+        title="Scroll chat"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+
+    const scroller = await screen.findByTestId<HTMLDivElement>("cloud-chat-scroll");
+    await screen.findByText("Start");
+
+    let scrollHeightVal = 1200;
+    Object.defineProperty(scroller, "scrollHeight", { get: () => scrollHeightVal, configurable: true });
+    Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+
+    // Start streaming while at bottom -> user scrolls up away from bottom (dist = 600 > 160).
+    const box = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box, { target: { value: "Stream long" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+    const jumpBtn = screen.getByTestId("chat-jump-bottom");
+    expect(jumpBtn).toBeTruthy();
+
+    // New streaming content arrives while scrolled up: scrollTop MUST NOT be yanked to scrollHeight!
+    scrollHeightVal = 1500;
+    act(() => {
+      cloudStreams[0]!.emitDelta("More streamed words...");
+    });
+    await waitFor(() => expect(screen.getByTestId("cloud-chat-streaming").textContent).toContain("More streamed words..."));
+    expect(scroller.scrollTop).toBe(200);
+
+    // Clicking JumpToBottomButton snaps to bottom and hides the button.
+    fireEvent.click(jumpBtn);
+    expect(scroller.scrollTop).toBe(1500);
+    expect(screen.queryByTestId("chat-jump-bottom")).toBeNull();
+  });
+
+  it("guards uncommitted Continue against concurrent clicks, fresh composer sends, and 401 session_ended during reconcile", async () => {
+    let resolveCompanion: ((ans: WebAnswer) => void) | null = null;
+    let companionCalls = 0;
+    const onSessionEnded = vi.fn();
+    const { api, streams } = makeStreamingApi({
+      stopResult: { ok: true, delivered: false },
+      onCompanionRead: () => {
+        companionCalls += 1;
+        if (companionCalls === 1) {
+          return Promise.resolve({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } });
+        }
+        return new Promise<WebAnswer>((resolve) => {
+          resolveCompanion = resolve;
+        });
+      },
+    });
+    render(
+      <ManutThread
+        s={appEn}
+        api={api}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        onSessionEnded={onSessionEnded}
+        now={NOW}
+      />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // 1. Stop mid-stream with uncommitted partial -> double-click Continue while reconcile is pending -> only 1 reconcile, then fresh send supersedes Continue!
+    fireEvent.change(box, { target: { value: "First turn" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    act(() => {
+      streams[0]!.emitStart();
+      streams[0]!.emitDelta("Half answer");
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-streaming").textContent).toContain("Half answer"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    const contBtn = await screen.findByTestId<HTMLButtonElement>("companion-continue");
+    fireEvent.click(contBtn);
+    expect(contBtn.disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("companion-try-again").disabled).toBe(true);
+    fireEvent.click(contBtn); // second rapid click ignored
+    expect(companionCalls).toBe(2);
+
+    // User sends a fresh message while Continue's reconcile is still pending.
+    fireEvent.change(box, { target: { value: "New fresh question" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(api.sendStream).toHaveBeenCalledTimes(2);
+    expect(streams[1]!.text).toBe("New fresh question");
+
+    // Resolving stale reconcile MUST bail out cleanly without sending continuePrompt!
+    await act(async () => {
+      resolveCompanion?.({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(api.sendStream).toHaveBeenCalledTimes(2);
+
+    // 2. Stop Turn 2 uncommitted -> click Continue -> reconcile returns 401 session_ended -> calls onSessionEnded and does NOT send continuePrompt!
+    act(() => {
+      streams[1]!.emitStart();
+      streams[1]!.emitDelta("Second partial");
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-streaming").textContent).toContain("Second partial"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    fireEvent.click(await screen.findByTestId("companion-continue"));
+    await act(async () => {
+      resolveCompanion?.({ status: 401, body: { error: "session_ended" } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onSessionEnded).toHaveBeenCalledTimes(1);
+    expect(api.sendStream).toHaveBeenCalledTimes(2);
+    cleanup();
+
+    // 3. CloudChatPage uncommitted Continue guard: double-click disabled during reconcile, fresh send cancels Continue,
+    // and failed / 401 session_ended reconcile preserves activeTurn without firing continuePrompt.
+    let resolveCloudReconcile: ((r: CloudReply) => void) | null = null;
+    let cloudReads = 0;
+    const cloudEnded = vi.fn();
+    const cloudStreams: Array<{ emitStart: () => void; emitDelta: (t: string) => void; text: string }> = [];
+    const cloudClientGuarded = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-cont") {
+          cloudReads += 1;
+          if (cloudReads === 1) {
+            return { status: 200, body: { thread: { id: "cht-cont" }, messages: [], next: null } };
+          }
+          return new Promise<CloudReply>((resolve) => {
+            resolveCloudReconcile = resolve;
+          });
+        }
+        if (r.path === "/v1/web/chat/stop") {
+          return { status: 200, body: { ok: true, delivered: false } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          req.signal?.addEventListener("abort", () => resolve({ kind: "stream_aborted" }), { once: true });
+          const bodyObj = req.body as { text?: string };
+          cloudStreams.push({
+            text: bodyObj.text ?? "",
+            emitStart: () => req.onStart?.({ type: "start", requestId: req.requestId, model: "alpha-4", seenAt: iso(NOW) }),
+            emitDelta: (t) => req.onDelta?.(t),
+          });
+        }),
+    });
+    render(
+      <CloudChatPage
+        client={cloudClientGuarded}
+        workspace={WS_A}
+        thread="cht-cont"
+        title="Continue guard"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
+        reason="open"
+        ended={cloudEnded}
+      />,
+    );
+    const cBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(cBox, { target: { value: "Cloud first" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    act(() => {
+      cloudStreams[0]!.emitStart();
+      cloudStreams[0]!.emitDelta("Cloud partial");
+    });
+    await waitFor(() => expect(screen.getByTestId("cloud-chat-streaming").textContent).toContain("Cloud partial"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    const cloudCont = await screen.findByTestId<HTMLButtonElement>("cloud-chat-continue");
+    fireEvent.click(cloudCont);
+    expect(cloudCont.disabled).toBe(true);
+    fireEvent.click(cloudCont);
+    expect(cloudReads).toBe(2);
+
+    // Send fresh message while CloudChatPage Continue reconcile is pending -> stale reconcile must bail out!
+    fireEvent.change(cBox, { target: { value: "Cloud fresh" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(cloudStreams).toHaveLength(2);
+    expect(cloudStreams[1]!.text).toBe("Cloud fresh");
+    await act(async () => {
+      resolveCloudReconcile?.({ status: 200, body: { thread: { id: "cht-cont" }, messages: [], next: null } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(cloudStreams).toHaveLength(2);
+
+    // Stop Turn 2 uncommitted -> click Continue -> reconcile fails (503) -> preserves activeTurn & never fires continuePrompt;
+    // retry Continue -> reconcile returns 401 session_ended -> calls ended(), preserves activeTurn & never fires continuePrompt!
+    act(() => {
+      cloudStreams[1]!.emitStart();
+      cloudStreams[1]!.emitDelta("Cloud second partial");
+    });
+    await waitFor(() => expect(screen.getByTestId("cloud-chat-streaming").textContent).toContain("Cloud second partial"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    fireEvent.click(await screen.findByTestId("cloud-chat-continue"));
+    await act(async () => {
+      resolveCloudReconcile?.({ status: 503, body: { error: "unavailable" } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(cloudStreams).toHaveLength(2);
+    expect(screen.getByTestId("cloud-chat-stopped-bar")).toBeTruthy();
+    expect(screen.getByTestId("cloud-chat-partial").textContent).toContain("Cloud second partial");
+
+    fireEvent.click(screen.getByTestId("cloud-chat-continue"));
+    await act(async () => {
+      resolveCloudReconcile?.({ status: 401, body: { error: "session_ended" } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(cloudEnded).toHaveBeenCalledTimes(1);
+    expect(cloudStreams).toHaveLength(2);
+    expect(screen.getByTestId("cloud-chat-stopped-bar")).toBeTruthy();
+  });
+
+  it("covers polish fixes: .pc-stop-inline focus recovery, paste-only queued follow-up, editQueuedFollowUp exclusivity, and masked dropped-reconcile", async () => {
+    // 1. Composer .pc-stop-inline focus recovery when working transitions true -> false
+    const onStop = vi.fn();
+    const cView = render(
+      <Composer label="Message" sendLabel="Send" stopLabel="Stop" queueLabel="Queue" working={true} onStop={onStop} locked={false} send={vi.fn()} />,
+    );
+    const cBox = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    fireEvent.change(cBox, { target: { value: "Drafting next turn" } });
+    const inlineStop = screen.getByTestId<HTMLButtonElement>("phone-stop");
+    inlineStop.focus();
+    expect(document.activeElement).toBe(inlineStop);
+    cView.rerender(
+      <Composer label="Message" sendLabel="Send" stopLabel="Stop" queueLabel="Queue" working={false} onStop={onStop} locked={false} send={vi.fn()} />,
+    );
+    expect(document.activeElement).toBe(cBox);
+    cView.unmount();
+
+    // 2. Paste-only queued follow-up dispatches non-empty text + file, and masked dropped-reconcile matches maskSecrets(text)
+    const syntheticToken = ["sk", "ant", "api03", "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"].join("-");
+    const secretText = `Check ${syntheticToken} please`;
+    const maskedOwner = maskSecrets(secretText);
+    expect(maskedOwner).not.toBe(secretText);
+    let serverReturnedMasked = false;
+    const { api, streams } = makeStreamingApi({
+      onThreadRead: () =>
+        serverReturnedMasked
+          ? [
+              { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+              { id: "m2", from: "buddy", text: "Hi there.", at: iso(NOW - 60_000) },
+              { id: "m3", from: "owner", text: maskedOwner, at: iso(NOW) },
+              { id: "m4", from: "buddy", text: "Masked message reconciled!", at: iso(NOW + 200) },
+            ]
+          : [
+              { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+              { id: "m2", from: "buddy", text: "Hi there.", at: iso(NOW - 60_000) },
+            ],
+    });
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // Start Turn 1
+    fireEvent.change(box, { target: { value: "Turn 1" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+
+    // Paste a 1,600-char text with empty typed text -> collapses to paste chip -> click Queue ->
+    // Turn 1 completes cleanly -> Turn 2 auto-dispatches with non-empty text (NOT "") + file!
+    const longPaste = "A".repeat(1_600);
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? longPaste : ""),
+      },
+    });
+    expect(screen.getByTestId("composer-paste-chip")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("chat-send"));
+    expect(screen.getByTestId("companion-queued")).toBeTruthy();
+
+    await act(async () => {
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m10", from: "owner", text: "Turn 1", at: iso(NOW) },
+          answer: { id: "m11", from: "buddy", text: "Done 1", at: iso(NOW + 100) },
+          costSatang: 1,
+        },
+      });
+    });
+    await waitFor(() => expect(api.sendStream).toHaveBeenCalledTimes(2));
+    expect(streams[1]!.text.trim().length).toBeGreaterThan(0);
+    expect(streams[1]!.file?.text).toBe(longPaste);
+
+    // While Turn 2 is running, attach a file + type text, queue it, then paste a long text creating a new chip,
+    // then click Edit on the queued item: restored file MUST clear the newly pasted chip so both never coexist.
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "rice,48\neggs,5" } });
+    fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: "prices.csv" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    expect(screen.getByTestId("chat-attached")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "Check prices" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    expect(screen.getByTestId("companion-queued")).toBeTruthy();
+
+    const secondPaste = "B".repeat(1_600);
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? secondPaste : ""),
+      },
+    });
+    expect(screen.getByTestId("composer-paste-chip")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("companion-queued-edit"));
+    expect(screen.queryByTestId("composer-paste-chip")).toBeNull();
+    expect(screen.getByTestId("chat-attached").textContent).toContain("prices.csv");
+    expect(box.value).toBe("Check prices");
+    // Remove restored attachment and clear draft before completing Turn 2
+    fireEvent.click(screen.getByTestId("chat-attached-remove"));
+    fireEvent.change(box, { target: { value: "" } });
+
+    // Complete Turn 2 cleanly
+    await act(async () => {
+      streams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m12", from: "owner", text: streams[1]!.text, at: iso(NOW + 200) },
+          answer: { id: "m13", from: "buddy", text: "Done 2", at: iso(NOW + 300) },
+          costSatang: 1,
+        },
+      });
+    });
+
+    // Masked dropped-reconcile in ManutThread: send secret text -> drop stream -> server stores masked owner text -> reconciles cleanly!
+    serverReturnedMasked = true;
+    fireEvent.change(box, { target: { value: secretText } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[2]!.finish({ kind: "stream_dropped" });
+    });
+    expect(await screen.findByText("Masked message reconciled!")).toBeTruthy();
+    expect(screen.queryByTestId("companion-unconfirmed-drop")).toBeNull();
+    cleanup();
+
+    // Masked dropped-reconcile in CloudChatPage: server stores maskSecrets(text) -> reconciles cleanly!
+    let cloudMaskedSaved = false;
+    const cloudMaskedStreams: Array<{ finish: (r: CloudStreamReply) => void }> = [];
+    const maskedCloudClient = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-masked") {
+          const msgs = cloudMaskedSaved
+            ? [
+                { id: "cm1", from: "owner", text: maskedOwner, at: iso(NOW) },
+                { id: "cm2", from: "buddy", text: "Cloud masked reconciled!", at: iso(NOW + 50) },
+              ]
+            : [];
+          return { status: 200, body: { thread: { id: "cht-masked" }, messages: msgs, next: null } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          cloudMaskedStreams.push({ finish: resolve });
+        }),
+    });
+    render(
+      <CloudChatPage
+        client={maskedCloudClient}
+        workspace={WS_A}
+        thread="cht-masked"
+        title="Masked chat"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const mcBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    cloudMaskedSaved = true;
+    fireEvent.change(mcBox, { target: { value: `  ${secretText}  ` } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await act(async () => {
+      cloudMaskedStreams[0]!.finish({ kind: "stream_dropped" });
+    });
+    expect(await screen.findByText("Cloud masked reconciled!")).toBeTruthy();
+    expect(screen.queryByTestId("cloud-reply-error")).toBeNull();
+  });
+});

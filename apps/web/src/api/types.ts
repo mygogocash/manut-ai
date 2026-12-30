@@ -1,5 +1,6 @@
 import type { JobKind } from "@manut/shop-jobs";
 import type { Fact as KeptFact } from "@manut/shop-memory";
+import type { WebChatSendStreamOutcome, WebChatStreamCallbacks } from "./chatStream";
 
 /// The shapes in docs/pilot-api.md, word for word. Both sides build to that file, so a change here starts
 /// there. Times are ISO 8601 strings in UTC; money is integer satang. A fact's times are the one exception: epoch
@@ -578,7 +579,19 @@ export type WebPassOn = { shop: string; requestId: string; note: string };
 
 /// A message to the shop's lifelong conversation with Manut (item 342): the owner's words alone.
 /// A text file may go with it (item 343): exactly `{ name, text }`, which the API masks and limits (docs/pilot-api.md, "Chat").
-type WebCompanionSend = { shop: string; text: string; file?: { name: string; text: string }; characterId?: string };
+export type WebCompanionSend = { shop: string; text: string; file?: { name: string; text: string }; characterId?: string };
+
+/// Streaming chat send input for companion (`thread: "companion"`) or a task chat thread id.
+export type WebChatSendStreamInput = {
+  shop: string;
+  text: string;
+  thread: string;
+  file?: { name: string; text: string };
+  characterId?: string;
+};
+
+/// Stop request for an active streamed chat turn (`POST /v1/web/chat/stop`).
+export type WebChatStopInput = { shop: string; requestId: string };
 
 /// Scopes accepted by `POST /v1/web/search` (item 348a; docs/pilot-api.md, "Search").
 export type WebSearchScope = "all" | "approvals" | "chat" | "routines" | "memory";
@@ -587,8 +600,9 @@ export type WebSearchScope = "all" | "approvals" | "chat" | "routines" | "memory
 export type WebSearchInput = { shop: string; q: string; scope?: WebSearchScope; limit?: number };
 
 /// A shop route's answer as the web routes pass it on: its status and its JSON body, which the app reads field by field
-/// (src/app/asks.ts), since every answer of the decision route's table is one to show.
-export type WebAnswer = { status: number; body: unknown };
+/// (src/app/asks.ts), since every answer of the decision route's table is one to show. `retryAfter` carries whole seconds
+/// from a `retry-after` header when present.
+export type WebAnswer = { status: number; body: unknown; retryAfter?: number };
 
 /// A browser's push subscription as the workspace's notifications take it (item 349): its address on a push service and
 /// the two keys a push is sealed with, as `PushSubscription.toJSON()` gives them.
@@ -1193,6 +1207,11 @@ export interface PilotApi {
   /// Resolves as `webApprovals` does,
   /// since every refusal of the chat's table is an answer to show.
   webCompanionSend(input: WebCompanionSend): Promise<WebAnswer>;
+  /// Content-negotiated NDJSON streaming send on `POST /v1/web/chat/messages` (`Accept: application/x-ndjson, application/json`,
+  /// `X-Manut-Request-Id`), falling back seamlessly to `200 application/json` in one round trip when the server returns JSON.
+  webChatSendStream?(input: WebChatSendStreamInput, callbacks: WebChatStreamCallbacks): Promise<WebChatSendStreamOutcome>;
+  /// `POST /v1/web/chat/stop` with `{ shop, requestId }`: stops an active streamed chat turn.
+  webChatStop?(input: WebChatStopInput): Promise<WebAnswer>;
   /// `GET /v1/web/feed?shop=`: Manut's updates for the shop, newest first (item 333a), a helper's as the owner's switches
   /// allow; the daily summary (item 333b) is the owner's alone. Resolves as `webApprovals` does. Read for the morning brief
   /// (item 350a). `page.before` is the `next` cursor of the page before, as the route allows.
