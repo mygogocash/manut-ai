@@ -101,6 +101,8 @@ export type CloudSession =
 export interface CloudAnswer {
   readonly status: number;
   readonly body: unknown;
+  /** Whole seconds from a `retry-after` response header when the transport provides it. */
+  readonly retryAfter?: number;
   /** True when a 200 account deletion confirmed server-side erasure but this device's Keychain jar could not be cleared yet. */
   readonly jarCleanupFailed?: true;
 }
@@ -381,7 +383,11 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   async function plain(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
     const reply = await send(request);
     if ("error" in reply) return no(errorRefusal(reply.error));
-    return ok({ status: reply.status, body: reply.body });
+    return ok({
+      status: reply.status,
+      body: reply.body,
+      ...(reply.retryAfter !== undefined ? { retryAfter: reply.retryAfter } : {}),
+    });
   }
 
   // The web proxy renews an expired access cookie from the sign-in cookie inside the request that finds it expired
@@ -723,20 +729,31 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   };
 }
 
-/** Whole seconds from a `retry-after` header's digits. */
-function headerSeconds(value: string | null): number | undefined {
-  return value !== null && /^\d+$/.test(value.trim()) ? whole(Number(value.trim())) : undefined;
+const HTTP_DATE_RE =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+\d{2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+GMT$/;
+
+/** Whole seconds from a `retry-after` header (integer delay-seconds or RFC 9110 IMF-fixdate HTTP-date). */
+function headerSeconds(value: string | null, nowMs: number = Date.now()): number | undefined {
+  if (value === null) return undefined;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) return whole(Number(trimmed));
+  if (!HTTP_DATE_RE.test(trimmed)) return undefined;
+  const target = Date.parse(trimmed);
+  if (!Number.isFinite(target)) return undefined;
+  const remaining = Math.ceil((target - nowMs) / 1000);
+  return remaining > 0 ? whole(remaining) : undefined;
 }
 
 /** The web's transport, as `/app/` has always called the API: the browser's fetch on the API's origin. A web route sends
  *  this origin's cookies and the app's header (`x-manut-web: 1`), without which the API refuses it; the sign-in's open
  *  route sends neither, as the join page's call to it never has. No route carries a token. */
-export function webTransport(options: { origin: string; fetch?: typeof fetch }): CloudTransport {
+export function webTransport(options: { origin: string; fetch?: typeof fetch; now?: () => number }): CloudTransport {
   // Strip trailing slashes in a linear backward scan rather than `/\/+$/` to avoid polynomial regex backtracking (CodeQL #69).
   let end = options.origin.length;
   while (end > 0 && options.origin.charCodeAt(end - 1) === 47) end -= 1;
   const origin = options.origin.slice(0, end);
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
+  const clock = options.now ?? Date.now;
   return {
     send: async (request) => {
       const web = request.path.startsWith("/v1/web/");
@@ -762,7 +779,7 @@ export function webTransport(options: { origin: string; fetch?: typeof fetch }):
       } catch {
         return { error: "failed" };
       }
-      const retryAfter = headerSeconds(response.headers.get("retry-after"));
+      const retryAfter = headerSeconds(response.headers.get("retry-after"), clock());
       return { status: response.status, body, ...(retryAfter !== undefined ? { retryAfter } : {}) };
     },
     forget: async () => true,

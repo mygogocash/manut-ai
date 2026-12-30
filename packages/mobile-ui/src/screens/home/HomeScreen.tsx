@@ -506,6 +506,9 @@ export function HomeComposer({
         onCompositionEnd={() => {
           composingRef.current = false;
         }}
+        onBlur={() => {
+          composingRef.current = false;
+        }}
         onKeyDown={(e) => {
           // Guard Enter while an IME composition is active (both standard isComposing and legacy WebKit keyCode 229)
           // so confirming a Thai, Japanese, Korean, or Chinese candidate never submits a half-formed message.

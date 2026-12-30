@@ -6,17 +6,20 @@
 //    and Enter-while-pasting queue guards.
 // 4. Rate-limit reset time display and sanitized model-name-only attribution under answers.
 // 5. Five-language parity (en, th, ja, ko, zh) with plain Thai copy rules.
+import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   appEn,
   appTh,
+  cloudClient,
   CloudSessionProvider,
   ManutThread,
   MobileHostProvider,
   openCompanion,
   sendToCompanion,
   useCloudSession,
+  webTransport,
   type AppStrings,
   type CloudReply,
   type CloudRequest,
@@ -29,12 +32,16 @@ import {
   clearCompanionDrafts,
   COMPANION_DRAFT_PREFIX,
   COMPANION_SIGN_OUT_EVENT,
+  MAX_DATE_MS,
+  MAX_RETRY_AFTER_SECONDS,
   purgeOtherPersonCompanionDrafts,
   readCompanionDraft,
+  resetAtOf,
   sanitizeModelName,
   writeCompanionDraft,
 } from "../src/cloud/companion";
-import { Composer, LONG_PASTE_CHARS, LONG_PASTE_LINES } from "../src/chat/Composer";
+import { companionApi } from "../src/cloud/reads";
+import { Composer, LONG_PASTE_CHARS, LONG_PASTE_LINES, PASTE_ASYNC_TIMEOUT_MS } from "../src/chat/Composer";
 import { HomeComposer } from "../src/screens/home/HomeScreen";
 import {
   COMPOSER_SAFETY_LOCALES,
@@ -75,7 +82,7 @@ function makeThreadApi(over: Partial<CompanionApi> = {}) {
         thread: { id: "cht-1", segment: 1 },
         messages: [
           { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
-          { id: "m2", from: "buddy", text: "Hi there.", at: iso(NOW - 60_000), model: "claude-haiku-5-5" },
+          { id: "m2", from: "buddy", text: "Hi there.", at: iso(NOW - 60_000), model: "alpha-model-4" },
         ],
         next: null,
       },
@@ -87,7 +94,7 @@ function makeThreadApi(over: Partial<CompanionApi> = {}) {
         body: {
           thread: { id: "cht-1", segment: 1 },
           message: { id: "m3", from: "owner", text: input.text, at: iso(NOW), ...(input.file ? { file: { name: input.file.name, chars: [...input.file.text].length } } : {}) },
-          answer: { id: "m4", from: "buddy", text: "Got it.", at: iso(NOW + 1000), model: "claude-sonnet-5-5" },
+          answer: { id: "m4", from: "buddy", text: "Got it.", at: iso(NOW + 1000), model: "beta-model-5" },
           costSatang: 42,
         },
       };
@@ -366,6 +373,184 @@ describe("tab-scoped draft safety on web and phone", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it("clears drafts and pasted chips on cross-tab signed_out via manut-web-session, preserves them on expiry ended, and handles phone accountDeleted and whitespace clearCompanionDrafts", async () => {
+    // Regression: clearCompanionDrafts trims whitespace scopes instead of silently no-oping.
+    writeCompanionDraft({ person: "person-a", workspace: "ws_1" }, { text: "Draft A1" });
+    writeCompanionDraft({ person: "person-b", workspace: "ws_1" }, { text: "Draft B1" });
+    writeCompanionDraft({ person: "person-a", workspace: "ws_2" }, { text: "Draft A2" });
+    clearCompanionDrafts({ person: "   ", workspace: "ws_1" });
+    expect(readCompanionDraft({ person: "person-a", workspace: "ws_1" })).toBeNull();
+    expect(readCompanionDraft({ person: "person-b", workspace: "ws_1" })).toBeNull();
+    expect(readCompanionDraft({ person: "person-a", workspace: "ws_2" })).toEqual({ text: "Draft A2" });
+    clearCompanionDrafts({ person: "person-a", workspace: "   " });
+    expect(readCompanionDraft({ person: "person-a", workspace: "ws_2" })).toBeNull();
+
+    // Cross-tab BroadcastChannel("manut-web-session"): "ended" preserves draft + chips; "signed_out" clears both.
+    const { api } = makeThreadApi();
+    const view = render(
+      <ManutThread
+        s={appEn}
+        api={api}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={NOW}
+      />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box, { target: { value: "Keep across expiry" } });
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? "P".repeat(LONG_PASTE_CHARS + 20) : ""),
+        items: [],
+      },
+    });
+    expect(screen.getAllByTestId("composer-paste-chip")).toHaveLength(1);
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Keep across expiry", hadFile: true });
+
+    const sender = new BroadcastChannel("manut-web-session");
+    try {
+      // Session expiry broadcast ("ended") from another tab must NOT wipe this tab's recoverable draft or chips.
+      act(() => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin
+        sender.postMessage("ended");
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(box.value).toBe("Keep across expiry");
+      expect(screen.getAllByTestId("composer-paste-chip")).toHaveLength(1);
+      expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Keep across expiry", hadFile: true });
+
+      // Deliberate sign-out broadcast ("signed_out") wipes sessionStorage, composer text, pasted chips, and paste numbering.
+      act(() => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin
+        sender.postMessage("signed_out");
+      });
+      await waitFor(() => expect(sessionStorage.length).toBe(0));
+      await waitFor(() => expect(box.value).toBe(""));
+      expect(screen.queryByTestId("composer-paste-chip")).toBeNull();
+      expect(screen.queryByTestId("composer-paste-notice")).toBeNull();
+
+      // Next paste after sign-out clear starts numbering fresh at "pasted text" (not "(2)").
+      fireEvent.paste(box, {
+        clipboardData: {
+          getData: (type: string) => (type === "text/plain" ? "Q".repeat(LONG_PASTE_CHARS + 20) : ""),
+          items: [],
+        },
+      });
+      const freshChip = screen.getByTestId("composer-paste-chip");
+      expect(freshChip.textContent).toContain("pasted text");
+      expect(freshChip.textContent).not.toContain("(2)");
+    } finally {
+      sender.close();
+      view.unmount();
+    }
+
+    // Phone CloudSessionProvider: accountDeleted() wipes drafts synchronously even when ManutThread is unmounted,
+    // while a 401 session check expiry preserves recoverable drafts for the same person.
+    sessionStorage.clear();
+    let checkReturns401 = false;
+    function PhoneDeleteHarness() {
+      const session = useCloudSession();
+      const [showThread, setShowThread] = useState(false);
+      return (
+        <>
+          <button type="button" data-testid="toggle-thread" onClick={() => setShowThread((v) => !v)}>Toggle</button>
+          <button type="button" data-testid="trigger-delete" onClick={() => void session?.account.accountDeleted()}>Delete</button>
+          <button type="button" data-testid="trigger-check" onClick={() => void session?.account.check()}>Check</button>
+          <span data-testid="phase-name">{session?.account.phase.name ?? "none"}</span>
+          {showThread && session?.account.phase.name === "in" ? (
+            <ManutThread
+              s={appEn}
+              api={api}
+              shops={session.account.phase.workspaces}
+              needs={EMPTY_NEEDS}
+              answered={new Map()}
+              busy={null}
+              live
+              onAnswer={vi.fn()}
+              onPassedOn={vi.fn()}
+              now={NOW}
+            />
+          ) : null}
+        </>
+      );
+    }
+    const phoneHost = {
+      YourMac: () => null,
+      cloud: {
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/shops") {
+            return checkReturns401
+              ? { status: 401, body: { error: "signed_out", emailSignIn: true } }
+              : { status: 200, body: { shops: [WS_A] } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+      },
+    };
+    const phoneView = render(
+      <MobileHostProvider host={phoneHost}>
+        <CloudSessionProvider>
+          <PhoneDeleteHarness />
+        </CloudSessionProvider>
+      </MobileHostProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("phase-name").textContent).toBe("in"));
+    writeCompanionDraft({ person: WS_A.you!, workspace: WS_A.id }, { text: "Draft before delete" });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("trigger-delete"));
+    });
+    expect(sessionStorage.length).toBe(0);
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
+    phoneView.unmount();
+
+    // Phone 401 session check expiry preserves the active person's draft even while ManutThread stays mounted.
+    checkReturns401 = false;
+    function PhoneExpiryHarness() {
+      const session = useCloudSession();
+      const workspaces = session?.account.phase.name === "in" ? session.account.phase.workspaces : [];
+      return (
+        <>
+          <button type="button" data-testid="trigger-expiry-check" onClick={() => void session?.account.check()}>Check</button>
+          <span data-testid="expiry-phase">{session?.account.phase.name ?? "none"}</span>
+          <ManutThread
+            s={appEn}
+            api={api}
+            shops={workspaces}
+            needs={EMPTY_NEEDS}
+            answered={new Map()}
+            busy={null}
+            live
+            onAnswer={vi.fn()}
+            onPassedOn={vi.fn()}
+            now={NOW}
+          />
+        </>
+      );
+    }
+    const expiryView = render(
+      <MobileHostProvider host={phoneHost}>
+        <CloudSessionProvider>
+          <PhoneExpiryHarness />
+        </CloudSessionProvider>
+      </MobileHostProvider>,
+    );
+    const expiryBox = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(expiryBox, { target: { value: "Keep on phone expiry" } });
+    checkReturns401 = true;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("trigger-expiry-check"));
+    });
+    await waitFor(() => expect(screen.getByTestId("expiry-phase").textContent).toBe("out"));
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Keep on phone expiry" });
+    expiryView.unmount();
+  });
+
   it("never stores attached file bytes or names in sessionStorage and shows a clear reattach note on reload", async () => {
     const { api } = makeThreadApi();
     const first = render(
@@ -474,6 +659,136 @@ describe("tab-scoped draft safety on web and phone", () => {
     expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
     expect(api.send).toHaveBeenCalledTimes(1);
   });
+
+  it("clears draft and composer when a retried send fails unconfirmed, preserves hadFile mid-send with pasted chips, and preserves hadFile on non-composer refusals", async () => {
+    // 1. Retried ("Try again") send failing unconfirmed clears the restored composer draft and sessionStorage.
+    let attempt = 0;
+    const retryApi = makeThreadApi({
+      send: vi.fn(async () => {
+        attempt += 1;
+        if (attempt === 1) return { status: 503, body: { error: "unavailable" } };
+        return { status: 503, body: { error: "chat_unavailable", callId: "call-retry-1" } };
+      }),
+    }).api;
+    const retryView = render(
+      <ManutThread
+        s={appEn}
+        api={retryApi}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={NOW}
+      />,
+    );
+    const retryBox = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(retryBox, { target: { value: "Retry safely" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    expect(retryBox.value).toBe("Retry safely");
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Retry safely" });
+
+    // Click Try again: second attempt returns unconfirmed (503 with callId) -> must clear restored box & storage.
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-again"));
+    });
+    expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.notConfirmed);
+    expect(screen.queryByTestId("companion-again")).toBeNull();
+    expect(retryBox.value).toBe("");
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
+    retryView.unmount();
+
+    // 2. Mid-send paste clear must NOT drop hadFile: true from sessionStorage while send is in flight.
+    sessionStorage.clear();
+    let resolveInFlight!: (ans: WebAnswer) => void;
+    const inFlightApi = makeThreadApi({
+      send: vi.fn(
+        () =>
+          new Promise<WebAnswer>((resolve) => {
+            resolveInFlight = resolve;
+          }),
+      ),
+    }).api;
+    const midView = render(
+      <ManutThread
+        s={appEn}
+        api={inFlightApi}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={NOW}
+      />,
+    );
+    const midBox = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(midBox, { target: { value: "Check this log" } });
+    fireEvent.paste(midBox, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? "L".repeat(LONG_PASTE_CHARS + 50) : ""),
+        items: [],
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    // While in-flight, Composer cleared itself; sessionStorage MUST still hold BOTH text and hadFile: true.
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Check this log", hadFile: true });
+    await act(async () => {
+      resolveInFlight({
+        status: 200,
+        body: {
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m5", from: "owner", text: "Check this log", at: iso(NOW) },
+          answer: { id: "m6", from: "buddy", text: "Done.", at: iso(NOW + 1000) },
+        },
+      });
+    });
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
+    midView.unmount();
+
+    // 3. Non-composer definite refusal (Try again on a text-only failed send) preserves hadFile when a file is staged.
+    sessionStorage.clear();
+    const stagedApi = makeThreadApi({
+      send: vi.fn(async () => ({ status: 503, body: { error: "unavailable" } })),
+    }).api;
+    const stagedView = render(
+      <ManutThread
+        s={appEn}
+        api={stagedApi}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={NOW}
+      />,
+    );
+    const stagedBox = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(stagedBox, { target: { value: "First attempt" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    // Person clears the text box and stages a file in the composer before clicking Try again on the earlier failed message.
+    fireEvent.change(stagedBox, { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "staged file body" } });
+    fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: "notes.txt" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    expect(screen.getByTestId("chat-attached")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-again"));
+    });
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })?.hadFile).toBe(true);
+    stagedView.unmount();
+  });
 });
 
 describe("IME composition guard on HomeScreen quick-ask form", () => {
@@ -518,6 +833,14 @@ describe("IME composition guard on HomeScreen quick-ask form", () => {
     fireEvent.submit(input.form!);
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(onSend).toHaveBeenCalledWith("日本語");
+
+    // Blurring mid-composition (without compositionEnd) resets composingRef so a later submit works.
+    fireEvent.change(input, { target: { value: "한국어" } });
+    fireEvent.compositionStart(input);
+    fireEvent.blur(input);
+    fireEvent.submit(input.form!);
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend).toHaveBeenLastCalledWith("한국어");
   });
 });
 
@@ -711,15 +1034,246 @@ describe("long paste collapse and empty-paste race guards on web and phone", () 
       file: { name: "pasted text", text: hugeLog },
     });
   });
+
+  it("prevents attaching a file after pasting long text so pasted chips are never silently dropped on send", async () => {
+    const { api, sent } = makeThreadApi();
+    render(
+      <ManutThread
+        s={appEn}
+        api={api}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={NOW}
+      />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    const attachBtn = screen.getByTestId<HTMLButtonElement>("chat-attach");
+    expect(attachBtn.disabled).toBe(false);
+
+    // Open the attach sheet first, then paste a long block into the composer:
+    // pasting must disable `+` and hide the attach sheet so a file cannot silently replace pasted chips.
+    fireEvent.click(attachBtn);
+    expect(screen.getByTestId("chat-attach-sheet")).toBeTruthy();
+
+    const longBlock = "B".repeat(LONG_PASTE_CHARS + 100);
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? longBlock : ""),
+        items: [],
+      },
+    });
+    expect(screen.getByTestId("composer-paste-chip")).toBeTruthy();
+    expect(attachBtn.disabled).toBe(true);
+    expect(screen.queryByTestId("chat-attach-sheet")).toBeNull();
+
+    // Removing the pasted chip re-enables `+`.
+    fireEvent.click(screen.getByTestId("composer-paste-remove"));
+    expect(attachBtn.disabled).toBe(false);
+
+    // Pasting again and sending delivers the full pasted text intact.
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? longBlock : ""),
+        items: [],
+      },
+    });
+    expect(attachBtn.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ file: { name: "pasted text", text: longBlock } });
+  });
+
+  it("cancels queued Enter on refused async paste, recovers from throwing or stalled getAsString, blocks empty HTML paste, and collapses astral-plane UTF-16 overflow", () => {
+    const send = vi.fn();
+    render(
+      <Composer
+        label="Message"
+        sendLabel="Send"
+        locked={false}
+        max={100}
+        pasteLimit={200}
+        enterToSend
+        send={send}
+      />,
+    );
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox");
+
+    // 1. HTML-only paste that strips to empty must still prevent default (no raw HTML fallback).
+    const emptyHtmlEvent = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(emptyHtmlEvent, "clipboardData", {
+      value: {
+        getData: (type: string) => (type === "text/html" ? "<script>alert(1)</script><div>   </div>" : ""),
+        items: [],
+      },
+    });
+    box.dispatchEvent(emptyHtmlEvent);
+    expect(emptyHtmlEvent.defaultPrevented).toBe(true);
+    expect(box.value).toBe("");
+
+    // 2. Refused async paste with queued Enter must NOT submit pre-existing typed text and keeps refusal alert visible.
+    fireEvent.change(box, { target: { value: "Keep existing text" } });
+    let resolveRefused!: (s: string) => void;
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: () => "",
+        items: [
+          {
+            kind: "string",
+            type: "text/plain",
+            getAsString: (cb: (v: string) => void) => {
+              resolveRefused = cb;
+            },
+          },
+        ],
+      },
+    });
+    fireEvent.keyDown(box, { key: "Enter" });
+    act(() => {
+      resolveRefused("X".repeat(250));
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(box.value).toBe("Keep existing text");
+    expect(screen.getByTestId("composer-paste-notice").textContent).toContain("200");
+
+    // 3. Synchronous throw inside getAsString must not wedge pasteInFlightRef.
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: () => "",
+        items: [
+          {
+            kind: "string",
+            type: "text/plain",
+            getAsString: () => {
+              throw new Error("clipboard read failed");
+            },
+          },
+        ],
+      },
+    });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenLastCalledWith("Keep existing text");
+
+    // 4. Never-invoked getAsString callback releases after PASTE_ASYNC_TIMEOUT_MS without wedging Enter.
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(box, { target: { value: "After timeout" } });
+      fireEvent.paste(box, {
+        clipboardData: {
+          getData: () => "",
+          items: [
+            {
+              kind: "string",
+              type: "text/plain",
+              getAsString: () => {
+                // Intentionally never invokes callback.
+              },
+            },
+          ],
+        },
+      });
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect(send).toHaveBeenCalledTimes(1);
+      act(() => {
+        vi.advanceTimersByTime(PASTE_ASYNC_TIMEOUT_MS + 50);
+      });
+      // Queued Enter from the timed-out paste was cancelled; pressing Enter now works immediately.
+      expect(send).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenLastCalledWith("After timeout");
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // 5. Astral-plane paste overflowing UTF-16 maxLength (60 emoji = 60 code points <= 100, but 120 UTF-16 units > 100)
+    // collapses into a chip cleanly instead of native maxLength truncation.
+    const emojiBlock = "😀".repeat(60);
+    expect([...emojiBlock].length).toBe(60);
+    expect(emojiBlock.length).toBe(120);
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? emojiBlock : ""),
+        items: [],
+      },
+    });
+    expect(screen.getByTestId("composer-paste-chip").textContent).toContain("pasted text");
+  });
 });
 
 describe("rate-limit reset time and model-name-only attribution", () => {
-  it("extracts retryAfter and resetAt from 429 responses and shows the reset time in ManutThread", async () => {
+  it("extracts retryAfter and resetAt from 429 responses, preserves header-only Retry-After (seconds and HTTP-date), and guards against invalid/past/overflow resetAt", async () => {
+    // Strict resetAtOf validation: rejects loose Date.parse, past timestamps, and out-of-range numbers.
+    expect(resetAtOf({ status: 429, body: { resetAt: "123" } }, NOW)).toBeUndefined();
+    expect(resetAtOf({ status: 429, body: { resetAt: "2026" } }, NOW)).toBeUndefined();
+    expect(resetAtOf({ status: 429, body: { resetAt: "2026-12-30" } }, NOW)).toBeUndefined();
+    expect(resetAtOf({ status: 429, body: { resetAt: Number.MAX_SAFE_INTEGER } }, NOW)).toBeUndefined();
+    expect(resetAtOf({ status: 429, body: { resetAt: MAX_DATE_MS + 1 } }, NOW)).toBeUndefined();
+    expect(resetAtOf({ status: 429, body: { resetAt: NOW - 60_000 } }, NOW)).toBeUndefined();
+    expect(resetAtOf({ status: 429, body: { resetAt: NOW } }, NOW)).toBeUndefined();
+    expect(resetAtOf({ status: 429, body: { resetAt: NOW + MAX_RETRY_AFTER_SECONDS * 1000 + 1000 } }, NOW)).toBeUndefined();
+    expect(resetAtOf({ status: 429, body: { resetAt: iso(NOW + 900_000) } }, NOW)).toBe(NOW + 900_000);
+    expect(resetAtOf({ status: 429, body: { resetAt: "2026-12-30T10:15:00+07:00" } }, NOW)).toBe(NOW + 900_000);
+    expect(resetAtOf({ status: 429, body: { resetAt: NOW + 900_000 } }, NOW)).toBe(NOW + 900_000);
+
+    // Header-only 429 Retry-After (integer seconds and RFC 9110 HTTP-date) flows through webTransport -> cloudClient -> companionApi -> sendToCompanion.
+    const emptyPager: Pager = { messages: [], queue: [], cursor: null, done: true, live: null, canSend: true };
+    const headerSecondsTransport = webTransport({
+      origin: "https://app.manut.example",
+      now: () => NOW,
+      fetch: vi.fn(async () =>
+        new Response(JSON.stringify({ error: "rate_limited" }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "600" },
+        }),
+      ),
+    });
+    const secResult = await sendToCompanion(companionApi(cloudClient(headerSecondsTransport)), WS_A.id, "Hi", emptyPager);
+    expect(secResult).toEqual({ ok: false, why: "rate_limited", retryAfter: 600 });
+
+    const headerDateTransport = webTransport({
+      origin: "https://app.manut.example",
+      now: () => NOW,
+      fetch: vi.fn(async () =>
+        new Response(JSON.stringify({ error: "rate_limited" }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "Wed, 30 Dec 2026 03:15:00 GMT" },
+        }),
+      ),
+    });
+    const dateResult = await sendToCompanion(companionApi(cloudClient(headerDateTransport)), WS_A.id, "Hi", emptyPager);
+    expect(dateResult).toEqual({ ok: false, why: "rate_limited", retryAfter: 900 });
+
+    const pastDateTransport = webTransport({
+      origin: "https://app.manut.example",
+      now: () => NOW,
+      fetch: vi.fn(async () =>
+        new Response(JSON.stringify({ error: "rate_limited" }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "Wed, 30 Dec 2026 02:55:00 GMT" },
+        }),
+      ),
+    });
+    const pastResult = await sendToCompanion(companionApi(cloudClient(pastDateTransport)), WS_A.id, "Hi", emptyPager);
+    expect(pastResult).toEqual({ ok: false, why: "rate_limited" });
+
+    // ManutThread safely handles overflow resetAt (Number.MAX_SAFE_INTEGER), loose "123", and past timestamps without RangeError.
+    let mode: "retry" | "overflow_with_fallback" | "overflow_no_fallback" | "past" | "loose" = "retry";
     const { api } = makeThreadApi({
-      send: vi.fn(async () => ({
-        status: 429,
-        body: { error: "rate_limited", retryAfter: 900, perHour: 60 },
-      })),
+      send: vi.fn(async () => {
+        if (mode === "retry") return { status: 429, body: { error: "rate_limited", retryAfter: 900, perHour: 60 } };
+        if (mode === "overflow_with_fallback") return { status: 429, body: { error: "rate_limited", resetAt: Number.MAX_SAFE_INTEGER, retryAfter: 900 } };
+        if (mode === "overflow_no_fallback") return { status: 429, body: { error: "rate_limited", resetAt: Number.MAX_SAFE_INTEGER } };
+        if (mode === "past") return { status: 429, body: { error: "rate_limited", resetAt: NOW - 60_000 } };
+        return { status: 429, body: { error: "rate_limited", resetAt: "123" } };
+      }),
     });
     render(
       <ManutThread
@@ -745,6 +1299,61 @@ describe("rate-limit reset time and model-name-only attribution", () => {
     expect(receipt).toContain("10:15");
     expect(receipt).toContain("today");
 
+    // Overflow resetAt with retryAfter falls back to retryAfter cleanly without throwing RangeError.
+    mode = "overflow_with_fallback";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-again"));
+    });
+    expect(screen.getByTestId("companion-receipt").textContent).toContain("10:15");
+
+    // Overflow resetAt without retryAfter falls back to generic rate-limit copy without throwing RangeError.
+    mode = "overflow_no_fallback";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-again"));
+    });
+    expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.why.rate_limited);
+
+    // Past resetAt and loose "123" fall back to generic rate-limit copy.
+    mode = "past";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-again"));
+    });
+    expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.why.rate_limited);
+
+    mode = "loose";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-again"));
+    });
+    expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.why.rate_limited);
+
+    // Also verify valid future ISO resetAt renders exact reset time end-to-end with wall-clock now.
+    const liveNow = Date.now();
+    const liveResetAt = liveNow + 900_000;
+    const liveApi = makeThreadApi({
+      send: vi.fn(async () => ({ status: 429, body: { error: "rate_limited", resetAt: iso(liveResetAt) } })),
+    }).api;
+    const liveView = render(
+      <ManutThread
+        s={appEn}
+        api={liveApi}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={liveNow}
+      />,
+    );
+    const liveBox = await screen.findAllByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(liveBox.at(-1)!, { target: { value: "Check ISO reset" } });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("button", { name: appEn.companion.send }).at(-1)!);
+    });
+    expect(screen.getAllByTestId("companion-receipt").at(-1)?.textContent).toContain("Try again at ");
+    liveView.unmount();
+
     // Also verify openCompanion forwards retryAfter on 429.
     const openRes = await openCompanion(
       {
@@ -757,16 +1366,39 @@ describe("rate-limit reset time and model-name-only attribution", () => {
     expect(openRes).toMatchObject({ ok: false, why: "rate_limited", retryAfter: 600 });
   });
 
-  it("shows model name only under assistant replies and rejects keys, accounts, secrets, or prices", async () => {
-    expect(sanitizeModelName("claude-haiku-5-5")).toBe("claude-haiku-5-5");
-    expect(sanitizeModelName("anthropic/claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
-    expect(sanitizeModelName("Claude Sonnet 4.5")).toBe("Claude Sonnet 4.5");
-    const syntheticKey = ["sk", "ant", "example", "000000000000"].join("-");
+  it("shows model name only with valid ARIA 1.2 markup, accepts valid model names, and rejects keys, hostnames, accounts, secrets, or prices", async () => {
+    expect(sanitizeModelName("alpha-model-4")).toBe("alpha-model-4");
+    expect(sanitizeModelName("Alpha Model 4.5")).toBe("Alpha Model 4.5");
+    expect(sanitizeModelName("neuralforge-7b")).toBe("neuralforge-7b");
+    expect(sanitizeModelName("euro-llm")).toBe("euro-llm");
+    expect(sanitizeModelName("recent-model")).toBe("recent-model");
+    expect(sanitizeModelName("skynet-7b")).toBe("skynet-7b");
+    expect(sanitizeModelName("pathfinder-2")).toBe("pathfinder-2");
+    expect(sanitizeModelName("qwen/qwen3:32b")).toBe("qwen3:32b");
+    expect(sanitizeModelName("meta-llama/llama-3.3-70b")).toBe("llama-3.3-70b");
+    expect(sanitizeModelName("local-model:8b-q4_K_M")).toBe("local-model:8b-q4_K_M");
+    expect(sanitizeModelName("model-20260514")).toBe("model-20260514");
+
+    const syntheticKey = ["sk", "example", "000000000000"].join("-");
+    const midStringKey = `model-4 ${["sk", "12345678"].join("-")}`;
+    const colonKey = `model:${["pat", "abcdef12"].join("_")}`;
     expect(sanitizeModelName(syntheticKey)).toBeNull();
+    expect(sanitizeModelName(midStringKey)).toBeNull();
+    expect(sanitizeModelName(colonKey)).toBeNull();
     expect(sanitizeModelName(["Bearer", "eyJhbGciOiJIUzI1NiJ9"].join(" "))).toBeNull();
     expect(sanitizeModelName("fon@northlight.example")).toBeNull();
-    expect(sanitizeModelName("claude-haiku $0.05")).toBeNull();
-    expect(sanitizeModelName("claude-haiku ฿1.20")).toBeNull();
+    expect(sanitizeModelName("api.example.com")).toBeNull();
+    expect(sanitizeModelName("api.internal.example.com")).toBeNull();
+    expect(sanitizeModelName("gateway.provider.io")).toBeNull();
+    expect(sanitizeModelName("123-4-56789-0")).toBeNull();
+    expect(sanitizeModelName("4111 1111 1111 1111")).toBeNull();
+    expect(sanitizeModelName("0.0042")).toBeNull();
+    expect(sanitizeModelName("model 4111 1111 1111 1111")).toBeNull();
+    expect(sanitizeModelName("model 123-4-56789-0")).toBeNull();
+    expect(sanitizeModelName("api_key_123")).toBeNull();
+    expect(sanitizeModelName("10USD")).toBeNull();
+    expect(sanitizeModelName("alpha-model $0.05")).toBeNull();
+    expect(sanitizeModelName("alpha-model ฿1.20")).toBeNull();
     expect(sanitizeModelName("42 satang")).toBeNull();
     expect(sanitizeModelName("https://api.example.com/v1")).toBeNull();
     expect(sanitizeModelName("line1\nline2")).toBeNull();
@@ -788,7 +1420,13 @@ describe("rate-limit reset time and model-name-only attribution", () => {
     );
     const models = await screen.findAllByTestId("companion-model");
     expect(models).toHaveLength(1);
-    expect(models[0]!.textContent).toBe("claude-haiku-5-5");
+    expect(models[0]!.textContent).toBe("alpha-model-4");
+    // Valid ARIA 1.2: NO aria-label on generic <span>; visually hidden sr-only text + aria-hidden visible label.
+    expect(models[0]!.getAttribute("aria-label")).toBeNull();
+    expect(models[0]!.getAttribute("aria-hidden")).toBe("true");
+    const wrapper = models[0]!.parentElement!;
+    expect(wrapper.getAttribute("aria-label")).toBeNull();
+    expect(wrapper.querySelector(".k-vh")?.textContent).toBe("Answered by alpha-model-4");
 
     // Send a new message: new answer shows its model name only, never costSatang (42).
     const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
@@ -798,7 +1436,7 @@ describe("rate-limit reset time and model-name-only attribution", () => {
     });
     await waitFor(() => expect(screen.getAllByTestId("companion-model")).toHaveLength(2));
     const afterModels = screen.getAllByTestId("companion-model").map((el) => el.textContent);
-    expect(afterModels).toEqual(["claude-haiku-5-5", "claude-sonnet-5-5"]);
+    expect(afterModels).toEqual(["alpha-model-4", "beta-model-5"]);
     expect(screen.getByTestId("companion-thread").textContent).not.toContain("42");
     expect(screen.getByTestId("companion-thread").textContent).not.toContain("satang");
   });
@@ -836,7 +1474,10 @@ describe("five-language copy parity and plain Thai rules", () => {
       expect(table.answeredByModel, lang).toContain("{model}");
     }
 
-    // Plain Thai rule: zero polite particles (ค่ะ/คะ/ครับ)
+    // Plain Thai rule: zero polite particles (ค่ะ/คะ/ครับ) and natural wording without repeated "ไว้"
+    expect(COMPOSER_SAFETY_WORDS.th.reattachNote).toBe("ไฟล์ที่แนบไม่ได้ถูกเก็บไว้ แนบใหม่อีกครั้งก่อนส่ง");
+    expect(appTh.companion.reattachNote).toBe("ไฟล์ที่แนบไม่ได้ถูกเก็บไว้ แนบใหม่อีกครั้งก่อนส่ง");
+    expect(COMPOSER_SAFETY_WORDS.th.pasteWithFile).toBe("แนบไฟล์อยู่แล้ว เอาไฟล์ออกหรือส่งไฟล์ก่อนวางข้อความยาว");
     for (const value of Object.values(COMPOSER_SAFETY_WORDS.th)) {
       expect(value, value).not.toMatch(/(ค่ะ|คะ|ครับ)(?![\u0e00-\u0e7f])/);
     }
