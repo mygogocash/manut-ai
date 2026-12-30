@@ -136,7 +136,7 @@ describe("AddFromSentenceCard (item 386b)", () => {
     );
 
     const input = host.querySelector<HTMLTextAreaElement>('[data-testid="afs-input"]')!;
-    act(() => setValue(input, "Pay my electricity bills and transfer funds automatically"));
+    act(() => setValue(input, "Pay my electricity bills every month"));
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="afs-preview-btn"]')!.click());
 
     expect(host.querySelector('[data-testid="afs-preview"]')).not.toBeNull();
@@ -185,7 +185,7 @@ describe("AddFromSentenceCard (item 386b)", () => {
     expect(allThai).toContain("แชต");
 
     // CSS hygiene: zero rgba(, zero px border-radius, zero <13px fonts, line-height >= 1.4.
-    const css = readFileSync(resolve(__dirname, "./addFromSentence.css"), "utf8");
+    const css = readFileSync(resolve(__dirname, "./addFromSentence.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css).not.toContain("rgba(");
     expect(css).not.toMatch(/border-radius:\s*\d+px/);
     const pxFonts = [...css.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));

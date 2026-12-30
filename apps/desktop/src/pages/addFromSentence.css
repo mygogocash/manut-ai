@@ -1,5 +1,5 @@
 /* Add a member from one sentence (item 386b): dark-first semantic tokens only.
-   Strict hygiene: zero rgba(), zero px border-radius, zero <13px font sizes, Thai-safe line-heights (>= 1.5). */
+   Strict hygiene: semantic color tokens only, tokenized radii, >=13px type scale, Thai-safe line-heights (>= 1.5). */
 
 .afs-dlg {
   width: min(620px, calc(100vw - 48px));

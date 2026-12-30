@@ -905,8 +905,13 @@ export function MemberPage({
       setPowersStored({ key, read: STATIC_POWERS });
       return;
     }
-    if (isCustomWorking && !powersClient && onUpdateCustomPower) {
-      setPowersStored({ key, read: { kind: "ready", never: customLocalNever } });
+    if (customMember && canCustomMemberWork(customMember) && !powersClient && onUpdateCustomPower) {
+      const localNever = mergeCharacterPowersToNever(
+        capabilitiesForJobKind(customMember.jobKind),
+        customMember.powers,
+        customMember.neverPowers,
+      );
+      setPowersStored({ key, read: { kind: "ready", never: localNever } });
       return;
     }
     if (switching) {
@@ -934,7 +939,7 @@ export function MemberPage({
       focusPowersRetry.current = false;
       pendingRadioFocus.current = null;
     };
-  }, [key, shop, row.name, isHelper, memberEditable, switching, powersAgain, powersClient]);
+  }, [key, shop, row.name, isHelper, memberEditable, switching, powersAgain, powersClient, customMember, onUpdateCustomPower]);
 
   // Refresh quietly when focus returns or shared storage updates, so a change or mid-session demotion (`not_owner`)
   // made in Settings or another window applies immediately here.
@@ -1019,13 +1024,13 @@ export function MemberPage({
     setPowerProblemStored((was) => (was?.key === key ? null : was));
     setPowerStatusStored((was) => (was?.key === key ? null : was));
     try {
-      if (useLocalCustom && onUpdateCustomPower) {
+      if (useLocalCustom && onUpdateCustomPower && customMember && canCustomMemberWork(customMember)) {
         const saved = await onUpdateCustomPower(power, choice);
         if (mine !== powersGen.current) return;
         if (saved.ok && saved.never) {
           pendingRadioFocus.current = viaKeyboard ? { key, power, choice } : null;
           setPowersStored({ key, read: { kind: "ready", never: saved.never } });
-          const label = customMemberPowerRows(customMember!.id, row.displayName, customMember!.jobKind, customMember!.powers, saved.never)
+          const label = customMemberPowerRows(customMember.id, row.displayName, customMember.jobKind, customMember.powers, saved.never)
             .find((item) => item.id === power)?.label;
           if (label) {
             setPowerStatusStored({
@@ -1053,8 +1058,8 @@ export function MemberPage({
       if (out.kind === "done") {
         pendingRadioFocus.current = viaKeyboard ? { key, power, choice } : null;
         setPowersStored({ key, read: { kind: "ready", never: out.never } });
-        const powerLabel = (isCustomWorking
-          ? customMemberPowerRows(customMember!.id, row.displayName, customMember!.jobKind, customMember!.powers, out.never)
+        const powerLabel = (customMember && canCustomMemberWork(customMember)
+          ? customMemberPowerRows(customMember.id, row.displayName, customMember.jobKind, customMember.powers, out.never)
           : powerRows(row.name)
         ).find((item) => item.id === power)?.label;
         if (powerLabel) {

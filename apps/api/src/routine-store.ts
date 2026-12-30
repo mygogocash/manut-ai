@@ -1172,7 +1172,7 @@ const WRITES: Readonly<Record<string, Write>> = {
     const next = withChoice(current.choices, member, power, answer, current.roster);
     if (!next.ok) return refuse(400, next.reason);
     const nextPowers: Record<string, MemberChoices> = {
-      ...(state.team.powers ?? {}),
+      ...state.team.powers,
       [member]: next.choices,
     };
     let nextCharacters = state.team.characters;
