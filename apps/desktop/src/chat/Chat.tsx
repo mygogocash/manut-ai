@@ -8,7 +8,6 @@ import { Composer } from "./parts/Composer";
 import { promptsOf } from "./parts/promptHistory";
 import { t } from "../i18n";
 import { answersOnSend, can, runtimeKind } from "../runtime";
-import { ThreadChat } from "../threads/ThreadChat";
 import { BuddyMayReach } from "../jobs/MayReach";
 import { AgentBoxAi, AgentBoxLevel, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
@@ -23,9 +22,14 @@ import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
+import { FreeGeminiPiiCard } from "./keyBox/FreeGeminiPiiCard";
+import { NoAiSetupButton } from "./keyBox/NoAiSetupButton";
+import { KeyLimitStopCard } from "./keyLimit/KeyLimitStopCard";
 import { RouteStatusBar } from "./RouteStatusBar";
 import { useCharacters } from "../runtime/characters";
 import { picksTeamModel } from "./model/teamModel";
+import { ThreadChat } from "../threads/ThreadChat";
+import "./chatU3.css";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -112,6 +116,9 @@ export function Chat() {
           }
         />
         <AddFromChatBanner chatKey={bot.name} items={chat?.items} />
+        <NoAiSetupButton botName={bot.name} />
+        <FreeGeminiPiiCard chatKey={bot.name} />
+        <KeyLimitStopCard chatKey={bot.name} />
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={bot.name} bot={bot} toolRequested={attached} />}
           key={bot.name}

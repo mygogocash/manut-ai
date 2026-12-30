@@ -13,6 +13,7 @@
 // what's waiting" with Try again, above whatever cards it already holds, which a failed read never takes away; past twenty asks the cards are
 // grouped by member with counts (needsStates.ts); a card whose chat is gone says so; J and K move between the cards (needsHooks.ts); and the page
 // says how many asks the person answered today.
+import "./needs.css";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Banner, Button, Skeleton } from "@manut/ui-kit";
 import { draftGen } from "../app/draftScope";
@@ -60,7 +61,7 @@ import { Empty, MenuPageFrame } from "./MenuPage";
 import { useAnsweredToday, useArrangement, useAsksRead, useEnded, useNeedsFocus, useNeedsKeys, useOpenGroups, useRetry, useStillCards } from "./needsHooks";
 import { askRowKey, askTurn, groupByMember, isGrouped, memberKey, shownAsks, type AsksRead } from "./needsStates";
 import { askerOf } from "./team";
-import "./needs.css";
+import "../chat/cards/cardsU4.css";
 
 /** An ask that waits here, or that ended while the page was open. */
 export interface NeedRow {
@@ -621,7 +622,7 @@ export function NeedsPage() {
       );
     }
   }
-  const still = useStillCards(col, waitingTurns);
+  const still = useStillCards(col, waitingTurns, workspace);
 
   const otherShop = s.shops.list.find((r) => r.id !== workspace) ?? null;
   const accessProps: AccessChangedNoticeProps | undefined =

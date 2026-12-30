@@ -43,6 +43,16 @@ describe("computer use on the page", () => {
     expect(computerAsk({ act: "menu", app: "TextEdit", menu: ["File", "Save…"] })).toEqual({ act: "menu", app: "TextEdit", menu: ["File", "Save…"] });
     // typing that replaces what a field holds is drawn only with how much it holds: the card must say so
     expect(computerAsk({ act: "replace", app: "TextEdit", control: "text area", replaces: 10, text: "Thanks!" })).toEqual({ act: "replace", app: "TextEdit", control: "text area", replaces: 10, text: "Thanks!" });
+    expect(computerAsk({ act: "replace", app: "TextEdit", control: "text area", replaces: 10, text: "Thanks!", rich: true })).toEqual({ act: "replace", app: "TextEdit", control: "text area", replaces: 10, text: "Thanks!", rich: true });
+    expect(computerAsk({ act: "append", app: "TextEdit", control: "text area", text: " more" })).toEqual({ act: "append", app: "TextEdit", control: "text area", text: " more" });
+    expect(computerAsk({ act: "key", app: "TextEdit", keys: "Return", bringsFront: true })).toEqual({ act: "key", app: "TextEdit", keys: "Return", bringsFront: true });
+    // `bringsFront` stays only on `key` when strictly boolean true
+    expect(computerAsk({ act: "menu", app: "TextEdit", menu: ["File", "Save…"], keys: "Cmd+S", bringsFront: true })).toEqual({ act: "menu", app: "TextEdit", menu: ["File", "Save…"], keys: "Cmd+S" });
+    expect(computerAsk({ act: "key", app: "TextEdit", keys: "Return", bringsFront: "yes" })).toBeNull();
+    expect(computerAsk({ act: "scroll", app: "TextEdit", window: "Untitled", control: "down (4 lines)" })).toEqual({ act: "scroll", app: "TextEdit", window: "Untitled", control: "down (4 lines)" });
+    // `rich` stays only on `replace` when strictly boolean true
+    expect(computerAsk({ act: "set", app: "TextEdit", control: "text area", text: "x", rich: true })).toEqual({ act: "set", app: "TextEdit", control: "text area", text: "x" });
+    expect(computerAsk({ act: "replace", app: "TextEdit", control: "text area", replaces: 5, text: "x", rich: "yes" })).toBeNull();
     for (const replaces of [undefined, 0, -1, 1.5, "10", null]) {
       expect(computerAsk({ act: "replace", app: "TextEdit", control: "text area", replaces, text: "Thanks!" }), String(replaces)).toBeNull();
     }

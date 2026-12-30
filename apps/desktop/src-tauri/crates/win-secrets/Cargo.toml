@@ -1,0 +1,30 @@
+# Standalone workspace so the desktop app crate (`apps/desktop/src-tauri`) does
+# not depend on, include, or change its Cargo.toml / Cargo.lock for this crate.
+[workspace]
+
+[package]
+name = "win-secrets"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+description = "Per-user DPAPI sealed secret store on Windows for Manut AI (item 417; not wired into the app yet)."
+
+# Only the two exact crates already locked in apps/desktop/src-tauri/Cargo.lock.
+# No other crates, dev-dependencies included.
+[dependencies]
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "=0.61.2"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+]

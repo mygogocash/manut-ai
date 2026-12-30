@@ -9,6 +9,7 @@ import { useSyncExternalStore } from "react";
 import { onDraftGen, onShopMoved } from "../app/draftScope";
 import { changes } from "../lib/changes";
 import { maskSecrets } from "../lib/secrets";
+import { sha256Hex } from "../runtime/http/sha256";
 import type { LaneTests } from "./lane";
 import { extractFailureLocations, type RawFailureLocation } from "./testRun";
 
@@ -293,6 +294,30 @@ export function setRepairDraft(chatKey: string, text: string, testName: string |
   putLedger(chatKey, { ...cur, draftText: bounded, draftTestName: testName });
 }
 
+const PENDING_REV_SUFFIX = ":pending";
+const CLEAN_REV_SUFFIX = ":clean";
+const REPAIR_RELOAD_PREFIX_RE = /^repair:r(\d+):/;
+
+function repairReloadOf(rev: string): string | null {
+  const match = REPAIR_RELOAD_PREFIX_RE.exec(rev);
+  return match ? match[1] : null;
+}
+
+function hasReloadMismatch(prevRev: string, nextRev: string): boolean {
+  return repairReloadOf(prevRev) !== repairReloadOf(nextRev);
+}
+
+/** Build a deterministic revision token for test-repair verification from actual diff state and preview reloads,
+ *  decoupled from transient turn-lifecycle markers (such as `run -> idle` when a turn ends).
+ *  Hashes the full diff signature with SHA-256 so edits in later files past 24 characters are never truncated away,
+ *  and marks the token `:pending` while an async or throttled folder read has not yet settled. */
+export function buildRepairRevision(opts: { diffSig: string; reloads: number; pending: boolean }): string {
+  const base = opts.diffSig
+    ? `repair:r${opts.reloads}:${sha256Hex(opts.diffSig)}`
+    : `repair:r${opts.reloads}${CLEAN_REV_SUFFIX}`;
+  return opts.pending ? `${base}${PENDING_REV_SUFFIX}` : base;
+}
+
 export interface ObservedRunInput {
   last: LaneTests["last"];
   stale: boolean;
@@ -310,21 +335,44 @@ export function reconcileTestRun(chatKey: string, obs: ObservedRunInput): TestRe
 
   const runKey = `${last.at}:${last.tone}:${last.command}:${last.replayed ? "r" : "l"}`;
   const existing = cur.records.find((r) => r.runKey === runKey);
-  const hydratedFromClean = Boolean(
+  const existingPending = Boolean(existing?.revision.endsWith(PENDING_REV_SUFFIX));
+  const obsPending = obs.revision.endsWith(PENDING_REV_SUFFIX);
+  const reloadChanged = Boolean(existing && hasReloadMismatch(existing.revision, obs.revision));
+
+  // One-time upgrade from a `:pending` placeholder strictly when the folder read settles (`!obsPending`),
+  // the run is live and non-stale, and preview reloads have not changed. Settled `:clean` revisions never
+  // upgrade to dirty diffs, and `:pending -> :pending` never overwrites the stored revision.
+  const hydratedFromPending = Boolean(
+    existing &&
+      !existing.stale &&
+      !obs.stale &&
+      !last.replayed &&
+      !reloadChanged &&
+      existingPending &&
+      !obsPending,
+  );
+
+  // While a folder read is pending (initial settle, background re-read after `turn.end`, or pane remount),
+  // hold the stored revision intact rather than falsely marking stale or overwriting it. Stale (including
+  // failed folder reads), replayed, and reload-mismatch signals still fail closed immediately, and once the
+  // read settles (`!obsPending`) strict revision equality catches any external or shell edits.
+  const awaitingSettledRead = Boolean(
     existing &&
       !obs.stale &&
       !last.replayed &&
-      (existing.revision.endsWith(":clean") || existing.revision.endsWith(":pending")) &&
-      !obs.revision.endsWith(":clean") &&
-      !obs.revision.endsWith(":pending"),
+      !reloadChanged &&
+      obsPending,
   );
-  const revisionMoved = Boolean(existing && existing.revision !== obs.revision && !hydratedFromClean);
-  const isStaleNow = obs.stale || Boolean(last.replayed) || revisionMoved;
 
-  // If this exact run is already recorded, upgrade placeholder `:clean` revision on initial folder hydration
-  // or update stale state when files actually changed or revision moved.
+  const revisionMoved = Boolean(
+    existing && existing.revision !== obs.revision && !hydratedFromPending && !awaitingSettledRead,
+  );
+  const isStaleNow = Boolean(existing?.stale) || obs.stale || Boolean(last.replayed) || revisionMoved;
+
+  // If this exact run is already recorded, upgrade `:pending` once on settle, hold during pending reads,
+  // or mark stale when files changed, folder verification failed, or revision moved.
   if (existing) {
-    if (hydratedFromClean) {
+    if (hydratedFromPending) {
       const upgraded = cur.records.map((r) => (r.runKey === runKey ? { ...r, revision: obs.revision } : r));
       const nextInit =
         cur.initialFailure && cur.initialFailure.runKey === runKey
@@ -386,8 +434,8 @@ export function reconcileTestRun(chatKey: string, obs: ObservedRunInput): TestRe
     }
   } else {
     // Unknown / malformed runner output: never counts as pass.
-    role = "unconfirmed";
-    verdict = "unconfirmed";
+    role = isStaleNow ? "stale" : "unconfirmed";
+    verdict = isStaleNow ? "stale" : "unconfirmed";
     if (matchesPending) nextPending = null;
   }
 

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../lib/protocol";
 import type { Action } from "../state/reducer";
 import { getStore } from "../state/store";
-import { Avatar } from "./Avatar";
+import { Avatar, isSafePictureDataUrl } from "./Avatar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -72,5 +72,21 @@ describe("a member's own picture", () => {
     });
     expect(read).toHaveBeenCalledTimes(2);
     expect(img()).toBe(picture("BBBB"));
+  });
+
+  it("refuses arbitrary SVG data URLs and remote URLs and falls back cleanly to the drawn face", async () => {
+    expect(isSafePictureDataUrl("data:image/png;base64,AAAA")).toBe(true);
+    expect(isSafePictureDataUrl("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=")).toBe(false);
+    expect(isSafePictureDataUrl("https://evil.example/avatar.png")).toBe(false);
+    expect(isSafePictureDataUrl("javascript:alert(1)")).toBe(false);
+
+    const store = getStore();
+    store.dispatch({ type: "bots", bots: [bot("buddy", null), bot("ton", 7003)] });
+    store.dispatch(shops("shop-svg"));
+    vi.spyOn(store.actions, "avatarOf").mockResolvedValueOnce({ rev: 7003, data: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" });
+
+    await mount("ton");
+    expect(img()).toBeNull();
+    expect(host.querySelector("svg.mf")).not.toBeNull();
   });
 });

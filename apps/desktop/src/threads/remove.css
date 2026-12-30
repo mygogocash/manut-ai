@@ -37,7 +37,7 @@
 .rm-dlg {
   width: min(380px, calc(100vw - 48px));
   padding: 16px;
-  border-radius: 8px;
+  border-radius: var(--rad-xl);
   background: var(--pop);
   border: 1px solid var(--line-strong);
   box-shadow: var(--pop-shadow);

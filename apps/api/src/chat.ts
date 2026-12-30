@@ -419,8 +419,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
 
   const now = options.now ?? Date.now;
   const sentAtMs = now();
+  const fileBytes = textFile !== undefined ? new TextEncoder().encode(textFile.text).byteLength : 0;
   const admitted = await chatWrite(env, caller.shop, "/chat/admit",
-    { thread, nowMs: sentAtMs, ...(file !== undefined ? { withFile: true } : {}), ...(body.press !== undefined ? { press: body.press } : {}) })
+    { thread, nowMs: sentAtMs, ...(file !== undefined ? { withFile: true, fileBytes } : {}), ...(body.press !== undefined ? { press: body.press } : {}) })
     .catch(() => null);
   const refused = await admitRefusal(admitted);
   if (refused) return refused;
@@ -463,7 +464,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     ...(sentOnFrom !== undefined ? { sentOnFrom } : {}),
     ...(body.note !== undefined ? { noted: true } : {}),
     ...(file !== undefined ? { file } : {}),
-    ...(unstarted !== undefined && hasUnstartedMark(unstarted) ? { unstarted } : {}),
+    ...(unstarted !== undefined && hasUnstartedMark(unstarted)
+      ? { unstarted, ...(body.press !== undefined ? { press: body.press } : {}) }
+      : {}),
     sentAtMs,
     seenAtMs,
     answer: [...maskSecrets(answered.text)].slice(0, MAX_ANSWER_CHARS).join(""),

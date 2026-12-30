@@ -19,12 +19,12 @@ async function start(page: Page, theme: "light" | "dark" = "light") {
   await expect(page.getByTestId("page-home")).toBeVisible();
 }
 
-test("the side menu is the canvas's 260px, its top names the shop and its foot the person; the coding tools' use is on Code, one click away", async ({ page }) => {
+test("the side menu is the canvas's 276px, its top names the shop and its foot the person; the coding tools' use is on Code, one click away", async ({ page }) => {
   for (const width of [1280, 900]) {
     await page.setViewportSize({ width, height: 820 });
     await start(page);
     const side = page.getByTestId("sidebar");
-    expect(Math.round((await side.boundingBox())!.width), `at ${width}`).toBe(260);
+    expect(Math.round((await side.boundingBox())!.width), `at ${width}`).toBe(276);
     // the workspace's name opens the switcher at the top, and the person's name the account menu at the foot (item 323)
     await expect(side.getByTestId("shop-switch")).toContainText("Northlight Studio");
     await expect(side.locator(".acct-n")).toHaveText("Fon");
@@ -79,21 +79,22 @@ test("one icon set: every icon on the menu's pages and in Settings is the brand'
   }
 });
 
-test("the command menu is the Search board's: 34px rows of an icon and its word, groups in sentence case on grey bands", async ({ page }) => {
+test("the command menu is the Search board's: roomy rows of an icon and its word, quiet groups in sentence case", async ({ page }) => {
   await start(page);
   await page.getByTestId("menu-search").click();
   await expect(page.getByTestId("palette")).toBeVisible();
   const rows = page.getByTestId("palette-row");
   expect(await rows.count()).toBeGreaterThan(5);
   for (const r of await rows.all()) {
-    expect(Math.round((await r.boundingBox())!.height)).toBe(34);
+    expect(Math.round((await r.boundingBox())!.height)).toBeGreaterThanOrEqual(40);
     await expect(r.locator("> svg.ic")).toHaveCount(1);
     expect(Math.round((await r.locator("> svg.ic").boundingBox())!.width)).toBe(16);
   }
   const head = page.getByTestId("palette-group-go").locator(".pal-h");
   await expect(head).toHaveText("Go to");
-  expect(await head.evaluate((e) => [getComputedStyle(e).textTransform, getComputedStyle(e).letterSpacing, getComputedStyle(e).fontSize])).toEqual(["none", "normal", "13px"]);
-  expect(await head.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+  const [tr, ls, fs] = await head.evaluate((e) => [getComputedStyle(e).textTransform, getComputedStyle(e).letterSpacing, getComputedStyle(e).fontSize]);
+  expect([tr, ls]).toEqual(["none", "normal"]);
+  expect(parseFloat(fs)).toBeCloseTo(12 * 1.0833, 1);
   if (SHOTS) for (const theme of ["light", "dark"] as const) {
     await page.evaluate((th) => document.documentElement.setAttribute("data-theme", th), theme);
     await page.waitForTimeout(400);
@@ -150,7 +151,9 @@ test("Code opens on the grey Lanes band and its next step; each coding tool is i
   await expect(code.getByTestId("dev-tab-lanes")).toHaveAttribute("aria-selected", "true");
   await codeTab(page, "terminals");
   const head = code.locator(".terms .side-sh");
-  expect(await head.evaluate((e) => [getComputedStyle(e).textTransform, getComputedStyle(e).fontSize])).toEqual(["none", "13px"]);
+  const [headTransform, headSize] = await head.evaluate((e) => [getComputedStyle(e).textTransform, getComputedStyle(e).fontSize]);
+  expect(headTransform).toBe("none");
+  expect(parseFloat(headSize)).toBeCloseTo(13 * 1.0833, 1);
   // the owner's request of 26 Nov 2026 (docs/decisions.md): each coding tool by its own logo beside its name; the task
   // sources stay words, and no other company's mark or picture is on the page
   await expect(code.locator(".tk-mark, [data-brand], img")).toHaveCount(0);
@@ -211,8 +214,8 @@ test("the Voice board's words on everyday pages: team members, Routines, Skills 
   await page.locator(".st-nav").getByText("Kami", { exact: true }).click();
   const pic = page.getByTestId("avatar-edit");
   await expect(pic).toBeVisible();
-  // the mark's corner, 22.5% of the 64px tile, as the face's own tile is drawn (no longer a circle)
-  expect(await pic.evaluate((e) => getComputedStyle(e).borderRadius)).toBe("22.5%");
+  // the portrait corner, 30% of the 64px tile, as the face's own tile is drawn (no longer a circle)
+  expect(await pic.evaluate((e) => getComputedStyle(e).borderRadius)).toBe("30%");
   await expect(page.getByTestId("settings-view")).not.toContainText("Profile ID");
 });
 

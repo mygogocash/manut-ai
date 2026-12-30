@@ -66,6 +66,6 @@ describe("the answers", () => {
   });
 
   it("keep Manut's face a rounded square, not a circle", () => {
-    expect(decls(chat, ".pc-head-face")["border-radius"]).toBe("10px");
+    expect(decls(chat, ".pc-head-face")["border-radius"]).toBe("30%");
   });
 });

@@ -27,6 +27,7 @@ import { StopSender } from "../canvas/stopSender";
 import { WindowNote } from "../windows/WindowNote";
 import { DaemonQuitCard } from "../sessions/term/DaemonCards";
 import { SnapshotNotice } from "../computer/SnapshotNotice";
+import { ComputerRunBar } from "../computer/ComputerRunBar";
 import { Palette } from "../palette/Palette";
 import { KeySheet } from "../keysheet/KeySheet";
 import { LaneSwitcher } from "../code/LaneSwitcher";
@@ -51,6 +52,7 @@ import { useShortcuts } from "./shortcuts";
 import { useAsksBadge } from "./badge";
 import { startPower } from "../lib/power";
 import { startWorkflows } from "../workflows/runner";
+import { startDisputeReminders } from "../disputes/reminders";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
 
 // The terminal view (and xterm with it) loads when a session is first opened.
@@ -96,6 +98,8 @@ export function App() {
     void startPower();
     // Settings › Workflows' clock: it runs while the app is open, and starts nothing while Workflows is off
     startWorkflows();
+    // Seller dispute deadline reminders (item 390, S4): runs only while the app is open, owner-only
+    startDisputeReminders();
     // other programs' calls (item 103): the shell hands the page nothing until it listens, and nothing while it is off
     void startMcp();
     // init is idempotent in the store; run once on mount
@@ -268,6 +272,8 @@ export function App() {
       <DaemonQuitCard />
       {/* a press of the snapshot's key that read nothing says why, over whatever is showing (item 104) */}
       <SnapshotNotice />
+      {/* small bar shown while a computer use job runs: what it is doing and Stop (item 407) */}
+      <ComputerRunBar />
       {/* ⌘K and the menu's Search open it over whatever is showing */}
       <Palette />
       <LaneSwitcher />

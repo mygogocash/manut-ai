@@ -1045,12 +1045,37 @@ pub(crate) mod tests {
     #[test]
     fn end_to_end_credit_pauses_until_ack_and_thirty_seconds_detaches_without_killing() {
         let mut t = Terminals::default();
-        let id = open(&mut t, 2, "exec /usr/bin/yes x", true);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // Use a wider space-separated line so pushing FLOW_HIGH bytes does not trigger hundreds of
+        // thousands of per-newline secret-masking scans, and yield when tick() returns no output
+        // so the test does not starve `/usr/bin/yes` on shared 3-vCPU macOS CI runners.
+        let id = open(
+            &mut t,
+            2,
+            "exec /usr/bin/yes 'x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x'",
+            true,
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
         while !t.live[&id].blocked {
-            t.tick(Instant::now());
-            assert!(Instant::now() < deadline);
+            let out = t.tick(Instant::now());
+            assert!(
+                Instant::now() < deadline,
+                "terminal did not reach FLOW_HIGH ({} bytes) within 20s (unacked: {} bytes)",
+                crate::sessions::FLOW_HIGH,
+                t.live[&id].unacked,
+            );
+            if out.is_empty() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
+        // Drain any trailing bytes held by the stream masker from the final read before FLOW_HIGH;
+        // release_held intentionally delivers held bytes once HOLD_TIME elapses even while blocked.
+        for _ in 0..4 {
+            let Some(due) = t.deadline() else {
+                break;
+            };
+            let _ = t.tick(due.max(Instant::now()));
+        }
+        assert!(t.deadline().is_none());
         let before = t.live[&id].unacked;
         assert!(before >= crate::sessions::FLOW_HIGH);
         assert!(t.tick(Instant::now()).is_empty());

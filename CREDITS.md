@@ -388,3 +388,30 @@ in `packages/team-mail/test/mail-contract.ts`. Rewritten on a storage port with 
 on how long members may write to each other with no person in between, and one way to answer; its files, pictures,
 reactions and messages pushed into a running turn were left out. `packages/team-mail/src/mail.ts` says what changed,
 and OpenBot's `NOTICE` is in `apps/desktop/THIRD_PARTY_NOTICES.md`.
+
+The `ui-review` skill (`.claude/skills/ui-review/SKILL.md`, `docs/decisions/ui-review-skill.md`) was written for Manut AI
+with no text or code copied, and none of the projects below is installed or run here. Read for ideas, no text copied:
+impeccable (Apache-2.0), No Slop UI (MIT), UI UX Pro Max (MIT), affectUI (MIT), Emil Kowalski's skills (MIT),
+Anthropic's frontend-design (Apache-2.0) and design-anti-slop (its README says MIT; it has no licence file).
+
+Item 407 (computer use stop, take over and redirect, `apps/desktop/src-tauri/src/computer/stop.rs`) adapts `KillSwitch`,
+`InputArbiter`, `EVENT_TAG` and unchanged-modifier-flag filtering from Freefall (MIT, `walidboulanouar/freefall` at
+`b619728`, `clients/core/src/safety.rs` and `app/Sources/FreefallCore/Safety.swift`), extended with target-window
+scoping, pointer-ownership gating, and per-room run numbers. Nothing from Freefall was installed, depended on or run.
+
+Item 408 (computer use better eyes and hands, `apps/desktop/src-tauri/src/computer/capture.rs`, `privacy.rs`,
+`settle.rs`, `outcome.rs`, `vision.rs` and `mac.rs`) adapts:
+- Freefall (MIT, Copyright (c) 2026 Freefall contributors, `walidboulanouar/freefall` at `b619728`):
+  `app/Sources/FreefallClient/Capture.swift` (single-window ScreenCaptureKit capture),
+  `app/Sources/FreefallClient/FrameGate.swift` (in-flight capture gate),
+  `app/Sources/FreefallClient/SecureFieldMask.swift` (solid opaque painting over sensitive regions, fail-closed when
+  frames cannot be read), `app/Sources/FreefallClient/Executor.swift` (`axType` step 1: moving `AXSelectedTextRange` in
+  UTF-16 units and inserting via `AXSelectedText` without overwriting `AXValue`), `clients/core/src/privacy.rs`
+  (pattern-based sensitive field and digit redaction for cards, bank accounts, national IDs and phone numbers) and
+  `src/freefall/brain/settle.py` (wait-for-calm frame comparison with caret-size filtering and a 2-second cap).
+- Opensky (MIT, Copyright (c) 2026 Saad Kamal and Opensky contributors, `saadkamal/opensky` at `6b91746`):
+  `app/controls/outcome.js` (after-action scroll verification by column matching and local click pixel comparison) and
+  `app/controls/guard.js` (post-action expected state verification for toggles and controls).
+
+Both MIT notices are in `apps/desktop/THIRD_PARTY_NOTICES.md`. Nothing from either repository was installed, depended
+on or run.

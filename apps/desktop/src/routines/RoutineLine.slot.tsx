@@ -2,6 +2,7 @@
 // Click opens the routine's last status underneath. Read-only: nothing here can start or change a routine.
 import { useState } from "react";
 import "./routines.css";
+import "./routinesU7.css";
 import type { SlotProps } from "../features";
 import { useStore } from "../state/store";
 import { hhmm } from "../app/time";

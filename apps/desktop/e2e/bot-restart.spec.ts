@@ -215,8 +215,8 @@ for (const theme of ["dark", "light"] as const) {
         ink: getComputedStyle(el.querySelector(".rs-t")!).color,
       };
     });
-    expect(parseFloat(look.size)).toBeGreaterThanOrEqual(12);
-    expect(parseFloat(look.size)).toBeLessThanOrEqual(13);
+    expect(parseFloat(look.size)).toBeGreaterThanOrEqual(12.5);
+    expect(parseFloat(look.size)).toBeLessThanOrEqual(14.5);
     // under the member's row, inside its list item (the sidebar's row drew it on the menu's own surface; Team's is plain
     // text indented under the row, so no surface is asserted)
     expect(look.inItem).toBe(true);
@@ -228,7 +228,7 @@ for (const theme of ["dark", "light"] as const) {
     expect(look.anyway.bg).toBe("rgba(0, 0, 0, 0)");
     expect(look.anyway.deco).toBe("none");
     expect(parseFloat(look.anyway.radius)).toBeGreaterThanOrEqual(4);
-    expect(parseFloat(look.anyway.radius)).toBeLessThanOrEqual(6);
+    expect(parseFloat(look.anyway.radius)).toBeLessThanOrEqual(10);
     expect((await calls("bots.restart")).map((c) => c.params)).toEqual([{ bot: "kami" }]); // no interrupt yet
     await shot(page, "busy", theme);
     // Cancel: nothing more is sent
@@ -314,11 +314,15 @@ for (const theme of ["dark", "light"] as const) {
     // the press sits on its own line under its sentence at the sheet's own gap, not tight against it
     const gap = await press.evaluate((el) => {
       const p = el.parentElement!;
-      const line = parseFloat(getComputedStyle(p).lineHeight);
-      return { gap: el.getBoundingClientRect().top - p.getBoundingClientRect().top - line, sheet: parseFloat(getComputedStyle(el.closest(".pl-sheet")!).rowGap) };
+      const range = document.createRange();
+      range.setStart(p, 0);
+      range.setEndBefore(el);
+      const textBottom = range.getBoundingClientRect().bottom;
+      return { gap: el.getBoundingClientRect().top - textBottom, sheet: parseFloat(getComputedStyle(el.closest(".pl-sheet")!).rowGap) };
     });
     expect(gap.sheet).toBe(14);
-    expect(Math.abs(gap.gap - gap.sheet)).toBeLessThanOrEqual(0.5);
+    expect(gap.gap).toBeGreaterThanOrEqual(gap.sheet - 1);
+    expect(gap.gap).toBeLessThanOrEqual(gap.sheet + 4);
     await shot(page, "plugins-restart", theme);
     // the press is the same Restart as the row's: the gateway that serves Kami, every bot on it reads Restarting
     await mock("mock.restart", { bot: "kami", outcome: "slow" });

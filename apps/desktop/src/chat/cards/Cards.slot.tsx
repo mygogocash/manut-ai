@@ -35,12 +35,14 @@ import { ALLOW_LABEL, buttonId, checkApprovalStatus, EXPIRED_LABEL, expiredLabel
 import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
 import { helpedShop, shopAskLines } from "../../lib/shops";
 import { accessFor, barredWords, cachedHelperPlace, deriveStoreAccessSnapshot, type HelperAccessSnapshot } from "../../pages/helperAccess";
+import { askTurn } from "../../pages/needsStates";
 import { riskOf } from "./risk";
 import { plainAsk } from "./plain";
 import { t } from "../../i18n";
 import { Markdown } from "../parts/Markdown";
 import { composing, holdImeEnter } from "../../lib/ime";
 import { focusIfLost, focusLost } from "../../lib/focusLost";
+import { prefersReducedMotion } from "../../lib/reducedMotion";
 import { maskCommand, maskSecrets, revealHidden, showCommand } from "../../lib/secrets";
 import { cardButtons, KitSays, kitDoneText, useKitCard } from "../../code/KitCardParts";
 import { addRule, updateKitProjects } from "../../code/project";
@@ -51,11 +53,17 @@ import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
 import { Icon } from "../../ui/icons";
+import type { FaceState } from "@manut/faces";
+import { formatMoney } from "@manut/format";
+import { Avatar, DrawnFace } from "../../ui";
+import { memberLook } from "../../ui/face";
 import { AskAgain, canChange, ChangeEditor } from "./AskChange";
 import { MessageBox, useWholeMessage } from "./MessageBox";
 import { canOpenReviewDialog, ReviewDialog } from "./ReviewDialog";
 import { STILL_SENDING_MS, useStillSending } from "./stillSending";
 import { actText, goesOut, isTeamAsk, messageOf, shownMessage } from "./teamAsk";
+import { u4Text } from "./u4Copy";
+import "./cardsU4.css";
 
 export { STILL_SENDING_MS };
 
@@ -93,8 +101,345 @@ export interface AskPlace {
 
 /** Selector matching any open waiting card in the timeline for post-settlement focus handoff (item 363, 383d). */
 const WAITING_CARD_SELECTOR = '[data-testid="card-approval"], [data-testid="card-grouped-reply"], [data-testid="card-clarify"], [data-testid="card-interview"]';
+/** Selector matching any open ask card in a chat timeline (including photo-read and thread-route cards) so an answered
+ *  card never folds or slides a waiting ask below it in a chat where the 0.7 s Needs-you press guard does not run. */
+const CHAT_ASK_BELOW_SELECTOR = `${WAITING_CARD_SELECTOR}, [data-testid="photo-read-card"], [data-testid="thread-route"]`;
+
+/** Shared Web Animations id for cards sliding up on Needs you, so focus scroll and interruption share one handle. */
+export const SLIDE_ANIM_ID = "needs-card-slide";
+/** Attribute storing a cancelled slide's vertical offset so useStillCards resumes seamlessly after scrollIntoView. */
+export const SLIDE_OFFSET_ATTR = "data-slide-offset";
+/** Marker on the inert visual ghost cloned for a card folding to its line. */
+export const FOLD_GHOST_ATTR = "data-card-fold-ghost";
+/** Fallback durations matching M0's Move (360 ms), Fade in (160 ms) and Fade out (150 ms) tokens when styles are absent. */
+export const DEFAULT_MOVE_MS = 360;
+export const DEFAULT_FADE_IN_MS = 160;
+export const DEFAULT_FADE_OUT_MS = 150;
+/** Extra margin past a slide's nominal duration before the fallback timer guarantees the post-slide hold starts. */
+export const SLIDE_GRACE_MS = 60;
+const PLAIN_EASE_FALLBACK = "cubic-bezier(0.22, 1, 0.36, 1)";
+
+export interface CardMotionTokens {
+  readonly moveMs: number;
+  readonly fadeInMs: number;
+  readonly fadeOutMs: number;
+  readonly moveEasing: string;
+  readonly plainEasing: string;
+}
+
+function parseCssMs(raw: string, fallback: number): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  const n = Number.parseFloat(trimmed);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  if (trimmed.endsWith("ms")) return n;
+  if (trimmed.endsWith("s")) return n * 1000;
+  return fallback;
+}
+
+/** Reads M0's Move, Fade and curve tokens from `:root` so scripts never duplicate curves or durations. */
+export function readMotionTokens(doc: Document = document): CardMotionTokens {
+  if (typeof getComputedStyle !== "function" || !doc.documentElement) {
+    return {
+      moveMs: DEFAULT_MOVE_MS,
+      fadeInMs: DEFAULT_FADE_IN_MS,
+      fadeOutMs: DEFAULT_FADE_OUT_MS,
+      moveEasing: PLAIN_EASE_FALLBACK,
+      plainEasing: PLAIN_EASE_FALLBACK,
+    };
+  }
+  const style = getComputedStyle(doc.documentElement);
+  const read = (name: string) => style.getPropertyValue(name).trim();
+  const plainEasing = read("--ease-plain") || PLAIN_EASE_FALLBACK;
+  const moveEasing = read("--spring-move") || plainEasing;
+  return {
+    moveMs: parseCssMs(read("--move-move"), DEFAULT_MOVE_MS),
+    fadeInMs: parseCssMs(read("--move-fade-in"), DEFAULT_FADE_IN_MS),
+    fadeOutMs: parseCssMs(read("--move-fade-out"), DEFAULT_FADE_OUT_MS),
+    moveEasing,
+    plainEasing,
+  };
+}
+
+/** Current vertical translation of `el` in CSS pixels from its computed transform (0 when none). */
+export function translateYOf(el: HTMLElement): number {
+  if (typeof getComputedStyle !== "function") return 0;
+  const transform = getComputedStyle(el).transform;
+  if (!transform || transform === "none") return 0;
+  if (typeof DOMMatrixReadOnly !== "undefined") {
+    try {
+      const y = new DOMMatrixReadOnly(transform).m42;
+      return Number.isFinite(y) ? y : 0;
+    } catch {
+      // Fall through to matrix string parsing if the runtime rejects the value.
+    }
+  }
+  const m2d = /^matrix\([^,]+,[^,]+,[^,]+,[^,]+,[^,]+,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\)$/i.exec(transform);
+  if (m2d) return Number(m2d[1]) || 0;
+  const m3d = /^matrix3d\((?:[^,]+,){13}\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?),/i.exec(transform);
+  if (m3d) return Number(m3d[1]) || 0;
+  return 0;
+}
+
+/** Starts a Web Animation safely, falling back to `fallbackEasing` when an engine rejects a sampled spring curve, and
+ *  returning null if `animate` is unavailable or fails so callers can still run their timer-backed safety holds. */
+export function safeAnimate(
+  el: Element,
+  keyframes: Keyframe[],
+  options: KeyframeAnimationOptions,
+  fallbackEasing: string = PLAIN_EASE_FALLBACK,
+): Animation | null {
+  if (typeof el.animate !== "function") return null;
+  try {
+    return el.animate(keyframes, options);
+  } catch {
+    if (options.easing && options.easing !== fallbackEasing) {
+      try {
+        return el.animate(keyframes, { ...options, easing: fallbackEasing });
+      } catch {
+        // Fall through to ease-out below.
+      }
+    }
+    try {
+      return el.animate(keyframes, { ...options, easing: "ease-out" });
+    } catch {
+      return null;
+    }
+  }
+}
+
+const INTERACTIVE_BLOCK_TAGS = new Set(["FORM", "DETAILS", "TEXTAREA"]);
+const INTERACTIVE_INLINE_TAGS = new Set(["BUTTON", "INPUT", "SELECT", "A", "SUMMARY", "LABEL"]);
+const DROPPED_GHOST_TAGS = new Set(["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED"]);
+const STRIPPED_ATTRS = new Set(["id", "role", "tabindex", "for", "name", "href", "open", "disabled", "contenteditable"]);
+let foldGhostSeq = 0;
+
+function sanitiseNode(node: Node, doc: Document, svgPrefix: string): Node | null {
+  if (node.nodeType === Node.TEXT_NODE) return doc.createTextNode(node.textContent ?? "");
+  if (node.nodeType !== Node.ELEMENT_NODE) return null;
+  const el = node as Element;
+  if (el.namespaceURI === "http://www.w3.org/2000/svg") {
+    const svgClone = el.cloneNode(true) as Element;
+    const idMap = new Map<string, string>();
+    const svgNodes = [svgClone, ...svgClone.querySelectorAll("*")];
+    for (const n of svgNodes) {
+      for (const attr of [...n.attributes]) {
+        const lower = attr.name.toLowerCase();
+        if (lower.startsWith("data-") || lower.startsWith("aria-") || lower === "role" || lower === "tabindex") {
+          n.removeAttribute(attr.name);
+        } else if (lower === "id" && attr.value) {
+          const renamed = `${svgPrefix}-${attr.value}`;
+          idMap.set(attr.value, renamed);
+          n.setAttribute("id", renamed);
+        }
+      }
+    }
+    if (idMap.size > 0) {
+      for (const n of svgNodes) {
+        for (const attr of [...n.attributes]) {
+          if (!attr.value.includes("url(#")) continue;
+          const updated = attr.value.replace(/url\(#([^)]+)\)/g, (m, id: string) => {
+            const next = idMap.get(id);
+            return next ? `url(#${next})` : m;
+          });
+          if (updated !== attr.value) n.setAttribute(attr.name, updated);
+        }
+      }
+    }
+    return svgClone;
+  }
+
+  const tag = el.tagName.toUpperCase();
+  if (DROPPED_GHOST_TAGS.has(tag)) return null;
+  const outTag = INTERACTIVE_BLOCK_TAGS.has(tag) ? "div" : INTERACTIVE_INLINE_TAGS.has(tag) ? "span" : tag.toLowerCase();
+  const clone = doc.createElement(outTag);
+  for (const attr of [...el.attributes]) {
+    const lower = attr.name.toLowerCase();
+    if (STRIPPED_ATTRS.has(lower) || lower.startsWith("data-") || lower.startsWith("aria-") || lower.startsWith("on")) continue;
+    if ((outTag === "span" || outTag === "div") && (lower === "type" || lower === "value" || lower === "placeholder" || lower === "rows" || lower === "maxlength")) continue;
+    clone.setAttribute(attr.name, attr.value);
+  }
+  if (tag === "INPUT" || tag === "TEXTAREA") {
+    const val = (el as HTMLInputElement | HTMLTextAreaElement).value;
+    if (val) clone.textContent = val;
+    return clone;
+  }
+  for (const child of el.childNodes) {
+    const next = sanitiseNode(child, doc, svgPrefix);
+    if (next) clone.appendChild(next);
+  }
+  return clone;
+}
+
+/** Builds a strictly visual, inert, non-interactive clone of a card element for its 360 ms fold animation. Every
+ *  interactive tag, id, role, tabindex, data-* and aria-* attribute is removed so focus, clicks, queries and screen
+ *  readers see only the real settled line from frame 0. */
+export function sanitiseFoldGhost(source: HTMLElement): HTMLElement {
+  const doc = source.ownerDocument;
+  const prefix = `fg${++foldGhostSeq}`;
+  const out = sanitiseNode(source, doc, prefix);
+  const ghost = out instanceof HTMLElement ? out : doc.createElement("div");
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.setAttribute("inert", "");
+  ghost.inert = true;
+  ghost.setAttribute(FOLD_GHOST_ATTR, "true");
+  return ghost;
+}
+
+const hostPositions = new WeakMap<HTMLElement, { count: number; prev: string }>();
+
+export interface FoldCardOptions {
+  readonly host: HTMLElement | null;
+  readonly ghost: HTMLElement;
+  readonly oldWidth: number;
+  readonly oldHeight: number;
+  readonly oldRadius: string;
+  readonly target: HTMLElement;
+  readonly tokens: CardMotionTokens;
+  readonly topOffset?: number;
+  readonly onDone?: () => void;
+}
+
+/** Folds an answered card's inert visual ghost down onto its settled `target` line in Move time using only clip-path
+ *  and opacity. Always cleans up via both animation completion and a timer fallback so missing/failing animations never
+ *  leave a ghost behind. */
+export function foldCardElement({
+  host,
+  ghost,
+  oldWidth,
+  oldHeight,
+  oldRadius,
+  target,
+  tokens,
+  topOffset = 0,
+  onDone,
+}: FoldCardOptions): (() => void) | null {
+  if (!host || tokens.moveMs <= 0) return null;
+  const targetRect = target.getBoundingClientRect();
+  const cut = Math.max(0, oldHeight - targetRect.height);
+  if (cut <= 1 || oldWidth <= 0 || oldHeight <= 0) return null;
+
+  const targetStyle = typeof getComputedStyle === "function" ? getComputedStyle(target) : null;
+  const newRadius = targetStyle?.borderRadius || oldRadius || "0px";
+  const startRadius = oldRadius || "0px";
+  const hostStyle = typeof getComputedStyle === "function" ? getComputedStyle(host) : null;
+  let adjustedHost = false;
+  if (hostStyle?.position === "static") {
+    const tracked = hostPositions.get(host);
+    if (tracked) {
+      tracked.count += 1;
+    } else {
+      hostPositions.set(host, { count: 1, prev: host.style.position });
+      host.style.position = "relative";
+    }
+    adjustedHost = true;
+  }
+
+  const hostRect = host.getBoundingClientRect();
+  ghost.style.position = "absolute";
+  ghost.style.top = `${targetRect.top - topOffset - hostRect.top}px`;
+  ghost.style.left = `${targetRect.left - hostRect.left}px`;
+  ghost.style.width = `${oldWidth}px`;
+  ghost.style.maxWidth = "none";
+  ghost.style.height = `${oldHeight}px`;
+  ghost.style.margin = "0";
+  ghost.style.pointerEvents = "none";
+  ghost.style.zIndex = "2";
+  ghost.style.boxSizing = "border-box";
+  host.insertBefore(ghost, host.firstChild);
+
+  const restoreHost = () => {
+    if (!adjustedHost) return;
+    const tracked = hostPositions.get(host);
+    if (!tracked) return;
+    tracked.count -= 1;
+    if (tracked.count <= 0) {
+      host.style.position = tracked.prev;
+      hostPositions.delete(host);
+    }
+  };
+
+  const running: Animation[] = [];
+  const clipAnim = safeAnimate(
+    ghost,
+    [{ clipPath: `inset(0px 0px 0px 0px round ${startRadius})` }, { clipPath: `inset(0px 0px ${cut}px 0px round ${newRadius})` }],
+    { duration: tokens.moveMs, easing: tokens.moveEasing, fill: "both" },
+    tokens.plainEasing,
+  );
+
+  if (!clipAnim) {
+    ghost.remove();
+    restoreHost();
+    return null;
+  }
+
+  let cleaned = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const clean = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    for (const anim of running) {
+      try {
+        anim.cancel();
+      } catch {
+        // Ignore already-cancelled animations during teardown.
+      }
+    }
+    ghost.remove();
+    restoreHost();
+    onDone?.();
+  };
+
+  running.push(clipAnim);
+
+  const fadeGhost = safeAnimate(
+    ghost,
+    [{ opacity: 1 }, { opacity: 1, offset: 0.45 }, { opacity: 0 }],
+    { duration: tokens.moveMs, easing: tokens.plainEasing, fill: "both" },
+    tokens.plainEasing,
+  );
+  if (fadeGhost) running.push(fadeGhost);
+
+  for (const child of ghost.children) {
+    const childFade = safeAnimate(
+      child,
+      [{ opacity: 1 }, { opacity: 0 }],
+      { duration: tokens.fadeOutMs, easing: tokens.plainEasing, fill: "both" },
+      tokens.plainEasing,
+    );
+    if (childFade) running.push(childFade);
+  }
+
+  const lineFade = safeAnimate(
+    target,
+    [{ opacity: 0 }, { opacity: 0, offset: 0.3 }, { opacity: 1 }],
+    { duration: tokens.moveMs, easing: tokens.plainEasing, fill: "none" },
+    tokens.plainEasing,
+  );
+  if (lineFade) running.push(lineFade);
+
+  timer = setTimeout(clean, tokens.moveMs + SLIDE_GRACE_MS);
+  if (typeof clipAnim.finished?.then === "function") {
+    void clipAnim.finished.then(clean, clean);
+  }
+  return clean;
+}
 
 const comesAfter = (anchor: Element, el: Element): boolean => (anchor.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+/** Whether another open ask waits below `anchor` in the same chat timeline. */
+export function hasWaitingAskBelow(anchor: HTMLElement | null): boolean {
+  if (!anchor) return false;
+  const scope = anchor.closest('[data-testid="timeline"]') ?? anchor.closest(".pane") ?? anchor.ownerDocument;
+  for (const el of scope.querySelectorAll<HTMLElement>(CHAT_ASK_BELOW_SELECTOR)) {
+    if (el !== anchor && comesAfter(anchor, el)) return true;
+  }
+  return false;
+}
 
 /** Finds the next waiting card after `anchor` in DOM order, wrapping to the first remaining waiting card in the same container. */
 export function nextWaitingCard(anchor: HTMLElement | null): HTMLElement | null {
@@ -120,11 +465,112 @@ export function enabledComposer(anchor: HTMLElement | null): HTMLElement | null 
   );
 }
 
+/** Scrolls `next` into view at its resting layout position, never mid-slide: if its card row is sliding from an earlier
+ *  close, records the cancelled offset on the row so useStillCards resumes seamlessly after scrollIntoView finishes. */
+function scrollRestingIntoView(next: HTMLElement): void {
+  const li = next.closest<HTMLElement>("li[data-ask]");
+  if (li) {
+    const ty = translateYOf(li);
+    const running = typeof li.getAnimations === "function" ? li.getAnimations().filter((a) => a.id === SLIDE_ANIM_ID) : [];
+    if (Math.abs(ty) > 0.5 || running.length > 0) {
+      const existing = Number(li.getAttribute(SLIDE_OFFSET_ATTR) ?? "0") || 0;
+      li.setAttribute(SLIDE_OFFSET_ATTR, String(existing + ty));
+      for (const anim of running) anim.cancel();
+    }
+  }
+  next.scrollIntoView?.({ block: "nearest" });
+}
+
 /** On Needs you, gives the focus that a card had when it closed to the next card below, else to the card's own line. The next card is brought
  *  into view after the person's own answer (`own`) only: an ask that ended by itself never moves the page under someone who has read on. */
 export function focusNextOnPage(line: HTMLElement | null, own: boolean): void {
   const next = nextWaitingCard(line);
-  if (focusIfLost(next ?? line) && own) next?.scrollIntoView?.({ block: "nearest" });
+  if (focusIfLost(next ?? line) && own && next) scrollRestingIntoView(next);
+}
+
+/** Folds an answered card in a chat to its settled line when no waiting ask sits below it and motion is allowed.
+ *  When another ask waits below in a chat, the card goes to its line at once so nothing slides without the Needs-you
+ *  0.7 s press guard. Also fades a standalone reply that split out of a grouped card in place. */
+function useChatCardFold(
+  enabled: boolean,
+  isOpen: boolean,
+  cardRef: RefObject<HTMLElement | null>,
+  lineRef: RefObject<HTMLDivElement | null>,
+  allowFold: boolean,
+): void {
+  const snapRef = useRef<{ el: HTMLElement; width: number; height: number; radius: string } | null>(null);
+  const cleanRef = useRef<(() => void) | null>(null);
+  const wasOpenRef = useRef(isOpen);
+  const followupFadedRef = useRef(false);
+
+  useEffect(
+    () => () => {
+      cleanRef.current?.();
+      cleanRef.current = null;
+      snapRef.current = null;
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (!enabled) {
+      wasOpenRef.current = isOpen;
+      snapRef.current = null;
+      return;
+    }
+    if (isOpen) {
+      const el = cardRef.current;
+      wasOpenRef.current = true;
+      if (!el) return;
+      if (!followupFadedRef.current && el.closest(".card-batch-followup")) {
+        followupFadedRef.current = true;
+        if (!prefersReducedMotion()) {
+          const tokens = readMotionTokens(el.ownerDocument);
+          if (tokens.fadeInMs > 0) {
+            safeAnimate(el, [{ opacity: 0 }, { opacity: 1 }], { duration: tokens.fadeInMs, easing: tokens.plainEasing, fill: "none" }, tokens.plainEasing);
+          }
+        }
+      }
+      const capture = () => {
+        const rect = el.getBoundingClientRect();
+        const radius = typeof getComputedStyle === "function" ? getComputedStyle(el).borderRadius : "";
+        snapRef.current = { el, width: rect.width, height: rect.height, radius };
+      };
+      capture();
+      const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(capture);
+      observer?.observe(el);
+      return () => observer?.disconnect();
+    }
+
+    const justClosed = wasOpenRef.current;
+    wasOpenRef.current = false;
+    const snap = snapRef.current;
+    snapRef.current = null;
+    if (!justClosed || !allowFold || !snap) return;
+
+    const lineEl = lineRef.current;
+    if (!lineEl || prefersReducedMotion() || hasWaitingAskBelow(lineEl)) return;
+    const tokens = readMotionTokens(lineEl.ownerDocument);
+    if (tokens.moveMs <= 0) return;
+
+    // Replace the bouncy Settle pop with the Move fold when folding in place.
+    lineEl.classList.remove("landed");
+    cleanRef.current?.();
+    let clean: (() => void) | null = null;
+    clean = foldCardElement({
+      host: lineEl.parentElement,
+      ghost: sanitiseFoldGhost(snap.el),
+      oldWidth: snap.width,
+      oldHeight: snap.height,
+      oldRadius: snap.radius,
+      target: lineEl,
+      tokens,
+      onDone: () => {
+        if (clean && cleanRef.current === clean) cleanRef.current = null;
+      },
+    });
+    cleanRef.current = clean;
+  }, [enabled, isOpen, cardRef, lineRef, allowFold]);
 }
 
 /** Whether this blur took the focus out of its card: to another control or, on Needs you, to nothing, as a press on blank space does. A window
@@ -133,8 +579,62 @@ export function focusLeft(e: FocusEvent<HTMLElement>, onPage: boolean): boolean 
   return !e.currentTarget.contains(e.relatedTarget ?? (onPage ? document.activeElement : e.currentTarget));
 }
 
+/** The face of the team member asking inside a chat card (`!place`), matching Needs you and GroupedReplyCard's 30% portrait. */
+function teamActorFace(state: ReturnType<typeof useStore>, bot: string, item: ApprovalItem, faceState: FaceState = "ask"): ReactNode {
+  const byDisplay = item.member ? state.bots.find((b) => b.display_name === item.member || b.name === item.member)?.name : undefined;
+  const memberId = item.memberId || byDisplay || (bot.startsWith("fold:") ? bot.split(":")[1] ?? "buddy" : bot);
+  if (item.shop && item.shop.id !== state.shops.current) {
+    return <DrawnFace look={memberLook(memberId)} state={faceState} size={40} />;
+  }
+  return <Avatar bot={memberId} size={40} state={faceState} />;
+}
+
+/** Returns a validated non-negative safe integer satang amount, or undefined for malformed/unsafe values. */
+function safeSatang(satang: number | undefined): number | undefined {
+  return typeof satang === "number" && Number.isSafeInteger(satang) && satang >= 0 ? satang : undefined;
+}
+
+/** Returns an item whose amountSatang is omitted when malformed so actText never throws RangeError. */
+function actItemOf(item: ApprovalItem): ApprovalItem {
+  if (item.amountSatang === undefined || safeSatang(item.amountSatang) !== undefined) return item;
+  const { amountSatang: _badAmount, ...rest } = item;
+  return rest;
+}
+
+/** Formats a validated non-negative safe integer satang amount, returning null for malformed or unsafe values. */
+function formatSafeSatang(satang: number | undefined): string | null {
+  const safe = safeSatang(satang);
+  return safe === undefined ? null : formatMoney(safe, { always: true });
+}
+
+/** Structured facts shown under the exact message and above the buttons: recipient and amount (integer satang). */
+function CardFacts({ recipient, amountSatang }: { recipient: string; amountSatang?: number }) {
+  const amount = formatSafeSatang(amountSatang);
+  if (!recipient && !amount) return null;
+  return (
+    <dl className="card-facts" data-testid="card-facts">
+      {recipient && (
+        <div className="card-fact">
+          <dt className="card-fact-k">{t("card.review.recipient")}</dt>
+          <dd className="card-fact-v card-recipient" data-testid="card-recipient" title={recipient}>
+            {clipMiddle(recipient)}
+          </dd>
+        </div>
+      )}
+      {amount && (
+        <div className="card-fact">
+          <dt className="card-fact-k">{u4Text("u4.fact.amount")}</dt>
+          <dd className="card-fact-v card-num" data-testid="card-amount">
+            {amount}
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
 /** What a card is about: its title, and on Needs you the face of who asks beside it, with who and since when under it. */
-function CardHead({ title, place, ids }: { title: string; place?: AskPlace; ids: { readonly ask: string; readonly since: string } }) {
+function CardHead({ title, place, ids, badge }: { title: string; place?: AskPlace; ids: { readonly ask: string; readonly since: string }; badge?: string }) {
   if (!place) return <div className="card-title">{title}</div>;
   return (
     <div className="card-head">
@@ -147,6 +647,11 @@ function CardHead({ title, place, ids }: { title: string; place?: AskPlace; ids:
           {place.line}
         </div>
       </div>
+      {badge && (
+        <span className="card-owner-tag" data-testid="card-owner-tag">
+          {badge}
+        </span>
+      )}
     </div>
   );
 }
@@ -198,18 +703,22 @@ export function shownMeta(text: string): string {
 
 /** Settled card shown when a provider refused to send after approval (item 363): names the refusal, keeps the unsent text copyable, and never retries or re-offers approval buttons. */
 function RefusedSendCard({
+  bot,
   item,
   title,
   shop,
   cardRef,
   place,
 }: {
+  bot: string;
   item: ApprovalItem;
   title: string;
   shop: string;
   cardRef: RefObject<HTMLDivElement | null>;
   place?: AskPlace;
 }) {
+  const state = useStore();
+  const team = isTeamAsk(item);
   const ids = useHeadIds();
   const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -256,27 +765,49 @@ function RefusedSendCard({
   return (
     <div ref={cardRef} tabIndex={-1} className="card card-failed" data-testid="card-send-failed" role="group" aria-label={title}>
       <AskedBy who={item.subagent} />
-      {place && <CardHead title={title} place={place} ids={ids} />}
-      {shop && !place && (
-        <div className="card-shop" data-testid="card-shop">
-          {shop}
+      {place ? (
+        <CardHead title={title} place={place} ids={ids} />
+      ) : team ? (
+        <div className="card-head card-head-team">
+          {teamActorFace(state, bot, item, "idle")}
+          <div className="card-head-words">
+            <div className="card-title">{title}</div>
+            {(safeMember || shop) && (
+              <div className="card-head-meta">
+                {safeMember && (
+                  <div className="card-member" data-testid="card-member">
+                    {t("card.fromMember", { member: safeMember })}
+                  </div>
+                )}
+                {shop && (
+                  <div className="card-shop" data-testid="card-shop">
+                    {shop}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
+      ) : (
+        <>
+          {shop && (
+            <div className="card-shop" data-testid="card-shop">
+              {shop}
+            </div>
+          )}
+          {safeMember && (
+            <div className="card-member" data-testid="card-member">
+              {t("card.fromMember", { member: safeMember })}
+            </div>
+          )}
+          <CardHead title={title} ids={ids} />
+        </>
       )}
-      {safeMember && !place && (
-        <div className="card-member" data-testid="card-member">
-          {t("card.fromMember", { member: safeMember })}
-        </div>
-      )}
-      {safeRecipient && (
-        <div className="card-recipient" data-testid="card-recipient" title={safeRecipient}>
-          {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
-        </div>
-      )}
-      {!place && <CardHead title={title} ids={ids} />}
       <div className="card-err card-failed-reason" role="alert" data-testid="card-send-failed-reason">
         {reasonLine}
       </div>
       {shownUnsent && (messageOf(item) === null ? <CommandBlock text={shownUnsent} /> : <MessageBox text={shownUnsent} />)}
+      <CardFacts recipient={safeRecipient} amountSatang={item.amountSatang} />
       {(unsentText || place) && (
         <div className="card-acts">
           {unsentText && (
@@ -444,10 +975,10 @@ export function OnItsWay() {
 }
 
 /** A closed card's one line. `ok`: an Allow, whose tick takes the green of done. */
-function Line({ icon, text, detail, testid, landed, ok, lineRef }: { icon: string; text: string; detail?: string; testid: string; landed?: boolean; ok?: boolean; lineRef?: RefObject<HTMLDivElement | null> }) {
+function Line({ icon, text, detail, testid, landed, ok, lineRef, focusable = true }: { icon: string; text: string; detail?: string; testid: string; landed?: boolean; ok?: boolean; lineRef?: RefObject<HTMLDivElement | null>; focusable?: boolean }) {
   return (
     // `lineRef` makes the line a place focus can be handed to (tabIndex -1: reachable by script, not a tab stop)
-    <div ref={lineRef} tabIndex={lineRef ? -1 : undefined} className={`line card-line${ok ? " ok" : ""}${landed ? " landed" : ""}`} data-testid={testid}>
+    <div ref={lineRef} tabIndex={lineRef && focusable ? -1 : undefined} className={`line card-line${ok ? " ok" : ""}${landed ? " landed" : ""}`} data-testid={testid} title={detail ? `${text} · ${detail}` : text}>
       <span className="line-ic">{icon}</span>
       <span className="line-t">
         {text}
@@ -581,6 +1112,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
   const resolvedLine = useRef<HTMLDivElement>(null);
   const resolved = !!item.resolved;
   const isOpen = !item.resolved && !(item.expired && !busy) && (open || !!busy);
+  useChatCardFold(!onPage, isOpen, ref, resolvedLine, !changing && !(item.resolved && item.sendFailed));
 
   // Track whether focus lived inside this card (or the user answered directly on this card) before it closed,
   // so focus hands off to the next waiting card or composer without ever stealing focus held elsewhere (item 363).
@@ -686,7 +1218,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
     if (item.sendFailed) {
       return (
         <>
-          <RefusedSendCard item={item} title={title} shop={shop} cardRef={failedCardRef} place={place} />
+          <RefusedSendCard bot={bot} item={item} title={title} shop={shop} cardRef={failedCardRef} place={place} />
           {reviewDialog}
           {liveRegion}
         </>
@@ -696,7 +1228,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
     const isReply = item.approvalKind === "reply" || item.words !== undefined;
     return (
       <>
-        <Line icon={denied ? "✕" : "✓"} text={settledText(bot, item)} detail={detail} testid="card-line" landed={landed} ok={!denied} lineRef={resolvedLine} />
+        <Line icon={denied ? "✕" : "✓"} text={settledText(bot, item)} detail={detail} testid="card-line" landed={!onPage && landed} ok={!denied} lineRef={resolvedLine} />
         {item.delivery === "unknown" && (
           <div className="card-acts" data-testid="card-reconcile">
             <button
@@ -835,7 +1367,11 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
     clearAskNote(item.request_id);
     try {
       // Approve on a notification settles through this same call (respond.ts), so there is one way an approval is answered.
-      const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card", barred: barredNow });
+      const e = await settleApproval(getStore(), bot, item, choice, undefined, {
+        from: "card",
+        barred: barredNow,
+        seen: (live) => (choice === "deny" || askTurn(live) === askTurn(item) ? null : "changed"),
+      });
       if (pickGen.current !== mine) return;
       // the rule is kept only once the ask itself was taken: an approval covers this one ask, the rule the next ones
       const rule = keep && !e ? kit?.always : null;
@@ -849,11 +1385,12 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
   };
   /** A press of the card's own buttons and keys. While any of the message is out of sight a yes only shows it, and none is taken in the
    *  moment after it opens, so nobody sends words they were not shown. A no needs no reading. */
+  const actItem = actItemOf(item);
   const press = (choice: ApprovalChoice, keep = false) => {
     if (choice !== "deny" && !busy && !elsewhere && !changing) {
       if (whole.hiddenNow()) {
         whole.open();
-        setLiveMsg(t("card.readDone", { act: actText(item) }));
+        setLiveMsg(t("card.readDone", { act: actText(actItem) }));
         return;
       }
       if (whole.justOpened) return;
@@ -863,6 +1400,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
   // the same buttons a lane's own window offers for this ask (item 265, windows/laneProjection.ts)
   const shown: readonly CardButton[] = cardButtons(kit, item.choices);
   const { only, passed } = shopAskLines(item);
+  const ownerOnlyBadge = only && item.shop?.role === "helper" ? u4Text("u4.tag.ownerOnly") : undefined;
   const owner = item.shop?.owner ?? "";
   const sendNote = async () => {
     if (passing || kept || barred !== undefined || note === null || !note.trim()) return;
@@ -957,23 +1495,49 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
         }}
       >
         <AskedBy who={item.subagent} />
-        {place && <CardHead title={title} place={place} ids={ids} />}
-        {shop && !place && (
-          <div className="card-shop" data-testid="card-shop">
-            {shop}
+        {place ? (
+          <CardHead title={title} place={place} ids={ids} badge={ownerOnlyBadge} />
+        ) : team ? (
+          <div className="card-head card-head-team">
+            {teamActorFace(state, bot, item)}
+            <div className="card-head-words">
+              <div className="card-title">{title}</div>
+              {(safeMember || shop) && (
+                <div className="card-head-meta">
+                  {safeMember && (
+                    <div className="card-member" data-testid="card-member">
+                      {t("card.fromMember", { member: safeMember })}
+                    </div>
+                  )}
+                  {shop && (
+                    <div className="card-shop" data-testid="card-shop">
+                      {shop}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            {ownerOnlyBadge && (
+              <span className="card-owner-tag" data-testid="card-owner-tag">
+                {ownerOnlyBadge}
+              </span>
+            )}
           </div>
+        ) : (
+          <>
+            {shop && (
+              <div className="card-shop" data-testid="card-shop">
+                {shop}
+              </div>
+            )}
+            {safeMember && (
+              <div className="card-member" data-testid="card-member">
+                {t("card.fromMember", { member: safeMember })}
+              </div>
+            )}
+            <CardHead title={title} ids={ids} />
+          </>
         )}
-        {safeMember && !place && (
-          <div className="card-member" data-testid="card-member">
-            {t("card.fromMember", { member: safeMember })}
-          </div>
-        )}
-        {safeRecipient && (
-          <div className="card-recipient" data-testid="card-recipient" title={safeRecipient}>
-            {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
-          </div>
-        )}
-        {!place && <CardHead title={title} ids={ids} />}
       {risks.length > 0 && (
         <div className="card-risk" data-testid="card-risk" role="note">
           {risks.join(" · ")}
@@ -1022,6 +1586,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
         </div>
       )}
       {!plain.reworded && cwdLine}
+      <CardFacts recipient={safeRecipient} amountSatang={item.amountSatang} />
       {passed && (
         <div className="card-passed" data-testid="card-passed">
           <div className="card-passed-h">{passed.title}</div>
@@ -1095,7 +1660,7 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
             aria-expanded={whole.hidden ? false : undefined}
             onClick={() => press(act.choice)}
           >
-            {sendingYes ? <OnItsWay /> : whole.hidden ? t("card.readAll") : actText(item)}
+            {sendingYes ? <OnItsWay /> : whole.hidden ? t("card.readAll") : actText(actItem)}
           </button>
         )}
         {team && changeButton}
@@ -1484,8 +2049,8 @@ interface HeldFocus {
 }
 
 /** On Needs you, hands the focus on when the question the person is at closes, as an approval's card does. `line` is the question's own line
- *  there. In a chat it is empty, and a question hands nothing on, as before. */
-function useHeldFocus(over: boolean, line: RefObject<HTMLElement | null>): HeldFocus {
+ *  there. In a chat (`!onPage`), a question hands nothing on, as before. */
+function useHeldFocus(over: boolean, line: RefObject<HTMLElement | null>, onPage: boolean): HeldFocus {
   const here = useRef(false);
   const answered = useRef(false);
   const was = useRef(over);
@@ -1497,8 +2062,8 @@ function useHeldFocus(over: boolean, line: RefObject<HTMLElement | null>): HeldF
     const had = here.current || own;
     here.current = false;
     answered.current = false;
-    if (had && focusLost()) focusNextOnPage(line.current, own);
-  }, [over, line]);
+    if (onPage && had && focusLost()) focusNextOnPage(line.current, own);
+  }, [over, line, onPage]);
   return {
     answering: (on) => {
       answered.current = on;
@@ -1541,13 +2106,14 @@ function Clarify({ bot, item, place }: { bot: string; item: ClarifyItem; place?:
   }, [elsewhere, interview]);
 
   const line = useRef<HTMLDivElement>(null);
-  const held = useHeldFocus(item.answer !== undefined || (!busy && (!!item.expired || !open)), line);
+  const over = item.answer !== undefined || (!busy && (!!item.expired || !open));
+  const held = useHeldFocus(over, line, onPage);
+  useChatCardFold(!onPage, !over, interview ? formRef : ref, line, true);
   const detail = [place?.who, interview ? t("card.questions", { n: item.questions!.length }) : revealHidden(item.question)].filter(Boolean).join(" · ");
   const landed = useLanded(item.answer !== undefined);
-  const lineRef = onPage ? line : undefined;
-  if (item.answer !== undefined) return <Line icon="✓" text={t("card.answeredWith", { answer: item.answer })} detail={detail} testid="card-line" landed={landed} ok lineRef={lineRef} />;
-  if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" lineRef={lineRef} />;
-  if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" lineRef={lineRef} />;
+  if (item.answer !== undefined) return <Line icon="✓" text={t("card.answeredWith", { answer: item.answer })} detail={detail} testid="card-line" landed={!onPage && landed} ok lineRef={line} focusable={onPage} />;
+  if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" lineRef={line} focusable={onPage} />;
+  if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" lineRef={line} focusable={onPage} />;
   if (interview) return <Interview bot={bot} item={item} cardRef={formRef} elsewhere={elsewhere} place={place} held={held} busy={busy} setBusy={setBusy} />;
 
   const answer = async (a: string) => {

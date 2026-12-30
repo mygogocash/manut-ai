@@ -309,7 +309,7 @@
 .ps-tab-face {
   display: inline-flex;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--rad-sm);
 }
 .ps-tab-word {
   min-width: 0;

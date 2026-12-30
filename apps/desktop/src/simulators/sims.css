@@ -77,7 +77,7 @@
   display: block;
   max-width: min(100%, 360px);
   max-height: 70vh;
-  border-radius: 18px;
+  border-radius: var(--rad-lg);
   border: 1px solid var(--line);
 }
 .mpage .sims-screen img[data-taps="true"] {

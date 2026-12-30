@@ -209,7 +209,7 @@
 
 .rev-diff-line {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--rad-xs, var(--rad-sm));
   overflow-wrap: anywhere;
 }
 

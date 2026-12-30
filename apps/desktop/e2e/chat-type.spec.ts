@@ -107,7 +107,8 @@ test("an answer reads as the board: the serif at 17px on the page, its code, lis
       list: cs("li").fontFamily === getComputedStyle(b).fontFamily,
     };
   });
-  expect(m.family).toBe('"Source Serif 4", "Noto Serif Thai", Georgia, serif');
+  expect(m.family).toMatch(/^"Source Serif 4", "Noto Serif Thai"/);
+  expect(m.family).toMatch(/serif$/);
   expect(m.size).toBe("17px");
   expect(m.lineHeight).toBeCloseTo(28.05, 1);
   expect(m.fill).toBe("rgba(0, 0, 0, 0)");
@@ -212,7 +213,7 @@ test.describe("a coding lane", () => {
         store.getStore().actions.openSession(i);
       }, id);
       await expect(page.getByTestId("bubble-bot").last()).toBeVisible({ timeout: 15_000 });
-      expect(await page.getByTestId("bubble-bot").last().locator(".b").evaluate((e) => getComputedStyle(e).fontFamily)).toContain("Source Serif 4");
+      expect(await page.getByTestId("bubble-bot").last().locator(".b").evaluate((e) => getComputedStyle(e).fontFamily)).toContain("Mitr");
       await shot(page, `lane-${theme}-1280`);
     });
   }

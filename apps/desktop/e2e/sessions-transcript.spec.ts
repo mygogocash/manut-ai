@@ -284,12 +284,12 @@ test("the new parts keep the house sizes: text 12-13px, corners 4-6px, no fill o
     };
   });
   for (const k of ["body", "path", "head", "plan", "row", "think", "text", "edit"] as const) {
-    expect(m[k].size, k).toBeGreaterThanOrEqual(12);
-    expect(m[k].size, k).toBeLessThanOrEqual(13);
+    expect(m[k].size, k).toBeGreaterThanOrEqual(12.5);
+    expect(m[k].size, k).toBeLessThanOrEqual(14.5);
   }
-  expect(m.file.radius).toBe(6);
-  expect(m.box.radius).toBe(4);
-  expect(m.copy.radius).toBe(4);
+  expect(m.file.radius).toBe(10);
+  expect(m.box.radius).toBe(6);
+  expect(m.copy.radius).toBe(10);
   // the controls are not filled until hovered: the edit label and the closed thinking line have no background
   expect(m.edit.bg).toBe("rgba(0, 0, 0, 0)");
   expect(m.think.bg).toBe("rgba(0, 0, 0, 0)");

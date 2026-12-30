@@ -2,9 +2,11 @@
 // Uses `@manut/ui-kit` Banner, Button and Tag plus an in-memory `approval-core` engine.
 // Exiting discards only this sample and leaves real drafts, workspace state and history untouched.
 import { useEffect, useRef, useState } from "react";
+import { FAMILY } from "@manut/faces";
 import { Banner, Button, Tag } from "@manut/ui-kit";
 import { t, type Lang } from "../i18n";
 import { BrandMark } from "../sidebar/menuIcons";
+import { DrawnFace } from "../ui";
 import {
   createPracticeRehearsal,
   REHEARSAL_DRAFT_LIMIT,
@@ -13,6 +15,7 @@ import {
   type RehearsalSnapshot,
 } from "./practiceModel";
 import "./practiceRehearsal.css";
+import "./onboardingU2.css";
 
 function errorMessage(err: RehearsalError): string | null {
   if (err === "empty") return t("onb.practice.errEmpty");
@@ -65,10 +68,15 @@ export function PracticeRehearsalView(p: PracticeRehearsalViewProps) {
 
       <div className="pr-card" data-testid="practice-context">
         <div className="pr-meta" data-testid="practice-recipient">
-          <span className="pr-meta-k">{t("onb.practice.recipientLabel")}</span>
-          <span className="pr-meta-v">
-            <b>{state.recipient}</b>
-            <span className="pr-channel">{state.channel}</span>
+          <span className="pr-who">
+            <DrawnFace look={FAMILY.mali} state={state.phase === "review" ? "ask" : "idle"} size={40} />
+            <span>
+              <span className="pr-meta-k">{t("onb.practice.recipientLabel")}</span>
+              <span className="pr-meta-v">
+                <b>{state.recipient}</b>
+                <span className="pr-channel">{state.channel}</span>
+              </span>
+            </span>
           </span>
         </div>
         <div className="pr-incoming" data-testid="practice-customer-msg">
@@ -293,53 +301,63 @@ export function PracticeRehearsal({
   }, []);
 
   return (
-    <div className="frun pr-screen" data-testid="first-run" data-screen="rehearsal" lang={lang}>
-      <header className="top">
-        <div className="fbrand">
-          <BrandMark size={28} />
-          <span>Manut AI</span>
+    <div className="frun frun-u2 pr-screen" data-testid="first-run" data-screen="rehearsal" lang={lang}>
+      <div className="frun-split">
+        <aside className="frun-aside frun-aside-rehearse" aria-hidden="true">
+          <div className="frun-brand-row">
+            <BrandMark size={30} />
+            <span>Manut AI</span>
+          </div>
+          <p className="frun-aside-title">{t("onb.practice.title")}</p>
+          <p className="frun-aside-lead">{t("onb.welcome.promise")}</p>
+          <div className="frun-cast">
+            <DrawnFace look={FAMILY.mali} state={state.phase === "review" ? "ask" : "idle"} size={72} />
+            <DrawnFace look={FAMILY.manut} size={56} />
+          </div>
+        </aside>
+        <div className="frun-main">
+          <div className="pr-col">
+            <PracticeRehearsalView
+              state={state}
+              onDraft={(next) => {
+                const engine = engineRef.current;
+                if (!engine) return;
+                engine.setDraft(next);
+                setState(engine.snapshot());
+              }}
+              onShorten={() => {
+                const engine = engineRef.current;
+                if (!engine) return;
+                engine.shorten();
+                setState(engine.snapshot());
+              }}
+              onReview={() => {
+                void runAsync(
+                  (e) => e.review(),
+                  (next) => (next.phase === "review" ? "practice-review-h" : "practice-draft-input"),
+                );
+              }}
+              onRevise={() => {
+                const engine = engineRef.current;
+                if (!engine) return;
+                engine.revise();
+                setState(engine.snapshot());
+                requestAnimationFrame(() => document.getElementById("practice-draft-input")?.focus());
+              }}
+              onApprove={() => {
+                void runAsync((e) => e.approve(), () => "practice-rehearsal-title");
+              }}
+              onCancel={() => {
+                void runAsync((e) => e.cancel(), () => "practice-rehearsal-title");
+              }}
+              onReset={() => {
+                void runAsync((e) => e.reset(), () => "practice-draft-input");
+              }}
+              onExit={onExit}
+              onContinueSetup={onContinueSetup}
+            />
+          </div>
         </div>
-      </header>
-      <div className="pr-col">
-        <PracticeRehearsalView
-          state={state}
-          onDraft={(next) => {
-            const engine = engineRef.current;
-            if (!engine) return;
-            engine.setDraft(next);
-            setState(engine.snapshot());
-          }}
-          onShorten={() => {
-            const engine = engineRef.current;
-            if (!engine) return;
-            engine.shorten();
-            setState(engine.snapshot());
-          }}
-          onReview={() => {
-            void runAsync(
-              (e) => e.review(),
-              (next) => (next.phase === "review" ? "practice-review-h" : "practice-draft-input"),
-            );
-          }}
-          onRevise={() => {
-            const engine = engineRef.current;
-            if (!engine) return;
-            engine.revise();
-            setState(engine.snapshot());
-            requestAnimationFrame(() => document.getElementById("practice-draft-input")?.focus());
-          }}
-          onApprove={() => {
-            void runAsync((e) => e.approve(), () => "practice-rehearsal-title");
-          }}
-          onCancel={() => {
-            void runAsync((e) => e.cancel(), () => "practice-rehearsal-title");
-          }}
-          onReset={() => {
-            void runAsync((e) => e.reset(), () => "practice-draft-input");
-          }}
-          onExit={onExit}
-          onContinueSetup={onContinueSetup}
-        />
       </div>
     </div>
   );

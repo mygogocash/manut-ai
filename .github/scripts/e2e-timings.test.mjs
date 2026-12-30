@@ -109,6 +109,30 @@ describe("the command CI runs", () => {
     assert.match(result.stderr, /note: 1 test failed in these reports/);
   });
 
+  it("ignores an earlier failed attempt of a shard in favor of its highest numeric attempt across nested folders", () => {
+    const reports = join(scratch, "rerun-attempts");
+    mkdirSync(join(reports, "playwright-results-1-1"), { recursive: true });
+    mkdirSync(join(reports, "playwright-results-1-2"), { recursive: true });
+    mkdirSync(join(reports, "playwright-results-1-10"), { recursive: true });
+    writeFileSync(
+      join(reports, "playwright-results-1-1", "playwright-results-1-attempt-1.json"),
+      JSON.stringify(report({ "a.spec.ts": [45000, 45000] }, { expected: 0, unexpected: 1 })),
+    );
+    writeFileSync(
+      join(reports, "playwright-results-1-2", "playwright-results-1-attempt-2.json"),
+      JSON.stringify(report({ "a.spec.ts": [12000] }, { expected: 1, unexpected: 0 })),
+    );
+    writeFileSync(
+      join(reports, "playwright-results-1-10", "playwright-results-1-attempt-10.json"),
+      JSON.stringify(report({ "a.spec.ts": [4000] }, { expected: 1, unexpected: 0 })),
+    );
+    const out = join(scratch, "rerun-attempts-out.json");
+    const result = run("--reports", reports, "--out", out);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), { "a.spec.ts": 4, "b.spec.ts": 5 });
+    assert.doesNotMatch(result.stderr, /failed in these reports/);
+  });
+
   it("fails when there is no report, or no run id and no reports", () => {
     const empty = join(scratch, "empty");
     mkdirSync(empty);

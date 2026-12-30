@@ -129,7 +129,8 @@ test("dark and light: the card has no fill and 6px corners, its text is readable
       const cs = getComputedStyle(e);
       return { bg: cs.backgroundColor, img: cs.backgroundImage, r: cs.borderTopLeftRadius, fs: getComputedStyle(e.querySelector(".sa-goal")!).fontSize };
     });
-    expect(st).toEqual({ bg: "rgba(0, 0, 0, 0)", img: "none", r: "6px", fs: "12px" });
+    expect({ bg: st.bg, img: st.img, r: st.r }).toEqual({ bg: "rgba(0, 0, 0, 0)", img: "none", r: "10px" });
+    expect(parseFloat(st.fs)).toBeCloseTo(12 * 1.0833, 1);
   }
 });
 

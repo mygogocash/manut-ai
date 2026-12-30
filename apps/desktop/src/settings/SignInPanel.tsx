@@ -62,11 +62,13 @@ export function SignedInRow({ tenant, onSignOut, buttonRef }: { tenant: string; 
  *  builds (Run as a machine is on), adds that Kit's builds on this Mac will pause. Uses `aria-disabled` rather than
  *  `disabled` while signing out so keyboard focus stays on the control instead of dropping to body. */
 export function SignOutConfirm({
+  open = true,
   buildsOnThisMac,
   busy = false,
   onStay,
   onSignOut,
 }: {
+  open?: boolean;
   buildsOnThisMac: boolean;
   busy?: boolean;
   onStay: () => void;
@@ -74,6 +76,7 @@ export function SignOutConfirm({
 }) {
   return (
     <ConfirmDialog
+      open={open}
       title={t("signin.signOut.title")}
       testId="signout-ask"
       onCancel={busy ? () => {} : onStay}
@@ -363,14 +366,13 @@ export function SignInPanel({ noApi }: { noApi: Key }) {
         onSignOut={signOut.ask}
         onRestart={restartApp}
       />
-      {signOut.asking && (
-        <SignOutConfirm
-          buildsOnThisMac={signOut.buildsOnThisMac}
-          busy={signOut.busy}
-          onStay={signOut.stay}
-          onSignOut={signOut.confirm}
-        />
-      )}
+      <SignOutConfirm
+        open={signOut.asking}
+        buildsOnThisMac={signOut.buildsOnThisMac}
+        busy={signOut.busy}
+        onStay={signOut.stay}
+        onSignOut={signOut.confirm}
+      />
     </>
   );
 }

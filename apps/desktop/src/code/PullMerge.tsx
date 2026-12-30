@@ -19,6 +19,7 @@ import { doneWords, ReviewView, whyWords, type ReviewStep } from "./Review";
 import { answerReviewAsk, openReviewAsk, withdrawReviewAsk } from "./reviewAsk";
 import type { MergeMethod, ReviewAsk } from "./source";
 import "./review.css";
+import "./codeU8.css";
 
 export type MergeHost = Pick<SessionHost, "reviewMerge" | "reviewMergePull" | "reviewSettle" | "reviewWithdraw">;
 

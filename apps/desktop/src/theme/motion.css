@@ -54,7 +54,7 @@
     .cs-chip-btn,
     .cs-chip-x
   ) {
-  transition: scale var(--tr-press);
+  transition: var(--tr-button);
 }
 :where(
     .st-btn,
@@ -104,7 +104,9 @@
     .cs-chip-x
   ):active:not(:disabled, [aria-disabled="true"]) {
   scale: var(--press-by);
+  transition: scale var(--tr-press-down);
 }
 :where(.pg-send, .ap-pv-send):active:not(:disabled, [aria-disabled="true"]) {
   scale: var(--press-by-round);
+  transition: scale var(--tr-press-down);
 }

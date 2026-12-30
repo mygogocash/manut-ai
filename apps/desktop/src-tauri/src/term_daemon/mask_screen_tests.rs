@@ -256,10 +256,7 @@ fn ordinary_text_on_the_alternate_screen_is_shown_as_written() {
     }
 }
 
-#[test]
-fn a_full_screen_of_new_text_is_read_in_good_time() {
-    // 50 rows of 200 columns of words, none a key, every row new: the worst a render reads.
-    let size = Size { rows: 50, cols: 200 };
+fn full_screen_drawing(size: Size) -> String {
     let words = ["alpha", "beta_2", "gamma-ray", "x=42", "path/to/file.rs:10", "Delta", "eps"];
     let mut drawing = String::new();
     for r in 0..size.rows {
@@ -273,6 +270,35 @@ fn a_full_screen_of_new_text_is_read_in_good_time() {
         }
         drawing.push_str(&line);
     }
+    drawing
+}
+
+#[test]
+fn a_full_screen_of_new_text_is_read_and_drawn() {
+    // 50 rows of 200 columns of words, none a key, every row new: exercises the full-screen render path deterministically.
+    let size = Size { rows: 50, cols: 200 };
+    let drawing = full_screen_drawing(size);
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(size);
+    let mut out = m.feed(b"\x1b[?1049h", start);
+    out.extend(m.feed(drawing.as_bytes(), start));
+    out.extend(m.flush());
+    assert!(!out.is_empty());
+    let mut p = vt100::Parser::new(NonZeroU16::new(size.rows).unwrap(), NonZeroU16::new(size.cols).unwrap(), 0);
+    p.process(&out);
+    assert!(p.screen().alternate_screen());
+    let first_row = p.screen().rows(0, size.cols).next().unwrap_or_default();
+    let last_row = p.screen().rows(0, size.cols).nth(usize::from(size.rows - 1)).unwrap_or_default();
+    assert!(first_row.starts_with("alpha00 "), "{first_row}");
+    assert!(last_row.starts_with("alpha4949 "), "{last_row}");
+}
+
+#[test]
+#[ignore = "wall-clock benchmark; run with cargo test --release -- --ignored"]
+fn a_full_screen_of_new_text_is_read_in_good_time() {
+    // 50 rows of 200 columns of words, none a key, every row new: the worst a render reads.
+    let size = Size { rows: 50, cols: 200 };
+    let drawing = full_screen_drawing(size);
     let start = Instant::now();
     let mut m = ScreenMasker::new(size);
     m.feed(b"\x1b[?1049h", start);

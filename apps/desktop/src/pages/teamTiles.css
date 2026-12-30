@@ -79,7 +79,7 @@
   max-width: 100%;
   color: var(--aui-muted);
   font-size: var(--fs-13);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .mpage .tt-status {
   margin-top: 6px;
@@ -899,7 +899,7 @@
   min-width: 0;
   color: var(--aui-muted);
   font-size: var(--fs-13);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .mpage .mem-said {
   min-width: 0;
@@ -956,7 +956,7 @@
   margin: 0;
   color: var(--aui-muted);
   font-size: var(--fs-13);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 /* Try again keeps the width of its words and sits under the line that says the read failed, not across the page. */
 .mpage .mem-retry {

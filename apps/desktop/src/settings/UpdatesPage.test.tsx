@@ -514,6 +514,63 @@ describe("Settings › Updates", () => {
       expect(mark().textContent).toBe("Saved");
       expect(q("row-why", host)).toBeNull();
     });
+
+    it("fades the Alpha confirm inert for 150ms on close, answers once on double click, reopens cleanly, and skips fade under reduced motion", async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("matchMedia", () => ({ matches: false }));
+      try {
+        await open();
+        const alphaBtn = radio(ALPHA);
+        alphaBtn.focus();
+        await click(alphaBtn);
+        expect(q("alpha-ask")).not.toBeNull();
+
+        // Cancel fades inert while returning focus to Alpha immediately.
+        await click(q("alpha-ask-no"));
+        expect(q("alpha-ask")).toBeNull();
+        expect(document.activeElement).toBe(alphaBtn);
+        const veil = q("alpha-ask-veil-leaving")!;
+        expect(veil).not.toBeNull();
+        expect(veil.hasAttribute("inert")).toBe(true);
+        expect(veil.style.pointerEvents).toBe("none");
+
+        // Reopen mid-fade and double-click Yes in one tick: saves once cleanly.
+        await act(async () => {
+          vi.advanceTimersByTime(60);
+        });
+        await click(alphaBtn);
+        expect(q("alpha-ask")).not.toBeNull();
+        expect(q("alpha-ask-leaving")).toBeNull();
+        const setSpy = vi.spyOn(Storage.prototype, "setItem");
+        try {
+          await act(async () => {
+            const yes = q("alpha-ask-yes")!;
+            yes.click();
+            yes.click();
+          });
+          expect(setSpy.mock.calls.filter(([k]) => k === KEY)).toHaveLength(1);
+        } finally {
+          setSpy.mockRestore();
+        }
+        expect(q("alpha-ask")).toBeNull();
+        expect(q("alpha-ask-leaving")).not.toBeNull();
+        await act(async () => {
+          vi.advanceTimersByTime(150);
+        });
+        expect(q("alpha-ask-leaving")).toBeNull();
+
+        // Back to Stable, then with reduced motion Alpha cancel unmounts immediately with no leaving element.
+        await click(radio("Stable"));
+        vi.stubGlobal("matchMedia", (qStr: string) => ({ matches: qStr === "(prefers-reduced-motion: reduce)" }));
+        await click(alphaBtn);
+        expect(q("alpha-ask")).not.toBeNull();
+        await click(q("alpha-ask-no"));
+        expect(q("alpha-ask")).toBeNull();
+        expect(q("alpha-ask-leaving")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("says the Mac App Store updates this edition, and offers nothing else: no status, no channel", async () => {

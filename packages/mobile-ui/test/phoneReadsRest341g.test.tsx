@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { cloudClient, feedOf, type CloudReply, type CloudRequest, type CloudWorkspace, type FeedWords } from "../src";
 import { CloudChatPage, FeedCard } from "../src/cloud/CloudPages";
 import { offlineErasing, type OfflineStore } from "../src/offline/model";
-import { destinationOf, replyToTask } from "../src/cloud/reads";
+import { destinationOf, replyToTask, type TaskReplyRefusal } from "../src/cloud/reads";
 import { cloudReadsEn } from "../src/strings/cloudReads";
 import { phoneStrings } from "./words";
 
@@ -43,10 +43,11 @@ describe("replying to a task chat", () => {
     expect(read.ok && read.written.map((m) => m.id)).toEqual(["m3", "m4"]);
   });
 
-  it.each([
+  const refusalCases: readonly [number, string, TaskReplyRefusal][] = [
     [404, "thread_not_found", "thread_gone"],
     [409, "thread_full", "thread_full"],
     [409, "chats_full", "chats_full"],
+    [409, "chat_files_full", "chat_files_full"],
     [409, "another", "unavailable"],
     [403, "owner_only", "owner_only"],
     [403, "feature_disabled", "switched_off"],
@@ -54,9 +55,12 @@ describe("replying to a task chat", () => {
     [401, "unauthorized", "session_ended"],
     [400, "text_too_long", "too_long"],
     [503, "x", "unavailable"],
-  ])("says a %i %s as %s, a refusal that wrote nothing", async (status, error, why) => {
+  ];
+
+  it.each(refusalCases)("says a %i %s as %s, a refusal that wrote nothing", async (status, error, why) => {
     const { client } = stand(() => ({ status, body: { error } }));
     expect(await replyToTask(client, "t_1", "cht-1", "Hi")).toEqual({ ok: false, kind: "refused", why });
+    expect(cloudReadsEn.sendFailed(why).trim()).not.toBe("");
   });
 
   it("says a 503 chat_unavailable as unknown, since the commit may have stored both messages", async () => {

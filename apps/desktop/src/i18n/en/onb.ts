@@ -113,4 +113,16 @@ export const onb = {
   "onb.practice.saidShortened": "Draft shortened.",
   "onb.practice.saidReview": "Reviewing practice reply for Mali.",
   "onb.practice.saidReset": "Sample reset to the initial draft.",
+  // Step progress and the ask-first safety promise before the first real job (FirstSafe)
+  "onb.step": "Step {n} of {total}",
+  "onb.safe.title": "Your team always asks you first",
+  "onb.safe.askTag": "Ask first",
+  "onb.safe.msgTitle": "Send messages to others",
+  "onb.safe.msgLine": "You see the full message and recipient every time.",
+  "onb.safe.postTitle": "Post publicly",
+  "onb.safe.postLine": "You see the photo and words before anything goes live.",
+  "onb.safe.payTitle": "Pay or refund money",
+  "onb.safe.payLine": "You see the amount and recipient first.",
+  "onb.safe.delTitle": "Delete things",
+  "onb.safe.delLine": "You see what will be removed before it happens.",
 };

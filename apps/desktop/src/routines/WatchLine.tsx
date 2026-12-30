@@ -7,6 +7,7 @@ import { BRIEF_JOB, notUsefulQuote } from "../pages/watch";
 import type { Bot } from "../lib/protocol";
 import { useStore } from "../state/store";
 import "./routines.css";
+import "./routinesU7.css";
 
 /** `text`: the answer under the line. "Not useful" tells the bot once, as one chat message naming the watch and the
  *  alert, so it can narrow what it flags; it changes no automation itself. */

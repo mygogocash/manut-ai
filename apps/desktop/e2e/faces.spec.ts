@@ -109,22 +109,24 @@ test.describe("in Practice", () => {
       const f = face(page, `team-${m}`, m);
       await expect(ground(f)).toHaveAttribute("fill", fill);
       await expect(f.locator("svg.mf")).toHaveAttribute("data-s", now(m).s);
-      // a member is the logo's own rounded square
-      await expect(f.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "115.2");
+      // a member is the portrait rounded square (30% of 512)
+      await expect(f.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "153.6");
       await expect(page.getByTestId(`team-row-${m}`).locator(".k-tag")).toHaveText(now(m).word);
       // the side menu's row says the same of them, with the same face
       await expect(face(page, `menu-member-${m}`, m).locator("svg.mf")).toHaveAttribute("data-s", now(m).s);
     }
-    // Manut is the logo itself
+    // Manut is drawn with the Manut head silhouette in flat ink on the mark ground
     const manut = face(page, "team-buddy", "buddy");
     await expect(ground(manut)).toHaveAttribute("fill", MANUT.ground);
-    await expect(manut.locator(`svg.mf linearGradient stop[stop-color="${MANUT.ink}"]`)).toHaveCount(2);
+    await expect(manut.locator("svg.mf")).toHaveAttribute("data-head", "manut");
+    await expect(manut.locator(`svg.mf .mf-body path[fill="${MANUT.ink}"]`).first()).toBeVisible();
     // Nam's ask is its hand up, held still
     await expect(face(page, "team-nam", "nam").locator("svg.mf .mf-hr")).toHaveCount(1);
 
-    // Home and Needs you show Nam asking too; a message's face shows no state, as no word is beside it
+    // Home's Needs-you row and Needs you show Nam asking too; the decorative opening row above the box and a message's face show no state, as no word is beside them
     await page.getByTestId("menu-new").click();
-    await expect(page.locator('[data-testid="page-home"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
+    await expect(page.locator('[data-testid="home-peek"] .ui-av[data-face="nam"] svg.mf')).toHaveAttribute("data-s", "idle");
+    await expect(page.locator('[data-testid="home-needs"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
     await page.getByTestId("menu-needs").click();
     await expect(page.locator('[data-testid="page-needs"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
     await page.getByTestId("menu-team").click();

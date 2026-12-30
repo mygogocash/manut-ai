@@ -52,8 +52,8 @@ function Row({ row: r, lit, onOpen }: { row: TeamMenuRow; lit: boolean; onOpen: 
             {r.time && <span className="sb-mem-at">{r.time}</span>}
           </span>
           <span className="sb-mem-l">
-            <span className="sb-mem-t">{r.line}</span>
             {r.dot && <span className={`sb-mem-dot ${r.dot}${r.moving ? " moving" : ""}`} aria-hidden="true" />}
+            <span className="sb-mem-t">{r.line}</span>
           </span>
         </span>
       </button>

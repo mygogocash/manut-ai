@@ -316,7 +316,7 @@ for (const theme of THEMES) {
     const reply = rows.filter({ hasText: "Your order ships tomorrow." }).getByTestId("card-approval");
     const interview = rows.filter({ hasText: "Hermes" }).getByTestId("card-interview");
     await expect(approval.locator(".card-title")).toHaveText("Run a command on this Mac?");
-    expect(await approval.locator(".card-title").evaluate((el) => getComputedStyle(el).fontSize)).toBe("17px");
+    expect(parseFloat(await approval.locator(".card-title").evaluate((el) => getComputedStyle(el).fontSize))).toBeCloseTo(17 * 1.0833, 1);
     await expect(approval.locator("pre.card-cmd")).toHaveText("rm -rf build/");
     // the face of who asks beside what is asked, and one time under it: since when it waits, and no "how long ago"
     await expect(approval.locator(".card-head .ui-av")).toBeVisible();

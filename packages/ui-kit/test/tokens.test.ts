@@ -144,3 +144,123 @@ describe("app.css's token blocks against tokens.json", () => {
     expect(appCss.indexOf(reduced)).toBeGreaterThan(appCss.indexOf('\n.r[data-t="dark"]{'));
   });
 });
+
+interface RadiusToken {
+  name: string;
+  var: string;
+  value: number;
+  use: string;
+}
+
+interface FontToken {
+  name: string;
+  var: string;
+  value: string;
+  weights: number[];
+}
+
+interface TypeToken {
+  name: string;
+  size: number;
+  lineHeight: number;
+  weight: number;
+  tracking: string;
+  class: string | null;
+}
+
+const FULL_TOKENS = JSON.parse(read("tokens.json")) as {
+  radius: RadiusToken[];
+  font: FontToken[];
+  type: TypeToken[];
+  size: { name: string; value: number | string }[];
+};
+
+const normalizeStack = (v: string) =>
+  v.toLowerCase().replace(/["']/g, "").replace(/\s*,\s*/g, ",").replace(/\s+/g, " ").trim();
+
+/** Resolves single-level var(--x) indirection inside a CSS token block. */
+function resolveToken(block: Record<string, string>, name: string): string | undefined {
+  let cur = block[name];
+  for (let i = 0; i < 4 && cur !== undefined; i++) {
+    const ref = /^var\(\s*(--[\w-]+)\s*\)$/.exec(cur);
+    if (!ref) return cur;
+    cur = block[ref[1]!];
+  }
+  return cur;
+}
+
+describe("corner scale, public OFL font fallbacks and type scale in tokens.json and app.css", () => {
+  const light = appCssBlock(".r");
+  const appCss = read("app.css");
+  const tokensRaw = read("tokens.json");
+
+  const EXPECTED_RADIUS: [string, string, number][] = [
+    ["tick", "--rad-xs", 6],
+    ["small", "--rad-sm", 10],
+    ["control", "--rad", 16],
+    ["surface", "--rad-lg", 22],
+    ["large", "--rad-xl", 28],
+    ["pill", "--rad-pill", 999],
+  ];
+
+  it("holds the canonical six-step corner scale in tokens.json and agrees with app.css", () => {
+    expect(FULL_TOKENS.radius.map((r) => [r.name, r.var, r.value])).toEqual(EXPECTED_RADIUS);
+    for (const [, cssVar, px] of EXPECTED_RADIUS) {
+      expect(resolveToken(light, cssVar), `app.css ${cssVar}`).toBe(`${px}px`);
+    }
+    expect(appCss).toContain(".check{");
+    expect(appCss).toMatch(/\.check\{[^}]*border-radius:var\(--rad-xs\)/);
+  });
+
+  it("uses public OFL Mitr fallbacks in tokens.json and app.css with zero private font references", () => {
+    const byName = new Map(FULL_TOKENS.font.map((f) => [f.name, f]));
+    expect(byName.get("interface")?.var).toBe("--aui-font");
+    expect(byName.get("reading")?.var).toBe("--font-read");
+    expect(byName.get("numeric")?.var).toBe("--font-num");
+    expect(byName.get("serif")?.var).toBe("--font-serif");
+    expect(byName.get("code")?.var).toBe("--aui-font-mono");
+
+    expect(normalizeStack(byName.get("interface")!.value).startsWith("mitr,ibm plex sans thai,")).toBe(true);
+    expect(normalizeStack(byName.get("reading")!.value).startsWith("mitr,ibm plex sans thai,")).toBe(true);
+    expect(normalizeStack(byName.get("numeric")!.value).startsWith("geist,ibm plex sans thai,")).toBe(true);
+    expect(normalizeStack(byName.get("serif")!.value).startsWith("source serif 4,")).toBe(true);
+    expect(normalizeStack(byName.get("code")!.value).startsWith("geist mono,")).toBe(true);
+
+    for (const f of FULL_TOKENS.font) {
+      expect(normalizeStack(light[f.var] ?? ""), `app.css ${f.var}`).toBe(normalizeStack(f.value));
+    }
+
+    expect(tokensRaw).not.toMatch(/manut\s+sans/i);
+    expect(appCss).not.toMatch(/manut\s+sans/i);
+  });
+
+  it("holds the agreed type-scale sizes and line heights with a 13px floor", () => {
+    const expected: [string, number, number][] = [
+      ["brandDisplay", 72, 1.2],
+      ["sheetTitle", 44, 1.4],
+      ["greeting", 36, 1.4],
+      ["figure", 28, 1.2],
+      ["said", 28, 1.4],
+      ["section", 21.5, 1.5],
+      ["consequence", 18.5, 1.4],
+      ["reading", 17, 1.65],
+      ["ask", 15, 1.5],
+      ["body", 15, 1.5],
+      ["label", 14, 1.5],
+      ["note", 13.5, 1.5],
+      ["tag", 13, 1.5],
+      ["initial", 13, 1.5],
+      ["code", 13, 1.6],
+    ];
+    expect(FULL_TOKENS.type.map((t) => [t.name, t.size, t.lineHeight])).toEqual(expected);
+    for (const t of FULL_TOKENS.type) {
+      expect(t.size, `${t.name} >= 13px`).toBeGreaterThanOrEqual(13);
+    }
+  });
+
+  it("holds the updated sideMenu (276) and teamRow (58) sizes in tokens.json", () => {
+    const sizes = new Map(FULL_TOKENS.size.map((s) => [s.name, s.value]));
+    expect(sizes.get("sideMenu")).toBe(276);
+    expect(sizes.get("teamRow")).toBe(58);
+  });
+});

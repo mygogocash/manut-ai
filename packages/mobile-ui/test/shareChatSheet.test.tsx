@@ -404,10 +404,44 @@ describe("ShareChatSheet", () => {
     fireEvent.keyDown(yes, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(later);
     fireEvent.keyDown(box, { key: "Escape" });
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(box.getAttribute("data-motion")).toBe("close");
+    expect(document.activeElement).toBe(opener);
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     view.unmount();
     expect(document.activeElement).toBe(opener);
     opener.remove();
+  });
+
+  it("blocks Make link and Don't share clicks or Enter during the 250 ms exit slide", async () => {
+    const { api, calls } = fakeApi();
+    const close = vi.fn();
+    const view = sheet(api, { close });
+    const confirmBtn = await screen.findByTestId<HTMLButtonElement>("phone-share-confirm");
+    const declineBtn = screen.getByTestId<HTMLButtonElement>("phone-share-decline");
+
+    // Start exit slide via Answer later, then dispatch queued clicks and Enter during the 250 ms slide.
+    fireEvent.click(screen.getByTestId("phone-share-later"));
+    expect(screen.getByTestId("phone-share-sheet").getAttribute("data-motion")).toBe("close");
+    expect(confirmBtn.disabled).toBe(true);
+    expect(declineBtn.disabled).toBe(true);
+    fireEvent.click(confirmBtn);
+    fireEvent.keyDown(confirmBtn, { key: "Enter" });
+    fireEvent.click(declineBtn);
+    fireEvent.keyDown(declineBtn, { key: "Enter" });
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    expect(calls.decide).toHaveLength(0);
+    view.unmount();
+
+    // Controlled leaving={true} slide also disables actions and blocks decide().
+    const chat = { id: "cht-1", title: "Restock jasmine rice" };
+    const controlled = render(<ShareChatSheet chat={chat} workspace="t_1" api={api} online leaving={false} close={vi.fn()} />);
+    const confirm2 = await screen.findByTestId<HTMLButtonElement>("phone-share-confirm");
+    controlled.rerender(<ShareChatSheet chat={chat} workspace="t_1" api={api} online leaving close={vi.fn()} />);
+    expect(confirm2.disabled).toBe(true);
+    fireEvent.click(confirm2);
+    fireEvent.keyDown(confirm2, { key: "Enter" });
+    expect(calls.decide).toHaveLength(0);
+    controlled.unmount();
   });
 });
 

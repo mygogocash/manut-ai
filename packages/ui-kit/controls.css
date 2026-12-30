@@ -110,7 +110,7 @@
   z-index: 20;
   background: var(--aui-overlay);
   border: 1px solid var(--aui-border);
-  border-radius: 8px;
+  border-radius: var(--rad-lg);
   padding: 6px;
   box-shadow: var(--aui-shadow-card), 0 0 0 1px var(--aui-border);
   /* arrives with a short Rise from its trigger's side, and leaves faster than it came (Popover.tsx, leave.ts) */
@@ -520,7 +520,7 @@ textarea.k-in {
   cursor: default;
 }
 
-/* ---- Checkbox: 18px, a tick drawn in the primary's own ink ---------------------------------------------------------- */
+/* ---- Checkbox: 20px, a tick drawn in the primary's own ink, using --rad-xs so it never looks like a radio ---------- */
 .k-check-row {
   display: inline-flex;
   align-items: center;
@@ -533,10 +533,10 @@ textarea.k-in {
   appearance: none;
   position: relative;
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   margin: 0;
-  border-radius: var(--rad-sm);
+  border-radius: var(--rad-xs);
   border: 1px solid var(--aui-border-strong);
   background: var(--aui-surface);
   cursor: pointer;
@@ -553,8 +553,8 @@ textarea.k-in {
 .k-check:checked::after {
   content: "";
   position: absolute;
-  left: 5px;
-  top: 1.5px;
+  left: 6px;
+  top: 2.5px;
   width: 5px;
   height: 10px;
   border: solid var(--aui-on-primary);

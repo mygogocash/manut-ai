@@ -7,7 +7,7 @@ a.lk-text {
   text-decoration: none;
   white-space: nowrap;
   overflow-wrap: normal;
-  border-radius: 4px;
+  border-radius: var(--rad-xs, var(--rad-sm));
   padding: 0 2px;
   margin: 0 -2px;
   transition: color var(--tr-hover), background-color var(--tr-hover);

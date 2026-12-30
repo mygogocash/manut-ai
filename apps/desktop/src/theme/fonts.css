@@ -1,9 +1,30 @@
-/* The fonts of Manut AI's design tokens (packages/ui-kit/tokens.json, `font`): Geist for the interface when the person chooses it
-   (Settings › Appearance › Font, item 99e; the default is the computer's own),
-   Geist Mono for code, Source Serif 4 for anything read at length (a team member's answer), and IBM Plex Sans Thai for Thai text, which Geist does not draw. They are bundled, not
-   fetched: the desktop app's content security policy allows no remote font, and the app has to look right offline.
-   Only the subsets the app needs are here (Latin and Latin Extended; Thai for Plex). Sources and licences:
-   src/assets/fonts/README.md. The terminal keeps its own font (src/sessions/term/fonts.css). */
+/* The fonts of Manut AI's design tokens (packages/ui-kit/tokens.json, `font`): public OFL Mitr for the Manut default
+   interface and reading stack (falling back cleanly to the bundled IBM Plex Sans Thai and system sans-serif), Geist
+   for tabular numbers and when chosen in Settings > Appearance > Font, Geist Mono for code, and Source Serif 4 for the
+   serif option and legacy reading stacks. Bundled fonts are local, never fetched: the desktop app's content security
+   policy allows no remote font, and the app has to look right offline. Only the subsets the app needs are here (Latin
+   and Latin Extended; Thai for Plex). Sources and licences: src/assets/fonts/README.md. The terminal keeps its own
+   font (src/sessions/term/fonts.css). */
+
+/* Public OFL Mitr fallback (New Look N2): resolves a locally installed Mitr without remote fetches or broken bundled
+   URLs, and falls through to the bundled IBM Plex Sans Thai and system sans-serif until SIL OFL 1.1 Mitr woff2 files
+   are explicitly approved and added to src/assets/fonts/. */
+@font-face {
+  font-family: "Mitr";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: local("Mitr Regular"), local("Mitr-Regular"), local("Mitr");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6-02DD, U+0E01-0E5B, U+2000-206F, U+20AC, U+2122, U+2212, U+25CC;
+}
+@font-face {
+  font-family: "Mitr";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500 700;
+  src: local("Mitr Medium"), local("Mitr-Medium"), local("Mitr");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6-02DD, U+0E01-0E5B, U+2000-206F, U+20AC, U+2122, U+2212, U+25CC;
+}
 
 @font-face {
   font-family: "Geist";
