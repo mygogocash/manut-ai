@@ -19,6 +19,7 @@ import { askerOn, pausedReminder, type RoutineState, routineStateKey, routineTen
 import { answerStyleTenantRoute, wipeAnswerStyleTenant } from "./answer-style-store";
 import { suggestionTenantRoute, wipeSuggestionsTenant } from "./suggestion-store";
 import { summaryTenantRoute, wipeSummaryTenant } from "./summary-store";
+import { multiJobTenantRoute, wipeMultiJobTenant } from "./multi-job";
 import { teamMailTenantRoute, wipeTeamMailTenant } from "./team-mail-service";
 import { takeUnheard, updatesTenantRoute, wipeUpdatesTenant } from "./update-store";
 import type { TenantDataEnv } from "./tenant-data";
@@ -312,6 +313,10 @@ export class TenantObject extends DurableObject {
     // Member-to-member mail inside this workspace (item 385b, team-mail-service.ts).
     if (url.pathname.startsWith("/team-mail/")) {
       return teamMailTenantRoute(this.ctx.storage, request, url);
+    }
+    // Multi-member job dependency coordination inside this workspace (item 385d, multi-job.ts).
+    if (url.pathname.startsWith("/multi-job/")) {
+      return multiJobTenantRoute(this.ctx.storage, request, url);
     }
     // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange, a request
     // given to the team among them (item 383c1), and a removed thread ping the live feed (item 342a), so a phone shows Manut's
@@ -657,6 +662,7 @@ export class TenantObject extends DurableObject {
       wipeAnswerStyleTenant(this.ctx.storage, wipedTenant);
       wipeSuggestionsTenant(this.ctx.storage, wipedTenant);
       wipeTeamMailTenant(this.ctx.storage, wipedTenant);
+      wipeMultiJobTenant(this.ctx.storage, wipedTenant);
     });
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from
     // its next read.

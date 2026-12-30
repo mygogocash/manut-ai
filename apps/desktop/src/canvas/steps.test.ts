@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { JobStage, TraceStep } from "../runtime/mission";
-import { canvasSteps, canvasTag, foldSteps, FOLD_OVER, isExternalStepTool, jobEnded, liveStep, PLANNED_STEPS_MAX, PLANNED_STEP_CHARS_MAX, preservedStepEvidence, replaySteps, SLOW_MS, stepSaid, type CanvasStep } from "./steps";
+import { canvasSteps, canvasTag, foldSteps, FOLD_OVER, isExternalStepTool, jobEnded, liveStep, multiJobPartSteps, PLANNED_STEPS_MAX, PLANNED_STEP_CHARS_MAX, preservedStepEvidence, replaySteps, SLOW_MS, stepSaid, type CanvasStep } from "./steps";
 
 const step = (found: string, more: Partial<TraceStep> = {}): TraceStep => ({ tool: "tool", found, ms: 1_000, costSatang: null, tokens: null, result: null, ...more });
 
@@ -237,5 +237,51 @@ describe("planned upcoming steps and replay steps (item 325b)", () => {
     });
     expect(deduped).toHaveLength(1);
     expect(deduped[0]).toMatchObject({ words: "3 confirmed facts", state: "done" });
+  });
+
+  it("projects multi-member job parts with waiting, blocked-by-failure, and stopped copy (item 385d)", () => {
+    const waitingRows = multiJobPartSteps(
+      [
+        { partId: "prices", member: "ton", title: "the prices", dependsOn: [], status: "running" },
+        { partId: "post", member: "pim", title: "Promo post", dependsOn: ["prices"], status: "waiting" },
+      ],
+      (id) => (id === "ton" ? "Ton" : "Pim"),
+    );
+    expect(waitingRows).toEqual([
+      { partId: "prices", member: "ton", title: "the prices", state: "current", note: null },
+      { partId: "post", member: "pim", title: "Promo post", state: "planned", note: "Starts when Ton finishes the prices" },
+    ]);
+
+    const blockedRows = multiJobPartSteps([
+      { partId: "prices", member: "ton", title: "the prices", dependsOn: [], status: "failed", reason: "budget" },
+      {
+        partId: "post",
+        member: "pim",
+        title: "Promo post",
+        dependsOn: ["prices"],
+        status: "blocked",
+        blockedBy: "prices",
+        reason: "dependency_failed",
+      },
+      { partId: "stopped", member: "nam", title: "Customer reply", dependsOn: [], status: "cancelled", reason: "owner_stopped" },
+    ]);
+    expect(blockedRows).toEqual([
+      { partId: "prices", member: "ton", title: "the prices", state: "failed", note: null },
+      {
+        partId: "post",
+        member: "pim",
+        title: "Promo post",
+        state: "stopped",
+        note: "Stopped because the prices could not finish",
+        blockedBy: "prices",
+      },
+      {
+        partId: "stopped",
+        member: "nam",
+        title: "Customer reply",
+        state: "stopped",
+        note: "Stopped with the rest of the job",
+      },
+    ]);
   });
 });

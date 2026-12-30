@@ -86,6 +86,16 @@ export {
   type ColleagueAskInput,
   type ColleagueAskResult,
 } from "./team-mail-service";
+export {
+  lookupMultiJob,
+  readMultiMemberJob,
+  runMultiMemberJob,
+  stopMultiMemberJob,
+  type MultiMemberJobInput,
+  type MultiMemberJobResult,
+  type MultiMemberPartInput,
+  type MultiMemberStopResult,
+} from "./multi-job";
 
 /// The roster (team-roster.ts): every member an operator may ask.
 const WORKER_MEMBERS = TEAM_ROSTER;

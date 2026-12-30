@@ -8,6 +8,7 @@
 // A job that waits for the owner's yes ends with that wait, since the runtime does say so (its stage is `proposed`).
 // Money is integer satang, written by job.ts.
 import { t, type Key } from "../i18n";
+import type { JobPartState } from "../../../../packages/team-mail/src/multiJob";
 import type { Job, JobStage, TraceStep } from "../runtime/mission";
 import { satangText, stepTime, tokensText } from "../pages/job";
 
@@ -223,4 +224,73 @@ export function foldSteps(steps: readonly CanvasStep[], shown: boolean): { folde
   const first = steps.findIndex((s) => s.state !== "done");
   const folded = first === -1 ? steps.length - 1 : first;
   return folded > 0 ? { folded, rest: steps.slice(folded) } : { folded: 0, rest: steps };
+}
+
+/** One row for a multi-member job part on the desk (item 385d): names the member, the part, its state, and plain localized
+ *  words explaining what it waits for or why a failed dependency or Stop halted it. */
+export interface MultiJobPartRow {
+  readonly partId: string;
+  readonly member: string;
+  readonly title: string;
+  readonly state: StepState;
+  readonly note: string | null;
+  readonly blockedBy?: string;
+}
+
+export function multiJobPartSteps(
+  parts: readonly JobPartState[],
+  memberLabel: (memberId: string) => string = (id) => id,
+): MultiJobPartRow[] {
+  const byId = new Map<string, JobPartState>(parts.map((p) => [p.partId, p]));
+  return parts.map((part): MultiJobPartRow => {
+    let state: StepState;
+    let note: string | null = null;
+    switch (part.status) {
+      case "done":
+        state = "done";
+        break;
+      case "running":
+        state = "current";
+        break;
+      case "awaiting_owner":
+        state = "waiting";
+        note = t("canvas.askStep");
+        break;
+      case "failed":
+        state = "failed";
+        break;
+      case "blocked": {
+        state = "stopped";
+        const blocker = part.blockedBy ? byId.get(part.blockedBy) : undefined;
+        note = t("livestep.part.blocked", { what: blocker?.title ?? part.blockedBy ?? part.title });
+        break;
+      }
+      case "cancelled":
+        state = "stopped";
+        note = t("livestep.part.stopped");
+        break;
+      case "pending":
+      case "waiting": {
+        state = "planned";
+        const firstUnfinishedDep = part.dependsOn
+          .map((depId) => byId.get(depId))
+          .find((dep) => dep && dep.status !== "done");
+        if (firstUnfinishedDep) {
+          note = t("livestep.part.waiting", {
+            who: memberLabel(firstUnfinishedDep.member),
+            what: firstUnfinishedDep.title,
+          });
+        }
+        break;
+      }
+    }
+    return {
+      partId: part.partId,
+      member: part.member,
+      title: part.title,
+      state,
+      note,
+      ...(part.blockedBy ? { blockedBy: part.blockedBy } : {}),
+    };
+  });
 }
