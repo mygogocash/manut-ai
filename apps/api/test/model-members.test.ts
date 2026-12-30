@@ -5,6 +5,7 @@ import { chatRoute } from "../src/chat";
 import { chatJobsRoute } from "../src/chat-jobs";
 import { runDailySummary } from "../src/daily-summary";
 import type { Env } from "../src/index";
+import { startAttempt, workerPort } from "../src/job-flow";
 import { callModel, callModelNamed, memberView, streamModel } from "../src/model-gateway";
 import {
   BEFORE_MEMBERS,
@@ -22,7 +23,8 @@ import type { ChatRequest, ChatResult, ModelProvider, StreamPiece } from "../src
 import { emptyState, routineStateKey } from "../src/routine-store";
 import { tenantCall, tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
 import { postUpdate } from "../src/update-store";
-import { runWorker } from "../src/workers";
+import { runCustomMemberWorker, runWorker } from "../src/workers";
+import { trustedTaskPut } from "./authenticated-fixtures";
 import { admin, linkedOwner, setFlags, setupShop, shopConsents } from "./people-fixtures";
 
 // Per-member AI spend metering (item 412) against the real TenantObject and Worker routes in workerd:
@@ -97,7 +99,7 @@ async function reserve(tenant: string, feature: unknown, member: unknown, worstM
   });
 }
 
-async function seedCharacter(tenant: string, id: string, name = "Writer") {
+async function seedCharacter(tenant: string, id: string, name = "Writer", jobKind?: "post") {
   await runInDurableObject(tenantStub(bindings, tenant), (_instance, state) => {
     const existing = state.storage.kv.get<ReturnType<typeof emptyState>>(routineStateKey(tenant)) ?? emptyState();
     const others = (existing.team.characters ?? []).filter((c) => c.id !== id);
@@ -111,6 +113,7 @@ async function seedCharacter(tenant: string, id: string, name = "Writer") {
             id,
             name,
             role: "Drafts notes",
+            ...(jobKind ? { jobKind } : {}),
             look: { colour: "mint", accessory: "none" },
             soul: { persona: "Helpful", tone: "friendly", length: "normal", boundaries: "", starterPrompts: [] },
             skills: [],
@@ -793,6 +796,91 @@ describe("every production caller attributes the right member", () => {
     expect(hostedStatus?.status).toBe(200);
     const statusJson = (await hostedStatus!.json()) as { byMember: { member: string; spentSatang: number }[] };
     expect(statusJson.byMember.map((r) => r.member)).toEqual(["manut", "pim", CHAR_ID, NO_MEMBER]);
+  });
+
+  it("attributes custom workspace member worker calls to characterId (never delegate executorId) and fails closed if deleted", async () => {
+    expect((await setFlags({ officeCloud: true, officeExternalWrites: true })).status).toBe(200);
+    const shop = await setupShop("Custom Worker Spend Shop");
+    await linkedOwner(shop);
+    await shopConsents(shop.tenant);
+    await seedCharacter(shop.tenant, CHAR_ID, "Custom Poster", "post");
+    const month = bangkokMonth(Date.now());
+
+    // 1. Custom member post job runs under delegate executorId="pim" + characterId=CHAR_ID -> bills CHAR_ID, NEVER pim.
+    const worked = await runCustomMemberWorker(
+      bindings,
+      {
+        tenant: shop.tenant,
+        characterId: CHAR_ID,
+        job: { kind: "post", topic: "seasonal fruit" },
+        startedBy: { kind: "operator", email: "ops@manut.test" },
+      },
+      { flags: async () => ({ officeCloud: true, officeExternalWrites: true }), provider: scripted("Custom post draft") },
+    );
+    expect(worked).toMatchObject({ ok: true, member: "pim", outcome: "done" });
+
+    const afterRun = await addsUp(shop.tenant, { month });
+    expect(afterRun.members[CHAR_ID]?.calls).toBe(1);
+    expect(afterRun.members.pim).toBeUndefined();
+    expect(afterRun.members[NO_MEMBER]).toBeUndefined();
+
+    // 2. If the custom character is deleted mid-attempt, workerPort.callModel fails closed (never falls back to pim or no_member).
+    const taskId = `custom-spend-deleted-${crypto.randomUUID()}`;
+    expect(
+      (
+        await tenantCall(bindings, shop.tenant, "/index", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ tenant: shop.tenant, taskId }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await trustedTaskPut(
+          taskId,
+          {
+            id: taskId,
+            title: "Post draft",
+            objective: "Write a post",
+            state: "draft",
+            location: "cloud",
+            funding: "cloudBYOK",
+            criteria: [],
+            updatedAt: new Date().toISOString(),
+          },
+          shop.tenant,
+        )
+      ).status,
+    ).toBe(200);
+    const started = await startAttempt(
+      bindings,
+      {
+        tenant: shop.tenant,
+        taskId,
+        executorId: "pim",
+        characterId: CHAR_ID,
+        startedBy: { kind: "operator", email: "ops@manut.test" },
+      },
+      { flags: async () => ({ officeCloud: true, officeExternalWrites: true }) },
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    await removeCharacter(shop.tenant, CHAR_ID);
+    const provider = scripted("Should never run");
+    const port = workerPort(bindings, started.job, {
+      flags: async () => ({ officeCloud: true, officeExternalWrites: true }),
+      provider,
+    });
+    const refused = await port.callModel(request);
+    expect(refused.ok).toBe(false);
+    expect(provider.calls).toBe(0);
+
+    const afterDeleted = await addsUp(shop.tenant, { month });
+    expect(afterDeleted.members[CHAR_ID]?.calls).toBe(1);
+    expect(afterDeleted.members.pim).toBeUndefined();
+    expect(afterDeleted.members[NO_MEMBER]).toBeUndefined();
   });
 });
 

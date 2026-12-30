@@ -40,7 +40,7 @@ import type { GoogleEnv } from "./google";
 import { fenceKeep, keepMade, keptMade, type KeepFence } from "./made";
 import type { MadeBody, MadeKind, MadeView } from "./made-store";
 import { callModel, type ModelGatewayEnv } from "./model-gateway";
-import { isModelMember, NO_MEMBER } from "./model-members";
+import { isCharacterMemberId, isModelMember, NO_MEMBER } from "./model-members";
 import { readRoutines } from "./routine-setup";
 import { pauseHold } from "./routine-store";
 import type { UsageState } from "./model-meter";
@@ -522,12 +522,17 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
     async callModel(request) {
       const refused = await gate();
       if (refused) return refused;
-      // Read the member from the task object's authoritative attempt record (matching `browserControlAt` and `keepMade`).
-      // Known roster and workspace character executors bill under their own id; a non-team test executor (such as the
-      // Phase 2 stand-in worker) bills as `no_member`.
+      // Read the member from the task object's authoritative attempt record (matching `browserControlAt`).
+      // Custom workspace members bill under their own `characterId` (never the built-in delegate `executorId`);
+      // known roster executors bill under `executorId`; a non-team test executor (such as the Phase 2 stand-in
+      // worker) bills as `no_member`. A malformed `characterId` fails closed without billing a built-in delegate.
       const live = await beat();
       if (!live.ok) return live;
-      const member = isModelMember(live.value.executorId) ? live.value.executorId : NO_MEMBER;
+      if (live.value.characterId !== undefined && !isCharacterMemberId(live.value.characterId)) {
+        return { ok: false, error: "invalid_member" };
+      }
+      const rawMember = live.value.characterId ?? live.value.executorId;
+      const member = isModelMember(rawMember) ? rawMember : NO_MEMBER;
       const result = await callModel(env, job.tenant, "team_work", member, request, options.provider ? { provider: options.provider } : {});
       if (result.ok) {
         return { ok: true, value: { text: result.text, stopReason: result.stopReason, usage: result.usage,
