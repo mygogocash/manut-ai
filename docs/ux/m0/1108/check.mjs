@@ -274,33 +274,117 @@ const HTML_ENTITIES = {
   "&amp;": "&",
 };
 
-/** Removes HTML tags in a single linear pass, tracking nested `<` offsets so nested payloads like `<<script>script>`
- *  cannot reassemble into a tag after inner markup is stripped. */
+function isAsciiAlpha(code) {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+function isTagLeadByte(code) {
+  return isAsciiAlpha(code) || code === 0x21 /* ! */ || code === 0x3f /* ? */;
+}
+
+/** Removes HTML comments and tags in a single linear pass, ignoring `<` and `>` inside quoted attribute
+ *  values, handling `>` inside HTML comments, and re-checking buffered `<` and `</` prefixes so nested
+ *  payloads like `<<script>script>`, `<scr<b>ipt>`, or unclosed `<<script` cannot reassemble into a tag. */
 function stripHtmlTags(input) {
   const out = [];
-  const tagStarts = [];
-  for (let i = 0; i < input.length; i += 1) {
-    const ch = input[i];
-    if (ch === "<") {
-      tagStarts.push(out.length);
-      out.push(ch);
-    } else if (ch === ">" && tagStarts.length > 0) {
-      out.length = tagStarts.pop();
-    } else {
-      out.push(ch);
+  let i = 0;
+  const len = input.length;
+
+  const skipComment = (start) => {
+    const close = input.indexOf("-->", start);
+    return close === -1 ? len : close + 3;
+  };
+
+  const skipTag = (start) => {
+    let depth = 1;
+    let quote = "";
+    let j = start;
+    while (j < len) {
+      const ch = input[j];
+      if (quote !== "") {
+        if (ch === quote) quote = "";
+        j += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        j += 1;
+      } else if (input.startsWith("<!--", j)) {
+        j = skipComment(j + 4);
+      } else if (ch === "<") {
+        depth += 1;
+        j += 1;
+      } else if (ch === ">") {
+        depth -= 1;
+        j += 1;
+        if (depth === 0) return j;
+      } else {
+        j += 1;
+      }
     }
-  }
-  // Drop any unclosed tag fragment that starts like an HTML tag or declaration (e.g. `<<script`),
-  // including any leading `<` characters immediately preceding it.
-  for (const start of tagStarts) {
-    const next = out[start + 1];
-    if (next !== undefined && /[A-Za-z!?/]/.test(next)) {
-      let cut = start;
-      while (cut > 0 && out[cut - 1] === "<") cut -= 1;
-      out.length = cut;
+    return len;
+  };
+
+  while (i < len) {
+    if (input.startsWith("<!--", i)) {
+      i = skipComment(i + 4);
+    } else if (input.charCodeAt(i) === 0x3c /* < */ && i + 1 < len) {
+      const next = input.charCodeAt(i + 1);
+      if (isTagLeadByte(next)) {
+        i = skipTag(i + 2);
+      } else if (next === 0x2f /* / */ && i + 2 < len && isTagLeadByte(input.charCodeAt(i + 2))) {
+        i = skipTag(i + 3);
+      } else {
+        out.push("<");
+        i += 1;
+        continue;
+      }
+    } else {
+      out.push(input[i]);
+      i += 1;
+      continue;
+    }
+
+    // If an unclosed tag or comment reached EOF, also drop any immediately preceding buffered `<` or `</`.
+    if (i === len) {
+      while (out.length > 0 && out[out.length - 1] === "<") out.pop();
+      if (out.length >= 2 && out[out.length - 1] === "/" && out[out.length - 2] === "<") {
+        out.pop();
+        out.pop();
+        while (out.length > 0 && out[out.length - 1] === "<") out.pop();
+      }
       break;
     }
+
+    while (i < len && out.length > 0) {
+      const last = out[out.length - 1];
+      if (last === "<") {
+        if (input.startsWith("!--", i)) {
+          out.pop();
+          i = skipComment(i + 3);
+        } else if (isTagLeadByte(input.charCodeAt(i))) {
+          out.pop();
+          i = skipTag(i + 1);
+        } else if (input.charCodeAt(i) === 0x2f /* / */ && i + 1 < len && isTagLeadByte(input.charCodeAt(i + 1))) {
+          out.pop();
+          i = skipTag(i + 2);
+        } else {
+          break;
+        }
+      } else if (last === "/" && out.length >= 2 && out[out.length - 2] === "<" && isTagLeadByte(input.charCodeAt(i))) {
+        out.pop();
+        out.pop();
+        i = skipTag(i + 1);
+      } else {
+        break;
+      }
+      if (i === len) {
+        while (out.length > 0 && out[out.length - 1] === "<") out.pop();
+        break;
+      }
+    }
   }
+
   return out.join("");
 }
 

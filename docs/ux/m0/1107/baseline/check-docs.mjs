@@ -7,7 +7,7 @@
 //   node docs/ux/m0/1107/baseline/check-docs.mjs --online   # also asks GitHub, through gh, that each issue or PR exists
 import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from "node:fs";
-import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BASE_REVISION } from "./lib.mjs";
 
@@ -152,21 +152,52 @@ export function readerAtBase(root, sha = BASE_REVISION, maxBytes = MAX_FILE_BYTE
   };
 }
 
+/** Classifies `abs` through its parent directory's Dirent list on platforms without `O_NOFOLLOW` (Windows),
+ *  avoiding direct `lstatSync`/`statSync` calls on `abs` while still refusing symlinks/junctions and identifying directories. */
+function classifyViaParentDir(abs) {
+  const parent = dirname(abs);
+  const name = basename(abs);
+  if (!name || parent === abs) return "dir";
+  let entries;
+  try {
+    entries = readdirSync(parent, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return "missing";
+    throw error;
+  }
+  const entry = entries.find((e) => e.name === name)
+    ?? (process.platform === "win32" ? entries.find((e) => e.name.toLowerCase() === name.toLowerCase()) : undefined);
+  if (!entry) return "missing";
+  if (entry.isSymbolicLink()) return "symlink";
+  if (entry.isDirectory()) return "dir";
+  return "other";
+}
+
 /** Opens `abs` once without following symlinks, checks size on the open descriptor, and reads at most `maxBytes` UTF-8 bytes
- *  directly from that descriptor so there is no check-then-read filesystem race. */
-export function readLocalFileBounded(abs, maxBytes, { allowDir = false } = {}) {
-  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+ *  directly from that descriptor so there is no check-then-read filesystem race. On platforms without `O_NOFOLLOW` (Windows),
+ *  classifies the entry via its parent directory first and also handles `EISDIR` cleanly when opening a directory. */
+export function readLocalFileBounded(abs, maxBytes, { allowDir = false, noFollow = constants.O_NOFOLLOW ?? null, open = openSync } = {}) {
+  const dirResult = allowDir ? { kind: "dir", text: "" } : { kind: "dir" };
+  if (noFollow == null) {
+    const parentKind = classifyViaParentDir(abs);
+    if (parentKind === "missing") return { kind: "missing" };
+    if (parentKind === "symlink") return { kind: "symlink" };
+    if (parentKind === "dir") return dirResult;
+  }
+  const flags = constants.O_RDONLY | (noFollow ?? 0);
   let fd;
   try {
-    fd = openSync(abs, flags);
+    fd = open(abs, flags);
   } catch (error) {
     if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return { kind: "missing" };
     if (error?.code === "ELOOP" || error?.code === "EMLINK") return { kind: "symlink" };
+    if (error?.code === "EISDIR") return dirResult;
     throw error;
   }
   try {
     const st = fstatSync(fd);
-    if (st.isDirectory()) return allowDir ? { kind: "dir", text: "" } : { kind: "dir" };
+    if (st.isDirectory()) return dirResult;
+    if (!st.isFile()) return { kind: "unsupported" };
     if (st.size > maxBytes) return { kind: "too_large", size: st.size };
     const chunks = [];
     let total = 0;
@@ -219,6 +250,7 @@ export function checkCitation(cit, { root, mdDir, readBase, online = false, issu
       if (local.kind === "missing") return { ok: false, why: `${repoPath} does not exist in this folder` };
       if (local.kind === "symlink") return { ok: false, why: `${repoPath} is a symlink` };
       if (local.kind === "too_large") return { ok: false, why: `${repoPath} is ${local.size} bytes, over the check's limit of ${maxBytes}; not read` };
+      if (local.kind !== "ok" && local.kind !== "dir") return { ok: false, why: `${repoPath} is not a regular file or directory` };
       text = local.text;
     } else {
       text = readBase(repoPath);

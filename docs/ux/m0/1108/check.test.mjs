@@ -73,6 +73,14 @@ test("wordCells reads each cell's text without markup", () => {
     ["Hello", "Hi", "&lt;b&gt; <x>"],
   );
   assert.deepEqual([...wordCells("<tr><td>Safe <<script</td></tr>")], ["Safe"]);
+  assert.deepEqual(
+    [...wordCells('<tr><td><!-- a > b --><script>x</script>Hello</td><td><!--a>b<!--c>d-->hello</td><td><!-- a > alert(1)</td></tr>')],
+    ["xHello", "hello", ""],
+  );
+  assert.deepEqual(
+    [...wordCells('<tr><td><a title="1 < 2">ok</a></td><td><span title="a < b">keep</span></td><td><a title=\'1 < 2\' data-x=">">ok2</a></td><td>Price < 50</td></tr>')],
+    ["ok", "keep", "ok2", "Price < 50"],
+  );
 });
 
 /** A row that passes every rule, and files for it to cite. */

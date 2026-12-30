@@ -148,6 +148,23 @@ test("readLocalFileBounded reads through one descriptor, refuses symlinks and ov
     assert.deepEqual(readLocalFileBounded(link, 10), { kind: "symlink" });
     assert.deepEqual(readLocalFileBounded(sub, 10, { allowDir: true }), { kind: "dir", text: "" });
     assert.deepEqual(readLocalFileBounded(sub, 10), { kind: "dir" });
+
+    // Windows fallback paths: no O_NOFOLLOW (symlinks and dirs classified via parent) and EISDIR from openSync on a dir.
+    const failOpen = () => {
+      throw new Error("open must not be called when parent dir classification already resolved the entry");
+    };
+    assert.deepEqual(readLocalFileBounded(link, 10, { noFollow: null }), { kind: "symlink" });
+    assert.deepEqual(readLocalFileBounded(link, 10, { noFollow: null, open: failOpen }), { kind: "symlink" });
+    assert.deepEqual(readLocalFileBounded(sub, 10, { noFollow: null, allowDir: true, open: failOpen }), { kind: "dir", text: "" });
+    assert.deepEqual(readLocalFileBounded(sub, 10, { noFollow: null, open: failOpen }), { kind: "dir" });
+    assert.deepEqual(readLocalFileBounded(file, 10, { noFollow: null }), { kind: "ok", text: "hello" });
+    assert.deepEqual(readLocalFileBounded(file, 4, { noFollow: null }), { kind: "too_large", size: 5 });
+    assert.deepEqual(readLocalFileBounded(join(dir, "missing.md"), 10, { noFollow: null, open: failOpen }), { kind: "missing" });
+    const eisdirOpen = () => {
+      throw Object.assign(new Error("EISDIR"), { code: "EISDIR" });
+    };
+    assert.deepEqual(readLocalFileBounded(sub, 10, { allowDir: true, open: eisdirOpen }), { kind: "dir", text: "" });
+    assert.deepEqual(readLocalFileBounded(sub, 10, { open: eisdirOpen }), { kind: "dir" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
