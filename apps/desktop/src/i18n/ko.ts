@@ -107,6 +107,7 @@ import { mfeed } from "./ko/mfeed";
 import { alwoffer } from "./ko/alwoffer";
 import { mp } from "./ko/mp";
 import { mpow } from "./ko/mpow";
+import { msent } from "./ko/msent";
 import { nav } from "./ko/nav";
 import { nc } from "./ko/nc";
 import { needs } from "./ko/needs";
@@ -325,6 +326,7 @@ export const ko: Record<Key, string> = {
   ...alwoffer,
   ...mp,
   ...mpow,
+  ...msent,
   ...nav,
   ...nc,
   ...needs,

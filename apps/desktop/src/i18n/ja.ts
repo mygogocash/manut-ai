@@ -107,6 +107,7 @@ import { mfeed } from "./ja/mfeed";
 import { alwoffer } from "./ja/alwoffer";
 import { mp } from "./ja/mp";
 import { mpow } from "./ja/mpow";
+import { msent } from "./ja/msent";
 import { nav } from "./ja/nav";
 import { nc } from "./ja/nc";
 import { needs } from "./ja/needs";
@@ -325,6 +326,7 @@ export const ja: Record<Key, string> = {
   ...alwoffer,
   ...mp,
   ...mpow,
+  ...msent,
   ...nav,
   ...nc,
   ...needs,

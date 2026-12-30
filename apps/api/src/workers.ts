@@ -33,9 +33,16 @@
 
 import { buildRequest, characterPromptLines, type Job as PromptJob } from "@manut/agent-prompts";
 import { dailySummary, type DailySummary, type Flag } from "@manut/books";
-import type { CharacterProfile } from "@manut/character-agents";
+import { isCharacterId, sanitizeCharacter, type CharacterProfile } from "@manut/character-agents";
 import { maskSecrets } from "@manut/mask-secrets";
-import { decide, DEFAULT_ROSTER, newConnection, ownerOf, type Connection } from "@manut/member-grants";
+import {
+  canCustomMemberWork,
+  decide,
+  DEFAULT_ROSTER,
+  newConnection,
+  ownerOf,
+  type Connection,
+} from "@manut/member-grants";
 import { makeJobSheet, MAX_MESSAGE_ID, MAX_TOPIC, parseJob, parseJobSheet, SHOP_JOBS, type JobSpec } from "@manut/shop-jobs";
 import { emptyState } from "@manut/shop-memory";
 import {
@@ -72,7 +79,7 @@ import { bangkokDay } from "./pilot-gate";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import { effectiveActionState, type ActionProposalJSON, type AttemptJSON, type DraftJSON, type TaskDocJSON, type TaskEventJSON } from "./task-object";
 import { readRoutines } from "./routine-setup";
-import { heldFor } from "./routine-store";
+import { heldFor, resolveMemberPowerState } from "./routine-store";
 import { JOB_TASK } from "./storage-ids";
 import { TEAM_ROSTER } from "./team-roster";
 import { credStub, tenantCall, type TenantDataEnv } from "./tenant-data";
@@ -143,6 +150,11 @@ function isWorkerMember(value: unknown): value is WorkerMember {
 export type WorkerRunInput = {
   tenant: string;
   member: WorkerMember;
+  /// Optional custom team member (`ch-...`, item 386b) executing this job. When set, the runner validates the custom
+  /// member from this tenant's `team.characters`, requires a matching `jobKind` (talk-only characters fail closed),
+  /// checks its connector allowlist through `characterContextForWorker`, enforces its per-shop and profile powers
+  /// fail-closed, and fences its untrusted persona data inside the prompt AFTER immutable approval and safety rules.
+  characterId?: string;
   job: WorkerJob;
   /// Who started the job, for the log: the operator, by their Access identity, or the owner.
   startedBy: AuditActor;
@@ -181,16 +193,17 @@ export type WorkerRunInput = {
 };
 
 /// How a job went. `member` is who did it: the member asked, or the one it was passed to, with `passedFrom` naming
-/// the member who passed it on. A refusal means nothing was started.
+/// the member who passed it on, and `characterId` naming the custom member when a shop-created member ran it (item 386b).
+/// A refusal means nothing was started.
 export type WorkerRun =
-  | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "done"; draft: DraftJSON }
-  | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "failed"; reason: string }
+  | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; characterId?: string; outcome: "done"; draft: DraftJSON }
+  | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; characterId?: string; outcome: "failed"; reason: string }
   /// Pause everyone, pausing this member, or removing this member stopped the job once it had started (items 239 and
   /// 359b): at a step of its attempt, or at the pass-on to the next member. Nothing went wrong, so it is not a failure.
-  | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "cancelled";
+  | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; characterId?: string; outcome: "cancelled";
     reason: "team_paused" | "member_off" | "member_paused" | "owner_stopped" }
   /// The member asked the owner for an approval and stopped: the request's id and kind. Approving it sends the write.
-  | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "asked"; requestId: string;
+  | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; characterId?: string; outcome: "asked"; requestId: string;
     kind: string }
   | Refused;
 
@@ -203,6 +216,7 @@ type Inputs = {
   asked?: { words: string };
   collaboratorNote?: NonNullable<WorkerRunInput["collaboratorNote"]>;
   partId?: string;
+  characterId?: string;
 };
 
 export type WorkerRunOptions = JobOptions & {
@@ -225,6 +239,31 @@ export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options:
   return run;
 }
 
+/// Runs a job assigned to a custom (shop-created) member (`ch-...`, item 386b). Loads the tenant's team state,
+/// verifies the custom member declares a real `jobKind` matching `job.kind` (talk-only characters fail closed), and
+/// delegates through `runWorker` so every pause, consent, budget, connector, and power gate holds.
+export async function runCustomMemberWorker(
+  env: JobFlowEnv,
+  input: Omit<WorkerRunInput, "member" | "characterId"> & { readonly characterId: string },
+  options: WorkerRunOptions,
+): Promise<WorkerRun> {
+  if (!isCharacterId(input.characterId)) return { ok: false, status: 400, error: "invalid_character" };
+  const routines = await readRoutines(env, input.tenant);
+  if (!routines) return { ok: false, status: 503, error: "powers_unavailable" };
+  if (routines.team.paused) return { ok: false, status: 409, error: "team_paused" };
+  const ctx = characterContextForWorker(routines.team, input.characterId);
+  if (!ctx.ok) return { ok: false, status: 404, error: "character_not_found" };
+  const clean = sanitizeCharacter(ctx.character);
+  if (!clean) return { ok: false, status: 503, error: "invalid_character" };
+  if (!canCustomMemberWork(clean)) return { ok: false, status: 403, error: "member_cannot_work" };
+  if (clean.jobKind !== input.job.kind) return { ok: false, status: 403, error: "job_not_allowed" };
+  return runWorker(
+    env,
+    { ...input, member: memberFor(clean.jobKind), characterId: clean.id },
+    options,
+  );
+}
+
 async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRunOptions): Promise<WorkerRun> {
   const { tenant, job } = input;
   const refused = await workGate(env, tenant, options.flags, false);
@@ -239,7 +278,27 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRun
     if (read === null) return { ok: false, status: 404, error: "message_not_found" };
     message = read;
   }
-  const { again, fresh, asked, collaboratorNote, partId, stopCheck } = input;
+  const { again, fresh, asked, collaboratorNote, partId, stopCheck, characterId } = input;
+  // Fail-closed pre-check for custom members before creating a task or claiming an attempt (item 386b).
+  if (characterId !== undefined) {
+    if (!isCharacterId(characterId)) return { ok: false, status: 400, error: "invalid_character" };
+    const routines = await readRoutines(env, tenant);
+    if (!routines) return { ok: false, status: 503, error: "powers_unavailable" };
+    if (routines.team.paused) return { ok: false, status: 409, error: "team_paused" };
+    const requestedConnector =
+      job.kind === "reply" && message ? { kind: "channel", id: message.connectionId } : undefined;
+    const ctx = characterContextForWorker(routines.team, characterId, requestedConnector);
+    if (!ctx.ok) {
+      return ctx.reason === "not_found"
+        ? { ok: false, status: 404, error: "character_not_found" }
+        : { ok: false, status: 403, error: "connector_not_allowed" };
+    }
+    const clean = sanitizeCharacter(ctx.character);
+    if (!clean) return { ok: false, status: 503, error: "invalid_character" };
+    if (!canCustomMemberWork(clean)) return { ok: false, status: 403, error: "member_cannot_work" };
+    if (clean.jobKind !== job.kind) return { ok: false, status: 403, error: "job_not_allowed" };
+    if (input.member !== memberFor(clean.jobKind)) return { ok: false, status: 400, error: "wrong_member" };
+  }
   const inputs: Inputs = {
     shop,
     message,
@@ -248,10 +307,11 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRun
     ...(asked ? { asked } : {}),
     ...(collaboratorNote ? { collaboratorNote } : {}),
     ...(partId ? { partId } : {}),
+    ...(characterId !== undefined ? { characterId } : {}),
   };
   const taskId = again ? again.taskId : fresh ? fresh.taskId : `worker-task-${crypto.randomUUID()}`;
   if (stopCheck && (await stopCheck())) {
-    return { ok: true, taskId, member: input.member, outcome: "cancelled", reason: "owner_stopped" };
+    return { ok: true, taskId, member: input.member, ...(characterId ? { characterId } : {}), outcome: "cancelled", reason: "owner_stopped" };
   }
   if (!again && !(await createTask(env, tenant, taskId, job, inputs.day, input.startedBy, asked))) {
     return { ok: false, status: 503, error: "task_unavailable" };
@@ -260,24 +320,31 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRun
   let member = input.member;
   let passedFrom: WorkerMember | undefined;
   let startedBy = input.startedBy;
+  const charTag = characterId !== undefined ? { characterId } : {};
   // Only the job's first claim waits on the attempt the owner pressed Try again on; a member it is passed to claims after it.
   let after = again?.after;
   for (;;) {
     const by = passedFrom !== undefined ? { passedFrom } : {};
     if (stopCheck && (await stopCheck())) {
-      return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: "owner_stopped" };
+      return { ok: true, taskId, member, ...by, ...charTag, outcome: "cancelled", reason: "owner_stopped" };
     }
-    const started = await startAttempt(env, { tenant, taskId, executorId: member, startedBy, ...(after ? { after } : {}) },
-      options);
+    const started = await startAttempt(env, {
+      tenant,
+      taskId,
+      executorId: member,
+      ...(characterId !== undefined ? { characterId } : {}),
+      startedBy,
+      ...(after ? { after } : {}),
+    }, options);
     after = undefined;
     if (!started.ok) {
       // The job's first attempt is refused as the run is. Once one member has passed the job on, the run did start,
       // so the refusal is how it ended: a pause cancelled it, anything else failed it.
       if (passedFrom === undefined) return started;
       if (started.error === "team_paused" || started.error === "member_off" || started.error === "member_paused") {
-        return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: started.error };
+        return { ok: true, taskId, member, ...by, ...charTag, outcome: "cancelled", reason: started.error };
       }
-      return { ok: true, taskId, member, ...by, outcome: "failed", reason: started.error };
+      return { ok: true, taskId, member, ...by, ...charTag, outcome: "failed", reason: started.error };
     }
     // Dekker post-claim fence (item 385d): if Stop committed to TenantObject while startAttempt was
     // in flight, cancel this freshly claimed attempt immediately before calling any model or write.
@@ -291,17 +358,17 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRun
       if (!cancelled.ok) {
         return { ok: false, status: 503, error: "task_unavailable" };
       }
-      return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: "owner_stopped" };
+      return { ok: true, taskId, member, ...by, ...charTag, outcome: "cancelled", reason: "owner_stopped" };
     }
     if (passedFrom === undefined) options.started?.();
     const worked = await work(env, workerPort(env, started.job, options), member, job, inputs, passedFrom !== undefined);
-    if (worked.outcome === "done") return { ok: true, taskId, member, ...by, outcome: "done", draft: worked.draft };
+    if (worked.outcome === "done") return { ok: true, taskId, member, ...by, ...charTag, outcome: "done", draft: worked.draft };
     if (worked.outcome === "failed" && (worked.reason === "team_paused" || worked.reason === "member_off" || worked.reason === "member_paused")) {
-      return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: worked.reason };
+      return { ok: true, taskId, member, ...by, ...charTag, outcome: "cancelled", reason: worked.reason };
     }
-    if (worked.outcome === "failed") return { ok: true, taskId, member, ...by, outcome: "failed", reason: worked.reason };
+    if (worked.outcome === "failed") return { ok: true, taskId, member, ...by, ...charTag, outcome: "failed", reason: worked.reason };
     if (worked.outcome === "asked") {
-      return { ok: true, taskId, member, ...by, outcome: "asked", requestId: worked.requestId, kind: worked.kind };
+      return { ok: true, taskId, member, ...by, ...charTag, outcome: "asked", requestId: worked.requestId, kind: worked.kind };
     }
     // Passed on: the member whose job it is starts on the same task, and the control plane, not the operator, started it.
     passedFrom = member;
@@ -451,6 +518,36 @@ async function work(
   if (!opened.ok) return fail(opened.error, opened);
 
   // Permissions come first: nothing is read for the model, and nothing is spent, for a job the member may not do.
+  // Read live per-shop member powers and custom character context fail-closed BEFORE any model or tool call (item 386b).
+  const routines = await readRoutines(env, tenant);
+  if (!routines) {
+    return fail("powers_unavailable", undefined, { stepId: "step:permissions", kind: "check_permissions" });
+  }
+  let activeCharacter: CharacterProfile | undefined;
+  if (inputs.characterId !== undefined) {
+    const requestedConnector =
+      job.kind === "reply" && inputs.message ? { kind: "channel", id: inputs.message.connectionId } : undefined;
+    const charCtx = characterContextForWorker(routines.team, inputs.characterId, requestedConnector);
+    if (!charCtx.ok) {
+      return fail(charCtx.reason, undefined, { stepId: "step:permissions", kind: "check_permissions" });
+    }
+    const cleanChar = sanitizeCharacter(charCtx.character);
+    if (!cleanChar) {
+      return fail("invalid_character", undefined, { stepId: "step:permissions", kind: "check_permissions" });
+    }
+    if (!canCustomMemberWork(cleanChar)) {
+      return fail("member_cannot_work", undefined, { stepId: "step:permissions", kind: "check_permissions" });
+    }
+    if (cleanChar.jobKind !== job.kind) {
+      return fail("job_not_allowed", undefined, { stepId: "step:permissions", kind: "check_permissions" });
+    }
+    activeCharacter = cleanChar;
+  }
+  const effectiveMember = activeCharacter?.id ?? member;
+  const powerState = resolveMemberPowerState(routines.team, effectiveMember, activeCharacter);
+  if (!powerState.ok) {
+    return fail(powerState.reason, undefined, { stepId: "step:permissions", kind: "check_permissions" });
+  }
   let connection: Connection | null = null;
   if (job.kind === "reply" && inputs.message) {
     const found = await replyConnection(env, tenant, inputs.message.connectionId);
@@ -459,11 +556,22 @@ async function work(
     }
     connection = found;
   }
-  const decision = decide(member, JOBS[job.kind].capability, connection, Date.now());
+  const decision = decide(
+    effectiveMember,
+    JOBS[job.kind].capability,
+    connection,
+    Date.now(),
+    powerState.roster,
+    powerState.choices,
+  );
   let send: DraftJSON["send"] = undefined;
   switch (decision.answer) {
     case "not_my_job":
-      // A member never does another member's job. It passes it on once.
+      // A custom member never silently escalates or hands off a job outside its own declared capability.
+      if (activeCharacter) {
+        return fail("job_not_allowed", undefined, { stepId: "step:permissions", kind: "check_permissions" });
+      }
+      // A built-in member never does another member's job. It passes it on once.
       return passOn(decision.member, { stepId: "step:permissions", kind: "check_permissions", title: "Checked permissions" });
     case "not_connected":
       return fail("not_connected", undefined, { stepId: "step:permissions", kind: "check_permissions" });
@@ -597,6 +705,8 @@ async function work(
     // What the owner asked for in the chat, for a job whose topic does not carry it already.
     ...(inputs.asked && !("topic" in job) ? { ownerAsk: inputs.asked.words, mask: maskSecrets } : {}),
     ...(answerStyle.style.updatedAt !== null ? { answerStyle: answerStyle.style, mask: maskSecrets } : {}),
+    // Custom member persona (item 386b): untrusted persona data strictly fenced AFTER immutable safety rules.
+    ...(activeCharacter ? { character: activeCharacter, mask: maskSecrets } : {}),
   });
   if (!built.ok) return fail(built.reason, undefined, { stepId: "step:read_facts", kind: "read_facts", page: "facts" });
 
@@ -1329,9 +1439,20 @@ export async function workersAdminRoute(
   const body = parsed.value;
   if (!isRecord(body)) return json({ error: "invalid_request" }, 400);
   if (!isValidTenant(body.tenant)) return json({ error: "tenant_required" }, 400);
-  if (!isWorkerMember(body.member)) return json({ error: "unknown_member" }, 400);
   const job = parseJob(body.job);
   if (!job) return json({ error: "invalid_job" }, 400);
+  const startedBy: AuditActor = { kind: "operator", email: await operatorIdentity(ctx) };
+  if (isCharacterId(body.member)) {
+    const run = await runCustomMemberWorker(
+      env,
+      { tenant: body.tenant, characterId: body.member, job, startedBy },
+      { flags },
+    );
+    if (!run.ok) return json({ error: run.error, ...(run.feature ? { feature: run.feature } : {}) }, run.status);
+    const { ok: _ok, ...answer } = run;
+    return json(answer);
+  }
+  if (!isWorkerMember(body.member)) return json({ error: "unknown_member" }, 400);
   // Pause everyone, a member the shop's template left off, and a member the owner paused alone start nothing new. The
   // team's routines already skip a run then (routine-store.ts, `heldFor`), and the operator's own start keeps the same
   // rule, with the same reasons, so the Team page's "Starts nothing new" holds whoever starts the job. A team that cannot be read starts nothing either.
@@ -1339,8 +1460,7 @@ export async function workersAdminRoute(
   if (!routines) return json({ error: "unavailable" }, 503);
   const held = heldFor(routines.team, body.member);
   if (held) return json({ error: held }, 409);
-  const run = await runWorker(env, { tenant: body.tenant, member: body.member, job,
-    startedBy: { kind: "operator", email: await operatorIdentity(ctx) } }, { flags });
+  const run = await runWorker(env, { tenant: body.tenant, member: body.member, job, startedBy }, { flags });
   if (!run.ok) return json({ error: run.error, ...(run.feature ? { feature: run.feature } : {}) }, run.status);
   const { ok: _ok, ...answer } = run;
   return json(answer);

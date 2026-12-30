@@ -107,6 +107,7 @@ import { mfeed } from "./zh/mfeed";
 import { alwoffer } from "./zh/alwoffer";
 import { mp } from "./zh/mp";
 import { mpow } from "./zh/mpow";
+import { msent } from "./zh/msent";
 import { nav } from "./zh/nav";
 import { nc } from "./zh/nc";
 import { needs } from "./zh/needs";
@@ -325,6 +326,7 @@ export const zh: Record<Key, string> = {
   ...alwoffer,
   ...mp,
   ...mpow,
+  ...msent,
   ...nav,
   ...nc,
   ...needs,

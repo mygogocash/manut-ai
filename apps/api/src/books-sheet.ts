@@ -45,6 +45,8 @@ import {
   type BooksSheet,
 } from "./books-detail";
 import { readConnectionSecret } from "./cred-broker";
+import { readRoutines } from "./routine-setup";
+import { resolveMemberPowerState } from "./routine-store";
 import {
   appendRows,
   createSheet,
@@ -235,7 +237,11 @@ export async function prepareBooks(env: BooksEnv, attempt: AttemptRef, month: un
     const since = first ?? Date.parse(found.createdAt);
     connection = found.brokenAt ? { ...newConnection(since), connected: false } : newConnection(since);
   }
-  const decided = decide(attempt.member, BOOKS_JOB, connection, nowMs);
+  const routines = await readRoutines(env, attempt.tenant);
+  if (!routines) return { ok: false, error: "powers_unavailable" };
+  const powerState = resolveMemberPowerState(routines.team, attempt.member);
+  if (!powerState.ok) return { ok: false, error: powerState.reason };
+  const decided = decide(attempt.member, BOOKS_JOB, connection, nowMs, powerState.roster, powerState.choices);
   switch (decided.answer) {
     case "not_my_job":
       return { ok: false, error: "not_my_job", member: decided.member };

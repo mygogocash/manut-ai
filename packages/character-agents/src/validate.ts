@@ -12,6 +12,7 @@ import { maskSecrets } from "@manut/mask-secrets";
 import {
   CHARACTER_CONNECTOR_KINDS,
   CHARACTER_ID_RE,
+  CHARACTER_JOB_KINDS,
   CHARACTER_POWER_MODES,
   CONNECTOR_REF_ID_RE,
   DEFAULT_CHARACTER_POWERS,
@@ -19,6 +20,7 @@ import {
   MAX_CHARACTER_CONNECTORS,
   MAX_CHARACTER_MODEL_CHARS,
   MAX_CHARACTER_NAME_CHARS,
+  MAX_CHARACTER_NEVER_POWERS,
   MAX_CHARACTER_ROLE_CHARS,
   MAX_CHARACTER_SKILLS,
   MAX_CHARACTER_SKILL_CHARS,
@@ -26,13 +28,25 @@ import {
   MAX_CHARACTER_STARTER_CHARS,
   MAX_CHARACTER_STARTER_PROMPTS,
   MAX_CONNECTOR_LABEL_CHARS,
+  MAX_MEMBER_SENTENCE_CHARS,
   type CharacterConnectorKind,
   type CharacterConnectorRef,
+  type CharacterJobKind,
   type CharacterPowerMode,
   type CharacterPowers,
   type CharacterProfile,
   type CharacterValidation,
 } from "./schema";
+
+/** Exact write capabilities belonging to each supported custom-member job kind (mirrors `@manut/member-grants`).
+ *  Read capabilities never belong in `neverPowers`, and unknown capability ids are refused fail-closed. */
+const WRITE_CAPS_FOR_JOB: Readonly<Record<CharacterJobKind, readonly string[]>> = {
+  reply: ["reply_customers"],
+  post: ["publish_posts"],
+  page: [],
+  price_sheet: [],
+  daily_summary: ["send_books"],
+};
 
 const FORBIDDEN_CONNECTOR_KEYS = new Set([
   "token",
@@ -64,6 +78,10 @@ function isConnectorKind(value: unknown): value is CharacterConnectorKind {
 
 export function isCharacterId(value: unknown): value is string {
   return typeof value === "string" && CHARACTER_ID_RE.test(value);
+}
+
+export function isCharacterJobKind(value: unknown): value is CharacterJobKind {
+  return typeof value === "string" && (CHARACTER_JOB_KINDS as readonly string[]).includes(value);
 }
 
 function slugPart(name: string): string {
@@ -258,6 +276,43 @@ export function validateCharacter(raw: unknown, nowMs: number = Date.now()): Cha
   const powersRes = validatePowers(raw.powers);
   if (!powersRes.ok) return powersRes;
 
+  let jobKind: CharacterJobKind | undefined;
+  if (raw.jobKind !== undefined && raw.jobKind !== null && raw.jobKind !== "") {
+    if (!isCharacterJobKind(raw.jobKind)) {
+      return { ok: false, reason: "invalid_job_kind", field: "jobKind" };
+    }
+    jobKind = raw.jobKind;
+  }
+
+  let sentence: string | undefined;
+  if (raw.sentence !== undefined && raw.sentence !== "") {
+    const sentRes = checkTextField(raw.sentence, "sentence", MAX_MEMBER_SENTENCE_CHARS);
+    if (!sentRes.ok) return sentRes;
+    if (sentRes.value) sentence = sentRes.value;
+  }
+
+  let neverPowers: string[] | undefined;
+  if (raw.neverPowers !== undefined) {
+    if (!Array.isArray(raw.neverPowers) || raw.neverPowers.length > MAX_CHARACTER_NEVER_POWERS) {
+      return { ok: false, reason: "invalid_power", field: "neverPowers" };
+    }
+    const allowedWrites = jobKind ? WRITE_CAPS_FOR_JOB[jobKind] : [];
+    const seenNever = new Set<string>();
+    const checkedNever: string[] = [];
+    for (const entry of raw.neverPowers) {
+      if (typeof entry !== "string" || !allowedWrites.includes(entry)) {
+        return { ok: false, reason: "invalid_power", field: "neverPowers" };
+      }
+      if (!seenNever.has(entry)) {
+        seenNever.add(entry);
+        checkedNever.push(entry);
+      }
+    }
+    neverPowers = allowedWrites.filter((id) => seenNever.has(id));
+  } else if (jobKind && powersRes.value.externalWrites === "never" && WRITE_CAPS_FOR_JOB[jobKind].length > 0) {
+    neverPowers = [...WRITE_CAPS_FOR_JOB[jobKind]];
+  }
+
   let model: string | undefined;
   if (raw.model !== undefined && raw.model !== "") {
     if (typeof raw.model !== "string") return { ok: false, reason: "invalid_request", field: "model" };
@@ -296,6 +351,9 @@ export function validateCharacter(raw: unknown, nowMs: number = Date.now()): Cha
     skills,
     connectors,
     powers: powersRes.value,
+    ...(jobKind !== undefined ? { jobKind } : {}),
+    ...(sentence !== undefined ? { sentence } : {}),
+    ...(neverPowers !== undefined ? { neverPowers } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(presetId !== undefined ? { presetId } : {}),
     updatedAt,

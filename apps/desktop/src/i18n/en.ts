@@ -108,6 +108,7 @@ import { mfeed } from "./en/mfeed";
 import { alwoffer } from "./en/alwoffer";
 import { mp } from "./en/mp";
 import { mpow } from "./en/mpow";
+import { msent } from "./en/msent";
 import { nav } from "./en/nav";
 import { nc } from "./en/nc";
 import { needs } from "./en/needs";
@@ -326,6 +327,7 @@ export const en = {
   ...alwoffer,
   ...mp,
   ...mpow,
+  ...msent,
   ...nav,
   ...nc,
   ...needs,

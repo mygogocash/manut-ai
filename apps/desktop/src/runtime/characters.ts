@@ -6,35 +6,58 @@
 //   came, and a read that failed is kept as that: a file that could not be opened is not a workspace with no characters.
 import { buildCharacterSystemPrompt } from "@manut/agent-prompts";
 import {
+  CHARACTER_JOB_KINDS,
   CHARACTER_PRESETS,
   MAX_CHARACTERS_PER_WORKSPACE,
+  MAX_MEMBER_SENTENCE_CHARS,
   draftFromPreset,
   isCharacterId,
+  isCharacterJobKind,
+  proposeMemberFromSentence,
   sanitizeCharacter,
   validateCharacter,
   type CharacterConnectorRef,
   type CharacterDraftInput,
+  type CharacterJobKind,
   type CharacterPreset,
   type CharacterProfile,
   type CharacterValidation,
+  type MemberSentenceProposal,
+  type MemberSentenceProposalResult,
 } from "@manut/character-agents";
+import {
+  canCustomMemberWork,
+  capabilitiesForJobKind,
+  mergeCharacterPowersToNever,
+  parseWriteChoice,
+  rosterMemberForCustom,
+  withChoice,
+  type WriteChoice,
+} from "@manut/member-grants";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { onDraftGen } from "../app/draftScope";
 import { maskSecrets } from "../lib/secrets";
 
 export {
+  CHARACTER_JOB_KINDS,
   CHARACTER_PRESETS,
   MAX_CHARACTERS_PER_WORKSPACE,
+  MAX_MEMBER_SENTENCE_CHARS,
   draftFromPreset,
   isCharacterId,
+  isCharacterJobKind,
+  proposeMemberFromSentence,
   sanitizeCharacter,
   validateCharacter,
   type CharacterConnectorRef,
   type CharacterDraftInput,
+  type CharacterJobKind,
   type CharacterPreset,
   type CharacterProfile,
   type CharacterValidation,
+  type MemberSentenceProposal,
+  type MemberSentenceProposalResult,
 };
 
 const EMPTY_LIST: readonly CharacterProfile[] = [];
@@ -209,6 +232,33 @@ export async function listCharacters(shopId: string): Promise<readonly Character
   return getCharactersSnapshot(shopId);
 }
 
+/** Updates one write power of a custom working member in `shopId` strictly between `"ask"` and `"never"` (item 386b).
+ *  Fails closed on `"allowed"`, talk-only members, unknown capabilities, or read capabilities. */
+export async function updateCharacterPower(
+  shopId: string,
+  characterId: string,
+  powerId: string,
+  answer: WriteChoice,
+): Promise<CharacterValidation> {
+  if (!shopId || !isCharacterId(characterId)) return { ok: false, reason: "invalid_id" };
+  const choice = parseWriteChoice(answer);
+  if (choice === null) return { ok: false, reason: "invalid_power", field: "powers" };
+  const existing = getCharactersSnapshot(shopId).find((c) => c.id === characterId);
+  if (!existing || !canCustomMemberWork(existing)) return { ok: false, reason: "invalid_job_kind", field: "jobKind" };
+  const caps = capabilitiesForJobKind(existing.jobKind);
+  const currentNever = mergeCharacterPowersToNever(caps, existing.powers, existing.neverPowers);
+  const next = withChoice({ never: [...currentNever] }, existing.id, powerId, choice, [
+    rosterMemberForCustom({ id: existing.id, jobKind: existing.jobKind }),
+  ]);
+  if (!next.ok) return { ok: false, reason: "invalid_power", field: "powers" };
+  const nextExternalWrites: WriteChoice = next.choices.never.length > 0 ? "never" : "ask";
+  return saveCharacter(shopId, {
+    ...existing,
+    neverPowers: [...next.choices.never],
+    powers: { ...existing.powers, externalWrites: nextExternalWrites },
+  });
+}
+
 /** Validates, secret-masks, and saves a character for `shopId`. */
 export async function saveCharacter(
   shopId: string,
@@ -262,6 +312,33 @@ export async function deleteCharacter(shopId: string, id: string): Promise<reado
     );
   }
   return getCharactersSnapshot(shopId);
+}
+
+/** Updates one write power of a custom working member in `shopId` strictly between `"ask"` and `"never"` (item 386b).
+ *  Fails closed on `"allowed"`, talk-only members, unknown capabilities, or read capabilities. */
+export async function updateCharacterPower(
+  shopId: string,
+  characterId: string,
+  powerId: string,
+  answer: WriteChoice,
+): Promise<CharacterValidation> {
+  if (!shopId || !isCharacterId(characterId)) return { ok: false, reason: "invalid_id" };
+  const choice = parseWriteChoice(answer);
+  if (choice === null) return { ok: false, reason: "invalid_power", field: "powers" };
+  const existing = getCharactersSnapshot(shopId).find((c) => c.id === characterId);
+  if (!existing || !canCustomMemberWork(existing)) return { ok: false, reason: "invalid_job_kind", field: "jobKind" };
+  const caps = capabilitiesForJobKind(existing.jobKind);
+  const currentNever = mergeCharacterPowersToNever(caps, existing.powers, existing.neverPowers);
+  const next = withChoice({ never: [...currentNever] }, existing.id, powerId, choice, [
+    rosterMemberForCustom({ id: existing.id, jobKind: existing.jobKind }),
+  ]);
+  if (!next.ok) return { ok: false, reason: "invalid_power", field: "powers" };
+  const nextExternalWrites: WriteChoice = next.choices.never.length > 0 ? "never" : "ask";
+  return saveCharacter(shopId, {
+    ...existing,
+    neverPowers: [...next.choices.never],
+    powers: { ...existing.powers, externalWrites: nextExternalWrites },
+  });
 }
 
 /** Builds the masked, fenced system prompt for the active character in `shopId`, or null when none is active. */

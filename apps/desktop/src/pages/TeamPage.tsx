@@ -73,10 +73,12 @@ import {
 import { loadErrorBanner, suggestedRoles, teamActs, teamGrid, teamNotice, TeamSkeleton } from "./teamParts";
 import { Icon } from "../ui/icons";
 import { AddMember, addMemberOffer, type AddMemberOffer } from "./AddMember";
+import { AddFromSentence, jobKindLabel } from "./AddFromSentence";
 import { CharacterStudio } from "./CharacterStudio";
 import {
   consumeStudioRequest,
   setActiveCharacterId,
+  updateCharacterPower,
   useActiveCharacter,
   useCharacterList,
   useStudioRequest,
@@ -84,7 +86,8 @@ import {
 } from "../runtime/characters";
 import { DrawnFace } from "../ui";
 import { lookOf } from "@manut/faces";
-import { Button } from "@manut/ui-kit";
+import { canCustomMemberWork } from "@manut/member-grants";
+import { Button, Tag } from "@manut/ui-kit";
 import { memberNeedsSignIn, undoKey, undoRemoval } from "./addMemberRules";
 import { TeamPeople } from "./TeamPeople";
 import { MemberPage, type MemberSpecialistPanel } from "./MemberPage";
@@ -1061,6 +1064,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const activeCharacter = useActiveCharacter(charShop);
   const studioReq = useStudioRequest();
   const [studio, setStudio] = useState<{ open: boolean; editing: CharacterProfile | null }>({ open: false, editing: null });
+  const [fromSentence, setFromSentence] = useState<{ open: boolean; initial: string }>({ open: false, initial: "" });
   useEffect(() => {
     if (!studioReq) return;
     const req = consumeStudioRequest();
@@ -1073,14 +1077,33 @@ function ShopTeam({ shop }: { shop: string | null }) {
     }
   }, [studioReq, characters, helped]);
 
+  const viewedCharacter = viewing ? (characters.find((c) => c.id === viewing) ?? null) : null;
+  const effectiveViewedMember = viewedMember ?? (viewedCharacter
+    ? {
+        name: viewedCharacter.id,
+        displayName: viewedCharacter.name,
+        role: viewedCharacter.role,
+        status: "idle" as const,
+      }
+    : null);
+
   const charactersSection = (
     <section className="tc-sec" data-testid="team-characters-section">
       <div className="tc-head">
         <h2 className="tc-h">{t("char.section")}</h2>
         {!helped && (
-          <Button kind="secondary" onClick={() => setStudio({ open: true, editing: null })} testId="team-char-new">
-            {t("char.new")}
-          </Button>
+          <div className="tc-head-acts">
+            <Button
+              kind="primary"
+              onClick={() => setFromSentence({ open: true, initial: "" })}
+              testId="team-sentence-open"
+            >
+              {t("msent.open")}
+            </Button>
+            <Button kind="secondary" onClick={() => setStudio({ open: true, editing: null })} testId="team-char-new">
+              {t("char.new")}
+            </Button>
+          </div>
         )}
       </div>
       {/* a file that could not be opened is not a workspace with no characters: the ones read before stay under the note */}
@@ -1098,6 +1121,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
         <div className="tc-grid">
           {characters.map((c) => {
             const active = activeCharacter?.id === c.id;
+            const works = canCustomMemberWork(c);
             return (
               <div
                 key={c.id}
@@ -1109,9 +1133,30 @@ function ShopTeam({ shop }: { shop: string | null }) {
                   <div className="tc-card-meta">
                     <div className="tc-card-name">{c.name}</div>
                     <div className="tc-card-role">{c.role}</div>
+                    <div className="tc-card-badge">
+                      {works ? (
+                        <>
+                          <Tag tone="ok">{t("msent.canWorkTag")}</Tag>
+                          <span className="tc-card-job" data-testid={`team-char-job-${c.id}`}>
+                            {jobKindLabel(c.jobKind)}
+                          </span>
+                        </>
+                      ) : (
+                        <span data-testid={`team-char-talkonly-${c.id}`}>
+                          <Tag tone="wait">{t("msent.talkOnlyTag")}</Tag>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <div className="tc-card-acts">
+                  <Button
+                    kind="secondary"
+                    onClick={() => setViewing(c.id)}
+                    testId={`team-char-open-${c.id}`}
+                  >
+                    {t("msent.openPage")}
+                  </Button>
                   <Button
                     kind="secondary"
                     onClick={() => setStudio({ open: true, editing: c })}
@@ -1142,22 +1187,41 @@ function ShopTeam({ shop }: { shop: string | null }) {
 
   return (
     <>
-      {viewedMember ? (
+      {effectiveViewedMember ? (
         <MemberPage
           shop={shop}
           switching={unsure}
-          row={viewedMember}
-          line={viewedRow?.line ?? null}
+          row={effectiveViewedMember}
+          line={viewedCharacter ? null : (viewedRow?.line ?? null)}
           nowMs={now}
-          tint={lookIn(s, viewedMember.name).ground}
+          tint={viewedCharacter ? lookOf(viewedCharacter.look).ground : lookIn(s, effectiveViewedMember.name).ground}
           onBack={returnToSourceThread}
           onMessage={() => {
+            if (viewedCharacter) {
+              setActiveCharacterId(charShop, viewedCharacter.id);
+              s.openManut();
+              return;
+            }
             if (activeOrigin) clearSpecialistOrigin(shop);
-            void s.selectBot?.(viewedMember.name);
+            void s.selectBot?.(effectiveViewedMember.name);
           }}
-          specialist={specialistPanel}
-          {...(viewedMember.name !== BUDDY && !helped ? { onEditLook: () => openLook(viewedMember.name) } : {})}
-          {...(viewedMember.name === BUDDY && !helped ? { onEditCharacter: () => setStudio({ open: true, editing: activeCharacter ?? null }) } : {})}
+          specialist={viewedCharacter ? null : specialistPanel}
+          customMember={viewedCharacter}
+          {...(viewedCharacter && !helped && canCustomMemberWork(viewedCharacter)
+            ? {
+                onUpdateCustomPower: async (power, answer) => {
+                  const updated = await updateCharacterPower(charShop, viewedCharacter.id, power, answer);
+                  if (!updated.ok) return { ok: false, error: t("powers.notChanged") };
+                  return { ok: true, never: updated.character.neverPowers ?? [] };
+                },
+              }
+            : {})}
+          {...(!viewedCharacter && effectiveViewedMember.name !== BUDDY && !helped ? { onEditLook: () => openLook(effectiveViewedMember.name) } : {})}
+          {...(viewedCharacter && !helped
+            ? { onEditCharacter: () => setStudio({ open: true, editing: viewedCharacter }) }
+            : !viewedCharacter && effectiveViewedMember.name === BUDDY && !helped
+              ? { onEditCharacter: () => setStudio({ open: true, editing: activeCharacter ?? null }) }
+              : {})}
         />
       ) : (
         <TeamView
@@ -1224,6 +1288,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
             setAdding(null);
             setStudio({ open: true, editing: null });
           }}
+          onCreateFromSentence={helped ? undefined : (sentence) => {
+            setAdding(null);
+            setFromSentence({ open: true, initial: sentence });
+          }}
           // The team as the runtime has it the moment the member is on it, which is before the rename that may follow: a Pause or Resume
           // that answers while the rename is awaited then stands, and this older team does not put it back (CodeRabbit, 5 Dec 2026).
           onTeam={settled}
@@ -1249,6 +1317,18 @@ function ShopTeam({ shop }: { shop: string | null }) {
               setLaterAdded((prev) => new Set([...prev, name]));
               sayToast(t("team.add.later", { name: displayName }));
             }
+          }}
+        />
+      )}
+      {fromSentence.open && !helped && (
+        <AddFromSentence
+          shopId={charShop}
+          existingNames={[...rows.map((r) => r.displayName), ...characters.map((c) => c.name)]}
+          initialSentence={fromSentence.initial}
+          onClose={() => setFromSentence({ open: false, initial: "" })}
+          onCreated={(created) => {
+            setFromSentence({ open: false, initial: "" });
+            setViewing(created.id);
           }}
         />
       )}

@@ -145,6 +145,7 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "team.member_resumed": (entry) => `resumed ${entry.subject.memberId ?? "a member"}`,
   "team.character_saved": (entry) => `saved character ${entry.subject.memberId ?? "a character"}`,
   "team.character_removed": (entry) => `removed character ${entry.subject.memberId ?? "a character"}`,
+  "team.power_changed": (entry) => `changed a power for ${entry.subject.memberId ?? "a member"}`,
   "template.applied": () => "set the workspace up from a template",
   "question.answered": () => "recorded the owner's answer to a first-week question",
   // The owner's people (docs/people.md). The log holds ids only, so a name comes from the people list when it has one.

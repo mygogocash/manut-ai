@@ -34,8 +34,9 @@
 /// 4. How the job ended, written on the run with its audit entry.
 
 import { inNightWindow, type StandingAllowance } from "@manut/approval-core";
-import { isCharacterId } from "@manut/character-agents";
+import { isCharacterId, proposeMemberFromSentence } from "@manut/character-agents";
 import { maskSecrets } from "@manut/mask-secrets";
+import { capabilitiesForJobKind, parseWriteChoice } from "@manut/member-grants";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
 import { notUsedReason, type Fact, type NotUsedReason } from "@manut/shop-memory";
 import { appendAudit, type AuditActor } from "./audit-log";
@@ -145,6 +146,7 @@ const SESSION_ROUTES = new Set(["GET /v1/routines", "GET /v1/routines/runs", "PO
   "GET /v1/team/face", "POST /v1/routines/allowance", "POST /v1/routines/run",
   "POST /v1/routines/allowance/revoke", "POST /v1/routines/allowance/decline",
   "GET /v1/team/characters", "POST /v1/team/characters", "PATCH /v1/team/characters", "DELETE /v1/team/characters",
+  "GET /v1/team/powers", "POST /v1/team/powers", "POST /v1/team/members/propose",
   ...Object.keys(MEMBER_ROUTES)]);
 
 /// The owner's three removal steps and the exact fields each takes (item 238b, docs/connected-writes.md, 2). The shop and
@@ -196,6 +198,12 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (route === "GET /v1/team/face") return readFace(env, tenant, url.searchParams.get("member"));
   if (path === "/v1/team/characters") {
     return handleCharactersRoute(request, url, env, tenant, body, ownerActor(caller));
+  }
+  if (path === "/v1/team/powers") {
+    return handleTeamPowersRoute(request, url, env, tenant, body, ownerActor(caller));
+  }
+  if (route === "POST /v1/team/members/propose") {
+    return handleProposeMemberRoute(env, tenant, body);
   }
   if (route === "GET /v1/routines/runs") return listRoutineRuns(env, tenant, url.searchParams.get("routineId"));
   if (!body) return listRoutines(env, tenant, true);
@@ -533,6 +541,95 @@ async function handleCharactersRoute(
   }
   const answer = await response.json().catch(() => null);
   return answer ? json(answer, response.status) : json({ error: "routines_unavailable" }, 503);
+}
+
+/// `GET /v1/team/powers?member=` and `POST /v1/team/powers` with exact `{ member, power, answer }` (items 386a/386b).
+/// Owner-only (enforced by `routinesRoute`), tenant-scoped, and strictly fail-closed: only `"ask"` or `"never"` is
+/// accepted for write powers, never `"allowed"`.
+async function handleTeamPowersRoute(
+  request: Request,
+  url: URL,
+  env: RoutineEnv,
+  tenant: string,
+  body: Record<string, unknown> | null,
+  actor: AuditActor,
+): Promise<Response> {
+  const answer = (data: unknown, status = 200) =>
+    Response.json(data, { status, headers: { "cache-control": "no-store" } });
+  if (request.method === "GET") {
+    const member = url.searchParams.get("member") ?? "";
+    if (!isTeamMember(member) && !isCharacterId(member)) return answer({ error: "not_found" }, 404);
+    try {
+      const response = await tenantCall(
+        env,
+        tenant,
+        `/routines/team/powers?tenant=${enc(tenant)}&member=${enc(member)}`,
+      );
+      if (![200, 404, 503].includes(response.status)) {
+        await response.body?.cancel();
+        return answer({ error: "powers_unavailable" }, 503);
+      }
+      const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      return data ? answer(data, response.status) : answer({ error: "powers_unavailable" }, 503);
+    } catch {
+      return answer({ error: "powers_unavailable" }, 503);
+    }
+  }
+  if (!body || !hasExactly(body, ["member", "power", "answer"])) return answer({ error: "invalid_request" }, 400);
+  if (
+    typeof body.member !== "string" ||
+    (!isTeamMember(body.member) && !isCharacterId(body.member)) ||
+    typeof body.power !== "string" ||
+    body.power.length === 0 ||
+    body.power.length > 64
+  ) {
+    return answer({ error: "invalid_request" }, 400);
+  }
+  const choice = parseWriteChoice(body.answer);
+  if (choice === null) return answer({ error: "not_offered" }, 400);
+  const response = await routineWrite(env, tenant, "/routines/team/powers", {
+    member: body.member,
+    power: body.power,
+    answer: choice,
+    nowMs: Date.now(),
+    actor,
+  });
+  if (!response || ![200, 400, 404, 503].includes(response.status)) {
+    await response?.body?.cancel();
+    return answer({ error: "powers_unavailable" }, 503);
+  }
+  const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  return data ? answer(data, response.status) : answer({ error: "powers_unavailable" }, 503);
+}
+
+/// `POST /v1/team/members/propose` with exact `{ sentence }` (item 386b): owner-only preview that shapes a single sentence
+/// into a structured member proposal grounded in real worker jobs with conservative `ask`/`never` powers. Never persists
+/// anything; the owner reviews and confirms separately through `POST /v1/team/characters`.
+async function handleProposeMemberRoute(
+  env: RoutineEnv,
+  tenant: string,
+  body: Record<string, unknown> | null,
+): Promise<Response> {
+  const answer = (data: unknown, status = 200) =>
+    Response.json(data, { status, headers: { "cache-control": "no-store" } });
+  if (!body || !hasExactly(body, ["sentence"]) || typeof body.sentence !== "string") {
+    return answer({ error: "invalid_request" }, 400);
+  }
+  const routines = await readRoutines(env, tenant);
+  if (!routines) return answer({ error: "routines_unavailable" }, 503);
+  const existingNames = [
+    ...Object.values(routines.team.names ?? {}).filter((n): n is string => typeof n === "string" && n.length > 0),
+    ...(routines.team.characters ?? []).map((c) => c.name),
+    "Nam",
+    "Pim",
+    "Ton",
+    "Kit",
+    "Manut",
+  ];
+  const proposed = proposeMemberFromSentence({ sentence: body.sentence, existingNames });
+  if (!proposed.ok) return answer({ error: proposed.reason }, 400);
+  const capabilities = proposed.proposal.jobKind ? capabilitiesForJobKind(proposed.proposal.jobKind) : [];
+  return answer({ proposal: { ...proposed.proposal, capabilities } }, 200);
 }
 
 /// `GET /v1/team/face?member=` answers `{ rev, data }`, or 404 `not_found` for a member with no face. A member's picture is the

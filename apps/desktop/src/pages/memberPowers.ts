@@ -10,10 +10,14 @@ import {
   DEFAULT_ROSTER,
   MAX_NEVER_POWERS,
   WRITE_CHOICES,
+  capabilitiesForJobKind,
   memberPowerStates,
+  mergeCharacterPowersToNever,
   neverOf,
   offeredChoices,
+  rosterMemberForCustom,
   type Capability,
+  type CustomMemberJobKind,
   type PowerAnswer,
   type WriteChoice,
 } from "@manut/member-grants";
@@ -173,6 +177,39 @@ export function memberPowerRowsFromBase(
         answer,
         choices: isRead ? [] : WRITE_CHOICES,
         hasControl: !isRead,
+      },
+    ];
+  });
+}
+
+/** Plain-sentence power rows for a custom working member (item 386b), grounded strictly in `capabilitiesForJobKind`.
+ *  Writes offer ONLY `["ask", "never"]`, reads offer zero controls (`[]`), and talk-only members have zero rows. */
+export function customMemberPowerRows(
+  memberId: string,
+  displayName: string,
+  jobKind: CustomMemberJobKind | null | undefined,
+  powers: { readonly externalWrites: WriteChoice; readonly shellCommands: WriteChoice; readonly spendMoney: WriteChoice },
+  neverOverride?: readonly string[],
+): MemberPowerRow[] {
+  if (!jobKind) return [];
+  const caps = capabilitiesForJobKind(jobKind);
+  const effectiveNever =
+    neverOverride !== undefined ? [...neverOf({ never: neverOverride })] : [...mergeCharacterPowersToNever(caps, powers)];
+  const customRoster = [rosterMemberForCustom({ id: memberId, jobKind })];
+  return memberPowerStates(memberId, { never: effectiveNever }, customRoster).flatMap((state) => {
+    const word = powerWords(state.capability.id);
+    const sentence = powerSentence(state.capability.id, state.answer, displayName);
+    if (!word || !sentence) return [];
+    const choices = offeredChoices(state.capability);
+    return [
+      {
+        id: state.capability.id,
+        access: state.capability.access,
+        label: t(word),
+        sentence,
+        answer: state.answer,
+        choices,
+        hasControl: choices.length > 0,
       },
     ];
   });

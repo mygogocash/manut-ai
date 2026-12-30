@@ -10,6 +10,12 @@ export type WriteChoice = "ask" | "never";
 /// The exact choices offered for any write power, in display order: Asks first and Never, never Allowed.
 export const WRITE_CHOICES: readonly WriteChoice[] = Object.freeze(["ask", "never"]);
 
+/// Parses a write power choice strictly as `"ask"` or `"never"`. Anything else — including `"allowed"` or `"auto"` —
+/// returns `null` so callers fail closed before mutating state.
+export function parseWriteChoice(raw: unknown): WriteChoice | null {
+  return raw === "ask" || raw === "never" ? raw : null;
+}
+
 /// The capabilities of one member, in the order the roster lists them; none for a member the roster does not have.
 export function powersOf(member: string, roster: Roster = DEFAULT_ROSTER): readonly Capability[] {
   return roster.find((m) => m.id === member)?.capabilities ?? [];
@@ -118,4 +124,67 @@ export function withChoice(
   if (answer === "never") never.add(capability);
   else never.delete(capability);
   return { ok: true, choices: { never: who.capabilities.filter((x) => never.has(x.id)).map((x) => x.id) } };
+}
+
+/// Fail-closed reader for a member's stored `MemberChoices` record on the server (item 386b).
+/// - `undefined` means the owner has never stored overrides for this member yet (`{ never: [] }`, writes still ask).
+/// - Any malformed object, extra key (such as an injected `allowed` field), non-string entry, or list longer than
+///   `MAX_NEVER_POWERS` returns `{ ok: false }` so callers refuse execution rather than silently dropping `"never"` grants.
+export function parseStoredMemberChoices(
+  raw: unknown,
+): { readonly ok: true; readonly choices: MemberChoices } | { readonly ok: false } {
+  if (raw === undefined) return { ok: true, choices: { never: [] } };
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { ok: false };
+  const record = raw as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length !== 1 || keys[0] !== "never") return { ok: false };
+  const list = record.never;
+  if (!Array.isArray(list) || list.length > MAX_NEVER_POWERS) return { ok: false };
+  const seen = new Set<string>();
+  const never: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string" || item.length === 0 || item.length > 64) return { ok: false };
+    if (!seen.has(item)) {
+      seen.add(item);
+      never.push(item);
+    }
+  }
+  return { ok: true, choices: { never } };
+}
+
+/// Structured safety posture stored on a custom member profile: strictly `"ask"` or `"never"`, never `"allowed"`.
+export interface CustomMemberPowerFlags {
+  readonly externalWrites: WriteChoice;
+  readonly shellCommands: WriteChoice;
+  readonly spendMoney: WriteChoice;
+}
+
+/// Computes the fail-closed `never` capability set for a custom member from its declared capabilities, structured safety
+/// posture, and optional per-capability `never` overrides. Any unexpected/non-`"ask"` posture flag is treated as `"never"`.
+export function mergeCharacterPowersToNever(
+  capabilities: readonly Capability[],
+  powers: CustomMemberPowerFlags,
+  extraNever: readonly string[] = [],
+): readonly string[] {
+  const blocked = new Set<string>();
+  for (const id of extraNever) {
+    if (capabilities.some((c) => c.id === id && c.access === "write")) blocked.add(id);
+  }
+  for (const cap of capabilities) {
+    if (cap.access !== "write") continue;
+    if (
+      (cap.kind === "reply" ||
+        cap.kind === "public_post" ||
+        cap.kind === "message" ||
+        cap.kind === "payment_confirmation") &&
+      powers.externalWrites !== "ask"
+    ) {
+      blocked.add(cap.id);
+    } else if (cap.kind === "command" && powers.shellCommands !== "ask") {
+      blocked.add(cap.id);
+    } else if (cap.kind === "money" && powers.spendMoney !== "ask") {
+      blocked.add(cap.id);
+    }
+  }
+  return capabilities.filter((c) => c.access === "write" && blocked.has(c.id)).map((c) => c.id);
 }

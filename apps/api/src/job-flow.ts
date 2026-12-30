@@ -21,6 +21,7 @@
 /// own record lives in the task object.
 
 import type { ApprovalKind, ApprovalRecord, ApprovalRequest, DecideResult, Role, Standing } from "@manut/approval-core";
+import { canCustomMemberWork } from "@manut/member-grants";
 import { refuseMemberApproval } from "../../../packages/team-mail/src/service";
 import { APPROVAL_LINK_TTL_MS } from "./approval-link";
 import { appendAudit, type AuditActor, type AuditOutcome } from "./audit-log";
@@ -91,6 +92,9 @@ export type Job = {
   attemptId: string;
   /// The member the attempt was started for (the attempt's executor), which a pause of that member alone holds.
   executorId: string;
+  /// Optional custom workspace member id (`ch-...`, item 386b) running on this attempt so team pause and custom
+  /// member deletion hold/cancel it without conflating built-in member availability.
+  characterId?: string;
   /// Fences every later step: only the holder of this attempt can report, ask or finish in it.
   fence: string;
   /// The task's objective.
@@ -259,10 +263,20 @@ export async function workGate(env: Pick<TenantDataEnv, "TENANT">, tenant: strin
 /// (`member_off`, item 359b), the owner's pause of that member alone (`member_paused`), or null. Undefined when the
 /// shop's routines cannot be read, which starts and continues nothing, as a team the operator's start cannot read starts
 /// nothing (workers.ts).
-async function teamHold(env: Pick<TenantDataEnv, "TENANT">, tenant: string, member: string):
-  Promise<"team_paused" | "member_off" | "member_paused" | null | undefined> {
+async function teamHold(
+  env: Pick<TenantDataEnv, "TENANT">,
+  tenant: string,
+  member: string,
+  characterId?: string,
+): Promise<"team_paused" | "member_off" | "member_paused" | null | undefined> {
   const routines = await readRoutines(env, tenant);
-  return routines ? pauseHold(routines.team, member) : undefined;
+  if (!routines) return undefined;
+  if (characterId !== undefined) {
+    if (routines.team.paused) return "team_paused";
+    const found = (routines.team.characters ?? []).find((c) => c.id === characterId);
+    return found && canCustomMemberWork(found) ? null : "member_off";
+  }
+  return pauseHold(routines.team, member);
 }
 
 /// What a missing team read, a paused team, or a removed member means for one step of a running attempt (items 239 and
@@ -288,7 +302,7 @@ type PauseStep = "read" | "act" | "carry";
 const HELD = new Set(["waiting_for_owner", "approved_not_begun"]);
 async function pausedStop(env: JobFlowEnv, job: Job, step: PauseStep):
   Promise<{ ok: false; error: string; ended?: true } | null> {
-  const held = await teamHold(env, job.tenant, job.executorId);
+  const held = await teamHold(env, job.tenant, job.executorId, job.characterId);
   if (held === undefined) return { ok: false, error: "team_unavailable" };
   if (!held) return null;
   const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId,
@@ -320,7 +334,7 @@ async function remainingSatang(env: JobFlowEnv, tenant: string, nowMs: number): 
 /// `startedBy` as the one who started it: an operator through the console, or Manut AI's system (the default).
 export async function startAttempt(
   env: JobFlowEnv,
-  input: { tenant: string; taskId: string; executorId: string; maxActiveSeconds?: number; startedBy?: AuditActor;
+  input: { tenant: string; taskId: string; executorId: string; characterId?: string; maxActiveSeconds?: number; startedBy?: AuditActor;
     /// The owner's Try this step again (item 237o2): the claim is made only while `attemptId` is still the task's newest and
     /// taken by `press`, which the task object checks in the claim itself, and refuses `moved` otherwise.
     after?: { attemptId: string; press: string } },
@@ -332,7 +346,7 @@ export async function startAttempt(
   // Pause everyone starts nothing (item 239): not a routine's run, not the operator's, and not the next member a job is
   // passed on to, so a pass-on is a safe point where the job stops. Nothing is queued to start on resume either: a job a
   // pause stopped stays stopped, and one waiting for the owner waits on its own request, as it would without a pause.
-  const team = await teamHold(env, tenant, input.executorId);
+  const team = await teamHold(env, tenant, input.executorId, input.characterId);
   if (team === undefined) return { ok: false, status: 503, error: "team_unavailable" };
   if (team) return { ok: false, status: 409, error: team };
   const read = await taskCall(env, tenant, taskId, "/");
@@ -356,6 +370,7 @@ export async function startAttempt(
     taskId,
     attemptId: attempt.id,
     executorId: input.executorId,
+    ...(input.characterId !== undefined ? { characterId: input.characterId } : {}),
     fence: String(attempt.fence),
     goal: doc.objective,
     capSatang,

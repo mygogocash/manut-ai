@@ -17,6 +17,13 @@ export const MAX_CHARACTER_SKILL_CHARS = 80;
 export const MAX_CHARACTER_CONNECTORS = 16;
 export const MAX_CONNECTOR_LABEL_CHARS = 64;
 export const MAX_CHARACTER_MODEL_CHARS = 80;
+export const MAX_MEMBER_SENTENCE_CHARS = 240;
+export const MAX_CHARACTER_NEVER_POWERS = 32;
+
+/** Real worker job kinds a custom member may declare (matches `CUSTOM_MEMBER_JOB_KINDS` in `@manut/member-grants`).
+ *  Omitted for talk-only characters so the app never promises jobs a member cannot run. */
+export const CHARACTER_JOB_KINDS = ["reply", "post", "page", "price_sheet", "daily_summary"] as const;
+export type CharacterJobKind = (typeof CHARACTER_JOB_KINDS)[number];
 
 /** Matches minted character IDs (`ch-<slug>-<rand>`), safe for filenames and URL paths. */
 export const CHARACTER_ID_RE = /^ch-[a-z0-9][a-z0-9_-]{1,40}$/;
@@ -64,6 +71,12 @@ export interface CharacterProfile {
   readonly skills: readonly string[];
   readonly connectors: readonly CharacterConnectorRef[];
   readonly powers: CharacterPowers;
+  /** Optional real worker job this custom member can run (item 386b). Absent for talk-only characters. */
+  readonly jobKind?: CharacterJobKind;
+  /** Optional one-sentence brief the owner wrote when shaping this member, masked and fenced. */
+  readonly sentence?: string;
+  /** Optional write capability IDs explicitly set to `"never"` for this custom member's jobKind. */
+  readonly neverPowers?: readonly string[];
   readonly model?: string;
   readonly presetId?: string;
   readonly updatedAt: number;
@@ -86,6 +99,9 @@ export interface CharacterDraftInput {
   readonly skills: readonly string[];
   readonly connectors: readonly CharacterConnectorRef[];
   readonly powers?: Partial<CharacterPowers>;
+  readonly jobKind?: CharacterJobKind;
+  readonly sentence?: string;
+  readonly neverPowers?: readonly string[];
   readonly model?: string;
   readonly presetId?: string;
 }
@@ -101,6 +117,7 @@ export type CharacterRefusal =
   | "invalid_connector"
   | "secret_field_forbidden"
   | "invalid_power"
+  | "invalid_job_kind"
   | "weakens_approvals";
 
 export type CharacterValidation =
