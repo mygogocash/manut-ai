@@ -7,9 +7,9 @@
 // document (point 6: no `message` listener here).
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { getDraft, setDraft } from "../../app/drafts";
+import { getDraft, putWordsBack } from "../../app/drafts";
 import { t } from "../../i18n";
-import { maskSecrets } from "../../lib/secrets";
+import { maskSecrets, revealHidden } from "../../lib/secrets";
 import { handWords } from "../parts/boxWords";
 import { Icon } from "../../ui/icons";
 import { BOX_DEFAULT, DRAWING_SANDBOX, FAR_AWAY_PX, boxHeight, innerDoc, outerDoc, tooBig } from "./drawingDoc";
@@ -28,9 +28,15 @@ const MAX_DRAWING_SNIPPET = 240;
 
 const stripControls = (text: string): string => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
 
+function focusChatComposer(chatKey: string): void {
+  if (typeof document === "undefined") return;
+  const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(chatKey) : chatKey.replace(/["\\]/g, "\\$&");
+  document.querySelector<HTMLElement>(`[data-pane="${escaped}"] [data-testid="composer"]`)?.focus();
+}
+
 /** Build a bounded, secret-masked repair prompt for a drawing that could not be shown. Never sends automatically. */
 export function buildDrawingFixPrompt(opts: { reason: DrawingRefusalReason; by: string; code?: string }): string {
-  const who = maskSecrets(stripControls(opts.by).trim()) || "Manut";
+  const who = revealHidden(maskSecrets(stripControls(opts.by).trim())) || "Manut";
   const detail =
     opts.reason === "too_big"
       ? "The drawing is larger than 256 KB and could not be shown."
@@ -44,29 +50,47 @@ export function buildDrawingFixPrompt(opts: { reason: DrawingRefusalReason; by: 
     `Reason: ${detail}`,
   ];
   if (opts.reason !== "too_big" && opts.code) {
-    const cleaned = maskSecrets(stripControls(opts.code).trim());
+    const cleaned = revealHidden(maskSecrets(stripControls(opts.code))).trim();
     if (cleaned) {
       const excerpt = cleaned.length > MAX_DRAWING_SNIPPET ? `${cleaned.slice(0, MAX_DRAWING_SNIPPET - 1)}…` : cleaned;
       lines.push(`Excerpt:\n${excerpt}`);
     }
   }
-  const masked = maskSecrets(lines.join("\n"));
+  const masked = revealHidden(maskSecrets(stripControls(lines.join("\n"))));
   return masked.length > MAX_DRAWING_FIX_PROMPT ? `${masked.slice(0, MAX_DRAWING_FIX_PROMPT - 1)}…` : masked;
 }
 
-/** Put a masked fix prompt into the chat's message box for the person to review and send. Never sends automatically. */
+/** Put a masked, bounded fix prompt into the chat's message box for the person to review and send.
+ *  Preserves existing unmounted drafts whole via `putWordsBack` and focuses only this chat's composer when handed off.
+ *  Never sends automatically. */
 export function populateComposerWithFix(chatKey: string, prompt: string): boolean {
-  const safe = maskSecrets(prompt).trim();
-  if (!safe) return false;
+  const cleaned = revealHidden(maskSecrets(stripControls(prompt))).trim();
+  if (!cleaned) return false;
+  const safe = cleaned.length > MAX_DRAWING_FIX_PROMPT ? `${cleaned.slice(0, MAX_DRAWING_FIX_PROMPT - 1)}…` : cleaned;
   const handed = handWords(chatKey, [safe]);
   if (!handed) {
-    const existing = getDraft(chatKey);
-    setDraft(chatKey, existing ? `${safe}\n\n${existing}` : safe);
-  }
-  if (typeof document !== "undefined") {
-    document.querySelector<HTMLElement>('[data-testid="composer"]')?.focus();
+    putWordsBack(chatKey, [safe], getDraft(chatKey));
+  } else {
+    focusChatComposer(chatKey);
   }
   return handed;
+}
+
+function useDrawingTryFix(code: string, by: string, onTryFix?: (prompt: string) => void) {
+  const [draftedSeq, setDraftedSeq] = useState(0);
+  const chatKey = useContext(DrawingChatContext);
+  useEffect(() => setDraftedSeq(0), [code, chatKey]);
+  const canFix = Boolean(onTryFix || chatKey);
+  const tryFix = useCallback(
+    (reason: DrawingRefusalReason) => {
+      const prompt = buildDrawingFixPrompt({ reason, by, code });
+      if (onTryFix) onTryFix(prompt);
+      else if (chatKey) populateComposerWithFix(chatKey, prompt);
+      setDraftedSeq((n) => n + 1);
+    },
+    [by, chatKey, code, onTryFix],
+  );
+  return { canFix, draftedSeq, tryFix };
 }
 
 
@@ -82,17 +106,8 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 /** A code block that may be a drawing: the block as it was, then Show drawing (or why not), then the card once pressed. */
 export function DrawableCode({ code, by, onTryFix, children }: { code: string; by: string; onTryFix?: (prompt: string) => void; children: ReactNode }) {
   const [shown, setShown] = useState(false);
-  const [drafted, setDrafted] = useState(false);
-  const chatKey = useContext(DrawingChatContext);
+  const { canFix, draftedSeq, tryFix } = useDrawingTryFix(code, by, onTryFix);
   const big = tooBig(code);
-  useEffect(() => setDrafted(false), [code]);
-  const canFix = Boolean(onTryFix || chatKey);
-  const tryFix = (reason: DrawingRefusalReason) => {
-    const prompt = buildDrawingFixPrompt({ reason, by, code });
-    if (onTryFix) onTryFix(prompt);
-    else if (chatKey) populateComposerWithFix(chatKey, prompt);
-    setDrafted(true);
-  };
   return (
     <div className="dw-code" data-testid="drawing-code">
       {children}
@@ -103,20 +118,25 @@ export function DrawableCode({ code, by, onTryFix, children }: { code: string; b
               {t("dw.tooBig")}
             </span>
             {canFix && (
-              <button
-                type="button"
-                className="dw-btn"
-                title={t("dw.tryFixTip")}
-                onClick={() => tryFix("too_big")}
-                data-testid="drawing-try-fix"
-              >
-                {t("dw.tryFix")}
-              </button>
-            )}
-            {drafted && (
-              <span className="dw-why" role="status" data-testid="drawing-try-fix-ready">
-                {t("dw.tryFixReady")}
-              </span>
+              <>
+                <button
+                  type="button"
+                  className="dw-btn"
+                  title={t("dw.tryFixTip")}
+                  onClick={() => tryFix("too_big")}
+                  data-testid="drawing-try-fix"
+                >
+                  {t("dw.tryFix")}
+                </button>
+                <span
+                  className={draftedSeq > 0 ? "dw-why" : "k-vh"}
+                  role="status"
+                  aria-live="polite"
+                  data-testid={draftedSeq > 0 ? "drawing-try-fix-ready" : undefined}
+                >
+                  {draftedSeq > 0 ? <span key={draftedSeq}>{t("dw.tryFixReady")}</span> : null}
+                </span>
+              </>
             )}
           </>
         ) : (
@@ -164,24 +184,15 @@ function Frame({ doc, title, ratio, fill }: { doc: string; title: string; ratio:
  *  still card with Show when it is not live, or why it cannot be shown. */
 function DrawingCard({ code, by, onTryFix }: { code: string; by: string; onTryFix?: (prompt: string) => void }) {
   const id = useId();
-  const chatKey = useContext(DrawingChatContext);
   const title = t("dw.title", { name: by });
   const prepared = useMemo(() => prepareDrawing(code, { reduceMotion: prefersReducedMotion() }), [code]);
   const doc = useMemo(() => (prepared.ok ? outerDoc(innerDoc(prepared.parts), title) : null), [prepared, title]);
   const live = useLive(id);
   const [larger, setLarger] = useState(false);
-  const [drafted, setDrafted] = useState(false);
+  const { canFix, draftedSeq, tryFix } = useDrawingTryFix(code, by, onTryFix);
   const closeLarger = useCallback(() => setLarger(false), []);
   const ref = useRef<HTMLElement>(null);
   const largerButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => setDrafted(false), [code]);
-  const canFix = Boolean(onTryFix || chatKey);
-  const tryFix = (reason: DrawingRefusalReason) => {
-    const prompt = buildDrawingFixPrompt({ reason, by, code });
-    if (onTryFix) onTryFix(prompt);
-    else if (chatKey) populateComposerWithFix(chatKey, prompt);
-    setDrafted(true);
-  };
 
   // pressed Show: live at once; the card going (Hide, the answer leaving, the chat closing) gives its place back
   useEffect(() => {
@@ -231,9 +242,14 @@ function DrawingCard({ code, by, onTryFix }: { code: string; by: string; onTryFi
               </button>
             )}
           </div>
-          {drafted && (
-            <div className="dw-note" role="status" data-testid="drawing-try-fix-ready">
-              {t("dw.tryFixReady")}
+          {canFix && (
+            <div
+              className={draftedSeq > 0 ? "dw-note" : "k-vh"}
+              role="status"
+              aria-live="polite"
+              data-testid={draftedSeq > 0 ? "drawing-try-fix-ready" : undefined}
+            >
+              {draftedSeq > 0 ? <span key={draftedSeq}>{t("dw.tryFixReady")}</span> : null}
             </div>
           )}
         </>

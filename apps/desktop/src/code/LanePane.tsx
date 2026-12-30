@@ -19,9 +19,9 @@
 // board draws it, and the pane starts with its chips, as the board's does.
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
 import { Button, Chip } from "@manut/ui-kit";
-import { getDraft, setDraft } from "../app/drafts";
+import { getDraft, putWordsBack, setDraft } from "../app/drafts";
 import { draftGen } from "../app/draftScope";
-import { maskSecrets } from "../lib/secrets";
+import { maskSecrets, revealHidden } from "../lib/secrets";
 import { useLanePorts } from "../running/ports";
 import { SessionRunning } from "../running/SessionRunning";
 import { handWords } from "../chat/parts/boxWords";
@@ -60,7 +60,7 @@ import { useMovedVersion, withMoved } from "./secretMove";
 import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
 import { frameHere, framePlan } from "./previewFrame";
 import { useDesignPreview } from "./useDesignPreview";
-import { isLive, lastLines, previewSecrets, whyWords } from "./previewRun";
+import { isLive, previewSecrets, SHOWN, whyWords } from "./previewRun";
 import { openPreview, previewDisplayRun, readPreview, startPreview, stopPreview, usePreviewRecord, type PreviewRecord } from "./previewStore";
 import { chatScope } from "../chat/box/scope";
 import { withThrough } from "../chat/box/carry";
@@ -86,33 +86,77 @@ import {
 
 
 const VIEWS: readonly PaneView[] = ["diff", "preview", "tests", "files"];
+const MAX_FIX_LINE_CHARS = 240;
+
+const stripFixControls = (text: string): string => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
+
+/** Mask the full raw multi-line buffer BEFORE slicing (preserving multi-line PEM blocks and .netrc pairs),
+ *  strip C0/C1 control chars, reveal hidden/bidi characters, and bound per-line length. */
+function sanitizeMaskedLines(raw: string, maxLines: number, fromEnd: boolean): string[] {
+  const masked = revealHidden(maskSecrets(stripFixControls(raw)));
+  const nonEmpty = masked
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
+  const picked = fromEnd ? nonEmpty.slice(-maxLines) : nonEmpty.slice(0, maxLines);
+  return picked.map((line) => (line.length > MAX_FIX_LINE_CHARS ? `${line.slice(0, MAX_FIX_LINE_CHARS - 1)}…` : line));
+}
+
+function sanitizeFixLine(raw: string): string {
+  const clean = revealHidden(maskSecrets(stripFixControls(raw))).replace(/\r?\n+/g, " ").trim();
+  return clean.length > MAX_FIX_LINE_CHARS ? `${clean.slice(0, MAX_FIX_LINE_CHARS - 1)}…` : clean;
+}
+
+function focusChatComposer(chatKey: string): void {
+  if (typeof document === "undefined") return;
+  const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(chatKey) : chatKey.replace(/["\\]/g, "\\$&");
+  document.querySelector<HTMLElement>(`[data-pane="${escaped}"] [data-testid="composer"]`)?.focus();
+}
+
+/** Mask, sanitize, and cap a repair prompt, then place it into `chatKey`'s composer for user review.
+ *  Preserves existing unmounted drafts via `putWordsBack` and focuses only this chat's composer when handed off.
+ *  Never sends automatically. */
+export function applyLaneTryFix(chatKey: string, prompt: string): boolean {
+  const cleaned = revealHidden(maskSecrets(stripFixControls(prompt))).trim();
+  if (!cleaned) return false;
+  const safe = cleaned.length > MAX_REPAIR_PROMPT ? `${cleaned.slice(0, MAX_REPAIR_PROMPT - 1)}…` : cleaned;
+  const handed = handWords(chatKey, [safe]);
+  if (!handed) {
+    putWordsBack(chatKey, [safe], getDraft(chatKey));
+  } else {
+    focusChatComposer(chatKey);
+  }
+  return true;
+}
 
 /** Build a bounded, secret-masked repair prompt for a preview that failed to start or exited unexpectedly.
  *  Returns null when the preview is healthy or was stopped on purpose. Never sends automatically. */
 export function buildPreviewFixPrompt(record: PreviewRecord): string | null {
   const run = previewDisplayRun(record);
-  const failed = run.phase === "ended" || run.phase === "failed" || Boolean(record.readWhy) || record.openFailed;
+  const readFailed = !record.plan && Boolean(record.readWhy) && run.phase === "idle";
+  const openFailed = run.phase === "running" && Boolean(run.url) && record.openFailed;
+  const failed = run.phase === "ended" || run.phase === "failed" || readFailed || openFailed;
   if (!failed) return null;
-  const cmd = maskSecrets(run.label || (record.plan && !("none" in record.plan) ? record.plan.label : ""));
+  const cmd = sanitizeFixLine(run.label || (record.plan && !("none" in record.plan) ? record.plan.label : ""));
   const lines: string[] = ["Please help fix this preview failure:"];
   if (cmd) lines.push(`- Command: ${cmd}`);
   if (run.phase === "ended") {
     lines.push(run.code === null ? "- Status: Preview stopped unexpectedly." : `- Status: Preview exited with code ${run.code}.`);
   } else if (run.phase === "failed" && run.why) {
     const why = whyWords(run.why);
-    lines.push(`- Error: ${maskSecrets(t(why.key, why.vars))}`);
-  } else if (record.readWhy) {
+    lines.push(`- Error: ${sanitizeFixLine(t(why.key, why.vars))}`);
+  } else if (readFailed && record.readWhy) {
     const why = whyWords(record.readWhy);
-    lines.push(`- Error: ${maskSecrets(t(why.key, why.vars))}`);
-  } else if (record.openFailed) {
+    lines.push(`- Error: ${sanitizeFixLine(t(why.key, why.vars))}`);
+  } else if (openFailed) {
     lines.push("- Error: The browser could not open the preview address.");
   }
-  const tail = lastLines(run);
+  const tail = run.lines.length > 0 ? sanitizeMaskedLines(run.lines.join("\n"), SHOWN, true) : [];
   if (tail.length > 0) {
     lines.push("- Last output:");
-    for (const line of tail) lines.push(`  ${maskSecrets(line)}`);
+    for (const line of tail) lines.push(`  ${line}`);
   }
-  const masked = maskSecrets(lines.join("\n"));
+  const masked = revealHidden(maskSecrets(stripFixControls(lines.join("\n"))));
   return masked.length > MAX_REPAIR_PROMPT ? `${masked.slice(0, MAX_REPAIR_PROMPT - 1)}…` : masked;
 }
 
@@ -121,31 +165,33 @@ export function buildPreviewFixPrompt(record: PreviewRecord): string | null {
 export function buildTestFixPrompt(tests: LaneTests, laneLabel?: string): string | null {
   const last = tests.last;
   if (!last || last.tone !== "err") return null;
-  const heading = laneLabel
-    ? `Please help fix the failing tests in "${maskSecrets(laneLabel)}":`
+  const cleanLabel = laneLabel ? sanitizeFixLine(laneLabel) : "";
+  const heading = cleanLabel
+    ? `Please help fix the failing tests in "${cleanLabel}":`
     : "Please help fix the failing tests:";
   const lines: string[] = [heading];
-  if (last.command) lines.push(`- Command: ${maskSecrets(last.command)}`);
-  lines.push(`- Result: ${maskSecrets(t(last.say.key, last.say.vars))}`);
+  if (last.command) lines.push(`- Command: ${sanitizeFixLine(last.command)}`);
+  lines.push(`- Result: ${sanitizeFixLine(t(last.say.key, last.say.vars))}`);
   if (last.names.length > 0) {
-    lines.push("- Failing tests:");
-    for (const name of last.names.slice(0, 6)) lines.push(`  - ${maskSecrets(name)}`);
-  }
-  const wrongLines = (last.wrong ?? []).flatMap((w) => w.lines).slice(0, 6);
-  if (wrongLines.length > 0) {
-    lines.push("- Error details:");
-    for (const line of wrongLines) lines.push(`  ${maskSecrets(line)}`);
-  } else if (last.output) {
-    const tail = last.output
-      .split(/\r?\n/)
-      .filter((line) => line.trim().length > 0)
-      .slice(-6);
-    if (tail.length > 0) {
-      lines.push("- Output:");
-      for (const line of tail) lines.push(`  ${maskSecrets(line)}`);
+    const safeNames = sanitizeMaskedLines(last.names.join("\n"), 6, false);
+    if (safeNames.length > 0) {
+      lines.push("- Failing tests:");
+      for (const name of safeNames) lines.push(`  - ${name}`);
     }
   }
-  const masked = maskSecrets(lines.join("\n"));
+  const wrongRaw = (last.wrong ?? []).flatMap((w) => w.lines).join("\n");
+  const wrongLines = wrongRaw ? sanitizeMaskedLines(wrongRaw, 6, false) : [];
+  if (wrongLines.length > 0) {
+    lines.push("- Error details:");
+    for (const line of wrongLines) lines.push(`  ${line}`);
+  } else if (last.output) {
+    const tail = sanitizeMaskedLines(last.output, 6, true);
+    if (tail.length > 0) {
+      lines.push("- Output:");
+      for (const line of tail) lines.push(`  ${line}`);
+    }
+  }
+  const masked = revealHidden(maskSecrets(stripFixControls(lines.join("\n"))));
   return masked.length > MAX_REPAIR_PROMPT ? `${masked.slice(0, MAX_REPAIR_PROMPT - 1)}…` : masked;
 }
 
@@ -219,6 +265,8 @@ export interface LanePaneProps {
   onTryFix?: (prompt: string) => void;
   /** Which pane just added a Try fixing prompt to the message box. */
   tryFixReady?: "preview" | "tests" | null;
+  /** Monotonic click counter so repeated Try fixing clicks re-announce in the live status region. */
+  tryFixSeq?: number;
 }
 
 export interface TestRepairViewProps {
@@ -239,8 +287,8 @@ export interface TestRepairViewProps {
   onResetDraft: () => void;
 }
 
-function PreviewPane({ needs, asked, onAdd, preview, samples, onTryFix, tryFixReady }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview" | "samples" | "onTryFix" | "tryFixReady">) {
-  const fixPrompt = onTryFix ? buildPreviewFixPrompt(preview.record) : null;
+function PreviewPane({ needs, asked, onAdd, preview, samples, onTryFix, tryFixReady, tryFixSeq }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview" | "samples" | "onTryFix" | "tryFixReady" | "tryFixSeq">) {
+  const fixPrompt = preview.dir && onTryFix ? buildPreviewFixPrompt(preview.record) : null;
   return (
     <>
       <LanePreviewView {...preview} />
@@ -256,11 +304,14 @@ function PreviewPane({ needs, asked, onAdd, preview, samples, onTryFix, tryFixRe
               {t("lane.tryFix")}
             </Button>
           </div>
-          {tryFixReady === "preview" && (
-            <p className="mut lp-repair-note" role="status" data-testid="lane-preview-try-fix-ready">
-              {t("lane.tryFixReady")}
-            </p>
-          )}
+          <p
+            className={tryFixReady === "preview" ? "mut lp-repair-note" : "k-vh"}
+            role="status"
+            aria-live="polite"
+            data-testid={tryFixReady === "preview" ? "lane-preview-try-fix-ready" : undefined}
+          >
+            {tryFixReady === "preview" ? <span key={tryFixSeq ?? 0}>{t("lane.tryFixReady")}</span> : null}
+          </p>
         </div>
       )}
       {/* which secrets Kit's code reads, each on its sample unless the project keeps a real one in this Mac's keychain */}
@@ -398,7 +449,7 @@ function TestRepairControls({ repair, time }: { repair: TestRepairViewProps; tim
   );
 }
 
-function TestsPane({ tests, time, outputOpen, onOutputOpen, testRepair, onTryFix, tryFixReady }: { tests: LaneTests; time: (ms: number) => string; outputOpen: boolean; onOutputOpen: (open: boolean) => void; testRepair?: TestRepairViewProps; onTryFix?: (prompt: string) => void; tryFixReady?: "preview" | "tests" | null }) {
+function TestsPane({ tests, time, outputOpen, onOutputOpen, testRepair, onTryFix, tryFixReady, tryFixSeq }: { tests: LaneTests; time: (ms: number) => string; outputOpen: boolean; onOutputOpen: (open: boolean) => void; testRepair?: TestRepairViewProps; onTryFix?: (prompt: string) => void; tryFixReady?: "preview" | "tests" | null; tryFixSeq?: number }) {
   const { running, last, stale } = tests;
   const fixPrompt = onTryFix ? buildTestFixPrompt(tests, testRepair?.laneLabel) : null;
   if (!last && running.length === 0) {
@@ -501,21 +552,26 @@ function TestsPane({ tests, time, outputOpen, onOutputOpen, testRepair, onTryFix
             {last.replayed ? t("lane.pane.tests.atReplayed") : t("lane.pane.tests.at", { time: time(last.at) })}
           </div>
           {fixPrompt && onTryFix && (
-            <div className="lp-acts">
-              <Button
-                kind="secondary"
-                title={t("lane.tryFixTip")}
-                onClick={() => onTryFix(fixPrompt)}
-                testId="lane-tests-try-fix"
+            <>
+              <div className="lp-acts">
+                <Button
+                  kind="secondary"
+                  title={t("lane.tryFixTip")}
+                  onClick={() => onTryFix(fixPrompt)}
+                  testId="lane-tests-try-fix"
+                >
+                  {t("lane.tryFix")}
+                </Button>
+              </div>
+              <p
+                className={tryFixReady === "tests" ? "mut lp-repair-note" : "k-vh"}
+                role="status"
+                aria-live="polite"
+                data-testid={tryFixReady === "tests" ? "lane-tests-try-fix-ready" : undefined}
               >
-                {t("lane.tryFix")}
-              </Button>
-            </div>
-          )}
-          {fixPrompt && onTryFix && tryFixReady === "tests" && (
-            <p className="mut lp-repair-note" role="status" data-testid="lane-tests-try-fix-ready">
-              {t("lane.tryFixReady")}
-            </p>
+                {tryFixReady === "tests" ? <span key={tryFixSeq ?? 0}>{t("lane.tryFixReady")}</span> : null}
+              </p>
+            </>
           )}
         </div>
       )}
@@ -536,7 +592,7 @@ export function commitWordsFor(folder: string | null, host: CommitHost, on: bool
   return folder && on ? (files) => <CommitWords key={folder} host={host} worktree={folder} files={files} /> : undefined;
 }
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings, hintShown = true, onHintClose, revision, reviewBatch, testRepair, onTryFix, tryFixReady = null }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings, hintShown = true, onHintClose, revision, reviewBatch, testRepair, onTryFix, tryFixReady = null, tryFixSeq = 0 }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -576,9 +632,9 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
       )}
       <div className="lp-view" data-testid={`lane-view-${view}`}>
         {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} commitWords={commitWords} />}
-        {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} samples={samples} onTryFix={onTryFix} tryFixReady={tryFixReady} />}
+        {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} samples={samples} onTryFix={onTryFix} tryFixReady={tryFixReady} tryFixSeq={tryFixSeq} />}
         {view === "files" && filePane}
-        {view === "tests" && <TestsPane tests={tests} time={time} outputOpen={outputOpen} onOutputOpen={onOutputOpen} testRepair={testRepair} onTryFix={onTryFix} tryFixReady={tryFixReady} />}
+        {view === "tests" && <TestsPane tests={tests} time={time} outputOpen={outputOpen} onOutputOpen={onOutputOpen} testRepair={testRepair} onTryFix={onTryFix} tryFixReady={tryFixReady} tryFixSeq={tryFixSeq} />}
       </div>
       {reviewBatch}
     </aside>
@@ -786,7 +842,7 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   const [rerunError, setRerunError] = useState("");
   const [openSourceError, setOpenSourceError] = useState("");
   const [draftApplied, setDraftApplied] = useState(false);
-  const [tryFixReady, setTryFixReady] = useState<"preview" | "tests" | null>(null);
+  const [tryFixState, setTryFixState] = useState<{ pane: "preview" | "tests"; seq: number } | null>(null);
   const repairGenRef = useRef(0);
   useEffect(() => {
     repairGenRef.current += 1;
@@ -794,9 +850,15 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
     setRerunError("");
     setOpenSourceError("");
     setDraftApplied(false);
-    setTryFixReady(null);
+    setTryFixState(null);
   }, [chatKey]);
   const lastTest = testsSnap.last;
+  useEffect(() => {
+    setTryFixState((cur) => (cur?.pane === "preview" ? null : cur));
+  }, [record.run.since, record.run.phase, record.readWhy, record.openFailed]);
+  useEffect(() => {
+    setTryFixState((cur) => (cur?.pane === "tests" ? null : cur));
+  }, [lastTest?.at, lastTest?.tone]);
   const lastSummary = lastTest ? t(lastTest.say.key, lastTest.say.vars) : "";
   const { failed: folderFailed, settled: folderSettled } = folderRead;
   const repairSignal = useMemo(
@@ -949,18 +1011,12 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       revision={currentRev}
       reviewBatch={<ReviewNotesBatch chatKey={chatKey} targetLabel={targetLabel} targetScope={targetScope} currentRev={currentRev} />}
       testRepair={testRepairProps}
-      tryFixReady={tryFixReady}
+      tryFixReady={tryFixState?.pane ?? null}
+      tryFixSeq={tryFixState?.seq ?? 0}
       onTryFix={(prompt) => {
-        const safe = maskSecrets(prompt).trim();
-        if (!safe) return;
-        if (!handWords(chatKey, [safe])) {
-          const cur = getDraft(chatKey);
-          setDraft(chatKey, cur ? `${safe}\n\n${cur}` : safe);
-        }
-        setTryFixReady(view === "preview" ? "preview" : "tests");
-        if (typeof document !== "undefined") {
-          document.querySelector<HTMLElement>('[data-testid="composer"]')?.focus();
-        }
+        if (!applyLaneTryFix(chatKey, prompt)) return;
+        const pane = view === "preview" ? "preview" : "tests";
+        setTryFixState((cur) => ({ pane, seq: (cur?.seq ?? 0) + 1 }));
       }}
     />
   );

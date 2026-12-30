@@ -13,7 +13,7 @@
 // A drag shows each stop it crosses (the title follows, and each crossing ticks with item 131's effort sound) and sends
 // the level it lets go on, once, so an agent is not sent every level the knob passed over. A click sends the stop
 // clicked, a key the stop it moves to (and ticks for it).
-import { useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import "./effort.css";
 import { ChevronRight, Icon, ModelIcon } from "../../ui";
 import { t } from "../../i18n";
@@ -51,15 +51,21 @@ export function EffortCard(p: EffortCardProps) {
   const hintId = useId();
   const noneId = useId();
   const lockedWhyId = useId();
+  const levelsKey = p.levels.join("\u0000");
+  useEffect(() => {
+    setPreview(null);
+  }, [levelsKey]);
   const count = p.levels.length;
-  const resting = restingIndex(p.levels, p.level);
-  const shown = preview ?? resting;
-  const title = count ? effortTitle(p.levels[shown]) : t("ef.standard");
-  const top = isTop(shown, count);
+  const resting = count > 0 ? Math.min(Math.max(restingIndex(p.levels, p.level), 0), count - 1) : 0;
+  const shown = count > 0 ? Math.min(Math.max(preview ?? resting, 0), count - 1) : -1;
+  const shownLevel = shown >= 0 ? p.levels[shown] : "";
+  const title = count > 0 ? effortTitle(shownLevel) : t("ef.standard");
+  const hintKey = count > 0 ? effortHintKey(shownLevel) : null;
+  const top = count > 0 && isTop(shown, count);
   const style = { "--ef-brand": p.brand ?? "var(--ink)" } as CSSProperties;
   const resetWhy = !count ? t("ef.why.noLevels") : !p.canPick ? t("ef.why.cannotPick") : undefined;
   const resetDescribedBy = !count ? noneId : !p.canPick ? lockedWhyId : undefined;
-  const sliderDescribedBy = [hintId, !p.canPick ? lockedWhyId : ""].filter(Boolean).join(" ");
+  const sliderDescribedBy = [hintKey ? hintId : "", !p.canPick ? lockedWhyId : ""].filter(Boolean).join(" ");
   return (
     <div className="ef-card" style={style} data-top={top || undefined} data-brand={p.brand ? "colour" : "ink"} data-testid="effort-card">
       <div className="ef-head">
@@ -96,12 +102,16 @@ export function EffortCard(p: EffortCardProps) {
             disabled={!p.canPick}
             describedBy={sliderDescribedBy}
             onPreview={setPreview}
-            onPick={(i) => p.onLevel(p.levels[i])}
+            onPick={(i) => {
+              if (i >= 0 && i < p.levels.length) p.onLevel(p.levels[i]);
+            }}
             sliderRef={p.sliderRef}
           />
-          <p className="ef-rl" id={hintId} data-testid="effort-hint">
-            {t(effortHintKey(p.levels[shown]))}
-          </p>
+          {hintKey && (
+            <p className="ef-rl" id={hintId} data-testid="effort-hint">
+              {t(hintKey)}
+            </p>
+          )}
           {!p.canPick && (
             <p className="ef-rl" id={lockedWhyId} data-testid="effort-disabled-why">
               {t("ef.why.cannotPick")}
@@ -110,7 +120,7 @@ export function EffortCard(p: EffortCardProps) {
         </>
       ) : (
         <div className="ef-none" id={noneId} data-testid="effort-none">
-          {p.empty}
+          {p.empty || t("ef.why.noLevels")}
         </div>
       )}
       {p.ultrathink && p.ultrathink.row.kind !== "hidden" && <UltrathinkLine row={p.ultrathink.row} onChange={p.ultrathink.onChange} />}
@@ -150,6 +160,12 @@ function EffortSlider({
   const [moving, setMoving] = useState(false);
   // the drag under way: the stop under the pointer, which ticks as the knob crosses into it (effort.ts)
   const drag = useRef<ReturnType<typeof stopTracker> | null>(null);
+  const levelsKey = levels.join("\u0000");
+  useEffect(() => {
+    drag.current = null;
+    setHeld(null);
+    setMoving(false);
+  }, [levelsKey]);
   const at = (e: PointerEvent) => {
     const r = track.current?.getBoundingClientRect();
     return r ? pointerFraction(e.clientX - r.left, r.width) : stopFraction(index, count);
@@ -175,7 +191,11 @@ function EffortSlider({
     // keep the knob's own focus ring off the text and take the keys from here on
     e.preventDefault();
     e.currentTarget.focus();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      /* synthetic or already-ended pointer */
+    }
     drag.current = stopTracker(index, count);
     follow(at(e));
   };

@@ -23,7 +23,15 @@ describe("the title words", () => {
     expect(CLAUDE.map(effortTitle)).toEqual(["Low effort", "Medium effort", "High effort", "Extra High effort", "Max effort"]);
     expect(["none", "minimal", "ultra", "extra-high"].map(effortTitle)).toEqual(["No effort", "Minimal effort", "Ultra effort", "Extra High effort"]);
     expect(effortTitle("")).toBe("Default effort");
+    expect(effortTitle("effort")).toBe("Default effort");
     expect(effortTitle("Low effort")).toBe("Low effort");
+    expect(effortTitle("Xhigh effort")).toBe("Extra High effort");
+    expect(effortTitle("xhigh effort")).toBe("Extra High effort");
+    expect(effortTitle("none effort")).toBe("No effort");
+    expect(effortTitle("No effort")).toBe("No effort");
+    for (const lv of [...CLAUDE, "none", "minimal", "ultra", "extra-high", ""]) {
+      expect(effortTitle(effortTitle(lv)), lv).toBe(effortTitle(lv));
+    }
   });
 
   it("stay in English in every language, as the agent's own setting names do", () => {
@@ -33,15 +41,25 @@ describe("the title words", () => {
     }
   });
 
-  it("maps each level to a plain hint explaining speed, depth, and usage", () => {
+  it("maps each known level to a plain hint and returns null for unknown levels", () => {
     expect(effortHintKey("none")).toBe("ef.hint.none");
     expect(effortHintKey("minimal")).toBe("ef.hint.low");
     expect(effortHintKey("low")).toBe("ef.hint.low");
     expect(effortHintKey("medium")).toBe("ef.hint.medium");
     expect(effortHintKey("high")).toBe("ef.hint.high");
     expect(effortHintKey("xhigh")).toBe("ef.hint.high");
+    expect(effortHintKey("Xhigh effort")).toBe("ef.hint.high");
     expect(effortHintKey("max")).toBe("ef.hint.max");
     expect(effortHintKey("ultra")).toBe("ef.hint.max");
+    expect(effortHintKey("turbo")).toBeNull();
+    expect(effortHintKey("")).toBeNull();
+  });
+
+  it("uses one consistent plain Thai word across all four effort hint stops", () => {
+    for (const k of ["ef.hint.low", "ef.hint.medium", "ef.hint.high", "ef.hint.max"] as const) {
+      expect(DICT.th[k], k).toContain("โควตา");
+      expect(DICT.th[k], k).not.toContain("ลิมิต");
+    }
   });
 });
 
@@ -262,13 +280,23 @@ describe("the card", () => {
     expect(card({ level: "" })).toMatch(/data-testid="effort-level"[^>]*>Medium effort</);
   });
 
-  it("with no levels: Standard, the reason in the slider's place, and disabled Reset described by why", () => {
+  it("with no levels: Standard, the reason in the slider's place (with non-empty fallback), and disabled Reset described by why", () => {
     const html = card({ levels: [], level: "" });
     expect(html).toMatch(/data-testid="effort-level"[^>]*>Standard</);
     expect(html).toMatch(/data-testid="effort-none"[^>]*>nothing yet</);
     expect(html).not.toContain('role="slider"');
     expect(html).toMatch(/data-testid="effort-reset"[^>]*disabled|disabled[^>]*data-testid="effort-reset"/);
     expect(html).toMatch(/aria-describedby="[^"]+"[^>]*data-testid="effort-reset"|data-testid="effort-reset"[^>]*aria-describedby="[^"]+"/);
+
+    const blankEmpty = card({ levels: [], level: "", empty: "" });
+    expect(blankEmpty).toMatch(/data-testid="effort-none"[^>]*>Nothing to reset because this model has no thinking levels\.</);
+  });
+
+  it("omits effort-hint when an agent reports an unrecognized effort level", () => {
+    const html = card({ levels: ["turbo"], level: "turbo" });
+    expect(html).toMatch(/data-testid="effort-level"[^>]*>Turbo effort</);
+    expect(html).not.toContain('data-testid="effort-hint"');
+    expect(html).not.toMatch(/role="slider"[^>]*aria-describedby="/);
   });
 
   it("holds the slider while no level can be picked and shows a visible accessible reason", () => {

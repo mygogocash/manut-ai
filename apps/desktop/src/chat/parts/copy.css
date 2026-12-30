@@ -90,7 +90,11 @@
 }
 .msg-acts .msg-flip .msg-act:disabled {
   opacity: 0.4;
-  pointer-events: none;
+  cursor: default;
+}
+.msg-acts .msg-flip .msg-act:disabled:hover {
+  color: var(--muted);
+  background: transparent;
 }
 .msg-cost {
   margin-left: 6px;

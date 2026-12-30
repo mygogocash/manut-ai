@@ -10,7 +10,7 @@ import { markdownRenderer } from "../parts/Markdown";
 
 // Markdown loads its renderer on first use (item rfb3); these tests draw it at once, so it is loaded first.
 beforeAll(() => markdownRenderer.load());
-import { clearDrafts, getDraft } from "../../app/drafts";
+import { clearDrafts, draftLeftOut, getDraft, MAX_DRAFT, setDraft } from "../../app/drafts";
 import { LANGS, setLang, t } from "../../i18n";
 import { listenForWords } from "../parts/boxWords";
 import { Markdown } from "../parts/Markdown";
@@ -103,11 +103,22 @@ describe("user-gated Try fixing on failed drawings", () => {
     clearDrafts();
   });
 
-  it("masks secrets before building a drawing fix prompt and covers every refusal reason", () => {
+  it("masks secrets, multi-line PEM blocks, control chars, and bidi before building a drawing fix prompt", () => {
+    const pemBegin = ["-----BEGIN", "EC PRIVATE KEY-----"].join(" ");
+    const pemEnd = ["-----END", "EC PRIVATE KEY-----"].join(" ");
+    const pemLine = "MHcCAQEEIPayloadSecretBodyLine0123456789ABCDEF0123456789";
     for (const reason of ["too_big", "empty", "too_many", "unsafe"] as const) {
-      const prompt = buildDrawingFixPrompt({ reason, by: "Kami", code: `<svg data-token="${SECRET}"><script>alert(1)</script></svg>` });
+      const prompt = buildDrawingFixPrompt({
+        reason,
+        by: "Kami\u202E",
+        code: `<svg data-token="${SECRET}">\n${pemBegin}\n${pemLine}\n${pemEnd}\n<script>\x07alert(1)</script></svg>`,
+      });
       expect(prompt, reason).not.toContain(SECRET);
       expect(prompt, reason).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+      expect(prompt, reason).not.toContain(pemLine);
+      expect(prompt, reason).not.toContain("\x07");
+      expect(prompt, reason).not.toContain("\u202E");
+      expect(prompt, reason).toContain("U+202E");
       expect(prompt.length, reason).toBeGreaterThan(20);
       expect(prompt.length, reason).toBeLessThanOrEqual(800);
     }
@@ -140,11 +151,16 @@ describe("user-gated Try fixing on failed drawings", () => {
       stop();
     }
 
-    // Without a mounted box, falls back to the chat's draft while keeping existing typed text and masking secrets
-    const handedOff = populateComposerWithFix("kami", `Fix error with ${SECRET}`);
+    // Without a mounted box, falls back to putWordsBack preserving near-cap user draft whole while masking & capping
+    const longUserDraft = "M".repeat(MAX_DRAFT - 100);
+    const filler = "please inspect the refused drawing output. ".repeat(30);
+    setDraft("kami", longUserDraft);
+    const handedOff = populateComposerWithFix("kami", `Fix error with ${SECRET} and ${filler}`);
     expect(handedOff).toBe(false);
-    expect(getDraft("kami")).not.toContain(SECRET);
-    expect(getDraft("kami")).toContain("••••");
+    const saved = getDraft("kami");
+    expect(saved).not.toContain(SECRET);
+    expect(saved).toContain(longUserDraft);
+    expect(draftLeftOut("kami")).toBe(true);
   });
 
   it("speaks Try fixing in all five languages", () => {

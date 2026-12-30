@@ -83,9 +83,11 @@ export function SharingView(p: SharingViewProps) {
     <div className="st-page shr-page" data-testid="sharing-page">
       <div className="st-gh st-gh0 st-gh-title">{t("shr.page")}</div>
       <div className="st-note">{t("shr.intro")}</div>
-      <div className="st-note" data-testid="sharing-privacy-note">
-        {t("shr.privacyNote")}
-      </div>
+      {!p.off && (
+        <div className="st-note" data-testid="sharing-privacy-note">
+          {t("shr.privacyNote")}
+        </div>
+      )}
       {p.off ? (
         <div className="st-note" data-testid="sharing-off">
           <p>{t("shr.off")}</p>
