@@ -1,0 +1,65 @@
+import type { ReportArea, ReportStuckAt, ReportType } from "@manut/report-rules";
+
+/// Wording for the operator console's read-only problem reports list (`ReportsView.tsx`, item 402).
+export const reportsWords = {
+  nav: "Reports",
+  title: "Problem reports",
+  intro:
+    "Scrubbed problem reports sent from the app without sign-in, workspace id, device id, or IP address. " +
+    "Report texts are deleted after 90 days; aggregate counts stay.",
+  untrustedNotice:
+    "Reported text is untrusted plain data written by someone using the app. Read it as text only; nothing here " +
+    "runs a model, an agent, or an issue tracker.",
+  refresh: "Refresh",
+  loading: "Reading problem reports",
+  empty: "No problem reports have been received yet.",
+  emptyTextsOnly: "No active report texts in the last 90 days. Aggregate counts above remain.",
+  listLabel: "Problem reports",
+  countsHeading: "Summary counts",
+  totalLabel: "Total received",
+  byTypeHeading: "By type",
+  byAreaHeading: "By area",
+  byStuckAtHeading: "Where it got stuck",
+  expectedLabel: "Expected",
+  happenedLabel: "Happened",
+  workaroundLabel: "Workaround",
+  errorCodeLabel: "Error code",
+  appVersionLabel: "App version",
+  modelLabel: "Model",
+  none: "None",
+  older: "Show older reports",
+  loadingOlder: "Loading older reports",
+  anotherKey: "Enter another key",
+  tryAgain: "Try again",
+  unsupportedVersion: "A stored report uses a newer format version than this console knows how to read.",
+  typeLabels: {
+    cannot_do: "Cannot do it",
+    did_wrong: "Did it wrong",
+    unclear: "Unclear how to use",
+    explained_wrongly: "Explained wrongly",
+    other: "Other",
+  } satisfies Record<ReportType, string>,
+  areaLabels: {
+    returns_disputes: "Returns and disputes",
+    fees_profit: "Fees and real profit",
+    shipping: "Shipping",
+    platform_rules: "Platform rules and accounts",
+    back_office: "Back office",
+    stock_chat: "Stock and chat",
+    sales_drop: "Sales drop",
+    tax_invoices: "Tax and invoices",
+    packing_staff: "Packing staff",
+    other: "Other",
+  } satisfies Record<ReportArea, string>,
+  stuckAtLabels: {
+    chat: "Chat",
+    spreadsheet: "Spreadsheet",
+    google_sheets: "Google Sheets",
+    line: "LINE",
+    browser: "Browser",
+    photo: "Photo",
+    pdf: "PDF",
+    email: "Email",
+    other: "Other",
+  } satisfies Record<ReportStuckAt, string>,
+} as const;

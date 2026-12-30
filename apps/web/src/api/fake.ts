@@ -248,7 +248,7 @@ type FakeConnection = {
 function practiceFlags(): FeatureFlags {
   return { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
     officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false,
-    chatJobs: false, ownerLine: true, stripePayments: false };
+    chatJobs: false, ownerLine: true, stripePayments: false, reports: false };
 }
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };
 type FakeAction = Omit<ReplyAction, "approvalUrl" | "replyText"> & {
@@ -1592,6 +1592,37 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         const entries = older.slice(0, limit);
         const last = entries[entries.length - 1];
         return { tenant, entries, next: older.length > limit && last ? last.id : null, missed: null };
+      }),
+
+    listReports: (query = {}) =>
+      run(() => {
+        admin();
+        const limit = query.limit ?? 50;
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ApiError(400, "invalid_query");
+        const before = query.before;
+        if (before !== undefined && !/^\d{1,12}$/.test(before)) throw new ApiError(400, "invalid_query");
+        const beforeSeq = before !== undefined ? Number(before) : null;
+        const sample = practiceReports(now());
+        const filtered = sample.filter((item) => beforeSeq === null || item.seq < beforeSeq);
+        const items = filtered.slice(0, limit);
+        const last = items.at(-1);
+        const byType: Record<string, number> = {};
+        const byArea: Record<string, number> = {};
+        const byStuckAt: Record<string, number> = {};
+        const byDay: Record<string, number> = {};
+        for (const item of sample) {
+          byType[item.type] = (byType[item.type] ?? 0) + 1;
+          byArea[item.area] = (byArea[item.area] ?? 0) + 1;
+          byStuckAt[item.stuckAt] = (byStuckAt[item.stuckAt] ?? 0) + 1;
+          const day = item.receivedAt.slice(0, 10);
+          byDay[day] = (byDay[day] ?? 0) + 1;
+        }
+        return {
+          version: 1,
+          items,
+          counts: { version: 1, total: sample.length, byType, byArea, byStuckAt, byDay },
+          nextCursor: filtered.length > limit && last ? String(last.seq) : null,
+        };
       }),
 
     // As the API: any tenant, an empty memory for one the team was never told about, every fact (waiting ones
@@ -3370,6 +3401,46 @@ function questionView(question: FakeQuestion, facts: readonly Fact[]): ShopQuest
   const reason = fact ? shopMemory.notUsedReason(fact) : null;
   return { id: question.id, text: question.text,
     answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "", ...(reason ? { notUsed: reason } : {}) } };
+}
+
+function practiceReports(nowMs: number) {
+  const hour = 60 * 60 * 1000;
+  const r2At = nowMs - 2 * hour;
+  const r1At = nowMs - 26 * hour;
+  return [
+    {
+      version: 1,
+      seq: 2,
+      id: "rep_00000002_practice",
+      receivedAt: new Date(r2At).toISOString(),
+      receivedAtMs: r2At,
+      type: "did_wrong" as const,
+      area: "fees_profit" as const,
+      stuckAt: "spreadsheet" as const,
+      errorCode: "ERR_SHEET_PARSE",
+      appVersion: "2.0.0",
+      model: "claude-sonnet",
+      expected: "Expected fee deductions per order to match the exported sheet.",
+      happened: "One column of shipping rebates was counted twice.",
+      workaround: "Checked totals manually in the sheet.",
+    },
+    {
+      version: 1,
+      seq: 1,
+      id: "rep_00000001_practice",
+      receivedAt: new Date(r1At).toISOString(),
+      receivedAtMs: r1At,
+      type: "cannot_do" as const,
+      area: "shipping" as const,
+      stuckAt: "photo" as const,
+      errorCode: null,
+      appVersion: "2.0.0",
+      model: null,
+      expected: "Read tracking numbers from a batch of five parcel photos.",
+      happened: "Only two photos were read before it stopped.",
+      workaround: "Typed the remaining tracking numbers one by one.",
+    },
+  ];
 }
 
 /// The three shop templates as the API serves them from `@manut/shop-templates` (`GET /v1/admin/templates`), copied for

@@ -13,7 +13,7 @@ import { renderWithApi, stubApi } from "./helpers";
 
 const OFF: FeatureFlags = { officeCloud: false, officeRoutines: false, officeExternalWrites: false, officeInbound: false,
   officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false, chatJobs: false,
-  ownerLine: false, stripePayments: false };
+  ownerLine: false, stripePayments: false, reports: false };
 
 /// An API whose switches start as `start` and change as the API changes them. `reads.fail` makes every read from then on fail.
 function switchesApi(start: FeatureFlags = OFF, failWith?: unknown) {

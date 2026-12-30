@@ -5588,3 +5588,26 @@ desktop makes the card through `createRoutine`, which alone decides whether the 
 Add this routine, through `POST /v1/routines`. A call the provider answered is charged like any other, unclear or not. A
 provider failure is 502 or 503 `provider_error` with `retryable`, as for the whole answer. The same rate limit
 (`CHAT_LIMITER`) counts every try while on.
+
+### Problem reports to the Manut team (items 401 and 402)
+
+Built switched off (`reports` flag in `PUT /v1/admin/flags`, default `REPORTS_ENABLED` unset in every environment; pinned
+by `apps/api/scripts/one-origin-contract.mjs`). `GET /v1/health` exposes `"reports": "on" | "off"` alongside `relay`
+and `hooks` so the desktop app hides the Settings section, search entries, and chat offer while the server switch is off.
+
+- **`POST /v1/reports`** (unauthenticated; `REPORT_LIMITER` enforces 5 requests per 60 seconds per IPv4 or IPv6 `/64`
+  source group before the body or switch is read). While `reports` is off, answers `404 { "error": "not_found" }` and
+  stores nothing. While on, accepts `application/json` bodies up to 4 KB (`415` / `413` otherwise) matching the exact v1
+  `@manut/report-rules` contract (`version: 1`, optional random per-submission `reportId` matching `rep_<32-hex>` for
+  retry deduplication, closed-list `type`, `area`, `stuckAt`, optional scrubbed `errorCode`, `appVersion`, optional
+  allowlisted known `model`, and `expected` / `happened` / `workaround` up to 300 code points each). Re-scrubs before
+  storing in the dedicated `"reports"` `AuthObject` instance with a purely random id (`rep_<32-hex>`), no IP address,
+  workspace id, or device id. Answers `201 { "ok": true, "id": "rep_..." }` on first write (`200` with the original `id`
+  on a matching `reportId` retry without creating a duplicate or double-counting), or `429 { "error": "daily_limit_reached" }`
+  past the global 500-report daily cap. Stored text rows cap at 2,000 (oldest texts drop first; accepted limit monitored
+  via aggregate counts) and expire after 90 days while aggregate counts remain.
+- **`GET /v1/admin/reports`** (behind `adminGate`; query `?limit=1..100` and `?before=<seq>`). Prunes expired texts and
+  returns `200` with `cache-control: no-store`: `{ version: 1, items, counts, nextCursor }` newest-first.
+- **`POST /v1/admin/reports/prune`** (behind `adminGate`). Runs the 90-day text retention sweep (also invoked by the
+  daily `scheduled()` cron job with errors caught so a reports outage never interrupts morning LINE briefs) and answers
+  `200 { "ok": true, "pruned": <n> }`.

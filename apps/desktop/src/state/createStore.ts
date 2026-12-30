@@ -12,6 +12,7 @@ import { factTextRefusal, type MemoryFact } from "../runtime/memory";
 import { UNCONFIRMED } from "../runtime/opError";
 import { workspaceNameOf } from "../runtime/workspace";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
+import type { ShopPeople } from "../runtime/people";
 import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { dropRetryFilesForChat, dropRetryFilesForWorkspace, forgetRetryFiles, keepRetryFiles } from "../chat/parts/retryFiles";
@@ -332,6 +333,8 @@ export interface Actions {
   chatLinksList(): Promise<OpMap["chatLinks.list"]["result"]>;
   chatLinksCreate(ask: string): Promise<OpMap["chatLinks.create"]["result"]>;
   chatLinksStop(shop: string, id: string): Promise<OpMap["chatLinks.stop"]["result"]>;
+  /** Current workspace's people (owner, helpers, invites, away cover), read straight from the runtime and never cached in the store. */
+  peopleList(): Promise<ShopPeople>;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
@@ -2476,6 +2479,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     openActivity: () => dispatch({ type: "ui.activity" }),
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),
+    peopleList: () => bridge.request("people.list", {}),
     missionStop: (job) => bridge.request("jobs.stop", { job }),
     missionReplay: (job) => bridge.request("jobs.replay", { job }),
     missionActivity: () => bridge.request("activity.list", {}),

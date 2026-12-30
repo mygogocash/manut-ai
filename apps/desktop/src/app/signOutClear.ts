@@ -23,6 +23,7 @@ import { forgetDrafts } from "./drafts";
 import { forgetResumeDrafts } from "./resumeBoot";
 import { forgetStash } from "./stash";
 import { clearDisputeSessionState } from "../disputes/reminders";
+import { clearTeamReportsOnSignOut } from "../report/teamReportStore";
 
 /** Clears what was half done on this computer, in this order:
  *
@@ -63,6 +64,7 @@ export function clearHalfDone(store: { dispatch(a: { type: "drafts.cleared" }): 
   forgetWaiting();
   forgetResumeDrafts();
   clearDisputeSessionState();
+  clearTeamReportsOnSignOut();
   announceDraftGen();
 }
 
