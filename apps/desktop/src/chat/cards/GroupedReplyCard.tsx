@@ -499,7 +499,7 @@ export function GroupedReplyCard({
     for (const it of capped) {
       if (it.resolved || it.expired || !askOpen(chatItems, it)) continue;
       const local = batchRun.local.get(it.id);
-      if (!local || local.kind === "refused" || (local.kind === "changed" && stampChanged(seenMapRef.current.get(it.id) ?? stampOf(it), it))) {
+      if (!local || local.kind === "refused" || (local.kind === "changed" && stampChanged(seenMapRef.current.get(it.id) ?? stampOf(it, activeLang), it))) {
         shownFollowupRef.current.add(it.id);
       }
     }
