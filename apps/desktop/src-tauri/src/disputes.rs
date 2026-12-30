@@ -2497,12 +2497,21 @@ mod tests {
 
     #[test]
     fn sent_waiting_outcome_round_trips_without_closing_case_and_can_reopen() {
-        let home = tmp("sent-waiting");
-        let gate = owner_gate("shop-sw");
+        let home = scratch_home("sent-waiting");
+        let gate = owner_gate(&["shop-sw"]);
 
         let mut input = sample_input("SHP-WAIT-1");
         input.outcome = "sent_waiting".into();
-        let saved = save_case(&home, &gate, "shop-sw", "owner", input).unwrap();
+        let saved = save_case_in(
+            &home,
+            &gate,
+            SaveRequest {
+                workspace: "shop-sw".into(),
+                role: "owner".into(),
+                item: input,
+            },
+        )
+        .unwrap();
         assert_eq!(saved.outcome, "sent_waiting");
         assert_eq!(saved.outcome_at, None);
         assert_eq!(saved.retention_dismissed_at, None);
@@ -2511,14 +2520,32 @@ mod tests {
         let mut close_in = sample_input("SHP-WAIT-1");
         close_in.id = Some(saved.id.clone());
         close_in.outcome = "won".into();
-        let closed = save_case(&home, &gate, "shop-sw", "owner", close_in).unwrap();
+        let closed = save_case_in(
+            &home,
+            &gate,
+            SaveRequest {
+                workspace: "shop-sw".into(),
+                role: "owner".into(),
+                item: close_in,
+            },
+        )
+        .unwrap();
         assert_eq!(closed.outcome, "won");
         assert!(closed.outcome_at.is_some());
 
         let mut reopen_in = sample_input("SHP-WAIT-1");
         reopen_in.id = Some(saved.id.clone());
         reopen_in.outcome = "open".into();
-        let reopened = save_case(&home, &gate, "shop-sw", "owner", reopen_in).unwrap();
+        let reopened = save_case_in(
+            &home,
+            &gate,
+            SaveRequest {
+                workspace: "shop-sw".into(),
+                role: "owner".into(),
+                item: reopen_in,
+            },
+        )
+        .unwrap();
         assert_eq!(reopened.outcome, "open");
         assert_eq!(reopened.outcome_at, None);
 
