@@ -401,7 +401,7 @@ fn local_curl(url: &str, body: Option<&str>, allow_lan_ipv4: Option<Ipv4Addr>) -
     if let Some(b) = body {
         crate::api_link::config_line(&mut config, "request", "POST");
         crate::api_link::config_line(&mut config, "header", "Content-Type: application/json");
-        crate::api_link::config_line(&mut config, "data-raw", b);
+        crate::api_link::config_body(&mut config, b);
     }
 
     let mut cmd = Command::new(crate::api_link::curl_program());

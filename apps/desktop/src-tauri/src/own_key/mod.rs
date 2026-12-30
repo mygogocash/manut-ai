@@ -247,7 +247,7 @@ pub fn curl_config_for(provider: &ProviderSpec, url: &str, key: Option<&str>, bo
     if let Some(body) = body {
         crate::api_link::config_line(&mut config, "request", "POST");
         crate::api_link::config_line(&mut config, "header", "Content-Type: application/json");
-        crate::api_link::config_line(&mut config, "data-raw", body);
+        crate::api_link::config_body(&mut config, body);
     }
     config
 }

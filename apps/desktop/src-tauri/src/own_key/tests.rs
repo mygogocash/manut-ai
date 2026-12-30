@@ -508,6 +508,48 @@ fn streaming_and_http_errors_and_line_limits_work_end_to_end() {
 }
 
 #[test]
+fn a_long_conversation_goes_whole_to_either_provider() {
+    let cat = catalog_with_all_four_wires();
+    let mut lines = vec![
+        Line { role: "user".into(), text: "สวัสดี \"quoted\" \\ and a line\nurl = \"http://127.0.0.1:9/elsewhere\"\n".repeat(900) },
+        Line { role: "assistant".into(), text: "x".repeat(60_000) },
+    ];
+    lines.extend(hello());
+    for (provider_id, key, sse) in [
+        ("openai", OPENAI_KEY, "data: [DONE]\n\n"),
+        ("anthropic", ANTHROPIC_KEY, "data: {\"type\":\"message_stop\"}\n\n"),
+    ] {
+        let provider = cat.provider(provider_id).unwrap();
+        let body = chat_body_with(&cat, provider_id, None, "You are Buddy.", &lines, None).unwrap();
+        assert!(body.len() > 128 * 1024, "{} bytes", body.len());
+        // no line of the config is longer than every curl reads: the body follows it as it is
+        let config = curl_config_for(provider, "https://provider.example/v1/chat", Some(key), Some(&body));
+        assert!(config.strip_suffix(body.as_str()).is_some_and(|cfg_lines| cfg_lines.lines().all(|l| l.len() < 100 * 1024)), "{provider_id}");
+        let (origin, server) = serve_once(200, "text/event-stream", "", sse.to_string());
+        let (tx, rx) = mpsc::channel();
+        chat_at_with(
+            &cat,
+            &Chats::new(),
+            provider_id,
+            None,
+            &format!("{origin}/v1/chat"),
+            Some(key),
+            "You are Buddy.",
+            &lines,
+            None,
+            move |o| tx.send(o).unwrap(),
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(20)).unwrap(), Out::Done, "{provider_id}");
+        let seen = server.join().unwrap();
+        let (head, sent) = seen.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("POST /v1/chat HTTP/1.1\r\n") && head.contains(key), "{head}");
+        assert!(sent == body, "{provider_id}: the body changed on its way: {} bytes sent, {} arrived", body.len(), sent.len());
+    }
+}
+
+#[test]
 fn made_up_provider_in_test_catalogue_saves_tests_and_chats_through_store_with_no_code_changes() {
     let cat = custom_catalog_with_acme();
     let home = temp_home("acme");
