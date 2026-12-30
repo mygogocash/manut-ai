@@ -8,4 +8,7 @@ export const paste: Record<keyof typeof en, string> = {
   "paste.more": "외 {n}줄",
   "paste.ok": "붙여넣기",
   "paste.cancel": "취소",
+  "paste.chipName": "붙여넣은 텍스트",
+  "paste.chipNameN": "붙여넣은 텍스트 ({n})",
+  "paste.collapsed": "{name} 파일로 첨부했어요",
 };
