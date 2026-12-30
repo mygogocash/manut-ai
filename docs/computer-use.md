@@ -121,9 +121,11 @@ macOS never asked, and it could spend a yes the person gave for that chat's own 
 Reads (`room.rs` tests unless named):
 
 - Only apps the person allowed in this chat: the first look at an app is a card, and that permission lives in memory
-  only (ending when the chat or app closes) for up to 2 hours without use (`LOOK_IDLE_TTL`) and at most 24 hours since
-  granted (`LOOK_MAX_TTL`), whichever comes first, enforced against both wall-clock time (`SystemTime`) and a monotonic
-  clock (`Instant`) so whichever clock says the time is over wins
+  only (ending when the chat or app closes), holds at most 256 apps per room (`MAX_LOOK_GRANTS`, evicting the
+  least-recently-used grant and its cached look when a 257th app is approved even if neither time limit has expired),
+  and lasts for up to 2 hours without use (`LOOK_IDLE_TTL`) and at most 24 hours since granted (`LOOK_MAX_TTL`),
+  whichever comes first, enforced against both wall-clock time (`SystemTime`) and a monotonic clock (`Instant`) so
+  whichever clock says the time is over wins
   (`a_look_at_an_app_asks_once_per_chat_and_reads_only_what_was_allowed`,
   `look_permission_valid_within_2h_and_expires_at_exact_2h_idle`,
   `look_permission_active_use_refreshes_idle_but_cannot_bypass_24h_hard_cap`,
@@ -134,10 +136,12 @@ Reads (`room.rs` tests unless named):
   equality (`>= 2h` idle or `>= 24h` age on either clock) fails closed as ended, prunes cached looks permanently, and
   asks again on a fresh card (`look_permission_backwards_clock_and_zero_clock_fail_closed`,
   `look_permission_invalid_grants_and_cap_eviction`). All seven write tools (`click`, `set_value`, `type_text`,
-  `press_key`, `choose_menu_item`, `scroll`, `click_at`) re-check live look permission right before every window read
-  after the queue wait: once permission ends, an already-approved action may still run, but nothing about the window
-  comes back (no title, focused control, changed labels, or field readback) and refused-place errors return
-  `UNALLOWED_WINDOW` without naming the site
+  `press_key`, `choose_menu_item`, `scroll`, `click_at`) re-check live look permission after the queue wait and right
+  before every observation and refusal: once permission ends, an already-approved action may still run its pre-mutation
+  safety reads (target identity, place and held-value checks, refused-place and password-field tree checks, settling,
+  and `click_at` spot-pixel verification) and name the already-approved control in its confirmation line, while all
+  pre- and post-action window observations are skipped (no window title, focused control, changed labels, or field
+  readback comes back) and refused-place denials return `UNALLOWED_WINDOW` without naming the site
   (`look_permission_expired_write_tools_hide_window_observations_and_site_names`). Listing shows other apps by name
   only, never their windows' titles (`listing_is_free_and_shows_window_titles_only_for_apps_allowed_in_this_chat`).
 - Never what a password field holds: the Mac code reads a control's role before its value and never asks a secure

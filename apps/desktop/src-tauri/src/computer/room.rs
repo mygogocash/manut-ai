@@ -1393,16 +1393,14 @@ impl Room {
     /// cannot be told, it shows one of Manut AI's own windows or pages, or it shows a refused place (`places.rs`).
     /// When the app does not currently hold active look permission, the refusal omits the site name (`UNALLOWED_WINDOW`).
     fn window_of(&self, app: &App, handle: &Handle) -> Result<Win, String> {
-        let allowed = self.is_app_allowed_key(&app_key(app));
-        window_of_on(self.desk.as_ref(), app, handle, allowed)
+        window_of_on(self.desk.as_ref(), app, handle, || self.is_app_allowed_key(&app_key(app)))
     }
 
     /// An error when the window that has the app's keyboard cannot be told, or shows one of Manut AI's own windows or
     /// pages or a refused place (`places.rs`): a menu item acts there. When the app is not yet allowed in this chat,
     /// the refusal omits the site name and group so nothing reveals which site is open.
     fn front_not_own(&self, app: &App) -> Result<(), String> {
-        let allowed = self.is_app_allowed_key(&app_key(app));
-        front_not_own_on(self.desk.as_ref(), app, allowed)
+        front_not_own_on(self.desk.as_ref(), app, || self.is_app_allowed_key(&app_key(app)))
     }
 
     /// A small, privacy-masked picture of the control at `place` for its card, in base64, when Screen capture is on,
@@ -1420,9 +1418,9 @@ impl Room {
         }
         let wid = window_number?;
         let win_idx = window_index_for_number(self.desk.as_ref(), app.pid, Some(wid))?;
-        verify_window_state_not_refused(self.desk.as_ref(), app, wid, true).ok()?;
+        verify_window_state_not_refused(self.desk.as_ref(), app, wid, || self.is_app_allowed_key(&app_key(app))).ok()?;
         let (rgba, pic_nodes) = capture_masked_window_checked_on(self.desk.as_ref(), app.pid, win_idx, Some(wid), Some(app)).ok()?;
-        let after = verify_window_state_not_refused(self.desk.as_ref(), app, wid, true).ok()?;
+        let after = verify_window_state_not_refused(self.desk.as_ref(), app, wid, || self.is_app_allowed_key(&app_key(app))).ok()?;
         let extra_addrs: Vec<String> = pic_nodes.iter().filter_map(|n| n.address.clone()).collect();
         let unaddressed = after.unaddressed_web_area || has_unaddressed_web_area(&pic_nodes);
         if places::refused_window_checked(app, &after.title, &extra_addrs, unaddressed).is_some() {
@@ -1433,6 +1431,9 @@ impl Room {
         }
         let cropped = rgba.crop([fx as f64, fy as f64, w as f64, h as f64])?;
         let png = self.desk.encode_png(&cropped).ok()?;
+        if !self.is_app_allowed_key(&app_key(app)) {
+            return None;
+        }
         (png.len() <= CARD_PICTURE_BYTES).then(|| super::hub::base64(&png))
     }
 
@@ -1498,13 +1499,15 @@ impl Room {
                         let title = clean(&win.title);
                         let addresses: Vec<String> = win.addresses.into_iter().map(|a| clean(&a)).collect();
                         if own_window(&title, &addresses) {
-                            return Err(OWN_PAGE.into());
+                            return Err(if self.is_app_allowed_key(&key) { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
                         }
                         if let Some(why) = places::refused_window_checked(&app, &title, &addresses, win.unaddressed_web_area) {
-                            return Err(why);
+                            return Err(if self.is_app_allowed_key(&key) { why } else { UNALLOWED_WINDOW.into() });
                         }
                     }
-                    return Ok(Decision::Free);
+                    if self.is_app_allowed_key(&key) {
+                        return Ok(Decision::Free);
+                    }
                 }
                 Ok(Decision::Card(Box::new(Ask { shown: shown("look"), target: Target::App { key }, run })))
             }
@@ -1522,13 +1525,15 @@ impl Room {
                         let title = clean(&win.title);
                         let addresses: Vec<String> = win.addresses.into_iter().map(|a| clean(&a)).collect();
                         if own_window(&title, &addresses) {
-                            return Err(OWN_PAGE.into());
+                            return Err(if self.is_app_allowed_key(&key) { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
                         }
                         if let Some(why) = places::refused_window_checked(&app, &title, &addresses, win.unaddressed_web_area) {
-                            return Err(why);
+                            return Err(if self.is_app_allowed_key(&key) { why } else { UNALLOWED_WINDOW.into() });
                         }
                     }
-                    return Ok(Decision::Free);
+                    if self.is_app_allowed_key(&key) {
+                        return Ok(Decision::Free);
+                    }
                 }
                 Ok(Decision::Card(Box::new(Ask { shown: shown("look"), target: Target::App { key }, run })))
             }
@@ -1874,6 +1879,9 @@ impl Room {
                                 return Err("Computer use never touches a password field.".into());
                             }
                             if idx > 0 && is_tree_clickable_role(&n.role) {
+                                if !self.is_app_allowed_key(&app_key(&app)) {
+                                    return Err(not_allowed_look_err(&app.name));
+                                }
                                 return Err(format!("Element [{}] ({}) is already at that spot in the tree; use `click` with `element_index` instead of `click_at`. `click_at` is only for controls the tree does not hold.", idx + 1, sanitize_reply_text(&control_name(n))));
                             }
                         }
@@ -1940,12 +1948,12 @@ impl Room {
         match &ask.target {
             Target::App { key } => {
                 let now = (self.clock)();
+                prune_expired_allowed(st, now);
                 let Some(grant) = LookGrant::new(now) else {
                     st.last_clock_invalid_run = Some(ask.run);
                     return false;
                 };
                 st.last_clock_invalid_run = None;
-                prune_expired_allowed(st, now);
                 if !st.allowed.contains_key(key) && st.allowed.len() >= MAX_LOOK_GRANTS {
                     if let Some(oldest_key) = st
                         .allowed
@@ -2096,9 +2104,9 @@ impl Room {
         }
         let wid = window_number?;
         let win_idx = window_index_for_number(self.desk.as_ref(), app.pid, Some(wid))?;
-        verify_window_state_not_refused(self.desk.as_ref(), app, wid, true).ok()?;
+        verify_window_state_not_refused(self.desk.as_ref(), app, wid, || self.is_app_allowed_key(&app_key(app))).ok()?;
         let (rgba, pic_nodes) = capture_masked_window_checked_on(self.desk.as_ref(), app.pid, win_idx, Some(wid), Some(app)).ok()?;
-        let after = verify_window_state_not_refused(self.desk.as_ref(), app, wid, true).ok()?;
+        let after = verify_window_state_not_refused(self.desk.as_ref(), app, wid, || self.is_app_allowed_key(&app_key(app))).ok()?;
         let extra_addrs: Vec<String> = pic_nodes.iter().filter_map(|n| n.address.clone()).collect();
         let unaddressed = after.unaddressed_web_area || has_unaddressed_web_area(&pic_nodes);
         if places::refused_window_checked(app, &after.title, &extra_addrs, unaddressed).is_some() {
@@ -2117,6 +2125,9 @@ impl Room {
         let spot_size = (spot.width as i32, spot.height as i32);
         capture::draw_reticle(&mut spot, x, y);
         let png = self.desk.encode_png(&spot).ok()?;
+        if !self.is_app_allowed_key(&app_key(app)) {
+            return None;
+        }
         (png.len() <= CARD_PICTURE_BYTES).then(|| (super::hub::base64(&png), crop_rect, spot_grid, spot_size))
     }
 
@@ -2146,10 +2157,13 @@ impl Room {
         let mut addresses: Vec<String> = before.addresses.into_iter().map(|a| clean(&a)).collect();
         let mut unaddressed_web = before.unaddressed_web_area;
         if own_window(&raw_title, &addresses) {
-            return Err(OWN_PAGE.into());
+            return Err(if self.is_app_allowed_key(&key) { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
         }
         if let Some(why) = places::refused_window_checked(&app, &raw_title, &addresses, unaddressed_web) {
-            return Err(why);
+            return Err(if self.is_app_allowed_key(&key) { why } else { UNALLOWED_WINDOW.into() });
+        }
+        if !self.is_app_allowed_key(&key) {
+            return Err(not_allowed_look_err(&app.name));
         }
         let (raw_nodes, pre_complete) = match before.number {
             Some(id) => self.desk.tree_checked_by_id(app.pid, id)?,
@@ -2170,10 +2184,10 @@ impl Room {
             }
         }
         if own_window(&raw_title, &addresses) {
-            return Err(OWN_PAGE.into());
+            return Err(if self.is_app_allowed_key(&key) { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
         }
         if let Some(why) = places::refused_window_checked(&app, &raw_title, &addresses, unaddressed_web) {
-            return Err(why);
+            return Err(if self.is_app_allowed_key(&key) { why } else { UNALLOWED_WINDOW.into() });
         }
         let win_num = before.number.or_else(|| nodes.first().and_then(|n| self.desk.window_of(&n.handle)).and_then(|win| win.number));
         // Wait for calm (up to 2 seconds) by comparing small local frames when Screen capture is on. Fail closed if
@@ -2265,7 +2279,7 @@ impl Room {
             // re-verify that the bound window did not navigate to a refused place or close during settling.
             match win_num {
                 Some(num) => {
-                    let _ = verify_window_state_not_refused(self.desk.as_ref(), &app, num, self.is_app_allowed_key(&key))?;
+                    let _ = verify_window_state_not_refused(self.desk.as_ref(), &app, num, || self.is_app_allowed_key(&key))?;
                 }
                 None => {
                     let state_now = self.desk.window_state(app.pid, cur_idx)?;
@@ -2426,10 +2440,13 @@ impl Room {
             let mut addresses: Vec<String> = win_state.addresses.into_iter().map(|a| clean(&a)).collect();
             let mut unaddressed_web = win_state.unaddressed_web_area;
             if own_window(&raw_title, &addresses) {
-                return Err(OWN_PAGE.into());
+                return Err(if self.is_app_allowed_key(&key) { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
             }
             if let Some(why) = places::refused_window_checked(&app, &raw_title, &addresses, unaddressed_web) {
-                return Err(why);
+                return Err(if self.is_app_allowed_key(&key) { why } else { UNALLOWED_WINDOW.into() });
+            }
+            if !self.is_app_allowed_key(&key) {
+                return Err(not_allowed_look_err(&app.name));
             }
             let (raw_nodes, wait_complete) = match win_state.number {
                 Some(id) => self.desk.tree_checked_by_id(app.pid, id)?,
@@ -2450,10 +2467,10 @@ impl Room {
                 }
             }
             if own_window(&raw_title, &addresses) {
-                return Err(OWN_PAGE.into());
+                return Err(if self.is_app_allowed_key(&key) { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
             }
             if let Some(why) = places::refused_window_checked(&app, &raw_title, &addresses, unaddressed_web) {
-                return Err(why);
+                return Err(if self.is_app_allowed_key(&key) { why } else { UNALLOWED_WINDOW.into() });
             }
             if places::is_browser(&app) {
                 let _ = blank_hidden_browser_tabs(&mut nodes);
@@ -2551,8 +2568,7 @@ impl Room {
                         if desk.place(&handle).as_ref() != Some(&place) {
                             return Err("The control moved or changed its place in the window after this card was shown, so nothing was done. Look again and ask again.".into());
                         }
-                        let allowed_win = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                        window_of_on(desk.as_ref(), &app, &handle, allowed_win)?;
+                        window_of_on(desk.as_ref(), &app, &handle, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         let name = sanitize_reply_text(&control_name(&now));
                         match value {
                             None => {
@@ -2601,8 +2617,7 @@ impl Room {
                                 if desk.place(&handle).as_ref() != Some(&place) {
                                     return Err("The control moved or changed its place in the window after this card was shown, so nothing was clicked. Look again and ask again.".into());
                                 }
-                                let allowed_now = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                                window_of_on(desk.as_ref(), &app, &handle, allowed_now)?;
+                                window_of_on(desk.as_ref(), &app, &handle, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                                 if !desk.accessibility() {
                                     return Err(NO_ACCESSIBILITY.into());
                                 }
@@ -2667,8 +2682,7 @@ impl Room {
                                 if latest_tidy.role != role || latest_tidy.label != label || desk.place(&handle).as_ref() != Some(&place) {
                                     return Err("The control changed after this card was shown, so nothing was typed. Look again and ask again.".into());
                                 }
-                                let allowed_now = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                                window_of_on(desk.as_ref(), &app, &handle, allowed_now)?;
+                                window_of_on(desk.as_ref(), &app, &handle, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                                 if latest.value != held {
                                     return Err(HELD_CHANGED.into());
                                 }
@@ -2732,8 +2746,7 @@ impl Room {
                         if desk.place(&handle).as_ref() != Some(&place) {
                             return Err("The control moved or changed its place in the window after this card was shown, so nothing was typed. Look again and ask again.".into());
                         }
-                        let allowed_win = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                        window_of_on(desk.as_ref(), &app, &handle, allowed_win)?;
+                        window_of_on(desk.as_ref(), &app, &handle, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         if raw.value.as_deref() != Some(held.as_str()) {
                             return Err(APPEND_HELD_CHANGED.into());
                         }
@@ -2754,8 +2767,7 @@ impl Room {
                         if latest_tidy.role != role || latest_tidy.label != label || desk.place(&handle).as_ref() != Some(&place) {
                             return Err("The control changed after this card was shown, so nothing was typed. Look again and ask again.".into());
                         }
-                        let allowed_now = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                        window_of_on(desk.as_ref(), &app, &handle, allowed_now)?;
+                        window_of_on(desk.as_ref(), &app, &handle, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         if latest.value.as_deref() != Some(held.as_str()) {
                             return Err(APPEND_HELD_CHANGED.into());
                         }
@@ -3021,11 +3033,9 @@ impl Room {
                     .control
                     .run_desk_checked(ticket, move |gate| {
                         let app = still_app_on(desk.as_ref(), pid)?;
-                        let allowed_first = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                        front_not_own_on(desk.as_ref(), &app, allowed_first)?;
+                        front_not_own_on(desk.as_ref(), &app, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         let bound = handle.as_ref().or(root_handle.as_ref()).ok_or(NO_WINDOW)?;
-                        let allowed_win = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                        let win = window_of_on(desk.as_ref(), &app, bound, allowed_win)?;
+                        let win = window_of_on(desk.as_ref(), &app, bound, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         if win.title != title {
                             return Err("The window changed after this card was shown, so nothing was scrolled. Look again and ask again.".into());
                         }
@@ -3049,9 +3059,8 @@ impl Room {
                         // Re-check app, refused places, Accessibility, screen lock, and occlusion immediately before
                         // mutating (after any multi-second observation) so a pop-up modal or navigation never scrolls.
                         let app = still_app_on(desk.as_ref(), pid)?;
-                        let allowed_now = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                        front_not_own_on(desk.as_ref(), &app, allowed_now)?;
-                        let win_now = window_of_on(desk.as_ref(), &app, bound, is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
+                        front_not_own_on(desk.as_ref(), &app, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
+                        let win_now = window_of_on(desk.as_ref(), &app, bound, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         if win_now.title != title || desk.place(bound).as_ref() != Some(&place) {
                             return Err("The target moved or changed after this card was shown, so nothing was scrolled. Look again and ask again.".into());
                         }
@@ -3097,12 +3106,11 @@ impl Room {
                     .control
                     .run_desk_checked(ticket, move |gate| {
                         let app = still_app_on(desk.as_ref(), pid)?;
-                        let allowed_first = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                        let win = window_of_on(desk.as_ref(), &app, &root_handle, allowed_first)?;
+                        let win = window_of_on(desk.as_ref(), &app, &root_handle, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         if win.title != title {
                             return Err("The window changed after this card was shown, so nothing was clicked. Look again and ask again.".into());
                         }
-                        front_not_own_on(desk.as_ref(), &app, is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
+                        front_not_own_on(desk.as_ref(), &app, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         // Never click if the window moved or resized after this card was shown.
                         let cur_frame = desk.place(&root_handle).and_then(|p| p.frame);
                         if cur_frame != Some(window_frame) {
@@ -3129,7 +3137,7 @@ impl Room {
                             SettleOutcome::Calm { .. } => {}
                         }
                         let app = still_app_on(desk.as_ref(), pid)?;
-                        let win_after_settle = window_of_on(desk.as_ref(), &app, &root_handle, is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
+                        let win_after_settle = window_of_on(desk.as_ref(), &app, &root_handle, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         if win_after_settle.title != title || desk.place(&root_handle).and_then(|p| p.frame) != Some(window_frame) {
                             return Err("The window changed or moved while settling, so nothing was clicked. Look again and ask again.".into());
                         }
@@ -3143,12 +3151,11 @@ impl Room {
                             Observation::default()
                         };
                         let app = still_app_on(desk.as_ref(), pid)?;
-                        let allowed_spot = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                        let win_before_spot = window_of_on(desk.as_ref(), &app, &root_handle, allowed_spot)?;
+                        let win_before_spot = window_of_on(desk.as_ref(), &app, &root_handle, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         if win_before_spot.title != title || desk.place(&root_handle).and_then(|p| p.frame) != Some(window_frame) {
                             return Err("The window changed or moved after this card was shown, so nothing was clicked. Look again and ask again.".into());
                         }
-                        front_not_own_on(desk.as_ref(), &app, is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
+                        front_not_own_on(desk.as_ref(), &app, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         let win_idx = window_index_for_number(desk.as_ref(), pid, window_number).ok_or(NO_WINDOW)?;
                         // Fail closed: require a fresh complete ID-bound tree read on the resolved window, verify no
                         // refused embedded iframe, password field under (x, y) (or lacking bounds), or tree-clickable
@@ -3197,9 +3204,10 @@ impl Room {
                         // thin blinking carets <= CARET_PX) immediately before `begin_mutation`.
                         let (cur_rgba, pic_nodes) = capture_masked_window_checked_on(desk.as_ref(), pid, win_idx, window_number, Some(&app))
                             .map_err(|_| "Could not verify the spot picture before clicking, so nothing was clicked. Look again.")?;
-                        let allowed_after_cap = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
                         let after_state = match window_number {
-                            Some(wid) => verify_window_state_not_refused(desk.as_ref(), &app, wid, allowed_after_cap)?,
+                            Some(wid) => verify_window_state_not_refused(desk.as_ref(), &app, wid, || {
+                                is_app_allowed_in(&state, clock.as_ref(), &app_key(&app))
+                            })?,
                             None => win_before_spot.clone(),
                         };
                         let mut pic_addrs = after_state.addresses.clone();
@@ -3210,10 +3218,12 @@ impl Room {
                         }
                         let pic_unaddressed = after_state.unaddressed_web_area || has_unaddressed_web_area(&pic_nodes);
                         if own_window(&after_state.title, &pic_addrs) {
-                            return Err(if allowed_after_cap { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
+                            let allowed = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                            return Err(if allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
                         }
                         if let Some(why) = places::refused_window_checked(&app, &after_state.title, &pic_addrs, pic_unaddressed) {
-                            return Err(if allowed_after_cap { why } else { UNALLOWED_WINDOW.into() });
+                            let allowed = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                            return Err(if allowed { why } else { UNALLOWED_WINDOW.into() });
                         }
                         let cur_spot = cur_rgba
                             .crop(spot_crop)
@@ -3227,9 +3237,8 @@ impl Room {
                             return Err("The spot changed after this card was shown, so nothing was clicked. Look again and ask again.".into());
                         }
                         // Re-check refused places, Accessibility, screen lock, and occlusion immediately before mutating.
-                        let allowed_pre_mut = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
-                        window_of_on(desk.as_ref(), &app, &root_handle, allowed_pre_mut)?;
-                        front_not_own_on(desk.as_ref(), &app, allowed_pre_mut)?;
+                        window_of_on(desk.as_ref(), &app, &root_handle, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
+                        front_not_own_on(desk.as_ref(), &app, || is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         if !desk.accessibility() {
                             return Err(NO_ACCESSIBILITY.into());
                         }
@@ -3601,12 +3610,12 @@ fn settle_window_on<A: Fn() -> bool>(
     let capture_frame = |budget: Duration| -> Option<RgbaFrame> {
         match window_number {
             Some(wid) => {
-                verify_window_state_not_refused(desk, app, wid, true).ok()?;
+                verify_window_state_not_refused(desk, app, wid, || false).ok()?;
                 let (frame, captured_wid) = desk.capture_rgba_by_number_within(app.pid, wid, budget).ok().flatten()?;
                 if captured_wid != wid {
                     return None;
                 }
-                verify_window_state_not_refused(desk, app, wid, true).ok()?;
+                verify_window_state_not_refused(desk, app, wid, || false).ok()?;
                 Some(frame)
             }
             None => {
@@ -3893,16 +3902,22 @@ fn blank_hidden_browser_tabs(nodes: &mut [Node]) -> bool {
 }
 
 /// Verifies window `wid` of `app` by stable ID via `Desk::window_state_by_id`, refusing if closed, incomplete,
-/// Manut AI's own page, or a refused place. When `allowed` is false, returns `UNALLOWED_WINDOW` without naming the site.
-fn verify_window_state_not_refused(desk: &dyn Desk, app: &App, wid: u32, allowed: bool) -> Result<Win, String> {
+/// Manut AI's own page, or a refused place. Evaluates `is_allowed` lazily after the probe and returns
+/// `UNALLOWED_WINDOW` without naming the site when look permission is absent or expired.
+fn verify_window_state_not_refused(
+    desk: &dyn Desk,
+    app: &App,
+    wid: u32,
+    is_allowed: impl FnOnce() -> bool,
+) -> Result<Win, String> {
     let win = desk.window_state_by_id(app.pid, wid)?;
     let title = clean(&win.title);
     let addresses: Vec<String> = win.addresses.iter().map(|a| clean(a)).collect();
     if own_window(&title, &addresses) {
-        return Err(if allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
+        return Err(if is_allowed() { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
     }
     if let Some(why) = places::refused_window_checked(app, &title, &addresses, win.unaddressed_web_area) {
-        return Err(if allowed { why } else { UNALLOWED_WINDOW.into() });
+        return Err(if is_allowed() { why } else { UNALLOWED_WINDOW.into() });
     }
     Ok(Win { number: win.number, title, addresses, unaddressed_web_area: win.unaddressed_web_area })
 }
@@ -3990,7 +4005,7 @@ fn observe_window_on_within(
                     .flatten()
                     .filter(|(_, captured_wid)| *captured_wid == wid)
                     .map(|(f, _)| f);
-                if captured.is_some() && verify_window_state_not_refused(desk, &app, wid, true).is_err() {
+                if captured.is_some() && verify_window_state_not_refused(desk, &app, wid, || false).is_err() {
                     return Observation::default();
                 }
                 captured
@@ -4019,14 +4034,14 @@ fn still_app_on(desk: &dyn Desk, pid: i32) -> Result<App, String> {
     Ok(app)
 }
 
-fn window_of_on(desk: &dyn Desk, app: &App, handle: &Handle, allowed: bool) -> Result<Win, String> {
+fn window_of_on(desk: &dyn Desk, app: &App, handle: &Handle, is_allowed: impl FnOnce() -> bool) -> Result<Win, String> {
     let w = desk.window_of(handle).ok_or(NO_WINDOW)?;
     let w = Win { title: clean(&w.title), addresses: w.addresses.iter().map(|a| clean(a)).collect(), ..w };
     if own_window(&w.title, &w.addresses) {
-        return Err(if allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
+        return Err(if is_allowed() { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
     }
     if let Some(why) = places::refused_window_checked(app, &w.title, &w.addresses, w.unaddressed_web_area) {
-        return Err(if allowed { why } else { UNALLOWED_WINDOW.into() });
+        return Err(if is_allowed() { why } else { UNALLOWED_WINDOW.into() });
     }
     Ok(w)
 }
@@ -4042,17 +4057,17 @@ fn focus_on(desk: &dyn Desk, pid: i32) -> Option<Focus> {
     Some(tidy_focus_raw(f))
 }
 
-fn front_not_own_on(desk: &dyn Desk, app: &App, allowed: bool) -> Result<(), String> {
+fn front_not_own_on(desk: &dyn Desk, app: &App, is_allowed: impl FnOnce() -> bool) -> Result<(), String> {
     let Some(f) = desk.focus(app.pid) else {
         return Err(NO_FOCUS.into());
     };
     let title = clean(&f.window.title);
     let addresses: Vec<String> = f.window.addresses.iter().map(|a| clean(a)).collect();
     if own_window(&title, &addresses) {
-        return Err(if allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
+        return Err(if is_allowed() { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
     }
     if let Some(why) = places::refused_window_checked(app, &title, &addresses, f.window.unaddressed_web_area) {
-        return Err(if allowed { why } else { UNALLOWED_WINDOW.into() });
+        return Err(if is_allowed() { why } else { UNALLOWED_WINDOW.into() });
     }
     Ok(())
 }
@@ -5893,6 +5908,8 @@ mod tests {
         let calls_before_stale = s.calls().len();
         let stale_click = refused(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
         assert!(stale_click.contains("Call `get_app_state` for TextEdit first"), "{stale_click}");
+        // Clear focus too so reverting SCROLL's `front_not_own` reorder fails with `NO_FOCUS` instead of look error.
+        s.focus_window(TEXTEDIT, None);
         let stale_scroll = refused(&r, SCROLL, &json!({"app": "TextEdit", "direction": "down", "amount": 3}));
         assert!(stale_scroll.contains("Call `get_app_state` for TextEdit first"), "{stale_scroll}");
         assert_eq!(s.calls().len(), calls_before_stale, "expired click/scroll asks must not read desk focus or windows");
@@ -6073,17 +6090,29 @@ mod tests {
         clk.set_mono(2 * TEN_MIN_MS + 1_000);
         assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "pruned mono-skew grant must not revive");
 
-        // Case D: broken zero wall clock refuses granting and looking, and reports a truthful clock reason (even if
-        // the clock recovers before `stale_reason` is read); a second call does not repeat it, and stop clears it.
+        // Case D: broken zero wall clock refuses granting and looking, prunes pre-existing grants and cached looks
+        // for other apps permanently (even if the clock later recovers), reports a truthful clock reason once, and
+        // yields to stop if a stop happens before `stale_reason` is read.
+        clk.set_both(T0 + 3 * TEN_MIN_MS, 3 * TEN_MIN_MS);
+        let te_pre = card(&r, LOOK, &args);
+        assert!(r.answered(LOOK, &args, &te_pre));
+        assert!(!r.run(LOOK, &args).error);
+        let notes_args = json!({"app": "Notes"});
+        let ask_notes_z = card(&r, LOOK, &notes_args);
         clk.set_wall(0);
-        let ask_z = card(&r, LOOK, &args);
-        assert!(!r.answered(LOOK, &args, &ask_z), "zero clock must fail closed on grant");
-        clk.set_wall(T0 + 3 * TEN_MIN_MS);
-        let zero_reason = r.stale_reason(ask_z.run);
+        assert!(!r.answered(LOOK, &notes_args, &ask_notes_z), "zero clock must fail closed on grant");
+        clk.set_wall(T0 + 3 * TEN_MIN_MS + 1_000);
+        let zero_reason = r.stale_reason(ask_notes_z.run);
         assert!(zero_reason.contains("clock"), "zero clock reason must mention clock: {zero_reason}");
         assert!(!zero_reason.contains("earlier run"), "zero clock must not blame earlier run: {zero_reason}");
-        assert!(!r.stale_reason(ask_z.run).contains("clock"), "clock reason must be consumed once");
+        assert!(!r.stale_reason(ask_notes_z.run).contains("clock"), "clock reason must be consumed once");
+        // Pre-existing TextEdit grant and cached look MUST stay permanently revoked after clock recovery.
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "zero-clock answered() must prune existing grants permanently");
         assert!(r.run(LOOK, &args).error);
+        assert!(
+            refused(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2})).contains("Call `get_app_state` for TextEdit first"),
+            "zero-clock answered() must prune existing cached looks permanently"
+        );
         {
             let (clk_s, clock_s) = fake_clock(0);
             let r_stop = Room::with_clock(Arc::new(Stand::new()), clock_s);
@@ -6444,8 +6473,9 @@ mod tests {
             assert!(rep.text.contains("no after-action observation"), "press_key leaked observation: {}", rep.text);
             assert!(!rep.text.contains("SecretKeyTitle") && !rep.text.contains("SecretKeyLabel"), "{}", rep.text);
 
-            // Queue-wait expiry: `press_key` enters `run` while look is STILL active, waits behind `click`, clock
-            // advances 3h while queued, then `press_key` runs and MUST NOT observe the window.
+            // Queue-wait expiry: `press_key` enters `run` while look is STILL active, deterministically enters
+            // `Control::enter_action`'s queue behind `click`, clock advances 3h while queued, then `press_key` runs
+            // and MUST NOT observe the window.
             let (clk, s, r) = setup_textedit();
             let r = Arc::new(r);
             let click_args = json!({"app": "TextEdit", "element_index": 2});
@@ -6455,14 +6485,12 @@ mod tests {
             assert!(r.answered(CLICK, &click_args, &click_ask));
             assert!(r.answered(KEY, &key_args, &key_ask));
             let in_press = Arc::new(std::sync::Barrier::new(2));
-            let queued = Arc::new(std::sync::Barrier::new(2));
             let in_press_hook = Arc::clone(&in_press);
-            let queued_hook = Arc::clone(&queued);
+            let r_hook = Arc::clone(&r);
             let clk_hook = clk.clone();
             s.on_press(Some(Arc::new(move || {
                 in_press_hook.wait();
-                queued_hook.wait();
-                std::thread::sleep(Duration::from_millis(50));
+                r_hook.control.wait_queued(1);
                 clk_hook.advance(THREE_HOURS_MS);
                 Ok(())
             })));
@@ -6476,10 +6504,7 @@ mod tests {
             let t1 = std::thread::spawn(move || r1.run(CLICK, &click_args));
             in_press.wait();
             let r2 = Arc::clone(&r);
-            let t2 = std::thread::spawn(move || {
-                queued.wait();
-                r2.run(KEY, &key_args)
-            });
+            let t2 = std::thread::spawn(move || r2.run(KEY, &key_args));
             assert!(!t1.join().unwrap().error);
             let key_rep = t2.join().unwrap();
             assert!(!key_rep.error, "{}", key_rep.text);
@@ -6514,7 +6539,7 @@ mod tests {
             assert!(rep.text.contains("no after-action observation"), "choose_menu_item leaked observation: {}", rep.text);
             assert!(!rep.text.contains("SecretMenuTitle") && !rep.text.contains("SecretMenuLabel"), "{}", rep.text);
 
-            // Queue-wait expiry for `choose_menu_item`.
+            // Deterministic queue-wait expiry for `choose_menu_item`.
             let (clk, s, r) = setup_textedit();
             let r = Arc::new(r);
             let click_args = json!({"app": "TextEdit", "element_index": 2});
@@ -6524,14 +6549,12 @@ mod tests {
             assert!(r.answered(CLICK, &click_args, &click_ask));
             assert!(r.answered(MENU, &menu_args, &menu_ask));
             let in_press = Arc::new(std::sync::Barrier::new(2));
-            let queued = Arc::new(std::sync::Barrier::new(2));
             let in_press_hook = Arc::clone(&in_press);
-            let queued_hook = Arc::clone(&queued);
+            let r_hook = Arc::clone(&r);
             let clk_hook = clk.clone();
             s.on_press(Some(Arc::new(move || {
                 in_press_hook.wait();
-                queued_hook.wait();
-                std::thread::sleep(Duration::from_millis(50));
+                r_hook.control.wait_queued(1);
                 clk_hook.advance(THREE_HOURS_MS);
                 Ok(())
             })));
@@ -6545,10 +6568,7 @@ mod tests {
             let t1 = std::thread::spawn(move || r1.run(CLICK, &click_args));
             in_press.wait();
             let r2 = Arc::clone(&r);
-            let t2 = std::thread::spawn(move || {
-                queued.wait();
-                r2.run(MENU, &menu_args)
-            });
+            let t2 = std::thread::spawn(move || r2.run(MENU, &menu_args));
             assert!(!t1.join().unwrap().error);
             let menu_rep = t2.join().unwrap();
             assert!(!menu_rep.error, "{}", menu_rep.text);
@@ -6614,6 +6634,226 @@ mod tests {
             navigate_to_bank(&s);
             let rep = r.run(CLICK_AT, &args);
             assert!(rep.error && rep.text == UNALLOWED_WINDOW, "click_at bank refusal leaked site: {}", rep.text);
+        }
+    }
+
+    /// Mid-probe expiry across `window_of_on`, `front_not_own_on`, `ask_inner` (`LOOK`/`WAIT_UNTIL`), `Room::look`,
+    /// `Room::wait_until`, and mid-capture expiry in `card_picture` / `spot_card_picture` all fail closed: refusals
+    /// return `UNALLOWED_WINDOW` without naming any site, `ask_inner` falls through to `Decision::Card` rather than
+    /// returning stale `Decision::Free`, and expired card pictures return `None`.
+    #[test]
+    fn look_permission_mid_probe_and_mid_capture_expiry_fail_closed() {
+        use crate::computer::stand::{f, SAFARI, SAFARI_PATH};
+        const T0: u64 = 1_700_000_000_000;
+        const THREE_HOURS_MS: u64 = 3 * 60 * 60 * 1_000;
+
+        type OneShotHook = Mutex<Option<Box<dyn FnOnce() + Send>>>;
+
+        struct ProbeHookDesk {
+            inner: Arc<Stand>,
+            on_window_of: OneShotHook,
+            on_window_state: OneShotHook,
+            on_focus: OneShotHook,
+        }
+
+        impl ProbeHookDesk {
+            fn new(inner: Arc<Stand>) -> Self {
+                Self {
+                    inner,
+                    on_window_of: Mutex::new(None),
+                    on_window_state: Mutex::new(None),
+                    on_focus: Mutex::new(None),
+                }
+            }
+        }
+
+        impl Desk for ProbeHookDesk {
+            fn accessibility(&self) -> bool { self.inner.accessibility() }
+            fn screen(&self) -> bool { self.inner.screen() }
+            fn locked(&self) -> bool { self.inner.locked() }
+            fn own_pid(&self) -> i32 { self.inner.own_pid() }
+            fn apps(&self) -> Vec<App> { self.inner.apps() }
+            fn windows(&self, pid: i32) -> Result<Vec<String>, String> { self.inner.windows(pid) }
+            fn window_state(&self, pid: i32, window: usize) -> Result<Win, String> {
+                let res = self.inner.window_state(pid, window);
+                if let Some(hook) = self.on_window_state.lock().unwrap().take() {
+                    hook();
+                }
+                res
+            }
+            fn window_state_by_id(&self, pid: i32, id: u32) -> Result<Win, String> { self.inner.window_state_by_id(pid, id) }
+            fn window_numbers(&self, pid: i32) -> Result<Vec<Option<u32>>, String> { self.inner.window_numbers(pid) }
+            fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String> { self.inner.tree(pid, window) }
+            fn tree_checked(&self, pid: i32, window: usize) -> Result<(Vec<Node>, bool), String> { self.inner.tree_checked(pid, window) }
+            fn tree_checked_by_id(&self, pid: i32, id: u32) -> Result<(Vec<Node>, bool), String> { self.inner.tree_checked_by_id(pid, id) }
+            fn capture_rgba(&self, pid: i32, window: usize) -> Result<Option<RgbaFrame>, String> { self.inner.capture_rgba(pid, window) }
+            fn capture_rgba_within(&self, pid: i32, window: usize, budget: Duration) -> Result<Option<RgbaFrame>, String> {
+                self.inner.capture_rgba_within(pid, window, budget)
+            }
+            fn capture_rgba_by_number(&self, pid: i32, target_wid: u32) -> Result<Option<(RgbaFrame, u32)>, String> {
+                self.inner.capture_rgba_by_number(pid, target_wid)
+            }
+            fn capture_rgba_by_number_within(&self, pid: i32, target_wid: u32, budget: Duration) -> Result<Option<(RgbaFrame, u32)>, String> {
+                self.inner.capture_rgba_by_number_within(pid, target_wid, budget)
+            }
+            fn text_bounds(&self, handle: &Handle, utf16_start: usize, utf16_len: usize) -> Option<[i64; 4]> {
+                self.inner.text_bounds(handle, utf16_start, utf16_len)
+            }
+            fn scan_picture_links(&self, frame: &RgbaFrame, budget: Duration) -> Result<Vec<[f64; 4]>, String> {
+                self.inner.scan_picture_links(frame, budget)
+            }
+            fn can_insert_text(&self, handle: &Handle) -> bool { self.inner.can_insert_text(handle) }
+            fn encode_png(&self, frame: &RgbaFrame) -> Result<Vec<u8>, String> { self.inner.encode_png(frame) }
+            fn window_at_point(&self, x: f64, y: f64) -> Option<(i32, u32)> { self.inner.window_at_point(x, y) }
+            fn again(&self, handle: &Handle) -> Option<Node> { self.inner.again(handle) }
+            fn place(&self, handle: &Handle) -> Option<Place> { self.inner.place(handle) }
+            fn window_of(&self, handle: &Handle) -> Option<Win> {
+                let res = self.inner.window_of(handle);
+                if let Some(hook) = self.on_window_of.lock().unwrap().take() {
+                    hook();
+                }
+                res
+            }
+            fn focus(&self, pid: i32) -> Option<Focus> {
+                let res = Desk::focus(self.inner.as_ref(), pid);
+                if let Some(hook) = self.on_focus.lock().unwrap().take() {
+                    hook();
+                }
+                res
+            }
+            fn front(&self) -> Option<i32> { self.inner.front() }
+            fn activate(&self, pid: i32) -> Result<(), String> { self.inner.activate(pid) }
+            fn menu_shortcuts(&self, pid: i32) -> (Vec<MenuShortcut>, bool) { self.inner.menu_shortcuts(pid) }
+            fn menu_item_shortcut(&self, pid: i32, path: &[String]) -> Option<MenuShortcut> { self.inner.menu_item_shortcut(pid, path) }
+            fn press(&self, handle: &Handle) -> Result<(), String> { self.inner.press(handle) }
+            fn set_value(&self, handle: &Handle, text: &str) -> Result<(), String> { self.inner.set_value(handle, text) }
+            fn keyboard(&self) -> Result<Keyboard, String> { self.inner.keyboard() }
+            fn key(&self, pid: i32, chord: &Chord, code: u16) -> Result<(), String> { self.inner.key(pid, chord, code) }
+            fn menu(&self, pid: i32, path: &[String]) -> Result<(), String> { self.inner.menu(pid, path) }
+            fn scroll(&self, pid: i32, x: f64, y: f64, dx: i32, dy: i32) -> Result<(), String> { self.inner.scroll(pid, x, y, dx, dy) }
+            fn type_text(&self, handle: &Handle, pid: i32, expected_before: &str, text: &str) -> Result<(), String> {
+                self.inner.type_text(handle, pid, expected_before, text)
+            }
+            fn click_at(&self, pid: i32, x: f64, y: f64) -> Result<(), String> { self.inner.click_at(pid, x, y) }
+            fn fast_clock(&self) -> bool { self.inner.fast_clock() }
+            fn release_held(&self) { self.inner.release_held() }
+        }
+
+        let setup_safari_hooked = || {
+            let (clk, clock) = fake_clock(T0);
+            let s = Arc::new(Stand::new());
+            s.add_app(App { pid: SAFARI, name: "Safari".into(), bundle: "com.apple.Safari".into(), path: SAFARI_PATH.into(), mine: true });
+            let mut web = f("AXWebArea", "Docs");
+            web.address = Some("https://docs.example.test/".into());
+            let mut btn = f("AXButton", "Save");
+            btn.frame = [120, 120, 80, 28];
+            s.add_window(SAFARI, "Docs", vec![f("AXWindow", "Docs"), web, btn]);
+            s.front_app(Some(SAFARI));
+            s.focus_window(SAFARI, Some(0));
+            let desk = Arc::new(ProbeHookDesk::new(s.clone()));
+            let r = Room::with_clock(desk.clone(), clock);
+            let look_args = json!({"app": "Safari"});
+            let ask_look = card(&r, LOOK, &look_args);
+            assert!(r.answered(LOOK, &look_args, &ask_look));
+            assert!(!r.run(LOOK, &look_args).error);
+            (clk, s, desk, r)
+        };
+        let to_bank = |s: &Arc<Stand>| {
+            s.set_title(SAFARI, 0, "K BIZ - Kasikornbank");
+            s.change(SAFARI, 0, 1, |x| x.address = Some("https://kbiz.kasikornbank.com/".into()));
+        };
+
+        // 1. Mid-probe expiry inside `window_of_on` during `click` must return `UNALLOWED_WINDOW`, never site name.
+        {
+            let (clk, s, desk, r) = setup_safari_hooked();
+            let args = json!({"app": "Safari", "element_index": 3});
+            let ask = card(&r, CLICK, &args);
+            assert!(r.answered(CLICK, &args, &ask));
+            to_bank(&s);
+            let clk_h = clk.clone();
+            *desk.on_window_of.lock().unwrap() = Some(Box::new(move || clk_h.advance(THREE_HOURS_MS)));
+            let rep = r.run(CLICK, &args);
+            assert!(rep.error && rep.text == UNALLOWED_WINDOW, "mid-probe window_of_on leaked site: {}", rep.text);
+        }
+
+        // 2. Mid-probe expiry inside `front_not_own_on` during `scroll` must return `UNALLOWED_WINDOW`.
+        {
+            let (clk, s, desk, r) = setup_safari_hooked();
+            let args = json!({"app": "Safari", "direction": "down", "amount": 3});
+            let ask = card(&r, SCROLL, &args);
+            assert!(r.answered(SCROLL, &args, &ask));
+            to_bank(&s);
+            let clk_h = clk.clone();
+            *desk.on_focus.lock().unwrap() = Some(Box::new(move || clk_h.advance(THREE_HOURS_MS)));
+            let rep = r.run(SCROLL, &args);
+            assert!(rep.error && rep.text == UNALLOWED_WINDOW, "mid-probe front_not_own_on leaked site: {}", rep.text);
+        }
+
+        // 3. Mid-probe expiry inside `ask_inner` (`LOOK` & `WAIT_UNTIL`):
+        //    - on a refused bank window -> `Decision::Refuse(UNALLOWED_WINDOW)` (never site name)
+        //    - on a normal window -> falls through to `Decision::Card(_)` (never stale `Decision::Free`).
+        for (tool, args_refused, args_normal) in [
+            (LOOK, json!({"app": "Safari"}), json!({"app": "TextEdit"})),
+            (WAIT_UNTIL, json!({"app": "Safari", "text": "Docs"}), json!({"app": "TextEdit", "text": "Save"})),
+        ] {
+            let (clk, s, desk, r) = setup_safari_hooked();
+            to_bank(&s);
+            let clk_h = clk.clone();
+            *desk.on_window_state.lock().unwrap() = Some(Box::new(move || clk_h.advance(THREE_HOURS_MS)));
+            assert_eq!(refused(&r, tool, &args_refused), UNALLOWED_WINDOW, "{tool} ask leaked site on mid-probe expiry");
+
+            let (clk, s, desk, r) = setup_safari_hooked();
+            let te_look = json!({"app": "TextEdit"});
+            let te_ask = card(&r, LOOK, &te_look);
+            assert!(r.answered(LOOK, &te_look, &te_ask));
+            let _ = s;
+            let clk_h = clk.clone();
+            *desk.on_window_state.lock().unwrap() = Some(Box::new(move || clk_h.advance(THREE_HOURS_MS)));
+            assert!(
+                matches!(r.ask(tool, &args_normal), Decision::Card(_)),
+                "{tool} ask returned stale Decision::Free after mid-probe expiry"
+            );
+        }
+
+        // 4. Mid-probe expiry inside `Room::look` and `Room::wait_until` on a bank window returns `UNALLOWED_WINDOW`.
+        for (tool, args) in [
+            (LOOK, json!({"app": "Safari"})),
+            (WAIT_UNTIL, json!({"app": "Safari", "text": "Docs", "timeout_ms": 100})),
+        ] {
+            let (clk, s, desk, r) = setup_safari_hooked();
+            to_bank(&s);
+            let clk_h = clk.clone();
+            *desk.on_window_state.lock().unwrap() = Some(Box::new(move || clk_h.advance(THREE_HOURS_MS)));
+            let rep = r.run(tool, &args);
+            assert!(rep.error && rep.text == UNALLOWED_WINDOW, "{tool} run leaked site on mid-probe expiry: {}", rep.text);
+        }
+
+        // 5. Mid-capture expiry in `card_picture` and `spot_card_picture` returns `None`.
+        {
+            let (clk, clock) = fake_clock(T0);
+            let s = Arc::new(Stand::new());
+            let r = Room::with_clock(s.clone(), clock);
+            let look_args = json!({"app": "TextEdit"});
+            let ask_look = card(&r, LOOK, &look_args);
+            assert!(r.answered(LOOK, &look_args, &ask_look));
+            assert!(!r.run(LOOK, &look_args).error);
+            let te_app = App { pid: TEXTEDIT, name: "TextEdit".into(), bundle: "com.apple.TextEdit".into(), path: "/Applications/TextEdit.app/Contents/MacOS/TextEdit".into(), mine: true };
+            let win_num = s.window_state(TEXTEDIT, 0).unwrap().number;
+            let place = Place { window: win_num, path: vec![0], frame: Some([100, 130, 80, 24]) };
+            // Positive control while active: picture succeeds.
+            assert!(r.card_picture(&te_app, win_num, &place).is_some(), "active card_picture should succeed");
+            // Expire during capture -> `card_picture` returns `None`.
+            let clk_h = clk.clone();
+            s.on_capture(move |_| clk_h.advance(THREE_HOURS_MS));
+            assert!(r.card_picture(&te_app, win_num, &place).is_none(), "mid-capture expired card_picture must return None");
+
+            // Re-grant and verify `spot_card_picture` positive control + mid-capture expiry returning `None`.
+            let ask_look2 = card(&r, LOOK, &look_args);
+            assert!(r.answered(LOOK, &look_args, &ask_look2));
+            assert!(r.spot_card_picture(&te_app, win_num, [100, 80, 600, 400], 300.0, 300.0).is_some(), "active spot_card_picture should succeed");
+            let clk_h = clk.clone();
+            s.on_capture(move |_| clk_h.advance(THREE_HOURS_MS));
+            assert!(r.spot_card_picture(&te_app, win_num, [100, 80, 600, 400], 300.0, 300.0).is_none(), "mid-capture expired spot_card_picture must return None");
         }
     }
 }
