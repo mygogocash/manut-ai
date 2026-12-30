@@ -101,7 +101,7 @@ function traceStepState(stage: JobStage, step: Pick<TraceStep, "result" | "stepI
     return "current";
   }
   // Legacy / Practice trace steps: a run still marked running on a job that waits for the owner is waiting with it, not
-  // working: it wrote the request and holds its place until the answer (CodeRabbit on #527).
+  // working: it wrote the request and holds its place until the answer.
   const running: StepState = CUT.has(stage) ? "stopped" : stage === "proposed" ? "waiting" : jobEnded(stage) ? "done" : "current";
   return step.result === "running" ? running : "done";
 }
