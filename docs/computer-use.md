@@ -21,7 +21,9 @@ presses, `snap.rs` the snapshot key of item 104, `SKILL.md` the skill), `apps/de
   In a browser, and on Windows and Linux, it says computer use is on the Mac only for now. A standalone read-only Windows UI Automation crate (`apps/desktop/src-tauri/crates/win-desk`, item 413) exists for window reading and is not connected to the app yet.
 - **In a chat** (Buddy's, and Kit's chat through Claude Code), once Accessibility is on: asked to do something in an
   app, the agent lists the apps, and its first look at an app is a card ("Let your agent look at TextEdit in this
-  chat?"). After Allow once it reads that app's windows freely in this chat. Each click, typing, key press or menu choice
+  chat?"). After Allow once it may read that app's windows in this chat for up to 2 hours without use and at most 24
+  hours since granted (or until the chat ends, whichever comes first), after which it asks again. Each click, typing,
+  key press or menu choice
   is a card in the person's language that names the app, the window, the control and the exact text, keys or menu
   item, with No and Allow once only. A click or typing card also says that the control's name is the one the app gives
   it (a web page names its own controls) and, with Screen capture on, shows a small picture of the control as it is at
@@ -118,9 +120,18 @@ macOS never asked, and it could spend a yes the person gave for that chat's own 
 
 Reads (`room.rs` tests unless named):
 
-- Only apps the person allowed in this chat: the first look at an app is a card, and the yes lasts until the chat ends
-  (`a_look_at_an_app_asks_once_per_chat_and_reads_only_what_was_allowed`). Listing shows other apps by name only, never
-  their windows' titles (`listing_is_free_and_shows_window_titles_only_for_apps_allowed_in_this_chat`).
+- Only apps the person allowed in this chat: the first look at an app is a card, and that permission lasts for up to
+  2 hours without use (`LOOK_IDLE_TTL`) and at most 24 hours since granted (`LOOK_MAX_TTL`), or until the chat ends,
+  whichever comes first (`a_look_at_an_app_asks_once_per_chat_and_reads_only_what_was_allowed`,
+  `look_permission_valid_within_2h_and_expires_at_exact_2h_idle`,
+  `look_permission_active_use_refreshes_idle_but_cannot_bypass_24h_hard_cap`). Only an actual non-refused look
+  (`get_app_state` or `wait_until`) refreshes `last_used_at_ms`, and `granted_at_ms` is never extended so periodic looks
+  cannot stretch past 24 hours. Any backwards clock jump (`now < granted_at` or `now < last_used_at`), zero clock,
+  boundary equality (`>= 2h` idle or `>= 24h` age), or legacy/corrupted/future persisted grant without valid timestamps
+  fails closed as ended and asks again on a fresh card (`look_permission_backwards_clock_and_zero_clock_fail_closed`,
+  `look_permission_legacy_corrupted_and_future_grants_fail_closed`,
+  `look_permission_disk_persistence_and_reload_round_trip`). Listing shows other apps by name only, never their
+  windows' titles (`listing_is_free_and_shows_window_titles_only_for_apps_allowed_in_this_chat`).
 - Never what a password field holds: the Mac code reads a control's role before its value and never asks a secure
   field's value, and the room drops one again (`a_password_field_is_never_read_typed_into_or_clicked`).
 - Never Manut AI's own windows (so an agent cannot read or press its own asks), System Settings, Keychain Access,

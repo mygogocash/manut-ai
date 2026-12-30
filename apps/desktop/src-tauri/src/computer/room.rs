@@ -5,11 +5,13 @@
 //! `get_app_state` look; `click`, `set_value`, `press_key` and `choose_menu_item` act. Each call passes here twice:
 //!
 //! 1. **When the agent asks** ([`Room::ask`], from Claude Code's permission request, `tap.rs`). Listing the apps is
-//!    free. Looking at an app the person already let this chat look at is free; looking at any other app is a card
+//!    free. Looking at an app the person already let this chat look at (within [`LOOK_IDLE_TTL`] since last use and
+//!    [`LOOK_MAX_TTL`] since granted) is free; looking at any other app or after that permission expires is a card
 //!    ("Let the agent look at TextEdit in this chat?"). Every action is a card that names the app, the window, the
 //!    control and the text or key exactly. A target computer use never touches is refused here, before any card.
 //! 2. **When it runs** ([`Room::run`], from the MCP server through the shell's socket, `hub.rs`). A look runs only for
-//!    an app the person allowed in this chat. An action runs only with a yes the person gave on its card for exactly
+//!    an app with an active look grant in this chat (2 hours idle / 24 hours max, fail-closed on missing or skewed
+//!    timestamps). An action runs only with a yes the person gave on its card for exactly
 //!    that call ([`Room::answered`]), used once and gone, within [`GRANT_TTL`]; it is checked again against the Mac as
 //!    it is now (the same control, still not a password field, the app still allowed, the screen not locked) and acts
 //!    on the very control the card named. So a rule in the person's own Claude Code settings that would let a tool run
@@ -27,9 +29,12 @@
 //! locked or another person's session is in front.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -333,6 +338,16 @@ pub const MAX_DEPTH: usize = 30;
 pub const MAX_ADDRESS_SCAN: usize = 600;
 /// How long a yes waits for its action: Claude Code calls the tool as soon as it has the answer.
 pub const GRANT_TTL: Duration = Duration::from_secs(120);
+/// How long permission to look at an app stays active without use (2 hours).
+pub const LOOK_IDLE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
+/// Hard cap on how long permission to look at an app stays active since granted (24 hours), even with steady use.
+pub const LOOK_MAX_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+const LOOK_IDLE_TTL_MS: u64 = LOOK_IDLE_TTL.as_millis() as u64;
+const LOOK_MAX_TTL_MS: u64 = LOOK_MAX_TTL.as_millis() as u64;
+const LOOK_GRANT_STORE_VERSION: u64 = 1;
+const MAX_LOOK_GRANT_STORE_BYTES: usize = 64 * 1024;
+const MAX_LOOK_GRANTS: usize = 256;
+const MAX_LOOK_GRANT_KEY_BYTES: usize = 256;
 /// The longest text `set_value` types, a label or a value shown, and a menu item's name.
 pub const TEXT_CHARS: usize = 2_000;
 const SHOWN_CHARS: usize = 200;
@@ -890,7 +905,7 @@ impl Shown {
             });
         }
         if self.act == "look" {
-            l.push(format!("It may read the text and controls of {}'s windows and take their picture until this chat ends. Never what a password field holds.", self.app));
+            l.push(format!("It may read the text and controls of {}'s windows and take their picture in this chat for up to 2 hours without use and at most 24 hours, or until this chat ends. Never what a password field holds.", self.app));
         }
         l.join("\n")
     }
@@ -977,6 +992,7 @@ impl Reply {
 
 /// The latest look at one app in this chat: what `element_index` counts in.
 struct Look {
+    app_key: String,
     title: String,
     nodes: Vec<Node>,
 }
@@ -989,12 +1005,239 @@ struct Grant {
     run: u64,
 }
 
+/// One app's look permission in this chat, bound by both an idle window ([`LOOK_IDLE_TTL`]) and a hard maximum
+/// lifetime ([`LOOK_MAX_TTL`]) since the person granted it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct LookGrant {
+    pub granted_at_ms: u64,
+    pub last_used_at_ms: u64,
+}
+
+impl LookGrant {
+    /// Records a newly approved look permission at `now_ms`. Returns `None` if the clock is invalid (`0`).
+    pub fn new(now_ms: u64) -> Option<Self> {
+        (now_ms > 0).then_some(LookGrant { granted_at_ms: now_ms, last_used_at_ms: now_ms })
+    }
+
+    /// True only when both timestamps and `now_ms` are positive, monotonic (`granted_at_ms <= last_used_at_ms <= now_ms`),
+    /// and strictly inside both the 2-hour idle window and the 24-hour hard cap. Any missing, zero, non-monotonic,
+    /// future, backwards-clock, or boundary-equal (`>= 2h` idle or `>= 24h` age) timestamp fails closed as ended.
+    pub fn is_active_at(&self, now_ms: u64) -> bool {
+        if now_ms == 0 || self.granted_at_ms == 0 || self.last_used_at_ms == 0 {
+            return false;
+        }
+        if self.last_used_at_ms < self.granted_at_ms {
+            return false;
+        }
+        let Some(idle_ms) = now_ms.checked_sub(self.last_used_at_ms) else {
+            return false;
+        };
+        let Some(age_ms) = now_ms.checked_sub(self.granted_at_ms) else {
+            return false;
+        };
+        idle_ms < LOOK_IDLE_TTL_MS && age_ms < LOOK_MAX_TTL_MS
+    }
+
+    /// Advances `last_used_at_ms` to `now_ms` when a look actually executes, leaving `granted_at_ms` untouched so
+    /// periodic looks can never extend past the 24-hour hard cap. Returns `false` if already expired or skewed.
+    pub fn touch(&mut self, now_ms: u64) -> bool {
+        if !self.is_active_at(now_ms) {
+            return false;
+        }
+        self.last_used_at_ms = now_ms;
+        true
+    }
+}
+
+/// Current wall-clock time in Unix epoch milliseconds (`0` if the system clock is before the Unix epoch or overflows).
+fn wall_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+static LOOK_STORE_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn valid_grant_key(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > MAX_LOOK_GRANT_KEY_BYTES || raw.trim() != raw {
+        return None;
+    }
+    if raw.chars().any(|c| c.is_control() || format_char(c)) {
+        return None;
+    }
+    Some(raw.to_lowercase())
+}
+
+fn not_allowed_look_err(app_name: &str) -> String {
+    format!("The person has not let this chat look at {app_name}, or that permission ended. Looking asks them first, on a card in the chat.")
+}
+
+/// Parses persisted look grants from JSON, failing closed on any legacy format (such as an untimestamped list of app
+/// keys), unknown schema version, missing/zero/non-integer/non-monotonic/future/skewed timestamp, unexpected field,
+/// duplicate case-variant key, oversized input, or expired grant.
+pub fn parse_look_grants_json(raw: &str, now_ms: u64) -> HashMap<String, LookGrant> {
+    if now_ms == 0 || raw.len() > MAX_LOOK_GRANT_STORE_BYTES {
+        return HashMap::new();
+    }
+    let Ok(doc) = serde_json::from_str::<Value>(raw) else {
+        return HashMap::new();
+    };
+    let Some(root) = doc.as_object() else {
+        return HashMap::new();
+    };
+    if root.len() != 2 || root.get("version").and_then(Value::as_u64) != Some(LOOK_GRANT_STORE_VERSION) {
+        return HashMap::new();
+    }
+    let Some(entries) = root.get("grants").and_then(Value::as_object) else {
+        return HashMap::new();
+    };
+    if entries.len() > MAX_LOOK_GRANTS {
+        return HashMap::new();
+    }
+    let mut out = HashMap::new();
+    let mut seen = HashSet::new();
+    for (raw_key, entry) in entries {
+        let Some(key) = valid_grant_key(raw_key) else {
+            continue;
+        };
+        if !seen.insert(key.clone()) {
+            // Ambiguous duplicate key differing only in case: fail closed for this app.
+            out.remove(&key);
+            continue;
+        }
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        if obj.len() != 2 {
+            continue;
+        }
+        let Some(granted_at_ms) = obj.get("granted_at_ms").and_then(Value::as_u64) else {
+            continue;
+        };
+        let Some(last_used_at_ms) = obj.get("last_used_at_ms").and_then(Value::as_u64) else {
+            continue;
+        };
+        let grant = LookGrant { granted_at_ms, last_used_at_ms };
+        if grant.is_active_at(now_ms) {
+            out.insert(key, grant);
+        }
+    }
+    out
+}
+
+/// Loads persisted look grants from `path`, failing closed (returning empty) on missing files, symlinks, non-regular
+/// files, oversized files, invalid UTF-8, or any legacy/corrupted/expired grant data.
+pub fn load_look_grants_from_path(path: &Path, now_ms: u64) -> HashMap<String, LookGrant> {
+    if now_ms == 0 {
+        return HashMap::new();
+    }
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return HashMap::new();
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() || meta.len() > MAX_LOOK_GRANT_STORE_BYTES as u64 {
+        return HashMap::new();
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let Ok(file) = opts.open(path) else {
+        return HashMap::new();
+    };
+    let Ok(fd_meta) = file.metadata() else {
+        return HashMap::new();
+    };
+    if !fd_meta.is_file() || fd_meta.len() > MAX_LOOK_GRANT_STORE_BYTES as u64 {
+        return HashMap::new();
+    }
+    let mut buf = Vec::new();
+    let limit = (MAX_LOOK_GRANT_STORE_BYTES as u64).saturating_add(1);
+    if Read::take(file, limit).read_to_end(&mut buf).is_err() || buf.len() > MAX_LOOK_GRANT_STORE_BYTES {
+        return HashMap::new();
+    }
+    let Ok(text) = std::str::from_utf8(&buf) else {
+        return HashMap::new();
+    };
+    parse_look_grants_json(text, now_ms)
+}
+
+/// Atomically persists active look grants to `path` (0600 on Unix, refusing symlinks on target or parent).
+pub fn save_look_grants_to_path(path: &Path, allowed: &HashMap<String, LookGrant>, now_ms: u64) -> Result<(), String> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("look grant store path has no parent directory")?;
+    let name = path.file_name().and_then(|n| n.to_str()).filter(|n| !n.is_empty()).ok_or("look grant store path has no file name")?;
+    super::hub::private_dir(parent)?;
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err("look grant store path is not a regular file".into());
+        }
+    }
+    let mut active = BTreeMap::new();
+    for (k, g) in allowed {
+        if let Some(canon) = valid_grant_key(k) {
+            if g.is_active_at(now_ms) && active.len() < MAX_LOOK_GRANTS {
+                active.insert(canon, *g);
+            }
+        }
+    }
+    let payload = serde_json::to_vec(&json!({
+        "version": LOOK_GRANT_STORE_VERSION,
+        "grants": active,
+    }))
+    .map_err(|e| format!("could not serialize look grants: {e}"))?;
+    if payload.len() > MAX_LOOK_GRANT_STORE_BYTES {
+        return Err("serialized look grants exceed size limit".into());
+    }
+    let seq = LOOK_STORE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = opts.open(&tmp).map_err(|e| format!("could not create temporary look grant store: {e}"))?;
+    if let Err(e) = file.write_all(&payload).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("could not write look grant store: {e}"));
+    }
+    drop(file);
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("look grant store path is not a regular file".into());
+        }
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("could not replace look grant store: {e}"));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct State {
-    /// The apps (by bundle identifier, else name) the person let this chat look at.
-    allowed: Vec<String>,
+    /// The apps (by bundle identifier, else name) the person let this chat look at, with grant and last-use timestamps.
+    allowed: HashMap<String, LookGrant>,
     looks: HashMap<i32, Look>,
     grants: Vec<Grant>,
+}
+
+/// Drops expired or clock-skewed look grants and clears any cached look trees for expired apps.
+fn prune_expired_allowed(st: &mut State, now_ms: u64) -> bool {
+    let before = st.allowed.len();
+    st.allowed.retain(|_, grant| grant.is_active_at(now_ms));
+    let removed = st.allowed.len() != before;
+    if removed {
+        st.looks.retain(|_, look| st.allowed.contains_key(&look.app_key));
+    }
+    removed
 }
 
 /// One chat's computer use: what it may look at, its latest looks and the yeses waiting for their action.
@@ -1002,6 +1245,8 @@ pub struct Room {
     desk: Arc<dyn Desk>,
     state: Mutex<State>,
     control: Arc<Control>,
+    clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    store: Option<PathBuf>,
 }
 
 pub const NO_YES: &str = "Manut AI has no yes from the person for this action. Each action runs only right after the person allows it once on its card in the chat, and that yes is used once. If they said no, do not try again unless they ask.";
@@ -1105,7 +1350,71 @@ fn blocked_menu_item_on(desk: &dyn Desk, pid: i32, path: &[String]) -> Option<&'
 
 impl Room {
     pub fn new(desk: Arc<dyn Desk>) -> Room {
-        Room { desk, state: Mutex::new(State::default()), control: Control::new() }
+        Room::with_clock(desk, Arc::new(wall_now_ms))
+    }
+
+    pub fn with_clock(desk: Arc<dyn Desk>, clock: Arc<dyn Fn() -> u64 + Send + Sync>) -> Room {
+        Room::with_clock_and_store(desk, clock, None)
+    }
+
+    pub fn with_clock_and_store(
+        desk: Arc<dyn Desk>,
+        clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+        store: Option<PathBuf>,
+    ) -> Room {
+        let now = clock();
+        let allowed = match store.as_deref() {
+            Some(path) => load_look_grants_from_path(path, now),
+            None => HashMap::new(),
+        };
+        Room {
+            desk,
+            state: Mutex::new(State { allowed, looks: HashMap::new(), grants: Vec::new() }),
+            control: Control::new(),
+            clock,
+            store,
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        (self.clock)()
+    }
+
+    fn persist_allowed_locked(&self, st: &State, now_ms: u64) {
+        if let Some(ref path) = self.store {
+            let _ = save_look_grants_to_path(path, &st.allowed, now_ms);
+        }
+    }
+
+    /// Checks whether `key` currently holds an unexpired look grant without refreshing `last_used_at_ms`, pruning any
+    /// expired or clock-skewed grants so later clock recovery can never revive them.
+    fn is_app_allowed_key(&self, key: &str) -> bool {
+        let now = self.now_ms();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if prune_expired_allowed(&mut st, now) {
+            self.persist_allowed_locked(&st, now);
+        }
+        st.allowed.get(key).is_some_and(|g| g.is_active_at(now))
+    }
+
+    /// Updates `last_used_at_ms` for `key` when a look actually executes, leaving `granted_at_ms` untouched so the
+    /// 24-hour hard cap cannot be extended; prunes and fails closed if expired or clock-skewed.
+    fn touch_allowed_locked(&self, st: &mut State, key: &str, now_ms: u64) -> bool {
+        let pruned = prune_expired_allowed(st, now_ms);
+        let Some(grant) = st.allowed.get_mut(key) else {
+            if pruned {
+                self.persist_allowed_locked(st, now_ms);
+            }
+            return false;
+        };
+        if !grant.touch(now_ms) {
+            st.allowed.remove(key);
+            st.looks.retain(|_, look| st.allowed.contains_key(&look.app_key));
+            self.persist_allowed_locked(st, now_ms);
+            return false;
+        }
+        self.persist_allowed_locked(st, now_ms);
+        true
     }
 
     /// Current run number of this room (raised on Stop, take over and redirect).
@@ -1234,7 +1543,7 @@ impl Room {
     /// pages or a refused place (`places.rs`): a menu item acts there. When the app is not yet allowed in this chat,
     /// the refusal omits the site name and group so nothing reveals which site is open.
     fn front_not_own(&self, app: &App) -> Result<(), String> {
-        let allowed = self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(app));
+        let allowed = self.is_app_allowed_key(&app_key(app));
         front_not_own_on(self.desk.as_ref(), app, allowed)
     }
 
@@ -1317,7 +1626,7 @@ impl Room {
         match tool {
             LOOK => {
                 let key = app_key(&app);
-                if self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&key) {
+                if self.is_app_allowed_key(&key) {
                     let titles = self.windows(app.pid)?;
                     let w = match args.get("window") {
                         None | Some(Value::Null) => Some(1),
@@ -1341,7 +1650,7 @@ impl Room {
             WAIT_UNTIL => {
                 validate_wait_until_args(args)?;
                 let key = app_key(&app);
-                if self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&key) {
+                if self.is_app_allowed_key(&key) {
                     let titles = self.windows(app.pid)?;
                     let w = match args.get("window") {
                         None | Some(Value::Null) => Some(1),
@@ -1368,7 +1677,11 @@ impl Room {
                 }
                 let i = index_arg(args, "element_index").ok_or("Name the control by its `element_index` from the latest `get_app_state`.")?;
                 let (handle, title) = {
-                    let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let now = self.now_ms();
+                    let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if prune_expired_allowed(&mut st, now) {
+                        self.persist_allowed_locked(&st, now);
+                    }
                     let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first, then name a control from it.", app.name))?;
                     let n = look.nodes.get(i - 1).ok_or_else(|| format!("There is no element [{i}] in the latest look at {}.", app.name))?;
                     if n.secure() {
@@ -1440,7 +1753,7 @@ impl Room {
                 if let Some(effect) = chord.blocked() {
                     return Err(format!("{} would {effect}, so computer use never sends it. The person can do it themselves.", chord.shown()));
                 }
-                let app_allowed = self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app));
+                let app_allowed = self.is_app_allowed_key(&app_key(&app));
                 // Read ONE consistent focus snapshot and enforce own-page, refused-place, and password-field rules
                 // BEFORE any shortcut-to-menu conversion so e.g. `Cmd+V` matching `Edit › Paste` in a password field
                 // or bank window is always refused with no card, and any converted menu card binds that same snapshot.
@@ -1554,7 +1867,7 @@ impl Room {
                 }
                 // Read ONE consistent focus snapshot (failing closed on unknown focus, own pages, refused places, or
                 // password fields; withholding site names on unallowed apps) and use that same snapshot for the card.
-                let app_allowed = self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app));
+                let app_allowed = self.is_app_allowed_key(&app_key(&app));
                 let raw_focus = self.desk.focus(app.pid).ok_or(NO_FOCUS)?;
                 let tidy_focus = tidy_focus_raw(raw_focus);
                 if own_window(&tidy_focus.window.title, &tidy_focus.window.addresses) {
@@ -1602,7 +1915,11 @@ impl Room {
                 let (shown_title, bound_title, window_number, root_handle, target_handle, control_id, place, x, y, desc) = if args.get("element_index").is_some() && !args["element_index"].is_null() {
                     let i = index_arg(args, "element_index").ok_or("`element_index` must be an integer from 1.")?;
                     let (handle, root, title) = {
-                        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        let now = self.now_ms();
+                        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if prune_expired_allowed(&mut st, now) {
+                            self.persist_allowed_locked(&st, now);
+                        }
                         let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first, then name a control from it.", app.name))?;
                         let n = look.nodes.get(i - 1).ok_or_else(|| format!("There is no element [{i}] in the latest look at {}.", app.name))?;
                         if n.secure() {
@@ -1622,7 +1939,11 @@ impl Room {
                     (title, win.title, wnum, root, Some(handle), Some((n.role.clone(), n.label.clone())), place, fx as f64 + fw as f64 / 2.0, fy as f64 + fh as f64 / 2.0, format!("{dir} ({amount} lines) on {}", control_name(&n)))
                 } else {
                     let (root, title) = {
-                        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        let now = self.now_ms();
+                        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if prune_expired_allowed(&mut st, now) {
+                            self.persist_allowed_locked(&st, now);
+                        }
                         let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first so computer use knows which window to scroll.", app.name))?;
                         let root = look.nodes.first().map(|r| r.handle.clone()).ok_or("Look again before scrolling.")?;
                         (root, look.title.clone())
@@ -1641,7 +1962,11 @@ impl Room {
                 let x = args.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or("Give finite coordinates `x` and `y` in screen points.")?;
                 let y = args.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or("Give finite coordinates `x` and `y` in screen points.")?;
                 let (root_handle, title) = {
-                    let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let now = self.now_ms();
+                    let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if prune_expired_allowed(&mut st, now) {
+                        self.persist_allowed_locked(&st, now);
+                    }
                     let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first before using `click_at`.", app.name))?;
                     let root = look.nodes.first().map(|r| r.handle.clone()).ok_or("Look again before using `click_at`.")?;
                     (root, look.title.clone())
@@ -1731,23 +2056,43 @@ impl Room {
         self.control.stale_reason(expected_run)
     }
 
-    /// The person allowed `ask` once, on its card: a look lets this chat look at that app until it ends; an action gets
-    /// one yes, for exactly this call, bound to the run number the ask was made under. Returns false (recording
-    /// nothing) if Stop, take over or redirect already raised the room's run number.
+    /// The person allowed `ask` once, on its card: a look lets this chat look at that app for up to [`LOOK_IDLE_TTL`]
+    /// without use and at most [`LOOK_MAX_TTL`] since granted (or until this chat ends); an action gets one yes, for
+    /// exactly this call, bound to the run number the ask was made under. Returns false (recording nothing) if Stop,
+    /// take over or redirect already raised the room's run number or if the clock is invalid (`0`).
     pub fn answered(&self, tool: &str, args: &Value, ask: &Ask) -> bool {
         if ask.run != self.control.run_number() {
             return false;
         }
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st_guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = &mut *st_guard;
         // Re-check under the state lock so a concurrent stop cannot slip a stale grant in.
         if ask.run != self.control.run_number() {
             return false;
         }
         match &ask.target {
             Target::App { key } => {
-                if !st.allowed.contains(key) {
-                    st.allowed.push(key.clone());
+                let now = self.now_ms();
+                let Some(grant) = LookGrant::new(now) else {
+                    return false;
+                };
+                prune_expired_allowed(st, now);
+                if !st.allowed.contains_key(key) && st.allowed.len() >= MAX_LOOK_GRANTS {
+                    if let Some(oldest_key) = st
+                        .allowed
+                        .iter()
+                        .min_by(|(ka, ga), (kb, gb)| {
+                            (ga.last_used_at_ms, ga.granted_at_ms, ka.as_str())
+                                .cmp(&(gb.last_used_at_ms, gb.granted_at_ms, kb.as_str()))
+                        })
+                        .map(|(k, _)| k.clone())
+                    {
+                        st.allowed.remove(&oldest_key);
+                        st.looks.retain(|_, look| st.allowed.contains_key(&look.app_key));
+                    }
                 }
+                st.allowed.insert(key.clone(), grant);
+                self.persist_allowed_locked(st, now);
             }
             target => st.grants.push(Grant { tool: tool.to_string(), args: args.clone(), target: target.clone(), at: Instant::now(), run: ask.run }),
         }
@@ -1810,7 +2155,14 @@ impl Room {
 
     fn list(&self) -> Reply {
         let own = self.desk.own_pid();
-        let allowed = self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.clone();
+        let allowed: HashSet<String> = {
+            let now = self.now_ms();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if prune_expired_allowed(&mut st, now) {
+                self.persist_allowed_locked(&st, now);
+            }
+            st.allowed.iter().filter(|(_, g)| g.is_active_at(now)).map(|(k, _)| k.clone()).collect()
+        };
         let mut out = vec!["Apps with windows on this Mac. You may look at an app with `get_app_state`; the first look at each app in this chat asks the person.".to_string()];
         for app in self.apps().iter().filter(|a| refused(a, own).is_none() && places::refused_app(a).is_none()) {
             let id = if app.bundle.is_empty() { String::new() } else { format!(" ({})", app.bundle) };
@@ -1886,8 +2238,9 @@ impl Room {
 
     fn look(&self, args: &Value, run: u64) -> Result<Reply, String> {
         let app = self.target_app(args)?;
-        if !self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app)) {
-            return Err(format!("The person has not let this chat look at {}. Looking asks them first, on a card in the chat.", app.name));
+        let key = app_key(&app);
+        if !self.is_app_allowed_key(&key) {
+            return Err(not_allowed_look_err(&app.name));
         }
         let guard = self.control.begin_look(run, &app.name)?;
         let mut titles = self.windows(app.pid)?;
@@ -2062,7 +2415,7 @@ impl Room {
             } else if let Some(id) = win_num {
                 let Some(pic_idx) = window_index_for_number(self.desk.as_ref(), app.pid, Some(id)) else {
                     reply.text.push_str("\n\nNo picture: that window is no longer open.");
-                    return finish_look(&self.state, &self.control, guard, run, app.pid, win_num, title, nodes, reply);
+                    return self.finish_look(guard, run, &app, win_num, title, nodes, reply);
                 };
                 match capture_masked_window_checked_on(self.desk.as_ref(), app.pid, pic_idx, Some(id), Some(&app)) {
                     Ok((rgba, pic_nodes)) => {
@@ -2109,14 +2462,42 @@ impl Room {
                 reply.text.push_str("\n\nNo picture: this window has no window number, so its picture could not be verified.");
             }
         }
-        finish_look(&self.state, &self.control, guard, run, app.pid, win_num, title, nodes, reply)
+        self.finish_look(guard, run, &app, win_num, title, nodes, reply)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_look(
+        &self,
+        guard: stop::LookGuard<'_>,
+        run: u64,
+        app: &App,
+        win_num: Option<u32>,
+        title: String,
+        nodes: Vec<Node>,
+        reply: Reply,
+    ) -> Result<Reply, String> {
+        let key = app_key(app);
+        {
+            let now = self.now_ms();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if self.control.run_number() != run {
+                return Err(self.control.stale_reason(run));
+            }
+            if !self.touch_allowed_locked(&mut st, &key, now) {
+                return Err(not_allowed_look_err(&app.name));
+            }
+            st.looks.insert(app.pid, Look { app_key: key, title, nodes });
+        }
+        guard.finish(true, Some(WorkedTarget::background(app.pid, win_num)));
+        Ok(reply)
     }
 
     fn wait_until(&self, args: &Value, run: u64) -> Result<Reply, String> {
         let (want_el, want_text, timeout_ms) = validate_wait_until_args(args)?;
         let app = self.target_app(args)?;
-        if !self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app)) {
-            return Err(format!("The person has not let this chat look at {}. Looking asks them first, on a card in the chat.", app.name));
+        let key = app_key(&app);
+        if !self.is_app_allowed_key(&key) {
+            return Err(not_allowed_look_err(&app.name));
         }
         let w = match args.get("window") {
             None | Some(Value::Null) => 1,
@@ -2126,6 +2507,7 @@ impl Room {
         let start = Instant::now();
         let fast = self.desk.fast_clock();
         let max_iters = if fast { 25 } else { (timeout_ms / 80).max(1) as usize + 2 };
+        let mut read_valid_window = false;
 
         for iter in 0..max_iters {
             if !self.desk.accessibility() {
@@ -2136,6 +2518,9 @@ impl Room {
             }
             if self.control.run_number() != run {
                 return Err(self.control.stale_reason(run));
+            }
+            if !self.is_app_allowed_key(&key) {
+                return Err(not_allowed_look_err(&app.name));
             }
             let titles = self.windows(app.pid)?;
             if w > titles.len() {
@@ -2179,6 +2564,7 @@ impl Room {
             if places::is_browser(&app) {
                 let _ = blank_hidden_browser_tabs(&mut nodes);
             }
+            read_valid_window = true;
             // Mask sensitive values AND hide approval-link tokens BEFORE matching so `wait_until` can never oracle-probe
             // passwords, cards, IDs, accounts, phones, background tabs, or approval links.
             let _ = privacy::mask_nodes(&mut nodes);
@@ -2209,11 +2595,15 @@ impl Room {
                 let win_num = nodes.first().and_then(|n| self.desk.window_of(&n.handle)).and_then(|win| win.number);
                 let rendered = render(&app, w, titles.len(), &title, &nodes);
                 {
+                    let now = self.now_ms();
                     let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if self.control.run_number() != run {
                         return Err(self.control.stale_reason(run));
                     }
-                    st.looks.insert(app.pid, Look { title, nodes });
+                    if !self.touch_allowed_locked(&mut st, &key, now) {
+                        return Err(not_allowed_look_err(&app.name));
+                    }
+                    st.looks.insert(app.pid, Look { app_key: key, title, nodes });
                 }
                 guard.finish(true, Some(WorkedTarget::background(app.pid, win_num)));
                 return Ok(Reply::ok(format!("Condition met in {}.\n{rendered}", app.name)));
@@ -2227,6 +2617,13 @@ impl Room {
                 } else {
                     std::thread::sleep(Duration::from_millis(80));
                 }
+            }
+        }
+        if read_valid_window {
+            let now = self.now_ms();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !self.touch_allowed_locked(&mut st, &key, now) {
+                return Err(not_allowed_look_err(&app.name));
             }
         }
         Err(format!("Timed out after {timeout_ms} ms waiting for the condition in {}.", app.name))
@@ -2467,7 +2864,7 @@ impl Room {
             }
             Target::Key { pid, aim, chord, code } => {
                 let app = self.still_app(pid)?;
-                let can_observe = self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app));
+                let can_observe = self.is_app_allowed_key(&app_key(&app));
                 let doing = format!("Pressing {} in {}", chord.shown(), app.name);
                 let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, aim.window))?;
                 let desk = self.desk.clone();
@@ -2565,7 +2962,7 @@ impl Room {
             }
             Target::Menu { pid, path, expected_chord, aim } => {
                 let app = self.still_app(pid)?;
-                let can_observe = self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app));
+                let can_observe = self.is_app_allowed_key(&app_key(&app));
                 let doing = format!("Choosing {} in {}", path.join(" › "), app.name);
                 let win = aim
                     .as_ref()
@@ -3507,29 +3904,6 @@ fn verify_window_state_not_refused(desk: &dyn Desk, app: &App, wid: u32) -> Resu
         return Err(why);
     }
     Ok(Win { number: win.number, title, addresses, unaddressed_web_area: win.unaddressed_web_area })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn finish_look(
-    state: &Mutex<State>,
-    control: &Control,
-    guard: stop::LookGuard<'_>,
-    run: u64,
-    pid: i32,
-    win_num: Option<u32>,
-    title: String,
-    nodes: Vec<Node>,
-    reply: Reply,
-) -> Result<Reply, String> {
-    {
-        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-        if control.run_number() != run {
-            return Err(control.stale_reason(run));
-        }
-        st.looks.insert(pid, Look { title, nodes });
-    }
-    guard.finish(true, Some(WorkedTarget::background(pid, win_num)));
-    Ok(reply)
 }
 
 fn observe_window_on_within(
@@ -5427,5 +5801,421 @@ mod tests {
         s.change(TEXTEDIT, 0, 1, |x| x.label = "ลบข้อมูล".into());
         s.focus_control(TEXTEDIT, 0, Some(1));
         assert_eq!(card(&r, KEY, &json!({"app": "TextEdit", "key": "Return"})).shown.risk.as_deref(), Some("delete"));
+    }
+
+    fn fake_clock(start_ms: u64) -> (Arc<AtomicU64>, Arc<dyn Fn() -> u64 + Send + Sync>) {
+        let now = Arc::new(AtomicU64::new(start_ms));
+        let cloned = Arc::clone(&now);
+        (now, Arc::new(move || cloned.load(Ordering::SeqCst)))
+    }
+
+    fn temp_store_dir(name: &str) -> PathBuf {
+        static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+        let dir = std::env::temp_dir().join(format!(
+            "manut-look-expiry-{name}-{}-{}",
+            std::process::id(),
+            TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Permission to look at an app stays valid within 2 hours without use, does NOT refresh on list/ask,
+    /// expires at the exact 2-hour idle boundary (pruning cached looks too), and asks again via the normal card.
+    #[test]
+    fn look_permission_valid_within_2h_and_expires_at_exact_2h_idle() {
+        const T0: u64 = 1_700_000_000_000;
+        const TWO_HOURS_MS: u64 = 2 * 60 * 60 * 1_000;
+        let (clock_ms, clock) = fake_clock(T0);
+        let s = Arc::new(Stand::new());
+        let r = Room::with_clock(s.clone(), clock);
+
+        let args = json!({"app": "TextEdit"});
+        let ask = card(&r, LOOK, &args);
+        assert!(ask.shown.lines().contains("2 hours"), "look card should note expiry: {}", ask.shown.lines());
+        assert!(r.answered(LOOK, &args, &ask));
+
+        // 1 ms before 2h idle: still valid without any look in between.
+        clock_ms.store(T0 + TWO_HOURS_MS - 1, Ordering::SeqCst);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Free));
+        assert!(matches!(r.ask(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Save"})), Decision::Free));
+        let list_before = r.run(LIST, &json!({})).text;
+        assert!(list_before.contains("TextEdit (com.apple.TextEdit), allowed in this chat"), "{list_before}");
+        assert!(list_before.contains("Letter to the bank.rtf"), "{list_before}");
+
+        // Neither `ask` nor `list_windows` refreshed `last_used_at`: 1 ms later (exact 2h boundary), grant expires.
+        clock_ms.store(T0 + TWO_HOURS_MS, Ordering::SeqCst);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "must ask again at exact 2h idle");
+        assert!(matches!(r.ask(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Save"})), Decision::Card(_)));
+        let calls_before = s.calls().len();
+        let expired_look = r.run(LOOK, &args);
+        assert!(expired_look.error && expired_look.text.contains("has not let this chat look at TextEdit"), "{expired_look:?}");
+        let expired_wait = r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Save", "timeout_ms": 100}));
+        assert!(expired_wait.error, "{expired_wait:?}");
+        assert_eq!(s.calls().len(), calls_before, "expired look/wait must not read any windows");
+        let list_after = r.run(LIST, &json!({})).text;
+        assert!(!list_after.contains("allowed in this chat"), "{list_after}");
+        assert!(!list_after.contains("Letter to the bank.rtf"), "{list_after}");
+
+        // Re-approving via the normal single approval flow works, populates `st.looks`, then expires again after 2h idle
+        // and clears cached `st.looks` so stale element indices cannot be clicked after look expiry.
+        let ask2 = card(&r, LOOK, &args);
+        assert!(r.answered(LOOK, &args, &ask2));
+        assert!(!r.run(LOOK, &args).error);
+        assert!(matches!(r.ask(CLICK, &json!({"app": "TextEdit", "element_index": 2})), Decision::Card(_)));
+
+        clock_ms.store(T0 + TWO_HOURS_MS + TWO_HOURS_MS, Ordering::SeqCst);
+        let stale_click = refused(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
+        assert!(stale_click.contains("Call `get_app_state` for TextEdit first"), "{stale_click}");
+    }
+
+    /// Executing looks refreshes `last_used_at` (extending past 2h), failed/refused looks do not refresh `last_used_at`,
+    /// and repeated looks can NEVER stretch past the 24-hour hard cap (`granted_at` never moves).
+    #[test]
+    fn look_permission_active_use_refreshes_idle_but_cannot_bypass_24h_hard_cap() {
+        const T0: u64 = 1_700_000_000_000;
+        const ONE_HOUR_MS: u64 = 60 * 60 * 1_000;
+        const TWO_HOURS_MS: u64 = 2 * ONE_HOUR_MS;
+        const DAY_MS: u64 = 24 * ONE_HOUR_MS;
+        let (clock_ms, clock) = fake_clock(T0);
+        let s = Arc::new(Stand::new());
+        let r = Room::with_clock(s.clone(), clock);
+
+        let args = json!({"app": "TextEdit"});
+        let ask = card(&r, LOOK, &args);
+        assert!(r.answered(LOOK, &args, &ask));
+
+        // A failed look (invalid window number) at +1h must NOT refresh `last_used_at`.
+        clock_ms.store(T0 + ONE_HOUR_MS, Ordering::SeqCst);
+        assert!(r.run(LOOK, &json!({"app": "TextEdit", "window": 99})).error);
+        // At +2h from T0, the grant must still expire because the failed look did not refresh idle time.
+        clock_ms.store(T0 + TWO_HOURS_MS, Ordering::SeqCst);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "failed look must not refresh idle TTL");
+
+        // Fresh grant at T1 = T0 + 2h; look every 1h for 23 hours, then again at 23h 30m and 24h - 1ms.
+        let t1 = T0 + TWO_HOURS_MS;
+        let ask1 = card(&r, LOOK, &args);
+        assert!(r.answered(LOOK, &args, &ask1));
+        for h in 1..=23u64 {
+            clock_ms.store(t1 + h * ONE_HOUR_MS, Ordering::SeqCst);
+            assert!(matches!(r.ask(LOOK, &args), Decision::Free), "hour {h} should stay free");
+            let res = r.run(LOOK, &args);
+            assert!(!res.error, "hour {h} look failed: {}", res.text);
+        }
+        clock_ms.store(t1 + DAY_MS - 1, Ordering::SeqCst);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Free), "24h - 1ms should still be free");
+        assert!(!r.run(LOOK, &args).error, "24h - 1ms look should succeed");
+
+        // Exactly 24h since granted (only 1ms after last look!): hard cap MUST win.
+        clock_ms.store(t1 + DAY_MS, Ordering::SeqCst);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "exact 24h cap must require fresh card");
+        let calls_before = s.calls().len();
+        let capped = r.run(LOOK, &args);
+        assert!(capped.error, "exact 24h cap must refuse look");
+        assert_eq!(s.calls().len(), calls_before, "24h expired look must not read desk");
+        assert!(!r.run(LIST, &json!({})).text.contains("allowed in this chat"));
+
+        // Re-granting through the normal approval card works after expiry.
+        let ask_renew = card(&r, LOOK, &args);
+        assert!(r.answered(LOOK, &args, &ask_renew));
+        assert!(!r.run(LOOK, &args).error);
+    }
+
+    /// Clock jumps backwards (`now < last_used_at` or `now < granted_at`) and zero clocks fail closed permanently
+    /// (pruning the grant so later clock recovery never revives it), and expired apps hide refused site names.
+    #[test]
+    fn look_permission_backwards_clock_and_zero_clock_fail_closed() {
+        use crate::computer::stand::{f, SAFARI, SAFARI_PATH};
+        const T0: u64 = 1_700_000_000_000;
+        const TEN_MIN_MS: u64 = 10 * 60 * 1_000;
+        let (clock_ms, clock) = fake_clock(T0);
+        let s = Arc::new(Stand::new());
+        let r = Room::with_clock(s.clone(), clock);
+
+        let args = json!({"app": "TextEdit"});
+        let ask = card(&r, LOOK, &args);
+        assert!(r.answered(LOOK, &args, &ask));
+        clock_ms.store(T0 + TEN_MIN_MS, Ordering::SeqCst);
+        assert!(!r.run(LOOK, &args).error);
+
+        // Case A: clock jumps backwards between `granted_at` and `last_used_at` (`granted_at <= now < last_used_at`).
+        clock_ms.store(T0 + TEN_MIN_MS / 2, Ordering::SeqCst);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "now < last_used_at must fail closed");
+        assert!(r.run(LOOK, &args).error);
+        // Even if the clock later moves forward again, the pruned grant MUST NOT revive.
+        clock_ms.store(T0 + TEN_MIN_MS + 1_000, Ordering::SeqCst);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "pruned grant must not revive after clock recovery");
+
+        // Case B: clock jumps backwards before `granted_at` by 1 ms.
+        let t_b = T0 + TEN_MIN_MS + 1_000;
+        let ask_b = card(&r, LOOK, &args);
+        assert!(r.answered(LOOK, &args, &ask_b));
+        clock_ms.store(t_b - 1, Ordering::SeqCst);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "now < granted_at must fail closed");
+        assert!(r.run(LOOK, &args).error);
+        clock_ms.store(t_b + 5_000, Ordering::SeqCst);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)));
+
+        // Case C: broken zero clock refuses granting and looking.
+        clock_ms.store(0, Ordering::SeqCst);
+        let ask_z = card(&r, LOOK, &args);
+        assert!(!r.answered(LOOK, &args, &ask_z), "zero clock must fail closed on grant");
+        assert!(r.run(LOOK, &args).error);
+
+        // Case D: after expiry, KEY/MENU refusals on a refused browser window hide the bank name (`UNALLOWED_WINDOW`),
+        // a refused look never refreshes `last_used_at`, and KEY/MENU actions on an expired app do not observe windows.
+        clock_ms.store(T0, Ordering::SeqCst);
+        s.add_app(App { pid: SAFARI, name: "Safari".into(), bundle: "com.apple.Safari".into(), path: SAFARI_PATH.into(), mine: true });
+        let mut docs_web = f("AXWebArea", "Docs");
+        docs_web.address = Some("https://docs.example.test/".into());
+        let mut bank_web = f("AXWebArea", "Bank");
+        bank_web.address = Some("https://kbiz.kasikornbank.com/".into());
+        s.add_window(SAFARI, "Docs", vec![f("AXWindow", "Docs"), docs_web]);
+        s.add_window(SAFARI, "K BIZ", vec![f("AXWindow", "K BIZ"), bank_web]);
+        s.focus_window(SAFARI, Some(1));
+        let saf_ask = card(&r, LOOK, &json!({"app": "Safari"}));
+        assert!(r.answered(LOOK, &json!({"app": "Safari"}), &saf_ask));
+        // Refused look on bank window at +1h must NOT refresh `last_used_at`.
+        clock_ms.store(T0 + 60 * 60 * 1_000, Ordering::SeqCst);
+        assert!(r.run(LOOK, &json!({"app": "Safari", "window": 2})).error);
+        // While allowed, refusal names the group ("bank"); after 2h idle expiry, it falls back to UNALLOWED_WINDOW.
+        assert!(refused(&r, KEY, &json!({"app": "Safari", "key": "Return"})).contains("bank"));
+        clock_ms.store(T0 + 2 * 60 * 60 * 1_000, Ordering::SeqCst);
+        assert_eq!(refused(&r, KEY, &json!({"app": "Safari", "key": "Return"})), UNALLOWED_WINDOW);
+        assert_eq!(refused(&r, MENU, &json!({"app": "Safari", "menu": ["File", "Save…"]})), UNALLOWED_WINDOW);
+
+        // `wait_until` refreshes `last_used_at` on a valid look, cannot bypass the 24h hard cap, and post-expiry
+        // `KEY` / `MENU` runs report no after-action observation instead of reading the app.
+        let t_w = T0 + 3 * 60 * 60 * 1_000;
+        clock_ms.store(t_w, Ordering::SeqCst);
+        let te_ask = card(&r, LOOK, &args);
+        assert!(r.answered(LOOK, &args, &te_ask));
+        clock_ms.store(t_w + 60 * 60 * 1_000, Ordering::SeqCst);
+        assert!(!r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Save", "timeout_ms": 100})).error);
+        // Still valid at t_w + 2h 30m because `wait_until` refreshed `last_used_at` at +1h.
+        clock_ms.store(t_w + 2 * 60 * 60 * 1_000 + 30 * 60 * 1_000, Ordering::SeqCst);
+        assert!(matches!(r.ask(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Save"})), Decision::Free));
+        // Advance past idle expiry (+2h from +1h = +3h): KEY runs without post-action observation.
+        clock_ms.store(t_w + 3 * 60 * 60 * 1_000, Ordering::SeqCst);
+        s.front_app(Some(TEXTEDIT));
+        s.focus_window(TEXTEDIT, Some(0));
+        let key_args = json!({"app": "TextEdit", "key": "Return"});
+        let key_ask = card(&r, KEY, &key_args);
+        assert!(r.answered(KEY, &key_args, &key_ask));
+        let key_reply = r.run(KEY, &key_args);
+        assert!(!key_reply.error && key_reply.text.contains("no after-action observation"), "{}", key_reply.text);
+    }
+
+    /// Legacy grants without timestamps, malformed/corrupted/zero/non-monotonic/future/duplicate/oversized/symlinked
+    /// stores all fail closed as ended/expired, while valid sibling entries in a well-formed store still load.
+    #[test]
+    fn look_permission_legacy_corrupted_and_future_grants_fail_closed() {
+        const NOW: u64 = 1_700_000_000_000;
+        let bad_payloads = [
+            // Legacy array of app keys without timestamps (old Vec<String> format)
+            r#"["com.apple.textedit","notes"]"#.to_string(),
+            // Legacy object with untimestamped allowed list
+            r#"{"allowed":["com.apple.textedit"]}"#.to_string(),
+            // Missing or unsupported schema version or extra top-level keys
+            format!(r#"{{"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#),
+            format!(r#"{{"version":0,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#),
+            format!(r#"{{"version":2,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#),
+            format!(r#"{{"version":"1","grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#),
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}},"extra":true}}"#),
+            // Missing timestamp fields or non-object grant entries
+            r#"{"version":1,"grants":{"com.apple.textedit":{}}}"#.to_string(),
+            r#"{"version":1,"grants":{"com.apple.textedit":null}}"#.to_string(),
+            r#"{"version":1,"grants":{"com.apple.textedit":true}}"#.to_string(),
+            r#"{"version":1,"grants":{"com.apple.textedit":"com.apple.textedit"}}"#.to_string(),
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW}}}}}}}"#),
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"last_used_at_ms":{NOW}}}}}}}"#),
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":null,"last_used_at_ms":{NOW}}}}}}}"#),
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":null}}}}}}"#),
+            // Zero, negative, float, string, unparseable timestamps
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":0,"last_used_at_ms":{NOW}}}}}}}"#),
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":0}}}}}}"#),
+            r#"{"version":1,"grants":{"com.apple.textedit":{"granted_at_ms":-1,"last_used_at_ms":1700000000000}}}"#.to_string(),
+            r#"{"version":1,"grants":{"com.apple.textedit":{"granted_at_ms":1700000000000.5,"last_used_at_ms":1700000000000}}}"#.to_string(),
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":"{NOW}","last_used_at_ms":{NOW}}}}}}}"#),
+            r#"{"version":1,"grants":{"com.apple.textedit":{"granted_at_ms":"not-a-time","last_used_at_ms":"not-a-time"}}}"#.to_string(),
+            // Non-monotonic (last_used < granted)
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{},"last_used_at_ms":{}}}}}}}"#, NOW - 1_000, NOW - 2_000),
+            // Future / skewed timestamps
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{},"last_used_at_ms":{}}}}}}}"#, NOW + 1, NOW + 1),
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{},"last_used_at_ms":{}}}}}}}"#, NOW - 1_000, NOW + 60_000),
+            // Unexpected extra field inside grant object
+            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW},"never_expire":true}}}}}}"#),
+            // Duplicate case-variant keys fail closed
+            format!(r#"{{"version":1,"grants":{{"com.apple.TextEdit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}},"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#),
+            // Truncated / malformed JSON
+            "{not valid json".to_string(),
+        ];
+
+        for raw in &bad_payloads {
+            assert!(
+                parse_look_grants_json(raw, NOW).is_empty(),
+                "legacy/corrupted/future payload must fail closed: {raw}"
+            );
+        }
+
+        // Oversized store (> 64 KiB) fails closed.
+        let huge = format!(r#"{{"version":1,"grants":{{"{}":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#, "a".repeat(MAX_LOOK_GRANT_STORE_BYTES));
+        assert!(parse_look_grants_json(&huge, NOW).is_empty());
+
+        // Mixed valid store: legacy/corrupted TextEdit entry fails closed while fresh Notes entry loads.
+        let dir = temp_store_dir("mixed");
+        let path = dir.join("look-grants.json");
+        let mixed = json!({
+            "version": 1,
+            "grants": {
+                "com.apple.textedit": {},
+                "com.apple.notes": {"granted_at_ms": NOW - 60_000, "last_used_at_ms": NOW - 30_000}
+            }
+        });
+        std::fs::write(&path, mixed.to_string()).unwrap();
+        let (_, clock) = fake_clock(NOW);
+        let s = Arc::new(Stand::new());
+        let r = Room::with_clock_and_store(s, clock, Some(path.clone()));
+        assert!(matches!(r.ask(LOOK, &json!({"app": "TextEdit"})), Decision::Card(_)), "missing-timestamp entry must ask again");
+        assert!(r.run(LOOK, &json!({"app": "TextEdit"})).error);
+        assert!(matches!(r.ask(LOOK, &json!({"app": "Notes"})), Decision::Free), "valid sibling entry should load");
+        assert!(!r.run(LOOK, &json!({"app": "Notes"})).error);
+
+        // Symlink store fails closed on load and refuses to overwrite target on save.
+        #[cfg(unix)]
+        {
+            let target = dir.join("real-target.json");
+            let valid = json!({
+                "version": 1,
+                "grants": {"com.apple.textedit": {"granted_at_ms": NOW, "last_used_at_ms": NOW}}
+            })
+            .to_string();
+            std::fs::write(&target, &valid).unwrap();
+            let link = dir.join("symlink-grants.json");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(load_look_grants_from_path(&link, NOW).is_empty(), "symlink store must fail closed on load");
+            let mut m = HashMap::new();
+            m.insert("com.apple.textedit".into(), LookGrant { granted_at_ms: NOW, last_used_at_ms: NOW });
+            assert!(save_look_grants_to_path(&link, &m, NOW).is_err(), "symlink store must refuse save");
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), valid);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Persisting and reloading look grants from disk preserves `granted_at_ms` and `last_used_at_ms`, respects both
+    /// the 2h idle and 24h max caps across reloads, writes private 0600 files, and keeps `Room::new` isolated per chat.
+    #[test]
+    fn look_permission_disk_persistence_and_reload_round_trip() {
+        const T0: u64 = 1_700_000_000_000;
+        const HOUR_MS: u64 = 60 * 60 * 1_000;
+        let dir = temp_store_dir("roundtrip");
+        let path = dir.join("grants.json");
+        let s = Arc::new(Stand::new());
+        let args = json!({"app": "TextEdit"});
+
+        // Room 1 grants at T0 and executes a look at T0 + 1h.
+        {
+            let (clock_ms, clock) = fake_clock(T0);
+            let r1 = Room::with_clock_and_store(s.clone(), clock, Some(path.clone()));
+            let ask = card(&r1, LOOK, &args);
+            assert!(r1.answered(LOOK, &args, &ask));
+            clock_ms.store(T0 + HOUR_MS, Ordering::SeqCst);
+            assert!(!r1.run(LOOK, &args).error);
+        }
+
+        // Verify persisted timestamps and file permissions.
+        let disk_json: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(disk_json["version"], 1);
+        assert_eq!(disk_json["grants"]["com.apple.textedit"]["granted_at_ms"], T0);
+        assert_eq!(disk_json["grants"]["com.apple.textedit"]["last_used_at_ms"], T0 + HOUR_MS);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "persisted grant store must be 0600, got {:o}", mode);
+        }
+
+        // Room 2 reloads at T0 + 2h 30m (1h 30m idle since T0 + 1h): still active, and looking updates last_used only.
+        {
+            let (_, clock) = fake_clock(T0 + 2 * HOUR_MS + HOUR_MS / 2);
+            let r2 = Room::with_clock_and_store(s.clone(), clock, Some(path.clone()));
+            assert!(matches!(r2.ask(LOOK, &args), Decision::Free));
+            assert!(!r2.run(LOOK, &args).error);
+        }
+        let disk_after_r2: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(disk_after_r2["grants"]["com.apple.textedit"]["granted_at_ms"], T0, "granted_at must never move");
+        assert_eq!(disk_after_r2["grants"]["com.apple.textedit"]["last_used_at_ms"], T0 + 2 * HOUR_MS + HOUR_MS / 2);
+
+        // Room 3 reloads at T0 + 4h 30m (exact 2h idle since T0 + 2h 30m): expired!
+        {
+            let (_, clock) = fake_clock(T0 + 4 * HOUR_MS + HOUR_MS / 2);
+            let r3 = Room::with_clock_and_store(s.clone(), clock, Some(path.clone()));
+            assert!(matches!(r3.ask(LOOK, &args), Decision::Card(_)), "reloaded grant must expire at 2h idle");
+            assert!(r3.run(LOOK, &args).error);
+        }
+
+        // Reload 24h hard cap check: grant at T0, look at T0 + 23h, reload at T0 + 24h -> expired despite 1h idle!
+        let path24 = dir.join("grants-24h.json");
+        {
+            let (clock_ms, clock) = fake_clock(T0);
+            let r_a = Room::with_clock_and_store(s.clone(), clock, Some(path24.clone()));
+            let ask = card(&r_a, LOOK, &args);
+            assert!(r_a.answered(LOOK, &args, &ask));
+            for h in 1..=23u64 {
+                clock_ms.store(T0 + h * HOUR_MS, Ordering::SeqCst);
+                assert!(!r_a.run(LOOK, &args).error);
+            }
+        }
+        {
+            let (_, clock) = fake_clock(T0 + 24 * HOUR_MS);
+            let r_b = Room::with_clock_and_store(s.clone(), clock, Some(path24.clone()));
+            assert!(matches!(r_b.ask(LOOK, &args), Decision::Card(_)), "reloaded grant must expire at 24h cap");
+            assert!(r_b.run(LOOK, &args).error);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Source audit & no-panic compliance: verifies TTL constants, boundary overflow safety across extreme u64
+    /// values, `checked_sub` enforcement (never `saturating_sub`) in `LookGrant::is_active_at`, and zero panic calls
+    /// in the look-grant enforcement/store production code.
+    #[test]
+    fn look_permission_source_audit_and_no_panic_compliance() {
+        assert_eq!(LOOK_IDLE_TTL, Duration::from_secs(2 * 60 * 60));
+        assert_eq!(LOOK_MAX_TTL, Duration::from_secs(24 * 60 * 60));
+
+        // Extreme u64 values never panic or overflow.
+        for (g, u, now, want) in [
+            (0u64, 0u64, 0u64, false),
+            (0, 1, 1, false),
+            (1, 0, 1, false),
+            (1, 1, 0, false),
+            (u64::MAX, u64::MAX, u64::MAX, true),
+            (u64::MAX, u64::MAX, u64::MAX - 1, false),
+            (10, 5, 15, false),
+            (1, 1, 1 + LOOK_IDLE_TTL_MS - 1, true),
+            (1, 1, 1 + LOOK_IDLE_TTL_MS, false),
+            (1, 1 + LOOK_MAX_TTL_MS - 1_000, 1 + LOOK_MAX_TTL_MS - 1, true),
+            (1, 1 + LOOK_MAX_TTL_MS - 1_000, 1 + LOOK_MAX_TTL_MS, false),
+        ] {
+            let grant = LookGrant { granted_at_ms: g, last_used_at_ms: u };
+            assert_eq!(grant.is_active_at(now), want, "g={g} u={u} now={now}");
+        }
+
+        let src = include_str!("room.rs");
+        let prod = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let start = prod.find("pub struct LookGrant").expect("LookGrant in production section");
+        let end = prod[start..].find("#[derive(Default)]\nstruct State").expect("State after LookGrant") + start;
+        let block = &prod[start..end];
+        let code: String = block.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        for banned in [".unwrap()", ".expect(", "panic!(", "todo!(", "unimplemented!("] {
+            assert!(!code.contains(banned), "look-grant production code must not contain {banned}");
+        }
+        let active_fn_start = code.find("pub fn is_active_at").expect("is_active_at");
+        let active_fn_end = code[active_fn_start..].find("pub fn touch").expect("touch after is_active_at") + active_fn_start;
+        let active_fn = &code[active_fn_start..active_fn_end];
+        assert!(active_fn.contains("checked_sub"), "is_active_at must use checked_sub");
+        assert!(!active_fn.contains("saturating_sub"), "is_active_at must never use saturating_sub");
     }
 }
