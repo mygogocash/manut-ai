@@ -6,40 +6,27 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 15, ready to build 2, waiting on another item 19, waiting on the owner 24, later 17, parked 3.
+In flight 1, ready to build 3, waiting on another item 12, waiting on the owner 25, later 27, parked 3.
 
-## In flight (15)
+## In flight (1)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 382a | `feat/382a-team-sentence` | Team first, step 3 (`docs/design/team-first/README.md`): Home opens with one sentence of news about the team, built from what Home already reads, and says only what is ... | Opus |
-| 382b | `feat/382b-one-box` | One box on Home: a chooser for who gets it in place of Chat and Make, with both of Make's roads kept (Kit on the team, or Kit on this Mac with the agent the person ... | Opus |
-| 388 | `feat/replace-own-key-models` | Replace the own-key models before OpenAI retires `gpt-4.1-mini` on 14 Jan 2027 (`docs/buddy-ai.md`, `docs/decisions/388-replace-own-key-models.md`): OpenAI ... | Opus |
-| 390 | `feat/dispute-cases` | Seller dispute cases and deadline clock in Library (`docs/decisions/390-dispute-cases.md`): local owner-only cases in `~/.manut/seller/<workspace>/disputes/` (0700/0600 ... | Gemini 4 Neon |
-| 391 | `feat/dispute-evidence` | Seller dispute evidence pack and Thai statement (`docs/decisions/391-dispute-evidence.md`): shell-dialog original file copy with SHA-256 and clip duration, six-reason ... | Gemini 4 Neon |
-| 394 | `feat/model-catalog` | One model catalogue (`packages/model-catalog/src/catalog.json`, shared by TypeScript and Rust via `include_str!` with shared cases), four wire modules behind one Rust ... | Opus |
-| 395 | `feat/key-limits` | Per-key usage limits (`follow_key`, `custom`, `unlimited`), integer millisatang metering in `~/.manut/ai-usage.json` on Bangkok day/month turns, worst-case holds ... | Opus |
-| 396 | `feat/one-key-box` | The one key box in Settings (`OneKeyBox.tsx`, `own_key_save_box`, `own_key_consents`), Google Gemini (`x-goog-api-key`, `AIza`/`AQ.`), DeepSeek and OpenRouter ... | Opus |
-| 397 | `feat/local-models` | Models on the person's own computer: on-demand Ollama (`127.0.0.1:11434`, `/api/chat` with `options.num_ctx`) and LM Studio (`127.0.0.1:1234`) discovery ... | Opus |
-| 398 | `feat/key-tryout` | Try-out smoke test and three levels: five metered checks (`own_key/tryout.rs`, at most 6,000 output tokens total, S6 compiled-in made-up tool only on check #5 and never ... | Opus |
-| 399 | `feat/shop-jobs-register` | One register of shop jobs (`packages/shop-jobs`, `docs/decisions/399-shop-jobs-register.md`): pure package holding the six job kinds (input shape, `@manut/member-grants` ... | Opus |
-| 407 | `feat/computer-stop` | Computer use stop, take over and redirect (`docs/computer-use.md`, `computer/stop.rs`): per-room run numbers invalidating asks, yeses and queued actions; Stop by Esc ... | Opus |
-| 408 | `feat/computer-eyes-hands` | Computer use better eyes and hands (`docs/computer-use.md`, `computer/{capture,privacy,settle,outcome}.rs`): ScreenCaptureKit single-window capture via `objc2` ... | Opus |
-| 414 | `feat/computer-shortcuts` | Computer use menu-matched shortcuts, active-app key delivery, unified blocked-effect refusals, and plain step labels (`docs/computer-use.md` ... | Opus |
-| 417 | `feat/win-secrets` | Sealed secrets on Windows (takes over the Windows half of row 190; `docs/windows-secrets.md`, `docs/decisions/417-win-secrets.md`): standalone per-user DPAPI secret ... |  |
+| 238j5 | `fix/238j5-room-for-a-picture` | Room for a picture or a PDF in a message to Manut (#1327): allow `POST /v1/chat/messages` up to the API's 4,390,912-byte limit in the desktop shell (`api_link.rs` ... | Opus |
 
-## Ready to build (2)
+## Ready to build (3)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 383a | Team first, step 4 (`docs/design/team-first/README.md`): the contract by which Manut gives out work, an owner-only route that reads the owner's own words into a known ... | Opus |
+| 383g | A reply's draft becoming an ask in Needs you (left by 383b): surface a reply drafted by a chat-started job as an approval card in Needs you, settled once through ... | Opus |
+| 384b | A worker reports each step of a live job as it starts and ends, and the desktop reads them; today a run is one line. Contract first. Size L | Opus |
 | 386a | Team first, step 7 (`docs/design/team-first/README.md`): a page for each member with what they may do, as sentences. Size M | Sonnet |
 
-## Waiting on another item (19)
+## Waiting on another item (12)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -48,22 +35,15 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |
 | 341h | Apple sign-in on the phone (the part of 341 left over): the phone's sign-in card (`packages/mobile-ui/src/cloud/CloudAccount.tsx`) takes the email code only, and Apple ... | 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 243, 244 | Opus |
-| 382c | Needs you, then At work now, under Home's box: a row for each member at work, what they are doing this moment, and Watch. Home's own Approve goes, so nobody approves a ... | 382a | Sonnet |
-| 382d | The quiet parts of the box: the connection line hidden while all is well, "Any AI" with no maker's mark, and the Ask setting in grey. Size S | 382b | Sonnet |
-| 383b | Starting that job through `runWorker`, once for each press of Send, under the workspace's cap, the switches and every pause. Size M | 383a | Opus |
-| 383c | In the chat: "Manut gave this to Nam", a way to stop, plain words for each refusal, a chat for each request, and room for more than 50 chats first. Size M | 383b | Opus |
-| 383d | One card for up to three replies that one member prepared together for different customers, each shown whole and settled by itself. Size M | 383c | Opus |
-| 383e | Manut may suggest a job, one at a time, and waits for the person's word. Size M | 383c | Opus |
-| 384b | A worker reports each step of a live job as it starts and ends, and the desktop reads them; today a run is one line. Contract first. Size L | 383b | Opus |
 | 384c | The page a member is on and the line they used, for a reply's message, its facts and its draft, from what the worker reports. Size M | 384a, 384b | Opus |
 | 384d | Around the desk: questions to press, results beside the chat, and true words for what is typed while a member works. Size M | 384a | Sonnet |
 | 385b | One member asks another on the live service, under the powers of the one asked; a member's message never counts as the owner's yes. Size L | 384b | Opus |
 | 385c | The line that one member asked another, in the chat and on the desk, opening what was said. Size M | 384a, 385b | Sonnet |
 | 385d | Several members on one job, where one part can wait for another, shown as rows on one desk. Size L | 385b, 385c | Opus |
-| 386b | Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 383b, 386a | Opus |
-| 387a | Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 382c, 384a | Opus |
+| 386b | Adding a member from one sentence, once it has a job it can do and powers in the roster. Size L | 386a | Opus |
+| 387a | Team first, step 8 (`docs/design/team-first/README.md`): the phone, with the team as a chat list, the live line and the desk as a sheet. Size L | 384a | Opus |
 
-## Waiting on the owner (24)
+## Waiting on the owner (25)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -74,7 +54,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 184 | The coding agents on the owner's Mac for item 101's checks: Grok signed in with `permission_mode = "ask"` under `[ui]` in `~/.grok/config.toml`, Muse Code's CLI ... | the owner |
 | 191 | Turn on the second window: run `docs/second-window-checks.md` on a Mac (focus, VoiceOver, IME, Reduce Motion, reload, crash, quit, run as a machine, a pane coming back ... | the owner |
 | 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
-| 198 | (the protected `release` environment, the owner as its reviewer, and `nightly` were made on 3 Dec at the owner's yes; the owner moves the keys into `release`, then the ... | the owner |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | the owner |
 | 237z | The To review boards no row builds (237d; `docs/decisions/237d-canvas-rest.md`, its first decision): Away, Welcome back, Privacy, Pim's posts calendar, a live page's ... | the owner |
 | 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `co.gogocash.gogocode` (team `N66J8AA6TA`, shipping as the ... | the owner |
@@ -89,10 +68,12 @@ Everything each depends on is done, and nothing waits on the owner.
 | 292 | The coding agents' open questions, answered with real sign-ins on the owner's Mac (`docs/code-editor.md:1258`, `:1278`, `:2435`, `:2629`, `:2668-2678`, `:2749`, `:2771` ... | the owner |
 | 305d | Turn the free cap and sign-ups on: free cap target agreed at 2,000 satang (฿20, a Bangkok month; `docs/decisions/2026-12-24-owner-answers.md`). Still waits on the owner ... | the owner |
 | 331e | Chat links need the owner (#550, #570): default-off "Include details" behind the server share ask confirmed (`docs/decisions/2026-12-24-owner-answers.md`). Still waits ... | the owner |
-| 384a | Team first, step 5 (`docs/design/team-first/README.md`, "The desk"): a member's desk beside the chat, grown from the job page: the page in hand, what they just found ... | the owner's look at the desk, 382c |
+| 382e | Starters with faces on Home once `chatJobs` is turned on (left by 382b, `docs/decisions/382b-one-box.md`): draw each starter with the member's face and switch Manut's ... | the chatJobs switch on |
+| 383f | More than 500 chats (design in open draft #1338, `docs/design/team-first/more-than-500-chats.md`): move `chat-threads:<tenant>` to one KV record per chat with a recency ... | the owner's word on before launch |
+| 384a | Team first, step 5 (`docs/design/team-first/README.md`, "The desk"): a member's desk beside the chat, grown from the job page: the page in hand, what they just found ... | the owner's look at the desk |
 | 387b | Every new word of items 380 to 387 read by someone who speaks the language, Thai first. Size S | a reader for each language, 387a |
 
-## Later (17)
+## Later (27)
 
 | Item | What |
 | --- | --- |
@@ -113,6 +94,16 @@ Everything each depends on is done, and nothing waits on the owner.
 | 304g | The model menu 304d left (`docs/decisions/304d-buddy-stream-shell.md`, its first row; CodeRabbit on #1030): a menu of the allowance's models in Settings, built only once ... |
 | 380e | An ask that is waiting while the app's language changes is worded again, all of its lines together; today it keeps the lines it arrived with (a review comment on #1304). ... |
 | 381c | Library as the canvas draws it: a card with a picture for each item, in place of the rows, and one box, "Find something", over all of it. Size M |
+| 382f | Right words in the empty chat list for a person who only helps (left by 382b and 383c4c): show helper-appropriate empty-list copy in Recents instead of owner-only ... |
+| 383h | Words on the desktop for a job whose runs were cleaned up (left by 383c3a): display plain status copy on the given-work line when a job's run history has been pruned on ... |
+| 383i | A job leading back to its chat (left by 383c3a): populate `jobSources` in `apps/desktop/src/pages/tasksProjection.ts` from chats' given-work records so a job page links ... |
+| 383j | Look for a message whose answer was lost before saying it is not known (left by 383c3b): check the reloaded chat for the request before falling back to the ... |
+| 383k | The rest of a request that asked for several jobs (left by 383a and 383b): explain or follow up on the remaining parts when one message asks for more than one job (one ... |
+| 383l | Two customers with the same LINE name (left by 383a and 383c2): ask which customer the owner meant when a chat request matches more than one customer with the same LINE ... |
+| 383m | A chat that remembers its character (left by 383c4a): store the selected character per own chat so reopening or restarting keeps that character instead of resetting to ... |
+| 383n | Practice showing work given out in a chat (left by 383c3c): emit a demo given-work line in the Practice runtime so the flow can be explored without Connected. Size S |
+| 383o | Fix "cost not reported" shown under a line that already gives its cost (left by 383c3a): suppress the "cost not reported" fallback on an assistant turn when its ... |
+| 383p | Translate remaining English lines in ja, ko and zh (left by steps 3 and 4): replace remaining English strings added in `apps/desktop/src/i18n/{ja,ko,zh}/` alongside the ... |
 
 ## Parked by the owner (3)
 
@@ -122,7 +113,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (30)
+## Checks left on merged items (11)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -133,28 +124,9 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 108f | the browser's terminal (the owner's yes to `@xterm/xterm` in apps/web), a real shell from afar |
 | 108h | a real update and a real pairing from afar |
 | 108i | a real second Mac, the relay at 256 MiB, the browser page's screen |
-| 109 | a webhook-only mode, and a redelivery more than a day after a pull request opened |
-| 110 | another machine's simulators on the desktop, and iPhone taps |
-| 163e | a question's answer from a window, Look first focusing it |
-| 203 | a comment in `secrets.test.ts` and two sentences of its decisions file lost their escape text |
 | 205f | a tail drawn more than 8 ms before its head (the owner: mask text that only looks like a key's tail?), hyperlinks, blink and strike-through on the alternate screen (vt100 keeps none), a lane's stderr ... |
-| 206c | the roads, the API origin and the simulator acts (row 206d) |
-| 211 | `no-unnecessary-type-assertion` (968 casts) |
-| 233 | Kimi Code, Copilot CLI, Cline and Antigravity project files, Grok's project allow rules, DeepSeek Harness and a person's own agent, one slice each, and each tried with a real sign-in (item 184, the ... |
 | 247b | the Answer, Used and Steps tabs (the chat-first redesign draws none, and nothing reports "Used"), one trace row per model call, and whether a coding agent's tokens are ever shown as baht (the owner's) |
-| 258 | OpenCode, Grok and Gemini still start a fresh terminal view when switching (`docs/decisions/258-start-sessions.md`) |
-| 263b | the card for registry entries that need an environment variable (waits on row 293, where secrets live), and a real run of a registry agent or of Antigravity's level switch (sends real messages; the ... |
-| 265 | multi-pick questions and multi-question interviews (the window shows them as words; main's card answers them) |
-| 271c | a webhook address made for a deleted or renamed workflow stays listed for the person to stop, done as 271d.) |
-| 272b | telling a harmless ask from a risky one by Kit's verdict |
 | 281 | the picture-and-measure pass in a real window, in light and dark (the type floor, the switch and the progress bar are done in 281b) |
-| 287 | lists for grep, rg, ag, sort, jq and yq and for the commands that go alone only at the higher levels; tree and fd, not installed here, take no option; Claude Code's "ultracode" keyword in a typed ... |
 | 293 | Kit asking for a secret mid-turn and "Move it out" for a key found in the code (each its own design: a new block and card, a value that reaches a command but not Kit's context); bringing the chat ... |
 | 293b | moving a key out of other kinds of file (Go, `.env`, JSON) or several at once; a kept secret for commands other than the preview; a real keychain and a real agent's change tried on the owner's Mac ... |
-| 299c | the lead restarts the queue so it runs the merged `pipeline-q.sh` |
-| 300b | the web's own sample data (Baan Mali, Thai candle messages) and the Code page's sample project (`docs/decisions/300b-general-words-rest.md`) |
 | 300c | the shop templates' catalog (`packages/shop-templates`), the Rust fixtures, the helper-access labels ("See sales") (`docs/decisions/300c-general-samples.md`) |
-| 300d | ids (`shop_baanmali`, `pilot:baan-mali`), git-host test URLs, the API's and packages' tests, the Rust fixtures (`docs/decisions/300d-samples-leftovers.md`) |
-| 311b | opening a found chat does not scroll to the message that matched (311c) |
-| 361 | what a deliberate sign-out clears (377), which workspace a send made during a switch reaches (375), and the rest in 361b |
-| 364 | facts kept before this that look private (378), and the rest in 364b |
