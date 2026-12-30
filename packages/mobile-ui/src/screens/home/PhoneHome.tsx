@@ -90,14 +90,21 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
   const open = (to: NonNullable<CardGo>) => {
     if (to.kind === "more") return go({ kind: "more" });
     if (to.kind === "feed") return openFeed?.();
-    if (to.kind === "manut") return go({ kind: "manut" });
+    if (to.kind === "manut") return cloud ? cloud.open() : go({ kind: "manut" });
     if (to.kind === "needs") return go({ kind: "needs" }, true);
     const chat = byId.get(`${to.place.host}\n${to.place.chat}`);
     if (chat) go({ kind: "chat", place: placeOf(chat) }, true);
   };
-  // Route "See all N" to NeedsPage (with Back to Home) when Mac asks wait, or to Manut when only cloud asks wait so
-  // cloud-only users never land on a Mac-only NeedsPage claiming "Nothing needs you".
-  const seeAllNeeds = needs ? () => go({ kind: "needs" }, true) : cloud ? () => cloud.open() : undefined;
+  // Route "See all N" to NeedsPage (with Back to Home) when Mac asks overflow visible Mac slots, or to Manut when
+  // cloud-only asks overflow so the count on the button always matches what the destination screen shows.
+  const seeAllNeeds =
+    needsSurface.seeAllCount > 0
+      ? needs
+        ? () => go({ kind: "needs" }, true)
+        : cloud
+          ? () => cloud.open()
+          : undefined
+      : undefined;
   return (
     <HomeScreen
       words={words}
@@ -123,6 +130,7 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
       teamRows={teamRows}
       needsItems={needsSurface.items}
       needsTotal={needsSurface.total}
+      needsSeeAllCount={needsSurface.seeAllCount}
       {...(seeAllNeeds ? { onSeeAllNeeds: seeAllNeeds } : {})}
       loading={
         // A phone with no Mac (signed in to the cloud only) has no Mac chats to promise.

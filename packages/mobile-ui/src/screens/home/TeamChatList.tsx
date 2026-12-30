@@ -36,7 +36,11 @@ function useHeldSectionFocus(headingRef: RefObject<HTMLElement | null>) {
     }
     held.current = null;
     if (document.activeElement === document.body || document.activeElement === null) {
-      const target = now[Math.max(0, Math.min(was.index, now.length - 1))] ?? headingRef.current;
+      // Non-row controls (such as "See all N") carry index -1 and fall back directly to the section heading.
+      const target =
+        was.index < 0
+          ? headingRef.current
+          : (now[Math.min(was.index, now.length - 1)] ?? headingRef.current);
       target?.focus({ preventScroll: true });
     }
   });
@@ -137,12 +141,15 @@ export function HomeNewsSentence({
 export function HomeNeedsList({
   items,
   total,
+  seeAllCount,
   words,
   open,
   onSeeAll,
 }: {
   items: readonly PhoneNeedsItem[];
   total: number;
+  /** Exact count displayed on "See all N" (defaults to `total` when `total > HOME_NEEDS_MAX`, or 0 to hide). */
+  seeAllCount?: number;
   words: TeamHomeWords;
   open: (to: NonNullable<CardGo>) => void;
   onSeeAll?: () => void;
@@ -152,7 +159,8 @@ export function HomeNeedsList({
   const holdFocus = useHeldSectionFocus(headingRef);
   // Item 0 is shown in the stationary `phone-home-needs` card at the top of Home; list the rest here without duplicating it.
   const rest = items.slice(1, HOME_NEEDS_MAX);
-  const showSeeAll = total > HOME_NEEDS_MAX && Boolean(onSeeAll);
+  const resolvedSeeAll = seeAllCount !== undefined ? seeAllCount : total > HOME_NEEDS_MAX ? total : 0;
+  const showSeeAll = resolvedSeeAll > 0 && Boolean(onSeeAll);
   if (rest.length === 0 && !showSeeAll) return null;
   return (
     <section
@@ -167,7 +175,7 @@ export function HomeNeedsList({
         </h3>
         {showSeeAll && onSeeAll && (
           <button type="button" className="hs-see-all" onClick={onSeeAll} data-testid="phone-needs-see-all">
-            {fill(words.needs.seeAll, { n: total })}
+            {fill(words.needs.seeAll, { n: resolvedSeeAll })}
           </button>
         )}
       </div>
@@ -175,7 +183,8 @@ export function HomeNeedsList({
         <ul className="hs-needs-list" data-testid="phone-needs-more-list">
           {rest.map((item) => {
             const sub = [item.who, item.time].filter(Boolean).join(" · ");
-            const grouped = item.count && item.count > 1 ? fill(words.team.moreWaiting, { n: item.count - 1 }) : null;
+            const grouped =
+              item.count !== undefined && item.count > 1 ? fill(words.team.moreWaiting, { n: item.count - 1 }) : null;
             const aria = [words.needs.look, item.title, grouped, sub].filter(Boolean).join(" · ");
             return (
               <li key={item.id} className="hs-needs-item">
@@ -193,7 +202,7 @@ export function HomeNeedsList({
                       <span className="hs-needs-title">{item.title}</span>
                       {sub && <span className="hs-needs-sub">{sub}</span>}
                     </span>
-                    {item.count && item.count > 1 && (
+                    {item.count !== undefined && item.count > 1 && (
                       <span className="hs-team-badge" aria-hidden="true" data-testid="phone-needs-row-count">
                         {item.count}
                       </span>

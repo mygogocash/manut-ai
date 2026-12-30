@@ -11,7 +11,7 @@
 // The screen draws what it is handed and decides nothing about an ask. The composer pill is a separate piece
 // (`HomeComposer`) because the shell docks it above the tab bar, outside the page's scroll.
 import { Tag } from "@manut/ui-kit";
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { MESSAGE_MAX } from "../../chat/Composer";
 import { CloseIcon, NewChatIcon, SendIcon } from "../../frame/icons";
 import { MemberFace } from "../../frame/Face";
@@ -61,6 +61,8 @@ export interface HomeScreenProps {
   needsItems?: readonly PhoneNeedsItem[] | null;
   /** Total waiting asks for the "See all N" link when more than 3 wait. */
   needsTotal?: number;
+  /** Exact count shown on "See all N" (0 hides the button when the target page would not include all asks). */
+  needsSeeAllCount?: number;
   /** Opens the full Needs you page from "See all N". */
   onSeeAllNeeds?: () => void;
   /** Five-language strings for the team-first Home sections (defaults to English). */
@@ -119,10 +121,44 @@ export function HomeScreen(props: HomeScreenProps) {
   // to the page; it goes to the deck's heading, the list's own name, instead (CodeRabbit on #889).
   const deckList = useRef<HTMLUListElement>(null);
   const deckTitle = useRef<HTMLHeadingElement>(null);
+  const needsCardRef = useRef<HTMLButtonElement>(null);
+  const greetingRef = useRef<HTMLHeadingElement>(null);
+  // Tracks focus inside collapsible team-first sections so when a section unmounts (e.g. asks drop 2 -> 1 or team
+  // empties 1 -> 0), focus lands on a persistent Home landmark instead of dropping to `document.body`.
+  const focusedSectionRef = useRef<{ el: HTMLElement; zone: "needs" | "team" } | null>(null);
   const stop = deck.length > 1;
   useLayoutEffect(() => {
     if (!stop && deckList.current && document.activeElement === deckList.current) deckTitle.current?.focus({ preventScroll: true });
   }, [stop]);
+  useLayoutEffect(() => {
+    const held = focusedSectionRef.current;
+    if (!held || held.el.isConnected) return;
+    focusedSectionRef.current = null;
+    if (document.activeElement === document.body || document.activeElement === null) {
+      const target =
+        held.zone === "needs" && needsCardRef.current?.isConnected
+          ? needsCardRef.current
+          : greetingRef.current;
+      target?.focus({ preventScroll: true });
+    }
+  });
+  const onHomeFocusCapture = (e: FocusEvent<HTMLDivElement>) => {
+    if (!(e.target instanceof HTMLElement)) {
+      focusedSectionRef.current = null;
+      return;
+    }
+    if (e.target.closest('[data-testid="phone-needs-surface"]')) {
+      focusedSectionRef.current = { el: e.target, zone: "needs" };
+    } else if (e.target.closest('[data-testid="phone-home-team"]')) {
+      focusedSectionRef.current = { el: e.target, zone: "team" };
+    } else {
+      focusedSectionRef.current = null;
+    }
+  };
+  const onHomeBlurCapture = (e: FocusEvent<HTMLDivElement>) => {
+    if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
+    focusedSectionRef.current = null;
+  };
   const ws = props.workspaceContext ?? null;
   // Deduplicate returning-context pieces already shown on Home: the oldest approval title in `phone-home-needs`,
   // a brief summary already drawn in `deck`, and a `nextAction` button whose label duplicates `reviewRoute` beside it.
@@ -149,9 +185,15 @@ export function HomeScreen(props: HomeScreenProps) {
   const hasTeamNews = props.teamNews != null;
   return (
     <div className="pf-scroll">
-      <div className="pf-page hs-page" data-testid="home">
+      <div
+        className="pf-page hs-page"
+        data-testid="home"
+        onFocusCapture={onHomeFocusCapture}
+        onBlurCapture={onHomeBlurCapture}
+      >
         {needs && (
           <button
+            ref={needsCardRef}
             type="button"
             className="pf-card hs-needs"
             data-testid="phone-home-needs"
@@ -167,7 +209,7 @@ export function HomeScreen(props: HomeScreenProps) {
           </button>
         )}
         <div className="hs-hello">
-          <h2 className="hs-greet" data-testid="home-greeting">
+          <h2 ref={greetingRef} tabIndex={-1} className="hs-greet" data-testid="home-greeting">
             {hello}
           </h2>
           {hasTeamNews ? (
@@ -180,6 +222,7 @@ export function HomeScreen(props: HomeScreenProps) {
           <HomeNeedsList
             items={props.needsItems}
             total={props.needsTotal ?? props.needsItems.length}
+            {...(props.needsSeeAllCount !== undefined ? { seeAllCount: props.needsSeeAllCount } : {})}
             words={tw}
             open={props.open}
             {...(props.onSeeAllNeeds ? { onSeeAll: props.onSeeAllNeeds } : {})}
