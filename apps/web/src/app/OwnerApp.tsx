@@ -1,5 +1,5 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, type MacChatTarget, type MobileLang, type OpenedLink } from "@manut/mobile-ui";
+import { clearCompanionDrafts, cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, type MacChatTarget, type MobileLang, type OpenedLink } from "@manut/mobile-ui";
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBriefFeed } from "./brief";
 import { useApiSetup, type PilotApi, type WebShop } from "../api";
@@ -19,7 +19,7 @@ import { decideAsk, isOver, readInFull, readNeeds, searchableAsks, type Ask, typ
 import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
 import { OneChat } from "./OneChat";
-import { announceSessionEnded } from "./sessionSignal";
+import { announceSessionEnded, onSessionEnded } from "./sessionSignal";
 import { appRefOf, isAppChatPath } from "../open/chatLink";
 import { returnPathOf, usePathname } from "../router";
 
@@ -306,6 +306,16 @@ export function OwnerApp({ cloud: transport }: {
     void start();
   }, [start]);
 
+  // If another tab deliberately signs out or deletes the account, wipe this tab's companion drafts even when
+  // ManutThread is currently unmounted (for example on the sign-in screen or Your Mac tab).
+  useEffect(
+    () =>
+      onSessionEnded((kind) => {
+        if (kind === "signed_out") clearCompanionDrafts();
+      }),
+    [],
+  );
+
   // Opened offline: try again by itself once the phone says it is back online. Only coming back online starts it; the
   // phase is read as it stands then, without the effect following it.
   const phaseNow = useRef(phase);
@@ -328,7 +338,11 @@ export function OwnerApp({ cloud: transport }: {
   const briefFeed = useBriefFeed(api, shops, online, briefTick);
 
   /// Clears all signed-in in-memory session state and any pending decision lock so the next sign-in starts clean.
-  function clearSessionState(reasonNote?: string): void {
+  /// On deliberate sign-out or account deletion (`deliberate: true`), clears tab-scoped companion drafts synchronously
+  /// before unmounting `ManutThread` and tells other tabs to clear theirs too; recoverable session expiry keeps drafts
+  /// scoped to the same person so re-signing in restores them.
+  function clearSessionState(reasonNote?: string, deliberate = false): void {
+    if (deliberate) clearCompanionDrafts();
     // A read begun before this sign-out must not set the signed-in view again when it ends.
     readSeq.current += 1;
     sessionSeq.current += 1;
@@ -343,7 +357,7 @@ export function OwnerApp({ cloud: transport }: {
     flow.reset(reasonNote);
     setPhase({ name: "signIn" });
     // A receipt open in another tab reads under this same session, so it hears that the session ended and stops showing it.
-    announceSessionEnded();
+    announceSessionEnded(deliberate ? "signed_out" : "ended");
   }
 
   /// Ends the signed-in session in memory after a 401/ended answer (linked chat, needs read, or cloud search): clears loaded
@@ -563,7 +577,7 @@ export function OwnerApp({ cloud: transport }: {
   /// The account was deleted from Data controls (item 344b): the API cleared every cookie with its yes, so the app is signed out
   /// as it is after Sign out, with nothing more sent, and the address leaves the deleted account's page.
   function accountDeleted(): void {
-    clearSessionState();
+    clearSessionState(undefined, true);
     window.location.hash = "today";
   }
 
@@ -577,7 +591,7 @@ export function OwnerApp({ cloud: transport }: {
         setSignOutError(ended.refusal.kind === "offline" ? s.signOutOffline : s.signOutFailed);
         return;
       }
-      clearSessionState();
+      clearSessionState(undefined, true);
       // Signing out is a person leaving, perhaps on a shared phone, so the address they typed goes too. (`reset` alone keeps
       // it, as a sign-in that merely ended should.)
       flow.typeEmail("");

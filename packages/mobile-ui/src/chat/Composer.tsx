@@ -41,6 +41,8 @@ export const MESSAGE_MAX = 32000;
 export const LONG_PASTE_CHARS = 1500;
 /** Pasted text at or above this many lines collapses cleanly into a numbered attachment chip. */
 export const LONG_PASTE_LINES = 25;
+/** Upper bound on how long an async clipboard item conversion may hold queued Enter before releasing cleanly. */
+export const PASTE_ASYNC_TIMEOUT_MS = 1500;
 
 /** One collapsed block of pasted text held in memory until the person removes it or sends the message. */
 export interface PastedText {
@@ -152,8 +154,8 @@ export function Composer({
   stopLabel?: string;
   /** Optional initial draft restored when the composer mounts (e.g., from tab-scoped sessionStorage). */
   initialText?: string;
-  /** Optional draft restore signal from the host (for example after a definite send refusal). */
-  restoreDraft?: { readonly seq: number; readonly text: string; readonly force?: boolean } | null;
+  /** Optional draft restore signal from the host (for example after a definite send refusal or sign-out clear). */
+  restoreDraft?: { readonly seq: number; readonly text: string; readonly force?: boolean; readonly clearPasted?: boolean } | null;
   /** Called whenever the box's draft text changes. */
   onDraftChange?: (text: string) => void;
   /** Optional BCP 47 locale tag for five-language paste chip labels and notices. */
@@ -177,6 +179,8 @@ export function Composer({
   const pasteSeqRef = useRef(0);
   const pasteIdRef = useRef(0);
   const pasteInFlightRef = useRef(0);
+  const pasteEpochRef = useRef(0);
+  const pasteTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const queuedSubmitRef = useRef(false);
   const mountedRef = useRef(true);
   const lockedRef = useRef(locked);
@@ -240,20 +244,39 @@ export function Composer({
 
   useEffect(() => {
     mountedRef.current = true;
+    const timers = pasteTimersRef.current;
     return () => {
       mountedRef.current = false;
       queuedSubmitRef.current = false;
+      pasteInFlightRef.current = 0;
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
     };
   }, []);
 
   useEffect(() => {
     if (!restoreDraft || restoreDraft.seq === lastRestoreSeq.current) return;
     lastRestoreSeq.current = restoreDraft.seq;
-    if (!restoreDraft.force && textRef.current !== "") return;
+    const clearingPasted = restoreDraft.clearPasted === true;
+    if (!restoreDraft.force && !clearingPasted && textRef.current !== "") return;
     edits.current += 1;
-    textRef.current = restoreDraft.text;
-    setText(restoreDraft.text);
-    onDraftChangeRef.current?.(restoreDraft.text);
+    if (restoreDraft.force || textRef.current === "") {
+      textRef.current = restoreDraft.text;
+      setText(restoreDraft.text);
+      onDraftChangeRef.current?.(restoreDraft.text);
+    }
+    if (clearingPasted) {
+      pasteEpochRef.current += 1;
+      pasteInFlightRef.current = 0;
+      queuedSubmitRef.current = false;
+      for (const timer of pasteTimersRef.current) clearTimeout(timer);
+      pasteTimersRef.current.clear();
+      pastedChipsRef.current = [];
+      pasteSeqRef.current = 0;
+      setPastedChips([]);
+      setPasteNotice(null);
+      onPastedChangeRef.current?.([]);
+    }
   }, [restoreDraft]);
 
   useLayoutEffect(() => {
@@ -292,8 +315,9 @@ export function Composer({
     setText("");
     setPastedChips([]);
     setPasteNotice(null);
-    onPastedChangeRef.current?.([]);
+    // Report cleared text before cleared chips so hosts syncing drafts never observe stale text without its file flag.
     onDraftChangeRef.current?.("");
+    onPastedChangeRef.current?.([]);
   }, []);
 
   const submitNow = useCallback(() => {
@@ -334,20 +358,26 @@ export function Composer({
       selection: { start: number; end: number },
       allowNativeInsert: boolean,
       preventDefault?: () => void,
-    ) => {
-      if (plain === "") return;
+    ): boolean => {
+      if (plain === "") return false;
       const cur = textRef.current;
       const start = Math.max(0, Math.min(cur.length, selection.start));
       const end = Math.max(start, Math.min(cur.length, selection.end));
       const pastedChars = charsOf(plain);
       const pastedLines = plain.split(/\r?\n/).length;
       const resultingChars = charsOf(cur.slice(0, start)) + pastedChars + charsOf(cur.slice(end));
+      // HTML textarea maxLength counts UTF-16 code units, so astral-plane emoji/symbols can overflow it even when
+      // code-point count fits; collapse those cleanly instead of letting native maxLength truncate them.
+      const resultingUtf16 = start + plain.length + (cur.length - end);
       const shouldCollapse =
-        pastedChars >= LONG_PASTE_CHARS || pastedLines >= LONG_PASTE_LINES || resultingChars > maxRef.current;
+        pastedChars >= LONG_PASTE_CHARS ||
+        pastedLines >= LONG_PASTE_LINES ||
+        resultingChars > maxRef.current ||
+        resultingUtf16 > maxRef.current;
 
       if (!shouldCollapse) {
         setPasteNotice(null);
-        if (allowNativeInsert) return;
+        if (allowNativeInsert) return true;
         preventDefault?.();
         dictation.current.cancel();
         const next = `${cur.slice(0, start)}${plain}${cur.slice(end)}`;
@@ -356,19 +386,19 @@ export function Composer({
         placeCaret.current = start + plain.length;
         setText(next);
         onDraftChangeRef.current?.(next);
-        return;
+        return true;
       }
 
       preventDefault?.();
-      if (plain.trim() === "") return;
+      if (plain.trim() === "") return false;
       const sw = safetyWordsRef.current;
       if (isBinaryText(plain)) {
         setPasteNotice(sw.pasteBinary);
-        return;
+        return false;
       }
       if (pasteBlockedRef.current) {
         setPasteNotice(sw.pasteWithFile);
-        return;
+        return false;
       }
       const nextIndex = pasteSeqRef.current + 1;
       const chip: PastedText = {
@@ -383,7 +413,7 @@ export function Composer({
         : charsOf(combineTextAndPasted(cur, candidateList));
       if (totalChars > limit) {
         setPasteNotice(fill(sw.pasteTooLong, { max: limit.toLocaleString(localeRef.current ?? "en-GB") }));
-        return;
+        return false;
       }
       pasteSeqRef.current = nextIndex;
       edits.current += 1;
@@ -392,6 +422,7 @@ export function Composer({
       setPastedChips(candidateList);
       setPasteNotice(null);
       onPastedChangeRef.current?.(candidateList);
+      return true;
     },
     [],
   );
@@ -408,12 +439,13 @@ export function Composer({
       applyPastedPlainText(plain, selection, true, () => e.preventDefault());
       return;
     }
-    // Rich HTML-only paste: strip tags safely to plain text instead of dropping or inserting markup noise.
+    // Rich HTML-only paste: always prevent raw HTML insertion, even when stripping tags leaves only whitespace.
     const html = dt.getData("text/html");
     if (html !== "") {
+      e.preventDefault();
       const stripped = stripHtmlToPlainText(html);
       if (stripped.trim() !== "") {
-        applyPastedPlainText(stripped, selection, false, () => e.preventDefault());
+        applyPastedPlainText(stripped, selection, false);
       }
       return;
     }
@@ -425,19 +457,34 @@ export function Composer({
     if (!asyncItem || typeof asyncItem.getAsString !== "function") return;
     e.preventDefault();
     const isHtml = asyncItem.type === "text/html";
+    const epoch = pasteEpochRef.current;
     pasteInFlightRef.current += 1;
     let settled = false;
-    asyncItem.getAsString((raw) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (raw: string | null) => {
       if (settled) return;
       settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        pasteTimersRef.current.delete(timer);
+        timer = null;
+      }
       pasteInFlightRef.current = Math.max(0, pasteInFlightRef.current - 1);
-      if (!mountedRef.current) {
+      if (!mountedRef.current || epoch !== pasteEpochRef.current) {
+        queuedSubmitRef.current = false;
+        return;
+      }
+      if (raw === null) {
+        // Timed out or threw: cancel any queued Enter so existing text is not submitted unexpectedly.
         queuedSubmitRef.current = false;
         return;
       }
       const extracted = isHtml ? stripHtmlToPlainText(raw) : raw;
-      if (extracted.trim() !== "") {
-        applyPastedPlainText(extracted, selection, false);
+      const accepted = extracted.trim() !== "" && applyPastedPlainText(extracted, selection, false);
+      if (!accepted) {
+        // Empty or refused async paste: cancel any queued Enter so existing text is not sent and any refusal alert stays visible.
+        queuedSubmitRef.current = false;
+        return;
       }
       if (pasteInFlightRef.current === 0 && queuedSubmitRef.current) {
         queuedSubmitRef.current = false;
@@ -445,7 +492,14 @@ export function Composer({
           submitNow();
         }
       }
-    });
+    };
+    timer = setTimeout(() => finish(null), PASTE_ASYNC_TIMEOUT_MS);
+    pasteTimersRef.current.add(timer);
+    try {
+      asyncItem.getAsString((raw) => finish(raw));
+    } catch {
+      finish(null);
+    }
   };
 
   const removePastedChip = (chipId: number) => {

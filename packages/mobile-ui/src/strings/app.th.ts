@@ -426,7 +426,7 @@ export const th: AppStrings = {
       unavailable: "Manut ตอบไม่ได้ในตอนนี้ ลองอีกครั้งในอีกสักครู่",
     },
     rateLimitedAt: (when) => `ชั่วโมงนี้ส่งข้อความเยอะแล้ว ลองอีกครั้งตอน ${when}`,
-    reattachNote: "ไฟล์ที่แนบไว้ไม่ได้ถูกเก็บไว้ แนบใหม่อีกครั้งก่อนส่ง",
+    reattachNote: "ไฟล์ที่แนบไม่ได้ถูกเก็บไว้ แนบใหม่อีกครั้งก่อนส่ง",
     dismissNote: "ปิด",
     passOnNote: (owner) => `โน้ตถึง ${owner}`,
     passOn: (owner) => `ส่งต่อให้ ${owner}`,

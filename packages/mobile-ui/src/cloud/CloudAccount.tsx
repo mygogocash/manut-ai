@@ -13,6 +13,7 @@ import { useMobileHost } from "../host";
 import { cloudEn, type CloudWords } from "../strings/cloud";
 import { offlineErasing, type OfflineStore } from "../offline/model";
 import { cloudClient, type CloudClient, type CloudRefusal, type CloudWorkspace } from "./client";
+import { clearCompanionDrafts, COMPANION_SIGN_OUT_EVENT } from "./companion";
 
 /** A sign-in code is exactly six digits. */
 export const CODE_LENGTH = 6;
@@ -345,13 +346,20 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
       const over = result.ok || (result.refusal.kind === "failed" && result.refusal.sessionEnded);
       // The session is over from here on, so a check that began before it and answers signed in (from an older cookie the
       // jar has since dropped) is not allowed to put the card back. A check begun after a later sign-in is a newer one.
-      if (over) seq.current += 1;
-      if (over) await signedOut();
+      if (over) {
+        seq.current += 1;
+        // Clear tab-scoped drafts synchronously before state transitions unmount ManutThread.
+        clearCompanionDrafts();
+        if (typeof window !== "undefined") window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+        await signedOut();
+      }
       // A connection that dropped after the server's answer can have emptied the jar already, so the card is made to match
       // the jar and not left offering Sign out for a session that is gone. The copy goes with an empty jar even when the
       // card has been closed meanwhile.
       if (!result.ok && offline(result.refusal) && (await client.jarEmpty())) {
         seq.current += 1;
+        clearCompanionDrafts();
+        if (typeof window !== "undefined") window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
         await signedOut();
         if (live.current) setPhase({ name: "out" });
         return;
@@ -380,6 +388,9 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
    *  finishes late. */
   async function accountDeleted(): Promise<void> {
     const mine = ++seq.current;
+    // Clear tab-scoped companion drafts synchronously before leaving the signed-in phase or unmounting ManutThread.
+    clearCompanionDrafts();
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
     if (live.current) {
       setCode("");
       setEmailError(null);

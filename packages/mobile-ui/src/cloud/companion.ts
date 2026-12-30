@@ -78,29 +78,39 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
 const MODEL_NAME_MAX_CHARS = 80;
-const KNOWN_PROVIDER_PREFIX = /^(?:anthropic|openai|google|deepseek|mistral|xai|qwen|meta|cohere)\//i;
-const MODEL_SAFE_CHARS = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,79}$/;
-const MODEL_KEY_PREFIX = /^(?:sk|pk|rk|ak|pat|ghp|gho|ghu|ghs|xox[baprs]|AIza|eyJ|Bearer\s|Basic\s|Token\s)/i;
+const KNOWN_PROVIDER_PREFIX = /^(?:anthropic|openai|google|deepseek|mistral|xai|qwen|meta-llama|meta|cohere)\//i;
+const MODEL_SAFE_CHARS = /^[A-Za-z0-9][A-Za-z0-9 ._:()-]{0,79}$/;
+const MODEL_HAS_LETTER = /[A-Za-z]/;
+const MODEL_KEY_PATTERN =
+  /(?:^|[\s:(/_])(?:(?:sk|pk|rk|ak|pat)[-_][A-Za-z0-9_-]{4,}|(?:ghp|gho|ghu|ghs|xox[baprs])_[A-Za-z0-9_-]{4,}|(?:AIza|eyJ)[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{8,}|(?:Bearer|Basic|Token)\s+\S+)/i;
 const MODEL_FORBIDDEN_WORDS =
-  /(?:api[_-]?key|secret|token|password|passwd|auth|cookie|session|account|acct|email|user|owner|org|usd|thb|eur|gbp|jpy|baht|satang|cost|price|cents?|micros|per\s*1m|\/\s*1m|tokens?)/i;
+  /(?<![A-Za-z])(?:api[_-]?key|secret|token|tokens|password|passwd|auth|cookie|session|account|acct|email|user|owner|org|usd|thb|eur|gbp|jpy|baht|satang|cost|price|cent|cents|micros)(?![A-Za-z])|(?:^|[^A-Za-z])per\s*1m(?![A-Za-z])|\/\s*1m(?![A-Za-z])/i;
 const MODEL_FORBIDDEN_SYMBOLS = /[฿$€£¥@?&=]|[\p{Cc}\p{Zl}\p{Zp}]|:\/\//u;
+const MODEL_BARE_HOSTNAME =
+  /(?:^|[\s:(/])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|ai|co|dev|app|xyz|edu|gov|local|internal|example|test|localhost)(?=$|[\s:)/])/i;
+const MODEL_LONG_DIGIT_SEQ = /(?:\d[\s-]?){10,}/;
 
-/// Extracts a safe displayable model name only, rejecting keys, tokens, secrets, accounts, emails, URLs, and prices.
+/// Extracts a safe displayable model name only, rejecting keys, tokens, secrets, accounts, emails, hostnames, URLs,
+/// payment/phone numbers, and prices.
 export function sanitizeModelName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (trimmed === "" || [...trimmed].length > MODEL_NAME_MAX_CHARS) return null;
-  if (MODEL_FORBIDDEN_SYMBOLS.test(trimmed)) return null;
+  if (MODEL_FORBIDDEN_SYMBOLS.test(trimmed) || MODEL_BARE_HOSTNAME.test(trimmed)) return null;
   if (maskSecrets(trimmed) !== trimmed) return null;
   const candidate = trimmed.replace(KNOWN_PROVIDER_PREFIX, "").trim();
   if (candidate === "" || [...candidate].length > MODEL_NAME_MAX_CHARS) return null;
-  if (!MODEL_SAFE_CHARS.test(candidate)) return null;
-  if (MODEL_KEY_PREFIX.test(candidate) || MODEL_FORBIDDEN_WORDS.test(candidate)) return null;
+  if (!MODEL_SAFE_CHARS.test(candidate) || !MODEL_HAS_LETTER.test(candidate)) return null;
+  if (MODEL_LONG_DIGIT_SEQ.test(candidate)) return null;
+  if (MODEL_KEY_PATTERN.test(candidate) || MODEL_FORBIDDEN_WORDS.test(candidate) || MODEL_BARE_HOSTNAME.test(candidate)) return null;
   if (maskSecrets(candidate) !== candidate) return null;
   return candidate;
 }
 
-const MAX_RETRY_AFTER_SECONDS = 7 * 24 * 60 * 60;
+export const MAX_RETRY_AFTER_SECONDS = 7 * 24 * 60 * 60;
+export const MAX_DATE_MS = 8_640_000_000_000_000;
+const STRICT_ISO_TIMESTAMP_RE =
+  /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 
 function positiveSeconds(v: unknown): number | undefined {
   if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return undefined;
@@ -113,16 +123,25 @@ export function retryAfterOf(answer: WebAnswer): number | undefined {
   return fromBody ?? positiveSeconds(answer.retryAfter);
 }
 
-/// Absolute reset timestamp in milliseconds when the server provides `resetAt` (ISO string or epoch ms).
-export function resetAtOf(answer: WebAnswer): number | undefined {
+/// Absolute reset timestamp in milliseconds when the server provides a valid future `resetAt` (strict ISO-8601 string
+/// or epoch ms bounded to `[nowMs + 1, min(MAX_DATE_MS, nowMs + 7d)]`). Rejects loose strings, past timestamps, and
+/// out-of-range numbers that would throw `RangeError` when formatted.
+export function resetAtOf(answer: WebAnswer, nowMs: number = Date.now()): number | undefined {
   if (!isObj(answer.body) || answer.body.resetAt === undefined) return undefined;
   const raw = answer.body.resetAt;
+  let parsed: number;
   if (typeof raw === "string") {
-    const parsed = Date.parse(raw);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+    const trimmed = raw.trim();
+    if (!STRICT_ISO_TIMESTAMP_RE.test(trimmed)) return undefined;
+    parsed = Date.parse(trimmed);
+  } else if (typeof raw === "number" && Number.isSafeInteger(raw)) {
+    parsed = raw;
+  } else {
+    return undefined;
   }
-  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 1_000_000_000_000) return raw;
-  return undefined;
+  if (!Number.isFinite(parsed) || !Number.isFinite(nowMs)) return undefined;
+  const maxAllowed = Math.min(MAX_DATE_MS, nowMs + MAX_RETRY_AFTER_SECONDS * 1000);
+  return parsed > nowMs && parsed <= maxAllowed ? parsed : undefined;
 }
 
 function segmentOf(v: unknown): Segment | null {
@@ -525,25 +544,44 @@ export function writeCompanionDraft(
   }
 }
 
-/// Removes saved tab drafts: one exact `(person, workspace)` key, one person's drafts, or every draft on sign-out.
+/// Removes saved tab drafts: one exact `(person, workspace)` key, one person's drafts, one workspace's drafts, or every draft on sign-out.
 export function clearCompanionDrafts(
   scope?: Partial<CompanionDraftScope>,
   storage: Storage | null = defaultTabStorage(),
 ): void {
   if (!storage) return;
   try {
-    if (scope?.person && scope?.workspace) {
-      const exact = companionDraftKey({ person: scope.person, workspace: scope.workspace });
+    const person = scope?.person?.trim() ?? "";
+    const workspace = scope?.workspace?.trim() ?? "";
+    if (person && workspace) {
+      const exact = companionDraftKey({ person, workspace });
       if (exact) storage.removeItem(exact);
       return;
     }
-    const prefix = scope?.person?.trim()
-      ? `${COMPANION_DRAFT_PREFIX}${encodeURIComponent(scope.person.trim())}/`
-      : COMPANION_DRAFT_PREFIX;
+    if (person) {
+      const prefix = `${COMPANION_DRAFT_PREFIX}${encodeURIComponent(person)}/`;
+      const keys: string[] = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (key && key.startsWith(prefix)) keys.push(key);
+      }
+      for (const key of keys) storage.removeItem(key);
+      return;
+    }
+    if (workspace) {
+      const suffix = `/${encodeURIComponent(workspace)}`;
+      const keys: string[] = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (key && key.startsWith(COMPANION_DRAFT_PREFIX) && key.endsWith(suffix)) keys.push(key);
+      }
+      for (const key of keys) storage.removeItem(key);
+      return;
+    }
     const keys: string[] = [];
     for (let i = 0; i < storage.length; i += 1) {
       const key = storage.key(i);
-      if (key && key.startsWith(prefix)) keys.push(key);
+      if (key && key.startsWith(COMPANION_DRAFT_PREFIX)) keys.push(key);
     }
     for (const key of keys) storage.removeItem(key);
   } catch {

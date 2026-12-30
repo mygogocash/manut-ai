@@ -41,7 +41,7 @@ export {
 export { CloudAccount, CloudSessionProvider, codeFrom, normalizeEmail, useCloudAccount, useCloudSession, type CloudPhase, type CloudSessionValue } from "./cloud/CloudAccount";
 export { givenMemberName, isGivenMessage, parseMessageJob, type MessageJob } from "./cloud/given";
 export {
-  COMPANION_PAGE, finalCompanionRefusal, openCompanion, readCanSend, readOlder, RECONCILE_MS, refusalOf, sendToCompanion,
+  clearCompanionDrafts, COMPANION_PAGE, finalCompanionRefusal, openCompanion, readCanSend, readOlder, RECONCILE_MS, refusalOf, sendToCompanion,
   type CompanionApi, type CompanionMessage, type CompanionRefusal, type Pager, type Read, type Segment, type WebAnswer,
 } from "./cloud/companion";
 export {

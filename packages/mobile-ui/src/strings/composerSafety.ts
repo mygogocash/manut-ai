@@ -45,7 +45,7 @@ export const COMPOSER_SAFETY_WORDS: Readonly<Record<ComposerSafetyLang, Composer
   },
   th: {
     lang: "th",
-    reattachNote: "ไฟล์ที่แนบไว้ไม่ได้ถูกเก็บไว้ แนบใหม่อีกครั้งก่อนส่ง",
+    reattachNote: "ไฟล์ที่แนบไม่ได้ถูกเก็บไว้ แนบใหม่อีกครั้งก่อนส่ง",
     dismissNote: "ปิด",
     rateLimitedAt: "ชั่วโมงนี้ส่งข้อความเยอะแล้ว ลองอีกครั้งตอน {when}",
     whenToday: "{clock} วันนี้",
@@ -57,7 +57,7 @@ export const COMPOSER_SAFETY_WORDS: Readonly<Record<ComposerSafetyLang, Composer
     removePasted: "เอา {name} ออก",
     pasteTooLong: "ข้อความที่วางยาวเกินไป (สูงสุด {max} ตัวอักษร) ระบบไม่ได้ตัดข้อความออก ลองแบ่งส่งทีละส่วน",
     pasteBinary: "วางได้เฉพาะข้อความธรรมดาเท่านั้น",
-    pasteWithFile: "แนบไฟล์อยู่แล้ว เอาไฟล์ออกหรือส่งก่อนวางข้อความยาว",
+    pasteWithFile: "แนบไฟล์อยู่แล้ว เอาไฟล์ออกหรือส่งไฟล์ก่อนวางข้อความยาว",
     answeredByModel: "ตอบโดย {model}",
   },
   ja: {
