@@ -105,7 +105,9 @@ export function CharacterSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEscape(!busy, onClose, "overlay");
+  useEscape(true, () => {
+    if (!busy) onClose();
+  }, "overlay");
 
   const appliesWeak =
     weakensApprovals(name) ||

@@ -688,16 +688,50 @@ async function readTail(api: CompanionApi, shop: string, tailSegment: string | u
 /// cleared immediately on sign-out, and never storing attached file bytes, text, or filenames.
 export const COMPANION_DRAFT_PREFIX = "manut.companion.draft.v1:";
 export const COMPANION_SIGN_OUT_EVENT = "manut:sign-out";
-const COMPANION_DRAFT_MAX_CHARS = 20_000;
+const COMPANION_DRAFT_ENTRY_MAX_CHARS = 8_000;
+const COMPANION_DRAFT_QUOTE_MAX_CHARS = 1_000;
+const COMPANION_DRAFT_MAX_PAUSED = 8;
+
+function capCodePoints(value: string, max: number): string {
+  const chars = [...value];
+  return chars.length <= max ? value : chars.slice(0, max).join("");
+}
 
 export interface CompanionDraftScope {
   readonly person: string;
   readonly workspace: string;
 }
 
+export interface CompanionPausedDraft {
+  readonly text: string;
+  readonly quote?: string;
+  readonly hadFile?: true;
+}
+
 export interface CompanionDraft {
   readonly text: string;
+  readonly quote?: string;
   readonly hadFile?: true;
+  readonly paused?: readonly CompanionPausedDraft[];
+}
+
+function sanitizePausedEntries(raw: unknown): CompanionPausedDraft[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CompanionPausedDraft[] = [];
+  for (const item of raw) {
+    if (out.length >= COMPANION_DRAFT_MAX_PAUSED) break;
+    if (!isObj(item) || typeof item.text !== "string") continue;
+    const text = capCodePoints(item.text, COMPANION_DRAFT_ENTRY_MAX_CHARS);
+    const rawQuote = typeof item.quote === "string" && item.quote.trim() !== "" ? capCodePoints(item.quote, COMPANION_DRAFT_QUOTE_MAX_CHARS) : undefined;
+    const hadFile = item.hadFile === true;
+    if (text === "" && !rawQuote && !hadFile) continue;
+    out.push({
+      text,
+      ...(rawQuote ? { quote: rawQuote } : {}),
+      ...(hadFile ? { hadFile: true as const } : {}),
+    });
+  }
+  return out;
 }
 
 function defaultTabStorage(): Storage | null {
@@ -728,17 +762,27 @@ export function readCompanionDraft(
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!isObj(parsed) || typeof parsed.text !== "string") return null;
-    const text = [...parsed.text].length <= COMPANION_DRAFT_MAX_CHARS ? parsed.text : [...parsed.text].slice(0, COMPANION_DRAFT_MAX_CHARS).join("");
+    const text = capCodePoints(parsed.text, COMPANION_DRAFT_ENTRY_MAX_CHARS);
+    const quote =
+      typeof parsed.quote === "string" && parsed.quote.trim() !== ""
+        ? capCodePoints(parsed.quote, COMPANION_DRAFT_QUOTE_MAX_CHARS)
+        : undefined;
     const hadFile = parsed.hadFile === true;
-    if (text === "" && !hadFile) return null;
-    return hadFile ? { text, hadFile: true } : { text };
+    const paused = sanitizePausedEntries(parsed.paused);
+    if (text === "" && !quote && !hadFile && paused.length === 0) return null;
+    return {
+      text,
+      ...(quote ? { quote } : {}),
+      ...(hadFile ? { hadFile: true as const } : {}),
+      ...(paused.length > 0 ? { paused } : {}),
+    };
   } catch {
     return null;
   }
 }
 
-/// Saves typed draft text (and only a boolean `hadFile` flag, never file bytes or names) into tab-scoped `sessionStorage`.
-/// Removes the key when empty so idle sessions write nothing to browser storage.
+/// Saves typed draft text, optional quote text, optional paused entries, and only a boolean `hadFile` flag (never file bytes
+/// or names) into tab-scoped `sessionStorage`. Removes the key when empty so idle sessions write nothing to browser storage.
 export function writeCompanionDraft(
   scope: CompanionDraftScope | null | undefined,
   draft: CompanionDraft,
@@ -747,12 +791,23 @@ export function writeCompanionDraft(
   const key = companionDraftKey(scope);
   if (!key || !storage) return;
   try {
+    const text = capCodePoints(draft.text, COMPANION_DRAFT_ENTRY_MAX_CHARS);
+    const quote =
+      typeof draft.quote === "string" && draft.quote.trim() !== ""
+        ? capCodePoints(draft.quote, COMPANION_DRAFT_QUOTE_MAX_CHARS)
+        : undefined;
     const hadFile = draft.hadFile === true;
-    if (draft.text === "" && !hadFile) {
+    const paused = sanitizePausedEntries(draft.paused);
+    if (text === "" && !quote && !hadFile && paused.length === 0) {
       storage.removeItem(key);
       return;
     }
-    const payload = hadFile ? { text: draft.text, hadFile: true } : { text: draft.text };
+    const payload: CompanionDraft = {
+      text,
+      ...(quote ? { quote } : {}),
+      ...(hadFile ? { hadFile: true as const } : {}),
+      ...(paused.length > 0 ? { paused } : {}),
+    };
     storage.setItem(key, JSON.stringify(payload));
   } catch {
     // Ignore blocked or full sessionStorage; in-memory composer state stays intact.

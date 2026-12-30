@@ -35,7 +35,9 @@ import {
   readCompanionDraft,
   sanitizeModelName,
   writeCompanionDraft,
+  type CompanionDraft,
   type CompanionDraftScope,
+  type CompanionPausedDraft,
 } from "./companion";
 import { briefsOf, threadWithBriefs, type Brief } from "./brief";
 import { givenMemberName, isGivenMessage, type MessageJob } from "./given";
@@ -562,8 +564,16 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const [sending, setSending] = useState(false);
   // Why the last reply was not taken, or "unknown" when no answer came; the box keeps the words either way.
   const [replyError, setReplyError] = useState<TaskReplyRefusal | "unknown" | null>(null);
-  const [quote, setQuote] = useState<QuotedReply | null>(null);
-  const quoteRef = useRef<QuotedReply | null>(null);
+  const currentScope = cloudThreadDraftScope(workspace.you, workspace.id, thread);
+  const activeScopeRef = useRef<CompanionDraftScope | null>(currentScope);
+  const [initialDraft] = useState(() => {
+    if (workspace.you) purgeOtherPersonCompanionDrafts(workspace.you);
+    return readCompanionDraft(currentScope);
+  });
+  const [quote, setQuote] = useState<QuotedReply | null>(() =>
+    initialDraft?.quote ? { messageKey: "restored", text: initialDraft.quote } : null,
+  );
+  const quoteRef = useRef<QuotedReply | null>(quote);
   quoteRef.current = quote;
   const [quoteNotice, setQuoteNotice] = useState<string | null>(null);
   const [activeTurn, setActiveTurn] = useState<CloudActiveTurn | null>(null);
@@ -573,21 +583,22 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const [queuedFollowUp, setQueuedFollowUp] = useState<CloudQueuedFollowUp | null>(null);
   const queuedFollowUpRef = useRef<CloudQueuedFollowUp | null>(null);
   queuedFollowUpRef.current = queuedFollowUp;
-  const [pausedDrafts, setPausedDrafts] = useState<readonly CloudPausedDraft[]>([]);
-  const pausedDraftsRef = useRef<readonly CloudPausedDraft[]>([]);
+  const [pausedDrafts, setPausedDrafts] = useState<readonly CloudPausedDraft[]>(() =>
+    (initialDraft?.paused ?? []).map((p, idx) => ({
+      id: idx + 1,
+      text: p.quote ? formatQuotedMessage(p.quote, p.text) : p.text,
+      rawTyped: p.text,
+      quote: p.quote ? { messageKey: "restored", text: p.quote } : null,
+    })),
+  );
+  const pausedDraftsRef = useRef<readonly CloudPausedDraft[]>(pausedDrafts);
   pausedDraftsRef.current = pausedDrafts;
-  const nextPausedId = useRef(0);
+  const nextPausedId = useRef(pausedDrafts.length);
   const [droppedWatch, setDroppedWatch] = useState<CloudDroppedWatch | null>(null);
   const droppedWatchRef = useRef<CloudDroppedWatch | null>(null);
   droppedWatchRef.current = droppedWatch;
   const droppedRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [announce, setAnnounce] = useState("");
-  const currentScope = cloudThreadDraftScope(workspace.you, workspace.id, thread);
-  const activeScopeRef = useRef<CompanionDraftScope | null>(currentScope);
-  const [initialDraft] = useState(() => {
-    if (workspace.you) purgeOtherPersonCompanionDrafts(workspace.you);
-    return readCompanionDraft(currentScope);
-  });
   const [restoreDraft, setRestoreDraft] = useState<{ readonly seq: number; readonly text: string; readonly force?: boolean } | null>(null);
   const restoreSeq = useRef(0);
   const draftTextRef = useRef(initialDraft?.text ?? "");
@@ -607,24 +618,85 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   // chat's request that finishes last is dropped and never shown or kept under the current ones.
   const reading = useRef(0);
 
-  const persistUnsentDrafts = useCallback((scope: CompanionDraftScope | null) => {
-    if (!scope || signedOutRef.current) return;
-    const parts: string[] = [];
-    const appendItem = (item: { readonly text: string; readonly rawTyped: string; readonly quote: QuotedReply | null }) => {
+  const serializePausedForStorage = useCallback((items: readonly CloudPausedDraft[]): CompanionPausedDraft[] => {
+    const out: CompanionPausedDraft[] = [];
+    for (const item of items) {
       const base = item.rawTyped || item.text;
-      const formatted = item.quote ? formatQuotedMessage(item.quote.text, base) : base;
-      if (formatted.trim() !== "") parts.push(formatted);
-    };
-    for (const p of pausedDraftsRef.current) appendItem(p);
-    if (queuedFollowUpRef.current) appendItem(queuedFollowUpRef.current);
-    const currentText = draftTextRef.current;
-    const currentFormatted = quoteRef.current ? formatQuotedMessage(quoteRef.current.text, currentText) : currentText;
-    if (currentFormatted.trim() !== "") parts.push(currentFormatted);
-    const joined = parts.join("\n\n");
-    if (joined !== "") {
-      writeCompanionDraft(scope, { text: joined });
+      if (base === "" && !item.quote) continue;
+      out.push({
+        text: base,
+        ...(item.quote ? { quote: item.quote.text } : {}),
+      });
     }
+    return out;
   }, []);
+
+  const syncThreadDraft = useCallback(
+    (text: string) => {
+      const scope = activeScopeRef.current;
+      if (!scope || signedOutRef.current) return;
+      const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
+      const activeQuote = quoteRef.current?.text;
+      const payload: CompanionDraft = {
+        text,
+        ...(activeQuote ? { quote: activeQuote } : {}),
+        ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+      };
+      writeCompanionDraft(scope, payload);
+    },
+    [serializePausedForStorage],
+  );
+
+  const persistUnsentDrafts = useCallback(
+    (scope: CompanionDraftScope | null) => {
+      if (!scope || signedOutRef.current) return;
+      const queued = queuedFollowUpRef.current;
+      const paused = pausedDraftsRef.current;
+      const currentText = draftTextRef.current;
+      const currentQuote = quoteRef.current;
+      if (!queued && paused.length === 0 && currentText === "" && !currentQuote) return;
+
+      // When only a single queued message exists (no paused cards), join into `text` ONLY if quotes do not clash
+      // and the combined message fits cleanly inside `CLOUD_MESSAGE_MAX`; otherwise persist structured `paused[]` so
+      // nothing is ever truncated and the composer stays `<= 8,000` chars on remount.
+      if (queued && paused.length === 0) {
+        const queuedText = queued.rawTyped || queued.text;
+        const quoteClash = queued.quote !== null && currentQuote !== null;
+        const joinedText =
+          queuedText.trim() !== "" && currentText.trim() !== ""
+            ? `${queuedText}\n\n${currentText}`
+            : queuedText.trim() !== ""
+              ? queuedText
+              : currentText;
+        const mergedQuote = queued.quote ?? currentQuote;
+        const effectiveWire = mergedQuote ? formatQuotedMessage(mergedQuote.text, joinedText) : joinedText;
+        if (!quoteClash && [...effectiveWire].length <= CLOUD_MESSAGE_MAX) {
+          writeCompanionDraft(scope, {
+            text: joinedText,
+            ...(mergedQuote ? { quote: mergedQuote.text } : {}),
+          });
+          return;
+        }
+      }
+
+      const structuredPaused: CompanionPausedDraft[] = serializePausedForStorage(paused);
+      if (queued) {
+        const queuedText = queued.rawTyped || queued.text;
+        if (queuedText !== "" || queued.quote) {
+          structuredPaused.push({
+            text: queuedText,
+            ...(queued.quote ? { quote: queued.quote.text } : {}),
+          });
+        }
+      }
+      writeCompanionDraft(scope, {
+        text: currentText,
+        ...(currentQuote ? { quote: currentQuote.text } : {}),
+        ...(structuredPaused.length > 0 ? { paused: structuredPaused } : {}),
+      });
+    },
+    [serializePausedForStorage],
+  );
 
   const clearDroppedWatch = useCallback(() => {
     if (droppedRetryTimerRef.current !== null) {
@@ -639,10 +711,12 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     if (workspace.you) purgeOtherPersonCompanionDrafts(workspace.you);
   }, [workspace.you]);
 
-  // Deliberate sign-out or cross-tab `"signed_out"`: abort active stream (0 /stop calls) and wipe in-memory + tab drafts.
+  // Deliberate sign-out or cross-tab `"signed_out"`: invalidate in-flight reading token, abort active stream (0 /stop calls),
+  // and wipe in-memory + tab drafts so no post-sign-out reconcile, 30s timer, or late commit can ever run.
   useEffect(() => {
     const clearOnSignOut = () => {
       signedOutRef.current = true;
+      reading.current += 1;
       clearCompanionDrafts();
       clearDroppedWatch();
       const ctrl = streamControlRef.current;
@@ -764,12 +838,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         quoteRef.current = item.quote;
         setQuote(item.quote);
       }
-      if (activeScopeRef.current && joinedText !== "") {
-        writeCompanionDraft(activeScopeRef.current, { text: joinedText });
-      }
+      syncThreadDraft(joinedText);
       return true;
     },
-    [],
+    [syncThreadDraft],
   );
 
   const preserveDraftOrPause = useCallback(
@@ -786,8 +858,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       const updated = position === "prepend" ? [next, ...pausedDraftsRef.current] : [...pausedDraftsRef.current, next];
       pausedDraftsRef.current = updated;
       setPausedDrafts(updated);
+      syncThreadDraft(draftTextRef.current);
     },
-    [tryPrependToComposer],
+    [syncThreadDraft, tryPrependToComposer],
   );
 
   const restoreQueuedToComposer = useCallback(() => {
@@ -799,6 +872,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   }, [preserveDraftOrPause]);
 
   const load = useCallback(async () => {
+    if (signedOutRef.current) return;
     const mine = ++reading.current;
     const erased = erasedNow();
     const prevScope = activeScopeRef.current;
@@ -834,19 +908,26 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     setActiveTurn(null);
     setQueuedFollowUp(null);
     queuedFollowUpRef.current = null;
-    setPausedDrafts([]);
-    pausedDraftsRef.current = [];
-    setQuote(null);
-    quoteRef.current = null;
     setQuoteNotice(null);
     if (switchingThread) {
       const restored = signedOutRef.current ? null : readCompanionDraft(nextScope);
       const nextText = restored?.text ?? "";
+      const nextQuote = restored?.quote ? { messageKey: "restored", text: restored.quote } : null;
+      const nextPaused: CloudPausedDraft[] = (restored?.paused ?? []).map((p) => ({
+        id: ++nextPausedId.current,
+        text: p.quote ? formatQuotedMessage(p.quote, p.text) : p.text,
+        rawTyped: p.text,
+        quote: p.quote ? { messageKey: "restored", text: p.quote } : null,
+      }));
       draftTextRef.current = nextText;
       setRestoreDraft({ seq: ++restoreSeq.current, text: nextText, force: true });
+      quoteRef.current = nextQuote;
+      setQuote(nextQuote);
+      pausedDraftsRef.current = nextPaused;
+      setPausedDrafts(nextPaused);
     }
     const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
-    if (!live.current || mine !== reading.current) return;
+    if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
       if (read.why === "ended") ended();
       applyPart({ state: "failed", offline: read.why === "offline" });
@@ -890,8 +971,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
    *  the notice stay where they are, and a failed read changes nothing shown. */
   const reconcile = useCallback(
     async (mine: number, erased: number): Promise<readonly CloudMessage[] | null> => {
+      if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
-      if (!live.current || mine !== reading.current) return null;
+      if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       if (!read.ok) {
         if (read.why === "ended") ended();
         return null;
@@ -907,11 +989,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   // and on online / focus / visibilitychange) and clear any failed/unconfirmed UI if the saved answer landed.
   const checkDroppedTurn = useCallback(
     async (watch: CloudDroppedWatch) => {
-      if (watch.reconciling || !live.current || watch.mine !== reading.current) return;
+      if (signedOutRef.current || watch.reconciling || !live.current || watch.mine !== reading.current) return;
       watch.reconciling = true;
       try {
         const refreshed = await reconcile(watch.mine, watch.erased);
-        if (!live.current || watch.mine !== reading.current || droppedWatchRef.current?.key !== watch.key) return;
+        if (signedOutRef.current || !live.current || watch.mine !== reading.current || droppedWatchRef.current?.key !== watch.key) return;
         if (!refreshed) {
           setActiveTurn((cur) => (cur?.key === watch.key ? { ...cur, checkingSaved: false } : cur));
           return;
@@ -997,7 +1079,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     options: { regenerating?: boolean; explicitQuote?: QuotedReply | null; fromComposer?: boolean; rawTypedOverride?: string } = {},
   ): boolean => {
     const currentPart = partRef.current;
-    if (currentPart.state !== "ok" || older === "busy") return false;
+    if (signedOutRef.current || currentPart.state !== "ok" || older === "busy") return false;
     setQuoteNotice(null);
     const fromComposer = options.fromComposer !== false;
     const activeQuote = options.explicitQuote !== undefined ? options.explicitQuote : fromComposer ? quoteRef.current : null;
@@ -1100,6 +1182,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const dispatchQueuedIfClean = () => {
       const queued = queuedFollowUpRef.current;
       if (!queued) return;
+      if (signedOutRef.current) {
+        queuedFollowUpRef.current = null;
+        setQueuedFollowUp(null);
+        return;
+      }
       if (!live.current || mine !== reading.current) {
         restoreQueuedToComposer();
         return;
@@ -1107,6 +1194,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       queuedFollowUpRef.current = null;
       setQueuedFollowUp(null);
       queueMicrotask(() => {
+        if (signedOutRef.current) return;
         if (!live.current || mine !== reading.current) {
           queuedFollowUpRef.current = queued;
           setQueuedFollowUp(queued);
@@ -1125,7 +1213,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       requestId,
       signal: controller.signal,
       onStart: (frame) => {
-        if (!live.current || mine !== reading.current || streamControlRef.current?.key !== key) return;
+        if (signedOutRef.current || !live.current || mine !== reading.current || streamControlRef.current?.key !== key) return;
         if (REQUEST_ID_RE.test(frame.requestId)) {
           ctrl.requestId = frame.requestId;
         }
@@ -1145,7 +1233,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         );
       },
       onDelta: (delta) => {
-        if (!live.current || mine !== reading.current || streamControlRef.current?.key !== key || !delta) return;
+        if (signedOutRef.current || !live.current || mine !== reading.current || streamControlRef.current?.key !== key || !delta) return;
         streamedRaw += delta;
         coalescer.push(streamedRaw);
       },
@@ -1156,7 +1244,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         ctrl.stopCleanup = null;
         coalescer.flushNow();
         if (streamControlRef.current?.key === key) streamControlRef.current = null;
-        if (!live.current || mine !== reading.current) return;
+        if (signedOutRef.current || !live.current || mine !== reading.current) return;
 
         // Case 1: User-initiated Stop aborted before server `done`.
         if (!result.ok && ctrl.userStopped) {
@@ -1267,7 +1355,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   /** One legacy buffered reply (used when `client.canStream` is false). Never sent again by itself: a refusal keeps the
    *  words in the box with its reason, and an answer that never came says unknown and reads the chat again. */
   const replyBuffered = async (text: string): Promise<boolean> => {
-    if (part.state !== "ok" || sending || older === "busy") return false;
+    if (signedOutRef.current || part.state !== "ok" || sending || older === "busy") return false;
     setQuoteNotice(null);
     const activeQuote = quoteRef.current;
     let sendText = text;
@@ -1284,7 +1372,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     setSending(true);
     setReplyError(null);
     const result = await replyToTask(client, workspace.id, thread, sendText);
-    if (!live.current || mine !== reading.current) return false;
+    if (signedOutRef.current || !live.current || mine !== reading.current) return false;
     if (!result.ok && result.kind === "refused") {
       setSending(false);
       if (replyEndsSession(result.why)) ended();
@@ -1440,26 +1528,57 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 
   const editPausedDraft = useCallback(
     (id: number) => {
-      const target = pausedDraftsRef.current.find((p) => p.id === id);
-      if (!target) return;
-      if (!tryPrependToComposer(target)) {
+      const idx = pausedDraftsRef.current.findIndex((p) => p.id === id);
+      if (idx < 0) return;
+      const target = pausedDraftsRef.current[idx]!;
+      if (tryPrependToComposer(target)) {
+        const next = pausedDraftsRef.current.filter((p) => p.id !== id);
+        pausedDraftsRef.current = next;
+        setPausedDrafts(next);
+        setQuoteNotice(null);
+        syncThreadDraft(draftTextRef.current);
         composerInput.current?.focus();
         return;
       }
+      // Clean swap: move the current composer draft (text, quote) into the paused slot and load `target` into composer.
+      const curText = draftTextRef.current;
+      const curQuote = quoteRef.current;
+      const curHasContent = curText.trim() !== "" || curQuote !== null;
+      const next = [...pausedDraftsRef.current];
+      if (curHasContent) {
+        next.splice(idx, 1, {
+          id: ++nextPausedId.current,
+          text: curQuote ? formatQuotedMessage(curQuote.text, curText) : curText,
+          rawTyped: curText,
+          quote: curQuote,
+        });
+      } else {
+        next.splice(idx, 1);
+      }
+      pausedDraftsRef.current = next;
+      setPausedDrafts(next);
+      const targetText = target.rawTyped || target.text;
+      draftTextRef.current = targetText;
+      setRestoreDraft({ seq: ++restoreSeq.current, text: targetText, force: true });
+      quoteRef.current = target.quote;
+      setQuote(target.quote);
+      setQuoteNotice(null);
+      syncThreadDraft(targetText);
+      composerInput.current?.focus();
+    },
+    [syncThreadDraft, tryPrependToComposer],
+  );
+
+  const removePausedDraft = useCallback(
+    (id: number) => {
       const next = pausedDraftsRef.current.filter((p) => p.id !== id);
       pausedDraftsRef.current = next;
       setPausedDrafts(next);
+      syncThreadDraft(draftTextRef.current);
       composerInput.current?.focus();
     },
-    [tryPrependToComposer],
+    [syncThreadDraft],
   );
-
-  const removePausedDraft = useCallback((id: number) => {
-    const next = pausedDraftsRef.current.filter((p) => p.id !== id);
-    pausedDraftsRef.current = next;
-    setPausedDrafts(next);
-    composerInput.current?.focus();
-  }, []);
 
   const newestMine = part.state === "ok" ? (part.value.messages.findLast((m) => m.from === "owner") ?? null) : null;
   const seenId = newestMine?.seenAt !== undefined ? newestMine.id : null;
@@ -1643,34 +1762,46 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
             </div>
           </article>
         )}
-        {pausedDrafts.map((paused) => (
-          <div key={paused.id} className="pc-queued-card" data-testid="cloud-chat-paused">
-            <span className="pc-queued-badge">{liveWords.pausedLabel}</span>
-            <span className="pc-queued-text">{paused.rawTyped || paused.text}</span>
-            <div className="pc-queued-acts">
-              <button type="button" className="pc-queued-btn" onClick={() => editPausedDraft(paused.id)} data-testid="cloud-chat-paused-edit">
-                {liveWords.editQueued}
-              </button>
-              <button type="button" className="pc-queued-btn" onClick={() => removePausedDraft(paused.id)} data-testid="cloud-chat-paused-remove">
-                {liveWords.removeQueued}
-              </button>
+        {pausedDrafts.map((paused) => {
+          const baseLabel = paused.rawTyped || paused.text;
+          const quoteCue = paused.quote ? `${liveWords.quotedPrefix} ${paused.quote.text.slice(0, 60)}` : "";
+          return (
+            <div key={paused.id} className="pc-queued-card" data-testid="cloud-chat-paused">
+              <span className="pc-queued-badge">{liveWords.pausedLabel}</span>
+              <span className="pc-queued-text">
+                {quoteCue && baseLabel ? `${quoteCue} · ${baseLabel}` : quoteCue || baseLabel}
+              </span>
+              <div className="pc-queued-acts">
+                <button type="button" className="pc-queued-btn" onClick={() => editPausedDraft(paused.id)} data-testid="cloud-chat-paused-edit">
+                  {liveWords.editQueued}
+                </button>
+                <button type="button" className="pc-queued-btn" onClick={() => removePausedDraft(paused.id)} data-testid="cloud-chat-paused-remove">
+                  {liveWords.removeQueued}
+                </button>
+              </div>
             </div>
-          </div>
-        ))}
-        {queuedFollowUp && (
-          <div className="pc-queued-card" data-testid="cloud-chat-queued">
-            <span className="pc-queued-badge">{liveWords.queuedLabel}</span>
-            <span className="pc-queued-text">{queuedFollowUp.rawTyped || queuedFollowUp.text}</span>
-            <div className="pc-queued-acts">
-              <button type="button" className="pc-queued-btn" onClick={editQueuedFollowUp} data-testid="cloud-chat-queued-edit">
-                {liveWords.editQueued}
-              </button>
-              <button type="button" className="pc-queued-btn" onClick={removeQueuedFollowUp} data-testid="cloud-chat-queued-remove">
-                {liveWords.removeQueued}
-              </button>
+          );
+        })}
+        {queuedFollowUp && (() => {
+          const baseLabel = queuedFollowUp.rawTyped || queuedFollowUp.text;
+          const quoteCue = queuedFollowUp.quote ? `${liveWords.quotedPrefix} ${queuedFollowUp.quote.text.slice(0, 60)}` : "";
+          return (
+            <div className="pc-queued-card" data-testid="cloud-chat-queued">
+              <span className="pc-queued-badge">{liveWords.queuedLabel}</span>
+              <span className="pc-queued-text">
+                {quoteCue && baseLabel ? `${quoteCue} · ${baseLabel}` : quoteCue || baseLabel}
+              </span>
+              <div className="pc-queued-acts">
+                <button type="button" className="pc-queued-btn" onClick={editQueuedFollowUp} data-testid="cloud-chat-queued-edit">
+                  {liveWords.editQueued}
+                </button>
+                <button type="button" className="pc-queued-btn" onClick={removeQueuedFollowUp} data-testid="cloud-chat-queued-remove">
+                  {liveWords.removeQueued}
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </>
     );
   } else if (part.state === "failed") {
@@ -1749,9 +1880,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
                 onDraftChange={(nextText) => {
                   draftTextRef.current = nextText;
                   setQuoteNotice(null);
-                  if (activeScopeRef.current && !signedOutRef.current) {
-                    writeCompanionDraft(activeScopeRef.current, { text: nextText });
-                  }
+                  syncThreadDraft(nextText);
                 }}
                 locale={s.locale}
                 send={canStream ? (text) => sendStreamReply(text) : replyBuffered}
