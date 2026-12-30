@@ -1,4 +1,4 @@
-// The one box for pasting any supported AI key (item 396; S2, S9, S11).
+// The one box for pasting any supported AI key (items 396, U11; S2, S9, S11).
 // Reads the key prefix locally from @manut/model-catalog before anything leaves the computer, refuses admin keys,
 // asks "Where did you get this key?" when uncertain, asks "Free or paid?" for Gemini ("Not sure" keeps both
 // free-tier privacy guards and Manut's daily spending cap),
@@ -8,6 +8,7 @@ import { CATALOG, detectKeyPrefix, findProvider, type Catalog, type ProviderSpec
 import { t, type Key } from "../i18n";
 import { consumeKeyBoxFocus, onKeyBoxFocus } from "../chat/keyBox/keyBoxFocus";
 import type { CompanyConsent, KeyTier, Provider } from "../runtime/ownKey";
+import "./keysU11.css";
 
 const DATA_NOTE_KEYS: Readonly<Record<string, Key>> = {
   openai_api_default: "bai.dataNote.openai_api_default",
@@ -177,7 +178,7 @@ export function OneKeyBox({
           </span>
         </div>
       </div>
-      <div className="st-row" style={{ gap: 8, flexWrap: "wrap" }}>
+      <div className="st-row u11-actions">
         <input
           id="one-key-box-input"
           ref={inputRef}
@@ -225,7 +226,7 @@ export function OneKeyBox({
 
       {/* Refused admin key prefix (checked locally; nothing leaves the computer). */}
       {detection?.kind === "refused" && (
-        <div id="one-key-box-admin-refused" className="st-note" role="alert" data-testid="one-key-box-admin-refused">
+        <div id="one-key-box-admin-refused" className="u11-panel u11-panel-bad" role="alert" data-testid="one-key-box-admin-refused">
           {t("bai.box.adminRefused", {
             provider: findProvider(detection.provider, catalog)?.name ?? detection.provider,
           })}
@@ -243,14 +244,14 @@ export function OneKeyBox({
       {(detection?.kind === "uncertain" || detection?.kind === "unknown") && (
         <div
           id="one-key-box-unsure"
-          className="st-note"
+          className="u11-panel u11-stack"
           data-testid="one-key-box-unsure"
           role="region"
           aria-live="polite"
           aria-label={t("bai.box.whereFrom")}
         >
-          <div style={{ fontWeight: 600 }}>{t("bai.box.whereFrom")}</div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+          <div className="u11-panel-title">{t("bai.box.whereFrom")}</div>
+          <div className="u11-actions">
             {candidates.map((spec) => (
               <button
                 key={spec.id}
@@ -274,10 +275,13 @@ export function OneKeyBox({
             </button>
           </div>
           {picked === "__other__" && (
-            <div style={{ marginTop: 6 }} role="status" data-testid="one-key-other-note">
+            <div className="u11-panel-sub" role="status" data-testid="one-key-other-note">
               {t("bai.box.otherNote")}
             </div>
           )}
+          <div className="u11-panel-sub" data-testid="one-key-paste-safe-note">
+            {t("bai.box.pasteSafeNote")}
+          </div>
         </div>
       )}
 
@@ -285,14 +289,14 @@ export function OneKeyBox({
       {selectedSpec?.id === "gemini" && (
         <div
           id="one-key-gemini-tier"
-          className="st-note"
+          className="u11-panel u11-stack"
           role="radiogroup"
           aria-live="polite"
           aria-label={t("bai.box.geminiTierTitle")}
           data-testid="one-key-gemini-tier"
         >
-          <div style={{ fontWeight: 600 }}>{t("bai.box.geminiTierTitle")}</div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+          <div className="u11-panel-title">{t("bai.box.geminiTierTitle")}</div>
+          <div className="u11-actions">
             {(
               [
                 ["free", "bai.box.tierFree", "free"],
@@ -329,7 +333,7 @@ export function OneKeyBox({
             ))}
           </div>
           {geminiTier !== "paid" && (
-            <div style={{ marginTop: 4 }} data-testid="one-key-tier-free-note">
+            <div className="u11-panel-sub" data-testid="one-key-tier-free-note">
               {t(geminiTier === "not_sure" ? "bai.box.tierUnsureNote" : "bai.box.tierFreeNote")}
             </div>
           )}
@@ -340,16 +344,16 @@ export function OneKeyBox({
       {needsConsent && selectedSpec && (
         <div
           id="one-key-consent"
-          className="st-note"
+          className="u11-panel"
           role="region"
           aria-live="polite"
           aria-label={t("bai.box.consentTitle", { provider: selectedSpec.name })}
           data-testid="one-key-consent"
         >
-          <div style={{ fontWeight: 600 }}>
+          <div className="u11-panel-title">
             {t("bai.box.consentTitle", { provider: selectedSpec.name })}
           </div>
-          <div style={{ marginTop: 4 }}>{consentText}</div>
+          <div className="u11-panel-sub">{consentText}</div>
         </div>
       )}
 
@@ -363,7 +367,7 @@ export function OneKeyBox({
       {/* Status / result message for testing, saved, offline (untested), refused, or error. */}
       {status.kind !== "idle" && (
         <div
-          className="st-note"
+          className={status.kind === "refused" || status.kind === "error" ? "u11-panel u11-panel-bad" : "st-note"}
           role={status.kind === "refused" || status.kind === "error" ? "alert" : "status"}
           aria-live={status.kind === "refused" || status.kind === "error" ? "assertive" : "polite"}
           data-testid="one-key-box-status"

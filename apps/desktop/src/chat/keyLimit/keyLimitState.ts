@@ -1,10 +1,16 @@
-// Per-chat own-key limit notice state (item 395): keeps K3's 80% warning and 100% stop card out of Chat.tsx.
+// Per-chat own-key limit notice state (items 395, U11): keeps K3's 80% warning and 100% stop card out of Chat.tsx.
 import { useSyncExternalStore } from "react";
 import type { Provider } from "../../runtime/ownKey";
 
 export type KeyLimitNotice =
   | { kind: "warn"; provider: Provider }
-  | { kind: "stop"; provider: Provider; reason: "cap_reached" | "no_credit" | "rate_brake" };
+  | {
+      kind: "stop";
+      provider: Provider;
+      reason: "cap_reached" | "no_credit" | "rate_brake";
+      /** Optional positive integer satang estimate for finishing the paused turn; never interpolated unless valid. */
+      estimatedRemainingSatang?: number;
+    };
 
 const notices = new Map<string, KeyLimitNotice>();
 const listeners = new Set<() => void>();
@@ -24,8 +30,20 @@ export function reportKeyLimitStop(
   chatKey: string,
   provider: Provider,
   reason: "cap_reached" | "no_credit" | "rate_brake",
+  estimatedRemainingSatang?: number,
 ): void {
-  notices.set(chatKey, { kind: "stop", provider, reason });
+  const est =
+    typeof estimatedRemainingSatang === "number" &&
+    Number.isSafeInteger(estimatedRemainingSatang) &&
+    estimatedRemainingSatang > 0
+      ? estimatedRemainingSatang
+      : undefined;
+  notices.set(chatKey, {
+    kind: "stop",
+    provider,
+    reason,
+    ...(est !== undefined ? { estimatedRemainingSatang: est } : {}),
+  });
   emit();
 }
 

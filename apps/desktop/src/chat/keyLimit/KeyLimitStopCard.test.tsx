@@ -194,4 +194,35 @@ describe("KeyLimitStopCard", () => {
     });
     expect(aiChoice()).toEqual({ runtime: "own", provider: "openai", connectionId: "openai-work" });
   });
+
+  it("uses estimatedRemainingSatang when valid, falls back to ฿50 otherwise, and never claims auto-resume or LINE", async () => {
+    const host = fakeHost();
+    reportKeyLimitStop("buddy", "openai", "cap_reached", 1000);
+    await act(async () => {
+      root.render(<KeyLimitStopCard chatKey="buddy" host={host} />);
+    });
+    await flush();
+
+    const card = el.querySelector('[data-testid="key-limit-stop-card"]');
+    const raiseBtn = el.querySelector<HTMLButtonElement>('[data-testid="key-limit-raise-today"]');
+    expect(raiseBtn?.textContent).toContain("฿10");
+    expect(card?.textContent).toContain("00:00 Bangkok time");
+    expect(card?.textContent).toContain("Choosing Wait only closes this notice.");
+    expect(card?.textContent).not.toContain("00:05");
+    expect(card?.textContent).not.toContain("LINE");
+
+    await act(async () => {
+      raiseBtn?.click();
+    });
+    await flush();
+    expect(host.ownKeyBumpToday).toHaveBeenCalledWith("openai", 1000, 20);
+
+    // Invalid (non-integer or zero) estimate falls back safely to BUMP_TODAY_SATANG (฿50).
+    reportKeyLimitStop("buddy", "openai", "cap_reached", 12.5);
+    await act(async () => {
+      root.render(<KeyLimitStopCard chatKey="buddy" host={host} />);
+    });
+    await flush();
+    expect(el.querySelector('[data-testid="key-limit-raise-today"]')?.textContent).toContain("฿50");
+  });
 });

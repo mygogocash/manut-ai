@@ -1,9 +1,10 @@
-// Models on this computer (item 397; S1, S8, S9).
+// Models on this computer (items 397, U11; S1, S8, S9).
 // Scans Ollama (127.0.0.1:11434) and LM Studio (127.0.0.1:1234) only when this page opens or the person presses
 // "Find a model on this computer". Refuses Ollama < 0.17.1 (CVE-2026-7482), warns if the server answers on the
 // computer's network address, labels remote_host/remote_model entries as Ollama Cloud (never "on this computer"),
 // suggests models by RAM, and never installs, starts, downloads, or deletes models.
 import { useState } from "react";
+import { EmptyState, Tag, type TagTone } from "@manut/ui-kit";
 import { t } from "../i18n";
 import type {
   CompanyConsent,
@@ -13,6 +14,7 @@ import type {
   LocalServerReport,
   Provider,
 } from "../runtime/ownKey";
+import "./keysU11.css";
 
 export type LocalKeyNote = { kind: "ok" | "error"; text: string } | null;
 
@@ -66,6 +68,13 @@ function serverStatusLine(server: LocalServerReport): string {
   return t("bai.local.error", { provider: meta.name, address: meta.address });
 }
 
+function serverStatusTone(status: LocalServerReport["status"]): TagTone {
+  if (status === "ready") return "ok";
+  if (status === "old_version" || status === "error") return "bad";
+  if (status === "timeout") return "wait";
+  return "idle";
+}
+
 export function LocalModelsSection({
   scan,
   scanning,
@@ -108,7 +117,7 @@ export function LocalModelsSection({
     <div data-testid="bai-local-section">
       <div className="st-gh">{t("bai.local.title")}</div>
       <div className="st-grp">
-        <div className="st-row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <div className="st-row u11-actions">
           <div className="st-k">
             <b>{t("bai.local.title")}</b>
             <span>{t("bai.local.intro")}</span>
@@ -135,25 +144,25 @@ export function LocalModelsSection({
         </div>
 
         {scanError && (
-          <div className="st-note" role="alert" data-testid="bai-local-error">
+          <div className="u11-panel u11-panel-bad" role="alert" data-testid="bai-local-error">
             {scanError}
           </div>
         )}
 
         {savedLocal.map((conn) => (
           <div key={`saved-${conn.provider}`} data-testid={`bai-local-saved-${conn.provider}`}>
-            <div className="st-row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div className="st-row u11-actions">
               <div className="st-k">
                 <b>{conn.label}</b>
                 <span>{t("bai.local.active", { model: conn.model ?? conn.label })}</span>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <span
-                  className="st-tag"
-                  data-testid={conn.cloudBacked ? "bai-local-saved-cloud" : "bai-local-saved-on-device"}
+              <div className="u11-tags">
+                <Tag
+                  tone={conn.cloudBacked ? "wait" : "ok"}
+                  testId={conn.cloudBacked ? "bai-local-saved-cloud" : "bai-local-saved-on-device"}
                 >
                   {conn.cloudBacked ? t("bai.local.badgeCloud") : t("bai.local.badgeLocal")}
-                </span>
+                </Tag>
                 <button
                   type="button"
                   className="st-btn"
@@ -183,7 +192,7 @@ export function LocalModelsSection({
           return (
             <div
               key={`note-${provider}`}
-              className="st-note"
+              className={note?.kind === "error" ? "u11-panel u11-panel-bad" : "st-note"}
               role={note?.kind === "error" ? "alert" : "status"}
               data-testid={`bai-note-${provider}`}
               data-kind={busy === provider ? "busy" : note?.kind}
@@ -206,14 +215,17 @@ export function LocalModelsSection({
                   <b>{meta.name}</b>
                   <span>{meta.address}{server.version ? ` (v${server.version})` : ""}</span>
                 </div>
-                <span className="st-tag" data-testid={`bai-local-status-${server.provider}`}>
+                <Tag
+                  tone={serverStatusTone(server.status)}
+                  testId={`bai-local-status-${server.provider}`}
+                >
                   {server.status === "ready" ? t("bai.h.on") : serverStatusLine(server)}
-                </span>
+                </Tag>
               </div>
 
               {server.exposedOnNetwork && (
                 <div
-                  className="st-note"
+                  className="u11-panel u11-panel-warn"
                   role="alert"
                   data-testid={`bai-local-exposed-${server.provider}`}
                 >
@@ -225,15 +237,18 @@ export function LocalModelsSection({
               )}
 
               {server.status === "old_version" && (
-                <div className="st-note" role="alert" data-testid="bai-local-old-ollama">
+                <div className="u11-panel u11-panel-bad" role="alert" data-testid="bai-local-old-ollama">
                   {serverStatusLine(server)}
                 </div>
               )}
 
               {server.status === "ready" && server.models.length === 0 && (
-                <div className="st-note" data-testid={`bai-local-empty-${server.provider}`}>
-                  {t("bai.local.noModels", { provider: meta.name })}
-                </div>
+                <EmptyState
+                  level={4}
+                  title={meta.name}
+                  line={t("bai.local.noModels", { provider: meta.name })}
+                  testId={`bai-local-empty-${server.provider}`}
+                />
               )}
 
               {server.status === "ready" &&
@@ -247,8 +262,7 @@ export function LocalModelsSection({
                   return (
                     <div
                       key={`${server.provider}-${model.id}`}
-                      className="st-row"
-                      style={{ gap: 8, flexWrap: "wrap" }}
+                      className="st-row u11-actions"
                       data-testid={`bai-local-model-${server.provider}-${idx}`}
                       data-cloud={String(model.cloud)}
                     >
@@ -256,13 +270,13 @@ export function LocalModelsSection({
                         <b>{model.id}</b>
                         {ctxLabel && <span>{ctxLabel}</span>}
                       </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                        <span
-                          className="st-tag"
-                          data-testid={model.cloud ? "bai-local-badge-cloud" : "bai-local-badge-local"}
+                      <div className="u11-tags">
+                        <Tag
+                          tone={model.cloud ? "wait" : "ok"}
+                          testId={model.cloud ? "bai-local-badge-cloud" : "bai-local-badge-local"}
                         >
                           {model.cloud ? t("bai.local.badgeCloud") : t("bai.local.badgeLocal")}
-                        </span>
+                        </Tag>
                         <button
                           type="button"
                           className="st-btn"
@@ -281,9 +295,9 @@ export function LocalModelsSection({
         })}
 
         {pendingCloud && (
-          <div className="st-note" role="region" data-testid="bai-local-cloud-consent">
+          <div className="u11-panel u11-panel-warn u11-stack" role="region" data-testid="bai-local-cloud-consent">
             <div>{t("bai.local.cloudConsent")}</div>
-            <div style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
+            <div className="u11-actions">
               <button
                 type="button"
                 className="st-btn"
