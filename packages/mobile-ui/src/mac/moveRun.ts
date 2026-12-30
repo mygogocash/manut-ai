@@ -5,6 +5,7 @@ import {
   type Machines,
   type MacRemote,
   type MoveList,
+  type MoveRemote,
   type MoveRoad,
   type MoveSource,
   type MoveTarget,
@@ -79,10 +80,24 @@ export function formatMoveBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
-/** Formats a byte size known to exceed `limit` so boundary overages (e.g. 256 MiB + 1 B) never round down to the limit text. */
+/** Largest byte count declared by `list` (`estimate` vs. the plan's patch and new files).
+ *  Fails closed to `Infinity` if any declared size is non-finite or negative. */
+export function moveDeclaredBytes(list: MoveList): number {
+  const planTotal = moveTotal(list.plan, 0);
+  if (!Number.isFinite(list.estimate) || list.estimate < 0 || !Number.isFinite(planTotal) || planTotal < 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+  return Math.max(list.estimate, planTotal);
+}
+
+/** Formats a byte size known to exceed `limit` so boundary overages (e.g. 256 MiB + 1 B or 4 GiB + 1 B) never round down to the limit text. */
 export function formatOverLimitBytes(bytes: number, limit: number): string {
   const formatted = formatMoveBytes(bytes);
-  if (bytes <= limit || formatted !== formatMoveBytes(limit)) return formatted;
+  if (!Number.isFinite(bytes) || bytes <= limit || formatted !== formatMoveBytes(limit)) return formatted;
+  if (limit >= 1024 * 1024 * 1024) {
+    const gb = Math.ceil((bytes / (1024 * 1024 * 1024)) * 10) / 10;
+    return `${gb.toFixed(1)} GB`;
+  }
   const mb = Math.ceil((bytes / (1024 * 1024)) * 10) / 10;
   return `${mb.toFixed(1)} MB`;
 }
@@ -102,6 +117,110 @@ function clearSettledMoveOperation(remote: MacRemote): void {
   }
 }
 
+/** Wraps `remote` for `moveAsk`-only steps (`list`, `read`, `plan`, `write`, `finish`, `end`) so an unrelated prior or
+ *  concurrent `remote.view.operation.note` (e.g. from `Editor` or `Terminal`) never bleeds into `reasonOf`. */
+function askOnlyRemote(remote: MacRemote): MoveRemote {
+  return {
+    get view() {
+      const v = remote.view;
+      return {
+        phase: v.phase,
+        road: v.phase === "paired" ? v.road : undefined,
+        operation: undefined,
+      };
+    },
+    may: (name) => remote.may(name),
+    moveOpen: (name, payload) => remote.moveOpen(name, payload),
+    moveAsk: (message, ms) => remote.moveAsk(message, ms),
+  };
+}
+
+/** Races an in-flight `moveOpen` RPC against `signal` so Cancel immediately unblocks the UI even during slow packing or
+ *  WebAuthn prompts; if the detached `open` settles late after abort, staging is cleaned up without clearing an unrelated
+ *  later operation's `operation.note`. */
+async function openWithAbort<R extends { readonly ok: true; readonly move: string } | { readonly ok: false; readonly why: string }>(
+  remote: MacRemote,
+  start: () => Promise<R>,
+  end: (move: string) => Promise<void>,
+  signal: AbortSignal | undefined,
+): Promise<R | { readonly ok: false; readonly why: "cancelled" | "no_answer" }> {
+  if (signal?.aborted) return { ok: false, why: "cancelled" };
+  const pending = start();
+  if (!signal) {
+    const res = await pending;
+    clearSettledMoveOperation(remote);
+    return res;
+  }
+  return await new Promise<R | { readonly ok: false; readonly why: "cancelled" | "no_answer" }>((resolve) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: false, why: "cancelled" });
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    pending.then(
+      (res) => {
+        signal.removeEventListener("abort", onAbort);
+        if (settled || signal.aborted) {
+          // Never clear `remote.view.operation` after abort: an unrelated later operation may own it now.
+          if (res.ok) void end(res.move).catch(() => undefined);
+          if (!settled) {
+            settled = true;
+            resolve({ ok: false, why: "cancelled" });
+          }
+          return;
+        }
+        settled = true;
+        clearSettledMoveOperation(remote);
+        resolve(res);
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        if (!settled) {
+          settled = true;
+          resolve({ ok: false, why: signal.aborted ? "cancelled" : "no_answer" });
+        }
+      },
+    );
+  });
+}
+
+/** Races an in-flight chunk/plan/finish RPC against `signal` so Cancel responds immediately and detaches late answers safely. */
+async function raceStepAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T | { readonly ok: false; readonly why: "cancelled" | "no_answer" }> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return { ok: false, why: "cancelled" };
+  }
+  return await new Promise<T | { readonly ok: false; readonly why: "cancelled" | "no_answer" }>((resolve) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: false, why: "cancelled" });
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        if (settled) return;
+        settled = true;
+        resolve({ ok: false, why: signal.aborted ? "cancelled" : "no_answer" });
+      },
+    );
+  });
+}
+
 /** Reads what would move from a listed project on `remote` without starting any copy or asking for a passkey. */
 export async function readRemoteProject(
   remote: MacRemote,
@@ -113,7 +232,7 @@ export async function readRemoteProject(
   if (!mayMove(remote).out || !remote.may("move_list")) return { ok: false, why: "level" };
   if (!view.projects.some((p) => p.id === project)) return { ok: false, why: "no_project" };
   try {
-    const got = await remoteSource(remote).list(project, picks);
+    const got = await remoteSource(askOnlyRemote(remote)).list(project, picks);
     if (!got.ok) return got;
     const verified = readMovePlan(got.list.plan);
     if (!verified) return { ok: false, why: "bad_plan" };
@@ -171,10 +290,12 @@ export async function moveBetweenMachines(args: {
   const actualDigest = await moveDigest(checkedList.plan);
   if (actualDigest !== args.expectedDigest) return { ok: false, why: "changed" };
 
-  const rawSource = remoteSource(sourceRemote);
-  const rawTarget = remoteTarget(targetRemote);
-  const limit = moveByteLimit(rawSource.road, rawTarget.road);
-  if (checkedList.estimate > limit || moveTotal(checkedList.plan, 0) > limit) {
+  const openSource = remoteSource(sourceRemote);
+  const askSource = remoteSource(askOnlyRemote(sourceRemote));
+  const openTarget = remoteTarget(targetRemote);
+  const askTarget = remoteTarget(askOnlyRemote(targetRemote));
+  const limit = moveByteLimit(openSource.road, openTarget.road);
+  if (moveDeclaredBytes(checkedList) > limit) {
     return { ok: false, why: "too_large" };
   }
 
@@ -182,52 +303,58 @@ export async function moveBetweenMachines(args: {
   // awaiting challenge or `passkeys.get`), without touching unrelated operations once chunk streaming starts.
   let openingRemote: MacRemote | null = null;
   const onAbort = () => {
-    if (openingRemote && openingRemote.view.phase === "paired") {
-      openingRemote.clearOperation();
+    const current = openingRemote;
+    openingRemote = null;
+    if (current && current.view.phase === "paired") {
+      current.clearOperation();
     }
   };
   args.signal?.addEventListener("abort", onAbort, { once: true });
 
   const source: MoveSource = {
-    get road() { return rawSource.road; },
-    list: (project, branches) => rawSource.list(project, branches),
+    get road() { return openSource.road; },
+    list: (project, branches) => askSource.list(project, branches),
     async open(project, branches, digest) {
       if (args.signal?.aborted) return { ok: false, why: "cancelled" };
+      const v = sourceRemote.view;
+      if (v.phase !== "paired" || v.link !== "live") return { ok: false, why: "no_answer" };
+      if (v.operation.busy || v.operation.confirm) return { ok: false, why: "busy" };
       openingRemote = sourceRemote;
       args.onStage?.("opening_source");
       try {
-        const res = await rawSource.open(project, branches, digest);
-        clearSettledMoveOperation(sourceRemote);
-        if (args.signal?.aborted) {
-          if (res.ok) await rawSource.end(res.move).catch(() => undefined);
-          return { ok: false, why: "cancelled" };
-        }
-        return res;
+        return await openWithAbort(
+          sourceRemote,
+          () => openSource.open(project, branches, digest),
+          (move) => askSource.end(move),
+          args.signal,
+        );
       } finally {
         if (openingRemote === sourceRemote) openingRemote = null;
       }
     },
     async read(move, part, index, offset) {
       if (args.signal?.aborted) return { ok: false, why: "cancelled" };
-      return rawSource.read(move, part, index, offset);
+      return await raceStepAbort(askSource.read(move, part, index, offset), args.signal);
     },
-    end: (move) => rawSource.end(move),
+    end: (move) => askSource.end(move),
   };
 
   const target: MoveTarget = {
-    get road() { return rawTarget.road; },
+    get road() { return openTarget.road; },
     async open(digest, destFolder) {
       if (args.signal?.aborted) return { ok: false, why: "cancelled" };
+      const v = targetRemote.view;
+      if (v.phase !== "paired" || v.link !== "live") return { ok: false, why: "no_answer" };
+      if (v.operation.busy || v.operation.confirm) return { ok: false, why: "busy" };
       openingRemote = targetRemote;
       args.onStage?.("opening_target");
       try {
-        const res = await rawTarget.open(digest, destFolder);
-        clearSettledMoveOperation(targetRemote);
-        if (args.signal?.aborted) {
-          if (res.ok) await rawTarget.end(res.move).catch(() => undefined);
-          return { ok: false, why: "cancelled" };
-        }
-        return res;
+        return await openWithAbort(
+          targetRemote,
+          () => openTarget.open(digest, destFolder),
+          (move) => askTarget.end(move),
+          args.signal,
+        );
       } finally {
         if (openingRemote === targetRemote) openingRemote = null;
       }
@@ -235,17 +362,17 @@ export async function moveBetweenMachines(args: {
     async plan(move, plan, bundle) {
       if (args.signal?.aborted) return { ok: false, why: "cancelled" };
       args.onStage?.("streaming");
-      return rawTarget.plan(move, plan, bundle);
+      return await raceStepAbort(askTarget.plan(move, plan, bundle), args.signal);
     },
     async write(move, part, index, offset, data) {
       if (args.signal?.aborted) return { ok: false, why: "cancelled" };
-      return rawTarget.write(move, part, index, offset, data);
+      return await raceStepAbort(askTarget.write(move, part, index, offset, data), args.signal);
     },
     async finish(move) {
       if (args.signal?.aborted) return { ok: false, why: "cancelled" };
-      return rawTarget.finish(move);
+      return await raceStepAbort(askTarget.finish(move), args.signal);
     },
-    end: (move) => rawTarget.end(move),
+    end: (move) => askTarget.end(move),
   };
 
   try {

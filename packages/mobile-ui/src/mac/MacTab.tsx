@@ -160,6 +160,8 @@ function SingleMachine({ s, machines, machineId, remote, view, chats, practice, 
     case "pairing": return <PairingCard m={m} step={view.step} practice={practice} />;
     case "paired": {
       const machineName = view.machine?.status.name ?? m.machine;
+      // Suppress OperationNote only while MachineMovePanel is mounted and owns the source machine's `move_out` passkey open.
+      const moveOwnsNote = !(chats && view.open) && Boolean(machineId) && moveActive;
       return <>
         <Paired s={s} view={view} remote={remote} chats={chats} now={now} />
         <MachineTerminalPanel m={m} remote={remote} name={machineName} />
@@ -168,7 +170,7 @@ function SingleMachine({ s, machines, machineId, remote, view, chats, practice, 
         {!(chats && view.open) && <MachineEditorPanel m={m} remote={remote} name={machineName} />}
         {/* Project copy to another paired machine (item 108i) stays on the machine overview and renders only when both ends hold Work and serve moves. */}
         {!(chats && view.open) && machineId && <MachineMovePanel m={m} locale={s.locale} machines={machines} machineId={machineId} remote={remote} name={machineName} onActiveChange={setMoveActive} />}
-        {!moveActive && <OperationNote m={m} operation={view.operation} />}
+        {!moveOwnsNote && <OperationNote m={m} operation={view.operation} />}
         <MachineActions m={m} remote={remote} forget={<Forget m={m} remote={remote} forgetting={view.forgetting} />} />
       </>;
     }

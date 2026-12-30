@@ -384,6 +384,7 @@ export type MoveWords = {
   targetNone: string;
   folder: string;
   folderHelp: (name: string) => string;
+  folderInvalid: string;
   touch: string;
   review: string;
   confirmTitle: string;
@@ -392,11 +393,16 @@ export type MoveWords = {
   confirmMove: string;
   confirmBack: string;
   confirmPasskey: (machine: string) => string;
+  passkeyWaiting: (machine: string) => string;
   cancel: string;
   again: string;
   moving: (done: string, total: string) => string;
+  stageOpeningTarget: (target: string) => string;
+  stageOpeningSource: (source: string) => string;
+  stageStreaming: (percent: number) => string;
   done: (name: string, target: string, source: string) => string;
   stopped: (target: string) => string;
+  stoppedUncertain: (target: string) => string;
   why: (reason: string) => string;
   whyMap: Record<MoveWhyKey, string>;
 };
@@ -416,13 +422,13 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     branches: "Branches",
     branchCurrent: (name) => `${name}: checked out there, it always goes`,
     branchBase: (name) => `${name}: its base`,
-    patch: (n, size) => `Changes not committed yet, in files git tracks: ${n} files, ${size}`,
-    files: (n, size) => `New files git does not ignore: ${n} files, ${size}`,
+    patch: (n, size) => `Changes not committed yet, in files git tracks: ${n} ${n === 1 ? "file" : "files"}, ${size}`,
+    files: (n, size) => `New files git does not ignore: ${n} ${n === 1 ? "file" : "files"}, ${size}`,
     remote: (address) => `Remote address, without any user or password: ${address}`,
     noRemote: "No remote address goes: the project has none, or none that can be carried safely.",
     size: (size) => `About ${size} in all`,
     relayLimit: (limit) => `Current road limit: ${limit} at most.`,
-    overLimit: (size, limit) => `This project is about ${size}, which is over the ${limit} limit on the current road. Use Tailscale or a smaller selection.`,
+    overLimit: (size, limit) => `This project is about ${size}, which is over the ${limit} limit on the current road. Pick fewer branches, or use a direct connection if you are on the relay.`,
     held: "Held back because they look like they hold a key. They stay on the source machine. Take the key out, or leave the file out, and look again to move it:",
     heldRow: (path, where, why) => `${path} (${where}): ${why}`,
     heldKey: "looks like it holds a key",
@@ -445,6 +451,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     targetNone: "No other machine can take a move right now. Another paired machine must be online with Work permission.",
     folder: "New folder on that machine",
     folderHelp: (name) => `A folder that does not exist yet, one level below a folder in that machine's home, written from ~/ (for example ~/Developer/${name}).`,
+    folderInvalid: "Enter a folder name under 1024 bytes with no control characters.",
     touch: "Both machines ask for your passkey for the exact list above: the target machine first, then the source machine.",
     review: "Review move",
     confirmTitle: "Confirm this project copy",
@@ -453,11 +460,16 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     confirmMove: "Confirm and move",
     confirmBack: "Back",
     confirmPasskey: (machine) => `Confirm passkey for ${machine}`,
+    passkeyWaiting: (machine) => `Passkey confirmation needed for ${machine}. Press the confirm button to continue.`,
     cancel: "Cancel",
     again: "Look again",
     moving: (done, total) => `Moving: ${done} of ${total}`,
+    stageOpeningTarget: (target) => `Waiting for passkey confirmation on ${target}.`,
+    stageOpeningSource: (source) => `Waiting for passkey confirmation on ${source}.`,
+    stageStreaming: (percent) => `Copying project files: ${percent}% complete.`,
     done: (name, target, source) => `Moved. ${name} is on ${target}. The copy on ${source} is untouched.`,
     stopped: (target) => `Stopped. Nothing was built on ${target}.`,
+    stoppedUncertain: (target) => `Stopped before ${target} confirmed the result. Check ${target} before trying again.`,
     why: (reason) => `Not moved: ${reason}`,
     whyMap: {
       level: "this device does not have Work permission on both machines",
@@ -465,7 +477,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
       noProject: "Manut AI does not list that project on the source machine",
       sameMachine: "source and target cannot be the same machine",
       changed: "the project or plan changed after you read the list; look again",
-      tooLarge: "it is too large for the road it travels (256 MB over the relay)",
+      tooLarge: "it is too large for the current connection limit (256 MB over the relay, 4 GB direct)",
       exists: "that folder already exists there; pick one that does not",
       outsideHome: "that folder is not under the home folder of that machine's user",
       badPath: "that is not a folder name the machine can use",
@@ -504,7 +516,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     noRemote: "ไม่ย้ายที่อยู่ remote: โปรเจกต์ไม่มี remote หรือไม่มีที่อยู่ที่ย้ายได้อย่างปลอดภัย",
     size: (size) => `รวมทั้งหมดประมาณ ${size}`,
     relayLimit: (limit) => `ขีดจำกัดของเส้นทางตอนนี้: สูงสุด ${limit}`,
-    overLimit: (size, limit) => `โปรเจกต์นี้มีขนาดประมาณ ${size} ซึ่งเกินขีดจำกัด ${limit} ของเส้นทางนี้ ใช้ Tailscale หรือเลือกย้ายให้น้อยลง`,
+    overLimit: (size, limit) => `โปรเจกต์นี้มีขนาดประมาณ ${size} ซึ่งเกินขีดจำกัด ${limit} ของเส้นทางนี้ เลือก branch ให้น้อยลง หรือใช้การเชื่อมต่อโดยตรงหากกำลังใช้รีเลย์`,
     held: "กันไว้เพราะดูเหมือนมีคีย์ลับอยู่ ไฟล์เหล่านี้จะยังอยู่ที่เครื่องต้นทาง เอาคีย์ออกหรือเว้นไฟล์นี้ออกแล้วตรวจดูอีกครั้งเพื่อย้าย:",
     heldRow: (path, where, why) => `${path} (${where}): ${why}`,
     heldKey: "ดูเหมือนมีคีย์ลับอยู่",
@@ -527,6 +539,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     targetNone: "ตอนนี้ยังไม่มีเครื่องอื่นที่รับการย้ายได้ ต้องมีเครื่องที่จับคู่อีกเครื่องออนไลน์และให้สิทธิ์ทำงาน",
     folder: "โฟลเดอร์ใหม่บนเครื่องนั้น",
     folderHelp: (name) => `โฟลเดอร์ที่ยังไม่มีอยู่ ใต้โฟลเดอร์ใน home ของเครื่องนั้นหนึ่งชั้น เขียนจาก ~/ (เช่น ~/Developer/${name})`,
+    folderInvalid: "ระบุชื่อโฟลเดอร์ไม่เกิน 1024 ไบต์และไม่มีอักขระควบคุม",
     touch: "ทั้งสองเครื่องจะขอให้คุณยืนยันด้วย passkey สำหรับรายการด้านบนทั้งหมด โดยเริ่มจากเครื่องปลายทางแล้วตามด้วยเครื่องต้นทาง",
     review: "ตรวจสอบก่อนย้าย",
     confirmTitle: "ยืนยันการคัดลอกโปรเจกต์",
@@ -535,11 +548,16 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     confirmMove: "ยืนยันและย้ายเลย",
     confirmBack: "ย้อนกลับ",
     confirmPasskey: (machine) => `ยืนยัน passkey สำหรับ ${machine}`,
+    passkeyWaiting: (machine) => `ต้องยืนยัน passkey สำหรับ ${machine} กดปุ่มยืนยันเพื่อทำต่อ`,
     cancel: "ยกเลิก",
     again: "ตรวจดูอีกครั้ง",
     moving: (done, total) => `กำลังย้าย: ${done} จาก ${total}`,
+    stageOpeningTarget: (target) => `กำลังรอยืนยัน passkey บน ${target}`,
+    stageOpeningSource: (source) => `กำลังรอยืนยัน passkey บน ${source}`,
+    stageStreaming: (percent) => `กำลังคัดลอกไฟล์โปรเจกต์: เสร็จแล้ว ${percent}%`,
     done: (name, target, source) => `ย้ายแล้ว ${name} อยู่บน ${target} แล้ว สำเนาบน ${source} ยังอยู่เหมือนเดิม`,
     stopped: (target) => `หยุดแล้ว ยังไม่มีการสร้างอะไรบน ${target}`,
+    stoppedUncertain: (target) => `หยุดก่อนที่ ${target} จะยืนยันผล ตรวจดูบน ${target} ก่อนลองอีกครั้ง`,
     why: (reason) => `ไม่ได้ย้าย: ${reason}`,
     whyMap: {
       level: "อุปกรณ์นี้ยังไม่มีสิทธิ์ทำงานบนทั้งสองเครื่อง",
@@ -547,7 +565,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
       noProject: "Manut AI ไม่มีรายการโปรเจกต์นั้นบนเครื่องต้นทาง",
       sameMachine: "เครื่องต้นทางและเครื่องปลายทางต้องไม่ใช่เครื่องเดียวกัน",
       changed: "โปรเจกต์หรือรายการมีการเปลี่ยนแปลงหลังจากตรวจดู ให้ตรวจดูอีกครั้ง",
-      tooLarge: "ขนาดใหญ่เกินเส้นทางที่ส่ง (จำกัด 256 MB ผ่านรีเลย์)",
+      tooLarge: "ขนาดใหญ่เกินขีดจำกัดของเส้นทางที่ส่ง (จำกัด 256 MB ผ่านรีเลย์ หรือ 4 GB เมื่อเชื่อมต่อโดยตรง)",
       exists: "มีโฟลเดอร์นั้นอยู่แล้วบนเครื่องปลายทาง เลือกชื่อที่ยังไม่มี",
       outsideHome: "โฟลเดอร์นั้นไม่ได้อยู่ใต้โฟลเดอร์ home ของผู้ใช้บนเครื่องนั้น",
       badPath: "ชื่อโฟลเดอร์นั้นใช้งานบนเครื่องปลายทางไม่ได้",
@@ -586,7 +604,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     noRemote: "リモートのアドレスは移動しません。プロジェクトに無いか、安全に運べないためです。",
     size: (size) => `合計およそ ${size}`,
     relayLimit: (limit) => `現在の経路の上限: 最大 ${limit}`,
-    overLimit: (size, limit) => `このプロジェクトはおよそ ${size} で、現在の経路の上限（${limit}）を超えています。Tailscale を使うか選択を減らしてください。`,
+    overLimit: (size, limit) => `このプロジェクトはおよそ ${size} で、現在の経路の上限（${limit}）を超えています。ブランチを減らすか、リレー経由の場合は直接接続を使ってください。`,
     held: "キーが入っていそうなため保留しました。移動元マシンに残ります。キーを取り除くかファイルを外してから、もう一度確認すると移動できます:",
     heldRow: (path, where, why) => `${path}（${where}）: ${why}`,
     heldKey: "キーが入っていそうです",
@@ -609,6 +627,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     targetNone: "今すぐ移動できる別のマシンがありません。Work 権限を持つ別のペアリング済みマシンがオンラインである必要があります。",
     folder: "そのマシンの新しいフォルダー",
     folderHelp: (name) => `まだ存在しないフォルダーで、そのマシンのホーム内にあるフォルダーの一つ下です。~/ から書いてください（例: ~/Developer/${name}）。`,
+    folderInvalid: "制御文字を含まない 1024 バイト以内のフォルダー名を入力してください。",
     touch: "上のリストそのものについて、移動先マシンと移動元マシンの両方がパスキーの確認を求めます（移動先が先です）。",
     review: "移動内容を確認",
     confirmTitle: "プロジェクトのコピーを確認",
@@ -617,11 +636,16 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     confirmMove: "確認して移動する",
     confirmBack: "戻る",
     confirmPasskey: (machine) => `${machine} のパスキーを確認`,
+    passkeyWaiting: (machine) => `${machine} のパスキー確認が必要です。続けるには確認ボタンを押してください。`,
     cancel: "キャンセル",
     again: "もう一度確認",
     moving: (done, total) => `移動中: ${done} / ${total}`,
+    stageOpeningTarget: (target) => `${target} でパスキーの確認を待っています。`,
+    stageOpeningSource: (source) => `${source} でパスキーの確認を待っています。`,
+    stageStreaming: (percent) => `プロジェクトファイルをコピー中: ${percent}% 完了。`,
     done: (name, target, source) => `移動しました。${name} は ${target} にあります。${source} のコピーはそのままです。`,
     stopped: (target) => `中止しました。${target} には何も作られていません。`,
+    stoppedUncertain: (target) => `${target} の結果を確認する前に中断しました。もう一度試す前に ${target} を確認してください。`,
     why: (reason) => `移動できませんでした: ${reason}`,
     whyMap: {
       level: "このデバイスには両方のマシンでの Work 権限がありません",
@@ -629,7 +653,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
       noProject: "Manut AI は移動元マシンでそのプロジェクトを一覧にしていません",
       sameMachine: "移動元と移動先に同じマシンは選べません",
       changed: "リストを読んだ後にプロジェクトまたは計画が変わりました。もう一度確認してください",
-      tooLarge: "経路に対して大きすぎます（リレー経由は 256 MB まで）",
+      tooLarge: "現在の接続の上限に対して大きすぎます（リレー経由は 256 MB、直接接続は 4 GB まで）",
       exists: "そのフォルダーは既にあります。まだ無いフォルダーを指定してください",
       outsideHome: "そのフォルダーはそのマシンのユーザーのホームフォルダーの中にありません",
       badPath: "そのマシンで使えるフォルダー名ではありません",
@@ -668,7 +692,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     noRemote: "원격 주소는 이동하지 않습니다. 프로젝트에 없거나 안전하게 옮길 수 없습니다.",
     size: (size) => `모두 약 ${size}`,
     relayLimit: (limit) => `현재 경로 한도: 최대 ${limit}`,
-    overLimit: (size, limit) => `이 프로젝트는 약 ${size}이며 현재 경로 한도(${limit})를 넘습니다. Tailscale을 사용하거나 선택을 줄여 주세요.`,
+    overLimit: (size, limit) => `이 프로젝트는 약 ${size}이며 현재 경로 한도(${limit})를 넘습니다. 브랜치를 줄이거나 릴레이를 사용 중이라면 직접 연결을 사용해 주세요.`,
     held: "키가 들어 있는 것처럼 보여서 보류했습니다. 원본 머신에 남습니다. 키를 빼거나 파일을 제외한 뒤 다시 확인하면 옮길 수 있습니다:",
     heldRow: (path, where, why) => `${path}(${where}): ${why}`,
     heldKey: "키가 들어 있는 것처럼 보임",
@@ -691,6 +715,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     targetNone: "지금 이동할 수 있는 다른 머신이 없습니다. Work 권한이 있는 다른 페어링된 머신이 온라인이어야 합니다.",
     folder: "그 머신의 새 폴더",
     folderHelp: (name) => `아직 없는 폴더로, 그 머신의 홈 안에 있는 폴더의 한 단계 아래입니다. ~/로 시작해 쓰세요(예: ~/Developer/${name}).`,
+    folderInvalid: "제어 문자가 없는 1024바이트 이내의 폴더 이름을 입력해 주세요.",
     touch: "위 목록 그대로에 대해 대상 머신이 먼저, 그다음 원본 머신이 패스키 확인을 요구합니다.",
     review: "이동 내용 확인",
     confirmTitle: "프로젝트 복사 확인",
@@ -699,11 +724,16 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     confirmMove: "확인하고 이동",
     confirmBack: "뒤로",
     confirmPasskey: (machine) => `${machine} 패스키 확인`,
+    passkeyWaiting: (machine) => `${machine}의 패스키 확인이 필요합니다. 계속하려면 확인 버튼을 눌러 주세요.`,
     cancel: "취소",
     again: "다시 확인",
     moving: (done, total) => `이동 중: ${done} / ${total}`,
+    stageOpeningTarget: (target) => `${target}에서 패스키 확인을 기다리는 중입니다.`,
+    stageOpeningSource: (source) => `${source}에서 패스키 확인을 기다리는 중입니다.`,
+    stageStreaming: (percent) => `프로젝트 파일 복사 중: ${percent}% 완료.`,
     done: (name, target, source) => `이동했습니다. ${name}이(가) ${target}에 있습니다. ${source}의 사본은 그대로입니다.`,
     stopped: (target) => `중단했습니다. ${target}에는 아무것도 만들어지지 않았습니다.`,
+    stoppedUncertain: (target) => `${target}의 결과를 확인하기 전에 중단되었습니다. 다시 시도하기 전에 ${target}을(를) 확인해 주세요.`,
     why: (reason) => `이동하지 못했습니다: ${reason}`,
     whyMap: {
       level: "이 기기는 두 머신 모두에서 Work 권한을 갖고 있지 않습니다",
@@ -711,7 +741,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
       noProject: "Manut AI가 원본 머신에서 그 프로젝트를 목록에 두고 있지 않습니다",
       sameMachine: "원본 머신과 대상 머신은 같을 수 없습니다",
       changed: "목록을 본 뒤에 프로젝트나 계획이 바뀌었습니다. 다시 확인해 주세요",
-      tooLarge: "경로에 비해 너무 큽니다(릴레이는 256 MB까지)",
+      tooLarge: "현재 연결 한도에 비해 너무 큽니다(릴레이는 256 MB, 직접 연결은 4 GB까지)",
       exists: "그 폴더는 이미 있습니다. 아직 없는 폴더를 지정해 주세요",
       outsideHome: "그 폴더는 그 머신 사용자의 홈 폴더 안에 있지 않습니다",
       badPath: "그 머신에서 쓸 수 있는 폴더 이름이 아닙니다",
@@ -750,7 +780,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     noRemote: "不会带走远程地址：项目没有，或没有可以安全带走的地址。",
     size: (size) => `总共约 ${size}`,
     relayLimit: (limit) => `当前线路上限：最多 ${limit}`,
-    overLimit: (size, limit) => `该项目约 ${size}，超出当前线路上限（${limit}）。请使用 Tailscale 或减少所选内容。`,
+    overLimit: (size, limit) => `该项目约 ${size}，超出当前线路上限（${limit}）。请减少所选分支，或如果正在使用中继，请改用直接连接。`,
     held: "因为看起来含有密钥，这些已被扣下并留在源机器。取出密钥或排除文件后重新查看，即可移动：",
     heldRow: (path, where, why) => `${path}（${where}）：${why}`,
     heldKey: "看起来含有密钥",
@@ -773,6 +803,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     targetNone: "目前没有可接收移动的另一台机器。需要另一台已配对且在线并具有 Work 权限的机器。",
     folder: "那台机器上的新文件夹",
     folderHelp: (name) => `一个尚不存在的文件夹，位于那台机器主文件夹内某个文件夹的下一级，从 ~/ 开始写（例如 ~/Developer/${name}）。`,
+    folderInvalid: "请输入不超过 1024 字节且不含控制字符的文件夹名称。",
     touch: "两台机器都会就上面这份清单要求你验证通行密钥：先验证目标机器，再验证源机器。",
     review: "检查移动内容",
     confirmTitle: "确认复制该项目",
@@ -781,11 +812,16 @@ export const moveWords: Record<MoveLang, MoveWords> = {
     confirmMove: "确认并移动",
     confirmBack: "返回",
     confirmPasskey: (machine) => `确认 ${machine} 的通行密钥`,
+    passkeyWaiting: (machine) => `需要确认 ${machine} 的通行密钥。请按确认按钮继续。`,
     cancel: "取消",
     again: "重新查看",
     moving: (done, total) => `正在移动：${done} / ${total}`,
+    stageOpeningTarget: (target) => `正在等待 ${target} 上的通行密钥确认。`,
+    stageOpeningSource: (source) => `正在等待 ${source} 上的通行密钥确认。`,
+    stageStreaming: (percent) => `正在复制项目文件：已完成 ${percent}%。`,
     done: (name, target, source) => `已移动。${name} 现在在 ${target} 上。${source} 上的副本保持不变。`,
     stopped: (target) => `已停止。${target} 上没有创建任何内容。`,
+    stoppedUncertain: (target) => `在 ${target} 确认结果前已停止。重试前请先检查 ${target}。`,
     why: (reason) => `未能移动：${reason}`,
     whyMap: {
       level: "此设备在两台机器上不都具备 Work 权限",
@@ -793,7 +829,7 @@ export const moveWords: Record<MoveLang, MoveWords> = {
       noProject: "Manut AI 没有在源机器上列出该项目",
       sameMachine: "源机器和目标机器不能是同一台",
       changed: "你查看列表之后项目或计划发生了变化，请重新查看",
-      tooLarge: "对所用线路来说太大了（通过中继最多 256 MB）",
+      tooLarge: "超出当前连接上限（中继最多 256 MB，直接连接最多 4 GB）",
       exists: "那个文件夹已经存在，请换一个不存在的",
       outsideHome: "该文件夹不在那台机器用户的主文件夹之内",
       badPath: "那不是该机器可以使用的文件夹名",
