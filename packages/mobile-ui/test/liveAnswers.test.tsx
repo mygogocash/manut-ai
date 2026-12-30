@@ -660,10 +660,25 @@ describe("1-tap & 1-click Quote-to-Reply", () => {
     // Removing the quote chip clears it cleanly
     fireEvent.click(screen.getByTestId("composer-quote-remove"));
     expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+
+    // Re-attaching a quote and broadcasting deliberate same-realm sign-out clears the quote chip cleanly
+    const quoteButtons = screen.getAllByTestId("reply-quote");
+    fireEvent.click(quoteButtons[0]!);
+    expect(screen.getByTestId("composer-quote-chip")).toBeTruthy();
+    const sender = new BroadcastChannel("manut-web-session");
+    try {
+      act(() => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin
+        sender.postMessage("signed_out");
+      });
+      await waitFor(() => expect(screen.queryByTestId("composer-quote-chip")).toBeNull());
+    } finally {
+      sender.close();
+    }
   });
 });
 
-describe("Taller upward-expanding composer & ChatPage unified Stop", () => {
+describe("Taller upward-expanding composer & ChatPage Stop/Send controls", () => {
   it("defines clamp(144px, calc((100dvh - var(--pf-kb, 0px)) * 0.4), 320px) in chat.css and applies JS visualViewport fallback up to 320px", () => {
     expect(chatCss).toContain("max-height: clamp(144px, calc((100dvh - var(--pf-kb, 0px)) * 0.4), 320px);");
     expect(chatCss).toContain("@media (min-width: 720px)");
@@ -684,7 +699,7 @@ describe("Taller upward-expanding composer & ChatPage unified Stop", () => {
     expect(box.style.overflowY).toBe("auto");
   });
 
-  it("unifies ChatPage Stop into Composer when canSend is true (zero duplicate phone-stop buttons) and keeps standalone Stop when watch-only", () => {
+  it("keeps Send message (chat-send) visible beside phone-stop while a paired-Mac coding chat is working, supports Escape-to-stop, and keeps standalone Stop in watch-only mode", () => {
     const stop = vi.fn(async () => null);
     const makeRemote = (allowed: string[]): MacRemote =>
       ({
@@ -714,7 +729,7 @@ describe("Taller upward-expanding composer & ChatPage unified Stop", () => {
         sendMessage: vi.fn(async () => null),
       }) as unknown as MacRemote;
 
-    // canSend + canStop: Stop lives inside Composer (one phone-stop button, class pc-send)
+    // canSend + canStop: Send message stays mounted in Composer while Stop sits beside it and Escape stops the turn
     const first = render(
       <ChatPage
         s={phoneStrings()}
@@ -724,9 +739,10 @@ describe("Taller upward-expanding composer & ChatPage unified Stop", () => {
         now={NOW}
       />,
     );
-    const stops = screen.getAllByTestId("phone-stop");
-    expect(stops).toHaveLength(1);
-    expect(stops[0]!.closest('[data-testid="chat-composer"]')).not.toBeNull();
+    expect(screen.getByRole("button", { name: phoneStrings().mac.sendMessage })).toBe(screen.getByTestId("chat-send"));
+    expect(screen.getAllByTestId("phone-stop")).toHaveLength(1);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(stop).toHaveBeenCalledTimes(1);
     first.unmount();
 
     // Watch-only (!canSend && canStop): standalone Stop beside phone-box-locked

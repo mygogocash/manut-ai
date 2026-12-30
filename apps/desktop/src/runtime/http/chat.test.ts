@@ -188,6 +188,49 @@ describe("a message to Manut", () => {
     const open = await req("thread.open", { bot: "buddy", thread: chatId(1) });
     expect(open.messages.filter((m: { role: string }) => m.role === "assistant").map((m: { text: string }) => m.text)).toEqual(said);
   });
+
+  it("marks stopped, timed-out, interrupted, and stream-errored answers clearly with and without partial text", async () => {
+    const cases = [
+      ["stopped", "rt.chat.answerStopped"],
+      ["stream_timeout", "rt.chat.answerTimedOut"],
+      ["cut", "rt.chat.answerInterrupted"],
+      ["stream_error", "rt.chat.answerStreamError"],
+    ] as const;
+
+    for (const [stopReason, key] of cases) {
+      expect(answerText({ text: "Partial reply", stopReason }), `${stopReason} non-empty`).toBe(`Partial reply\n\n${t(key)}`);
+      expect(answerText({ text: "", stopReason }), `${stopReason} empty`).toBe(t(key));
+      expect(answerText({ text: "   \n\t  ", stopReason }), `${stopReason} whitespace`).toBe(t(key));
+    }
+
+    // Existing refusal, max_tokens, and complete answers stay unchanged.
+    expect(answerText({ text: "", stopReason: "refusal" })).toBe(t("rt.chat.answerRefused"));
+    expect(answerText({ text: "Cannot help with that.", stopReason: "refusal" })).toBe("Cannot help with that.");
+    expect(answerText({ text: "Truncated text", stopReason: "max_tokens" })).toBe(`Truncated text\n\n${t("rt.chat.answerCut")}`);
+    expect(answerText({ text: "Complete answer" })).toBe("Complete answer");
+
+    // End-to-end through thread.open so answers stopped or interrupted on web/phone never look whole on Mac desktop.
+    const { shops, req, events } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    shops.chatAnswer = () => ({ text: "Halfway through", stopReason: "stopped" });
+    await req("chat.send", { bot: "buddy", text: "First" });
+    shops.chatAnswer = () => ({ text: "Almost done", stopReason: "stream_timeout" });
+    await req("chat.send", { bot: "buddy", text: "Second" });
+    shops.chatAnswer = () => ({ text: "Mid sentence", stopReason: "cut" });
+    await req("chat.send", { bot: "buddy", text: "Third" });
+    shops.chatAnswer = () => ({ text: "", stopReason: "stream_error" });
+    await req("chat.send", { bot: "buddy", text: "Fourth" });
+    const expected = [
+      `Halfway through\n\n${t("rt.chat.answerStopped")}`,
+      `Almost done\n\n${t("rt.chat.answerTimedOut")}`,
+      `Mid sentence\n\n${t("rt.chat.answerInterrupted")}`,
+      t("rt.chat.answerStreamError"),
+    ];
+    const said = events.filter((e): e is Extract<BridgeEvent, { event: "message" }> => e.event === "message").map((e) => e.text);
+    expect(said).toEqual(expected);
+    const open = await req("thread.open", { bot: "buddy", thread: chatId(1) });
+    expect(open.messages.filter((m: { role: string }) => m.role === "assistant").map((m: { text: string }) => m.text)).toEqual(expected);
+  });
 });
 
 describe("a conversation made with New thread", () => {

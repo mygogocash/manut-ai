@@ -304,11 +304,26 @@ export function removed(json: unknown, api: string): boolean {
   return isObj(json) && json.id === api;
 }
 
-/** Buddy's words as the chat shows them: an answer the provider refused with nothing said says so, and one cut at its length says
- *  that too, so a short or empty answer is never taken for Buddy's whole word. */
+/** Buddy's words as the chat shows them: an answer the provider refused with nothing said says so, and one stopped, timed out,
+ *  interrupted, errored, or cut at its length says that too, so an incomplete or empty answer is never taken for Buddy's whole word. */
 export function answerText(m: Pick<ChatMessageView, "text" | "stopReason">): string {
   if (m.stopReason === "refusal" && m.text.trim() === "") return t("rt.chat.answerRefused");
-  return m.stopReason === "max_tokens" ? `${m.text}\n\n${t("rt.chat.answerCut")}` : m.text;
+  if (m.stopReason === "max_tokens") return `${m.text}\n\n${t("rt.chat.answerCut")}`;
+  const noteKey =
+    m.stopReason === "stopped"
+      ? "rt.chat.answerStopped"
+      : m.stopReason === "stream_timeout"
+        ? "rt.chat.answerTimedOut"
+        : m.stopReason === "cut"
+          ? "rt.chat.answerInterrupted"
+          : m.stopReason === "stream_error"
+            ? "rt.chat.answerStreamError"
+            : null;
+  if (noteKey !== null) {
+    const note = t(noteKey);
+    return m.text.trim() === "" ? note : `${m.text}\n\n${note}`;
+  }
+  return m.text;
 }
 
 /** What the module needs of the host: the shops of the latest read, each shop's own session, and the host's events. */

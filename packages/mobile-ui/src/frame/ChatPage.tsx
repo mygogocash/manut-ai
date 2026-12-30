@@ -634,10 +634,6 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
                 sendLabel={m.sendMessage}
                 // Until the chat is loaded there is no baseline of what it already holds, and an older message with the same words would be taken for this send arriving.
                 locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
-                working={canStop}
-                onStop={canStop ? () => void remote.stop() : undefined}
-                stopLabel={open?.stopping ? m.stopping : m.stop}
-                stopBusy={Boolean(open?.stopping)}
                 attach={takesFile ? plus : null}
                 hasFile={takesFile && file !== null}
                 send={(text) => send(text)}
@@ -652,7 +648,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
               <span>{words["phone.boxLocked"]}</span>
             </p>
           )}
-          {!canSend && canStop && (
+          {canStop && (
             <>
               <StopFocusKeeper />
               <Button
