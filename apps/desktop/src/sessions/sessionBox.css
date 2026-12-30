@@ -1,0 +1,84 @@
+/* Coding chat composer refinements: two-line resting floor with upward growth up to the 40vh cap,
+   centered external post-turn follow-up chip, and centered workspace-confined `@` file mention dropdown. */
+
+.ss-chat .composer textarea {
+  min-height: calc(var(--lh-box, 20px) * 2 + var(--py-box, 2px) * 2);
+  max-height: max(200px, 40vh);
+}
+
+.ss-composer-wrap {
+  position: relative;
+  flex: none;
+}
+
+.sk-pop.ss-at-pop {
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  width: min(var(--thread-w), calc(100% - 56px));
+  margin-inline: auto;
+}
+
+.ss-next-prompt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(var(--thread-w), calc(100% - 56px));
+  margin: 0 auto 6px;
+  flex: none;
+}
+
+.ss-next-prompt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill, 999px);
+  background: var(--pop);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ss-next-prompt-chip:hover {
+  background: var(--hov);
+}
+
+.ss-next-prompt-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ss-next-prompt-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--rad-pill, 999px);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ss-next-prompt-dismiss:hover {
+  background: var(--hov);
+  color: var(--ink);
+}
+
+@media (max-width: 600px) {
+  .sk-pop.ss-at-pop,
+  .ss-next-prompt {
+    width: calc(100% - 24px);
+  }
+}

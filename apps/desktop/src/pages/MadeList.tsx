@@ -14,6 +14,8 @@ import type { Role } from "@manut/approval-core";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
+import { composing } from "../lib/ime";
+import { hasTypedFormText } from "../sessions/sessionEscape";
 import type { ArtifactLink } from "../runtime/artifacts";
 import { MADE_HELD_MAX, MADE_KINDS, type MadeItem, type PromoAudience, type PromoChannel } from "../runtime/made";
 import { Avatar } from "../ui";
@@ -204,6 +206,7 @@ function ItemMenu({
         <div ref={menu} className="row-menu made-menu" role="menu" aria-label={t("made.menu", { title: item.title })} data-testid="made-menu"
           onKeyDown={(e) => {
             if (e.key === "Escape") {
+              if (composing(e)) return;
               e.preventDefault();
               e.stopPropagation();
               setOpen(false);
@@ -263,7 +266,7 @@ function RenameForm({ s, c }: { s: Extract<ChangeState, { kind: "renaming" }>; c
         c.onSave();
       }}
       onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || composing(e)) return;
         e.preventDefault();
         e.stopPropagation();
         c.onCancel();
@@ -297,7 +300,7 @@ function DeleteAsk({ s, c, practice }: { s: Extract<ChangeState, { kind: "deleti
     <div ref={ask} tabIndex={-1} className="art-ask" role="alertdialog" aria-modal="false" aria-label={title} aria-describedby="made-ask-what" data-testid="made-ask"
       data-live={s.live ? "1" : "0"}
       onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || composing(e)) return;
         e.preventDefault();
         e.stopPropagation();
         c.onCancel();
@@ -462,7 +465,7 @@ function LinkStopAsk({
       data-testid="made-link-ask"
       data-link-id={stop.link.id}
       onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || composing(e)) return;
         e.preventDefault();
         e.stopPropagation();
         if (!busy) onCancel();
@@ -661,6 +664,7 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
   // Focus goes back to the menu button whenever the rename form or the removal ask closes, whichever way it closed. If the item was
   // deleted, the canvas goes with it, and focus goes to the list.
   const menuBtn = useRef<HTMLButtonElement>(null);
+  const canvasRef = useRef<HTMLElement>(null);
   const [salesOpenByItem, setSalesOpenByItem] = useState<Record<string, boolean>>({});
   const was = useRef(change?.kind ?? "idle");
   useEffect(() => {
@@ -676,9 +680,31 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
     p.onOpen(null);
   };
   return (
-    <section className="made-canvas" aria-label={item.title} data-testid="made-canvas" data-id={item.id}
+    <section
+      ref={canvasRef}
+      tabIndex={-1}
+      className="made-canvas"
+      aria-label={item.title}
+      data-testid="made-canvas"
+      data-id={item.id}
       onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || composing(e)) return;
+        const el = canvasRef.current;
+        // Step one layer per Escape press: inner menu/form/ask dismisses first (handled above), then Escape from an inner
+        // control focuses the panel root while keeping the panel open, and a final Escape from the panel root closes it
+        // unless an inner form still holds unsaved typed text.
+        if (el && document.activeElement !== el && el.contains(document.activeElement)) {
+          e.preventDefault();
+          e.stopPropagation();
+          el.focus({ preventScroll: true });
+          return;
+        }
+        if (el && hasTypedFormText(el)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        e.preventDefault();
         e.stopPropagation();
         close();
       }}>

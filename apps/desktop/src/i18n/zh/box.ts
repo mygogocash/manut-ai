@@ -54,4 +54,6 @@ export const box: Record<keyof typeof en, string> = {
   "box.keys.queue": "Enter 在这次回答结束后发送 · {mod}Enter 现在加入",
   "box.keys.steer": "Enter 现在加入这次回答 · {mod}Enter 等它结束",
   "box.keys.noSteer": "{agent} 会在这次回答结束后接收（Enter 或 {mod}Enter 都一样）",
+  "box.quoteReply": "回复",
+  "box.quoteReplyTip": "将所选内容引用到输入框上方以回复",
 };

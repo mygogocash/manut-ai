@@ -53,4 +53,6 @@ export const box: Record<keyof typeof en, string> = {
   "box.keys.queue": "Enter ส่งเมื่อคำตอบนี้เสร็จ · {mod}Enter ส่งเข้าไปตอนนี้เลย",
   "box.keys.steer": "Enter ส่งเข้าไปในคำตอบนี้เลย · {mod}Enter รอให้ตอบเสร็จก่อน",
   "box.keys.noSteer": "{agent} จะรับเมื่อคำตอบนี้เสร็จ ทั้ง Enter และ {mod}Enter",
+  "box.quoteReply": "ตอบกลับ",
+  "box.quoteReplyTip": "อ้างอิงข้อความที่เลือกไว้เหนือช่องพิมพ์เพื่อตอบกลับ",
 };
