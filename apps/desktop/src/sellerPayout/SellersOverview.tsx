@@ -1,7 +1,7 @@
 // Online sellers overview hub inside Library (item U12): urgent dispute alert banner,
 // three tinted summary cards (Money received, Dispute cases, Parcels to watch), and section
 // tabs so owners can scan all three seller tools at a glance or focus on one at a time.
-// Enforces owner-only visibility, makes zero network requests, and excludes Thailand Post until S7.
+// Enforces owner-only visibility, makes zero network requests, and excludes Thailand Post.
 
 import { Banner, Button } from "@manut/ui-kit";
 import { useRef, type KeyboardEvent } from "react";

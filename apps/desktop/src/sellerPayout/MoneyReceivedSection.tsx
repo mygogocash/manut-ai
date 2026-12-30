@@ -678,7 +678,7 @@ export function MoneyReceivedSection({
       });
       return;
     }
-    if (phase === "damaged" || phase === "error" || loadFailed || refusal !== null || !reconciled) {
+    if (phase === "damaged" || phase === "error" || loadFailed || refusal !== null) {
       onSummaryChange({
         workspace: scope.workspace,
         status: "error",
@@ -698,7 +698,7 @@ export function MoneyReceivedSection({
       });
       return;
     }
-    if (reconciled.verifiedOrders.length === 0) {
+    if (!reconciled || reconciled.verifiedOrders.length === 0) {
       onSummaryChange({
         workspace: scope.workspace,
         status: "no_verified",

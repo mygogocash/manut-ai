@@ -444,11 +444,15 @@ export function ArtifactsView(p: ArtifactsViewProps) {
         {p.sellersOverview}
         {(p.sellerPayout || p.parcels || p.disputes) && (
           <div
-            id="sellers-tabpanel"
             className="sellers-tabpanel"
-            role="tabpanel"
-            aria-labelledby={`sellers-tab-${activeSellersTab}`}
-            data-testid="sellers-tabpanel"
+            {...(p.sellersOverview
+              ? {
+                  id: "sellers-tabpanel",
+                  role: "tabpanel" as const,
+                  "aria-labelledby": `sellers-tab-${activeSellersTab}`,
+                  "data-testid": "sellers-tabpanel",
+                }
+              : {})}
           >
             {p.sellerPayout && (
               <div hidden={activeSellersTab !== "all" && activeSellersTab !== "money"}>{p.sellerPayout}</div>
@@ -1515,19 +1519,21 @@ export function ArtifactsPage() {
         }}
         sellersTab={sellersTab}
         sellersOverview={
-          <SellersOverview
-            owner={sellersHubOwner}
-            activeTab={sellersTab}
-            nowMs={sellersNowMs}
-            money={moneySummary && moneySummary.workspace === sellerScope.workspace ? moneySummary : null}
-            parcels={parcelsSummary && parcelsSummary.workspace === sellerScope.workspace ? parcelsSummary : null}
-            disputes={disputeSnapshot && disputeSnapshot.workspace === sellerScope.workspace ? disputeSnapshot : null}
-            onSelectTab={(tab) => setSellersTab(tab)}
-            onOpenUrgentCase={(caseId) => {
-              setSellersTab("all");
-              setOpenDisputeReq((prev) => ({ id: caseId, seq: (prev?.seq ?? 0) + 1 }));
-            }}
-          />
+          sellersHubOwner ? (
+            <SellersOverview
+              owner={sellersHubOwner}
+              activeTab={sellersTab}
+              nowMs={sellersNowMs}
+              money={moneySummary && moneySummary.workspace === sellerScope.workspace ? moneySummary : null}
+              parcels={parcelsSummary && parcelsSummary.workspace === sellerScope.workspace ? parcelsSummary : null}
+              disputes={disputeSnapshot && disputeSnapshot.workspace === sellerScope.workspace ? disputeSnapshot : null}
+              onSelectTab={(tab) => setSellersTab(tab)}
+              onOpenUrgentCase={(caseId) => {
+                setSellersTab("all");
+                setOpenDisputeReq((prev) => ({ id: caseId, seq: (prev?.seq ?? 0) + 1 }));
+              }}
+            />
+          ) : undefined
         }
         disputes={
           <DisputesSection

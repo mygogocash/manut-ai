@@ -329,6 +329,25 @@ describe("Library Find something box and card navigation on ArtifactsPage (item 
       }),
     );
     expect(host.querySelector<HTMLInputElement>('[data-testid="library-find"]')!.value).toBe("");
+    // Owner workspace renders both the sellers hub and its linked tabpanel.
+    expect(host.querySelector('[data-testid="sellers-hub"]')).not.toBeNull();
+    expect(host.querySelector('[role="tabpanel"]')).not.toBeNull();
+
+    // Switching to a helper workspace hides the sellers hub AND omits role="tabpanel" / aria-labelledby (no orphaned tabpanel).
+    await act(async () =>
+      store.dispatch({
+        type: "shops",
+        list: [
+          { id: "ws-a", name: "Studio A", owner: "Owner", role: "owner" as const },
+          { id: "ws-help", name: "Helped Studio", owner: "Boss", role: "helper" as const },
+        ],
+        current: "ws-help",
+        left: [],
+      }),
+    );
+    expect(host.querySelector('[data-testid="sellers-hub"]')).toBeNull();
+    expect(host.querySelector('[role="tabpanel"]')).toBeNull();
+    expect(host.querySelector('[data-testid="sellers-tabpanel"]')).toBeNull();
   });
 });
 

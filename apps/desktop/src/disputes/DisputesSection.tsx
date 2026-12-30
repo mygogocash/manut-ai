@@ -1739,8 +1739,13 @@ export function DisputesSection({
       onCasesSnapshot({ workspace: scope.workspace, status: "error", cases: [] });
       return;
     }
+    const hasOpenCases = loadState.cases.some((c) => c.outcome === "open");
+    if ((loadState.damaged.length > 0 && !hasOpenCases) || (readError !== null && loadState.cases.length === 0)) {
+      onCasesSnapshot({ workspace: scope.workspace, status: "error", cases: loadState.cases });
+      return;
+    }
     onCasesSnapshot({ workspace: scope.workspace, status: "ready", cases: loadState.cases });
-  }, [loadState, scope.workspace, onCasesSnapshot]);
+  }, [loadState, readError, scope.workspace, onCasesSnapshot]);
 
   // Honor explicit "Open case" jumps from the Online sellers hub urgent banner strictly once per seq.
   useEffect(() => {
@@ -1750,6 +1755,7 @@ export function DisputesSection({
     }
     if (openCaseRequest.seq <= lastHandledOpenSeqRef.current) return;
     if (loadState.kind !== "ready") return;
+    if (loadState.workspace !== undefined && loadState.workspace !== scope.workspace) return;
     const target = loadState.cases.find((c) => c.id === openCaseRequest.id);
     lastHandledOpenSeqRef.current = openCaseRequest.seq;
     if (!target) return;
@@ -1759,7 +1765,7 @@ export function DisputesSection({
       setFilter("all");
       setSelectedId(target.id);
     }
-  }, [openCaseRequest, loadState]);
+  }, [openCaseRequest, loadState, scope.workspace]);
 
   const handleQuickOutcome = async (item: DisputeCase, nextOutcome: DisputeOutcome) => {
     if (mutationBusyRef.current || busy || isDisputeSessionShut()) return;

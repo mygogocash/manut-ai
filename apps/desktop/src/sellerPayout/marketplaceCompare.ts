@@ -69,7 +69,7 @@ export function formatBasisPointsPercent(bps: number, decimals: 1 | 2 = 2): stri
   const tenths = (abs + 5n) / 10n;
   const whole = tenths / 10n;
   const frac = (tenths % 10n).toString();
-  return `${neg ? "-" : ""}${whole}.${frac}`;
+  return `${neg && tenths > 0n ? "-" : ""}${whole}.${frac}`;
 }
 
 /**

@@ -18,7 +18,12 @@ import {
 import { planCaseReminder } from "../disputes/reminders";
 import type { DisputeCase } from "../disputes/types";
 import { setLang } from "../i18n";
-import { resolveSellerScope } from "./host";
+import { MockSellerFilesHost, setSellerFilesHostForTests } from "../sellerFiles/host";
+import {
+  MockSellerPayoutHost,
+  resolveSellerScope,
+  setSellerPayoutHostForTests,
+} from "./host";
 import {
   compareMarketplaces,
   computeFeeRateBasisPoints,
@@ -26,7 +31,8 @@ import {
   formatParcelListCopy,
   summarizeDisputesForHub,
 } from "./marketplaceCompare";
-import { SellersOverview } from "./SellersOverview";
+import { MoneyReceivedSection, type MoneyHubSummary } from "./MoneyReceivedSection";
+import { SellersOverview, type DisputesHubSnapshot } from "./SellersOverview";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -181,6 +187,10 @@ describe("compareMarketplaces (item U12)", () => {
     expect(formatBasisPointsPercent(355, 1)).toBe("3.6");
     expect(formatBasisPointsPercent(1235, 2)).toBe("12.35");
     expect(formatBasisPointsPercent(-125, 2)).toBe("-1.25");
+    // Tiny negative bps rounding to zero must never emit "-0.0".
+    expect(formatBasisPointsPercent(-1, 1)).toBe("0.0");
+    expect(formatBasisPointsPercent(-4, 1)).toBe("0.0");
+    expect(formatBasisPointsPercent(-5, 1)).toBe("-0.1");
   });
 });
 
@@ -541,5 +551,99 @@ describe("SellersOverview owner-only boundary and Thailand Post exclusion (item 
       root.render(<DisputesSection host={mockHost} openCaseRequest={{ id: c1.id, seq: 2 }} />);
     });
     expect(host.querySelector('[data-testid="dispute-detail-order"]')?.textContent).toBe("SHP-URG-1");
+  });
+
+  it("emits status 'empty' on fresh and post-delete-all MoneyReceivedSection workspaces (never false 'error')", async () => {
+    const payoutHost = new MockSellerPayoutHost();
+    const filesHost = new MockSellerFilesHost();
+    setSellerPayoutHostForTests(payoutHost);
+    setSellerFilesHostForTests(filesHost);
+    try {
+      const summaries: (MoneyHubSummary | null)[] = [];
+      const waitTick = async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      };
+
+      await act(async () => {
+        root.render(<MoneyReceivedSection asOfMs={NOW} onSummaryChange={(s) => summaries.push(s)} />);
+      });
+      await act(waitTick);
+
+      // Fresh empty workspace must settle at status "empty", NOT "error".
+      expect(summaries.at(-1)).toMatchObject({ workspace: "local", status: "empty", verifiedOrders: 0 });
+
+      // Load one verified income file -> status becomes "ready".
+      filesHost.enqueue({
+        status: "ok",
+        fileName: "shopee-dec.xlsx",
+        fileModifiedAtMs: NOW - HOUR_MS,
+        mapId: "shopee-income-v1",
+        mapVersion: 1,
+        marketplace: "shopee",
+        fileKind: "income",
+        checked: false,
+        source: "https://example.invalid/shopee-income",
+        sheetName: "Income",
+        otherSheets: [],
+        rowCount: 1,
+        unmappedHeaders: [],
+        hasExplicitPayoutTotal: true,
+        paidOrders: [
+          {
+            marketplace: "shopee",
+            orderId: "SHP-DEL-1",
+            paidAt: NOW - 24 * HOUR_MS,
+            grossSatang: 50_000,
+            sellerDiscountSatang: 0,
+            refundSatang: 0,
+            platformSupportSatang: 0,
+            buyerShippingSatang: 0,
+            fees: [{ kind: "commission", label: "Commission", satang: 5_000, credit: false }],
+            paidOutSatang: 45_000,
+          },
+        ],
+        orderLines: [],
+      });
+
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="mp-read-income"]')!.click();
+        await waitTick();
+      });
+      expect(summaries.at(-1)).toMatchObject({ workspace: "local", status: "ready", verifiedOrders: 1, paidOutSatang: 45_000 });
+
+      // Delete all -> must return cleanly to status "empty" (not "loading" or "error").
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="mp-delete-all"]')!.click();
+      });
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="mp-delete-yes"]')!.click();
+        await waitTick();
+      });
+      expect(summaries.at(-1)).toMatchObject({ workspace: "local", status: "empty", verifiedOrders: 0 });
+    } finally {
+      setSellerPayoutHostForTests(null);
+      setSellerFilesHostForTests(null);
+    }
+  });
+
+  it("emits status 'error' from DisputesSection when damaged case files exist with zero readable open cases", async () => {
+    resetDisputeRoleSyncCache();
+    resetDisputeSessionForTest();
+    const mockHost = new MockDisputesHost({});
+    await mockHost.syncRoles([{ workspace: "local", role: "owner" }], true, nextDisputeRoleSyncSeq());
+    mockHost.control.byWorkspace.local = {
+      cases: [],
+      damaged: [{ id: "dc-bad-1", code: "damaged_json", deletable: true }],
+    };
+
+    const snapshots: (DisputesHubSnapshot | null)[] = [];
+    await act(async () => {
+      root.render(<DisputesSection host={mockHost} onCasesSnapshot={(s) => snapshots.push(s)} />);
+    });
+    await act(async () => {
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+
+    expect(snapshots.at(-1)).toMatchObject({ workspace: "local", status: "error", cases: [] });
   });
 });
