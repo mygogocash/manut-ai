@@ -206,10 +206,19 @@ export function putFileMention(
   if (!isSafeWorkspaceFile(workspaceDir, path)) return null;
   let end = Math.max(start, Math.min(caret, text.length));
   if (quoted) {
-    let close = end;
-    while (close < text.length && text[close] !== '"' && text[close] !== "\r" && text[close] !== "\n") close += 1;
-    if (close < text.length && text[close] === '"') {
-      end = close + 1;
+    let lineEnd = end;
+    let firstQuote = -1;
+    let quoteCount = 0;
+    while (lineEnd < text.length && text[lineEnd] !== "\r" && text[lineEnd] !== "\n") {
+      if (text[lineEnd] === '"') {
+        if (firstQuote < 0) firstQuote = lineEnd;
+        quoteCount += 1;
+      }
+      lineEnd += 1;
+    }
+    // Consume the closing quote only when quote parity on this line shows the `@"` mention is actually closed.
+    if (firstQuote >= 0 && quoteCount % 2 === 1) {
+      end = firstQuote + 1;
     } else {
       while (end < text.length && !/\s/.test(text[end])) end += 1;
     }

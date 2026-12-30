@@ -146,7 +146,7 @@ function matchPhysicalKey(e: KeyLike, letter: "a" | "z", code: "KeyA" | "KeyZ"):
 export function editShortcutKey(e: KeyLike, mac = onMac(), allowStaleComposing = false): EditShortcutAction | null {
   const activeComposing = Boolean(e.nativeEvent?.isComposing || e.isComposing);
   if (activeComposing && !allowStaleComposing) return null;
-  if (!allowStaleComposing && e.keyCode === 229 && !cmd(e, mac) && !cmdShift(e, mac)) return null;
+  if (!allowStaleComposing && e.keyCode === 229) return null;
   if (cmd(e, mac)) {
     if (matchPhysicalKey(e, "a", "KeyA")) return "selectAll";
     if (matchPhysicalKey(e, "z", "KeyZ")) return "undo";

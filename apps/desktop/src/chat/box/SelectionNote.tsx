@@ -92,7 +92,7 @@ export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey
     const onSel = () => setSel(pickedIn(rootRef.current(), document.getSelection()));
     const onKey = (e: KeyboardEvent) => {
       if (composing(e)) return;
-      if (e.key === "Escape" && !e.defaultPrevented && selRef.current && !openRef.current) {
+      if (e.key === "Escape" && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey && selRef.current && !openRef.current) {
         if (e.target instanceof Element && e.target.closest("input, textarea, select, [role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) {
           return;
         }

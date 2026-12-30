@@ -206,6 +206,11 @@ describe("fail-closed workspace confinement and secret exclusion", () => {
       text: 'ดู @"docs/ราคา 2026.csv" ต่อ',
       caret: 25,
     });
+    // Unclosed @"query before a separate quoted string on the same line must not eat the later string
+    expect(putFileMention('check @"My Rep and "other"', 6, 14, "notes/My Report.txt", WORKSPACE, true)).toEqual({
+      text: 'check @"notes/My Report.txt" and "other"',
+      caret: 29,
+    });
 
     // Unsafe path insertion is refused
     expect(putFileMention("inspect @", 8, 9, "../secret.txt", WORKSPACE)).toBeNull();

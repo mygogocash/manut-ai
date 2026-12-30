@@ -228,6 +228,18 @@ function SessionComposerWrap({
     imeGuard.reset();
   }, [chatKey, workspaceDir, imeGuard]);
 
+  // Dismiss stale mention state whenever the draft is cleared or rewritten programmatically (e.g. Send or Cmd+S stash).
+  useEffect(() => {
+    return onDraftChange(() => {
+      const draft = getDraft(chatKey);
+      if (!draft || !draft.includes("@")) {
+        setFrag(null);
+        setDismissed(null);
+        setMovedIndex(null);
+      }
+    });
+  }, [chatKey]);
+
   const fragKey = frag ? `${frag.start}:${frag.quoted ? "q" : "p"}:${frag.query}` : null;
   const wantFiles = enabled && Boolean(workspaceDir) && frag !== null && fragKey !== dismissed;
   const files = useFiles(workspaceDir, workspaceDir ?? "", wantFiles);
@@ -329,8 +341,11 @@ function SessionComposerWrap({
         if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") syncFromTextarea(e.target);
       }}
       onBlur={(e) => {
-        imeGuard.reset();
-        if (!(e.relatedTarget instanceof Node) || !wrapRef.current?.contains(e.relatedTarget)) setFrag(null);
+        if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") {
+          imeGuard.reset();
+          const intoPicker = e.relatedTarget instanceof Element && Boolean(e.relatedTarget.closest('[data-testid="at-file-picker"]'));
+          if (!intoPicker) setFrag(null);
+        }
       }}
       onKeyDownCapture={(e) => {
         if (!(e.target instanceof HTMLTextAreaElement) || e.target.dataset.testid !== "composer") return;
@@ -347,6 +362,10 @@ function SessionComposerWrap({
           }
         }
         if (open && !composing(e)) {
+          if (wrapRef.current?.querySelector('[data-testid="command-picker"], [data-testid="mention-picker"], [data-testid="skill-picker"], [data-testid="thread-picker"]')) {
+            setFrag(null);
+            return;
+          }
           if (
             items.length > 0 &&
             (e.key === "ArrowDown" || e.key === "ArrowUp") &&

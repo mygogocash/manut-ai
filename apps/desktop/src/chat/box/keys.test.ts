@@ -212,8 +212,11 @@ describe("post-IME edit shortcut classification and recovery", () => {
     expect(editShortcutKey(key("a", { ctrlKey: true, code: "KeyA" }), true)).toBeNull();
     expect(editShortcutKey(key("a", { metaKey: true, code: "KeyA" }), false)).toBeNull();
     expect(editShortcutKey(key("a", { metaKey: true, altKey: true, code: "KeyA" }), true)).toBeNull();
-    // Active composition outside recovery window returns null
+    // Active composition or keyCode 229 outside recovery window returns null
     expect(editShortcutKey(key("a", { metaKey: true, code: "KeyA", isComposing: true }), true)).toBeNull();
+    expect(editShortcutKey(key("a", { metaKey: true, code: "KeyA", keyCode: 229 }), true, false)).toBeNull();
+    expect(editShortcutKey(key("z", { metaKey: true, shiftKey: true, code: "KeyZ", keyCode: 229 }), true, false)).toBeNull();
+    expect(editShortcutKey(key("a", { metaKey: true, code: "KeyA", keyCode: 229 }), true, true)).toBe("selectAll");
   });
 
   it("recovers first-press A/Z shortcuts immediately after compositionend and resets cleanly on chat switch or blur", () => {

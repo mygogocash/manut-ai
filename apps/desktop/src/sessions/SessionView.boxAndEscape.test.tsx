@@ -167,17 +167,28 @@ vi.mock("./ForkLaneAction", () => ({ ForkLaneAction: () => null }));
 vi.mock("../windows/MovedLane", () => ({ LaneDisplayNote: () => null, MovedLane: () => null, MovedTerminal: () => null, OpenLaneAction: () => null }));
 
 vi.mock("../chat/parts/Composer", () => ({
-  Composer: (props: { suggestion?: string | null; onSend: (text: string) => void; bot: { display_name: string } }) => {
+  Composer: (props: { suggestion?: string | null; onSend: (text: string) => void; bot: { name: string; display_name: string } }) => {
     state.composerProps.push(props);
     const [val, setVal] = useState("");
+    const [cmdOpen, setCmdOpen] = useState(false);
+    const sendNow = () => {
+      const text = val;
+      setVal("");
+      setDraft(props.bot.name, "");
+      props.onSend(text);
+    };
     return (
       <div className="cw">
         <div className="composer" data-testid="composer-box">
+          {cmdOpen && <div data-testid="command-picker" role="listbox" />}
           <textarea
             data-testid="composer"
             placeholder={props.suggestion || `Message ${props.bot.display_name}`}
             value={val}
-            onChange={(e) => setVal(e.target.value)}
+            onChange={(e) => {
+              setVal(e.target.value);
+              setDraft(props.bot.name, e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -185,6 +196,16 @@ vi.mock("../chat/parts/Composer", () => ({
               }
             }}
           />
+          <button type="button" data-testid="send" onClick={sendNow}>
+            Send
+          </button>
+          <button
+            type="button"
+            data-testid="open-actions"
+            onClick={() => setCmdOpen(true)}
+          >
+            Actions
+          </button>
         </div>
       </div>
     );
@@ -341,6 +362,43 @@ describe("SessionView coding composer, file mentions, and layered Escape", () =>
         box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       });
       expect(box.value).toBe('ดู @"docs/ราคา 2026.csv" ');
+
+      // Moving focus from textarea to a sibling Composer button (Send / + / menu) closes AtFilePicker immediately
+      act(() => {
+        box.focus();
+        setTextarea(box, "@src/");
+      });
+      expect(host.querySelector('[data-testid="at-file-picker"]')).not.toBeNull();
+      const sendBtn = host.querySelector<HTMLButtonElement>('[data-testid="send"]')!;
+      act(() => {
+        sendBtn.focus();
+        sendBtn.click();
+      });
+      expect(host.querySelector('[data-testid="at-file-picker"]')).toBeNull();
+
+      // Programmatic draft clear (e.g. stash or async send) while focused closes AtFilePicker immediately
+      act(() => {
+        box.focus();
+        setTextarea(box, "@src/");
+      });
+      expect(host.querySelector('[data-testid="at-file-picker"]')).not.toBeNull();
+      act(() => {
+        setDraft("agent:s1", "");
+      });
+      expect(host.querySelector('[data-testid="at-file-picker"]')).toBeNull();
+
+      // If Composer's CommandPicker opens while @src/ is active, AtFilePicker yields instead of hijacking keys
+      act(() => {
+        box.focus();
+        setTextarea(box, "@src/");
+      });
+      expect(host.querySelector('[data-testid="at-file-picker"]')).not.toBeNull();
+      const actionsBtn = host.querySelector<HTMLButtonElement>('[data-testid="open-actions"]')!;
+      act(() => {
+        actionsBtn.focus();
+        actionsBtn.click();
+      });
+      expect(host.querySelector('[data-testid="at-file-picker"]')).toBeNull();
     } finally {
       act(() => root.unmount());
       host.remove();

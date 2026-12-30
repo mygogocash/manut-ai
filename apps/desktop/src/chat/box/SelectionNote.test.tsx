@@ -247,6 +247,14 @@ describe("SelectionNote 1-click Quote-to-Reply", () => {
     });
     expect(document.body.querySelector('[data-testid="note-reply"]')).not.toBeNull();
 
+    // Modified Escape (e.g. Ctrl+Escape / Cmd+Escape) leaves the toolbar untouched
+    const modEsc = new KeyboardEvent("keydown", { key: "Escape", ctrlKey: true, bubbles: true, cancelable: true });
+    act(() => {
+      window.dispatchEvent(modEsc);
+    });
+    expect(modEsc.defaultPrevented).toBe(false);
+    expect(document.body.querySelector('[data-testid="note-reply"]')).not.toBeNull();
+
     const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     act(() => {
       window.dispatchEvent(esc);

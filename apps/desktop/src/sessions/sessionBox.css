@@ -8,9 +8,10 @@
 
 .ss-composer-wrap {
   position: relative;
+  flex: none;
 }
 
-.ss-at-pop {
+.sk-pop.ss-at-pop {
   bottom: calc(100% + 6px);
   left: 0;
   right: 0;
@@ -73,4 +74,11 @@
 .ss-next-prompt-dismiss:hover {
   background: var(--hov);
   color: var(--ink);
+}
+
+@media (max-width: 600px) {
+  .sk-pop.ss-at-pop,
+  .ss-next-prompt {
+    width: calc(100% - 24px);
+  }
 }
