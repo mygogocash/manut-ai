@@ -8,4 +8,7 @@ export const paste: Record<keyof typeof en, string> = {
   "paste.more": "还有 {n} 行",
   "paste.ok": "粘贴",
   "paste.cancel": "取消",
+  "paste.chipName": "粘贴的文字",
+  "paste.chipNameN": "粘贴的文字 ({n})",
+  "paste.collapsed": "已作为 {name} 添加",
 };

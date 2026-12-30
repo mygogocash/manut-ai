@@ -13,13 +13,32 @@ export const TRACK_H = 34;
 
 const INSET = TRACK_H / 2;
 
-/** A level's name as the card's title and the chip say it: GoSpark's `effortTitle`, the agent's own word with a
- *  capital, and `xhigh` written out. It stays in English in every language, as the levels always have: it names the
- *  agent's setting, and a translated word would hide which one it is. */
+/** A level's name as the card's title and the chip say it: explicit effort wording ("Low effort", "Medium effort",
+ *  "High effort", "Extra High effort", "Max effort") so a low effort setting never reads like a lower-quality model.
+ *  It stays in English in every language, as the levels always have: it names the agent's setting, and a translated
+ *  word would hide which one it is. */
 export function effortTitle(level: string): string {
-  if (level === "xhigh" || level === "extra-high") return "Extra High";
-  if (level === "") return "Default";
-  return level.charAt(0).toUpperCase() + level.slice(1);
+  const clean = level.trim().replace(/\s+effort$/i, "").trim();
+  if (!clean || clean.toLowerCase() === "effort") return "Default effort";
+  const low = clean.toLowerCase();
+  if (low === "none" || low === "no") return "No effort";
+  if (low === "xhigh" || low === "extra-high" || low === "extra high") return "Extra High effort";
+  const titled = clean.charAt(0).toUpperCase() + clean.slice(1);
+  return `${titled} effort`;
+}
+
+export type EffortHintKey = "ef.hint.none" | "ef.hint.low" | "ef.hint.medium" | "ef.hint.high" | "ef.hint.max";
+
+/** One plain dictionary key explaining how a known thinking-effort level changes reply speed, depth, and usage.
+ *  Returns null for unrecognized custom levels so an inaccurate hint is never displayed. */
+export function effortHintKey(level: string): EffortHintKey | null {
+  const low = level.trim().replace(/\s+effort$/i, "").trim().toLowerCase();
+  if (low === "none" || low === "no") return "ef.hint.none";
+  if (low === "minimal" || low === "low") return "ef.hint.low";
+  if (low === "medium" || low === "normal" || low === "standard") return "ef.hint.medium";
+  if (low === "high" || low === "xhigh" || low === "extra-high" || low === "extra high") return "ef.hint.high";
+  if (low === "max" || low === "ultra") return "ef.hint.max";
+  return null;
 }
 
 /** The level the card falls back on, and the one Reset goes back to: GoSpark's `defaultEffort` for a model that

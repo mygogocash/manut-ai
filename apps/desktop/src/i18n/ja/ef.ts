@@ -15,4 +15,11 @@ export const ef: Record<keyof typeof en, string> = {
   "ef.utAdds": "このメッセージの先頭に「Ultrathink:」を加え、Claude Code にもっとじっくり考えてもらいます。",
   "ef.utTyped": "オフにするには、メッセージから「ultrathink」を消してください。",
   "ef.utSlash": "Claude Code はスラッシュコマンドの中の ultrathink を読みません。",
+  "ef.hint.none": "追加の思考ステップなしで最速で返信します。同じモデルを使います。",
+  "ef.hint.low": "思考を短くして速く返信し、使用量も抑えます。同じモデルを使います。",
+  "ef.hint.medium": "考える時間、詳しさ、使用量のバランスが取れています。同じモデルを使います。",
+  "ef.hint.high": "難しい作業のために長く考えます。時間がかかり、上限の消費も増えます。",
+  "ef.hint.max": "最も難しい作業のために最も深く考えます。最も時間がかかり、上限の消費も最大です。",
+  "ef.why.noLevels": "このモデルには選べる考える深さがないため、既定に戻せません。",
+  "ef.why.cannotPick": "今は変更できません。今の返信が終わるのを待つか、先にチャットを始めてください。",
 };

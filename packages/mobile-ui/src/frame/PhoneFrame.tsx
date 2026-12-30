@@ -311,7 +311,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   });
   const appS = useMemo(() => appStringsFrom(s, f), [s, f]);
   const check = session?.account.check;
-  const clearSession = session?.account.accountDeleted;
+  const clearSession = session?.account.sessionExpired;
   const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"], gaveTo: appS.companion.gaveTo }), [m.you, f, appS.companion.gaveTo]);
   const cloudWords = useMemo(() => ({ ...cloudReadsEn, gaveTo: appS.companion.gaveTo }), [appS.companion.gaveTo]);
   // One account check per wave of 401/403 refusals across feed, threads, approvals and companion so simultaneous failures

@@ -44,7 +44,7 @@ test.describe("Kit's chat", () => {
     await lane(page);
     const box = page.getByTestId("composer-box");
     await expect(box.getByTestId("model-label")).toHaveText("Opus 5.5");
-    await expect(box.getByTestId("reasoning-label")).toHaveText("High");
+    await expect(box.getByTestId("reasoning-label")).toHaveText("High effort");
     await expect(page.getByTestId("head-right").getByTestId("model-pill")).toHaveCount(0);
     // the chip opens the effort card (item 132); its title opens the model list, and a pick comes back to the card
     await box.getByTestId("model-pill").click();
@@ -53,9 +53,9 @@ test.describe("Kit's chat", () => {
     await page.getByTestId("model-opt").filter({ hasText: "Haiku 5.5" }).click();
     await expect(page.getByTestId("effort-model")).toHaveText("Haiku 5.5");
     await page.getByTestId("effort-slider").press("Home");
-    await expect(page.getByTestId("effort-level")).toHaveText("Low");
+    await expect(page.getByTestId("effort-level")).toHaveText("Low effort");
     await page.keyboard.press("Escape");
-    await expect(box.getByTestId("reasoning-label")).toHaveText("Low");
+    await expect(box.getByTestId("reasoning-label")).toHaveText("Low effort");
     const sent = (await calls(page)).filter((c) => c.op === "chat.input").map((c) => c.input);
     expect(sent).toContainEqual({ kind: "model", model: "haiku" });
     expect(sent).toContainEqual({ kind: "effort", effort: "low" });
@@ -159,7 +159,7 @@ test.describe("Manut's chat in Practice", () => {
     // what it runs of its own accord is on the card; the button stays as it is, since the person has picked nothing
     await box(page).getByTestId("model-pill").click();
     await expect(page.getByTestId("effort-model")).toHaveText("Opus 5.5");
-    await expect(page.getByTestId("effort-level")).toHaveText("High");
+    await expect(page.getByTestId("effort-level")).toHaveText("High effort");
     await expect(box(page).getByTestId("model-label")).toHaveText("Any AI");
     await expect(box(page).getByTestId("reasoning-label")).toHaveCount(0);
     await page.getByTestId("effort-title").click();
@@ -169,10 +169,10 @@ test.describe("Manut's chat in Practice", () => {
     // Buddy answers through Claude Code: the card offers its Ultrathink row too
     await expect(page.getByTestId("ultrathink-row")).toBeVisible();
     await page.getByTestId("effort-slider").press("Home");
-    await expect(page.getByTestId("effort-level")).toHaveText("Low");
+    await expect(page.getByTestId("effort-level")).toHaveText("Low effort");
     await page.keyboard.press("Escape");
     await expect(box(page).getByTestId("model-label")).toHaveText("Haiku 5.5");
-    await expect(box(page).getByTestId("reasoning-label")).toHaveText("Low");
+    await expect(box(page).getByTestId("reasoning-label")).toHaveText("Low effort");
     // approval: Ask, Plan, Auto and Bypass (item 356), in plain words; never Accept edits or Claude Code's own flags
     await page.getByTestId("box-approval").click();
     const menu = page.getByTestId("box-approval-menu");
@@ -215,7 +215,7 @@ test.describe("Manut's chat in Practice", () => {
     await page.getByTestId("composer").press("Enter");
     await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: again");
     await expect(box(page).getByTestId("model-label")).toHaveText("Haiku 5.5");
-    await expect(box(page).getByTestId("reasoning-label")).toHaveText("Low");
+    await expect(box(page).getByTestId("reasoning-label")).toHaveText("Low effort");
     await expect(page.getByTestId("box-approval")).toHaveText("Plan");
     const sent = (await calls(page)).filter((c) => c.op === "buddy.input").map((c) => c.input);
     expect(sent.at(-1)).toMatchObject({ kind: "send", text: expect.stringContaining("again") });
@@ -282,24 +282,32 @@ test.describe("Manut's chat in Practice", () => {
     expect(c.filter((x) => x.op === "buddy.file").map((x) => x.path)).toEqual([expect.stringMatching(/message\.txt$/)]);
   });
 
-  test("a real paste into a box already at the limit is kept whole and offered as a file, while a key still adds nothing (item 324)", async ({ page, context }) => {
+  test("a real paste into a box already at the limit stays inline when short and auto-collapses when long, while a key still adds nothing (item 324)", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const field = page.getByTestId("composer");
     const length = () => field.evaluate((e) => (e as HTMLTextAreaElement).value.length);
     await field.fill("a".repeat(20_000));
-    await page.evaluate(() => navigator.clipboard.writeText("b".repeat(500)));
+    await page.evaluate(() => navigator.clipboard.writeText("b".repeat(20)));
     await field.press("End");
     await page.keyboard.type("c");
     expect(await length()).toBe(20_000);
-    // the clipboard's words come in as the system pastes them: past the limit, every one kept, Send waiting, and the words go as a file
+    // a short paste past the limit stays inline with every word kept, Send waiting, and Attach as file moving it to message.txt
     await page.keyboard.press("ControlOrMeta+V");
-    await expect.poll(length).toBe(20_500);
+    await expect.poll(length).toBe(20_020);
     await expect(page.getByTestId("composer-count")).toHaveClass(/over/);
     await expect(page.getByTestId("send")).toBeDisabled();
     await expect(page.getByTestId("composer-too-long")).toBeVisible();
     await page.getByTestId("composer-as-file").click();
     await expect(field).toHaveValue("");
     await expect(page.getByTestId("attach-chip")).toContainText("message.txt");
+    // a longer paste overflowing the limit auto-collapses into a numbered file chip while keeping existing box text
+    await page.getByTestId("attach-chip").getByRole("button", { name: /remove/i }).click();
+    await field.fill("a".repeat(20_000));
+    await page.evaluate(() => navigator.clipboard.writeText("b".repeat(500)));
+    await field.press("End");
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(page.getByTestId("attach-chip")).toContainText("pasted text");
+    expect(await length()).toBe(20_000);
   });
 
   test("the field is fitted again when the window is made shorter or taller, with the words as they were (item 324)", async ({ page }) => {

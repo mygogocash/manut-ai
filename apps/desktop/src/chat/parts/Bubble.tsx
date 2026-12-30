@@ -1,10 +1,12 @@
-import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
-import { getStore, type MessageItem } from "../../state/store";
+import { memo, useId, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { getStore, type ChatItem, type MessageItem } from "../../state/store";
 import { getDraft } from "../../app/drafts";
+import { maskSecrets, revealHidden } from "../../lib/secrets";
 import { openSpecialistPath, resolveSignedSpecialist, useReturnFocus } from "../../pages/specialistPath";
 import { Avatar, SourceIcon } from "../../ui";
 import { LiveFace } from "./Typing";
 import { Markdown } from "./Markdown";
+import { DrawingChatContext } from "../drawing/Drawing";
 import { MediaList } from "./Media";
 import { splitMedia } from "./mediaLines";
 import { KeptFiles, SentFiles } from "./Attach";
@@ -25,6 +27,393 @@ import { ANSWER_FACE } from "./faceSize";
 import { answerKeys } from "./answerKeys";
 import "../box/carry.css";
 import { JobCard } from "../../canvas/JobCard";
+
+const MAX_MODEL_NAME_LEN = 64;
+const MODEL_SAFE_PROVIDERS = new Set([
+  "anthropic",
+  "openai",
+  "google",
+  "gemini",
+  "deepseek",
+  "xai",
+  "x-ai",
+  "mistral",
+  "mistralai",
+  "meta",
+  "meta-llama",
+  "qwen",
+  "moonshot",
+  "moonshotai",
+  "zhipu",
+  "cohere",
+  "perplexity",
+  "openrouter",
+  "bedrock",
+  "vertex",
+  "azure",
+  "ollama",
+  "groq",
+  "together",
+  "fireworks",
+  "huggingface",
+  "minimax",
+  "kimi",
+]);
+const MODEL_BLOCKED_PREFIX = /^(?:acct|org|usr|user|cus|cust|sk|pk|pat|rk|whsec|tok|key|proj|team|shop|ws|tenant)[_-]/i;
+const MODEL_BLOCKED_WORDS = new Set([
+  "usd",
+  "eur",
+  "gbp",
+  "jpy",
+  "krw",
+  "cny",
+  "rmb",
+  "thb",
+  "aud",
+  "cad",
+  "sgd",
+  "baht",
+  "satang",
+  "cent",
+  "cents",
+  "dollar",
+  "dollars",
+  "cost",
+  "price",
+  "pricing",
+  "bill",
+  "billing",
+  "credit",
+  "credits",
+  "quota",
+  "allowance",
+  "budget",
+  "plan",
+  "tier",
+  "subscription",
+  "free",
+  "paid",
+  "trial",
+  "account",
+  "accounts",
+  "key",
+  "keys",
+  "apikey",
+  "secret",
+  "secrets",
+  "token",
+  "tokens",
+  "bearer",
+  "password",
+  "passwd",
+  "auth",
+  "oauth",
+  "login",
+  "sample",
+  "practice",
+  "demo",
+  "mock",
+  "default",
+  "auto",
+  "unknown",
+  "none",
+  "null",
+  "undefined",
+  "local",
+  "localhost",
+  "computer",
+  "machine",
+  "device",
+  "cloud",
+  "hosted",
+  "managed",
+  "proxy",
+  "gateway",
+  "server",
+  "endpoint",
+  "ollama",
+  "your",
+  "my",
+  "own",
+  "manut",
+  "workspace",
+  "connected",
+  "mode",
+  "route",
+  "custom",
+  "starter",
+  "enterprise",
+  "business",
+  "personal",
+  "service",
+  "reply",
+  "answer",
+  "assistant",
+  "agent",
+  "coding",
+  "monthly",
+  "daily",
+  "limit",
+  "usage",
+  "spend",
+  "balance",
+  "cap",
+  "organization",
+  "project",
+  "tenant",
+  "customer",
+  "email",
+  "phone",
+  "error",
+  "failed",
+  "offline",
+  "unavailable",
+  "available",
+  "please",
+  "check",
+  "using",
+  "via",
+  "through",
+  "on",
+  "in",
+  "of",
+  "for",
+  "the",
+  "this",
+  "that",
+  "not",
+]);
+const MODEL_LEAF_RE = /^[A-Za-z][A-Za-z0-9 ._:+-]{0,63}$/;
+const MODEL_IPV4_RE = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
+const MODEL_HOST_PORT_RE = /:\d{1,5}(?=$|[\s/])/;
+const MODEL_DOMAIN_RE = /\b[a-z0-9-]+\.[a-z]{2,}\b/i;
+
+/** Fail-closed ASCII model-name allowlist: returns a clean display model name only, rejecting keys, accounts,
+ *  org/user IDs, endpoints/IPs, prices, plans, localized route labels, and prose. */
+export function safeModelName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_MODEL_NAME_LEN) return null;
+  if (!/^[\x20-\x7e]+$/.test(trimmed)) return null;
+  if (revealHidden(trimmed) !== trimmed || maskSecrets(trimmed) !== trimmed) return null;
+  if (trimmed.includes("://") || /[^A-Za-z0-9 ._:/+-]/.test(trimmed)) return null;
+  if (MODEL_IPV4_RE.test(trimmed) || MODEL_HOST_PORT_RE.test(trimmed) || MODEL_DOMAIN_RE.test(trimmed)) return null;
+
+  let leaf = trimmed;
+  if (trimmed.includes("/")) {
+    const parts = trimmed.split("/");
+    if (parts.length < 2 || parts.length > 3 || parts.some((p) => !p)) return null;
+    const prefixes = parts.slice(0, -1);
+    if (!prefixes.every((p) => MODEL_SAFE_PROVIDERS.has(p.toLowerCase()))) return null;
+    leaf = parts[parts.length - 1];
+  }
+
+  if (!leaf || leaf.length > MAX_MODEL_NAME_LEN || !MODEL_LEAF_RE.test(leaf)) return null;
+  if (/\s{2,}/.test(leaf) || /[.:+_-]$/.test(leaf)) return null;
+  if ((leaf.match(/:/g)?.length ?? 0) > 1) return null;
+  // Every dot in a model name must sit between version digits (e.g. gpt-5.4, Opus 5.5, llama3.2:8b), never a domain.
+  if (/(?:^|[^\d])\.|\.(?:$|[^\d])/.test(leaf)) return null;
+
+  const words = leaf.split(" ");
+  if (words.length > 3) return null;
+  for (const word of words) {
+    if (MODEL_BLOCKED_PREFIX.test(word)) return null;
+    const subtokens = word.split(/[-_:+]+/).filter(Boolean);
+    for (const tok of subtokens) {
+      if (MODEL_BLOCKED_PREFIX.test(tok) || MODEL_BLOCKED_WORDS.has(tok.toLowerCase())) return null;
+    }
+  }
+  return leaf;
+}
+
+/** Resolve the model name that produced an assistant answer without leaking a different turn's model or unsafe metadata. */
+export function resolveAnswerModel(opts: {
+  prop?: string;
+  bot?: string;
+  messageId?: string | null;
+  watch?: boolean;
+  items?: readonly ChatItem[];
+  last?: boolean;
+  cost?: boolean;
+  chatModel?: string;
+  modelPicked?: boolean;
+  hasAgentBox?: boolean;
+  hasLiveTurn?: boolean;
+}): string | null {
+  if (opts.watch) return null;
+  if (opts.prop !== undefined) return safeModelName(opts.prop);
+  const storeState = opts.items === undefined && opts.bot ? getStore().getState() : undefined;
+  const storeChat = storeState && opts.bot ? storeState.chats[opts.bot] : undefined;
+  const items = opts.items ?? storeChat?.items;
+  if (!opts.messageId || !items?.length) return null;
+  const idx = items.findIndex((entry) => entry.kind === "assistant" && entry.id === opts.messageId);
+  if (idx < 0) return null;
+  const target = items[idx];
+  if (target.kind !== "assistant" || target.watch) return null;
+
+  let activityTurnId: string | null = null;
+  for (let i = idx - 1; i >= 0; i -= 1) {
+    const prev = items[i];
+    if (prev.kind === "user") break;
+    if (prev.kind === "assistant" && prev.watch) break;
+    if (prev.kind === "activity") {
+      activityTurnId = prev.turn.id;
+      const calls = prev.turn.calls ?? [];
+      for (let c = calls.length - 1; c >= 0; c -= 1) {
+        if (calls[c].model !== undefined) {
+          // Fail closed on the latest recorded model call: never skip an unsafe call to credit an earlier step.
+          return safeModelName(calls[c].model);
+        }
+      }
+      break;
+    }
+  }
+
+  if (opts.last && opts.cost) {
+    // Only allow chat-level model fallback when this item is genuinely the latest non-watch assistant answer,
+    // not an agent:* or AgentBox chat, backed by a live turn in this session, and with no post-turn model switch.
+    if (opts.bot?.startsWith("agent:")) return null;
+    const hasAgentBox = opts.hasAgentBox ?? Boolean(opts.bot && storeState?.agentBox[opts.bot]);
+    if (hasAgentBox) return null;
+    const liveTurnId = storeChat?.turn?.id ?? storeChat?.lastTurn?.id ?? null;
+    const hasLiveTurn = opts.hasLiveTurn ?? (opts.items === undefined ? Boolean(liveTurnId) : false);
+    if (!hasLiveTurn) return null;
+    if (
+      opts.items === undefined &&
+      (activityTurnId === null || (activityTurnId !== storeChat?.turn?.id && activityTurnId !== storeChat?.lastTurn?.id))
+    ) {
+      return null;
+    }
+    for (let i = items.length - 1; i > idx; i -= 1) {
+      const later = items[i];
+      if ((later.kind === "assistant" && !later.watch) || later.kind === "activity") return null;
+    }
+    const picked = opts.items !== undefined ? Boolean(opts.modelPicked) : Boolean(storeChat?.picked?.model);
+    if (!picked) {
+      const fallback = opts.items !== undefined ? opts.chatModel : storeChat?.model;
+      return safeModelName(fallback);
+    }
+  }
+  return null;
+}
+
+const noopSubscribe = () => () => undefined;
+
+/** Subscribing action row for a finished assistant answer: reads only the primitive resolved model string from the
+ *  store via useSyncExternalStore so React.memo(Bubble) stays cheap while live model.call and model.set updates
+ *  render immediately. */
+function AnswerActions({
+  shown,
+  bot,
+  msgId,
+  watch,
+  last,
+  cost,
+  model,
+  partial,
+  onRegenerate,
+  onStop,
+  flip,
+  prevBtn,
+  nextBtn,
+  step,
+}: {
+  shown: string;
+  bot?: string;
+  msgId: string | null;
+  watch?: boolean;
+  last?: boolean;
+  cost?: boolean;
+  model?: string;
+  partial?: MessageItem["partial"];
+  onRegenerate?: () => void;
+  onStop?: () => void;
+  flip?: { n: number; m: number; onPrev: () => void; onNext: () => void };
+  prevBtn: React.RefObject<HTMLButtonElement | null>;
+  nextBtn: React.RefObject<HTMLButtonElement | null>;
+  step: (dir: -1 | 1) => void;
+}) {
+  const flipPrevWhyId = useId();
+  const flipNextWhyId = useId();
+  const subscribe = !watch && model === undefined && bot && msgId ? getStore().subscribe : noopSubscribe;
+  const getModel = () => resolveAnswerModel({ prop: model, bot, messageId: msgId, watch, last, cost });
+  const answerModel = useSyncExternalStore(subscribe, getModel, getModel);
+  if (!(shown.trim() || onRegenerate || (flip && flip.m > 1) || answerModel)) return null;
+  return (
+    <div className={`msg-acts${last ? " last" : ""}`} role="group" aria-label={t("ans.acts")} data-testid="answer-acts">
+      {/* "Copied" on the button for 2 seconds and in the box's toast for 4 (the flow's Copy); a copy the system blocked says only on
+          the button, in its own words */}
+      {flip && flip.m > 1 && (
+        <span className="msg-flip" role="group" aria-label={t("ans.versionOf", { n: flip.n, m: flip.m })} data-testid="answer-flip">
+          <button
+            type="button"
+            className="msg-act"
+            ref={prevBtn}
+            onClick={() => step(-1)}
+            disabled={flip.n <= 1}
+            aria-label={t("ans.versionPrev")}
+            title={flip.n <= 1 ? t("bub.firstAnswer") : undefined}
+            aria-describedby={flip.n <= 1 ? flipPrevWhyId : undefined}
+            data-testid="answer-flip-prev"
+          >
+            <Icon name="chevron-left" />
+          </button>
+          {flip.n <= 1 && (
+            <span id={flipPrevWhyId} className="k-vh">
+              {t("bub.firstAnswer")}
+            </span>
+          )}
+          <span aria-hidden="true" data-testid="answer-flip-at">
+            {flip.n} / {flip.m}
+          </span>
+          <button
+            type="button"
+            className="msg-act"
+            ref={nextBtn}
+            onClick={() => step(1)}
+            disabled={flip.n >= flip.m}
+            aria-label={t("ans.versionNext")}
+            title={flip.n >= flip.m ? t("bub.latestAnswer") : undefined}
+            aria-describedby={flip.n >= flip.m ? flipNextWhyId : undefined}
+            data-testid="answer-flip-next"
+          >
+            <Icon name="chevron-right" />
+          </button>
+          {flip.n >= flip.m && (
+            <span id={flipNextWhyId} className="k-vh">
+              {t("bub.latestAnswer")}
+            </span>
+          )}
+        </span>
+      )}
+      {shown.trim() && <CopyButton className="msg-act" words text={() => shown} testId="copy-answer" onDone={bot ? () => sayInBox(bot, t("copy.done")) : undefined} />}
+      {onRegenerate && (
+        <button
+          type="button"
+          className="msg-act msg-regen"
+          onClick={onStop ?? onRegenerate}
+          title={onStop ? t("cmp.stop") : t("cmp.regenTip")}
+          data-testid={onStop ? "bubble-stop" : "bubble-regenerate"}
+        >
+          <Icon name={onStop ? "stop" : "rotate-cw"} />
+          {/* an answer that was stopped or failed halfway offers Try again where a whole one offers Regenerate: the same send */}
+          <span>{onStop ? t("cmp.stop") : partial ? t("ans.tryAgain") : t("cmp.regen")}</span>
+        </button>
+      )}
+      {answerModel && (
+        <span className="msg-cost" data-testid="answer-model">
+          <span className="k-vh">{t("bub.model", { model: answerModel })}</span>
+          <span aria-hidden="true">{answerModel}</span>
+        </span>
+      )}
+      {cost && (
+        <span className="msg-cost" data-testid="answer-cost">
+          {t("ans.noCost")}
+        </span>
+      )}
+    </div>
+  );
+}
 
 /** Messenger bubble, filled on both sides. Bot text renders markdown; user text stays plain. Files the bot
  * sent (`MEDIA:` lines) leave the text and show under it in the same column as the bubble, in order; while
@@ -54,9 +443,10 @@ export const Bubble = memo(function Bubble({
   who,
   onRetry,
   cost,
+  model,
   queuedFor,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "kept" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "id" | "job">>;
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "kept" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "id" | "job" | "watch">>;
   streaming?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
@@ -103,6 +493,8 @@ export const Bubble = memo(function Bubble({
   onRetry?: () => void;
   /** The turn's cost goes in this answer's row: the chat's last answer, when it answers something the person sent. */
   cost?: boolean;
+  /** Optional explicit model name that produced this answer (sanitized to model name only). */
+  model?: string;
   /** A message that waits for the member to finish (held by Manut, or queued in the agent): who it waits for, by the name the team
    *  uses. The bubble says so in a blue chip, the flow's "Queued: sends when Mali finishes" (item 324). A string, so the bubble stays
    *  memoized. */
@@ -263,46 +655,27 @@ export const Bubble = memo(function Bubble({
       <Avatar bot={bot} size={ANSWER_FACE} className={`msg-face${face === false ? " blank" : ""}`} />
     ));
   // the answer's row (item 324, the design system's Message): Copy, then Regenerate (Stop while the new answer is written),
-  // then the turn's cost. Always shown under the chat's last answer, on hover or focus under an earlier one. No runtime
-  // reports a turn's cost to the chat yet, so the row says so, as the flow asks of a runtime that reports none.
+  // then the clean model name (when known) and the turn's cost. Always shown under the chat's last answer, on hover or focus
+  // under an earlier one. No runtime reports a turn's cost to the chat yet, so the row says so, as the flow asks of a runtime
+  // that reports none.
   // a version with only media lines has no words to copy, but its flip must stay: the row is kept for it
-  const acts = !streaming && (shown.trim() || onRegenerate || (flip && flip.m > 1)) && (
-    <div className={`msg-acts${last ? " last" : ""}`} role="group" aria-label={t("ans.acts")} data-testid="answer-acts">
-      {/* "Copied" on the button for 2 seconds and in the box's toast for 4 (the flow's Copy); a copy the system blocked says only on
-          the button, in its own words */}
-      {flip && flip.m > 1 && (
-        <span className="msg-flip" role="group" aria-label={t("ans.versionOf", { n: flip.n, m: flip.m })} data-testid="answer-flip">
-          <button type="button" className="msg-act" ref={prevBtn} onClick={() => step(-1)} disabled={flip.n <= 1} aria-label={t("ans.versionPrev")} data-testid="answer-flip-prev">
-            <Icon name="chevron-left" />
-          </button>
-          <span aria-hidden="true" data-testid="answer-flip-at">
-            {flip.n} / {flip.m}
-          </span>
-          <button type="button" className="msg-act" ref={nextBtn} onClick={() => step(1)} disabled={flip.n >= flip.m} aria-label={t("ans.versionNext")} data-testid="answer-flip-next">
-            <Icon name="chevron-right" />
-          </button>
-        </span>
-      )}
-      {shown.trim() && <CopyButton className="msg-act" words text={() => shown} testId="copy-answer" onDone={bot ? () => sayInBox(bot, t("copy.done")) : undefined} />}
-      {onRegenerate && (
-        <button
-          type="button"
-          className="msg-act msg-regen"
-          onClick={onStop ?? onRegenerate}
-          title={onStop ? t("cmp.stop") : t("cmp.regenTip")}
-          data-testid={onStop ? "bubble-stop" : "bubble-regenerate"}
-        >
-          <Icon name={onStop ? "stop" : "rotate-cw"} />
-          {/* an answer that was stopped or failed halfway offers Try again where a whole one offers Regenerate: the same send */}
-          <span>{onStop ? t("cmp.stop") : item.partial ? t("ans.tryAgain") : t("cmp.regen")}</span>
-        </button>
-      )}
-      {cost && (
-        <span className="msg-cost" data-testid="answer-cost">
-          {t("ans.noCost")}
-        </span>
-      )}
-    </div>
+  const acts = !streaming && (
+    <AnswerActions
+      shown={shown}
+      bot={bot}
+      msgId={msgId}
+      watch={Boolean(item.watch)}
+      last={last}
+      cost={cost}
+      model={model}
+      partial={item.partial}
+      onRegenerate={onRegenerate}
+      onStop={onStop}
+      flip={flip}
+      prevBtn={prevBtn}
+      nextBtn={nextBtn}
+      step={step}
+    />
   );
   const body = (
     <div
@@ -325,7 +698,9 @@ export const Bubble = memo(function Bubble({
         {(shown || streaming || (paths.length === 0 && shown === text)) && (
           <div className="b md">
             {/* a drawing only once the answer is finished: never while it is written */}
-            <Markdown text={shown} drawingsBy={streaming ? undefined : drawingsBy} />
+            <DrawingChatContext.Provider value={bot ?? null}>
+              <Markdown text={shown} drawingsBy={streaming ? undefined : drawingsBy} />
+            </DrawingChatContext.Provider>
           </div>
         )}
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}

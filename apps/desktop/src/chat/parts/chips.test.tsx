@@ -117,11 +117,13 @@ describe("ten or more files", () => {
     expect(html.split('data-testid="attach-chip"').length - 1).toBe(COLLAPSE_AT - 1);
   });
 
-  it("count only the files that go, and say how many do not", () => {
+  it("count only the files that go, say how many do not, and keep blocking over-limit red chips expanded", () => {
     const html = renderToString(<Chips chips={many(12, (i) => (i >= 10 ? { reason: "Over 20 files" } : {}))} onRemove={() => {}} />);
     expect(html).toContain(`12 files · ${fileSize(4210 * 10)}`);
     expect(html).toContain("2 not attached");
     expect(html).toMatch(/class="att-chip att-many bad"/);
+    expect(html).toContain('aria-expanded="true"');
+    expect(html.split('data-testid="attach-chip"').length - 1).toBe(12);
   });
 
   it("never hide the chip of a file that could not be read: the row is open while one is red", () => {

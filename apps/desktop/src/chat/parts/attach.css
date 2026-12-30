@@ -181,7 +181,8 @@
   font-size: var(--fs-12-5);
   line-height: 1.4;
 }
-/* a file that could not be read says so in words: room for "Can't read this file" and still the start of the name */
+/* a rejected or unreadable chip says why in words: room for the plain-language reason and still the start of the name */
+.att-chip.bad,
 .att-chip[data-broken] {
   max-width: 320px;
 }

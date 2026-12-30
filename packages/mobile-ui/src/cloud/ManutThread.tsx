@@ -15,26 +15,37 @@ import { isUnknown, mayDecide, type OptionEffect } from "@manut/approval-core";
 import { ChatMarkdown } from "@manut/chat-markdown";
 import "@manut/chat-markdown/markdown.css";
 import { highlightCode } from "@manut/code-editor/highlight";
-import { whenText } from "@manut/format";
+import { dayOffset, formatClock, formatDayMonth, whenText } from "@manut/format";
 import { Loading, OWNER_TOUCH as TOUCH, Pulse, Tag } from "@manut/ui-kit";
-import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { AttachedChip, useAttach } from "../chat/Attach";
-import type { Attachment } from "../chat/attachRules";
-import { Composer } from "../chat/Composer";
+import { FILE_MAX_CHARS, type Attachment } from "../chat/attachRules";
+import { Composer, type PastedText } from "../chat/Composer";
 import { CopyReplyButton, dayKeyOf, DEFAULT_MD_WORDS, formatDayDivider, hasRichMarkdown, JumpToBottomButton, ThinkingDots } from "../chat/chatHelpers";
 import { MemberFace } from "../frame/Face";
+import { CloseIcon } from "../frame/icons";
 import type { AppStrings } from "../strings/app";
+import { composerSafetyWordsFor, type ComposerSafetyWords } from "../strings/composerSafety";
+import { fill } from "../strings/frame";
 import { useCall, type Call } from "../voiceui/useCall";
 import { answeredWords, AskCard, askParts, langOf, NeedsNotices, type Tone } from "./AskCard";
 import { askId, outcomeSettles, type Outcome } from "./asks";
 import { threadWithBriefs, type Brief } from "./brief";
 import type { CloudAnswer, CloudClient, CloudResult, CloudWorkspace } from "./client";
+import { useCloudSession } from "./CloudAccount";
 import {
+  clearCompanionDrafts,
+  COMPANION_SIGN_OUT_EVENT,
   finalCompanionRefusal,
+  MAX_DATE_MS,
+  MAX_RETRY_AFTER_SECONDS,
   openCompanion,
+  purgeOtherPersonCompanionDrafts,
   readCanSendWhy,
+  readCompanionDraft,
   readOlder,
   sendToCompanion,
+  writeCompanionDraft,
   type CompanionApi,
   type CompanionMessage,
   type CompanionRefusal,
@@ -227,6 +238,8 @@ export type ManutThreadProps = {
   enterToSend?: boolean;
   /** Active character ID attached to companion sends, or null for default Manut. */
   characterId?: string | null;
+  /** True when the host explicitly signed out, clearing tab-scoped companion drafts immediately. */
+  signedOut?: boolean;
 };
 
 /** One entry of the timeline. */
@@ -248,7 +261,63 @@ const OLDER_TRIGGER_PX = 160;
 const AT_END_SLACK_PX = 80;
 
 /** A message on its way, or one that did not go. */
-type Pending = { key: number; text: string; file: Attachment | null; characterId?: string; state: "sending" | "failed"; why: CompanionRefusal | null };
+type Pending = {
+  key: number;
+  text: string;
+  file: Attachment | null;
+  characterId?: string;
+  state: "sending" | "failed";
+  why: CompanionRefusal | null;
+  resetAt?: number;
+};
+
+/** True only when `ms` is a valid future timestamp within ECMAScript's Date range and the 7-day retry bound. */
+function isValidResetAt(ms: number | undefined, nowMs: number): ms is number {
+  if (ms === undefined || !Number.isFinite(ms) || !Number.isFinite(nowMs)) return false;
+  if (Math.abs(ms) > MAX_DATE_MS) return false;
+  const maxAllowed = Math.min(MAX_DATE_MS, nowMs + MAX_RETRY_AFTER_SECONDS * 1000);
+  return ms > nowMs && ms <= maxAllowed;
+}
+
+/** Resolves a safe reset timestamp from server `resetAt` first, falling back to `retryAfter` seconds or undefined. */
+function resolveResetAt(resetAt: number | undefined, retryAfter: number | undefined, nowMs: number): number | undefined {
+  if (isValidResetAt(resetAt, nowMs)) return resetAt;
+  if (retryAfter !== undefined && Number.isFinite(retryAfter) && retryAfter > 0) {
+    const clamped = Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(retryAfter));
+    const derived = nowMs + clamped * 1000;
+    if (isValidResetAt(derived, nowMs)) return derived;
+  }
+  return undefined;
+}
+
+/** Formats a rate-limit reset timestamp across all five supported languages. */
+function formatResetWhen(s: AppStrings, safetyWords: ComposerSafetyWords, resetAtMs: number, nowMs: number): string {
+  const isoStr = new Date(resetAtMs).toISOString();
+  if (safetyWords.lang === "en" || safetyWords.lang === "th") return whenText(s, isoStr, nowMs);
+  const clock = formatClock(isoStr, s.locale);
+  const offset = dayOffset(isoStr, nowMs);
+  if (offset === 0) return fill(safetyWords.whenToday, { clock });
+  if (offset === 1) return fill(safetyWords.whenTomorrow, { clock });
+  return fill(safetyWords.whenOn, { clock, date: formatDayMonth(isoStr, s.locale) });
+}
+
+/** Formats a refusal reason, including the exact reset time when rate-limited and validly reported by the server. */
+function refusalLine(
+  s: AppStrings,
+  safetyWords: ComposerSafetyWords,
+  why: CompanionRefusal,
+  resetAt: number | undefined,
+  nowMs: number,
+): string {
+  if (why === "rate_limited" && isValidResetAt(resetAt, nowMs)) {
+    const formatted = formatResetWhen(s, safetyWords, resetAt, nowMs);
+    if ((safetyWords.lang === "en" || safetyWords.lang === "th") && s.companion.rateLimitedAt) {
+      return s.companion.rateLimitedAt(formatted);
+    }
+    return fill(safetyWords.rateLimitedAt, { when: formatted });
+  }
+  return s.companion.why[why];
+}
 
 /** The messages and requests in time order, oldest first, a message before a request of the same moment. A waiting request
  *  is always shown, even one older than every message read so far; a settled one only within what has been read, so an old
@@ -325,12 +394,120 @@ function keptFor(answered: ReadonlyMap<string, Answered & { ask: Ask }>, ask: As
 export const companionShopOf = (shops: readonly CloudWorkspace[]): CloudWorkspace | null =>
   shops.find((shop) => shop.role === "owner" && shop.ready) ?? null;
 
-/** The conversation of the owned workspace. It is mounted afresh for each workspace, so a message waiting to be sent again,
- *  a read still on its way and the paging of one workspace can never reach another after a session refresh chooses a
- *  different one. Within one workspace a retry stays as it is. */
+/** The conversation of the owned workspace. It is mounted afresh for each person and workspace, so a message waiting to be
+ *  sent again, a read still on its way, the paging, and any tab-scoped draft of one person or workspace can never reach
+ *  another. Deliberate sign-out clears all tab-scoped drafts immediately; session expiry keeps the active person's draft
+ *  under their own scope so signing back in restores it. */
 export function ManutThread(props: ManutThreadProps) {
-  return <Thread key={companionShopOf(props.shops)?.id ?? ""} {...props} />;
+  const shop = companionShopOf(props.shops);
+  const cloudSession = useCloudSession();
+  const apiExpiryRef = useRef(false);
+  const hadSignedInRef = useRef(shop !== null);
+  const wasSigningOutRef = useRef(false);
+  const clearEpochRef = useRef(0);
+  const [clearEpoch, setClearEpoch] = useState(0);
+
+  const clearAllTabDrafts = useCallback(() => {
+    clearEpochRef.current += 1;
+    clearCompanionDrafts();
+    setClearEpoch(clearEpochRef.current);
+  }, []);
+
+  // Purge any leftover tab drafts belonging to another person as soon as any workspace identifies the active account,
+  // even when this person is only a helper and owns no companion workspace.
+  const activePerson = shop?.you ?? props.shops.find((w) => w.you)?.you ?? null;
+  useEffect(() => {
+    if (activePerson) purgeOtherPersonCompanionDrafts(activePerson);
+  }, [activePerson]);
+
+  // Track active signed-in presence and clear drafts immediately on deliberate sign-out.
+  const hasCloudSession = cloudSession !== null;
+  useEffect(() => {
+    if (props.signedOut) {
+      hadSignedInRef.current = false;
+      apiExpiryRef.current = false;
+      clearAllTabDrafts();
+      return;
+    }
+    if (shop !== null) {
+      hadSignedInRef.current = true;
+      apiExpiryRef.current = false;
+    } else if (!hasCloudSession && props.shops.length === 0 && hadSignedInRef.current && !apiExpiryRef.current) {
+      hadSignedInRef.current = false;
+      clearAllTabDrafts();
+    }
+  }, [hasCloudSession, props.signedOut, props.shops.length, shop, clearAllTabDrafts]);
+
+  // Phone host: track sign-out transitions without eagerly wiping drafts while sign-out is merely in flight
+  // (an offline sign-out attempt can fail while keeping the person signed in). Confirmed sign-out and account
+  // deletion clear drafts synchronously in CloudAccount and dispatch COMPANION_SIGN_OUT_EVENT.
+  const cloudPhaseName = cloudSession?.account.phase.name ?? null;
+  const cloudBusy = cloudSession?.account.busy ?? null;
+  useEffect(() => {
+    if (cloudBusy === "signOut") {
+      wasSigningOutRef.current = true;
+      return;
+    }
+    if (cloudPhaseName === "in") {
+      hadSignedInRef.current = true;
+      wasSigningOutRef.current = false;
+      apiExpiryRef.current = false;
+    } else if (cloudPhaseName === "out" && wasSigningOutRef.current) {
+      hadSignedInRef.current = false;
+      wasSigningOutRef.current = false;
+      clearAllTabDrafts();
+    }
+  }, [cloudBusy, cloudPhaseName, clearAllTabDrafts]);
+
+  // Cross-tab and host-dispatched deliberate sign-out signals clear tab drafts immediately.
+  // Recoverable expiry broadcasts ("ended") leave this tab's draft intact so the same person can recover it.
+  useEffect(() => {
+    const onSignOut = () => clearAllTabDrafts();
+    window.addEventListener(COMPANION_SIGN_OUT_EVENT, onSignOut);
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel === "function") {
+      try {
+        bc = new BroadcastChannel("manut-web-session");
+        bc.onmessage = (event: MessageEvent) => {
+          if (event.data === "signed_out") clearAllTabDrafts();
+        };
+      } catch {
+        bc = null;
+      }
+    }
+    return () => {
+      window.removeEventListener(COMPANION_SIGN_OUT_EVENT, onSignOut);
+      try {
+        bc?.close();
+      } catch {
+        // Ignore close errors.
+      }
+    };
+  }, [clearAllTabDrafts]);
+
+  const scopeKey = `${shop?.you ?? ""}\u0000${shop?.id ?? ""}`;
+  return (
+    <Thread
+      key={scopeKey}
+      {...props}
+      clearEpoch={clearEpoch}
+      clearEpochRef={clearEpochRef}
+      onApiExpiry={() => {
+        apiExpiryRef.current = true;
+      }}
+      onSessionRecovered={() => {
+        apiExpiryRef.current = false;
+      }}
+    />
+  );
 }
+
+type InnerThreadProps = ManutThreadProps & {
+  clearEpoch: number;
+  clearEpochRef: RefObject<number>;
+  onApiExpiry: () => void;
+  onSessionRecovered: () => void;
+};
 
 function Thread({
   s,
@@ -358,7 +535,11 @@ function Thread({
   returnTo: returnToProp,
   enterToSend = false,
   characterId = null,
-}: ManutThreadProps) {
+  clearEpoch,
+  clearEpochRef,
+  onApiExpiry,
+  onSessionRecovered,
+}: InnerThreadProps) {
   const [showJump, setShowJump] = useState(false);
   const followCtx = useContext(SpecialistFollowContext);
   const specialists = specialistsProp ?? followCtx?.specialists ?? [];
@@ -367,19 +548,81 @@ function Thread({
   const savedReturn = useRef<{ messageKey: string; scrollTop: number } | null>(null);
   const lastReturnSeq = useRef(0);
   const w = s.companion;
+  const safetyWords = composerSafetyWordsFor(s.locale);
   // A send whose answer never came (the connection failed) may have gone, so it is "Not confirmed"; "Didn't send" is for a
   // send the server refused, which is a definite no.
   const receiptOf = (one: Pending) => (one.state === "sending" ? w.sending : one.why === "offline" ? w.notConfirmed : w.notSent);
   const shop = companionShopOf(shops);
+  const draftScope = shop && shop.you ? { person: shop.you, workspace: shop.id } : null;
+  const draftScopeRef = useRef(draftScope);
+  draftScopeRef.current = draftScope;
+  // Purge any leftover drafts from another person before reading this person's scoped draft.
+  const [initialDraft] = useState(() => {
+    if (draftScope) purgeOtherPersonCompanionDrafts(draftScope.person);
+    return readCompanionDraft(draftScope);
+  });
+  const [reattachNote, setReattachNote] = useState(() => initialDraft?.hadFile === true);
+  const reattachNoteRef = useRef(reattachNote);
+  reattachNoteRef.current = reattachNote;
+  const [restoreDraft, setRestoreDraft] = useState<{
+    readonly seq: number;
+    readonly text: string;
+    readonly force?: boolean;
+    readonly clearPasted?: boolean;
+  } | null>(null);
+  const restoreSeq = useRef(0);
+  const draftTextRef = useRef(initialDraft?.text ?? "");
+  const [pastedCount, setPastedCount] = useState(0);
+  const pastedCountRef = useRef(0);
+  const [attachConflict, setAttachConflict] = useState<string | null>(null);
+  const inFlightSendRef = useRef<{ key: number; text: string; hasFile: boolean; fromComposer: boolean } | null>(null);
+  const restoredFromKeyRef = useRef<number | null>(null);
+  const lastClearEpochRef = useRef(clearEpoch);
+
   const [pager, setPager] = useState<Pager | null>(null);
   const [problem, setProblem] = useState<CompanionRefusal | null>(null);
+  const [problemResetAt, setProblemResetAt] = useState<number | undefined>(undefined);
   const [loadingOlder, setLoadingOlder] = useState(false);
   // Why the last read of earlier messages failed. The messages already read stay; the button reads again, and scrolling
   // alone does not, so a failing read is not repeated on every scroll event.
   const [olderWhy, setOlderWhy] = useState<CompanionRefusal | null>(null);
+  const [olderResetAt, setOlderResetAt] = useState<number | undefined>(undefined);
   const [pending, setPending] = useState<readonly Pending[]>([]);
   // The text file going with the next message (item 343), in memory only until it is sent.
   const [file, setFile] = useState<Attachment | null>(null);
+  const fileRef = useRef<Attachment | null>(file);
+  fileRef.current = file;
+  const nowRef = useRef(now);
+  nowRef.current = now;
+  const onApiExpiryRef = useRef(onApiExpiry);
+  onApiExpiryRef.current = onApiExpiry;
+  const onSessionRecoveredRef = useRef(onSessionRecovered);
+  onSessionRecoveredRef.current = onSessionRecovered;
+
+  const syncDraft = useCallback((text: string, hasAttached: boolean, keepReattach: boolean) => {
+    const scope = draftScopeRef.current;
+    if (!scope) return;
+    // Do not wipe the in-flight draft from sessionStorage when Composer clears on submit before the server responds.
+    if (inFlightSendRef.current !== null && text === "" && !hasAttached) return;
+    writeCompanionDraft(scope, hasAttached || keepReattach ? { text, hadFile: true } : { text });
+  }, []);
+
+  // Clear in-memory draft state, staged files, and collapsed paste chips immediately whenever a sign-out clear epoch fires.
+  useEffect(() => {
+    if (clearEpoch === lastClearEpochRef.current) return;
+    lastClearEpochRef.current = clearEpoch;
+    draftTextRef.current = "";
+    fileRef.current = null;
+    pastedCountRef.current = 0;
+    setPastedCount(0);
+    setAttachConflict(null);
+    inFlightSendRef.current = null;
+    restoredFromKeyRef.current = null;
+    setFile(null);
+    setReattachNote(false);
+    reattachNoteRef.current = false;
+    setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true, clearPasted: true });
+  }, [clearEpoch]);
   const pagerNow = useRef<Pager | null>(null);
   pagerNow.current = pager;
   const visibleNow = useRef(visible);
@@ -437,6 +680,7 @@ function Thread({
   const [checkFailed, setCheckFailed] = useState(false);
   const checkAgain = useRef<(() => void) | null>(null);
   const endSession = useCallback((why: SessionEndWhy = "session_ended") => {
+    onApiExpiryRef.current();
     sessionEndedNow.current = true;
     // Focus moves to the composer box before the lock disables Send or a receipt's Try again, so a keyboard user whose focus was
     // on one of them is not left on a disabled control (the screens rule: move focus first, then change the state).
@@ -462,6 +706,7 @@ function Thread({
         (signedIn) => {
           if (!current()) return;
           if (signedIn) {
+            onSessionRecoveredRef.current();
             sessionEndedNow.current = false;
             setSessionOver(false);
             setCheckFailed(false);
@@ -557,9 +802,11 @@ function Thread({
     const ending = endings.current;
     setPager(null);
     setProblem(null);
+    setProblemResetAt(undefined);
     setSwitch(null);
     setLoadingOlder(false);
     setOlderWhy(null);
+    setOlderResetAt(undefined);
     void openCompanion(api, shopId).then((read) => {
       if (gone || !mounted.current) return;
       if (read.ok) {
@@ -574,6 +821,7 @@ function Thread({
         setPager(read.value);
       } else {
         setProblem(read.why);
+        setProblemResetAt(resolveResetAt(read.resetAt, read.retryAfter, nowRef.current));
         if (read.why === "signed_out" || read.why === "session_ended") {
           openingRefused.current = read.why === "session_ended";
           endSession(read.why);
@@ -754,11 +1002,13 @@ function Thread({
     }
     setLoadingOlder(true);
     setOlderWhy(null);
+    setOlderResetAt(undefined);
     void readOlder(api, shopId, was).then((read) => {
       if (!mounted.current || seq !== openSeq.current) return;
       if (!read.ok) {
         setLoadingOlder(false);
         setOlderWhy(read.why);
+        setOlderResetAt(resolveResetAt(read.resetAt, read.retryAfter, nowRef.current));
         if (read.why === "signed_out" || read.why === "session_ended") {
           endSession(read.why);
         } else if (read.why === "owner_only") ownerOnly();
@@ -784,36 +1034,129 @@ function Thread({
     putOlder(page, from, ending, since);
   }, [visible, putOlder]);
 
-  const send = (text: string, again?: Pending, useComposerFile = true) => {
+  const send = (text: string, again?: Pending, useComposerFile = true, pastedChips?: readonly PastedText[]) => {
     const was = pagerNow.current;
     // A retry waits for the connection as the composer does, so Try again cannot send while the box is locked.
     if (!shopId || !was || !live || sessionEndedNow.current || sendingNow.current !== null) return;
     const token = Symbol("send");
     sendingNow.current = token;
     const seq = openSeq.current;
+    const clearGen = clearEpochRef.current;
     const ending = endings.current;
     const since = beforeReadRef.current?.();
     if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
     const key = again?.key ?? nextKey.current++;
     // The file attached goes with an explicit text send, once (never silently attached to spoken Call messages): it leaves
-    // the box with the words, and Try again sends it again.
-    const withFile = again ? again.file : useComposerFile ? file : null;
+    // the box with the words, and Try again sends it again. Collapsed long-paste chips travel as a text file without loss.
+    let sendText = text;
+    let withFile: Attachment | null = again ? again.file : useComposerFile ? file : null;
+    if (!again && useComposerFile && !withFile && pastedChips && pastedChips.length > 0) {
+      if (pastedChips.length === 1) {
+        withFile = { name: pastedChips[0]!.label, text: pastedChips[0]!.text };
+        if (sendText.trim() === "") sendText = pastedChips[0]!.label;
+      } else {
+        const combined = pastedChips.map((chip) => `--- ${chip.label} ---\n${chip.text}`).join("\n\n");
+        withFile = { name: pastedChips[0]!.label, text: combined };
+        if (sendText.trim() === "") sendText = pastedChips.map((chip) => chip.label).join(", ");
+      }
+    }
     const sendCharId = again ? again.characterId : (characterId || undefined);
-    if (!again && useComposerFile) setFile(null);
+    const fromComposer = useComposerFile && !again;
+    const typedText = fromComposer ? text : sendText;
+    if (fromComposer) {
+      inFlightSendRef.current = { key, text: typedText, hasFile: withFile !== null, fromComposer: true };
+      if (draftScopeRef.current) {
+        writeCompanionDraft(draftScopeRef.current, withFile ? { text: typedText, hadFile: true } : { text: typedText });
+      }
+    } else if (again) {
+      inFlightSendRef.current = { key, text: sendText, hasFile: withFile !== null, fromComposer: false };
+    }
+    if (!again && useComposerFile) {
+      // Clear local staged refs synchronously so Composer's post-submit clear callbacks never overwrite the in-flight
+      // sessionStorage snapshot (for example dropping hadFile when onPastedChange([]) fires mid-send).
+      draftTextRef.current = "";
+      fileRef.current = null;
+      pastedCountRef.current = 0;
+      setFile(null);
+      setPastedCount(0);
+      setAttachConflict(null);
+    }
     atEnd.current = true;
     setPending((list) =>
       again
-        ? list.map((one) => (one.key === key ? { ...one, state: "sending", why: null } : one))
-        : [...list, { key, text, file: withFile, ...(sendCharId ? { characterId: sendCharId } : {}), state: "sending", why: null }],
+        ? list.map((one) =>
+            one.key === key
+              ? {
+                  key: one.key,
+                  text: one.text,
+                  file: one.file,
+                  ...(one.characterId !== undefined ? { characterId: one.characterId } : {}),
+                  state: "sending",
+                  why: null,
+                }
+              : one,
+          )
+        : [...list, { key, text: sendText, file: withFile, ...(sendCharId ? { characterId: sendCharId } : {}), state: "sending", why: null }],
     );
-    void sendToCompanion(api, shopId, text, was, withFile ?? undefined, sendCharId)
+    void sendToCompanion(api, shopId, sendText, was, withFile ?? undefined, sendCharId)
       .then((read) => {
         if (!mounted.current) return;
         const stale = seq !== openSeq.current;
+        if (inFlightSendRef.current?.key === key) inFlightSendRef.current = null;
         if (!read.ok) {
+          const resetAt = resolveResetAt(read.resetAt, read.retryAfter, nowRef.current);
           // Always resolve the send receipt even if the API instance rotated mid-send so the composer never stays locked
           // and the text + attachment stay preserved without auto-reposting.
-          setPending((list) => list.map((one) => (one.key === key ? { ...one, state: "failed", why: read.why } : one)));
+          setPending((list) =>
+            list.map((one) =>
+              one.key === key
+                ? {
+                    key: one.key,
+                    text: one.text,
+                    file: one.file,
+                    ...(one.characterId !== undefined ? { characterId: one.characterId } : {}),
+                    state: "failed",
+                    why: read.why,
+                    ...(resetAt !== undefined ? { resetAt } : {}),
+                  }
+                : one,
+            ),
+          );
+          if (read.why === "offline") {
+            // Unconfirmed sends may already have committed on the server: never refill the send box or keep an auto-restorable
+            // draft that invites an accidental double-send (including when a retried message fails unconfirmed).
+            if (again && restoredFromKeyRef.current === again.key && draftTextRef.current === again.text) {
+              restoredFromKeyRef.current = null;
+              draftTextRef.current = "";
+              setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
+              setReattachNote(false);
+              reattachNoteRef.current = false;
+              if (fileRef.current === null && pastedCountRef.current === 0 && draftScopeRef.current) {
+                clearCompanionDrafts(draftScopeRef.current);
+              }
+            } else if (draftTextRef.current === "" && fileRef.current === null && pastedCountRef.current === 0) {
+              setReattachNote(false);
+              reattachNoteRef.current = false;
+              if (draftScopeRef.current) clearCompanionDrafts(draftScopeRef.current);
+            }
+          } else if (clearGen === clearEpochRef.current) {
+            // Definite refusal: restore typed draft text into the composer when the person has not started typing something
+            // else, and keep the draft in tab-scoped sessionStorage (never storing attached file bytes).
+            // Skip if a deliberate sign-out clear epoch fired while this send was in flight so wiped drafts never resurrect.
+            const hasAnyFile = withFile !== null || fileRef.current !== null || pastedCountRef.current > 0 || reattachNoteRef.current;
+            if (fromComposer && draftTextRef.current === "") {
+              if (typedText !== "") {
+                restoredFromKeyRef.current = key;
+                draftTextRef.current = typedText;
+                setRestoreDraft({ seq: ++restoreSeq.current, text: typedText });
+              }
+              if (draftScopeRef.current) {
+                writeCompanionDraft(draftScopeRef.current, hasAnyFile ? { text: typedText, hadFile: true } : { text: typedText });
+              }
+            } else if (draftScopeRef.current && draftTextRef.current === "") {
+              writeCompanionDraft(draftScopeRef.current, hasAnyFile ? { text: typedText, hadFile: true } : { text: typedText });
+            }
+          }
           if (stale) return;
           // The server has just said the switch is off, so Voice, Call and dictation stop being offered now; the periodic
           // read brings them back when it is turned on again.
@@ -829,6 +1172,17 @@ function Thread({
           return;
         }
         setPending((list) => list.filter((one) => one.key !== key));
+        // Clear persisted draft once confirmed sent, unless the person has already begun composing a new message.
+        if (again && restoredFromKeyRef.current === again.key && draftTextRef.current === again.text) {
+          restoredFromKeyRef.current = null;
+          draftTextRef.current = "";
+          setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
+          setReattachNote(false);
+          if (draftScopeRef.current) clearCompanionDrafts(draftScopeRef.current);
+        } else if (draftTextRef.current === "" && fileRef.current === null && pastedCountRef.current === 0) {
+          setReattachNote(false);
+          if (draftScopeRef.current) clearCompanionDrafts(draftScopeRef.current);
+        }
         // Drop only if a different workspace is now active; if an opening reload happened on this same workspace while
         // this send was in flight, keep the committed exchange visible by merging it into the current pager.
         if (shopIdRef.current !== shopId) return;
@@ -995,8 +1349,20 @@ function Thread({
   const { plus, sheet } = useAttach({
     words: w.attach,
     disabled: sending || !live,
-    held: file !== null,
-    onAttach: setFile,
+    held: file !== null || pastedCount > 0,
+    onAttach: (next) => {
+      if (pastedCountRef.current > 0) {
+        setAttachConflict(safetyWords.pasteWithFile);
+        return;
+      }
+      setAttachConflict(null);
+      fileRef.current = next;
+      setFile(next);
+      setReattachNote(false);
+      reattachNoteRef.current = false;
+      // Record only that a file was attached (boolean flag), never its bytes, text, or filename.
+      syncDraft(draftTextRef.current, true, false);
+    },
     onAfterAttach: () => composerInput.current?.focus(),
     onCloseFocus: () => composerInput.current?.focus(),
   });
@@ -1009,7 +1375,7 @@ function Thread({
   if (!shop) lead = <p className="hint pf-flat" data-testid="companion-no-owned">{w.noOwned}</p>;
   else if (problem) lead = (
     <div className="banner warn" role="status" data-testid="companion-problem">
-      <span className="grow">{w.why[problem]}</span>
+      <span className="grow">{refusalLine(s, safetyWords, problem, problemResetAt, now)}</span>
       {!finalCompanionRefusal(problem) && (
         <button
           type="button"
@@ -1040,7 +1406,7 @@ function Thread({
               </button>
               {olderWhy && (
                 <p className="hint pf-flat" role="status" data-testid="companion-earlier-why">
-                  {olderWhy === "offline" ? w.olderOffline : w.why[olderWhy]}
+                  {olderWhy === "offline" ? w.olderOffline : refusalLine(s, safetyWords, olderWhy, olderResetAt, now)}
                 </p>
               )}
             </div>
@@ -1083,6 +1449,7 @@ function Thread({
                 ) : "message" in item ? (
                   <Bubble
                     s={s}
+                    safetyWords={safetyWords}
                     message={item.message}
                     when={when(item.at)}
                     seen={item.message.key === seenKey}
@@ -1154,7 +1521,7 @@ function Thread({
               </article>
               <p className="pc-receipt" role="status" data-testid="companion-receipt">
                 {receiptOf(one)}
-                {one.why ? <span className="pc-why">{`. ${w.why[one.why]}`}</span> : null}
+                {one.why ? <span className="pc-why">{`. ${refusalLine(s, safetyWords, one.why, one.resetAt, now)}`}</span> : null}
               </p>
               {one.state === "failed" && one.why !== null && one.why !== "offline" && !finalCompanionRefusal(one.why) && (
                 <button
@@ -1190,7 +1557,50 @@ function Thread({
           {/* The sheet and the attached file are rows of the foot's column, above the box: inside `.pf-box`, a row, the
               sheet squeezed the composer into a sliver beside it (seen in the browser spec's screenshot). */}
           {sheet}
-          {file && <AttachedChip words={w.attach} file={file} onRemove={() => setFile(null)} />}
+          {attachConflict && (
+            <p className="pc-paste-note" role="alert" data-testid="companion-attach-conflict">
+              {attachConflict}
+            </p>
+          )}
+          {reattachNote && (
+            <div className="pc-reattach" role="status" data-testid="companion-reattach-note">
+              <span className="pc-reattach-text">
+                {(safetyWords.lang === "en" || safetyWords.lang === "th") && w.reattachNote
+                  ? w.reattachNote
+                  : safetyWords.reattachNote}
+              </span>
+              <button
+                type="button"
+                className="pc-reattach-x"
+                aria-label={
+                  (safetyWords.lang === "en" || safetyWords.lang === "th") && w.dismissNote
+                    ? w.dismissNote
+                    : safetyWords.dismissNote
+                }
+                onClick={() => {
+                  composerInput.current?.focus();
+                  setReattachNote(false);
+                  reattachNoteRef.current = false;
+                  syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, false);
+                }}
+                data-testid="companion-reattach-dismiss"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+          )}
+          {file && (
+            <AttachedChip
+              words={w.attach}
+              file={file}
+              onRemove={() => {
+                composerInput.current?.focus();
+                fileRef.current = null;
+                setFile(null);
+                syncDraft(draftTextRef.current, pastedCountRef.current > 0, reattachNoteRef.current);
+              }}
+            />
+          )}
           {sessionOver && checkFailed && (
             <button
               type="button"
@@ -1217,7 +1627,27 @@ function Thread({
                 attach={plus}
                 inputRef={composerInput}
                 enterToSend={enterToSend}
+                locale={s.locale}
+                pasteLimit={FILE_MAX_CHARS}
+                pasteBlockedByFile={file !== null}
+                initialText={initialDraft?.text ?? ""}
+                restoreDraft={restoreDraft}
+                onDraftChange={(nextText) => {
+                  draftTextRef.current = nextText;
+                  syncDraft(nextText, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
+                }}
+                onPastedChange={(chips) => {
+                  pastedCountRef.current = chips.length;
+                  setPastedCount(chips.length);
+                  if (chips.length === 0) setAttachConflict(null);
+                  if (chips.length > 0) {
+                    setReattachNote(false);
+                    reattachNoteRef.current = false;
+                  }
+                  syncDraft(draftTextRef.current, fileRef.current !== null || chips.length > 0, chips.length > 0 ? false : reattachNoteRef.current);
+                }}
                 send={(text) => send(text)}
+                sendWithPasted={(text, pasted) => send(text, undefined, true, pasted)}
                 mic={{ asking, off: voice.on || (call?.on ?? false), unsure: !readInFull(needs) || canSend === false }}
               />
             </div>
@@ -1248,12 +1678,14 @@ function FileLine({ s, name, chars }: { s: AppStrings; name: string; chars: numb
 
 function Bubble({
   s,
+  safetyWords,
   message,
   when,
   seen,
   signed = null,
 }: {
   s: AppStrings;
+  safetyWords: ComposerSafetyWords;
   message: CompanionMessage;
   when: string;
   seen: boolean;
@@ -1313,6 +1745,14 @@ function Bubble({
       </div>
       <div className="pc-msg-acts">
         <CopyReplyButton text={message.text} />
+        {message.model && (
+          <span className="pc-model">
+            <span className="k-vh">{fill(safetyWords.answeredByModel, { model: message.model })}</span>
+            <span aria-hidden="true" data-testid="companion-model">
+              {message.model}
+            </span>
+          </span>
+        )}
       </div>
     </article>
   );

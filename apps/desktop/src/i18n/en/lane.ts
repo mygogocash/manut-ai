@@ -548,4 +548,9 @@ export const lane = {
   "lane.cap.link.accounts": "Accounts settings",
   "lane.cap.link.providers": "Providers settings",
   "lane.cap.link.ai": "AI settings",
+  "lane.tryFix": "Try fixing",
+  "lane.tryFixTip": "Put the masked error into your message box to review before sending.",
+  "lane.tryFixReady": "Added to your message box. Review it and press Send.",
+  "lane.rerunWhy.none": "Choose a saved test command first to re-run.",
+  "lane.rerunWhy.busy": "A test re-run is already starting.",
 };

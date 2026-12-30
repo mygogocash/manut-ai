@@ -8,4 +8,7 @@ export const paste: Record<keyof typeof en, string> = {
   "paste.more": "และอีก {n} บรรทัด",
   "paste.ok": "วางเลย",
   "paste.cancel": "ยกเลิก",
+  "paste.chipName": "ข้อความที่วาง",
+  "paste.chipNameN": "ข้อความที่วาง ({n})",
+  "paste.collapsed": "แนบเป็น {name} แล้ว",
 };

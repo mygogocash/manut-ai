@@ -20,7 +20,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.ask.share": "“{title}”을(를) 공개 링크로 게시할까요?",
   "art.ask.kind": "종류",
   "art.ask.size": "크기",
-  "art.ask.public": "링크가 있는 사람은 누구나 로그인 없이 열 수 있어요. 삭제할 때까지 계속 열려 있어요.",
+  "art.ask.public": "링크가 있는 사람은 누구나 로그인 없이 열 수 있어요. 삭제할 때까지 계속 열려 있어요. 이 게시된 파일만 공유되며 비공개 채팅은 그대로 비공개로 유지돼요.",
   "art.ask.yes": "게시",
   "art.ask.no": "게시하지 않기",
   "art.ask.remove": "“{title}” 링크를 삭제할까요?",

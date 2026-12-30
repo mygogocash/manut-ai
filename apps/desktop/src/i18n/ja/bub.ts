@@ -7,4 +7,7 @@ export const bub: Record<keyof typeof en, string> = {
   "bub.repliedTo": "あなたのメッセージ {n} 件に返信",
   "bub.read": "既読",
   "bub.readAt": "既読 · {time}",
+  "bub.model": "{model} が返信",
+  "bub.firstAnswer": "最初の返信を表示しています。",
+  "bub.latestAnswer": "最新の返信を表示しています。",
 };

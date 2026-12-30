@@ -15,7 +15,7 @@ import type { PaneScopes } from "./PaneDiff";
 import { newestFirst } from "./changes";
 import { emptyLane, laneTests, noteLane, type LaneRecord } from "./lane";
 import { isLaneChat } from "./laneStore";
-import { buildRepairRevision, clearAllTestRepairState, reconcileTestRun } from "./testRepair";
+import { buildRepairRevision, clearAllTestRepairState, MAX_REPAIR_PROMPT, reconcileTestRun } from "./testRepair";
 import type { LanePreviewProps } from "./LanePreview";
 import type { Need } from "./preview";
 import { diffKey, OPEN_FILES, setViewed } from "./viewedDiff";
@@ -41,7 +41,9 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor, diffSignatureOf, repairSignalOf } = await import("./LanePane");
+const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor, diffSignatureOf, repairSignalOf, buildPreviewFixPrompt, buildTestFixPrompt, applyLaneTryFix } = await import("./LanePane");
+import { clearDrafts, draftLeftOut, getDraft, MAX_DRAFT, setDraft } from "../app/drafts";
+import { listenForWords } from "../chat/parts/boxWords";
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = ["sk", "FAKE0000000000000000TEST"].join("-");
@@ -128,6 +130,7 @@ beforeEach(() => scrolled.mockClear());
 afterEach(() => {
   setLang("en");
   clearAllTestRepairState();
+  clearDrafts();
 });
 
 describe("which chats are a lane's", () => {
@@ -1480,5 +1483,172 @@ describe("test-repair revision stability and full-diff change detection", () => 
     // Empty diff with 0 moreFiles stays empty (maps to :clean), while non-zero moreFiles is non-empty.
     expect(diffSignatureOf([], 0)).toBe("");
     expect(diffSignatureOf([], 2)).not.toBe("");
+  });
+});
+
+describe("user-gated Try fixing on failed previews and tests, and disabled rerun reasons", () => {
+  it("masks secrets in preview fix prompts and only offers them on failed or ended previews", () => {
+    expect(buildPreviewFixPrompt(record({ run: NOT_STARTED }))).toBeNull();
+    expect(buildPreviewFixPrompt(record({ run: run({ phase: "running", url: "http://127.0.0.1:5173" }) }))).toBeNull();
+    expect(buildPreviewFixPrompt(record({ run: run({ phase: "stopped" }) }))).toBeNull();
+
+    const ended = record({ run: run({ phase: "ended", code: 1, lines: [`Error: bad token ${KEY}`, "at server.ts:12"] }) });
+    const prompt = buildPreviewFixPrompt(ended);
+    expect(prompt).not.toBeNull();
+    expect(prompt).not.toContain(KEY);
+    expect(prompt).toContain("••••");
+    expect(prompt).toContain("pnpm run dev");
+
+    const failed = record({ run: run({ phase: "failed", why: `missing key ${KEY}` }) });
+    const failPrompt = buildPreviewFixPrompt(failed);
+    expect(failPrompt).not.toBeNull();
+    expect(failPrompt).not.toContain(KEY);
+    expect(failPrompt).toContain("••••");
+
+    // Clean stopped preview ignores stale readWhy / openFailed
+    expect(buildPreviewFixPrompt(record({ run: run({ phase: "stopped" }), readWhy: "not_a_lane", openFailed: true }))).toBeNull();
+  });
+
+  it("masks multi-line PEM private keys (>6 lines), wrapped tokens, .netrc credentials, control chars, and bidi before slicing", () => {
+    const pemBegin = ["-----BEGIN", "RSA PRIVATE KEY-----"].join(" ");
+    const pemEnd = ["-----END", "RSA PRIVATE KEY-----"].join(" ");
+    const pemBody = Array.from({ length: 8 }, (_, i) => `MIIEowIBAAKCAQEAline${String(i).padStart(2, "0")}SecretPayloadValueABCDEF0123456789`);
+    const ghpPart1 = ["ghp", "A1b2C3d4E5f6G7h8I9"].join("_");
+    const ghpPart2 = "J0k1L2m3N4o5P6q7R8";
+
+    const pemPreview = record({
+      run: run({
+        phase: "ended",
+        code: 1,
+        lines: ["Starting server", pemBegin, ...pemBody, pemEnd, "Crash\x07\u202Ehere"],
+      }),
+    });
+    const previewPrompt = buildPreviewFixPrompt(pemPreview);
+    expect(previewPrompt).not.toBeNull();
+    for (const line of pemBody) expect(previewPrompt).not.toContain(line);
+    expect(previewPrompt).not.toContain(pemBegin);
+    expect(previewPrompt).not.toContain("\x07");
+    expect(previewPrompt).not.toContain("\u202E");
+    expect(previewPrompt).toContain("U+202E");
+
+    const wrappedPreview = record({
+      run: run({
+        phase: "ended",
+        code: 1,
+        lines: ["Auth failed:", ghpPart1, ghpPart2, "machine api.example.com", "login deploy", "password SuperSecretNetrc99"],
+      }),
+    });
+    const wrappedPrompt = buildPreviewFixPrompt(wrappedPreview);
+    expect(wrappedPrompt).not.toBeNull();
+    expect(wrappedPrompt).not.toContain(ghpPart1);
+    expect(wrappedPrompt).not.toContain(ghpPart2);
+    expect(wrappedPrompt).not.toContain("SuperSecretNetrc99");
+
+    // Multi-line PEM inside raw test output (>6 lines) is masked before slicing to trailing lines
+    const rawTestOut = ` FAIL  tests/keys.test.ts > loads key\n${pemBegin}\n${pemBody.join("\n")}\n${pemEnd}\n      Tests  1 failed (1)\n`;
+    const failedTests = laneTests(feed(ran("pnpm test", false, rawTestOut)));
+    const testPrompt = buildTestFixPrompt(failedTests, "kit/keys");
+    expect(testPrompt).not.toBeNull();
+    for (const line of pemBody) expect(testPrompt).not.toContain(line);
+    expect(testPrompt).not.toContain(pemBegin);
+
+    // Long single output lines are bounded after masking
+    const longLinePrompt = buildPreviewFixPrompt(record({ run: run({ phase: "ended", code: 1, lines: ["A".repeat(400)] }) }));
+    expect(longLinePrompt).not.toBeNull();
+    expect(longLinePrompt!.split("\n").every((l) => l.length <= 245)).toBe(true);
+  });
+
+  it("omits Try fixing in PreviewPane when preview.dir is null (developer's own folder)", () => {
+    const onTryFix = vi.fn();
+    const ended = record({ run: run({ phase: "ended", code: 1, lines: ["boom"] }) });
+    const p = props({ view: "preview", preview: previewOf({ dir: null, record: ended }), onTryFix });
+    expect(byId(p, "lane-preview-try-fix")).toHaveLength(0);
+  });
+
+  it("applyLaneTryFix masks, caps length, preserves near-cap user drafts via putWordsBack, and never auto-sends", () => {
+    const existing = "U".repeat(MAX_DRAFT - 100);
+    const filler = "please inspect the failing server output. ".repeat(50);
+    setDraft("agent:lane-draft", existing);
+    expect(applyLaneTryFix("agent:lane-draft", `Fix ${KEY} and ${filler}`)).toBe(true);
+    const merged = getDraft("agent:lane-draft");
+    expect(merged).not.toContain(KEY);
+    expect(merged).toContain(existing);
+    expect(draftLeftOut("agent:lane-draft")).toBe(true);
+
+    const received: string[][] = [];
+    const stop = listenForWords("agent:lane-live", (w) => received.push([...w]));
+    try {
+      expect(applyLaneTryFix("agent:lane-live", `Fix ${KEY} and ${filler}`)).toBe(true);
+      expect(received).toHaveLength(1);
+      expect(received[0][0]).not.toContain(KEY);
+      expect(received[0][0].length).toBeLessThanOrEqual(MAX_REPAIR_PROMPT);
+      expect(received[0][0].length).toBe(MAX_REPAIR_PROMPT);
+    } finally {
+      stop();
+    }
+  });
+
+  it("shows Try fixing on failed or ended previews and calls onTryFix with masked text without auto-sending", () => {
+    const onTryFix = vi.fn();
+    // Healthy preview: no Try fixing button
+    expect(byId(props({ view: "preview", onTryFix }), "lane-preview-try-fix")).toHaveLength(0);
+
+    const ended = record({ run: run({ phase: "ended", code: 1, lines: [`Crash with ${KEY}`] }) });
+    const p = props({ view: "preview", preview: previewOf({ record: ended }), onTryFix });
+    const btns = byId(p, "lane-preview-try-fix");
+    expect(btns).toHaveLength(1);
+    (btns[0].props.onClick as () => void)();
+    expect(onTryFix).toHaveBeenCalledTimes(1);
+    expect(onTryFix.mock.calls[0][0]).not.toContain(KEY);
+    expect(onTryFix.mock.calls[0][0]).toContain("••••");
+  });
+
+  it("masks secrets in test fix prompts and shows Try fixing on failed test runs", () => {
+    const passed = laneTests(feed(ran("pnpm test", true, PASS14)));
+    expect(buildTestFixPrompt(passed)).toBeNull();
+    expect(byId(props({ view: "tests", tests: passed, onTryFix: vi.fn(), tryFixReady: "tests" }), "lane-tests-try-fix")).toHaveLength(0);
+    expect(html(props({ view: "tests", tests: passed, onTryFix: vi.fn(), tryFixReady: "tests" }))).not.toContain("lane-tests-try-fix-ready");
+
+    const failedOut = ` FAIL  tests/auth.test.ts > rejects bad key\nAssertionError: got ${KEY}\n      Tests  1 failed (1)\n`;
+    const failed = laneTests(feed(ran("pnpm test", false, failedOut)));
+    const prompt = buildTestFixPrompt(failed, "kit/auth");
+    expect(prompt).not.toBeNull();
+    expect(prompt).not.toContain(KEY);
+    expect(prompt).toContain("••••");
+
+    const onTryFix = vi.fn();
+    const p = props({ view: "tests", tests: failed, onTryFix });
+    const btns = byId(p, "lane-tests-try-fix");
+    expect(btns).toHaveLength(1);
+    (btns[0].props.onClick as () => void)();
+    expect(onTryFix).toHaveBeenCalledTimes(1);
+    expect(onTryFix.mock.calls[0][0]).not.toContain(KEY);
+    expect(onTryFix.mock.calls[0][0]).toContain("••••");
+  });
+
+  it("explains why the disabled test re-run button is off with accessible aria-describedby and visible reason", () => {
+    const baseRepair: NonNullable<LanePaneProps["testRepair"]> = {
+      laneLabel: "kit/fix",
+      scripts: [{ id: "s1", name: "Unit tests", commands: ["pnpm test"], folder: DIR, kind: "test" } as never],
+      ledger: { selectedScriptId: null, initialFailure: null, pendingRerun: null, records: [], verdict: "idle", draftText: "", draftTestName: null },
+      failures: [],
+      rerunBusy: false,
+      rerunError: "",
+      openSourceError: "",
+      draftApplied: false,
+      onSelectScript: vi.fn(),
+      onRerun: vi.fn(),
+      onOpenSource: vi.fn(),
+      onDraftRepair: vi.fn(),
+      onEditDraft: vi.fn(),
+      onApplyDraft: vi.fn(),
+      onResetDraft: vi.fn(),
+    };
+    const noPickHtml = html(props({ view: "tests", testRepair: baseRepair }));
+    expect(noPickHtml).toContain("Choose a saved test command first to re-run.");
+    expect(noPickHtml).toMatch(/aria-describedby="[^"]+"[^>]*data-testid="test-repair-rerun"|data-testid="test-repair-rerun"[^>]*aria-describedby="[^"]+"/);
+
+    const busyHtml = html(props({ view: "tests", testRepair: { ...baseRepair, ledger: { ...baseRepair.ledger, selectedScriptId: "s1" }, rerunBusy: true } }));
+    expect(busyHtml).toContain("A test re-run is already starting.");
   });
 });

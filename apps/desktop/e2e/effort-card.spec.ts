@@ -63,19 +63,19 @@ async function stopAt(page: Page, i: number): Promise<{ x: number; y: number }> 
 test("the chip opens the effort card first: the level large, the model under it, one stop for each level", async ({ page }) => {
   await lane(page);
   await expect(box(page).getByTestId("model-label")).toHaveText("Opus 5.5");
-  await expect(box(page).getByTestId("reasoning-label")).toHaveText("High");
+  await expect(box(page).getByTestId("reasoning-label")).toHaveText("High effort");
   await box(page).getByTestId("model-pill").click();
   // while the card is open the chip says what it is for, as GoSpark's does
   await expect(box(page).getByTestId("model-select")).toHaveText("Select effort");
   await expect(card(page)).toBeVisible();
-  await expect(level(page)).toHaveText("High");
+  await expect(level(page)).toHaveText("High effort");
   await expect(page.getByTestId("effort-model")).toHaveText("Opus 5.5");
   await expect(page.getByTestId("effort-stop")).toHaveCount(5);
   await expect(page.getByTestId("model-opt")).toHaveCount(0);
   const slider = page.getByTestId("effort-slider");
   await expect(slider).toBeFocused();
   await expect(slider).toHaveAttribute("aria-valuenow", "2");
-  await expect(slider).toHaveAttribute("aria-valuetext", "High");
+  await expect(slider).toHaveAttribute("aria-valuetext", "High effort");
   await expect(page.getByTestId("model-pop")).toContainText("Applies to this session");
   await page.keyboard.press("Escape");
   await expect(card(page)).toHaveCount(0);
@@ -90,11 +90,11 @@ test("a drag names each stop it crosses, takes the provider's colour at the top,
   await page.mouse.down();
   const next = await stopAt(page, 3);
   await page.mouse.move(next.x, next.y, { steps: 4 });
-  await expect(level(page)).toHaveText("Extra High");
+  await expect(level(page)).toHaveText("Extra High effort");
   await expect(card(page)).not.toHaveAttribute("data-top", /.*/);
   const end = await stopAt(page, 4);
   await page.mouse.move(end.x + 30, end.y, { steps: 4 });
-  await expect(level(page)).toHaveText("Max");
+  await expect(level(page)).toHaveText("Max effort");
   await expect(card(page)).toHaveAttribute("data-top", "true");
   // nothing has gone to the agent while the knob is held
   expect(await sentLevels(page)).toEqual([]);
@@ -107,7 +107,7 @@ test("a drag names each stop it crosses, takes the provider's colour at the top,
   const title = await level(page).evaluate((el) => getComputedStyle(el).color);
   expect(title).not.toBe(await page.getByTestId("effort-model").evaluate((el) => getComputedStyle(el).color));
   await page.keyboard.press("Escape");
-  await expect(box(page).getByTestId("reasoning-label")).toHaveText("Max");
+  await expect(box(page).getByTestId("reasoning-label")).toHaveText("Max effort");
 });
 
 test("a click lands on the stop clicked, the arrow keys move a stop, Home and End go to the ends, and Reset to the default", async ({ page }) => {
@@ -115,24 +115,24 @@ test("a click lands on the stop clicked, the arrow keys move a stop, Home and En
   await box(page).getByTestId("model-pill").click();
   const low = await stopAt(page, 0);
   await page.mouse.click(low.x, low.y);
-  await expect(level(page)).toHaveText("Low");
+  await expect(level(page)).toHaveText("Low effort");
   await expect.poll(() => sentLevels(page)).toEqual(["low"]);
   const slider = page.getByTestId("effort-slider");
   await expect(slider).toBeFocused();
   await page.keyboard.press("ArrowRight");
-  await expect(level(page)).toHaveText("Medium");
+  await expect(level(page)).toHaveText("Medium effort");
   await page.keyboard.press("End");
-  await expect(level(page)).toHaveText("Max");
+  await expect(level(page)).toHaveText("Max effort");
   await page.keyboard.press("ArrowLeft");
-  await expect(level(page)).toHaveText("Extra High");
+  await expect(level(page)).toHaveText("Extra High effort");
   await page.keyboard.press("Home");
-  await expect(level(page)).toHaveText("Low");
+  await expect(level(page)).toHaveText("Low effort");
   // a key past the end sends nothing more
   await page.keyboard.press("ArrowLeft");
   await expect.poll(() => sentLevels(page)).toEqual(["low", "medium", "max", "xhigh", "low"]);
   // Reset: GoSpark's default for a model that names none, high or medium in the agent's order (here medium)
   await page.getByTestId("effort-reset").click();
-  await expect(level(page)).toHaveText("Medium");
+  await expect(level(page)).toHaveText("Medium effort");
   await expect.poll(() => sentLevels(page)).toEqual(["low", "medium", "max", "xhigh", "low", "medium"]);
 });
 
@@ -193,10 +193,10 @@ test("Codex: no Ultrathink row, and its top level is drawn in the ink, as its ma
   await lane(page, "codex");
   await box(page).getByTestId("model-pill").click();
   await expect(page.getByTestId("effort-stop")).toHaveCount(6);
-  await expect(level(page)).toHaveText("Medium");
+  await expect(level(page)).toHaveText("Medium effort");
   await expect(page.getByTestId("ultrathink-row")).toHaveCount(0);
   await page.keyboard.press("End");
-  await expect(level(page)).toHaveText("Ultra");
+  await expect(level(page)).toHaveText("Ultra effort");
   await expect(card(page)).toHaveAttribute("data-top", "true");
   await expect(card(page)).toHaveAttribute("data-brand", "ink");
   await expect.poll(() => sentLevels(page)).toEqual(["ultra"]);
@@ -239,7 +239,7 @@ test("each stop the knob crosses, and each key step, plays item 131's effort sou
   await lane(page);
   const started = () => page.evaluate(() => (window as any).__started as number);
   await box(page).getByTestId("model-pill").click();
-  await expect(level(page)).toHaveText("High");
+  await expect(level(page)).toHaveText("High effort");
   const before = await started();
   // a drag from High across Extra High to Max: two stops crossed, two sounds; moving within Max adds none
   const from = await stopAt(page, 2);
@@ -249,15 +249,15 @@ test("each stop the knob crosses, and each key step, plays item 131's effort sou
   await page.mouse.move(end.x, end.y, { steps: 8 });
   await page.mouse.move(end.x + 20, end.y, { steps: 3 });
   await page.mouse.up();
-  await expect(level(page)).toHaveText("Max");
+  await expect(level(page)).toHaveText("Max effort");
   await expect.poll(started).toBe(before + 2);
   // a key step plays its stop; a key at the end moves nothing and plays nothing
   await page.keyboard.press("ArrowLeft");
-  await expect(level(page)).toHaveText("Extra High");
+  await expect(level(page)).toHaveText("Extra High effort");
   await expect.poll(started).toBe(before + 3);
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowLeft");
-  await expect(level(page)).toHaveText("Low");
+  await expect(level(page)).toHaveText("Low effort");
   await expect.poll(started).toBe(before + 4);
 });
 
@@ -285,13 +285,13 @@ test("pictures of the card and the model list (EFFORT_SHOTS)", async ({ page }) 
       await page.mouse.move(at.x, at.y + 120);
     };
     await click(0);
-    await expect(level(page)).toHaveText("Low");
+    await expect(level(page)).toHaveText("Low effort");
     await shoot(`${theme}-claude-low`);
     await click(2);
-    await expect(level(page)).toHaveText("High");
+    await expect(level(page)).toHaveText("High effort");
     await shoot(`${theme}-claude-mid`);
     await click(4);
-    await expect(level(page)).toHaveText("Max");
+    await expect(level(page)).toHaveText("Max effort");
     await shoot(`${theme}-claude-top`);
     await page.getByTestId("effort-title").click();
     await expect(page.getByTestId("model-list")).toBeVisible();
@@ -302,7 +302,7 @@ test("pictures of the card and the model list (EFFORT_SHOTS)", async ({ page }) 
     const top = await stopAt(page, 5);
     await page.mouse.click(top.x, top.y);
     await page.mouse.move(top.x, top.y + 120);
-    await expect(level(page)).toHaveText("Ultra");
+    await expect(level(page)).toHaveText("Ultra effort");
     await shoot(`${theme}-codex-top`);
     await page.keyboard.press("Escape");
   }

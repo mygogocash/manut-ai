@@ -20,7 +20,7 @@ export const art: Record<keyof typeof en, string> = {
   "art.ask.share": "要把“{title}”发布为公开链接吗？",
   "art.ask.kind": "类型",
   "art.ask.size": "大小",
-  "art.ask.public": "任何拿到链接的人都能打开，无需登录。在你删除之前会一直可以打开。",
+  "art.ask.public": "任何拿到链接的人都能打开，无需登录。在你删除之前会一直可以打开。仅分享这个已发布的文件，你的私密聊天仍保持私密。",
   "art.ask.yes": "发布",
   "art.ask.no": "不发布",
   "art.ask.remove": "要删除“{title}”的链接吗？",
