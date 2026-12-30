@@ -2285,8 +2285,11 @@ describe("a text file to Manut (item 238d)", () => {
   });
 
   it("drops stale rows() responses after forget() without repopulating conversations or cursors", async () => {
-    const gate = Promise.withResolvers<void>();
-    const { api, host } = await opened({}, (path) => (path === "/v1/chat/threads" ? gate.promise : null));
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const { api, host } = await opened({}, (path) => (path === "/v1/chat/threads" ? gate : null));
     const chat = (host as unknown as {
       chat: { rows(): Promise<{ thread: string }[]>; hasMoreRows(): boolean; forget(): void; knows(id: string): boolean };
     }).chat;
@@ -2300,7 +2303,7 @@ describe("a text file to Manut (item 238d)", () => {
     });
     const inflight = chat.rows();
     chat.forget();
-    gate.resolve();
+    releaseGate();
     expect(await inflight).toEqual([]);
     expect(chat.knows(chatId(9))).toBe(false);
     expect(chat.hasMoreRows()).toBe(false);

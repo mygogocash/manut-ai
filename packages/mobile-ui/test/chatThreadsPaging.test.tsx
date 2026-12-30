@@ -195,14 +195,17 @@ describe("mobile-ui chat list paging and head reconciliation (383f Phase 1)", ()
     expect(merged.value.page.threads.map((t) => t.id)).toEqual([idOf(4), idOf(3), idOf(2), idOf(1)]);
 
     // Stale moreThreads() abandoned by retryThreads() must abort its head walk and never unlock a newer moreThreads().
-    const gate = Promise.withResolvers<void>();
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
     let morePageCalls = 0;
     const transport: CloudTransport = {
       async send(req): Promise<CloudAnswer> {
         if (req.path === "/v1/web/chat/threads" && req.query?.before) {
           morePageCalls += 1;
           if (morePageCalls === 1) {
-            await gate.promise;
+            await gate;
             // Divergent orderRev would trigger a head walk if staleness were not checked.
             return { status: 200, body: { threads: [], next: null, orderRev: 99 } };
           }
@@ -236,7 +239,7 @@ describe("mobile-ui chat list paging and head reconciliation (383f Phase 1)", ()
     await act(async () => {
       await result.current.retryThreads();
     });
-    gate.resolve();
+    releaseGate();
     expect(await staleMore).toBe(false);
     // Head walk was never fired for the abandoned staleMore, and a fresh moreThreads() works cleanly.
     await act(async () => {
