@@ -86,6 +86,7 @@ import { later } from "./ko/later";
 import { linkcode } from "./ko/linkcode";
 import { list } from "./ko/list";
 import { live } from "./ko/live";
+import { livestep } from "./ko/livestep";
 import { lk } from "./ko/lk";
 import { local } from "./ko/local";
 import { look } from "./ko/look";
@@ -303,6 +304,7 @@ export const ko: Record<Key, string> = {
   ...linkcode,
   ...list,
   ...live,
+  ...livestep,
   ...lk,
   ...local,
   ...look,

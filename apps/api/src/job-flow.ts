@@ -21,6 +21,7 @@
 /// own record lives in the task object.
 
 import type { ApprovalKind, ApprovalRecord, ApprovalRequest, DecideResult, Role, Standing } from "@manut/approval-core";
+import { refuseMemberApproval } from "../../../packages/team-mail/src/service";
 import { APPROVAL_LINK_TTL_MS } from "./approval-link";
 import { appendAudit, type AuditActor, type AuditOutcome } from "./audit-log";
 import { booksText } from "./books-detail";
@@ -163,7 +164,11 @@ export interface WorkerPort {
   keepMade(made: { kind: MadeKind; name: string; body: MadeBody }):
     Promise<PortAnswer<{ item: MadeView | null; again: boolean }>>;
   waitForOwner(): Promise<PortAnswer<{ outcome: "awaiting_owner" }>>;
-  finish(outcome: "done" | "failed", reason?: string): Promise<PortAnswer<{ outcome: "done" | "failed" }>>;
+  finish(
+    outcome: "done" | "failed",
+    reason?: string,
+    events?: readonly unknown[],
+  ): Promise<PortAnswer<{ outcome: "done" | "failed" }>>;
   /// Browser control (docs/browser-control.md): a one-time grant for the outpost named to type one of the shop's site
   /// sign-ins in this attempt's browser step. It names the grant and never holds an account or a password.
   signIn(signInId: string, outpostId: string): Promise<PortAnswer<SignInGrant>>;
@@ -385,8 +390,13 @@ async function endAndRecord(
   tenant: string,
   taskId: string,
   attemptId: string,
-  end: { fence?: string; outcome: "done" | "failed" | "cancelled" | "awaiting_owner"; reason?: string;
-    unlessWaiting?: true },
+  end: {
+    fence?: string;
+    outcome: "done" | "failed" | "cancelled" | "awaiting_owner";
+    reason?: string;
+    unlessWaiting?: true;
+    events?: readonly unknown[];
+  },
   actor: AuditActor,
 ): Promise<Ended> {
   const response = await taskCall(env, tenant, taskId, `/attempts/${enc(attemptId)}/end`, { method: "POST", body: end,
@@ -610,9 +620,13 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
       return { ok: true, value: { outcome: "awaiting_owner" } };
     },
 
-    async finish(outcome, reason) {
-      const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId,
-        { fence: job.fence, outcome, ...(reason !== undefined ? { reason } : {}) }, worker);
+    async finish(outcome, reason, events) {
+      const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId, {
+        fence: job.fence,
+        outcome,
+        ...(reason !== undefined ? { reason } : {}),
+        ...(events !== undefined && events.length > 0 ? { events } : {}),
+      }, worker);
       if (!ended.ok) return portRefusal(ended.response);
       return { ok: true, value: { outcome } };
     },
@@ -805,6 +819,9 @@ export async function decideRequest(
   input: DecisionInput,
   options: JobOptions,
 ): Promise<{ ok: true; result: DecideResult; action: ActionProposalJSON["state"]; withdrawal?: AskWithdrawal } | Refused> {
+  // Defense-in-depth (item 385b): a team member or worker can never decide an approval request.
+  const memberRefused = refuseMemberApproval({ role: input.role, decidedBy: input.decidedBy });
+  if (memberRefused) return { ok: false, status: 403, error: memberRefused.reason };
   const { tenant, taskId, requestId } = input;
   const approving = JOB_REQUEST_OPTIONS.find((option) => option.id === input.optionId)?.effect === "approve";
   const current = await options.flags();
