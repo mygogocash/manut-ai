@@ -140,7 +140,8 @@ export type TurnEnd =
 export interface Closed {
   /// The members it still waits for in this piece of work. While there are any, nothing goes back to whoever asked.
   readonly waitsFor: readonly string[];
-  /// The answer that went back, or null when no member had asked or the member still waits for somebody.
+  /// The answer that went back, or null when no member had asked, or the member still waits for somebody or is still at work
+  /// on what it was asked.
   readonly answer: Receipt | null;
 }
 
@@ -174,4 +175,7 @@ export interface Queue {
   readonly total: number;
   /// What the member is on now, then what waits, in the order it will be read.
   readonly deliveries: readonly Delivery[];
+  /// The ids of all that waits, in that order, past what is listed too. It is what `reorder` takes back, so a queue longer
+  /// than the list can be put in another order.
+  readonly waiting: readonly string[];
 }

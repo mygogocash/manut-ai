@@ -145,6 +145,17 @@ describe("a workspace's mail that is full", () => {
     expect(held(desk, talks[3]!)).toMatchObject({ ok: true });
   });
 
+  it("knows a key for as long as its message is kept, and for the sender who used it", () => {
+    const desk = open();
+    fill(desk, (talk) => talk === 1);
+    const again = (key: string, personId: string = OWNER.personId) =>
+      desk.mail.send({ key, from: { kind: "person", personId }, to: ["nam"], text: "Again" });
+    expect(again("send-1")).toMatchObject({ ok: true, first: false });
+    // Another person's message needs room, which talk 1 makes by going. Its key is then new again.
+    expect(again("send-1", "helper")).toMatchObject({ ok: true, first: true });
+    expect(again("send-1")).toMatchObject({ ok: true, first: true });
+  });
+
   it("drops the talk that has been quiet for longest, not the one that began first", () => {
     const desk = open();
     const talks = fill(desk, (talk) => talk <= 2);
@@ -258,6 +269,11 @@ describe("how much one reading hands back", () => {
     expect(queue.deliveries).toHaveLength(MAX_LISTED);
     expect(queue.deliveries[0]).toMatchObject({ text: "Message 0", status: "starting", position: null });
     expect(queue.deliveries.at(-1)).toMatchObject({ text: `Message ${MAX_LISTED - 1}`, position: MAX_LISTED - 1 });
+    // The one that did not fit is among the ids all the same, so the whole queue can be put in another order.
+    expect(queue.waiting).toHaveLength(MAX_LISTED);
+    expect(queue.waiting.slice(0, -1)).toEqual(queue.deliveries.slice(1).map((delivery) => delivery.id));
+    expect(mail.reorder("nam", queue.waiting.toReversed())).toEqual({ ok: true });
+    expect(mail.queue("nam").deliveries[1]).toMatchObject({ text: `Message ${MAX_LISTED}`, position: 1 });
     const exchanges = mail.exchanges("nam");
     expect(exchanges).toHaveLength(MAX_LISTED);
     expect([exchanges[0]?.text, exchanges.at(-1)?.text]).toEqual(["Message 1", `Message ${MAX_LISTED}`]);
