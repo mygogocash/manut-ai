@@ -357,22 +357,22 @@
     {
       "name": "1Password",
       "group": "passwords",
-      "hosts": ["1password.com"],
+      "hosts": ["1password.com", "1password.eu", "1password.ca"],
       "bundles": ["com.1password.1password", "com.agilebits.onepassword7", "com.agilebits.onepassword-osx"],
       "programs": ["1password"],
       "titles": ["1password"],
       "source": "https://1password.com/",
-      "note": "Mac bundle identifiers from 1Password support documentation; process name started from walidboulanouar/freefall clients/core/src/privacy.rs (b619728, MIT)."
+      "note": "Official regional domains (1password.com, 1password.eu, 1password.ca) and Mac bundle identifiers from 1Password support documentation; process name started from walidboulanouar/freefall clients/core/src/privacy.rs (b619728, MIT)."
     },
     {
       "name": "Bitwarden",
       "group": "passwords",
-      "hosts": ["bitwarden.com", "vault.bitwarden.eu"],
+      "hosts": ["bitwarden.com", "bitwarden.eu"],
       "bundles": ["com.bitwarden.desktop"],
       "programs": ["bitwarden"],
       "titles": ["bitwarden"],
       "source": "https://raw.githubusercontent.com/bitwarden/clients/main/apps/desktop/electron-builder.json",
-      "note": "appId com.bitwarden.desktop read from bitwarden/clients on 27 Dec 2026; process name started from Freefall."
+      "note": "Covers bitwarden.com and bitwarden.eu (including vault/id/sso subdomains); appId com.bitwarden.desktop read from bitwarden/clients on 27 Dec 2026; process name started from Freefall."
     },
     {
       "name": "KeePassXC",

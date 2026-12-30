@@ -386,12 +386,32 @@ fn matches_at(haystack: &[char], pos: usize, needle: &[char]) -> bool {
     haystack.get(pos..pos + needle.len()) == Some(needle)
 }
 
-fn has_word_boundaries(haystack: &[char], start: usize, end: usize) -> bool {
-    if start > 0 && haystack[start - 1].is_ascii_alphanumeric() {
-        return false;
+/// English whole-word boundaries: digits, non-ASCII scripts, and camelCase transitions (`Pay100`, `Pay๕`, `Delete2`,
+/// `PayNow`, `doPay`, `PAYNow`, `Deleteรายการ`, `กดPay`) all count as boundaries while ordinary words (`Display`,
+/// `DISPLAY`, `Bookmarks`, `BOOKMARKS`) do not.
+fn has_word_boundaries(orig: &[char], start: usize, end: usize) -> bool {
+    if start > 0 {
+        let prev = orig[start - 1];
+        if prev.is_ascii_alphabetic() {
+            let first = orig[start];
+            let camel_start = prev.is_ascii_lowercase() && first.is_ascii_uppercase();
+            if !camel_start {
+                return false;
+            }
+        }
     }
-    if end < haystack.len() && haystack[end].is_ascii_alphanumeric() {
-        return false;
+    if end < orig.len() {
+        let next = orig[end];
+        if next.is_ascii_alphabetic() {
+            let last = orig[end - 1];
+            let camel_end = last.is_ascii_lowercase() && next.is_ascii_uppercase();
+            let acronym_end = last.is_ascii_uppercase()
+                && next.is_ascii_uppercase()
+                && orig.get(end + 1).is_some_and(|c| c.is_ascii_lowercase());
+            if !camel_end && !acronym_end {
+                return false;
+            }
+        }
     }
     true
 }
@@ -430,7 +450,7 @@ fn is_contained(spans: &[(usize, usize)], pos: usize, end: usize) -> bool {
     idx > 0 && end <= spans[idx - 1].1
 }
 
-fn find_matches(chars: &[char], compiled: &Compiled) -> Vec<RiskMatch> {
+fn find_matches(chars: &[char], orig_chars: &[char], compiled: &Compiled) -> Vec<RiskMatch> {
     let n = chars.len();
     let mut raw_except_spans: Vec<(usize, usize)> = Vec::new();
     for ex in &compiled.excepts {
@@ -442,7 +462,7 @@ fn find_matches(chars: &[char], compiled: &Compiled) -> Vec<RiskMatch> {
             if !matches_at(chars, pos, &ex.chars) {
                 continue;
             }
-            if !ex.unspaced && !has_word_boundaries(chars, pos, pos + len) {
+            if !ex.unspaced && !has_word_boundaries(orig_chars, pos, pos + len) {
                 continue;
             }
             if ex.unspaced && !has_thai_start_boundary(chars, pos, &ex.chars) {
@@ -465,7 +485,7 @@ fn find_matches(chars: &[char], compiled: &Compiled) -> Vec<RiskMatch> {
                 continue;
             }
             let end = pos + len;
-            if !entry.unspaced && !has_word_boundaries(chars, pos, end) {
+            if !entry.unspaced && !has_word_boundaries(orig_chars, pos, end) {
                 continue;
             }
             if entry.unspaced && !has_thai_start_boundary(chars, pos, &entry.chars) {
@@ -585,9 +605,10 @@ fn classify_with(name: &str, role: &str, subrole: &str, compiled: &Compiled) -> 
     if norm.is_empty() {
         return RiskVerdict { risk: "unknown".into(), matches: Vec::new() };
     }
+    let orig_chars: Vec<char> = norm.chars().collect();
     let lower = norm.to_ascii_lowercase();
     let chars: Vec<char> = lower.chars().collect();
-    let matches = find_matches(&chars, compiled);
+    let matches = find_matches(&chars, &orig_chars, compiled);
     if !matches.is_empty() {
         return RiskVerdict { risk: matches[0].class.clone(), matches };
     }
@@ -640,10 +661,11 @@ pub fn classify_menu(path: &[String]) -> RiskVerdict {
             lowers.push(String::new());
             continue;
         }
+        let orig_chars: Vec<char> = norm.chars().collect();
         let lower = norm.to_ascii_lowercase();
         let chars: Vec<char> = lower.chars().collect();
         lowers.push(lower);
-        for m in find_matches(&chars, compiled) {
+        for m in find_matches(&chars, &orig_chars, compiled) {
             let rank = *compiled.order_rank.get(&m.class).unwrap_or(&usize::MAX);
             all_matches.push((m, rank, seg_idx));
         }
@@ -720,7 +742,12 @@ pub fn classify_key(chord: &Chord, focused: Option<&Node>) -> String {
             let value_changing = focused.is_some_and(|n| {
                 let r = n.role.trim().to_ascii_lowercase();
                 let sr = n.subrole.trim().to_ascii_lowercase();
-                !compiled.plain_subroles.contains(&sr) && compiled.non_plain_roles.contains(&r)
+                !compiled.plain_subroles.contains(&sr)
+                    && (compiled.non_plain_roles.contains(&r)
+                        || matches!(
+                            r.as_str(),
+                            "axdisclosuretriangle" | "axdatefield" | "axcolorwell" | "axsegmentedcontrol" | "axvalueindicator"
+                        ))
             });
             return if value_changing { "unknown".into() } else { "plain".into() };
         }

@@ -145,10 +145,30 @@ function isBenignPunctuation(ch: string): boolean {
   return ".,…:-–—()[]<>‹›«»→←↑↓/|".includes(ch);
 }
 
-/** Whether `cp` is an ASCII Latin letter or ASCII digit (used for English whole-word boundaries so English risk words
- *  touching Thai, Japanese, Korean or Chinese letters such as `Deleteรายการ` or `กดPay` still match). */
-function isAsciiWordChar(cp: number): boolean {
-  return (cp >= 0x30 && cp <= 0x39) || (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a);
+/** ASCII letter helpers used for English whole-word boundaries (treating digits, non-ASCII scripts, and camelCase
+ *  transitions such as `Pay100`, `Pay๕`, `Delete2`, `PayNow`, `doPay`, `Deleteรายการ`, and `กดPay` as boundaries). */
+function isAsciiUpper(cp: number): boolean {
+  return cp >= 0x41 && cp <= 0x5a;
+}
+
+function isAsciiLower(cp: number): boolean {
+  return cp >= 0x61 && cp <= 0x7a;
+}
+
+function isAsciiLetter(cp: number): boolean {
+  return isAsciiUpper(cp) || isAsciiLower(cp);
+}
+
+/** Lexicographic Unicode scalar-value comparison matching Rust `str::cmp` even for supplementary-plane code points. */
+function compareCodePoints(a: string, b: string): number {
+  const ac = Array.from(a);
+  const bc = Array.from(b);
+  const len = Math.min(ac.length, bc.length);
+  for (let i = 0; i < len; i++) {
+    const diff = ac[i]!.codePointAt(0)! - bc[i]!.codePointAt(0)!;
+    if (diff !== 0) return diff;
+  }
+  return ac.length - bc.length;
 }
 
 /** Whether `cp` is a Thai combining vowel or tone mark subject to look-alike reordering/deduplication. */
@@ -410,12 +430,12 @@ function compile(spec: RiskSpec): Compiled {
       langRank: langRank.get(entry.lang) ?? spec.languages.length,
     };
   });
-  // Longest word first, then strictest class, then language list order, then word spelling.
+  // Longest word first, then strictest class, then language list order, then word spelling (by Unicode scalar value).
   words.sort((a, b) => {
     if (b.chars.length !== a.chars.length) return b.chars.length - a.chars.length;
     if (a.rank !== b.rank) return a.rank - b.rank;
     if (a.langRank !== b.langRank) return a.langRank - b.langRank;
-    return a.word < b.word ? -1 : a.word > b.word ? 1 : 0;
+    return compareCodePoints(a.word, b.word);
   });
 
   const excepts: CompiledExcept[] = spec.except.map((entry) => ({
@@ -461,9 +481,28 @@ function matchesAt(haystack: readonly string[], pos: number, needle: readonly st
   return true;
 }
 
-function hasWordBoundaries(haystack: readonly string[], start: number, end: number): boolean {
-  if (start > 0 && isAsciiWordChar(haystack[start - 1]!.codePointAt(0)!)) return false;
-  if (end < haystack.length && isAsciiWordChar(haystack[end]!.codePointAt(0)!)) return false;
+function hasWordBoundaries(orig: readonly string[], start: number, end: number): boolean {
+  if (start > 0) {
+    const prev = orig[start - 1]!.codePointAt(0)!;
+    if (isAsciiLetter(prev)) {
+      const first = orig[start]!.codePointAt(0)!;
+      const camelStart = isAsciiLower(prev) && isAsciiUpper(first);
+      if (!camelStart) return false;
+    }
+  }
+  if (end < orig.length) {
+    const next = orig[end]!.codePointAt(0)!;
+    if (isAsciiLetter(next)) {
+      const last = orig[end - 1]!.codePointAt(0)!;
+      const camelEnd = isAsciiLower(last) && isAsciiUpper(next);
+      const acronymEnd =
+        isAsciiUpper(last) &&
+        isAsciiUpper(next) &&
+        end + 1 < orig.length &&
+        isAsciiLower(orig[end + 1]!.codePointAt(0)!);
+      if (!camelEnd && !acronymEnd) return false;
+    }
+  }
   return true;
 }
 
@@ -513,7 +552,7 @@ function isContained(spans: readonly [number, number][], pos: number, end: numbe
   return lo > 0 && end <= spans[lo - 1]![1];
 }
 
-function findMatches(chars: readonly string[], compiled: Compiled): RiskMatch[] {
+function findMatches(chars: readonly string[], origChars: readonly string[], compiled: Compiled): RiskMatch[] {
   const n = chars.length;
   // First collect every `except` span [start, end): a risk word wholly inside one is canceled, while any risk word
   // outside it (or extending beyond it) still counts.
@@ -523,7 +562,7 @@ function findMatches(chars: readonly string[], compiled: Compiled): RiskMatch[] 
     if (len === 0 || len > n) continue;
     for (let pos = 0; pos <= n - len; pos++) {
       if (!matchesAt(chars, pos, ex.chars)) continue;
-      if (!ex.unspaced && !hasWordBoundaries(chars, pos, pos + len)) continue;
+      if (!ex.unspaced && !hasWordBoundaries(origChars, pos, pos + len)) continue;
       if (ex.unspaced && !hasThaiStartBoundary(chars, pos, ex.chars)) continue;
       rawExceptSpans.push([pos, pos + len]);
     }
@@ -540,7 +579,7 @@ function findMatches(chars: readonly string[], compiled: Compiled): RiskMatch[] 
     for (let pos = 0; pos <= n - len; pos++) {
       if (!matchesAt(chars, pos, entry.chars)) continue;
       const end = pos + len;
-      if (!entry.unspaced && !hasWordBoundaries(chars, pos, end)) continue;
+      if (!entry.unspaced && !hasWordBoundaries(origChars, pos, end)) continue;
       if (entry.unspaced && !hasThaiStartBoundary(chars, pos, entry.chars)) continue;
       let overlap = false;
       for (let k = pos; k < end; k++) {
@@ -675,10 +714,11 @@ export function classify(
   if (norm.length === 0) return { risk: "unknown", matches: [] };
 
   const compiled = compile(spec);
+  const origChars = Array.from(norm);
   const lower = asciiLower(norm);
   const chars = Array.from(lower);
 
-  const matches = findMatches(chars, compiled);
+  const matches = findMatches(chars, origChars, compiled);
   if (matches.length > 0) {
     return { risk: matches[0]!.class, matches };
   }
@@ -729,9 +769,10 @@ export function classifyMenu(path: readonly string[], spec: RiskSpec = DEFAULT_S
       normalizedLowers.push("");
       continue;
     }
+    const origChars = Array.from(norm);
     const lower = asciiLower(norm);
     normalizedLowers.push(lower);
-    const segMatches = findMatches(Array.from(lower), compiled);
+    const segMatches = findMatches(Array.from(lower), origChars, compiled);
     for (const m of segMatches) {
       allMatches.push({ match: m, rank: compiled.orderRank.get(m.class) ?? spec.order.length, seg: s });
     }

@@ -211,9 +211,13 @@ pub struct Stand {
     /// Per-(pid, slot) simulated accessibility address read failures for fail-closed place verification tests.
     fail_addresses: Mutex<HashMap<(i32, usize), bool>>,
     /// Optional one-shot hook run right after `tree_checked_by_id` to simulate windows closing or reordering before capture.
-    on_after_tree: Mutex<Option<Box<dyn Fn(&Stand) + Send + Sync>>>,
+    on_after_tree: Mutex<Option<(usize, Box<dyn Fn(&Stand) + Send + Sync>)>>,
+    /// Optional one-shot hook run right after `windows()` reads titles (simulates `Room::list` TOCTOU).
+    on_windows: Mutex<Option<Box<dyn Fn(&Stand) + Send + Sync>>>,
     /// Optional one-shot hook run during `capture_rgba_by_number` to simulate navigation or window closure during capture.
     on_capture: Mutex<Option<Box<dyn Fn(&Stand) + Send + Sync>>>,
+    /// Optional one-shot hook run during `capture_rgba_by_number_within` (simulates navigation/closure during settle/observe).
+    on_settle_capture: Mutex<Option<Box<dyn Fn(&Stand) + Send + Sync>>>,
 }
 
 impl Stand {
@@ -297,7 +301,9 @@ impl Stand {
             unreadable_children: AtomicBool::new(false),
             fail_addresses: Mutex::new(HashMap::new()),
             on_after_tree: Mutex::new(None),
+            on_windows: Mutex::new(None),
             on_capture: Mutex::new(None),
+            on_settle_capture: Mutex::new(None),
         }
     }
 
@@ -308,12 +314,27 @@ impl Stand {
 
     /// One-shot hook invoked right after `tree_checked_by_id` (simulates window reorder/closure before capture).
     pub fn on_after_tree(&self, hook: impl Fn(&Stand) + Send + Sync + 'static) {
-        *self.on_after_tree.lock_or_recover() = Some(Box::new(hook));
+        *self.on_after_tree.lock_or_recover() = Some((0, Box::new(hook)));
+    }
+
+    /// One-shot hook invoked after skipping `skip` calls to `tree_checked_by_id`.
+    pub fn on_after_nth_tree(&self, skip: usize, hook: impl Fn(&Stand) + Send + Sync + 'static) {
+        *self.on_after_tree.lock_or_recover() = Some((skip, Box::new(hook)));
+    }
+
+    /// One-shot hook invoked right after `windows()` snapshots titles (simulates `Room::list` TOCTOU).
+    pub fn on_windows(&self, hook: impl Fn(&Stand) + Send + Sync + 'static) {
+        *self.on_windows.lock_or_recover() = Some(Box::new(hook));
     }
 
     /// One-shot hook invoked inside `capture_rgba_by_number` (simulates navigation or closure during capture).
     pub fn on_capture(&self, hook: impl Fn(&Stand) + Send + Sync + 'static) {
         *self.on_capture.lock_or_recover() = Some(Box::new(hook));
+    }
+
+    /// One-shot hook invoked inside `capture_rgba_by_number_within` (simulates navigation or closure during settle/observe).
+    pub fn on_settle_capture(&self, hook: impl Fn(&Stand) + Send + Sync + 'static) {
+        *self.on_settle_capture.lock_or_recover() = Some(Box::new(hook));
     }
 
     /// Sets a hook invoked inside `press` (to test slow desks and unclear failures).
@@ -590,25 +611,40 @@ impl Stand {
         Some(Node { depth: x.depth.unwrap_or(usize::from(i > 0)), role: x.role.into(), subrole: x.subrole.into(), label: x.label, value: x.value, enabled: x.enabled, address: x.address, handle: Arc::new((pid, window, i)) as Handle })
     }
 
-    fn collect_addresses(&self, pid: i32, slot: usize) -> Result<Vec<String>, String> {
+    fn collect_addresses(&self, pid: i32, slot: usize) -> Result<(Vec<String>, bool), String> {
         if self.fail_addresses.lock_or_recover().get(&(pid, slot)).copied().unwrap_or(false) {
             return Err("reading the window's address failed (accessibility error -25204).".into());
         }
         let nodes = self.nodes.lock_or_recover();
         let Some(list) = nodes.get(&(pid, slot)) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         };
         let non_web = list.iter().filter(|x| x.role != "AXWebArea").count();
         if non_web > MAX_ADDRESS_SCAN {
             return Err("That window has too many controls to verify every page address, so computer use will not touch it.".into());
         }
         let mut out = Vec::new();
-        for a in list.iter().filter_map(|x| x.address.as_ref()).filter(|a| !a.trim().is_empty()) {
-            if !out.contains(a) {
-                out.push(a.clone());
+        let mut unaddressed_web_area = false;
+        for x in list {
+            if x.role == "AXWebArea" {
+                let has_addr = x
+                    .address
+                    .as_deref()
+                    .map(super::room::clean)
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|a| !a.is_empty());
+                if !has_addr {
+                    unaddressed_web_area = true;
+                }
+            }
+            if let Some(a) = x.address.as_ref().filter(|a| !super::room::clean(a).trim().is_empty()) {
+                if !out.contains(a) {
+                    out.push(a.clone());
+                }
             }
         }
-        Ok(out)
+        Ok((out, unaddressed_web_area))
     }
 
     fn win_state_for_slot(&self, pid: i32, slot: usize) -> Result<Win, String> {
@@ -619,8 +655,8 @@ impl Stand {
             .and_then(|l| l.get(slot))
             .cloned()
             .ok_or("That window is no longer open.")?;
-        let addresses = self.collect_addresses(pid, slot)?;
-        Ok(Win { number: Some(window_number(pid, slot)), title, addresses })
+        let (addresses, unaddressed_web_area) = self.collect_addresses(pid, slot)?;
+        Ok(Win { number: Some(window_number(pid, slot)), title, addresses, unaddressed_web_area })
     }
 
     /// Window `w` of app `pid` as the Mac says it is: the stand-in's windows are flat, so every address any of its
@@ -653,9 +689,16 @@ impl Desk for Stand {
     fn windows(&self, pid: i32) -> Result<Vec<String>, String> {
         self.note(format!("windows {pid}"));
         let slots = self.slots_for(pid);
-        let wins = self.windows.lock_or_recover();
-        let Some(list) = wins.get(&pid) else { return Ok(Vec::new()) };
-        Ok(slots.into_iter().filter_map(|s| list.get(s).cloned()).collect())
+        let out = {
+            let wins = self.windows.lock_or_recover();
+            let Some(list) = wins.get(&pid) else { return Ok(Vec::new()) };
+            slots.into_iter().filter_map(|s| list.get(s).cloned()).collect()
+        };
+        let hook = self.on_windows.lock_or_recover().take();
+        if let Some(f) = hook {
+            f(self);
+        }
+        Ok(out)
     }
     fn window_state(&self, pid: i32, window: usize) -> Result<Win, String> {
         self.note(format!("window_state {pid} {window}"));
@@ -695,9 +738,6 @@ impl Desk for Stand {
         let nodes = self.tree(pid, window)?;
         Ok((nodes, !self.unreadable_children.load(Ordering::SeqCst)))
     }
-    fn tree_by_id(&self, pid: i32, id: u32) -> Result<Vec<Node>, String> {
-        self.tree_checked_by_id(pid, id).map(|(nodes, _)| nodes)
-    }
     fn tree_checked_by_id(&self, pid: i32, id: u32) -> Result<(Vec<Node>, bool), String> {
         let idx = self
             .slots_for(pid)
@@ -705,7 +745,17 @@ impl Desk for Stand {
             .position(|s| window_number(pid, s) == id)
             .ok_or("That window is no longer open.")?;
         let out = self.tree_checked(pid, idx)?;
-        let hook = self.on_after_tree.lock_or_recover().take();
+        let hook = {
+            let mut slot = self.on_after_tree.lock_or_recover();
+            match slot.as_mut() {
+                Some((skip, _)) if *skip > 0 => {
+                    *skip -= 1;
+                    None
+                }
+                Some(_) => slot.take().map(|(_, f)| f),
+                None => None,
+            }
+        };
         if let Some(f) = hook {
             f(self);
         }
@@ -747,6 +797,37 @@ impl Desk for Stand {
         };
         let reported_wid = self.capture_window_id_override.lock_or_recover().unwrap_or(target_wid);
         let hook = self.on_capture.lock_or_recover().take();
+        if let Some(f) = hook {
+            f(self);
+        }
+        Ok(frame.map(|f| (f, reported_wid)))
+    }
+    fn capture_rgba_by_number_within(
+        &self,
+        pid: i32,
+        target_wid: u32,
+        _budget: std::time::Duration,
+    ) -> Result<Option<(RgbaFrame, u32)>, String> {
+        self.note(format!("capture_wid_within {pid} {target_wid}"));
+        let slot = self
+            .slots_for(pid)
+            .into_iter()
+            .find(|&s| window_number(pid, s) == target_wid)
+            .ok_or("that window is no longer open")?;
+        let frame = if let Some(hook) = self.frame_hook.lock_or_recover().clone() {
+            hook(pid, slot)
+        } else {
+            let region = self
+                .nodes
+                .lock_or_recover()
+                .get(&(pid, slot))
+                .and_then(|l| l.first())
+                .map(|r| [r.frame[0] as f64, r.frame[1] as f64, r.frame[2] as f64, r.frame[3] as f64])
+                .unwrap_or([100.0, 80.0, 600.0, 400.0]);
+            Some(RgbaFrame::new_solid(region[2].max(1.0) as u32, region[3].max(1.0) as u32, region, [245, 245, 245, 255]))
+        };
+        let reported_wid = self.capture_window_id_override.lock_or_recover().unwrap_or(target_wid);
+        let hook = self.on_settle_capture.lock_or_recover().take();
         if let Some(f) = hook {
             f(self);
         }

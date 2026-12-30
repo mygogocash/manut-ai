@@ -1,4 +1,4 @@
-//! Unicode 18.0 Normalization Form C (UAX #15) and non-alphabetic non-spacing mark lookup for [`super::risk`],
+//! Unicode 18.0 Normalization Form C (UAX #15) for [`super::risk`] and [`super::places`],
 //! built without any external crate so `Cargo.lock` stays unchanged (item 392).
 //!
 //! Tables extracted from Node 26's ICU (Unicode 18.0) and verified with zero mismatches across all 1,112,064 Unicode

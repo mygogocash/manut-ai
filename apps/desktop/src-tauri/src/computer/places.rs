@@ -10,7 +10,8 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use super::room::{clean, decoded_address, host_matches, App};
+use super::nfc::nfc;
+use super::room::{clean, decoded_address, host_matches, tidy_address_str, App};
 
 const PLACES_JSON: &str = include_str!("places.json");
 
@@ -128,10 +129,19 @@ fn fold_fullwidth(c: char) -> char {
     }
 }
 
+/// Strips a trailing `.exe` suffix case-insensitively without allocating.
+fn strip_exe_suffix(file: &str) -> &str {
+    if file.len() >= 4 && file[file.len() - 4..].eq_ignore_ascii_case(".exe") {
+        &file[..file.len() - 4]
+    } else {
+        file
+    }
+}
+
 /// Normalises a window title before comparing it against `places.json` titles: strips invisible format characters,
-/// folds fullwidth ASCII and curly apostrophes, lowercases and collapses whitespace.
+/// normalises Unicode to NFC, folds fullwidth ASCII and curly apostrophes, lowercases and collapses whitespace.
 fn normalize_title(s: &str) -> String {
-    let cleaned: String = clean(s).chars().map(fold_fullwidth).flat_map(char::to_lowercase).collect();
+    let cleaned: String = nfc(&clean(s)).chars().map(fold_fullwidth).flat_map(char::to_lowercase).collect();
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -165,9 +175,9 @@ fn contains_title(haystack: &str, needle: &str) -> bool {
 /// Whether `app` is a listed place by its bundle identifier, executable file name or app name; returns the refusal
 /// reason when matched.
 pub fn refused_app(app: &App) -> Option<String> {
-    let bundle = clean(&app.bundle).to_ascii_lowercase();
+    let bundle = clean(&app.bundle).trim().to_ascii_lowercase();
     let file = app.path.rsplit(['/', '\\']).next().unwrap_or("");
-    let stem = file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(file);
+    let stem = strip_exe_suffix(file);
     let exe = squash(stem);
     let name = squash(&app.name);
     for entry in &spec().entries {
@@ -199,22 +209,42 @@ pub fn refused_address(address: &str) -> Option<String> {
     None
 }
 
-/// Whether `app` is a known web browser whose windows may omit an address and therefore fall back to title matching.
+/// Whether `address` is a genuine external web HTTP/HTTPS origin with a non-empty host (never `about:blank`,
+/// `about:srcdoc`, `data:`, `blob:null`, `chrome://`, `*-extension://`, `file://`, or format-only strings).
+fn is_verified_web_origin(address: &str) -> bool {
+    let cleaned = tidy_address_str(address);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(url) = tauri::Url::parse(trimmed) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some_and(|h| !h.trim_matches('.').is_empty())
+}
+
+/// Whether `app` is a known web browser (including Safari Web Apps and Chrome PWAs) whose windows may omit an address
+/// and therefore fall back to title matching.
 pub fn is_browser(app: &App) -> bool {
     let s = spec();
-    let bundle = clean(&app.bundle).to_ascii_lowercase();
-    if !bundle.is_empty() && s.browser_bundles.iter().any(|b| b == &bundle) {
+    let bundle = clean(&app.bundle).trim().to_ascii_lowercase();
+    if !bundle.is_empty()
+        && (s.browser_bundles.iter().any(|b| b == &bundle)
+            || bundle.starts_with("com.apple.safari.webapp.")
+            || bundle.starts_with("com.google.chrome.app."))
+    {
         return true;
     }
     let file = app.path.rsplit(['/', '\\']).next().unwrap_or("");
-    let stem = file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(file);
+    let stem = strip_exe_suffix(file);
     let exe = squash(stem);
     let name = squash(&app.name);
-    s.browser_programs.iter().any(|p| !p.is_empty() && (exe == *p || name == *p))
+    exe == "appmodeloader" || s.browser_programs.iter().any(|p| !p.is_empty() && (exe == *p || name == *p))
 }
 
-/// Whether `title` matches a listed place's title (used for browsers that give no address and for scrubbing background
-/// browser tab labels).
+/// Whether `title` matches a listed place's title (used for browsers that give no verified web origin and for
+/// scrubbing background browser tab labels).
 pub fn refused_title(title: &str) -> Option<String> {
     let norm = normalize_title(title);
     if norm.is_empty() {
@@ -228,20 +258,35 @@ pub fn refused_title(title: &str) -> Option<String> {
     None
 }
 
-/// Whether a window is a listed place by any page address it shows, or, only for browsers that give no address, by its
-/// window title. Ordinary non-browser documents (such as `thaimart-orders.csv` or `Instagram captions.docx`) and
-/// browser pages with a known non-listed address (such as Google Sheets) are not refused by title.
-pub fn refused_window(app: &App, title: &str, addresses: &[String]) -> Option<String> {
+/// Whether a window is a listed place by any page address it shows, or, for browsers lacking a verified external
+/// HTTP/HTTPS web origin (or whenever any top-level `AXWebArea` omitted its address), by its window title. Ordinary
+/// non-browser documents (such as `thaimart-orders.csv` or `Instagram captions.docx`) and browser pages whose
+/// `AXWebArea`s all expose verified non-listed HTTP/HTTPS origins (such as Google Sheets) are not refused by title.
+pub fn refused_window_checked(
+    app: &App,
+    title: &str,
+    addresses: &[String],
+    unaddressed_web_area: bool,
+) -> Option<String> {
     for address in addresses {
         if let Some(why) = refused_address(address) {
             return Some(why);
         }
     }
-    let has_address = addresses.iter().any(|a| !a.trim().is_empty());
-    if has_address || !is_browser(app) {
+    if !is_browser(app) {
+        return None;
+    }
+    let has_verified_origin = !unaddressed_web_area && addresses.iter().any(|a| is_verified_web_origin(a));
+    if has_verified_origin {
         return None;
     }
     refused_title(title)
+}
+
+/// Convenience wrapper for [`refused_window_checked`] when all discovered `AXWebArea`s exposed an address.
+#[cfg(test)]
+pub fn refused_window(app: &App, title: &str, addresses: &[String]) -> Option<String> {
+    refused_window_checked(app, title, addresses, false)
 }
 
 #[cfg(test)]
@@ -475,6 +520,74 @@ mod tests {
         assert_eq!(refused_window(&safari, "Facebook Ads budget - Google Sheets", &sheets), None);
         assert_eq!(refused_window(&safari, "Thaimart order export - Google Sheets", &sheets), None);
 
+        // Non-web/internal browser URLs, extension popups, and zero-width strings must NEVER skip title fallback.
+        for non_web in [
+            "about:blank",
+            "about:srcdoc",
+            "data:text/html,<h1>K BIZ</h1>",
+            "blob:null/1234-5678",
+            "chrome://tab-search.top-chrome/",
+            "chrome-extension://aeblfdkhhhdcdjpifhhbdiojplfjncoa/popup.html",
+            "safari-web-extension://1234-5678/popup.html",
+            "moz-extension://1234-5678/popup.html",
+            "file:///Users/demo/kbiz.html",
+            "\u{200B}",
+        ] {
+            let addrs = vec![non_web.to_string()];
+            assert!(
+                refused_window(&safari, "K BIZ - Kasikornbank", &addrs).is_some(),
+                "non-web address {non_web:?} bypassed title fallback"
+            );
+            assert!(
+                refused_window(&safari, "1Password", &addrs).is_some(),
+                "non-web address {non_web:?} bypassed password-manager title fallback"
+            );
+        }
+
+        // A sibling AXWebArea exposing an allowed https URL must NOT skip title fallback when another AXWebArea
+        // omitted AXURL (`unaddressed_web_area == true`).
+        assert!(
+            refused_window_checked(&safari, "K BIZ - Kasikornbank", &["https://notes.example/".to_string()], true)
+                .is_some(),
+            "unaddressed sibling AXWebArea bypassed title fallback"
+        );
+
+        // Safari Web Apps and Chrome PWAs count as browsers for title fallback.
+        let safari_pwa = App {
+            pid: 51,
+            name: "K BIZ".into(),
+            bundle: "com.apple.Safari.WebApp.1234-ABCD".into(),
+            path: "/Users/demo/Applications/K BIZ.app/Contents/MacOS/WebApp".into(),
+            mine: true,
+        };
+        let chrome_pwa = App {
+            pid: 52,
+            name: "1Password".into(),
+            bundle: "com.google.Chrome.app.abcdef".into(),
+            path: "/Users/demo/Applications/Chrome Apps.localized/1Password.app/Contents/MacOS/app_mode_loader".into(),
+            mine: true,
+        };
+        assert!(is_browser(&safari_pwa));
+        assert!(is_browser(&chrome_pwa));
+        assert!(refused_window(&safari_pwa, "K BIZ - Kasikornbank", &[]).is_some());
+        assert!(refused_window(&chrome_pwa, "1Password", &[]).is_some());
+
+        // Decomposed / reordered Unicode in Thai window titles normalizes via NFC before title matching
+        // (mai ek U+0E48 before sara uu U+0E39 -> NFC reorders to sara uu then mai ek).
+        assert_eq!(normalize_title("ก\u{0E48}\u{0E38}"), "ก\u{0E38}\u{0E48}");
+        assert!(refused_title("เข้าส\u{0E48}\u{0E39}ระบบผู้ขาย Shopee").is_some());
+
+        // Regional 1Password & Bitwarden EU/CA hosts are refused.
+        for regional in [
+            "https://my.1password.eu/",
+            "https://my.1password.ca/",
+            "https://bitwarden.eu/",
+            "https://id.bitwarden.eu/",
+            "https://vault.bitwarden.eu/",
+        ] {
+            assert!(refused_address(regional).is_some(), "regional vault host not refused: {regional}");
+        }
+
         for safe in [
             "Shopee Seller Centre",
             "Letter to the bank.rtf",
@@ -499,6 +612,8 @@ mod tests {
         };
         for (a, group_word) in [
             (app("1Password", "com.1password.1password", "/Applications/1Password.app/Contents/MacOS/1Password"), "password managers"),
+            (app("Helper", " com.1password.1password ", "/Applications/Helper.app/Contents/MacOS/Helper"), "password managers"),
+            (app("Helper", "", "C:\\Program Files\\1Password\\1Password.Exe"), "password managers"),
             (app("Helper", "com.1password.1password", "/Applications/Helper.app/Contents/MacOS/Helper"), "password managers"),
             (app("Bitwarden", "com.bitwarden.desktop", "/Applications/Bitwarden.app/Contents/MacOS/Bitwarden"), "password managers"),
             (app("KeePassXC", "org.keepassxc.keepassxc", "/Applications/KeePassXC.app/Contents/MacOS/KeePassXC"), "password managers"),
