@@ -45,6 +45,7 @@ import {
   type Provider,
   type SaveBoxResult,
 } from "../runtime/ownKey";
+import type { ChatLogHost, LocalChatAppendInput, LocalChatListResult, LocalChatReadResult, LocalChatStorageStatus, LocalChatSummary } from "../runtime/localChatLog";
 import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
 import { CORE_AGENTS, CORE_HELD_KEY, MOCK_PLAIN_CHAT_BASE, MockCore, readHeld } from "./mockCore";
@@ -301,6 +302,11 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   __manutMockCoreAway?: (session: string, events: ChatEvent[]) => void;
   /** e2e: the app's process starts again: what the core held in memory is gone, its files stay. Takes effect at the next load. */
   __manutMockCoreRestart?: () => void;
+  /** e2e (item 400): simulate local chat log states (unavailable on non-keychain OS, full chat, unreadable chat, or pre-seeded entries). */
+  __manutChatLogStatus?: LocalChatStorageStatus;
+  __manutChatLogFull?: string[];
+  __manutChatLogUnreadable?: string[];
+  __manutChatLogSeed?: Record<string, Record<string, unknown>[]>;
   /** e2e: the mock terminal helper (item 153f); none = the shell says nothing of one, as an older shell does */
   __manutMockDaemon?: MockDaemon;
   /** e2e: the shell asks at a quit (`daemon-quit-ask`): calls what listens, with how many terminals and agents run */
@@ -523,7 +529,7 @@ const MOCK_PAST_MSGS: Record<string, PastMsg[]> = {
 };
 
 /** Echoes typing, answers each line, ends on `exit` or Ctrl+D. Installed: claude, codex, omh. */
-export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
+export class MockHost implements SessionHost, BuddyHost, OwnKeyHost, ChatLogHost {
   readonly kind = "mock" as const;
   private next = 0;
   private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string }>();
@@ -1821,6 +1827,116 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   async ownKeyStop(id: number) {
     this.ownKeyRuns.get(id)?.forEach(clearTimeout);
     this.ownKeyRuns.delete(id);
+  }
+
+  // ---- Local chat log stand-in for browser/e2e tests (mirrors chat_log.rs) ----------------------------------------
+  private chatLogs = new Map<string, Record<string, unknown>[]>();
+  private chatLogSeeded = false;
+  private ensureChatLogSeed(): void {
+    if (this.chatLogSeeded) return;
+    this.chatLogSeeded = true;
+    const seed = this.g.__manutChatLogSeed;
+    if (!seed) return;
+    for (const [chat, entries] of Object.entries(seed)) {
+      this.chatLogs.set(chat, entries.map((e) => ({ ...e })));
+    }
+  }
+  async chatLogStatus(): Promise<LocalChatStorageStatus> {
+    return this.g.__manutChatLogStatus ?? "ready";
+  }
+  async chatLogAppend(input: LocalChatAppendInput): Promise<unknown> {
+    const status = this.g.__manutChatLogStatus ?? "ready";
+    if (status === "unavailable") throw new Error("unavailable");
+    if (status === "locked") throw new Error("keychain");
+    this.ensureChatLogSeed();
+    if (this.g.__manutChatLogFull?.includes(input.chat)) throw new Error("chat_full");
+    if (this.g.__manutChatLogUnreadable?.includes(input.chat)) throw new Error("corrupt");
+    const list = this.chatLogs.get(input.chat) ?? [];
+    const existing = list.find((e) => e.id === input.id);
+    if (existing) return existing;
+    const what =
+      input.what && typeof input.what === "object" && (input.what as { type?: unknown }).type === "message"
+        ? {
+            ...(input.what as { type: "message"; text: string; ended?: string }),
+            text: maskSecrets(String((input.what as { text?: unknown }).text ?? "")),
+          }
+        : input.what;
+    const entry: Record<string, unknown> = {
+      v: 1,
+      id: input.id,
+      chat: input.chat,
+      seq: list.length + 1,
+      at: input.at,
+      place: input.place,
+      by: input.by,
+      what,
+      ...(input.model ? { model: input.model } : {}),
+    };
+    list.push(entry);
+    this.chatLogs.set(input.chat, list);
+    return entry;
+  }
+  async chatLogRead(chat: string, beforeSeq?: number, limit = 50): Promise<LocalChatReadResult> {
+    const status = this.g.__manutChatLogStatus ?? "ready";
+    if (status === "unavailable") return { status: "unavailable" };
+    if (status === "locked") return { status: "locked" };
+    this.ensureChatLogSeed();
+    if (this.g.__manutChatLogUnreadable?.includes(chat)) return { status: "unreadable", reason: "corrupt" };
+    const list = this.chatLogs.get(chat) ?? [];
+    const filtered = beforeSeq !== undefined ? list.filter((e) => Number(e.seq) < beforeSeq) : list;
+    const page = filtered.slice(-Math.max(1, Math.min(200, limit)));
+    const firstSeq = page.length ? Number(page[0].seq) : 1;
+    return {
+      status: "ok",
+      entries: page.map((e) => ({ ...e })),
+      older: page.length && firstSeq > 1 ? firstSeq : null,
+      total: list.length,
+    };
+  }
+  async chatLogList(): Promise<LocalChatListResult> {
+    const status = this.g.__manutChatLogStatus ?? "ready";
+    if (status === "unavailable") return { status: "unavailable" };
+    if (status === "locked") return { status: "locked" };
+    this.ensureChatLogSeed();
+    const unreadableSet = new Set(this.g.__manutChatLogUnreadable ?? []);
+    const chats: LocalChatSummary[] = [];
+    for (const [chat, list] of this.chatLogs.entries()) {
+      if (unreadableSet.has(chat)) {
+        chats.push({ chat, started_at: 0, updated_at: 0, message_count: 0, preview: "", unreadable: true, cut_short: false });
+        continue;
+      }
+      if (!list.length) continue;
+      const first = list[0];
+      const last = list[list.length - 1];
+      const firstText = typeof (first.what as { text?: unknown } | undefined)?.text === "string" ? String((first.what as { text: string }).text) : "";
+      const lastType = (last.what as { type?: unknown } | undefined)?.type;
+      const lastBy = (last.by as { kind?: unknown } | undefined)?.kind;
+      const lastEnded = (last.what as { ended?: unknown } | undefined)?.ended;
+      chats.push({
+        chat,
+        started_at: Number(first.at ?? 0),
+        updated_at: Number(last.at ?? 0),
+        message_count: list.length,
+        preview: firstText.slice(0, 80),
+        unreadable: false,
+        cut_short: lastType === "message" && (lastBy === "owner" || lastEnded === "cut"),
+      });
+    }
+    for (const chat of unreadableSet) {
+      if (!this.chatLogs.has(chat)) {
+        chats.push({ chat, started_at: 0, updated_at: 0, message_count: 0, preview: "", unreadable: true, cut_short: false });
+      }
+    }
+    chats.sort((a, b) => b.updated_at - a.updated_at || a.chat.localeCompare(b.chat));
+    return { status: "ok", chats };
+  }
+  async chatLogDelete(chat: string): Promise<void> {
+    this.ensureChatLogSeed();
+    this.chatLogs.delete(chat);
+  }
+  async chatLogDeleteAll(): Promise<void> {
+    this.chatLogSeeded = true;
+    this.chatLogs.clear();
   }
 
   // ---- files: kept in memory under the same paths the shell would use ------------------------

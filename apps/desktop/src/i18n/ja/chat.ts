@@ -82,4 +82,12 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.suggest.stale": "この提案はもう最新ではありません。",
   "chat.suggest.unconfirmed": "仕事が始まったか確認できませんでした。もう一度試す前にチームを確認してください。",
   "chat.suggest.dismissFailed": "今は保存できませんでした。少し待ってからもう一度お試しください。",
+  "chat.cutShort": "この回答は途中で途切れました。",
+  "chat.notKeptHere": "このパソコンではまだチャットを保存できません。アプリを閉じるとこのチャットは消えます。",
+  "chat.localFull": "このチャットは上限の 32 MB に達しました。続けるには新しいチャットを始めてください。",
+  "chat.localChatsFull": "このパソコンにはすでに 500 件のチャットが保存されています。新しく始める前に 1 件削除してください。",
+  "chat.newChat": "新しいチャット",
+  "chat.localUnreadable": "このチャットを読み込めませんでした。ファイルが変更されたか、鍵が見つかりません。",
+  "chat.localWriteFailed": "このメッセージをこのパソコンに保存できませんでした。もう一度お試しください。",
+  "chat.localKeychainLocked": "このパソコンのキーチェーンがロックされています。このパソコンのチャットを読んだり保存したりするにはロックを解除してください。",
 };

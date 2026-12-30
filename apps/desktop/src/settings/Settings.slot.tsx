@@ -42,6 +42,7 @@ import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
 import { ConsentPage, consentOffered } from "../pages/ConsentPane";
 import { SecurityPage, securityOffered } from "../pages/SecurityPane";
 import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
+import { LocalChatsRows } from "./LocalChatsRows";
 import { DataPage } from "./DataPage";
 import { PlanPage } from "./PlanPage";
 import { WorkspaceDeletePage, WorkspaceRows, WS_DELETE_PAGE } from "./WorkspaceRows";
@@ -855,6 +856,8 @@ function GeneralPage() {
       <SignInGroup />
       {/* The account, and deleting it (item 124, App Review 5.1.1(v)): where the "You" row leads, so it is easy to find. */}
       <AccountRows />
+      {/* Chats saved on this computer (item 400): removes every file in ~/.manut/chats and its sealing key. */}
+      <LocalChatsRows />
       {/* Bringing over from ChatGPT (item 311): its chats into History, and what it remembers into what the team knows. */}
       <ChatgptRows />
       <div className="st-grp st-grp-lang">

@@ -34,11 +34,12 @@ import type {
   Provider,
   SaveBoxResult,
 } from "../runtime/ownKey";
+import type { ChatLogHost, LocalChatAppendInput, LocalChatListResult, LocalChatReadResult, LocalChatStorageStatus } from "../runtime/localChatLog";
 import type { BuddyLine } from "../runtime/mock/buddy";
 
 // ---- Tauri ----------------------------------------------------------------------------------
 
-export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
+export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost, ChatLogHost {
   readonly kind = "tauri" as const;
   readonly turnFiles: TurnFilesHost = tauriTurnFiles(async () => (await this.core()).invoke);
   /** The shell's command bridge (a test stands in for it by overriding this). */
@@ -331,6 +332,35 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   async ownKeyTryout(provider: Provider) {
     const { invoke } = await this.core();
     return invoke<import("../runtime/ownKey").ConnectionTryout>("own_key_tryout", { provider });
+  }
+  // ---- Local chat log on this computer (chat_log.rs): sealed per-chat JSONL, key stays in Rust -------------------
+  async chatLogStatus(): Promise<LocalChatStorageStatus> {
+    const { invoke } = await this.core();
+    return invoke<LocalChatStorageStatus>("chat_log_status");
+  }
+  async chatLogAppend(input: LocalChatAppendInput): Promise<unknown> {
+    const { invoke } = await this.core();
+    return invoke<unknown>("chat_log_append", { input });
+  }
+  async chatLogRead(chat: string, beforeSeq?: number, limit?: number): Promise<LocalChatReadResult> {
+    const { invoke } = await this.core();
+    return invoke<LocalChatReadResult>("chat_log_read", {
+      chat,
+      ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+  }
+  async chatLogList(): Promise<LocalChatListResult> {
+    const { invoke } = await this.core();
+    return invoke<LocalChatListResult>("chat_log_list");
+  }
+  async chatLogDelete(chat: string): Promise<void> {
+    const { invoke } = await this.core();
+    await invoke("chat_log_delete", { chat });
+  }
+  async chatLogDeleteAll(): Promise<void> {
+    const { invoke } = await this.core();
+    await invoke("chat_log_delete_all");
   }
   async saveFile(session: string, name: string, data: Uint8Array) {
     const { invoke } = await this.core();

@@ -1,4 +1,6 @@
 import "./chat.css";
+import "../threads/threads.css";
+import { useEffect, useRef, useState } from "react";
 import { Banner } from "@manut/ui-kit";
 import { asksIn, getStore, useStore } from "../state/store";
 import { Icon } from "../ui/icons";
@@ -6,8 +8,11 @@ import { Header } from "./parts/Header";
 import { Timeline } from "./parts/Timeline";
 import { Composer } from "./parts/Composer";
 import { promptsOf } from "./parts/promptHistory";
+import { wantedJump } from "./parts/jump";
 import { t } from "../i18n";
 import { answersOnSend, can, runtimeKind } from "../runtime";
+import { olderMessageWords } from "../threads/ShowOlderMessages";
+import { OLDER_IDLE, olderPress, type OlderUi } from "../pages/older";
 import { BuddyMayReach } from "../jobs/MayReach";
 import { AgentBoxAi, AgentBoxLevel, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
@@ -26,10 +31,92 @@ import { FreeGeminiPiiCard } from "./keyBox/FreeGeminiPiiCard";
 import { NoAiSetupButton } from "./keyBox/NoAiSetupButton";
 import { KeyLimitStopCard } from "./keyLimit/KeyLimitStopCard";
 import { RouteStatusBar } from "./RouteStatusBar";
+import { LocalChatBanners } from "./LocalChatBanners";
+import { MAIN_BUDDY_CHAT_ID } from "../runtime/localChatLog";
 import { useCharacters } from "../runtime/characters";
 import { picksTeamModel } from "./model/teamModel";
 import { ThreadChat } from "../threads/ThreadChat";
 import "./chatU3.css";
+
+/** The most pages read for one History hit in the main chat, matching `ShowOlderMessages`. */
+const MAIN_HIT_PAGES_MAX = 40;
+
+/** Show older at the top of a main chat whose runtime pages messages (local chats on this computer, item 400). */
+function ShowOlderMainMessages({ bot }: { bot: string }) {
+  const s = useStore();
+  const [ui, setUi] = useState<OlderUi>(OLDER_IDLE);
+  const mounted = useRef(true);
+  const btn = useRef<HTMLButtonElement | null>(null);
+  const wasFocused = useRef(false);
+  const hostTimeline = useRef<HTMLElement | null>(null);
+  const press = useRef<(() => Promise<void>) | null>(null);
+  press.current ??= olderPress({
+    ask: async () => {
+      const el = btn.current;
+      wasFocused.current = Boolean(el && typeof document !== "undefined" && document.activeElement === el);
+      hostTimeline.current = el?.closest<HTMLElement>('[data-testid="timeline"]') ?? null;
+      return getStore().actions.chatOlder(bot);
+    },
+    set: setUi,
+    after: () => undefined,
+    alive: () => mounted.current,
+  });
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const chat = s.chats[bot];
+  const hasOlder = Boolean(chat?.older);
+  // Reset any prior failed state across `chat.forget`/reopen or session changes so stale error UI never reappears.
+  useEffect(() => {
+    if (!hasOlder || !chat?.loaded) setUi(OLDER_IDLE);
+  }, [bot, chat?.loaded, hasOlder, chat?.sessionId]);
+  // When loading the last older page unmounts the focused Show older button, move focus to the timeline instead of body.
+  useEffect(() => {
+    if (!hasOlder && wasFocused.current) {
+      wasFocused.current = false;
+      const tl = hostTimeline.current;
+      if (tl && tl.isConnected && (document.activeElement === document.body || document.activeElement === null)) {
+        tl.focus({ preventScroll: true });
+      }
+    }
+  }, [hasOlder]);
+  const pages = useRef({ id: "", n: 0 });
+  useEffect(() => {
+    const id = wantedJump(bot);
+    if (!id || !chat?.loaded || !chat.older || ui.step !== "idle") return;
+    if (chat.items.some((it) => it.id === id)) return;
+    if (pages.current.id !== id) pages.current = { id, n: 0 };
+    if (pages.current.n >= MAIN_HIT_PAGES_MAX) return;
+    pages.current.n += 1;
+    void press.current?.();
+  }, [bot, chat?.loaded, chat?.older, chat?.items, ui.step]);
+  if (!hasOlder) return null;
+  const words = olderMessageWords(ui);
+  const reading = ui.step === "reading";
+  return (
+    <div className="th-older" data-testid="chat-older" data-state={ui.step} data-find-skip>
+      {words.line && (
+        <p role={words.alert ? "alert" : "status"} title={words.line} data-testid="chat-older-line">
+          {words.line}
+        </p>
+      )}
+      <button
+        ref={btn}
+        type="button"
+        className="th-older-btn"
+        aria-disabled={reading || undefined}
+        aria-busy={reading || undefined}
+        onClick={() => void press.current?.()}
+        data-testid="chat-older-show"
+      >
+        {words.button}
+      </button>
+    </div>
+  );
+}
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -93,6 +180,11 @@ export function Chat() {
             </Banner>
           </div>
         )}
+        <LocalChatBanners
+          botName={bot.name}
+          chatId={MAIN_BUDDY_CHAT_ID}
+          onNewChat={bot.host || bot.status === "offline" ? undefined : () => void s.newThreadWith(bot.name, "", false)}
+        />
         {/* a replay of words already in this chat (Regenerate, Try again) is not the next message the box's "Reply there" chip was set for:
             it goes without the chip, which stays for that message */}
         <Timeline
@@ -100,6 +192,7 @@ export function Chat() {
           answersOnSend={answersOnSend()}
           onRegenerate={(text) => void s.sendAway(bot.name, text)}
           onStop={() => void s.interrupt()}
+          before={<ShowOlderMainMessages key={bot.name} bot={bot.name} />}
           after={
             <>
               {bot.name === BUDDY && !helped && (

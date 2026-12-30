@@ -14,6 +14,7 @@ mod app_store;
 mod appimage;
 mod ask_tool;
 mod buddy_chat;
+mod chat_log;
 mod characters;
 mod claude_usage;
 mod terminal_status;
@@ -841,6 +842,72 @@ async fn shop_cache_seal_key(make: bool) -> Result<Option<String>, String> {
 #[tauri::command]
 async fn shop_cache_seal_key_clear() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(shop_cache_key::clear).await.map_err(|_| "keychain".to_string())?
+}
+
+/// Whether sealed local chat storage (`~/.manut/chats`) is available on this computer (`ready`, `unavailable`, or `locked`).
+/// Off the main thread because probing the macOS login keychain can block.
+#[tauri::command]
+async fn chat_log_status(webview: tauri::Webview) -> Result<chat_log::StorageStatus, String> {
+    remote_relay::main_only(&webview)?;
+    tauri::async_runtime::spawn_blocking(|| chat_log::status(&chat_log::KeychainStore))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Appends one `HistoryEntryV1` to `~/.manut/chats/<chat>.jsonl`, masking secrets before AES-256-GCM sealing.
+/// The sealing key never leaves Rust.
+#[tauri::command]
+async fn chat_log_append(webview: tauri::Webview, input: chat_log::AppendInput) -> Result<serde_json::Value, String> {
+    remote_relay::main_only(&webview)?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || chat_log::append(&home, &chat_log::KeychainStore, input))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Reads one page of `~/.manut/chats/<chat>.jsonl` oldest first (newest page when `before_seq` is omitted).
+#[tauri::command]
+async fn chat_log_read(
+    webview: tauri::Webview,
+    chat: String,
+    before_seq: Option<u64>,
+    limit: Option<usize>,
+) -> Result<chat_log::ReadResult, String> {
+    remote_relay::main_only(&webview)?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || chat_log::read_page(&home, &chat_log::KeychainStore, &chat, before_seq, limit))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Lists saved chats in `~/.manut/chats` (first and last line of each file only).
+#[tauri::command]
+async fn chat_log_list(webview: tauri::Webview) -> Result<chat_log::ListResult, String> {
+    remote_relay::main_only(&webview)?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || chat_log::list_chats(&home, &chat_log::KeychainStore))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Deletes one saved chat file (`~/.manut/chats/<chat>.jsonl`).
+#[tauri::command]
+async fn chat_log_delete(webview: tauri::Webview, chat: String) -> Result<(), String> {
+    remote_relay::main_only(&webview)?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || chat_log::delete_chat(&home, &chat))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Deletes every saved chat file in `~/.manut/chats` and deletes the sealing key from the keychain.
+#[tauri::command]
+async fn chat_log_delete_all(webview: tauri::Webview) -> Result<(), String> {
+    remote_relay::main_only(&webview)?;
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || chat_log::delete_all(&home, &chat_log::KeychainStore))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// What the keychain keeps for reaching this Mac from a phone (remote_keys.rs), as the page is given it: the relay key's
@@ -4299,6 +4366,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         shop_cache_clear,
         shop_cache_seal_key,
         shop_cache_seal_key_clear,
+        chat_log_status,
+        chat_log_append,
+        chat_log_read,
+        chat_log_list,
+        chat_log_delete,
+        chat_log_delete_all,
         remote_keys_read,
         remote_switch,
         remote_gate::remote_gate_admit,
