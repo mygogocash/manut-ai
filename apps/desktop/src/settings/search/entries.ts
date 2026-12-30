@@ -74,6 +74,8 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
       // the workspace the person owns (item 237u): shown only there, and only once no switch is on its way
       ...under("wsx.group", ["wsx.name"], ["wsx.delete", "wsx.deleteHint"]).map((e) => ({ ...e, when: ownsShown })),
       ...under("acct.group", ["acct.delete"]),
+      // chats saved on this computer (item 400)
+      ...under("lchat.group", ["lchat.deleteAll", "lchat.deleteAllHint"]),
       // bringing over from ChatGPT (item 311)
       ...under("gpt.group", ["gpt.importRow", "gpt.importHint"], ["gpt.memRow", "gpt.memHint"]),
       // the language row stands on its own, after the account (Appearance has a page of its own since item 326)

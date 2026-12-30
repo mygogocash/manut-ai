@@ -15,6 +15,7 @@
 //
 // On the key's road and the allowance's, Buddy answers in words only: the shell offers the model no tool, so nothing it says
 // acts, and nothing here opens an ask. Anything that acts stays on the roads that go through approval-core, as today.
+import type { HistoryModel } from "@manut/agent-events";
 import { isCharacterId } from "@manut/character-agents";
 import {
   CATALOG,
@@ -451,11 +452,25 @@ export function failureSaid(
 
 /** The most of a conversation sent with each message, counted in bytes as JSON writes them, newest kept. The shell refuses a
  *  request over 200 KB, and 150 KB leaves room for the system prompt and the JSON around the lines. */
-const SEND_BYTES = 150_000;
+export const SEND_BYTES = 150_000;
 const encoder = new TextEncoder();
 /** The bytes `text` takes inside a JSON string: a control character is six of them, so counting characters is not enough. */
 function jsonBytes(text: string): number {
   return encoder.encode(JSON.stringify(text)).length - 2;
+}
+
+/** Truncates `text` to at most `maxBytes` UTF-8 bytes without splitting surrogate pairs (matches Rust `validate_model`). */
+function trimUtf8Bytes(text: string, maxBytes: number): string {
+  if (encoder.encode(text).length <= maxBytes) return text;
+  let out = "";
+  let bytes = 0;
+  for (const ch of text) {
+    const len = encoder.encode(ch).length;
+    if (bytes + len > maxBytes) break;
+    out += ch;
+    bytes += len;
+  }
+  return out;
 }
 
 /** The conversation to send: what was said before, newest kept within `SEND_BYTES`, then the new message. It starts with the
@@ -507,7 +522,7 @@ const noop = () => {};
 export class KeyBuddy implements BuddyMind {
   private provider: Provider;
   private readonly running = new Map<string, { id: Promise<number>; out: BuddyOut | null }>();
-  private readonly connMeta = new Map<Provider, { model?: string; level?: ModelLevel; cloudBacked?: boolean }>();
+  private readonly connMeta = new Map<Provider, { provider?: Provider; model?: string; level?: ModelLevel; cloudBacked?: boolean }>();
   private readonly whoListeners = new Set<() => void>();
   private readonly boxListeners = new Set<() => void>();
 
@@ -521,8 +536,28 @@ export class KeyBuddy implements BuddyMind {
 
   private activeModelFor(provider: Provider): string {
     const meta = this.connMeta.get(provider);
-    if (meta?.model) return meta.model;
-    return providerModelForLevel(provider, meta?.level, this.catalog);
+    if (meta?.model?.trim()) return meta.model.trim();
+    return providerModelForLevel(meta?.provider?.trim() || provider, meta?.level, this.catalog);
+  }
+
+  private syncConnMeta(key: Provider, activeConn: ConnectionView): void {
+    const prev = this.connMeta.get(key);
+    const next = {
+      provider: activeConn.provider,
+      model: activeConn.model,
+      level: activeConn.level,
+      cloudBacked: activeConn.cloudBacked,
+    };
+    if (
+      prev?.provider !== next.provider ||
+      prev?.model !== next.model ||
+      prev?.level !== next.level ||
+      prev?.cloudBacked !== next.cloudBacked
+    ) {
+      this.connMeta.set(key, next);
+      for (const fn of [...this.whoListeners]) fn();
+      for (const fn of [...this.boxListeners]) fn();
+    }
   }
 
   /** Which provider's key answers. */
@@ -544,6 +579,35 @@ export class KeyBuddy implements BuddyMind {
       };
     }
     return { model: t("bai.who", { provider: name }), provider: this.provider };
+  }
+  async describeRoad(): Promise<{ real: boolean; model?: HistoryModel }> {
+    const key = this.provider;
+    // Best-effort refresh connMeta on every describeRoad() (matching send()) so local servers (ollama/lmstudio),
+    // Ollama Cloud (`cloudBacked: true`), model/level switches on turn 2+, and custom connectionIds never keep stale
+    // metadata. On error (`conns === null`), keep any cached connMeta intact without failing describeRoad().
+    const host = this.host();
+    if (host.ownKeyConnections) {
+      const conns = await host.ownKeyConnections().catch(() => null);
+      if (conns !== null) {
+        const activeConn =
+          conns.find((c) => c.id === key) ??
+          conns.find((c) => c.provider === key && c.kept);
+        if (activeConn) {
+          this.syncConnMeta(key, activeConn);
+        } else if (this.connMeta.delete(key)) {
+          for (const fn of [...this.whoListeners]) fn();
+          for (const fn of [...this.boxListeners]) fn();
+        }
+      }
+    }
+    const meta = this.connMeta.get(key);
+    const effectiveProvider = meta?.provider?.trim() || key.trim() || "unknown";
+    const spec = findProvider(effectiveProvider, this.catalog);
+    const road = spec?.local && !meta?.cloudBacked ? "this_computer" : "own_key";
+    const maker = trimUtf8Bytes(effectiveProvider, 64) || "unknown";
+    const rawName = this.activeModelFor(key).trim() || effectiveProvider;
+    const name = trimUtf8Bytes(rawName, 128) || maker;
+    return { real: true, model: { road, maker, name } };
   }
   onWho(fn: () => void): () => void {
     this.whoListeners.add(fn);
@@ -594,21 +658,7 @@ export class KeyBuddy implements BuddyMind {
             conns?.find((c) => c.provider === provider && c.kept);
         }
         if (activeConn) {
-          const prev = this.connMeta.get(provider);
-          const next = {
-            model: activeConn.model,
-            level: activeConn.level,
-            cloudBacked: activeConn.cloudBacked,
-          };
-          if (
-            prev?.model !== next.model ||
-            prev?.level !== next.level ||
-            prev?.cloudBacked !== next.cloudBacked
-          ) {
-            this.connMeta.set(provider, next);
-            for (const fn of [...this.whoListeners]) fn();
-            for (const fn of [...this.boxListeners]) fn();
-          }
+          this.syncConnMeta(provider, activeConn);
           activeModel = this.activeModelFor(provider);
         }
         if (mayBeGemini && activeConn?.provider === "gemini" && needsFreePrivacyGuard(activeConn)) {
@@ -792,6 +842,9 @@ export class SampleBuddy implements BuddyMind {
 
   who(): BuddyWho {
     return { model: t("bai.sampleWho"), provider: "sample" };
+  }
+  async describeRoad(): Promise<{ real: boolean; model?: HistoryModel }> {
+    return { real: false };
   }
   onWho(_fn: () => void): () => void {
     return noop;
@@ -985,6 +1038,15 @@ export class ChoosingBuddy implements BuddyMind {
 
   who(): BuddyWho {
     return this.road.who();
+  }
+  async describeRoad(key: string): Promise<{ real: boolean; model?: HistoryModel }> {
+    const road = await this.pick();
+    if (typeof road === "string" || road === null) return { real: false };
+    if (road.describeRoad) return road.describeRoad(key);
+    const w = road.who();
+    return w.provider && w.provider !== "sample"
+      ? { real: true, model: { road: "this_computer", maker: w.provider, name: w.model || w.provider } }
+      : { real: false };
   }
   onWho(fn: () => void): () => void {
     this.whoListeners.add(fn);

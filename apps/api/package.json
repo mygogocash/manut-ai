@@ -23,6 +23,7 @@
     "wrangler": "^4.173.1"
   },
   "dependencies": {
+    "@manut/agent-events": "workspace:*",
     "@manut/agent-prompts": "workspace:*",
     "@manut/approval-core": "workspace:*",
     "@manut/books": "workspace:*",

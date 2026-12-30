@@ -38,6 +38,7 @@ import { NoAiSetupButton } from "../chat/keyBox/NoAiSetupButton";
 import { KeyLimitStopCard } from "../chat/keyLimit/KeyLimitStopCard";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
+import { LocalChatBanners } from "../chat/LocalChatBanners";
 import { BUDDY } from "../lib/lead";
 import { chatRowActions, renameLineFor } from "../sidebar/chatActions";
 import { rowExtra } from "../sidebar/ChatList";
@@ -135,6 +136,11 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
             </Banner>
           </div>
         )}
+        <LocalChatBanners
+          botName={bot.name}
+          chatId={thread}
+          onNewChat={bot.host || bot.status === "offline" ? undefined : () => void s.newThreadWith(bot.name, "", false)}
+        />
         <Timeline
           bot={as}
           face={<Avatar bot={bot.name} size={ANSWER_FACE} />}
