@@ -66,7 +66,7 @@ const github = ({
       if (entry !== undefined) return entry;
       throw new Error(`unexpected jobs run ${jobsMatch[1]}`);
     }
-    const pullsMatch = /\/commits\/([0-9a-f]+)\/pulls$/.exec(path);
+    const pullsMatch = /\/commits\/([0-9a-f]+)\/pulls\?per_page=100$/.exec(path);
     if (pullsMatch) {
       const entry = pullsByCommit[pullsMatch[1]];
       if (entry instanceof Error) throw entry;
@@ -582,7 +582,11 @@ describe("ci.yml and this script agree", () => {
         assert.match(job.text, /\n {4}needs: changes\n/, "rust-macos-check waits for changes");
         assert.match(job.text, /\n {4}if: needs\.changes\.outputs\.rust_macos_check == 'true'\n/, "rust-macos-check reads rust_macos_check");
         assert.match(job.text, /\n {4}runs-on: macos-latest\n/, "rust-macos-check runs on macos-latest");
+        assert.match(job.text, /\n {4}permissions:\n {6}contents: read\n/, "rust-macos-check has contents: read");
+        assert.match(job.text, /\n {10}persist-credentials: false\n/, "rust-macos-check disables persisted checkout credentials");
         assert.match(job.text, /\n {10}save-if: false\n/, "rust-macos-check never writes the Rust cache");
+        assert.match(job.text, /- name: cargo check\n {8}working-directory: apps\/desktop\/src-tauri\n {8}env:\n {10}RUSTFLAGS: "-D warnings"\n {8}run: cargo check --locked\n/, "rust-macos-check runs cargo check --locked with -D warnings");
+        assert.match(job.text, /- name: cargo check --tests\n {8}working-directory: apps\/desktop\/src-tauri\n {8}env:\n {10}RUSTFLAGS: ""\n {8}run: cargo check --locked --tests\n/, "rust-macos-check runs cargo check --locked --tests");
         continue;
       }
       const condition = /\n {4}if: ([^\n]+)\n/.exec(job.text)?.[1] ?? "";
@@ -746,7 +750,14 @@ describe("Depot runner assignments (ticket 490)", () => {
     assert.equal(runner(warmJob), "macos-latest");
     assert.match(warmJob, /\n {10}persist-credentials: false\n/);
     assert.match(warmJob, /\n {10}save-if: \$\{\{ github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'\) \}\}\n/);
-    assert.match(warmJob, /\n {8}working-directory: apps\/desktop\/src-tauri\n {8}run: cargo check --locked --tests\n/);
+    // Must install the same pinned nextest binary as ci.yml and compile full test artifacts via nextest --no-run.
+    const nextestPin = /uses: (taiki-e\/install-action@[0-9a-f]{40})\b/.exec(job(ci, "rust"))?.[1];
+    assert.ok(nextestPin, "ci.yml rust pins taiki-e/install-action");
+    assert.ok(warmJob.includes(`uses: ${nextestPin}`), "warm-macos-cache uses matching taiki-e/install-action SHA");
+    assert.match(warmJob, /\n {10}tool: nextest@0\.9\.154\n/);
+    assert.match(warmJob, /\n {10}fallback: none\n/);
+    assert.match(warmJob, /- name: cargo check\n {8}working-directory: apps\/desktop\/src-tauri\n {8}env:\n {10}RUSTFLAGS: "-D warnings"\n {8}run: cargo check --locked\n/);
+    assert.match(warmJob, /- name: Warm debug Cargo and nextest cache\n {8}working-directory: apps\/desktop\/src-tauri\n {8}env:\n {10}RUSTFLAGS: ""\n {8}run: cargo nextest run --locked --no-run\n/);
     // All three Rust cache consumers share the exact same action SHA, shared-key, and workspaces layout.
     const cachePin = /uses: (Swatinem\/rust-cache@[0-9a-f]{40})\b/.exec(job(ci, "rust"))?.[1];
     assert.ok(cachePin, "ci.yml rust pins Swatinem/rust-cache");
@@ -862,6 +873,7 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
     id: 9001,
     head_sha: PR_HEAD,
     head_branch: "alpha",
+    head_repository: { full_name: REPO },
     event: "pull_request",
     conclusion: "success",
     pull_requests: [{ number: 1425 }],
@@ -984,11 +996,14 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
       ["non-main base", { pullsByCommit: { [HEAD]: [mergedReleasePr({ base: { ref: "alpha" } })] } }],
       ["fork head repo", { pullsByCommit: { [HEAD]: [mergedReleasePr({ head: { sha: PR_HEAD, ref: "alpha", repo: { full_name: "fork/manut-ai" } } })] } }],
       ["ambiguous multiple PRs", { pullsByCommit: { [HEAD]: [mergedReleasePr({ number: 1 }), mergedReleasePr({ number: 2 })] } }],
+      ["truncated /pulls page (100 items)", { pullsByCommit: { [HEAD]: [mergedReleasePr(), ...Array.from({ length: 99 }, (_, i) => mergedReleasePr({ number: 2000 + i, merge_commit_sha: "d".repeat(40) }))] } }],
       ["prDiff non-empty files", { changedBy: { [PR_HEAD]: files("docs/plan.md") }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] } }],
       ["prDiff not sameTree", { changedBy: { [PR_HEAD]: [] }, sameTrees: [], pullsByCommit: { [HEAD]: [mergedReleasePr()] } }],
       ["prDiff not ahead", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], statuses: { [PR_HEAD]: "diverged" }, pullsByCommit: { [HEAD]: [mergedReleasePr()] } }],
       ["run wrong event", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun({ event: "push" })] } }],
       ["run wrong conclusion", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun({ conclusion: "failure" })] } }],
+      ["run missing head_repository", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun({ head_repository: undefined })] } }],
+      ["run fork head_repository", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun({ head_repository: { full_name: "fork/manut-ai" } })] } }],
       ["run unbound branch and PR", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun({ head_branch: "other", pull_requests: [{ number: 999 }] })] } }],
       ["missing CI result job", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun()] }, jobsByRunId: { 9001: allRustJobs() } }],
       ["duplicate CI result job", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun()] }, jobsByRunId: { 9001: releasePrJobs([{ name: "CI result", status: "completed", conclusion: "success" }]) } }],
@@ -1010,11 +1025,14 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
     }
   });
 
-  it("forces full macOS Rust legs on main push when own.files touches Cargo.lock, rust-toolchain.toml, or is truncated, even if Path 1 or Path 2 matches", async () => {
+  it("forces full macOS Rust legs on main push when own.files touches cache-defining Rust files or is truncated, even if Path 1 or Path 2 matches", async () => {
     const many = Array.from({ length: MOST_FILES }, (_, i) => ({ filename: `docs/note-${i}.md` }));
     for (const [label, ownFiles] of [
       ["Cargo.lock via Path 2 (no closer)", files("apps/desktop/src-tauri/Cargo.lock")],
+      ["Cargo.toml via Path 2 (no closer)", files("apps/desktop/src-tauri/Cargo.toml")],
+      [".cargo/config.toml via Path 2 (no closer)", files("apps/desktop/src-tauri/.cargo/config.toml")],
       ["rust-toolchain.toml via Path 2 (no closer)", files("rust-toolchain.toml")],
+      ["rust-toolchain via Path 2 (no closer)", files("rust-toolchain")],
       ["renamed Cargo.lock via Path 2 (no closer)", [{ filename: "docs/plan.md", previous_filename: "apps/desktop/src-tauri/Cargo.lock" }]],
       ["truncated own.files >= MOST_FILES via Path 2", many],
     ]) {
@@ -1047,7 +1065,13 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
     assert.equal(nonArrayRes.areas.rust, true);
 
     // Also when closerPoint matched with empty diff.files (Path 1 or Path 2)
-    for (const file of ["apps/desktop/src-tauri/Cargo.lock", "rust-toolchain.toml"]) {
+    for (const file of [
+      "apps/desktop/src-tauri/Cargo.lock",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "apps/desktop/src-tauri/.cargo/config.toml",
+      "rust-toolchain.toml",
+      "rust-toolchain",
+    ]) {
       const mock = github({
         changed: files(file),
         changedBy: { [PR_HEAD]: [] },
@@ -1059,6 +1083,23 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
       assert.deepEqual(on(areas), ["rust"], file);
       assert.match(why, /refreshes the macOS Rust cache/, file);
     }
+  });
+
+  it("validates commit SHAs before any /compare/ request on push or workflow_dispatch", async () => {
+    const badHead = github({ green: BASE });
+    const badHeadRes = await decide({ event: "push", repository: REPO, sha: "../bad?x=1", branch: "alpha" }, {}, badHead.api);
+    assert.deepEqual(on(badHeadRes.areas), every);
+    assert.deepEqual(badHead.asked, []);
+
+    const badBase = github({ own: [["push", "../badbase"]] });
+    const badBaseRes = await decide({ event: "push", repository: REPO, sha: HEAD, branch: "alpha" }, {}, badBase.api);
+    assert.deepEqual(on(badBaseRes.areas), every);
+    assert.ok(!badBase.asked.some((path) => path.includes("/compare/")), badBase.asked.join("\n"));
+
+    const badStart = github({ green: null, elsewhere: [["main", "../badstart", "push", "success"]] });
+    const badStartRes = await decide({ event: "workflow_dispatch", repository: REPO, sha: HEAD, branch: "feat/x" }, {}, badStart.api);
+    assert.deepEqual(on(badStartRes.areas), every);
+    assert.ok(!badStart.asked.some((path) => path.includes("/compare/")), badStart.asked.join("\n"));
   });
 });
 
@@ -1072,9 +1113,11 @@ describe("targeted rust-macos-check (ready-for-review PRs and manual runs only)"
     },
   });
 
-  it("matches eligibility strictly: ready-for-review non-main PRs and Linux-only workflow_dispatch only (never drafts, pushes, or main PRs)", () => {
+  it("matches eligibility strictly: ready-for-review non-main PRs (draft === false) and Linux-only workflow_dispatch only", () => {
     assert.equal(canRunRustMacosCheck(prRun, readyPr("alpha")), true);
     assert.equal(canRunRustMacosCheck(prRun, { pull_request: { ...readyPr("alpha").pull_request, draft: true } }), false);
+    assert.equal(canRunRustMacosCheck(prRun, { pull_request: { ...readyPr("alpha").pull_request, draft: undefined } }), false);
+    assert.equal(canRunRustMacosCheck(prRun, { pull_request: { ...readyPr("alpha").pull_request, draft: "false" } }), false);
     assert.equal(canRunRustMacosCheck(prRun, readyPr("main")), false);
     assert.equal(canRunRustMacosCheck({ event: "workflow_dispatch", repository: REPO, sha: HEAD, branch: "feat/x" }, {}), true);
     assert.equal(canRunRustMacosCheck({ event: "workflow_dispatch", repository: REPO, sha: HEAD, branch: "alpha" }, {}), true);
@@ -1085,17 +1128,20 @@ describe("targeted rust-macos-check (ready-for-review PRs and manual runs only)"
     assert.equal(canRunRustMacosCheck({ event: "schedule", repository: REPO, sha: HEAD, branch: "alpha" }, {}), false);
   });
 
-  it("triggers on macOS-facing Rust patches, omitted patches, build/config/plist/included-data files, and >= MOST_FILES", () => {
+  it("triggers on macOS-facing Rust patches, renamed .rs files, omitted patches, build/config/plist/included-data files, and >= MOST_FILES", () => {
     for (const path of [
       "apps/desktop/src-tauri/Cargo.toml",
       "apps/desktop/src-tauri/Cargo.lock",
+      "apps/desktop/src-tauri/.cargo/config.toml",
       "apps/desktop/src-tauri/build.rs",
       "apps/desktop/src-tauri/tauri.conf.json",
+      "apps/desktop/src-tauri/tauri.appstore.conf.json",
       "apps/desktop/src-tauri/Info.plist",
       "apps/desktop/src-tauri/Entitlements.plist",
       "packages/mask-secrets/src/secrets.json",
       "packages/approval-core/test/cases.json",
       "rust-toolchain.toml",
+      "rust-toolchain",
     ]) {
       assert.equal(needsRustMacosCheck([{ filename: path, patch: "@@ -1 +1 @@\n+x" }]), true, path);
     }
@@ -1112,6 +1158,10 @@ describe("targeted rust-macos-check (ready-for-review PRs and manual runs only)"
     ]) {
       assert.equal(needsRustMacosCheck([{ filename: "apps/desktop/src-tauri/src/computer/capture.rs", patch: `@@ -1 +1 @@\n+${snippet}` }]), true, snippet);
     }
+    // Renamed .rs (via previous_filename) is inspected just like filename
+    assert.equal(needsRustMacosCheck([{ filename: "docs/archived.txt", previous_filename: "apps/desktop/src-tauri/src/mac.rs", patch: '@@ -1 +1 @@\n-#[cfg(target_os = "macos")]' }]), true);
+    assert.equal(needsRustMacosCheck([{ filename: "docs/archived.txt", previous_filename: "apps/desktop/src-tauri/src/mac.rs" }]), true);
+    assert.equal(needsRustMacosCheck([{ filename: "docs/archived.txt", previous_filename: "apps/desktop/src-tauri/src/plain.rs", patch: "@@ -1 +1 @@\n-let x = 1;" }]), false);
     // Omitted or empty patch on a desktop .rs file fails closed
     assert.equal(needsRustMacosCheck([{ filename: "apps/desktop/src-tauri/src/lib.rs" }]), true);
     assert.equal(needsRustMacosCheck([{ filename: "apps/desktop/src-tauri/src/lib.rs", patch: "" }]), true);
@@ -1125,7 +1175,7 @@ describe("targeted rust-macos-check (ready-for-review PRs and manual runs only)"
     assert.equal(needsRustMacosCheck([{ filename: "package.json", patch: "@@ -1 +1 @@\n+{}" }]), false);
   });
 
-  it("enables rust_macos_check on ready-for-review PRs and manual runs touching macOS Rust, and never on Draft PRs or pushes", async () => {
+  it("enables rust_macos_check on ready-for-review PRs and manual runs touching macOS Rust (incl. alpha own.files), and never on Draft PRs or pushes", async () => {
     const macCapture = [{ filename: "apps/desktop/src-tauri/src/computer/capture.rs", patch: '@@ -1 +1 @@\n+extern "C" fn cg_cb() {}' }];
     const plainRust = [{ filename: "apps/desktop/src-tauri/src/lane.rs", patch: "@@ -1 +1 @@\n+let x = 1;" }];
 
@@ -1161,6 +1211,21 @@ describe("targeted rust-macos-check (ready-for-review PRs and manual runs only)"
     assert.equal(dispatchFeat.rustMacosCheck, true);
     const dispatchMain = await decide({ event: "workflow_dispatch", repository: REPO, sha: HEAD, branch: "main" }, {}, github({ changed: macCapture }).api);
     assert.equal(dispatchMain.rustMacosCheck, false);
+
+    // workflow_dispatch on alpha hitting closerPoint (empty diff.files) while own.files carries macOS Rust -> true via own.files
+    const ITEM = "c".repeat(40);
+    const dispatchAlphaOwn = await decide(
+      { event: "workflow_dispatch", repository: REPO, sha: HEAD, branch: "alpha" },
+      {},
+      github({
+        changed: macCapture,
+        changedBy: { [ITEM]: [] },
+        sameTrees: [ITEM],
+        elsewhere: [["feat/mac", ITEM, "workflow_dispatch", "success", 7001]],
+      }).api,
+    );
+    assert.deepEqual(on(dispatchAlphaOwn.areas), ["rust"]);
+    assert.equal(dispatchAlphaOwn.rustMacosCheck, true);
 
     // push to alpha -> false (alpha pushes fast-gate Linux only)
     const pushAlpha = await decide({ event: "push", repository: REPO, sha: HEAD, branch: "alpha" }, {}, github({ changed: macCapture }).api);

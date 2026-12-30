@@ -98,7 +98,13 @@ export function rustLegs(run, payload) {
 
 const RUST_JOB_NAMES = RUST_LEGS.map((leg) => `Desktop Rust (${leg.label})`);
 const RELEASE_PR_JOB_NAMES = ["CI result", ...RUST_JOB_NAMES];
-const MACOS_CACHE_FILES = new Set(["apps/desktop/src-tauri/Cargo.lock", "rust-toolchain.toml"]);
+const MACOS_CACHE_FILES = new Set([
+  "apps/desktop/src-tauri/Cargo.lock",
+  "apps/desktop/src-tauri/Cargo.toml",
+  "apps/desktop/src-tauri/.cargo/config.toml",
+  "rust-toolchain.toml",
+  "rust-toolchain",
+]);
 const MACOS_RUST_PATCH = /(target_os\s*=\s*"macos"|target_vendor\s*=\s*"apple"|extern\s+"C(?:-unwind)?"|objc2|core[-_]foundation|security[-_]framework)/;
 
 function pathsOf(files) {
@@ -106,11 +112,13 @@ function pathsOf(files) {
 }
 
 function isMacosRustTriggerPath(path) {
-  if (path === "rust-toolchain.toml") return true;
+  if (path === "rust-toolchain.toml" || path === "rust-toolchain") return true;
   if (path === "apps/desktop/src-tauri/Cargo.toml" ||
       path === "apps/desktop/src-tauri/Cargo.lock" ||
+      path === "apps/desktop/src-tauri/.cargo/config.toml" ||
       path === "apps/desktop/src-tauri/build.rs" ||
-      path === "apps/desktop/src-tauri/tauri.conf.json") return true;
+      path === "apps/desktop/src-tauri/tauri.conf.json" ||
+      path === "apps/desktop/src-tauri/tauri.appstore.conf.json") return true;
   if (path.startsWith("apps/desktop/src-tauri/") && path.endsWith(".plist")) return true;
   if (path.startsWith("packages/mask-secrets/") || path === "packages/approval-core/test/cases.json") return true;
   return false;
@@ -121,13 +129,13 @@ function isDesktopRustSource(path) {
 }
 
 /** Whether a run is eligible for the targeted macOS compile check (`rust-macos-check`): ready-for-review pull requests
- *  into non-main branches (`draft !== true`) and manual runs (`workflow_dispatch`) whose Rust matrix runs Linux alone.
- *  Draft pull requests never trigger macOS runners here. */
+ *  into non-main branches (`draft === false`) and manual runs (`workflow_dispatch`) whose Rust matrix runs Linux alone.
+ *  Draft pull requests and payloads without an explicit `draft === false` never trigger macOS runners here. */
 export function canRunRustMacosCheck(run, payload) {
   if (rustLegs(run, payload).some((leg) => leg.os === "macos-latest")) return false;
   if (run.event === "pull_request") {
     const pr = payload?.pull_request;
-    if (!pr || pr.base?.ref === "main" || pr.draft === true) return false;
+    if (!pr || pr.base?.ref === "main" || pr.draft !== false) return false;
     return true;
   }
   return run.event === "workflow_dispatch";
@@ -283,6 +291,7 @@ export async function decide(run, payload, api) {
       base = pr.base.sha;
       head = pr.head.sha;
     } else if (CHECKED.has(run.event)) {
+      if (!COMMIT.test(head ?? "")) return all("this run's commit could not be read");
       // A run started by hand is measured as a push is (item 299b): it is how a helper's branch and the merge queue's front
       // entry are checked now that their pushes start no run, and measuring it keeps a docs-only item to a few jobs.
       const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?branch=${encodeURIComponent(run.branch)}&status=success&per_page=${OWN_RUNS_READ}`);
@@ -291,6 +300,8 @@ export async function decide(run, payload, api) {
         const start = await startingPoint(run, api);
         if (typeof start === "string") return all(start);
         ({ base, diff: known, from } = start);
+      } else if (!COMMIT.test(base)) {
+        return all("the last green commit could not be read");
       } else if (base === head) return all("this commit is the one CI last passed on, and it was asked for again");
       else if (integrates(run.branch)) {
         known = await api(`/repos/${run.repository}/compare/${base}...${head}`);
@@ -303,6 +314,9 @@ export async function decide(run, payload, api) {
       }
     } else {
       return all(`it was started as ${run.event}`);
+    }
+    if (!known && (!COMMIT.test(base ?? "") || !COMMIT.test(head ?? ""))) {
+      return all("the commits to compare could not be read");
     }
     const diff = known ?? await api(`/repos/${run.repository}/compare/${base}...${head}`);
     if (diff?.status !== "ahead") return all(`${head.slice(0, 7)} does not simply follow ${base.slice(0, 7)} (history was rewritten or merged back)`);
@@ -322,7 +336,7 @@ export async function decide(run, payload, api) {
           return {
             areas: only("rust"),
             rustMacosCheck: false,
-            why: `Runs rust: ${head.slice(0, 7)} has the very tree of ${prVerified.headSha.slice(0, 7)}, checked by pull request #${prVerified.prNumber} into main (CI result and every Rust leg passed), and Rust still runs because Cargo.lock or rust-toolchain.toml may have changed since ${ownBase.slice(0, 7)} to refresh the macOS Rust cache.`,
+            why: `Runs rust: ${head.slice(0, 7)} has the very tree of ${prVerified.headSha.slice(0, 7)}, checked by pull request #${prVerified.prNumber} into main (CI result and every Rust leg passed), and Rust still runs because Cargo.lock, Cargo.toml, .cargo/config.toml, or rust-toolchain may have changed since ${ownBase.slice(0, 7)} to refresh the macOS Rust cache.`,
           };
         }
         return {
@@ -349,7 +363,7 @@ export async function decide(run, payload, api) {
       const ownRustChanged = !Array.isArray(ownFiles) || ownFiles.length >= MOST_FILES || areasOf(ownPaths).rust;
       if (isMainPush && unchanged && sameTree(diff, head) && needsMacosCacheRefresh(own)) {
         areas.rust = true;
-        rustSinceOwn = ` Rust runs too: Cargo.lock or rust-toolchain.toml may have changed since ${ownBase.slice(0, 7)}, so main refreshes the macOS Rust cache.`;
+        rustSinceOwn = ` Rust runs too: Cargo.lock, Cargo.toml, .cargo/config.toml, or rust-toolchain may have changed since ${ownBase.slice(0, 7)}, so main refreshes the macOS Rust cache.`;
       } else if (ownRustChanged) {
         let alreadyVerifiedAllRustLegs = false;
         if (isMainPush && unchanged && sameTree(diff, head)) {
@@ -419,8 +433,8 @@ async function runCheckedJobs(repository, runId, requiredNames, api) {
 async function verifiedReleasePrTree(run, api) {
   if (run.event !== "push" || run.branch !== "main" || !COMMIT.test(run.sha)) return null;
   try {
-    const pulls = await api(`/repos/${run.repository}/commits/${run.sha}/pulls`);
-    if (!Array.isArray(pulls)) return null;
+    const pulls = await api(`/repos/${run.repository}/commits/${run.sha}/pulls?per_page=100`);
+    if (!Array.isArray(pulls) || pulls.length >= 100) return null;
     const matching = pulls.filter((pr) =>
       pr?.state === "closed" &&
       typeof pr?.merged_at === "string" && pr.merged_at.length > 0 &&
@@ -442,6 +456,7 @@ async function verifiedReleasePrTree(run, api) {
     const prRef = typeof pr.head?.ref === "string" && pr.head.ref.length > 0 ? pr.head.ref : null;
     const candidates = (Array.isArray(list?.workflow_runs) ? list.workflow_runs : []).filter((each) => {
       if (each?.head_sha !== prHead || each?.conclusion !== "success" || each?.event !== "pull_request") return false;
+      if (each?.head_repository?.full_name !== run.repository) return false;
       const matchesBranch = prRef !== null && each?.head_branch === prRef;
       const matchesPrNumber = Array.isArray(each?.pull_requests) && each.pull_requests.some((item) => item?.number === pr.number);
       return matchesBranch || matchesPrNumber;
@@ -465,12 +480,13 @@ async function verifiedReleasePrTree(run, api) {
  */
 async function startingPoint(run, api) {
   const none = `CI has not passed on ${run.branch} yet`;
+  if (!COMMIT.test(run.sha ?? "")) return "this run's commit could not be read";
   const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?status=success&per_page=${GREEN_RUNS_READ}`);
   const seen = new Set();
   const candidates = [];
   for (const each of checkedRuns(green)) {
     const sha = each?.head_sha;
-    if (typeof sha !== "string" || seen.has(sha) || !integrates(each?.head_branch ?? "") || each.head_branch === run.branch) continue;
+    if (typeof sha !== "string" || !COMMIT.test(sha) || seen.has(sha) || !integrates(each?.head_branch ?? "") || each.head_branch === run.branch) continue;
     seen.add(sha);
     candidates.push({ sha, branch: each.head_branch });
   }
@@ -498,7 +514,7 @@ async function startingPoint(run, api) {
  * @returns {Promise<null | { base: string, diff: any, from: string, fromBranch: string, fromRunId: number, fromEvent: string }>}
  */
 async function closerPoint(run, own, ownDiff, api) {
-  if (!Array.isArray(ownDiff.files) || ownDiff.files.length === 0) return null;
+  if (!COMMIT.test(run.sha ?? "") || !Array.isArray(ownDiff.files) || ownDiff.files.length === 0) return null;
   const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?status=success&per_page=${GREEN_RUNS_READ}`);
   const seen = new Set([own, run.sha]);
   const candidates = [];

@@ -1,7 +1,9 @@
 # Warms the main-scoped macOS debug Rust cache on a weekly off-peak schedule and on manual dispatch from main.
 # Pull requests and alpha pushes no longer save a macOS debug cache, and main pushes skip redundant macOS Rust runs
-# when the release pull request already verified the exact tree (unless Cargo.lock or rust-toolchain.toml changed).
-# Keeping this dedicated workflow on main prevents GitHub's 7-day cache expiration from leaving PRs and releases cold.
+# when the release pull request already verified the exact tree (unless Cargo.lock, Cargo.toml, .cargo/config.toml,
+# or the Rust toolchain pin changed). Keeping this dedicated workflow on main prevents GitHub's 7-day cache
+# expiration from leaving PRs and releases cold, and compiling test binaries via cargo-nextest --no-run populates full
+# .rlib and test artifacts matching ci.yml's rust job rather than metadata-only .rmeta files.
 name: Warm macOS Rust cache
 
 on:
@@ -40,6 +42,18 @@ jobs:
           shared-key: desktop-rust
           workspaces: apps/desktop/src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-      - name: Warm debug Cargo cache
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
+        with:
+          tool: nextest@0.9.154
+          fallback: none
+      - name: cargo check
         working-directory: apps/desktop/src-tauri
-        run: cargo check --locked --tests
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo check --locked
+      - name: Warm debug Cargo and nextest cache
+        working-directory: apps/desktop/src-tauri
+        env:
+          RUSTFLAGS: ""
+        run: cargo nextest run --locked --no-run
