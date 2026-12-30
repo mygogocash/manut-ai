@@ -14,8 +14,10 @@ import { HomeScreen } from "./HomeScreen";
 import type { MobileHomeContext } from "./chatHomeModel";
 import { whenText } from "@manut/format";
 import type { Brief } from "../../cloud/brief";
+import { teamHomeWordsFor } from "../../strings/teamHome";
 import { briefCard, deckOf, greetName, leadWith, needsCardOf, needsTarget, partOfDay, type CardGo } from "./model";
 import { macSources, type MacExtra } from "./sources";
+import { phoneNeedsItems, phoneTeamNews, phoneTeamRows } from "./teamHomeModel";
 
 export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed, cloudNeeds, cloudUnread = false, brief, openFeed, workspaceContext }: {
   s: MobileStrings;
@@ -45,17 +47,50 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
 }) {
   const { userName } = useMobileHost();
   const m = s.mac;
+  const teamWords = teamHomeWordsFor(s.locale);
+  const formatTime = (ms: number) => whenText(s, new Date(ms).toISOString(), now);
   const needs = needsCardOf(chats);
   const cloud = cloudNeeds && cloudNeeds.count > 0 ? cloudNeeds : null;
   const clear = allClear(machines, chats) && cloud === null && !cloudUnread;
   const lead = brief ? briefCard(brief.card, { title: words["phone.brief"], dismiss: words["phone.briefDismiss"] }, whenText(s, new Date(brief.card.at).toISOString(), now), brief.dismiss, { kind: "feed" }) : null;
   const deck = leadWith(lead, deckOf<MacExtra>(macSources(s, words), { chats, now, multi, extra: { machines } }));
+  const teamRows = phoneTeamRows({
+    machines,
+    chats,
+    multi,
+    settled,
+    now,
+    words: teamWords,
+    formatTime,
+    cloudNeeds: cloud,
+    cloudUnread,
+    cloudBriefTitle: brief ? words["phone.brief"] : null,
+  });
+  const totalWaiting = (needs?.count ?? 0) + (cloud?.count ?? 0);
+  const teamNews = phoneTeamNews({
+    machines,
+    chats,
+    rows: teamRows,
+    settled,
+    waitingCount: totalWaiting,
+    cloudUnread,
+    helping: workspaceContext?.scope.role === "helper",
+  });
+  const needsSurface = phoneNeedsItems({
+    chats,
+    cloudNeeds: cloud,
+    words: teamWords,
+    formatTime,
+  });
+  const firstNeed = needsSurface.items[0] ?? null;
   const byId = new Map(chats.map((c) => [`${c.host}\n${c.row.chat}`, c]));
   // A card opens its chat on top of Home with its approval as a sheet again, even one closed before (Back returns here); a
   // chat that has gone from the list since the card was drawn opens nothing.
   const open = (to: NonNullable<CardGo>) => {
     if (to.kind === "more") return go({ kind: "more" });
     if (to.kind === "feed") return openFeed?.();
+    if (to.kind === "manut") return go({ kind: "manut" });
+    if (to.kind === "needs") return go({ kind: "needs" });
     const chat = byId.get(`${to.place.host}\n${to.place.chat}`);
     if (chat) go({ kind: "chat", place: placeOf(chat) }, true);
   };
@@ -66,7 +101,12 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
       name={greetName(userName)}
       needs={
         needs || cloud
-          ? { count: (needs?.count ?? 0) + (cloud?.count ?? 0), title: needs ? needs.oldest.row.title : cloud!.title }
+          ? {
+              count: totalWaiting,
+              title: needs ? needs.oldest.row.title : cloud!.title,
+              face: firstNeed?.face ?? null,
+              who: firstNeed?.who ?? null,
+            }
           : null
       }
       // A Mac's ask opens its chat with its sheet, as before; with only the workspace's waiting, the Manut tab, where they are.
@@ -74,6 +114,12 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
       clear={clear}
       deck={deck}
       open={open}
+      teamWords={teamWords}
+      teamNews={teamNews}
+      teamRows={teamRows}
+      needsItems={needsSurface.items}
+      needsTotal={needsSurface.total}
+      onSeeAllNeeds={() => go({ kind: "needs" })}
       loading={
         // A phone with no Mac (signed in to the cloud only) has no Mac chats to promise.
         machines.entries.length === 0 ? null : clear && chats.length === 0 ? (

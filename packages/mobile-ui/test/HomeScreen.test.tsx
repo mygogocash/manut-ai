@@ -8,6 +8,7 @@ import { MobileHostProvider } from "../src/host";
 import { chatsOf } from "../src/frame/model";
 import { HomeComposer } from "../src/screens/home";
 import { PhoneHome } from "../src/screens/home/PhoneHome";
+import { TEAM_HOME_WORDS } from "../src/strings/teamHome";
 import { phoneStrings, phoneWords } from "./words";
 
 const s = phoneStrings();
@@ -104,11 +105,11 @@ describe("focus when a part of Home goes (CodeRabbit on #889)", () => {
 });
 
 describe("the greeting", () => {
-  it("says good morning, afternoon or evening for the hour, with a line asking what to work on", () => {
+  it("says good morning, afternoon or evening for the hour, with the team news sentence under it", () => {
     home(machinesOf(view()), { now: Date.parse("2026-12-05T03:00:00Z") });
-    // The device's own zone decides which word; the line under it is always there.
+    // The device's own zone decides which word; the team news sentence stands under it (item 387a Part 1).
     expect(screen.getByTestId("home-greeting").textContent).toMatch(/^Good (morning|afternoon|evening)$/);
-    expect(screen.getByText(f["phone.homeAsk"])).toBeTruthy();
+    expect(screen.getByTestId("home-news").textContent).toContain(TEAM_HOME_WORDS.en.news.nothing);
   });
 
   it("adds the name only when the host knows it", () => {
@@ -126,7 +127,7 @@ describe("the Needs you card", () => {
   it("is not there when nothing waits, and Home says so", () => {
     home(machinesOf(view({ chats: [row("a", "working", 5)] })));
     expect(screen.queryByTestId("phone-home-needs")).toBeNull();
-    expect(screen.getByTestId("home-clear").textContent).toBe(f["phone.allClear"]);
+    expect(screen.getByTestId("home-clear").textContent).toBe(TEAM_HOME_WORDS.en.news.nothing);
   });
 
   it("is one button with the count and the oldest ask's line, above the greeting", () => {

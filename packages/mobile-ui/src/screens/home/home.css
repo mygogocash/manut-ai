@@ -36,6 +36,227 @@
 .hs-needs-head {
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+.hs-needs-who {
+  color: var(--mut);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+/* Team-first Home (item 387a Part 1): news sentence, Needs a yes rows, and Team chat list. Flat rules, kit tokens only. */
+.hs-news {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-15);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.hs-news-way {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.hs-news-way.hs-news-waits {
+  color: var(--aui-warning);
+}
+.hs-news-way:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+  border-radius: var(--rad-xs);
+}
+.hs-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+.hs-section-title {
+  margin: 0;
+}
+.hs-see-all {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--rad);
+  background: transparent;
+  color: var(--mut);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.5;
+  transition: background-color var(--tr-hover), color var(--tr-hover);
+}
+.hs-see-all:hover {
+  background: var(--hov);
+  color: var(--ink);
+}
+.hs-see-all:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.hs-needs-surface,
+.hs-team {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.hs-needs-list,
+.hs-team-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+  overflow: hidden;
+}
+.hs-needs-item,
+.hs-team-item {
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+.hs-needs-item:first-child,
+.hs-team-item:first-child {
+  border-top: 0;
+}
+.hs-needs-row,
+.hs-team-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  transition: background-color var(--tr-hover);
+}
+.hs-needs-row:active,
+.hs-team-row:active {
+  background: var(--hov);
+}
+.hs-needs-row:focus-visible,
+.hs-team-row:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+.hs-team-static:active {
+  background: transparent;
+}
+.hs-needs-main,
+.hs-team-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hs-needs-title {
+  color: var(--ink);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.hs-needs-sub {
+  color: var(--mut);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.hs-needs-look {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.5;
+}
+.hs-team-asof {
+  color: var(--mut);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+.hs-team-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.hs-team-name {
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hs-team-time {
+  flex: none;
+  color: var(--mut);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.hs-team-bottom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.hs-team-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.hs-team-dot.work {
+  background: var(--blue);
+}
+.hs-team-dot.wait {
+  background: var(--aui-amber);
+}
+.hs-team-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--mut);
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hs-team-badge {
+  flex: none;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--rad-pill);
+  background: var(--warnbg);
+  color: var(--aui-warning);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .hs-clear {
   margin: 0;

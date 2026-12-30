@@ -1,0 +1,262 @@
+// Team-first Home UI sections (item 387a Part 1; docs/design/team-first/README.md, step 8):
+// - `HomeNewsSentence`: one sentence of news about the team after the greeting, where names and counts only open
+//   and never answer an ask;
+// - `HomeNeedsList`: follow-up waiting rows (items 2..3 oldest first) and "See all N" under the greeting when more
+//   than one ask waits (item 1 stays in the stationary `phone-home-needs` card above the greeting);
+// - `TeamChatList`: the team listed the way a chat app lists people (face, name, time, what each member is doing).
+//
+// Colour never carries status alone: every blue or amber dot sits beside words that say the same thing.
+import { Fragment } from "react";
+import { MemberFace } from "../../frame/Face";
+import { fill } from "../../strings/frame";
+import type { TeamHomeWords } from "../../strings/teamHome";
+import type { CardGo } from "./model";
+import {
+  formatNewsPart,
+  HOME_NEEDS_MAX,
+  type PhoneNeedsItem,
+  type PhoneNewsPart,
+  type PhoneTeamRow,
+} from "./teamHomeModel";
+
+const TEAM_FACE_SIZE = 36;
+const NEEDS_FACE_SIZE = 32;
+
+export function HomeNewsSentence({
+  parts,
+  words,
+  open,
+  openNeeds,
+}: {
+  parts: readonly PhoneNewsPart[];
+  words: TeamHomeWords;
+  open: (to: NonNullable<CardGo>) => void;
+  openNeeds: () => void;
+}) {
+  if (parts.length === 0) return null;
+  return (
+    <p className="hs-news" data-testid="home-news">
+      {parts.map((part, index) => {
+        const text = formatNewsPart(part, words);
+        const gap = index > 0 ? words.news.sentenceGap : "";
+        if (part.say === "nothing") {
+          return (
+            <Fragment key={`part-${part.say}-${index}`}>
+              {gap}
+              <span role="status" data-testid="home-clear">
+                {text}
+              </span>
+            </Fragment>
+          );
+        }
+        if (part.say === "yes" || part.say === "waiting") {
+          return (
+            <Fragment key={`part-${part.say}-${index}`}>
+              {gap}
+              <span
+                role="button"
+                tabIndex={0}
+                className="hs-news-way hs-news-waits"
+                data-testid="home-news-needs"
+                onClick={openNeeds}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  if (!e.repeat) openNeeds();
+                }}
+              >
+                {text}
+              </span>
+            </Fragment>
+          );
+        }
+        if (part.say === "working" && part.who.length === 1 && part.who[0]?.go) {
+          const target = part.who[0].go;
+          return (
+            <Fragment key={`part-${part.say}-${index}`}>
+              {gap}
+              <span
+                role="button"
+                tabIndex={0}
+                className="hs-news-way"
+                data-testid={`home-news-member-${part.who[0].id}`}
+                onClick={() => open(target)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  if (!e.repeat) open(target);
+                }}
+              >
+                {text}
+              </span>
+            </Fragment>
+          );
+        }
+        return (
+          <Fragment key={`part-${part.say}-${index}`}>
+            {gap}
+            <span data-testid={`home-news-${part.say}`}>{text}</span>
+          </Fragment>
+        );
+      })}
+    </p>
+  );
+}
+
+/** Follow-up Needs a yes rows when more than one ask waits (item 1 is already shown in the stationary top card). */
+export function HomeNeedsList({
+  items,
+  total,
+  words,
+  open,
+  onSeeAll,
+}: {
+  items: readonly PhoneNeedsItem[];
+  total: number;
+  words: TeamHomeWords;
+  open: (to: NonNullable<CardGo>) => void;
+  onSeeAll?: () => void;
+}) {
+  // Item 0 is shown in the stationary `phone-home-needs` card at the top of Home; list the rest here without duplicating it.
+  const rest = items.slice(1, HOME_NEEDS_MAX);
+  const showSeeAll = total > HOME_NEEDS_MAX && Boolean(onSeeAll);
+  if (rest.length === 0 && !showSeeAll) return null;
+  return (
+    <section className="hs-needs-surface" aria-labelledby="hs-needs-surface-title" data-testid="phone-needs-surface">
+      <div className="hs-section-head">
+        <h3 id="hs-needs-surface-title" className="pf-day hs-section-title">
+          {words.needs.heading}
+        </h3>
+        {showSeeAll && onSeeAll && (
+          <button type="button" className="hs-see-all" onClick={onSeeAll} data-testid="phone-needs-see-all">
+            {fill(words.needs.seeAll, { n: total })}
+          </button>
+        )}
+      </div>
+      {rest.length > 0 && (
+        <ul className="hs-needs-list" data-testid="phone-needs-more-list">
+          {rest.map((item) => {
+            const sub = [item.who, item.time].filter(Boolean).join(" · ");
+            const aria = [words.needs.look, item.title, sub].filter(Boolean).join(" · ");
+            return (
+              <li key={item.id} className="hs-needs-item">
+                {item.go ? (
+                  <button
+                    type="button"
+                    className="hs-needs-row"
+                    aria-label={aria}
+                    onClick={() => open(item.go!)}
+                    data-testid="phone-needs-row"
+                    data-needs-id={item.id}
+                  >
+                    <MemberFace member={item.face} state="ask" size={NEEDS_FACE_SIZE} />
+                    <span className="hs-needs-main">
+                      <span className="hs-needs-title">{item.title}</span>
+                      {sub && <span className="hs-needs-sub">{sub}</span>}
+                    </span>
+                    <span className="hs-needs-look" aria-hidden="true">
+                      {words.needs.look}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="hs-needs-row hs-team-static" data-testid="phone-needs-row" data-needs-id={item.id}>
+                    <MemberFace member={item.face} state="ask" size={NEEDS_FACE_SIZE} />
+                    <span className="hs-needs-main">
+                      <span className="hs-needs-title">{item.title}</span>
+                      {sub && <span className="hs-needs-sub">{sub}</span>}
+                    </span>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** The team listed as a chat list: face, name, time, and what each member is doing right now. */
+export function TeamChatList({
+  rows,
+  words,
+  asOf,
+  open,
+}: {
+  rows: readonly PhoneTeamRow[];
+  words: TeamHomeWords;
+  asOf?: string | null;
+  open: (to: NonNullable<CardGo>) => void;
+}) {
+  if (rows.length === 0) return null;
+  return (
+    <section className="hs-team" aria-labelledby="hs-team-title" data-testid="phone-home-team">
+      <div className="hs-section-head">
+        <h3 id="hs-team-title" className="pf-day hs-section-title">
+          {words.team.heading}
+        </h3>
+        {asOf && (
+          <span className="hs-team-asof" data-testid="phone-team-asof">
+            {fill(words.team.asOf, { time: asOf })}
+          </span>
+        )}
+      </div>
+      <ul className="hs-team-list" data-testid="phone-team-list">
+        {rows.map((row) => {
+          const aria = [
+            row.name,
+            row.line,
+            row.waitingCount > 1 ? fill(words.team.moreWaiting, { n: row.waitingCount - 1 }) : null,
+            row.time,
+          ]
+            .filter(Boolean)
+            .join(", ");
+          const inner = (
+            <>
+              <MemberFace member={row.face} state={row.faceState} size={TEAM_FACE_SIZE} />
+              <span className="hs-team-body">
+                <span className="hs-team-top">
+                  <span className="hs-team-name">{row.name}</span>
+                  {row.time && <span className="hs-team-time">{row.time}</span>}
+                </span>
+                <span className="hs-team-bottom">
+                  {row.dot && <span className={`hs-team-dot ${row.dot}`} aria-hidden="true" />}
+                  <span className="hs-team-line">{row.line}</span>
+                  {row.waitingCount > 0 && (
+                    <span className="hs-team-badge" aria-hidden="true">
+                      {row.waitingCount}
+                    </span>
+                  )}
+                </span>
+              </span>
+            </>
+          );
+          return (
+            <li key={row.id} className="hs-team-item">
+              {row.go ? (
+                <button
+                  type="button"
+                  className="hs-team-row"
+                  aria-label={aria}
+                  onClick={() => open(row.go!)}
+                  data-testid={`phone-team-row-${row.id}`}
+                  data-team-status={row.status}
+                >
+                  {inner}
+                </button>
+              ) : (
+                <div
+                  className="hs-team-row hs-team-static"
+                  data-testid={`phone-team-row-${row.id}`}
+                  data-team-status={row.status}
+                >
+                  {inner}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

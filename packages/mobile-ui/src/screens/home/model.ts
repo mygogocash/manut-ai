@@ -44,9 +44,9 @@ export function needsTarget(card: NeedsCard): ChatPlace {
   return { host: card.oldest.host, chat: card.oldest.row.chat };
 }
 
-/** Where a deck card goes when pressed: a chat, the page that says what is wrong with a Mac, Manut's updates (the morning
- *  brief, item 350a), or nowhere (a note). */
-export type CardGo = { kind: "chat"; place: ChatPlace } | { kind: "more" } | { kind: "feed" } | null;
+/** Where a deck card or team row goes when pressed: a chat, Manut, Needs you, the page that says what is wrong with a Mac,
+ *  Manut's updates (the morning brief, item 350a), or nowhere (a note). */
+export type CardGo = { kind: "chat"; place: ChatPlace } | { kind: "more" } | { kind: "feed" } | { kind: "manut" } | { kind: "needs" } | null;
 
 /** One card of the deck. `id` is stable across renders, so a card keeps its place and the list can drop a repeat. Nothing on
  *  a card answers an ask: a card either says something or opens a page. */

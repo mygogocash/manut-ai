@@ -14,7 +14,9 @@ import { Tag } from "@manut/ui-kit";
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MESSAGE_MAX } from "../../chat/Composer";
 import { CloseIcon, NewChatIcon, SendIcon } from "../../frame/icons";
+import { MemberFace } from "../../frame/Face";
 import { fill, type FrameWords } from "../../strings/frame";
+import { teamHomeWordsFor, type TeamHomeWords } from "../../strings/teamHome";
 import { useMic } from "../../voiceui/useVoice";
 import { MicButton } from "../../voiceui/VoiceUi";
 
@@ -23,6 +25,8 @@ export type HomeWords = Pick<FrameWords, "phone.greetNamed" | "phone.homeAsk" | 
 export type ComposerWords = Pick<FrameWords, "phone.askAnything" | "phone.cannotStart">;
 import type { CardGo, ComposerState, HomeCard } from "./model";
 import { THAI_SURFACE_LABELS, type MobileHomeContext } from "./chatHomeModel";
+import { HomeNeedsList, HomeNewsSentence, TeamChatList } from "./TeamChatList";
+import type { PhoneNeedsItem, PhoneNewsPart, PhoneTeamRow } from "./teamHomeModel";
 import "./home.css";
 
 export interface HomeScreenProps {
@@ -32,7 +36,7 @@ export interface HomeScreenProps {
   /** The person's name where the host knows it (`greetName`); never made up. */
   name: string | null;
   /** How many ask, and the oldest one's line; null when nothing waits. */
-  needs: { count: number; title: string } | null;
+  needs: { count: number; title: string; face?: string | null; who?: string | null } | null;
   /** Where a card goes when pressed: a chat, or More. Only ever moves the person. */
   open: (to: NonNullable<CardGo>) => void;
   deck: readonly HomeCard[];
@@ -49,6 +53,20 @@ export interface HomeScreenProps {
   /** Optional Thai-first workspace chat context (UX H01, #1150): current shop, แชต / งาน / ผลงาน + Code destinations,
    *  returning thread/signed reply/next action/review route or empty starter, provider fallback, and retained context age. */
   workspaceContext?: MobileHomeContext | null;
+  /** Team-first Home news sentence parts (item 387a Part 1). Replaces the generic prompt line when provided. */
+  teamNews?: readonly PhoneNewsPart[] | null;
+  /** Team as a chat list rows (item 387a Part 1): face, name, time, what each member is doing. */
+  teamRows?: readonly PhoneTeamRow[] | null;
+  /** Optional last-known time shown beside the Team heading when offline/disconnected. */
+  teamAsOf?: string | null;
+  /** Oldest-first waiting asks for the Needs a yes surface (item 387a Part 1). Item 0 sits in Card 1; items 1..2 render below. */
+  needsItems?: readonly PhoneNeedsItem[] | null;
+  /** Total waiting asks for the "See all N" link when more than 3 wait. */
+  needsTotal?: number;
+  /** Opens the full Needs you page from "See all N". */
+  onSeeAllNeeds?: () => void;
+  /** Five-language strings for the team-first Home sections (defaults to English). */
+  teamWords?: TeamHomeWords;
 }
 
 function Card({ card, open }: { card: HomeCard; open: HomeScreenProps["open"] }) {
@@ -129,6 +147,9 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const showReviewRoute = Boolean(ws?.reviewRoute);
   const showReturningCard = showCurrentThread || showSignedReply || showNextAction || showReviewRoute;
+  const tw = props.teamWords ?? teamHomeWordsFor("en");
+  const hasTeamNews = props.teamNews != null;
+  const teamNewsSaysNothing = hasTeamNews && props.teamNews!.some((p) => p.say === "nothing");
   return (
     <div className="pf-scroll">
       <div className="pf-page hs-page" data-testid="home">
@@ -141,7 +162,9 @@ export function HomeScreen(props: HomeScreenProps) {
             onClick={props.openNeeds}
           >
             <span className="hs-needs-head">
+              {needs.face && <MemberFace member={needs.face} state="ask" size={24} />}
               <Tag tone="wait">{fill(words["phone.needsYouCount"], { count: needs.count })}</Tag>
+              {needs.who && <span className="hs-needs-who">{needs.who}</span>}
             </span>
             <span className="pf-card-title">{needs.title}</span>
           </button>
@@ -150,8 +173,24 @@ export function HomeScreen(props: HomeScreenProps) {
           <h2 className="hs-greet" data-testid="home-greeting">
             {hello}
           </h2>
-          <p className="hs-ask-line">{words["phone.homeAsk"]}</p>
+          {hasTeamNews ? (
+            <HomeNewsSentence parts={props.teamNews!} words={tw} open={props.open} openNeeds={props.openNeeds} />
+          ) : (
+            <p className="hs-ask-line">{words["phone.homeAsk"]}</p>
+          )}
         </div>
+        {props.needsItems && props.needsItems.length > 0 && (
+          <HomeNeedsList
+            items={props.needsItems}
+            total={props.needsTotal ?? props.needsItems.length}
+            words={tw}
+            open={props.open}
+            {...(props.onSeeAllNeeds ? { onSeeAll: props.onSeeAllNeeds } : {})}
+          />
+        )}
+        {props.teamRows && props.teamRows.length > 0 && (
+          <TeamChatList rows={props.teamRows} words={tw} asOf={props.teamAsOf ?? null} open={props.open} />
+        )}
         {props.workspaceContext && (
           <section
             className="hs-ws"
@@ -317,7 +356,7 @@ export function HomeScreen(props: HomeScreenProps) {
             )}
           </section>
         )}
-        {!needs && props.clear && (
+        {!needs && props.clear && !teamNewsSaysNothing && (
           <p className="hs-clear" role="status" data-testid="home-clear">
             {words["phone.allClear"]}
           </p>
