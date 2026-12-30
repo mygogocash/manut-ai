@@ -86,6 +86,7 @@ import { later } from "./ja/later";
 import { linkcode } from "./ja/linkcode";
 import { list } from "./ja/list";
 import { live } from "./ja/live";
+import { livestep } from "./ja/livestep";
 import { lk } from "./ja/lk";
 import { local } from "./ja/local";
 import { look } from "./ja/look";
@@ -302,6 +303,7 @@ export const ja: Record<Key, string> = {
   ...linkcode,
   ...list,
   ...live,
+  ...livestep,
   ...lk,
   ...local,
   ...look,

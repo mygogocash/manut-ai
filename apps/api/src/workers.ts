@@ -38,6 +38,13 @@ import { maskSecrets } from "@manut/mask-secrets";
 import { decide, DEFAULT_ROSTER, newConnection, ownerOf, type Connection } from "@manut/member-grants";
 import { makeJobSheet, MAX_MESSAGE_ID, MAX_TOPIC, parseJob, parseJobSheet, SHOP_JOBS, type JobSpec } from "@manut/shop-jobs";
 import { emptyState } from "@manut/shop-memory";
+import {
+  buildLiveStepEnd,
+  buildLiveStepStart,
+  type LiveStepEndInput,
+  type LiveStepMaskOptions,
+  type LiveStepStartInput,
+} from "../../../packages/agent-events/src/liveSteps";
 import { isAuditActorKind, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { bahtText as baht, isBooksMonth } from "./books-detail";
@@ -247,12 +254,48 @@ async function work(
   passedAlready: boolean,
 ): Promise<Worked> {
   const tenant = port.job.tenant;
+  const isCustomerReply = job.kind === "reply";
+  /// Masking options shared by every live step event in this attempt so secrets and raw customer
+  /// words are masked identically to the job (item 384b).
+  const stepMask: LiveStepMaskOptions = {
+    mask: maskSecrets,
+    ...(inputs.message ? { customerTexts: [inputs.message.text] } : {}),
+  };
+
+  const stepStart = ({
+    customerMasked,
+    ...spec
+  }: Omit<LiveStepStartInput, "member" | "mask" | "customerMasked"> & { customerMasked?: boolean }) =>
+    buildLiveStepStart({
+      ...spec,
+      member,
+      mask: stepMask,
+      ...(customerMasked ?? isCustomerReply ? { customerMasked: true } : {}),
+    });
+
+  const stepEnd = ({
+    customerMasked,
+    ...spec
+  }: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked"> & { customerMasked?: boolean }) =>
+    buildLiveStepEnd({
+      ...spec,
+      member,
+      mask: stepMask,
+      ...(customerMasked ?? isCustomerReply ? { customerMasked: true } : {}),
+    });
 
   /// Ends the attempt failed with `reason`, unless it has already ended (the control plane ends it at the cap), and
   /// answers how it went. What is reported on the way out is best effort: the end is what counts.
-  const fail = async (reason: string, answer?: PortAnswer<unknown>): Promise<Worked> => {
+  const fail = async (
+    reason: string,
+    answer?: PortAnswer<unknown>,
+    closingStep?: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "status" | "reason">,
+  ): Promise<Worked> => {
     if (!(answer && !answer.ok && answer.ended)) {
-      await port.report([{ type: "turnCompleted", status: "failed", error: reason }]);
+      const events: unknown[] = [];
+      if (closingStep) events.push(stepEnd({ ...closingStep, status: "failed", reason }));
+      events.push({ type: "turnCompleted", status: "failed", error: reason });
+      await port.report(events);
       await port.finish("failed", reason);
     }
     return { outcome: "failed", reason };
@@ -262,10 +305,32 @@ async function work(
   const keep = async (text: string, extra: { about?: Record<string, string>; send?: DraftJSON["send"] }):
     Promise<Worked> => {
     if (text.trim().length === 0) return fail("empty_draft");
+    const startedDraft = await port.report([
+      stepStart({
+        stepId: "step:save_draft",
+        kind: "save_draft",
+        title: "Saving the draft",
+        page: "draft",
+        ...(isCustomerReply ? { customerMasked: true } : {}),
+      }),
+    ]);
+    if (!startedDraft.ok) return fail(startedDraft.error, startedDraft);
     const drafted = await port.draft({ member, job: job.kind, text, ...(extra.about ? { about: extra.about } : {}),
       ...(extra.send ? { send: extra.send } : {}) });
-    if (!drafted.ok) return fail(drafted.error, drafted);
-    const closed = await port.report([{ type: "turnCompleted", status: "completed" }]);
+    if (!drafted.ok) {
+      return fail(drafted.error, drafted, { stepId: "step:save_draft", kind: "save_draft", page: "draft" });
+    }
+    const closed = await port.report([
+      stepEnd({
+        stepId: "step:save_draft",
+        kind: "save_draft",
+        status: "done",
+        title: "Saved the draft",
+        page: "draft",
+        ...(isCustomerReply ? { customerMasked: true } : {}),
+      }),
+      { type: "turnCompleted", status: "completed" },
+    ]);
     if (!closed.ok) return fail(closed.error, closed);
     const finished = await port.finish("done");
     if (!finished.ok) return { outcome: "failed", reason: finished.error };
@@ -274,9 +339,15 @@ async function work(
 
   /// Passes the job to the member whose job it is, once: the member it goes to owns the capability, so a second handover
   /// would mean the roster is wrong, and the job ends rather than going round.
-  const passOn = async (to: string): Promise<Worked> => {
+  const passOn = async (
+    to: string,
+    closePermStep?: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "status">,
+  ): Promise<Worked> => {
     if (passedAlready || !isWorkerMember(to)) return fail("not_my_job");
     const handed = await port.report([
+      ...(closePermStep ? [stepEnd({ ...closePermStep, status: "done" })] : []),
+      stepStart({ stepId: "step:handoff", kind: "handoff", title: `Passing to ${to}`, askedMember: to }),
+      stepEnd({ stepId: "step:handoff", kind: "handoff", status: "done", title: `Passed to ${to}`, askedMember: to }),
       { type: "handoffNote", from: member, to, job: job.kind },
       { type: "turnCompleted", status: "completed" },
     ]);
@@ -286,17 +357,29 @@ async function work(
     return { outcome: "passed", to };
   };
 
-  const opened = await port.report([{ type: "turnStarted" }]);
-  if (!opened.ok) return fail(opened.error, opened);
-
   // An append asks through the port, which runs the member's permissions itself, as a browser write's ask does.
-  if (job.kind === "books_sheet") return appendBooks(port, job.month, { fail, keep, passOn });
+  if (job.kind === "books_sheet") {
+    const opened = await port.report([
+      { type: "turnStarted" },
+      stepStart({ stepId: "step:ask_books", kind: "ask_approval", title: "Preparing books append", page: "approval", refId: job.month }),
+    ]);
+    if (!opened.ok) return fail(opened.error, opened);
+    return appendBooks(port, job.month, { fail, keep, passOn, stepStart, stepEnd });
+  }
+
+  const opened = await port.report([
+    { type: "turnStarted" },
+    stepStart({ stepId: "step:permissions", kind: "check_permissions", title: "Checking permissions" }),
+  ]);
+  if (!opened.ok) return fail(opened.error, opened);
 
   // Permissions come first: nothing is read for the model, and nothing is spent, for a job the member may not do.
   let connection: Connection | null = null;
   if (job.kind === "reply" && inputs.message) {
     const found = await replyConnection(env, tenant, inputs.message.connectionId);
-    if (found === undefined) return fail("vault_unavailable");
+    if (found === undefined) {
+      return fail("vault_unavailable", undefined, { stepId: "step:permissions", kind: "check_permissions" });
+    }
     connection = found;
   }
   const decision = decide(member, JOBS[job.kind].capability, connection, Date.now());
@@ -304,11 +387,11 @@ async function work(
   switch (decision.answer) {
     case "not_my_job":
       // A member never does another member's job. It passes it on once.
-      return passOn(decision.member);
+      return passOn(decision.member, { stepId: "step:permissions", kind: "check_permissions", title: "Checked permissions" });
     case "not_connected":
-      return fail("not_connected");
+      return fail("not_connected", undefined, { stepId: "step:permissions", kind: "check_permissions" });
     case "refused":
-      return fail(decision.reason);
+      return fail(decision.reason, undefined, { stepId: "step:permissions", kind: "check_permissions" });
     case "draft_only":
     case "ask":
       // Practice mode, and after it: either way this phase only drafts. What sending would take goes with the draft.
@@ -318,44 +401,113 @@ async function work(
       break;
   }
 
+  const permDone = stepEnd({ stepId: "step:permissions", kind: "check_permissions", status: "done", title: "Checked permissions" });
+
   let promptJob: PromptJob;
   let about: Record<string, string> | undefined = undefined;
   switch (job.kind) {
-    case "reply":
+    case "reply": {
       // Only the message it answers, for now. The conversation's earlier turns need the shop's replies with them,
       // which live on the pilot's own task; without them a model would answer old questions again.
+      // Never embed raw customer words into step metadata: reference the message id and mark it customerMasked.
+      const readMsg = await port.report([
+        permDone,
+        stepStart({
+          stepId: "step:read_message",
+          kind: "read_message",
+          title: "Reading customer message",
+          page: "message",
+          refId: job.messageId,
+          customerMasked: true,
+        }),
+        stepEnd({
+          stepId: "step:read_message",
+          kind: "read_message",
+          status: "done",
+          title: "Read customer message",
+          page: "message",
+          refId: job.messageId,
+          sources: [{ kind: "message", refId: job.messageId, masked: true }],
+          customerMasked: true,
+        }),
+        stepStart({ stepId: "step:read_facts", kind: "read_facts", title: "Reading confirmed facts", page: "facts" }),
+      ]);
+      if (!readMsg.ok) return fail(readMsg.error, readMsg);
       promptJob = { member: "nam", conversation: [], newest: inputs.message?.text ?? "" };
       about = { messageId: job.messageId };
       break;
-    case "post":
+    }
+    case "post": {
+      const readFactsStart = await port.report([
+        permDone,
+        stepStart({ stepId: "step:read_facts", kind: "read_facts", title: "Reading confirmed facts", page: "facts" }),
+      ]);
+      if (!readFactsStart.ok) return fail(readFactsStart.error, readFactsStart);
       promptJob = { member: "pim", topic: job.topic };
       break;
-    case "page":
+    }
+    case "page": {
+      const readFactsStart = await port.report([
+        permDone,
+        stepStart({ stepId: "step:read_facts", kind: "read_facts", title: "Reading confirmed facts", page: "facts" }),
+      ]);
+      if (!readFactsStart.ok) return fail(readFactsStart.error, readFactsStart);
       promptJob = { member: "pim", page: job.topic };
       break;
-    case "price_sheet":
+    }
+    case "price_sheet": {
+      const readFactsStart = await port.report([
+        permDone,
+        stepStart({ stepId: "step:read_facts", kind: "read_facts", title: "Reading confirmed facts", page: "facts" }),
+      ]);
+      if (!readFactsStart.ok) return fail(readFactsStart.error, readFactsStart);
       promptJob = { member: "ton", priceList: job.topic };
       break;
+    }
     case "daily_summary": {
       about = { date: inputs.day };
+      const payStart = await port.report([
+        permDone,
+        stepStart({ stepId: "step:read_payments", kind: "read_payments", title: "Reading recorded payments", page: "payments", refId: inputs.day }),
+      ]);
+      if (!payStart.ok) return fail(payStart.error, payStart);
       const payments = await readPayments(env, tenant);
-      if (!payments) return fail("payments_unavailable");
+      if (!payments) {
+        return fail("payments_unavailable", undefined, { stepId: "step:read_payments", kind: "read_payments", page: "payments", refId: inputs.day });
+      }
       const summary = dailySummary(entriesOf(payments), inputs.day);
+      const payEnd = stepEnd({
+        stepId: "step:read_payments",
+        kind: "read_payments",
+        status: "done",
+        title: "Read recorded payments",
+        detail: `${summary.sales.count} paid orders`,
+        page: "payments",
+        refId: inputs.day,
+        sources: [{ kind: "payments", refId: inputs.day, masked: true }],
+      });
       // A quiet day needs no model, but the owner's own words, a redo's note or a request in the chat, may ask for something the
       // fixed line cannot give (the summary in Thai, say), so a job that has them goes on to the model.
       if (summary.sales.count === 0 && summary.refunds.count === 0 && summary.flags.length === 0 && inputs.note === undefined &&
           !inputs.asked) {
+        const payClosed = await port.report([payEnd]);
+        if (!payClosed.ok) return fail(payClosed.error, payClosed);
         return keep(`No sales were recorded on ${inputs.day}.`, { about });
       }
+      const readFactsStart = await port.report([
+        payEnd,
+        stepStart({ stepId: "step:read_facts", kind: "read_facts", title: "Reading confirmed facts", page: "facts" }),
+      ]);
+      if (!readFactsStart.ok) return fail(readFactsStart.error, readFactsStart);
       promptJob = { member: "ton", numbers: numbersOf(summary) };
       break;
     }
   }
 
   const facts = await usableFacts(env, tenant);
-  if (!facts.ok) return fail(facts.error);
+  if (!facts.ok) return fail(facts.error, undefined, { stepId: "step:read_facts", kind: "read_facts", page: "facts" });
   const answerStyle = await readWorkspaceAnswerStyle(env, tenant);
-  if (!answerStyle.ok) return fail("answer_style_unavailable");
+  if (!answerStyle.ok) return fail("answer_style_unavailable", undefined, { stepId: "step:read_facts", kind: "read_facts", page: "facts" });
   const built = buildRequest({
     shop: { name: inputs.shop.name },
     memory: { ...emptyState(), facts: facts.facts },
@@ -369,18 +521,48 @@ async function work(
     ...(inputs.asked && !("topic" in job) ? { ownerAsk: inputs.asked.words, mask: maskSecrets } : {}),
     ...(answerStyle.style.updatedAt !== null ? { answerStyle: answerStyle.style, mask: maskSecrets } : {}),
   });
-  if (!built.ok) return fail(built.reason);
+  if (!built.ok) return fail(built.reason, undefined, { stepId: "step:read_facts", kind: "read_facts", page: "facts" });
+
+  const modelStart = await port.report([
+    stepEnd({
+      stepId: "step:read_facts",
+      kind: "read_facts",
+      status: "done",
+      title: "Read confirmed facts",
+      detail: `${facts.facts.length} confirmed facts`,
+      page: "facts",
+      sources: [{ kind: "facts", lineIds: facts.facts.map((fact) => fact.id), masked: true }],
+    }),
+    stepStart({ stepId: "step:call_model", kind: "call_model", title: "Preparing the draft" }),
+  ]);
+  if (!modelStart.ok) return fail(modelStart.error, modelStart);
+
   const answered = await port.callModel(built.request);
-  if (!answered.ok) return fail(answered.error === "budget_exceeded" ? "budget" : answered.error, answered);
+  if (!answered.ok) {
+    return fail(answered.error === "budget_exceeded" ? "budget" : answered.error, answered, {
+      stepId: "step:call_model",
+      kind: "call_model",
+    });
+  }
   const { usage, costSatang } = answered.value;
+  const totalTokens = usage.inputTokens + usage.outputTokens;
   // The cost rides with the spend report because nothing else links a job to the meter's record of its call (the meter
   // keeps no task or attempt id, by design: metadata only). It is the gateway's own price in whole satang, so the job
   // list can show what a job cost without reading the meter. The agent-events decoder ignores a field it does not know.
-  const spent = await port.report([{ type: "spend", tokens: usage.inputTokens + usage.outputTokens,
-    model: WORKER_MODEL, costSatang }]);
+  const spent = await port.report([
+    stepEnd({
+      stepId: "step:call_model",
+      kind: "call_model",
+      status: "done",
+      title: "Prepared the draft",
+      costSatang,
+      tokens: totalTokens,
+    }),
+    { type: "spend", tokens: totalTokens, model: WORKER_MODEL, costSatang },
+  ]);
   if (!spent.ok) return fail(spent.error, spent);
   if (job.kind === "page" || job.kind === "price_sheet") {
-    return keepWhatWasMade(port, job, inputs.asked !== undefined, answered.value, { fail, keep });
+    return keepWhatWasMade(port, job, inputs.asked !== undefined, answered.value, { fail, keep, passOn, stepStart, stepEnd });
   }
   return keep(answered.value.text, { ...(about ? { about } : {}), ...(send ? { send } : {}) });
 }
@@ -422,7 +604,7 @@ export function characterContextForWorker(
 /// which only they may read, while a helper they let see the team's work reads the Library's names. So that item is named by
 /// itself: a page by its own title, and one without a title, or a price list, by what it is.
 async function keepWhatWasMade(port: WorkerPort, job: Extract<WorkerJob, { kind: "page" | "price_sheet" }>, asked: boolean,
-  answer: { text: string; stopReason: string }, steps: Pick<Steps, "fail" | "keep">): Promise<Worked> {
+  answer: { text: string; stopReason: string }, steps: Steps): Promise<Worked> {
   const cut = answer.stopReason === "max_tokens";
   let body: MadeBody;
   if (job.kind === "page") {
@@ -439,8 +621,23 @@ async function keepWhatWasMade(port: WorkerPort, job: Extract<WorkerJob, { kind:
   const name = asked ? (body.format === "markdown" ? titleOfPage(body.text) : null) ?? (job.kind === "page" ? TITLE_PAGE : TITLE_PRICES)
     : madeNameOf(job.topic);
   if (name === null) return steps.fail("invalid_job");
+  const madeStart = await port.report([
+    steps.stepStart({ stepId: "step:save_made", kind: "save_made", title: "Saving to the Library", page: "made" }),
+  ]);
+  if (!madeStart.ok) return steps.fail(madeStart.error, madeStart);
   const kept = await port.keepMade({ kind: job.kind === "page" ? "page" : "sheet", name, body });
-  if (!kept.ok) return steps.fail(kept.error, kept);
+  if (!kept.ok) return steps.fail(kept.error, kept, { stepId: "step:save_made", kind: "save_made", page: "made" });
+  const madeDone = await port.report([
+    steps.stepEnd({
+      stepId: "step:save_made",
+      kind: "save_made",
+      status: "done",
+      title: "Saved to the Library",
+      page: "made",
+      ...(kept.value.item ? { refId: kept.value.item.id } : {}),
+    }),
+  ]);
+  if (!madeDone.ok) return steps.fail(madeDone.error, madeDone);
   const what = job.kind === "page" ? "page" : "price list";
   // A second keep from the same attempt whose item the owner deleted since answers no item: it stays deleted.
   if (!kept.value.item) return steps.keep(`The ${what} this job made was deleted from the Library.`, {});
@@ -450,9 +647,18 @@ async function keepWhatWasMade(port: WorkerPort, job: Extract<WorkerJob, { kind:
 
 /// The steps of an attempt an append ends with, shared with `work`.
 type Steps = {
-  fail: (reason: string, answer?: PortAnswer<unknown>) => Promise<Worked>;
+  fail: (
+    reason: string,
+    answer?: PortAnswer<unknown>,
+    closingStep?: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "status" | "reason">,
+  ) => Promise<Worked>;
   keep: (text: string, extra: { about?: Record<string, string>; send?: DraftJSON["send"] }) => Promise<Worked>;
-  passOn: (to: string) => Promise<Worked>;
+  passOn: (
+    to: string,
+    closePermStep?: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked" | "status">,
+  ) => Promise<Worked>;
+  stepStart: (spec: Omit<LiveStepStartInput, "member" | "mask" | "customerMasked"> & { customerMasked?: boolean }) => ReturnType<typeof buildLiveStepStart>;
+  stepEnd: (spec: Omit<LiveStepEndInput, "member" | "mask" | "customerMasked"> & { customerMasked?: boolean }) => ReturnType<typeof buildLiveStepEnd>;
 };
 
 /// Ton's append of a month of the books to the owner's Google Sheet: the port asks (books-sheet.ts), naming only the
@@ -462,13 +668,29 @@ type Steps = {
 async function appendBooks(port: WorkerPort, month: string, steps: Steps): Promise<Worked> {
   const asked = await port.askBooks(month);
   if (!asked.ok) {
-    if ("member" in asked) return steps.passOn(asked.member);
+    if ("member" in asked) {
+      return steps.passOn(asked.member, { stepId: "step:ask_books", kind: "ask_approval", title: "Checked permissions", page: "approval", refId: month });
+    }
     if (asked.error === "nothing_to_append") {
+      const done = await port.report([
+        steps.stepEnd({ stepId: "step:ask_books", kind: "ask_approval", status: "done", title: "No payments to append", page: "approval", refId: month }),
+      ]);
+      if (!done.ok) return steps.fail(done.error, done);
       return steps.keep(`No payments were recorded in ${month}, so there is nothing to append.`, { about: { month } });
     }
-    return steps.fail(asked.error, asked);
+    return steps.fail(asked.error, asked, { stepId: "step:ask_books", kind: "ask_approval", page: "approval", refId: month });
   }
-  const closed = await port.report([{ type: "turnCompleted", status: "completed" }]);
+  const closed = await port.report([
+    steps.stepEnd({
+      stepId: "step:ask_books",
+      kind: "ask_approval",
+      status: asked.value.outcome === "draft_only" ? "done" : "waiting",
+      title: asked.value.outcome === "draft_only" ? "Prepared books draft" : "Waiting for your approval",
+      page: "approval",
+      refId: asked.value.outcome === "draft_only" ? month : asked.value.requestId,
+    }),
+    { type: "turnCompleted", status: "completed" },
+  ]);
   // A pause that lands after the request was stored refuses this report, but the request is the owner's to decide: the
   // ordinary failure cleanup would end the attempt and supersede it, so the attempt goes on to wait for the owner.
   // A refusal that already ended the attempt (the pause cancelled it because the owner had declined the request first)

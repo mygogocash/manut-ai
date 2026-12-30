@@ -87,6 +87,7 @@ import { later } from "./en/later";
 import { linkcode } from "./en/linkcode";
 import { list } from "./en/list";
 import { live } from "./en/live";
+import { livestep } from "./en/livestep";
 import { lk } from "./en/lk";
 import { local } from "./en/local";
 import { look } from "./en/look";
@@ -303,6 +304,7 @@ export const en = {
   ...linkcode,
   ...list,
   ...live,
+  ...livestep,
   ...lk,
   ...local,
   ...look,

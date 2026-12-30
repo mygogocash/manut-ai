@@ -36,13 +36,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const isClaim = (event: TaskEventJSON): boolean => (event.via ?? "").startsWith("attempt:claim:");
 
 /// Whether the lists read this entry of a task's log: the entry that made the task (its time is when the task began),
-/// each run's claim (the only order runs have, and when each began), and what a run reported that the lists show, a
-/// handoff note (whom it passed the job to) and a spend report (its model, tokens and cost). The desktop and the
-/// operator's jobs list (workers.ts `jobOf`) read these and nothing else of the log.
+/// each run's claim (the only order runs have, and when each began), what a run reported that the lists show, a
+/// handoff note (whom it passed the job to), a spend report (its model, tokens and cost), and live worker step events
+/// carrying the versioned `liveStep` envelope (item 384b). The desktop and the operator's jobs list (workers.ts `jobOf`)
+/// read these and nothing else of the log.
 function listsRead(event: TaskEventJSON): boolean {
   if (event.kind === "created" || isClaim(event)) return true;
-  return event.kind === "agent" && isRecord(event.event) &&
-    (event.event.type === "handoffNote" || event.event.type === "spend");
+  if (event.kind !== "agent" || !isRecord(event.event)) return false;
+  const type = event.event.type;
+  if (type === "handoffNote" || type === "spend") return true;
+  return (type === "toolStarted" || type === "toolUpdated") && isRecord(event.event.liveStep);
 }
 
 /// Whether no run has ever started this task, as its log proves. That it has no run does not prove it: the retention sweep deletes

@@ -11,15 +11,17 @@
 // routines and nothing else (`holds: "routines"`), so the jobs running now went on running, and the page said so. Since,
 // the API says its pause stops a running job at its next safe point (`jobs: "safe_point"`, `holds: "jobs"`).
 import { allowanceIdOf } from "@manut/approval-core";
+import { maskSecrets } from "@manut/mask-secrets";
 import { isJobKind, JOB_ICONS, type JobKind } from "@manut/shop-jobs";
+import { foldLiveSteps, type FoldLiveStepsEntry, type LiveStepRecord } from "../../../../../packages/agent-events/src/liveSteps";
 import { deriveDeliveryStage, type FetchedOperationStatus } from "../../chat/cards/reconcileOp";
 import { isObj } from "../../lib/guards";
-import { t } from "../../i18n";
+import { t, type Key } from "../../i18n";
 import type { ActivityEvent, ActivityKind, Job, JobNextAct, JobRow, JobStage, JobStep, TeamState, TraceStep } from "../mission";
 import { isAsk, parseAskId, parseShopAskId } from "./approvals";
 import { shownTasks } from "./older";
 import { ROSTER_ORDER, type ShopAction, type ShopAttempt, type ShopSnapshot, type ShopTask } from "./shop";
-import { formatStepOutcome } from "./stepReason";
+import { formatStepOutcome, plainStepReason } from "./stepReason";
 import { actionText, attemptLive, memberName, memberOf, taskRunning, TEAM, titleOf } from "./view";
 
 const sec = (ms: number) => ms / 1000;
@@ -192,6 +194,105 @@ function traceStep(a: ShopAttempt, nowMs: number): TraceStep {
   };
 }
 
+/** Localized fallback label for one live worker step kind (item 384b). */
+function liveStepLabel(step: LiveStepRecord): string {
+  if (step.reason && (step.status === "failed" || step.status === "stopped")) return plainStepReason(step.reason);
+  if (step.detail) return step.detail;
+  if (step.title && step.title !== step.kind) return step.title;
+  if (step.kind === "handoff" || step.kind === "ask_member") {
+    return t(`livestep.kind.${step.kind}` as Key, { who: step.askedMember ? memberName(step.askedMember) : "" });
+  }
+  return t(`livestep.kind.${step.kind}` as Key);
+}
+
+/** Converts one deduplicated, fail-closed `LiveStepRecord` from the service into a desktop `TraceStep` (item 384b).
+ *  `confirmedDone` is true ONLY when the service explicitly confirmed `status === "done"`. */
+function liveStepToTrace(step: LiveStepRecord): TraceStep {
+  const confirmedDone = step.serviceConfirmedDone && step.status === "done";
+  const result: TraceStep["result"] = confirmedDone
+    ? "pass"
+    : step.status === "failed"
+      ? "fail"
+      : step.status === "stopped"
+        ? "stopped"
+        : "running";
+  return {
+    stepId: step.attemptId ? `${step.attemptId}:${step.stepId}` : step.stepId,
+    tool: step.tool,
+    found: liveStepLabel(step),
+    ms: step.ms,
+    costSatang: step.costSatang,
+    tokens: step.tokens,
+    result,
+    confirmedDone,
+    ...(step.saw ? { saw: step.saw } : {}),
+    live: {
+      kind: step.kind,
+      status: step.status,
+      ...(step.member ? { member: step.member } : {}),
+      ...(step.page ? { page: step.page } : {}),
+      ...(step.refId ? { refId: step.refId } : {}),
+      ...(step.sources ? { sources: step.sources } : {}),
+      customerMasked: step.customerMasked,
+      ...(step.askedMember ? { askedMember: step.askedMember } : {}),
+      ...(step.mailMessageId ? { mailMessageId: step.mailMessageId } : {}),
+      ...(step.partId ? { partId: step.partId } : {}),
+    },
+  };
+}
+
+/** Extracts live step entries from `task.raw.events` and folds each attempt's live steps in claim order (item 384b).
+ *  Attempts that reported live step events emit their deduplicated, masked per-step trace; legacy attempts without live
+ *  step events fall back to the single-line `traceStep` summary so older records read unchanged. */
+export function liveTraceSteps(task: ShopTask, nowMs: number): TraceStep[] {
+  const rawEvents = isObj(task.raw) && Array.isArray(task.raw.events) ? task.raw.events : [];
+  if (rawEvents.length === 0) return task.attempts.map((a) => traceStep(a, nowMs));
+
+  const byAttempt = new Map<string, FoldLiveStepsEntry[]>();
+  const orphanEntries: FoldLiveStepsEntry[] = [];
+  for (const raw of rawEvents) {
+    if (!isObj(raw) || raw.kind !== "agent" || !isObj(raw.event)) continue;
+    const attemptId = typeof raw.attemptId === "string" && raw.attemptId.length > 0 ? raw.attemptId : undefined;
+    const entry: FoldLiveStepsEntry = {
+      ...(attemptId ? { attemptId } : {}),
+      ...(typeof raw.at === "string" ? { at: raw.at } : {}),
+      event: raw.event,
+    };
+    if (attemptId) {
+      const list = byAttempt.get(attemptId) ?? [];
+      list.push(entry);
+      byAttempt.set(attemptId, list);
+    } else {
+      orphanEntries.push(entry);
+    }
+  }
+
+  const out: TraceStep[] = [];
+  const mask = { mask: maskSecrets, stripPii: true } as const;
+  for (const a of task.attempts) {
+    const entries = byAttempt.get(a.id);
+    if (entries && entries.length > 0) {
+      const live = attemptLive(a, nowMs);
+      const folded = foldLiveSteps(entries, {
+        nowMs,
+        fallbackAttempt: { status: a.status, outcome: a.outcome, live },
+        mask,
+      });
+      if (folded.length > 0) {
+        for (const step of folded) out.push(liveStepToTrace(step));
+        continue;
+      }
+    }
+    out.push(traceStep(a, nowMs));
+  }
+
+  if (task.attempts.length === 0 && orphanEntries.length > 0) {
+    const folded = foldLiveSteps(orphanEntries, { nowMs, mask });
+    for (const step of folded) out.push(liveStepToTrace(step));
+  }
+  return out;
+}
+
 /** One job, whole (`jobs.get`), or null when the read holds no such task. The goal is the task's own; what happened is the
  *  draft a member wrote, when one did. The cost is what the runs reported, in whole satang, and how long it took is `tookOf`. */
 export function jobOf(s: ShopSnapshot, id: string): Job | null {
@@ -205,7 +306,7 @@ export function jobOf(s: ShopSnapshot, id: string): Job | null {
     recipients: [],
     costSatang: task.attempts.reduce((n, a) => n + (a.costSatang ?? 0), 0),
     tookSeconds: tookOf(task),
-    trace: task.attempts.map((a) => traceStep(a, s.readAt)),
+    trace: liveTraceSteps(task, s.readAt),
     ...(task.draft?.text ? { draft: task.draft.text } : {}),
     ...nextField(task, s.readAt),
   };
