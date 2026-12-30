@@ -502,7 +502,7 @@ function splitToken(body: string, n: number): Put {
 }
 
 /** `text` with every token-like string replaced by `••••`. A secret with a name keeps its name and what frames it
- *  (`token=••••`, `"password": "••••"`, `Authorization: Bearer ••••`, `postgres://admin:••••@host`); a `ghp_…` or
+ *  (`token=••••`, `"password": "••••"`, `Authorization: Bearer ••••`, `scheme://user:••••@host`); a `ghp_…` or
  *  `glpat-…` broken over lines is taken by its known length, in any letter case. For text that never runs: what an
  *  approval shows goes through `maskCommand`. */
 export function maskSecrets(text: string): string {
