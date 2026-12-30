@@ -142,9 +142,11 @@ another key. Nothing else is signed: no Apple secret is read, the Mac app is ad 
 - **When it runs.** A `schedule` trigger runs only from the default branch (`main`). `main` now holds `BRANCH: alpha` in
   `.github/workflows/nightly-desktop.yml`. However, the owner chose "Not now" on 3 Dec 2026 for creating the nightly key
   pair (`docs/decisions/296-desktop-0.1.2.md`), so `NIGHTLY_UPDATER_PUBKEY` and the `nightly` environment's signing
-  secrets remain unset: any scheduled or manual nightly run stops at "Check the nightly's own updater key" before
-  spending build minutes. "Run workflow" works from `main` only, since the `nightly` environment lets no other branch
-  reach the key, and its `force` box builds an unchanged branch once the key exists.
+  secrets remain unset: scheduled runs skip cleanly with a workflow warning at "Check the nightly's own updater key"
+  before spending build minutes (this scheduled-skip guard takes effect once promoted to `main`), while manual
+  `workflow_dispatch` runs and any non-empty malformed or stable key still fail closed. "Run workflow" works from `main`
+  only, since the `nightly` environment lets no other branch reach the key, and its `force` box builds an unchanged
+  branch once the key exists.
 - **Cost.** A changed night is four builds, two of them on macOS. Nothing deletes old `nightly-<date>` releases.
 - **Never stable.** A prerelease is never GitHub's `latest`, so `releases/latest/download/latest.json` is untouched.
   Any other release in this repository must still be a prerelease or a draft.

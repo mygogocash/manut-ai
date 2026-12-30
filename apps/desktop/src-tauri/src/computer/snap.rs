@@ -622,8 +622,11 @@ pub struct Snapshot {
     /// A PNG of the window in base64, when the person asked for pictures and Screen capture is allowed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
-    /// A picture was asked for and none was taken (Screen capture is off, or macOS gave none).
+    /// A picture was asked for and none was taken (Screen capture is off, masking/Vision failed, or macOS gave none).
     pub no_picture: bool,
+    /// When a picture was withheld due to a specific failure (such as Vision timing out or unreadable frames), says why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_picture_why: Option<String>,
 }
 
 /// What was hidden from a snapshot, counted.
@@ -753,18 +756,24 @@ pub fn take(desk: &dyn Desk, picture: bool) -> Taken {
     }
     let mut h = Hidden::default();
     let window = one_line(&safe(&title, &mut h), NAME_MAX);
+    // Also hide split approval links across neighbouring elements in snapshot text directly (no heuristic skipping).
+    let (_, split_redacted) = super::privacy::hide_split_links(&mut nodes);
+    h.links += split_redacted;
     let (text, elements, secure, cut) = lines(&nodes, &mut h);
-    let (picture, no_picture) = if !picture {
-        (None, false)
+    let (picture, no_picture, no_picture_why) = if !picture {
+        (None, false, None)
     } else if !desk.screen() {
-        (None, true)
+        (None, true, None)
     } else {
-        match desk.picture(pid, 0) {
-            Ok(png) => (Some(super::hub::base64(&png)), false),
-            Err(_) => (None, true),
+        let bound_wid = nodes
+            .first()
+            .and_then(|n| desk.window_of(&n.handle).and_then(|w| w.number).or_else(|| desk.place(&n.handle).and_then(|p| p.window)));
+        match room::capture_masked_window_on(desk, pid, 0, bound_wid).and_then(|(rgba, _)| desk.encode_png(&rgba)) {
+            Ok(png) => (Some(super::hub::base64(&png)), false, None),
+            Err(why) => (None, true, Some(why)),
         }
     };
-    Taken::Snapshot(Snapshot { app: app.name, bundle: app.bundle, window, text, elements, cut: cut || past, masked: h.masked, links: h.links, secure, picture, no_picture })
+    Taken::Snapshot(Snapshot { app: app.name, bundle: app.bundle, window, text, elements, cut: cut || past, masked: h.masked, links: h.links, secure, picture, no_picture, no_picture_why })
 }
 
 /// The key was pressed: the app in front is read on a thread of its own (the accessibility API waits on that app, up
@@ -783,11 +792,20 @@ pub fn pressed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let picture = snap.setting().picture;
     let app = app.clone();
     std::thread::spawn(move || {
+        // Always release `Snap::busy` even if reading or capturing panics unexpectedly.
+        struct EndGuard<R: tauri::Runtime>(tauri::AppHandle<R>);
+        impl<R: tauri::Runtime> Drop for EndGuard<R> {
+            fn drop(&mut self) {
+                if let Some(snap) = self.0.try_state::<Snap>() {
+                    snap.end();
+                }
+            }
+        }
+        let _end = EndGuard(app.clone());
         let taken = take(&super::mac::Mac::new(), picture);
         crate::tray::show_main(&app);
         if let Some(snap) = app.try_state::<Snap>() {
             snap.hand_over(taken, cleared);
-            snap.end();
         }
     });
 }
@@ -1061,7 +1079,7 @@ mod tests {
         assert_eq!((snap.elements, snap.secure, snap.cut, snap.masked, snap.links), (5, 1, false, 0, 0));
         assert_eq!((snap.picture, snap.no_picture), (None, false));
         assert!(s.acts().is_empty(), "nothing acted");
-        assert!(!s.calls().iter().any(|c| c.starts_with("picture")), "no picture unless asked");
+        assert!(!s.calls().iter().any(|c| c.starts_with("capture")), "no picture unless asked");
     }
 
     /// Without Accessibility nothing is read and the page is told what is missing.
@@ -1178,18 +1196,29 @@ mod tests {
         assert_eq!((snap.elements, snap.cut), (19, false));
     }
 
-    /// A picture only when the person asked for one and Screen capture is already allowed; otherwise the snapshot says
-    /// none was taken, and the screen is never captured.
+    /// A picture only when the person asked for one and Screen capture is already allowed, always masked through the
+    /// same pipeline as `get_app_state`; otherwise the snapshot says none was taken, and the screen is never captured.
     #[test]
     fn a_picture_only_when_asked_and_screen_capture_is_allowed() {
         let s = Stand::new();
         let snap = snapshot(take(&s, true));
-        assert_eq!(snap.picture.as_deref(), Some(crate::computer::hub::base64(b"\x89PNG stand-in").as_str()));
+        let b64 = snap.picture.as_deref().expect("expected masked PNG picture");
+        let png = data_encoding::BASE64.decode(b64.as_bytes()).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let (w, _h, px) = crate::computer::capture::decode_stored_png_rgba(&png).unwrap();
+        // Password field [4] at [100..180, 190..214] -> local (0..80, 110..134) MUST be painted MASK_RGBA.
+        let idx = (120 * w as usize + 40) * 4;
+        assert_eq!(&px[idx..idx + 4], &crate::computer::privacy::MASK_RGBA);
         assert!(!snap.no_picture);
+        // When frames cannot be read, fail closed with no picture.
+        s.set_hide_frames(true);
+        let snap_fail = snapshot(take(&s, true));
+        assert_eq!((snap_fail.picture, snap_fail.no_picture), (None, true));
+        s.set_hide_frames(false);
         let s = Stand::new().no_screen();
         let snap = snapshot(take(&s, true));
         assert_eq!((snap.picture, snap.no_picture), (None, true));
-        assert!(!s.calls().iter().any(|c| c.starts_with("picture")));
+        assert!(!s.calls().iter().any(|c| c.starts_with("capture")));
     }
 
     /// What a press took reaches main's page on the channel it gave, as one message in the names the page reads, and nowhere else; with no

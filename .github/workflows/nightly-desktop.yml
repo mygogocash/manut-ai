@@ -59,7 +59,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      build: ${{ steps.pick.outputs.build }}
+      build: ${{ steps.pick.outputs.build == 'true' && steps.key.outputs.skip_build != 'true' }}
       sha: ${{ steps.pick.outputs.sha }}
       tag: ${{ steps.pick.outputs.tag }}
       date: ${{ steps.pick.outputs.date }}
@@ -102,6 +102,14 @@ jobs:
         env:
           NIGHTLY_UPDATER_PUBKEY: ${{ vars.NIGHTLY_UPDATER_PUBKEY }}
         run: |
+          trimmed="${NIGHTLY_UPDATER_PUBKEY//[[:space:]]/}"
+          if [ -z "$trimmed" ] && [ "${GITHUB_EVENT_NAME:-}" = "schedule" ]; then
+            why="NIGHTLY_UPDATER_PUBKEY is not set; skipping scheduled nightly build (docs/releasing.md)."
+            echo "::warning::$why"
+            echo "### Nightly: skipped. $why" >> "$GITHUB_STEP_SUMMARY"
+            echo "skip_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if ! out="$(node .github/scripts/nightly.mjs updater "$NIGHTLY_UPDATER_PUBKEY" 2>"$RUNNER_TEMP/key-error")"; then
             why="$(cat "$RUNNER_TEMP/key-error")"
             echo "::error::$why"

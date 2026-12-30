@@ -34,7 +34,14 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use super::capture::{self, RgbaFrame};
 use super::keys::{self, Chord, Keyboard};
+use super::outcome::{self, ActionKind, Observation};
+use super::privacy;
+use super::settle::{self, SettleOutcome};
+use super::stop::{self, ComputerJob, Control, JobObserver, WorkedTarget, UNCLEAR_GUIDANCE};
+#[cfg(test)]
+use super::stop::{InputArbiter, UserEvent};
 
 /// A control on the Mac, as the desk holds it (an accessibility element there, a number in a test).
 pub type Handle = Arc<dyn Any + Send + Sync>;
@@ -150,6 +157,28 @@ pub fn clean(t: &str) -> String {
 /// Apple's `kAXSecureTextFieldSubrole`.
 pub const SECURE: &str = "AXSecureTextField";
 
+/// One leaf menu item read from an app's menu bar (`AXMenuBar`) with its AX keyboard shortcut attributes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuShortcut {
+    /// Path of cleaned titles from the menu bar down, e.g. `["File", "Save…"]`.
+    pub path: Vec<String>,
+    /// Whether the menu item is enabled (`AXEnabled != false`).
+    pub enabled: bool,
+    /// `AXMenuItemCmdChar`, if present and non-empty.
+    pub cmd_char: Option<String>,
+    /// `AXMenuItemCmdVirtualKey`, if present.
+    pub virtual_key: Option<u16>,
+    /// `AXMenuItemCmdModifiers` bitmask (`0` = Command only; bit 3 = no Command).
+    pub modifiers: u32,
+}
+
+impl MenuShortcut {
+    /// Parses this menu item's AX shortcut attributes into a [`Chord`], or `None` if it has no shortcut.
+    pub fn to_chord(&self) -> Option<Chord> {
+        keys::from_ax_menu_shortcut(self.cmd_char.as_deref(), self.virtual_key, self.modifiers)
+    }
+}
+
 /// What the Mac answers, behind one interface so the tests use a stand-in (`mac.rs` is the real one).
 pub trait Desk: Send + Sync {
     /// Whether macOS lets this app use accessibility, read without asking (`AXIsProcessTrusted`).
@@ -164,10 +193,56 @@ pub trait Desk: Send + Sync {
     fn apps(&self) -> Vec<App>;
     /// The titles of an app's windows, frontmost first.
     fn windows(&self, pid: i32) -> Result<Vec<String>, String>;
+    /// The window numbers (`CGWindowID`) of an app's windows in the same order as [`Self::windows`], read directly
+    /// without walking any window's accessibility tree.
+    fn window_numbers(&self, _pid: i32) -> Result<Vec<Option<u32>>, String> {
+        Ok(Vec::new())
+    }
     /// Window `window` (0-based) of app `pid`, walked to at most [`MAX_NODES`] elements and [`MAX_DEPTH`] levels.
     fn tree(&self, pid: i32, window: usize) -> Result<Vec<Node>, String>;
-    /// A PNG picture of that window.
-    fn picture(&self, pid: i32, window: usize) -> Result<Vec<u8>, String>;
+    /// Reads the accessibility tree of window `window` of `pid` together with whether every element's children were
+    /// read cleanly (`false` when an AX subtree read failed or hit truncation limits).
+    fn tree_checked(&self, pid: i32, window: usize) -> Result<(Vec<Node>, bool), String> {
+        self.tree(pid, window).map(|nodes| (nodes, true))
+    }
+    /// Captures window `window` of app `pid` as raw RGBA pixels (ScreenCaptureKit on macOS) so `room.rs` can paint over
+    /// sensitive fields and compare local frames for settling and after-action outcomes.
+    fn capture_rgba(&self, _pid: i32, _window: usize) -> Result<Option<RgbaFrame>, String> {
+        Ok(None)
+    }
+    /// Captures window `window` of app `pid` within `budget` so wait-for-calm stays inside its 2-second cap.
+    fn capture_rgba_within(&self, pid: i32, window: usize, _budget: Duration) -> Result<Option<RgbaFrame>, String> {
+        self.capture_rgba(pid, window)
+    }
+    /// Captures a specific window of app `pid` bound by its stable `CGWindowID` (`target_wid`), returning both the
+    /// captured frame and the confirmed window ID captured so the caller can fail closed on any identity mismatch.
+    fn capture_rgba_by_number(&self, _pid: i32, _target_wid: u32) -> Result<Option<(RgbaFrame, u32)>, String> {
+        Ok(None)
+    }
+    /// Screen bounds in whole Quartz points `[x, y, w, h]` for UTF-16 character range `(utf16_start, utf16_len)` inside
+    /// `handle` (`AXBoundsForRange` on macOS), or `None` when the app does not answer it.
+    fn text_bounds(&self, _handle: &Handle, _utf16_start: usize, _utf16_len: usize) -> Option<[i64; 4]> {
+        None
+    }
+    /// Second-net on-device link & barcode scan over `frame` (Apple Vision on macOS, capped at `budget` <= 1 s),
+    /// returning global-point rectangles of any recognized `LINK_PATHS` approval links or QR codes. Fails closed
+    /// (`Err`) when the scan cannot run or exceeds `budget`.
+    fn scan_picture_links(&self, _frame: &RgbaFrame, _budget: Duration) -> Result<Vec<[f64; 4]>, String> {
+        Ok(Vec::new())
+    }
+    /// Whether `handle` supports inserting at the end (`AXSelectedTextRange` and `AXSelectedText` both settable)
+    /// without replacing the whole field.
+    fn can_insert_text(&self, _handle: &Handle) -> bool {
+        false
+    }
+    /// Encodes a (masked) [`RgbaFrame`] into PNG bytes.
+    fn encode_png(&self, frame: &RgbaFrame) -> Result<Vec<u8>, String> {
+        capture::encode_rgba_png(frame)
+    }
+    /// The topmost visible window `(owner_pid, window_number)` covering global Quartz point `(x, y)`, if known.
+    fn window_at_point(&self, _x: f64, _y: f64) -> Option<(i32, u32)> {
+        None
+    }
     /// The control read again now, or None when it is gone.
     fn again(&self, handle: &Handle) -> Option<Node>;
     /// Where the control is now (its window's number, its place in the window's tree, its frame), or None when that
@@ -175,15 +250,30 @@ pub trait Desk: Send + Sync {
     fn place(&self, handle: &Handle) -> Option<Place>;
     /// The window the control is in now, its title and the addresses it shows there, or None when that cannot be told.
     fn window_of(&self, handle: &Handle) -> Option<Win>;
-    /// A PNG picture of the part of window `place.window` that `place.frame` covers: the control as it looks.
-    fn snapshot(&self, place: &Place) -> Result<Vec<u8>, String>;
     /// Where the app's key presses go now: the window that has the keyboard and the control focused in it, or None when
     /// that cannot be told.
     fn focus(&self, pid: i32) -> Option<Focus>;
     /// The app that has the keyboard on this Mac now (the system-wide `AXFocusedApplication`), by its process, or None
     /// when that cannot be told. A snapshot (`snap.rs`) reads the window of this app.
-    #[cfg(any(target_os = "macos", test))]
-    fn front(&self) -> Option<i32>;
+    fn front(&self) -> Option<i32> {
+        None
+    }
+    /// Brings app `pid` to the front (only called by `room.rs` when Manut AI itself is currently frontmost).
+    fn activate(&self, _pid: i32) -> Result<(), String> {
+        Err("Activating an app is not available on this desk.".into())
+    }
+    /// Leaf menu items from app `pid`'s menu bar (`AXMenuBar`) with their AX shortcut attributes, plus a `truncated`
+    /// flag set when the menu bar exceeded the item cap.
+    fn menu_shortcuts(&self, _pid: i32) -> (Vec<MenuShortcut>, bool) {
+        (Vec::new(), false)
+    }
+    /// Direct O(depth) lookup of a single menu item's AX shortcut attributes at `path` (immune to full-walk truncation).
+    fn menu_item_shortcut(&self, pid: i32, path: &[String]) -> Option<MenuShortcut> {
+        let (items, _) = self.menu_shortcuts(pid);
+        items
+            .into_iter()
+            .find(|m| m.path.len() == path.len() && m.path.iter().zip(path).all(|(a, b)| clean(a).trim() == clean(b).trim()))
+    }
     fn press(&self, handle: &Handle) -> Result<(), String>;
     fn set_value(&self, handle: &Handle, text: &str) -> Result<(), String>;
     /// The keyboard layout in use and the others the person has turned on, read fresh (`keys.rs`).
@@ -191,6 +281,25 @@ pub trait Desk: Send + Sync {
     /// Presses `chord` as the key with virtual key code `code`, found on the layout in use ([`Chord::code`]).
     fn key(&self, pid: i32, chord: &Chord, code: u16) -> Result<(), String>;
     fn menu(&self, pid: i32, path: &[String]) -> Result<(), String>;
+    /// Scrolls at global Quartz point `(x, y)` in app `pid` by `(dx, dy)` lines (positive `dy` scrolls down).
+    fn scroll(&self, _pid: i32, _x: f64, _y: f64, _dx: i32, _dy: i32) -> Result<(), String> {
+        Err("Scrolling is not available on this desk.".into())
+    }
+    /// Appends `text` to `handle` without replacing what it already holds, refusing if the live value no longer equals
+    /// `expected_before`.
+    fn type_text(&self, _handle: &Handle, _pid: i32, _expected_before: &str, _text: &str) -> Result<(), String> {
+        Err("Appending text is not available on this desk.".into())
+    }
+    /// Clicks at global Quartz point `(x, y)` in app `pid` (only for controls not held in the accessibility tree).
+    fn click_at(&self, _pid: i32, _x: f64, _y: f64) -> Result<(), String> {
+        Err("Coordinate clicking is not available on this desk.".into())
+    }
+    /// True on the test stand-in so settle and `wait_until` polls use fast virtual ticks instead of wall-clock sleeps.
+    fn fast_clock(&self) -> bool {
+        false
+    }
+    /// Releases every key, modifier and mouse button Manut AI may currently hold (called on Stop and take over).
+    fn release_held(&self) {}
 }
 
 /// The most elements a look reads, and the deepest level.
@@ -205,16 +314,27 @@ const SHOWN_CHARS: usize = 200;
 const CARD_PICTURE_POINTS: (i64, i64) = (640, 320);
 const CARD_PICTURE_BYTES: usize = 256 * 1024;
 const MENU_ITEM_CHARS: usize = 100;
-const MENU_DEPTH: usize = 6;
+pub(crate) const MENU_DEPTH: usize = 6;
 
 pub const LIST: &str = "list_windows";
 pub const LOOK: &str = "get_app_state";
+pub const WAIT_UNTIL: &str = "wait_until";
 pub const CLICK: &str = "click";
 pub const SET: &str = "set_value";
+pub const TYPE_TEXT: &str = "type_text";
 pub const KEY: &str = "press_key";
 pub const MENU: &str = "choose_menu_item";
+pub const SCROLL: &str = "scroll";
+pub const CLICK_AT: &str = "click_at";
 /// The tools that change something: each one a card, a yes and one run.
-pub const WRITES: [&str; 4] = [CLICK, SET, KEY, MENU];
+pub const WRITES: [&str; 7] = [CLICK, SET, TYPE_TEXT, KEY, MENU, SCROLL, CLICK_AT];
+/// Cap on `wait_until` timeout in milliseconds.
+const MAX_WAIT_UNTIL_MS: u64 = 10_000;
+/// Cap on `scroll` lines per call.
+const MAX_SCROLL_AMOUNT: i32 = 20;
+/// Half-size (in points) of the cropped card picture centered on a `click_at` spot.
+const SPOT_HALF_W: f64 = 80.0;
+const SPOT_HALF_H: f64 = 60.0;
 
 /// Manut AI's own bundle identifier (`tauri.conf.json`).
 pub const OWN_BUNDLE: &str = "xyz.manut.desktop";
@@ -241,6 +361,35 @@ pub const REFUSED: [(&str, &str); 15] = [
     ("com.apple.UserNotificationCenter", "a system alert"),
     ("com.apple.coreservices.uiagent", "a prompt about opening an app or file"),
 ];
+
+/// Terminal emulator bundle identifiers to which computer use never sends raw key events or paste shortcuts (Manut AI
+/// provides its own gated terminal lane instead of blind key delivery into terminal surfaces).
+pub const REFUSED_KEY_TERMINALS: [&str; 11] = [
+    "com.apple.terminal",
+    "com.googlecode.iterm2",
+    "dev.warp.warp-stable",
+    "dev.warp.warp-preview",
+    "org.alacritty",
+    "io.alacritty",
+    "net.kovidgoyal.kitty",
+    "com.mitchellh.ghostty",
+    "com.github.wez.wezterm",
+    "co.zeit.hyper",
+    "org.tabby",
+];
+
+/// True when `(bundle, path)` identifies a terminal emulator that refuses raw key / paste delivery.
+pub(crate) fn is_key_refused_terminal(bundle: &str, path: &str) -> bool {
+    let b = bundle.trim().to_ascii_lowercase();
+    if !b.is_empty() && REFUSED_KEY_TERMINALS.iter().any(|&t| b == t || b.starts_with(&format!("{t}."))) {
+        return true;
+    }
+    if b.is_empty() {
+        let exe = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+        return matches!(exe.as_str(), "terminal" | "iterm2" | "alacritty" | "kitty" | "ghostty" | "wezterm" | "wezterm-gui" | "warp");
+    }
+    false
+}
 
 /// Why Manut AI's own windows and pages are never looked at or worked.
 const OWN: &str = "Manut AI's own windows and pages, where you are asked before anything acts";
@@ -365,13 +514,12 @@ pub fn own_window(title: &str, addresses: &[String]) -> bool {
     OWN_TITLES.iter().any(|o| t.contains(o)) || addresses.iter().any(|a| own_address(a))
 }
 
-/// The byte ranges of `word` that are the secret part of a link to a page that answers an ask by itself, found in the
-/// word decoded (`decode_all`), however the link was written; the whole word when it is still encoded after
-/// `DECODE_ROUNDS`. A range runs from the secret's first character to the end of the token, as decoded or as written,
-/// whichever is longer.
-fn secret_spans(word: &str) -> Vec<(usize, usize)> {
+/// The byte ranges of `word` for every link to a page that answers an ask by itself (`LINK_PATHS`), found in `word`
+/// decoded (`decode_all`). Each entry is `(full_start, secret_start, end)` in `word`'s raw byte offsets; when `word`
+/// is still encoded past `DECODE_ROUNDS`, covers the entire word `(0, 0, raw.len())`.
+fn link_matches_in_word(word: &str) -> Vec<(usize, usize, usize)> {
     let raw = word.as_bytes();
-    let Some((decoded, from)) = decode_all(raw) else { return vec![(0, raw.len())] };
+    let Some((decoded, from)) = decode_all(raw) else { return vec![(0, 0, raw.len())] };
     let norm = normalized(&decoded);
     let token = |b: u8| b.is_ascii_alphanumeric() || b"-._~%".contains(&b);
     // Guard slice bounds and non-empty path length so `windows` can never panic even on edge offsets.
@@ -394,14 +542,69 @@ fn secret_spans(word: &str) -> Vec<(usize, usize)> {
             end += 1;
         }
         if end > start {
+            let full_start = from[p];
             let first = from[start];
             let mut written = first;
             while written < raw.len() && token(raw[written]) {
                 written += 1;
             }
-            spans.push((first, from.get(end).copied().unwrap_or(raw.len()).max(written)));
+            let stop = from.get(end).copied().unwrap_or(raw.len()).max(written);
+            spans.push((full_start, first, stop));
         }
         at = end.max(p + 1);
+    }
+    spans
+}
+
+fn clamp_char_span(t: &str, mut a: usize, mut b: usize) -> Option<(usize, usize)> {
+    a = a.min(t.len());
+    while a > 0 && !t.is_char_boundary(a) {
+        a -= 1;
+    }
+    b = b.min(t.len());
+    while b < t.len() && !t.is_char_boundary(b) {
+        b += 1;
+    }
+    (b > a).then_some((a, b))
+}
+
+/// Byte ranges in `t` of the secret token part of every `LINK_PATHS` approval link, aligned to UTF-8 char boundaries.
+pub(crate) fn link_secret_spans(t: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut word: Option<usize> = None;
+    for (i, c) in t.char_indices().chain(std::iter::once((t.len(), ' '))) {
+        if c.is_whitespace() {
+            if let Some(s) = word.take() {
+                for (_, a, b) in link_matches_in_word(&t[s..i]) {
+                    if let Some(span) = clamp_char_span(t, s + a, s + b) {
+                        spans.push(span);
+                    }
+                }
+            }
+        } else if word.is_none() {
+            word = Some(i);
+        }
+    }
+    spans
+}
+
+/// Byte ranges in `t` covering the full path and token (`/approve/<token>`, etc.) of every `LINK_PATHS` approval link,
+/// aligned to UTF-8 char boundaries (used to mark split elements and compute `AXBoundsForRange` line ranges).
+pub(crate) fn link_full_spans(t: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut word: Option<usize> = None;
+    for (i, c) in t.char_indices().chain(std::iter::once((t.len(), ' '))) {
+        if c.is_whitespace() {
+            if let Some(s) = word.take() {
+                for (full_start, _, b) in link_matches_in_word(&t[s..i]) {
+                    if let Some(span) = clamp_char_span(t, s + full_start, s + b) {
+                        spans.push(span);
+                    }
+                }
+            }
+        } else if word.is_none() {
+            word = Some(i);
+        }
     }
     spans
 }
@@ -412,29 +615,11 @@ fn secret_spans(word: &str) -> Vec<(usize, usize)> {
 /// browser does: percent-encoding at any depth up to `DECODE_ROUNDS` and in either case, HTML character references,
 /// JSON and script escapes, and a backslash for a slash.
 pub fn hide_links(t: &str) -> String {
-    let mut spans = Vec::new();
-    let mut word: Option<usize> = None;
-    for (i, c) in t.char_indices().chain(std::iter::once((t.len(), ' '))) {
-        if c.is_whitespace() {
-            if let Some(s) = word.take() {
-                spans.extend(secret_spans(&t[s..i]).into_iter().map(|(a, b)| (s + a, s + b)));
-            }
-        } else if word.is_none() {
-            word = Some(i);
-        }
-    }
+    let spans = link_secret_spans(t);
     let mut out = String::with_capacity(t.len());
     let mut at = 0;
     for (a, b) in spans {
-        let mut a = a;
-        while a > 0 && !t.is_char_boundary(a) {
-            a -= 1;
-        }
         let a = a.max(at);
-        let mut b = b.min(t.len());
-        while !t.is_char_boundary(b) {
-            b += 1;
-        }
         if b <= a {
             continue;
         }
@@ -503,8 +688,8 @@ pub fn refused(app: &App, own_pid: i32) -> Option<String> {
 /// What a card shows, as the page draws it in the person's language (`tool.computer` on the ask).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Shown {
-    /// `look`, `click`, `set` (typing into an empty field), `replace` (typing in place of everything a field holds),
-    /// `key` or `menu`.
+    /// `look`, `click`, `set` (typing into an empty field), `append` (adding to the end without replacing), `replace`
+    /// (typing in place of everything a field holds), `key`, `scroll` or `menu`.
     pub act: &'static str,
     pub app: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -520,6 +705,12 @@ pub struct Shown {
     /// For `replace`, how many characters the field holds at the ask, all of which the text takes the place of.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replaces: Option<usize>,
+    /// For `replace` on a text area (`AXTextArea`), replacing the whole value drops bold, colours and links.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rich: Option<bool>,
+    /// For `key`, the target app will be brought to the front before the key is sent.
+    #[serde(rename = "bringsFront", skip_serializing_if = "Option::is_none")]
+    pub brings_front: Option<bool>,
     /// A small picture of the control at the moment of the ask, a PNG in base64, when Screen capture is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
@@ -532,9 +723,18 @@ impl Shown {
             "look" => format!("Let the agent look at {} in this chat?", self.app),
             "click" => format!("Click {} in {}?", self.control.as_deref().unwrap_or("a control"), self.app),
             "set" => format!("Type into {} in {}?", self.control.as_deref().unwrap_or("a field"), self.app),
+            "append" => format!("Add to the end of {} in {}?", self.control.as_deref().unwrap_or("a field"), self.app),
             "replace" => format!("Replace everything in {} ({}) in {}?", self.control.as_deref().unwrap_or("a field"), characters(self.replaces.unwrap_or(0)), self.app),
             "key" => format!("Press {} in {}?", self.keys.as_deref().unwrap_or(""), self.app),
-            _ => format!("Choose {} in {}?", self.menu.as_deref().unwrap_or_default().join(" › "), self.app),
+            "scroll" => format!("Scroll {} in {}?", self.control.as_deref().unwrap_or("window"), self.app),
+            _ => {
+                let menu = self.menu.as_deref().unwrap_or_default().join(" › ");
+                if let Some(k) = &self.keys {
+                    format!("Choose {menu} ({k}) in {}?", self.app)
+                } else {
+                    format!("Choose {menu} in {}?", self.app)
+                }
+            }
         }
     }
 
@@ -542,12 +742,12 @@ impl Shown {
     pub fn lines(&self) -> String {
         let mut l = vec![format!("App: {}", self.app)];
         if let Some(w) = &self.window {
-            l.push(format!("Window: {w}"));
+            l.push(format!("Window: {}", short(w, SHOWN_CHARS)));
         }
         if let Some(c) = &self.control {
             l.push(format!("Control: {c}"));
         }
-        if matches!(self.act, "click" | "set" | "replace") {
+        if matches!(self.act, "click" | "set" | "append" | "replace" | "scroll") {
             l.push(format!("The control's name is the one {} gives it (a web page names its own controls), so check it is the one you mean.", self.app));
         }
         if let Some(k) = &self.keys {
@@ -556,8 +756,18 @@ impl Shown {
         if let Some(m) = &self.menu {
             l.push(format!("Menu: {}", m.join(" › ")));
         }
+        if self.act == "key" && self.brings_front == Some(true) {
+            l.push(format!("{} will be brought to the front.", self.app));
+        }
+        if self.act == "replace" && self.rich == Some(true) {
+            l.push("Bold, colours and links in it are lost.".into());
+        }
         if let Some(t) = &self.text {
-            l.push(if self.act == "replace" { format!("Replace with: {t}") } else { format!("Text: {t}") });
+            l.push(match self.act {
+                "replace" => format!("Replace with: {t}"),
+                "append" => format!("Add: {t}"),
+                _ => format!("Text: {t}"),
+            });
         }
         if self.act == "look" {
             l.push(format!("It may read the text and controls of {}'s windows and take their picture until this chat ends. Never what a password field holds.", self.app));
@@ -571,16 +781,27 @@ fn characters(n: usize) -> String {
     if n == 1 { "1 character".into() } else { format!("{n} characters") }
 }
 
-/// What a yes is for: the very control, key or menu item the card named.
+/// What a yes is for: the very control, key, menu item, scroll or spot the card named.
 #[derive(Clone)]
 enum Target {
     App { key: String },
     /// A click, or with `value` the text put into a field and `held` exactly what the field held at the ask (empty for
     /// typing, else all that the text replaces); `place` is where the control was at the ask.
-    Node { pid: i32, role: String, label: String, handle: Handle, value: Option<String>, held: Option<String>, place: Place },
+    Node { pid: i32, window_number: Option<u32>, role: String, label: String, handle: Handle, value: Option<String>, held: Option<String>, before_value: Option<String>, place: Place, screen_at_ask: bool },
+    /// Appending text to a control without replacing what it already holds (`type_text`).
+    TypeText { pid: i32, window_number: Option<u32>, role: String, label: String, handle: Handle, text: String, held: String, place: Place },
     /// A key press, where it was aimed at the ask, and the key that sends it on the layout then in use.
     Key { pid: i32, aim: Aim, chord: Chord, code: u16 },
-    Menu { pid: i32, path: Vec<String> },
+    /// A menu choice; carries the focused window and control (`aim`) when present, and when converted from `press_key`,
+    /// `expected_chord` preserves the approved shortcut binding so run-time checks verify the same menu item still
+    /// carries that chord.
+    Menu { pid: i32, path: Vec<String>, expected_chord: Option<Chord>, aim: Option<Aim> },
+    /// Scrolling at global Quartz point `(x, y)` inside window `window_number`, bound to its approved `title`,
+    /// optional control identity `(role, label)`, and `place`.
+    Scroll { pid: i32, window_number: Option<u32>, title: String, root_handle: Option<Handle>, handle: Option<Handle>, control: Option<(String, String)>, place: Place, x: f64, y: f64, dx: i32, dy: i32, direction: String },
+    /// Clicking a spot `(x, y)` that no control in the accessibility tree holds (`click_at`), bound to the window's
+    /// title, frame, and masked ask-time spot pixels.
+    ClickAt { pid: i32, window_number: Option<u32>, title: String, window_frame: [i64; 4], root_handle: Handle, x: f64, y: f64, spot_crop: [f64; 4], spot_grid: Vec<u8>, spot_size: (i32, i32) },
 }
 
 /// Where a key press was aimed at the ask: the window that had the keyboard, by its number and its title, and the
@@ -598,11 +819,12 @@ impl Aim {
     }
 }
 
-/// One ask's card and what its yes would be for.
+/// One ask's card and what its yes would be for, carrying the room's run number when it was made.
 #[derive(Clone)]
 pub struct Ask {
     pub shown: Shown,
     target: Target,
+    pub(crate) run: u64,
 }
 
 /// What happens to an agent's call when it asks.
@@ -644,6 +866,7 @@ struct Grant {
     args: Value,
     target: Target,
     at: Instant,
+    run: u64,
 }
 
 #[derive(Default)]
@@ -658,11 +881,12 @@ struct State {
 pub struct Room {
     desk: Arc<dyn Desk>,
     state: Mutex<State>,
+    control: Arc<Control>,
 }
 
 pub const NO_YES: &str = "Manut AI has no yes from the person for this action. Each action runs only right after the person allows it once on its card in the chat, and that yes is used once. If they said no, do not try again unless they ask.";
 /// Why a key press is not asked about or sent when the window that has the keyboard cannot be told.
-const NO_FOCUS: &str = "Computer use cannot tell which window of the app has the keyboard now, so it does not press a key there. Ask the person to click into the window, or use a control's own action instead.";
+pub(crate) const NO_FOCUS: &str = "Computer use cannot tell which window of the app has the keyboard now, so it does not press a key there. Ask the person to click into the window, or use a control's own action instead.";
 /// Why a window that shows one of Manut AI's own windows or pages is never looked at or worked.
 const OWN_PAGE: &str = "That window shows one of Manut AI's own windows or pages, where the person answers what agents ask, so computer use never looks at or works it, whatever the person allowed. Ask the person to answer it themselves.";
 /// Why a control whose window cannot be told is not touched.
@@ -670,18 +894,24 @@ const NO_WINDOW: &str = "Computer use cannot tell which window that control is i
 const LOCKED: &str = "The Mac's screen is locked or asleep, or someone else's session is in front, so computer use does nothing now. Ask the person to unlock the Mac and say when.";
 const NO_ACCESSIBILITY: &str = "macOS has not given Manut AI Accessibility, so computer use cannot read or work any window. The person turns it on in Manut AI's Settings › Computer.";
 /// Why typing into a field whose content cannot be read is not asked about: it would replace what it holds, unseen.
-const UNREAD: &str = "Computer use cannot read what that field holds now, so it cannot say whether typing would replace something there, and does not ask. Reach the goal another way, such as the window's own buttons.";
-/// Why typing whose field changed after the yes is not done.
-const HELD_CHANGED: &str = "The field holds other text than it did when the person said yes, so nothing was typed: typing puts the text in place of everything the field holds. Look again and ask again.";
+const UNREAD: &str = "Computer use cannot read what that field holds now, so it cannot say whether typing would replace something there, and does not ask. The person can edit that field themselves.";
+/// Why typing whose field changed after this card was shown is not done (`set_value`).
+const HELD_CHANGED: &str = "The field holds other text than it did when this card was shown, so nothing was typed: typing puts the text in place of everything the field holds. Look again and ask again.";
+/// Why appending (`type_text`) whose field changed after this card was shown is not done.
+pub(crate) const APPEND_HELD_CHANGED: &str = "The field holds other text than it did when this card was shown, so nothing was added. Look again and ask again.";
+
+/// Why `type_text` refuses a field that cannot insert via `AXSelectedTextRange` + `AXSelectedText`.
+pub(crate) const INSERT_NOT_SETTABLE: &str = "That field does not allow inserting at the end, so nothing was written. Only replacing the whole field with `set_value` is possible, which asks on its own card.";
 
 /// The key an app is allowed under: its bundle identifier, else its name.
 fn app_key(app: &App) -> String {
     if app.bundle.is_empty() { app.name.to_lowercase() } else { app.bundle.to_lowercase() }
 }
 
-/// `t` cut to `n` characters on one line, without invisible format characters, for a card or a tree.
+/// `t` cut to `n` characters on one line, without control or invisible format characters, for a card or a tree.
 fn short(t: &str, n: usize) -> String {
-    let one = hide_links(&clean(t)).split_whitespace().collect::<Vec<_>>().join(" ");
+    let stripped: String = hide_links(&clean(t)).chars().filter(|c| !c.is_control() || c.is_whitespace()).collect();
+    let one = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() <= n { one } else { format!("{}…", one.chars().take(n - 1).collect::<String>()) }
 }
 
@@ -733,14 +963,127 @@ fn typed_ok(t: &str) -> Result<(), String> {
 }
 
 /// The apple menu's own title, as accessibility names it (the Apple logo, U+F8FF), and its name in words.
-fn apple_menu(item: &str) -> bool {
+pub(crate) fn apple_menu(item: &str) -> bool {
     let t = item.trim();
     t == "\u{F8FF}" || t.eq_ignore_ascii_case("apple")
 }
 
+/// Checks whether choosing menu item `path` in `pid` is blocked either by its own AX shortcut (`BLOCKED`, looked up
+/// directly at O(depth) so large menu bars never hide it behind a truncation cap) or by its localized title (quit, log
+/// out, lock the screen, force quit, or empty the Trash in the five languages).
+fn blocked_menu_item_on(desk: &dyn Desk, pid: i32, path: &[String]) -> Option<&'static str> {
+    let want: Vec<String> = path.iter().map(|p| clean(p).trim().to_string()).collect();
+    if let Some(item) = desk.menu_item_shortcut(pid, &want) {
+        if let Some(effect) = item.to_chord().and_then(|c| c.blocked()) {
+            return Some(effect);
+        }
+    }
+    keys::blocked_menu_name(&want)
+}
+
 impl Room {
     pub fn new(desk: Arc<dyn Desk>) -> Room {
-        Room { desk, state: Mutex::new(State::default()) }
+        Room { desk, state: Mutex::new(State::default()), control: Control::new() }
+    }
+
+    /// Current run number of this room (raised on Stop, take over and redirect).
+    #[cfg(test)]
+    pub fn run_number(&self) -> u64 {
+        self.control.run_number()
+    }
+
+    pub fn set_observer(&self, f: JobObserver) {
+        self.control.set_observer(f);
+    }
+
+    pub fn job_status(&self) -> Option<ComputerJob> {
+        self.control.job_status()
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub fn worked_target(&self) -> Option<WorkedTarget> {
+        self.control.worked_target()
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub fn is_self_activating(&self, pid: Option<i32>) -> bool {
+        self.control.is_self_activating(pid)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wait_abandoned(&self) {
+        self.control.wait_abandoned();
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.control.is_busy() || !self.state.lock().unwrap_or_else(|e| e.into_inner()).grants.is_empty()
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.control.is_stopped()
+    }
+
+    /// Stop: raises the run number, drops all waiting grants and looks, releases held input, and answers waiting/next
+    /// calls "stopped by the person".
+    pub fn stop(&self) -> u64 {
+        let next = self.control.stop(self.desk.as_ref());
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.grants.clear();
+        st.looks.clear();
+        next
+    }
+
+    /// Raises the run number and drops stale grants on an idle room without putting it into `Stopped`.
+    pub fn invalidate_run(&self) -> u64 {
+        let next = self.control.invalidate_run();
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).grants.clear();
+        next
+    }
+
+    /// Take over: raises the run number, pauses, drops waiting grants and looks, releases held input, and requires a
+    /// fresh look before any action.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn take_over(&self) -> u64 {
+        let next = self.control.take_over(self.desk.as_ref());
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.grants.clear();
+        st.looks.clear();
+        next
+    }
+
+    /// Redirect: lets the action in hand finish, raises the run number, drops waiting grants, and answers the next call
+    /// with "the person said more".
+    pub fn redirect(&self) -> u64 {
+        let next = self.control.redirect();
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).grants.clear();
+        next
+    }
+
+    /// Starts a fresh chat turn after Stop or Redirect without reviving any grant from an earlier run.
+    pub fn begin_turn(&self) {
+        self.control.begin_turn();
+    }
+
+    /// Ends the current chat turn, clearing the worked window so normal typing afterwards does not trigger takeover.
+    pub fn end_turn(&self) {
+        self.control.end_turn();
+    }
+
+    /// Feeds one OS input event through `arbiter` against this room's busy/pointer state and applies any Stop or pause.
+    #[cfg(test)]
+    pub fn observe_input(&self, arbiter: &mut InputArbiter, event: UserEvent) -> stop::Decision {
+        let holds = self.control.worked_target().is_some_and(|w| w.holds_pointer);
+        let decision = arbiter.observe(event, self.control.is_busy(), holds);
+        match decision {
+            stop::Decision::KillAll => {
+                self.stop();
+            }
+            stop::Decision::Pause => {
+                self.take_over();
+            }
+            stop::Decision::Ignore => {}
+        }
+        decision
     }
 
     /// The running apps, their names without invisible format characters (an app names itself).
@@ -769,11 +1112,6 @@ impl Room {
         Node { label: clean(&n.label), value: n.value.map(|v| clean(&v)), role: clean(&n.role), subrole: clean(&n.subrole), address: n.address.map(|a| clean(&a)), ..n }
     }
 
-    /// The control read again now, tidied.
-    fn again(&self, handle: &Handle) -> Option<Node> {
-        self.desk.again(handle).map(Room::tidy)
-    }
-
     /// The window a control is in now, its title and addresses without invisible format characters; an error when it
     /// cannot be told or it shows one of Manut AI's own windows or pages.
     fn window_of(&self, handle: &Handle) -> Result<Win, String> {
@@ -794,15 +1132,19 @@ impl Room {
         }
     }
 
-    /// A small picture of the control at `place` for its card, in base64, when Screen capture is on and the control is
-    /// small enough to be a likeness rather than a window's content. Nothing when it cannot be had: the card is whole
-    /// without it.
-    fn card_picture(&self, place: &Place) -> Option<String> {
-        let [_, _, w, h] = place.frame?;
+    /// A small, privacy-masked picture of the control at `place` for its card, in base64, when Screen capture is on,
+    /// the target window resolves by its live window number, the live tree is complete with aligned readable frames,
+    /// and the control is small enough to be a likeness rather than a window's content. Nothing when it cannot be had
+    /// or masked safely: the card is whole without it.
+    fn card_picture(&self, pid: i32, window_number: Option<u32>, place: &Place) -> Option<String> {
+        let [fx, fy, w, h] = place.frame?;
         if place.window.is_none() || w < 1 || h < 1 || w > CARD_PICTURE_POINTS.0 || h > CARD_PICTURE_POINTS.1 || !self.desk.screen() {
             return None;
         }
-        let png = self.desk.snapshot(place).ok()?;
+        let win_idx = window_index_for_number(self.desk.as_ref(), pid, window_number)?;
+        let (rgba, _) = capture_masked_window_on(self.desk.as_ref(), pid, win_idx, window_number).ok()?;
+        let cropped = rgba.crop([fx as f64, fy as f64, w as f64, h as f64])?;
+        let png = self.desk.encode_png(&cropped).ok()?;
         (png.len() <= CARD_PICTURE_BYTES).then(|| super::hub::base64(&png))
     }
 
@@ -845,23 +1187,35 @@ impl Room {
         if self.desk.locked() {
             return Err(LOCKED.into());
         }
+        let run = self.control.check_before_ask(WRITES.contains(&tool))?;
         if tool == LIST {
             return Ok(Decision::Free);
         }
         let app = self.target_app(args)?;
-        let shown = |act| Shown { act, app: app.name.clone(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, picture: None };
+        let shown = |act| Shown { act, app: app.name.clone(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, rich: None, brings_front: None, picture: None };
         match tool {
             LOOK => {
                 let key = app_key(&app);
-                if self.state.lock().unwrap().allowed.contains(&key) {
+                if self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&key) {
                     return Ok(Decision::Free);
                 }
-                Ok(Decision::Card(Box::new(Ask { shown: shown("look"), target: Target::App { key } })))
+                Ok(Decision::Card(Box::new(Ask { shown: shown("look"), target: Target::App { key }, run })))
             }
-            CLICK | SET => {
+            WAIT_UNTIL => {
+                validate_wait_until_args(args)?;
+                let key = app_key(&app);
+                if self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&key) {
+                    return Ok(Decision::Free);
+                }
+                Ok(Decision::Card(Box::new(Ask { shown: shown("look"), target: Target::App { key }, run })))
+            }
+            CLICK | SET | TYPE_TEXT => {
+                if (tool == SET || tool == TYPE_TEXT) && is_key_refused_terminal(&app.bundle, &app.path) {
+                    return Err(format!("Computer use never types or pastes into terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                }
                 let i = index_arg(args, "element_index").ok_or("Name the control by its `element_index` from the latest `get_app_state`.")?;
                 let (handle, title) = {
-                    let st = self.state.lock().unwrap();
+                    let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first, then name a control from it.", app.name))?;
                     let n = look.nodes.get(i - 1).ok_or_else(|| format!("There is no element [{i}] in the latest look at {}.", app.name))?;
                     if n.secure() {
@@ -877,9 +1231,27 @@ impl Room {
                 }
                 let place = self.desk.place(&handle).ok_or("Computer use cannot tell where that control is on the screen, so it does not ask about it. Look again.")?;
                 // the window it is in now, which must not show one of Manut AI's own windows or pages
-                self.window_of(&handle)?;
+                let win = self.window_of(&handle)?;
+                let window_number = win.number.or(place.window);
+                let screen_at_ask = self.desk.screen();
+                if tool == TYPE_TEXT {
+                    let t = args.get("value").and_then(Value::as_str).ok_or("Give the text to append (`value`).")?;
+                    if t.is_empty() {
+                        return Err("Give non-empty text to append (`value`).".into());
+                    }
+                    typed_ok(t)?;
+                    let now = raw.value.ok_or(UNREAD)?;
+                    if !self.desk.can_insert_text(&handle) {
+                        return Err(INSERT_NOT_SETTABLE.into());
+                    }
+                    let mut s = Shown { window: Some(title), control: Some(control_name(&n)), text: Some(t.to_string()), ..shown("append") };
+                    s.picture = self.card_picture(app.pid, window_number, &place);
+                    let target = Target::TypeText { pid: app.pid, window_number, role: n.role, label: n.label, handle, text: t.to_string(), held: now, place };
+                    return Ok(Decision::Card(Box::new(Ask { shown: s, target, run })));
+                }
                 let mut s = Shown { window: Some(title), control: Some(control_name(&n)), ..shown(if tool == CLICK { "click" } else { "set" }) };
                 let mut held = None;
+                let before_value = raw.value.clone();
                 if tool == SET {
                     let t = args.get("value").and_then(Value::as_str).ok_or("Give the text to put in the field (`value`).")?;
                     typed_ok(t)?;
@@ -891,24 +1263,36 @@ impl Room {
                     if count > 0 {
                         s.act = "replace";
                         s.replaces = Some(count);
+                        if n.role == "AXTextArea" {
+                            s.rich = Some(true);
+                        }
                     }
                     s.text = Some(t.to_string());
                     held = Some(now);
                 }
-                s.picture = self.card_picture(&place);
-                let target = Target::Node { pid: app.pid, role: n.role, label: n.label, handle, value: s.text.clone(), held, place };
-                Ok(Decision::Card(Box::new(Ask { shown: s, target })))
+                s.picture = self.card_picture(app.pid, window_number, &place);
+                let target = Target::Node { pid: app.pid, window_number, role: n.role, label: n.label, handle, value: s.text.clone(), held, before_value, place, screen_at_ask };
+                Ok(Decision::Card(Box::new(Ask { shown: s, target, run })))
             }
             KEY => {
+                if is_key_refused_terminal(&app.bundle, &app.path) {
+                    return Err(format!("Computer use never sends keys or paste shortcuts to terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                }
                 let chord = keys::parse(text_arg(args, "key").ok_or("Name the key (`key`), for example \"Return\" or \"Cmd+S\".")?)?;
                 if let Some(effect) = chord.blocked() {
-                    return Err(format!("{} would {effect}, so computer use never sends it. Reach the goal another way, such as the window's own button or menu item.", chord.shown()));
+                    return Err(format!("{} would {effect}, so computer use never sends it. The person can do it themselves.", chord.shown()));
                 }
-                // the key that types the chord's character on the layout in use, never read as a blocked shortcut on
-                // any layout turned on
-                let code = chord.code(&self.desk.keyboard()?)?;
-                // the key goes to the window that has the keyboard and the control focused there: the card names both,
-                // and the yes is bound to them, not to a title another window can share
+                // Check focused window, own-page, and password-field rules BEFORE any shortcut-to-menu conversion so
+                // e.g. `Cmd+V` matching `Edit › Paste` in a password field is always refused with no card, and any
+                // converted menu card names and binds the approved window and control.
+                if let Some(raw_focus) = self.desk.focus(app.pid) {
+                    if own_window(&raw_focus.window.title, &raw_focus.window.addresses) {
+                        return Err(OWN_PAGE.into());
+                    }
+                    if raw_focus.control.as_ref().is_some_and(|(n, _)| Room::tidy(n.clone()).secure()) {
+                        return Err("The keyboard is in a password field, and computer use never types into one.".into());
+                    }
+                }
                 let focus = self.focus(app.pid).ok_or(NO_FOCUS)?;
                 if own_window(&focus.window.title, &focus.window.addresses) {
                     return Err(OWN_PAGE.into());
@@ -916,10 +1300,79 @@ impl Room {
                 if focus.control.as_ref().is_some_and(|(n, _)| n.secure()) {
                     return Err("The keyboard is in a password field, and computer use never types into one.".into());
                 }
-                let s = Shown { window: Some(focus.window.title.clone()), control: focus.control.as_ref().map(|(n, _)| control_name(n)), keys: Some(chord.shown()), ..shown("key") };
-                Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Key { pid: app.pid, aim: Aim::of(&focus), chord, code } })))
+                // A key with Cmd, Control or Option is looked up in the app's own menu bar first:
+                // 1. If ANY enabled menu item bound to this chord is blocked (Apple menu or blocked effect), refuse
+                //    immediately with no card so duplicates or unusual paths never fall through to `Target::Key`.
+                // 2. If the menu bar walk was truncated or unreadable (500-item cap, `MENU_DEPTH`, or AX error), fail
+                //    closed because a blocked menu item past the cap could own the chord.
+                // 3. Otherwise, when exactly one enabled menu item matches (with a valid unique path), convert the ask
+                //    into a menu choice (no key event sent) bound to the focused window and control.
+                if chord.cmd || chord.ctrl || chord.alt {
+                    let (all_items, truncated) = self.desk.menu_shortcuts(app.pid);
+                    let enabled_for_chord: Vec<&MenuShortcut> = all_items
+                        .iter()
+                        .filter(|m| m.enabled && m.to_chord().as_ref() == Some(&chord))
+                        .collect();
+                    for m in &enabled_for_chord {
+                        if m.path.first().is_some_and(|p| apple_menu(p)) {
+                            return Err("Computer use never triggers items from the Apple menu. The person can do it themselves.".into());
+                        }
+                        if let Some(effect) = keys::blocked_menu_name(&m.path) {
+                            return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
+                        }
+                    }
+                    if truncated {
+                        return Err("The app's menu bar could not be read completely (unreadable, too large or deeply nested) to check all shortcuts safely, so computer use will not send this modified shortcut. The person can do it themselves.".into());
+                    }
+                    // Count ALL enabled matches BEFORE validating the selected path so an ambiguous chord (e.g. one
+                    // valid item plus a second >100-char item) stays on `Target::Key`, and also verify no other menu
+                    // item shares the same normalized path so title-path execution targets the exact matched item.
+                    if enabled_for_chord.len() == 1 {
+                        let m = enabled_for_chord[0];
+                        let valid_path = m.path.len() >= 2
+                            && m.path.len() <= MENU_DEPTH
+                            && m.path.iter().all(|p| !p.is_empty() && p.chars().count() <= MENU_ITEM_CHARS && !p.chars().any(char::is_control) && !p.chars().any(format_char));
+                        let same_path_count = all_items
+                            .iter()
+                            .filter(|other| other.path.len() == m.path.len() && other.path.iter().zip(&m.path).all(|(a, b)| a.trim() == b.trim()))
+                            .count();
+                        if valid_path && same_path_count == 1 {
+                            if let Some(effect) = blocked_menu_item_on(self.desk.as_ref(), app.pid, &m.path) {
+                                return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
+                            }
+                            self.front_not_own(app.pid)?;
+                            let path = m.path.clone();
+                            let s = Shown {
+                                window: Some(focus.window.title.clone()),
+                                control: focus.control.as_ref().map(|(n, _)| control_name(n)),
+                                menu: Some(path.clone()),
+                                keys: Some(chord.shown()),
+                                ..shown("menu")
+                            };
+                            return Ok(Decision::Card(Box::new(Ask {
+                                shown: s,
+                                target: Target::Menu { pid: app.pid, path, expected_chord: Some(chord), aim: Some(Aim::of(&focus)) },
+                                run,
+                            })));
+                        }
+                    }
+                }
+                // the key that types the chord's character on the layout in use, never read as a blocked shortcut on
+                // any layout turned on
+                let code = chord.code(&self.desk.keyboard()?)?;
+                let s = Shown {
+                    window: Some(focus.window.title.clone()),
+                    control: focus.control.as_ref().map(|(n, _)| control_name(n)),
+                    keys: Some(chord.shown()),
+                    brings_front: Some(true),
+                    ..shown("key")
+                };
+                Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Key { pid: app.pid, aim: Aim::of(&focus), chord, code }, run })))
             }
             MENU => {
+                if is_key_refused_terminal(&app.bundle, &app.path) {
+                    return Err(format!("Computer use never chooses menu items in terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                }
                 let path: Vec<String> = args
                     .get("menu")
                     .and_then(Value::as_array)
@@ -934,44 +1387,209 @@ impl Room {
                     return Err("A menu title holds an invisible formatting character, so the card could not show exactly what is chosen. Name it as `get_app_state` or the menu bar shows it, without that character.".into());
                 }
                 if apple_menu(&path[0]) {
-                    return Err("Computer use never chooses from the Apple menu, which reaches System Settings, logging out and shutting down.".into());
+                    return Err("Computer use never chooses from the Apple menu, which reaches System Settings, logging out and shutting down. The person can do it themselves.".into());
+                }
+                if let Some(effect) = blocked_menu_item_on(self.desk.as_ref(), app.pid, &path) {
+                    return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", path.join(" › ")));
+                }
+                if let Some(raw_focus) = self.desk.focus(app.pid) {
+                    if own_window(&raw_focus.window.title, &raw_focus.window.addresses) {
+                        return Err(OWN_PAGE.into());
+                    }
+                    if raw_focus.control.as_ref().is_some_and(|(n, _)| Room::tidy(n.clone()).secure()) {
+                        return Err("The keyboard is in a password field, and computer use never touches one.".into());
+                    }
                 }
                 self.front_not_own(app.pid)?;
-                let s = Shown { menu: Some(path.clone()), ..shown("menu") };
-                Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Menu { pid: app.pid, path } })))
+                let focus = self.focus(app.pid);
+                let s = Shown {
+                    window: focus.as_ref().map(|f| f.window.title.clone()),
+                    control: focus.as_ref().and_then(|f| f.control.as_ref().map(|(n, _)| control_name(n))),
+                    menu: Some(path.clone()),
+                    ..shown("menu")
+                };
+                let aim = focus.as_ref().map(Aim::of);
+                Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Menu { pid: app.pid, path, expected_chord: None, aim }, run })))
+            }
+            SCROLL => {
+                let dir = text_arg(args, "direction")
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| matches!(s.as_str(), "up" | "down" | "left" | "right"))
+                    .ok_or("Name `direction` as \"up\", \"down\", \"left\" or \"right\".")?;
+                let amount = match args.get("amount") {
+                    None | Some(Value::Null) => 3i32,
+                    Some(v) => {
+                        let a = v.as_i64().ok_or("`amount` must be an integer from 1 to 20.")?;
+                        if !(1..=MAX_SCROLL_AMOUNT as i64).contains(&a) {
+                            return Err(format!("`amount` must be between 1 and {MAX_SCROLL_AMOUNT}."));
+                        }
+                        a as i32
+                    }
+                };
+                let (dx, dy) = match dir.as_str() {
+                    "down" => (0, amount),
+                    "up" => (0, -amount),
+                    "right" => (amount, 0),
+                    _ => (-amount, 0),
+                };
+                self.front_not_own(app.pid)?;
+                let (shown_title, bound_title, window_number, root_handle, target_handle, control_id, place, x, y, desc) = if args.get("element_index").is_some() && !args["element_index"].is_null() {
+                    let i = index_arg(args, "element_index").ok_or("`element_index` must be an integer from 1.")?;
+                    let (handle, root, title) = {
+                        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first, then name a control from it.", app.name))?;
+                        let n = look.nodes.get(i - 1).ok_or_else(|| format!("There is no element [{i}] in the latest look at {}.", app.name))?;
+                        if n.secure() {
+                            return Err("Computer use never touches a password field.".into());
+                        }
+                        (n.handle.clone(), look.nodes.first().map(|r| r.handle.clone()), look.title.clone())
+                    };
+                    let raw = self.desk.again(&handle).ok_or("The control is gone from the window since the look, so nothing is asked. Look again.")?;
+                    let n = Room::tidy(raw);
+                    if n.secure() {
+                        return Err("Computer use never touches a password field.".into());
+                    }
+                    let place = self.desk.place(&handle).ok_or("Computer use cannot tell where that control is on the screen, so it does not ask about it. Look again.")?;
+                    let [fx, fy, fw, fh] = place.frame.filter(|r| r[2] > 0 && r[3] > 0).ok_or("Computer use cannot tell where that control is on the screen. Look again.")?;
+                    let win = self.window_of(&handle)?;
+                    let wnum = win.number.or(place.window);
+                    (title, win.title, wnum, root, Some(handle), Some((n.role.clone(), n.label.clone())), place, fx as f64 + fw as f64 / 2.0, fy as f64 + fh as f64 / 2.0, format!("{dir} ({amount} lines) on {}", control_name(&n)))
+                } else {
+                    let (root, title) = {
+                        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first so computer use knows which window to scroll.", app.name))?;
+                        let root = look.nodes.first().map(|r| r.handle.clone()).ok_or("Look again before scrolling.")?;
+                        (root, look.title.clone())
+                    };
+                    let win = self.window_of(&root)?;
+                    let place = self.desk.place(&root).ok_or("Computer use cannot tell where that window is on the screen. Look again.")?;
+                    let [fx, fy, fw, fh] = place.frame.filter(|r| r[2] > 0 && r[3] > 0).ok_or("Computer use cannot tell where that window is on the screen. Look again.")?;
+                    (title, win.title, win.number.or(place.window), Some(root), None, None, place, fx as f64 + fw as f64 / 2.0, fy as f64 + fh as f64 / 2.0, format!("{dir} ({amount} lines)"))
+                };
+                ensure_point_not_occluded(self.desk.as_ref(), app.pid, window_number, x, y)?;
+                let s = Shown { window: Some(shown_title), control: Some(desc), ..shown("scroll") };
+                let target = Target::Scroll { pid: app.pid, window_number, title: bound_title, root_handle, handle: target_handle, control: control_id, place, x, y, dx, dy, direction: dir };
+                Ok(Decision::Card(Box::new(Ask { shown: s, target, run })))
+            }
+            CLICK_AT => {
+                let x = args.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or("Give finite coordinates `x` and `y` in screen points.")?;
+                let y = args.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or("Give finite coordinates `x` and `y` in screen points.")?;
+                let (root_handle, title) = {
+                    let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first before using `click_at`.", app.name))?;
+                    let root = look.nodes.first().map(|r| r.handle.clone()).ok_or("Look again before using `click_at`.")?;
+                    (root, look.title.clone())
+                };
+                // Passes through the exact same own-window and refused-place checks as every other tool.
+                let win = self.window_of(&root_handle)?;
+                self.front_not_own(app.pid)?;
+                let root_place = self.desk.place(&root_handle).ok_or("Computer use cannot tell where that window is on the screen. Look again.")?;
+                let window_frame = root_place.frame.filter(|r| r[2] > 0 && r[3] > 0).ok_or("Computer use cannot tell where that window is on the screen. Look again.")?;
+                if !point_in_rect(x, y, window_frame) {
+                    return Err("That spot is outside the window, so nothing is asked. Look again.".into());
+                }
+                let window_number = win.number.or(root_place.window);
+                ensure_point_not_occluded(self.desk.as_ref(), app.pid, window_number, x, y)?;
+                // Resolve live window index by `window_number` and inspect the LIVE tree so neither a reordered
+                // window nor a newly appeared password field or tree control can slip past.
+                let win_idx = window_index_for_number(self.desk.as_ref(), app.pid, window_number).ok_or(NO_WINDOW)?;
+                let live_nodes: Vec<Node> = self
+                    .desk
+                    .tree(app.pid, win_idx)
+                    .map_err(|_| "Could not read the window tree to check for password fields or existing controls, so nothing is asked. Look again.")?
+                    .into_iter()
+                    .map(Room::tidy)
+                    .take(MAX_NODES)
+                    .collect();
+                for (idx, n) in live_nodes.iter().enumerate() {
+                    let valid = self.desk.place(&n.handle).and_then(|p| p.frame).filter(|r| r[2] > 0 && r[3] > 0);
+                    if n.secure() && valid.is_none() {
+                        return Err("A password field's bounds could not be read, so nothing is asked. Look again.".into());
+                    }
+                    if let Some(rect) = valid {
+                        if point_in_rect(x, y, rect) {
+                            if n.secure() {
+                                return Err("Computer use never touches a password field.".into());
+                            }
+                            if idx > 0 && is_tree_clickable_role(&n.role) {
+                                return Err(format!("Element [{}] ({}) is already at that spot in the tree; use `click` with `element_index` instead of `click_at`. `click_at` is only for controls the tree does not hold.", idx + 1, sanitize_reply_text(&control_name(n))));
+                            }
+                        }
+                    }
+                }
+                // `click_at` promises the card shows a masked picture of the spot; refuse if one cannot be made safely.
+                let (picture, spot_crop, spot_grid, spot_size) = self
+                    .spot_card_picture(app.pid, window_number, window_frame, x, y)
+                    .ok_or("`click_at` needs Screen capture and readable window frames so the card can show a masked picture of the spot before clicking.")?;
+                let s = Shown {
+                    window: Some(title),
+                    control: Some(format!("spot ({}, {})", x.round() as i64, y.round() as i64)),
+                    picture: Some(picture),
+                    ..shown("click")
+                };
+                let target = Target::ClickAt {
+                    pid: app.pid,
+                    window_number,
+                    title: win.title,
+                    window_frame,
+                    root_handle,
+                    x,
+                    y,
+                    spot_crop,
+                    spot_grid,
+                    spot_size,
+                };
+                Ok(Decision::Card(Box::new(Ask { shown: s, target, run })))
             }
             other => Err(format!("{other} is not a computer use tool.")),
         }
     }
 
+    /// Explains why an ask/grant from `expected_run` can no longer be accepted.
+    pub fn stale_reason(&self, expected_run: u64) -> String {
+        self.control.stale_reason(expected_run)
+    }
+
     /// The person allowed `ask` once, on its card: a look lets this chat look at that app until it ends; an action gets
-    /// one yes, for exactly this call.
-    pub fn answered(&self, tool: &str, args: &Value, ask: &Ask) {
-        let mut st = self.state.lock().unwrap();
+    /// one yes, for exactly this call, bound to the run number the ask was made under. Returns false (recording
+    /// nothing) if Stop, take over or redirect already raised the room's run number.
+    pub fn answered(&self, tool: &str, args: &Value, ask: &Ask) -> bool {
+        if ask.run != self.control.run_number() {
+            return false;
+        }
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        // Re-check under the state lock so a concurrent stop cannot slip a stale grant in.
+        if ask.run != self.control.run_number() {
+            return false;
+        }
         match &ask.target {
             Target::App { key } => {
                 if !st.allowed.contains(key) {
                     st.allowed.push(key.clone());
                 }
             }
-            target => st.grants.push(Grant { tool: tool.to_string(), args: args.clone(), target: target.clone(), at: Instant::now() }),
+            target => st.grants.push(Grant { tool: tool.to_string(), args: args.clone(), target: target.clone(), at: Instant::now(), run: ask.run }),
         }
+        true
     }
 
     /// Takes back the newest yes for exactly this call: the answer that gave it never reached the agent.
     pub fn forget(&self, tool: &str, args: &Value) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(at) = st.grants.iter().rposition(|g| g.tool == tool && &g.args == args) {
             st.grants.remove(at);
         }
     }
 
-    /// The yes for exactly this call, taken so it is never used again; None when there is none.
-    fn take(&self, tool: &str, args: &Value) -> Option<Target> {
-        let mut st = self.state.lock().unwrap();
-        st.grants.retain(|g| g.at.elapsed() < GRANT_TTL);
+    /// The yes for exactly this call under the current run number, taken so it is never used again; None when there is
+    /// none or its run number is old.
+    fn take(&self, tool: &str, args: &Value) -> Option<(Target, u64)> {
+        let current = self.control.run_number();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.grants.retain(|g| g.at.elapsed() < GRANT_TTL && g.run == current);
         let at = st.grants.iter().position(|g| g.tool == tool && &g.args == args)?;
-        Some(st.grants.remove(at).target)
+        let g = st.grants.remove(at);
+        Some((g.target, g.run))
     }
 
     /// The tool runs: everything is checked again against the Mac as it is now.
@@ -985,11 +1603,25 @@ impl Room {
             return Reply::err(LOCKED);
         }
         match tool {
-            LIST => self.list(),
-            LOOK => self.look(args).unwrap_or_else(Reply::err),
+            LIST => match self.control.check_before_read() {
+                Ok(_) => self.list(),
+                Err(why) => Reply::err(why),
+            },
+            LOOK => match self.control.check_before_read() {
+                Ok(run) => self.look(args, run).unwrap_or_else(Reply::err),
+                Err(why) => Reply::err(why),
+            },
+            WAIT_UNTIL => match self.control.check_before_read() {
+                Ok(run) => self.wait_until(args, run).unwrap_or_else(Reply::err),
+                Err(why) => Reply::err(why),
+            },
             t if WRITES.contains(&t) => {
-                let Some(target) = self.take(tool, args) else { return Reply::err(NO_YES) };
-                self.act(target).unwrap_or_else(Reply::err)
+                if let Err(why) = self.control.check_before_write_run() {
+                    let _ = self.take(tool, args);
+                    return Reply::err(why);
+                }
+                let Some((target, grant_run)) = self.take(tool, args) else { return Reply::err(NO_YES) };
+                self.act(target, grant_run).unwrap_or_else(Reply::err)
             }
             other => Reply::err(format!("{other} is not a computer use tool.")),
         }
@@ -1005,7 +1637,8 @@ impl Room {
                 let titles = self.windows(app.pid).unwrap_or_default();
                 out.push(format!("- {}{id}, allowed in this chat, {} window(s):", app.name, titles.len()));
                 for (i, t) in titles.iter().enumerate() {
-                    out.push(format!("  {}. {}", i + 1, if t.trim().is_empty() { "(untitled)".to_string() } else { short(t, SHOWN_CHARS) }));
+                    let safe_title = sanitize_reply_text(t);
+                    out.push(format!("  {}. {}", i + 1, if safe_title.is_empty() { "(untitled)".to_string() } else { safe_title }));
                 }
             } else {
                 // a window's title can say private things: only an app the person allowed shows them
@@ -1015,12 +1648,41 @@ impl Room {
         Reply::ok(out.join("\n"))
     }
 
-    fn look(&self, args: &Value) -> Result<Reply, String> {
+    /// Captures and privacy-masks the live window for `click_at`, returning `(base64_png, crop_rect, spot_grid, spot_size)`.
+    /// The luma grid is sampled BEFORE drawing the reticle so run-time change detection compares pure masked pixels.
+    fn spot_card_picture(
+        &self,
+        pid: i32,
+        window_number: Option<u32>,
+        window_frame: [i64; 4],
+        x: f64,
+        y: f64,
+    ) -> Option<(String, [f64; 4], Vec<u8>, (i32, i32))> {
+        if !self.desk.screen() {
+            return None;
+        }
+        let win_idx = window_index_for_number(self.desk.as_ref(), pid, window_number)?;
+        let (rgba, _) = capture_masked_window_on(self.desk.as_ref(), pid, win_idx, window_number).ok()?;
+        let crop_x = (x - SPOT_HALF_W).max(window_frame[0] as f64);
+        let crop_y = (y - SPOT_HALF_H).max(window_frame[1] as f64);
+        let crop_x2 = (x + SPOT_HALF_W).min((window_frame[0] + window_frame[2]) as f64);
+        let crop_y2 = (y + SPOT_HALF_H).min((window_frame[1] + window_frame[3]) as f64);
+        let crop_rect = [crop_x, crop_y, (crop_x2 - crop_x).max(1.0), (crop_y2 - crop_y).max(1.0)];
+        let mut spot = rgba.crop(crop_rect)?;
+        let spot_grid = capture::FrameGate::grid_rgba(&spot.pixels, spot.width as usize, spot.height as usize);
+        let spot_size = (spot.width as i32, spot.height as i32);
+        capture::draw_reticle(&mut spot, x, y);
+        let png = self.desk.encode_png(&spot).ok()?;
+        (png.len() <= CARD_PICTURE_BYTES).then(|| (super::hub::base64(&png), crop_rect, spot_grid, spot_size))
+    }
+
+    fn look(&self, args: &Value, run: u64) -> Result<Reply, String> {
         let app = self.target_app(args)?;
-        if !self.state.lock().unwrap().allowed.contains(&app_key(&app)) {
+        if !self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app)) {
             return Err(format!("The person has not let this chat look at {}. Looking asks them first, on a card in the chat.", app.name));
         }
-        let titles = self.windows(app.pid)?;
+        let guard = self.control.begin_look(run, &app.name)?;
+        let mut titles = self.windows(app.pid)?;
         if titles.is_empty() {
             return Err(format!("{} has no window open.", app.name));
         }
@@ -1031,112 +1693,1304 @@ impl Room {
         if w > titles.len() {
             return Err(format!("{} has {} window(s); there is no window {w}.", app.name, titles.len()));
         }
-        let mut nodes: Vec<Node> = self.desk.tree(app.pid, w - 1)?.into_iter().map(Room::tidy).collect();
-        nodes.truncate(MAX_NODES);
-        // a window that shows one of Manut AI's own windows or pages is never read out, by its title or any page in it
-        let addresses: Vec<String> = nodes.iter().filter_map(|n| n.address.clone()).collect();
-        if own_window(&titles[w - 1], &addresses) {
+        // Check own_window on the window title BEFORE walking its accessibility tree so Manut AI's own windows or
+        // approval pages are never read at all.
+        if own_window(&titles[w - 1], &[]) {
             return Err(OWN_PAGE.into());
         }
-        for n in nodes.iter_mut().filter(|n| n.secure()) {
-            n.value = None;
+        let mut cur_idx = w - 1;
+        let win_num_initial = self.desk.window_numbers(app.pid).ok().and_then(|v| v.get(cur_idx).copied().flatten());
+        let mut nodes: Vec<Node> = self.desk.tree(app.pid, cur_idx)?.into_iter().map(Room::tidy).collect();
+        nodes.truncate(MAX_NODES);
+        // Check own_window on addresses BEFORE any local settle capture so Manut AI's own pages are never captured.
+        let addresses: Vec<String> = nodes.iter().filter_map(|n| n.address.clone()).collect();
+        if own_window(&titles[cur_idx], &addresses) {
+            return Err(OWN_PAGE.into());
         }
-        let title = titles[w - 1].clone();
-        let text = render(&app, w, titles.len(), &title, &nodes);
+        let win_num = win_num_initial.or_else(|| nodes.first().and_then(|n| self.desk.window_of(&n.handle)).and_then(|win| win.number));
+        // Wait for calm (up to 2 seconds) by comparing small local frames when Screen capture is on.
+        let mut moving_note = false;
+        let mut needs_refresh = false;
+        if self.desk.screen() {
+            let settle_idx = win_num.and_then(|num| window_index_for_number(self.desk.as_ref(), app.pid, Some(num))).unwrap_or(cur_idx);
+            match settle_window_on(self.desk.as_ref(), app.pid, settle_idx, || self.control.run_number() != run) {
+                SettleOutcome::Aborted => return Err(self.control.stale_reason(run)),
+                SettleOutcome::StillMoving { .. } => {
+                    moving_note = true;
+                    needs_refresh = true;
+                }
+                SettleOutcome::Calm { frames_checked } => {
+                    if frames_checked > 1 {
+                        needs_refresh = true;
+                    }
+                }
+                SettleOutcome::Unavailable => {}
+            }
+        }
+        // Re-check Accessibility and screen lock after settling so a mid-look lock or revocation stops immediately.
+        if !self.desk.accessibility() {
+            return Err(NO_ACCESSIBILITY.into());
+        }
+        if self.desk.locked() {
+            return Err(LOCKED.into());
+        }
+        if needs_refresh {
+            // Re-resolve the bound window and re-read its tree after settling (including StillMoving!) so any
+            // sensitive control that appeared during the 2-second wait is discovered before rendering or picture masking.
+            if let Some(num) = win_num {
+                cur_idx = window_index_for_number(self.desk.as_ref(), app.pid, Some(num))
+                    .ok_or_else(|| format!("{} closed window {w} while settling.", app.name))?;
+            }
+            titles = self.windows(app.pid)?;
+            if cur_idx >= titles.len() {
+                return Err(format!("{} closed window {w} while settling.", app.name));
+            }
+            if own_window(&titles[cur_idx], &[]) {
+                return Err(OWN_PAGE.into());
+            }
+            nodes = self.desk.tree(app.pid, cur_idx)?.into_iter().map(Room::tidy).collect();
+            nodes.truncate(MAX_NODES);
+            let addrs: Vec<String> = nodes.iter().filter_map(|n| n.address.clone()).collect();
+            if own_window(&titles[cur_idx], &addrs) {
+                return Err(OWN_PAGE.into());
+            }
+        }
+        // Mask password fields, payment cards, bank accounts, national IDs, and phone numbers in tree text and title.
+        let _ = privacy::mask_nodes(&mut nodes);
+        let title = short(&privacy::mask_text(&titles[cur_idx]).0, SHOWN_CHARS);
+        let win_num = win_num.or_else(|| nodes.first().and_then(|n| self.desk.window_of(&n.handle)).and_then(|win| win.number));
+        let text = render(&app, cur_idx + 1, titles.len(), &title, &nodes);
         let mut reply = Reply::ok(text);
+        if moving_note {
+            reply.text.push_str("\n\nNote: the window was still moving after 2 seconds; wait for it to settle before clicking.");
+        }
+        // Send a picture ONLY when the agent explicitly asks for one; tree comes first. Always capture + mask against
+        // live aligned frames right here so a shifted window or newly revealed field can never leak unmasked.
         if args.get("picture").and_then(Value::as_bool) == Some(true) {
             if !self.desk.screen() {
                 reply.text.push_str("\n\nNo picture: macOS has not given Manut AI Screen capture. The person can turn it on in Settings › Computer.");
             } else {
-                match self.desk.picture(app.pid, w - 1) {
-                    Ok(png) => reply.image = Some(png),
-                    Err(e) => reply.text.push_str(&format!("\n\nNo picture: {e}")),
+                let pic_idx = win_num.and_then(|num| window_index_for_number(self.desk.as_ref(), app.pid, Some(num))).unwrap_or(cur_idx);
+                match capture_masked_window_on(self.desk.as_ref(), app.pid, pic_idx, win_num) {
+                    Ok((rgba, _)) => match self.desk.encode_png(&rgba) {
+                        Ok(png) => reply.image = Some(png),
+                        Err(e) => reply.text.push_str(&format!("\n\nNo picture: {e}")),
+                    },
+                    Err(why) => reply.text.push_str(&format!("\n\nNo picture: {why}")),
                 }
             }
         }
-        self.state.lock().unwrap().looks.insert(app.pid, Look { title, nodes });
+        {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if self.control.run_number() != run {
+                return Err(self.control.stale_reason(run));
+            }
+            st.looks.insert(app.pid, Look { title, nodes });
+        }
+        guard.finish(true, Some(WorkedTarget::background(app.pid, win_num)));
         Ok(reply)
+    }
+
+    fn wait_until(&self, args: &Value, run: u64) -> Result<Reply, String> {
+        let (want_el, want_text, timeout_ms) = validate_wait_until_args(args)?;
+        let app = self.target_app(args)?;
+        if !self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app)) {
+            return Err(format!("The person has not let this chat look at {}. Looking asks them first, on a card in the chat.", app.name));
+        }
+        let w = match args.get("window") {
+            None | Some(Value::Null) => 1,
+            Some(_) => index_arg(args, "window").ok_or("`window` is a window's number from `list_windows`, from 1.")?,
+        };
+        let guard = self.control.begin_look(run, &app.name)?;
+        let start = Instant::now();
+        let fast = self.desk.fast_clock();
+        let max_iters = if fast { 25 } else { (timeout_ms / 80).max(1) as usize + 2 };
+
+        for iter in 0..max_iters {
+            if !self.desk.accessibility() {
+                return Err(NO_ACCESSIBILITY.into());
+            }
+            if self.desk.locked() {
+                return Err(LOCKED.into());
+            }
+            if self.control.run_number() != run {
+                return Err(self.control.stale_reason(run));
+            }
+            let titles = self.windows(app.pid)?;
+            if w > titles.len() {
+                return Err(format!("{} has {} window(s); there is no window {w}.", app.name, titles.len()));
+            }
+            // Check own_window on the window title BEFORE calling `desk.tree`.
+            if own_window(&titles[w - 1], &[]) {
+                return Err(OWN_PAGE.into());
+            }
+            let mut nodes: Vec<Node> = self.desk.tree(app.pid, w - 1)?.into_iter().map(Room::tidy).collect();
+            nodes.truncate(MAX_NODES);
+            let addresses: Vec<String> = nodes.iter().filter_map(|n| n.address.clone()).collect();
+            if own_window(&titles[w - 1], &addresses) {
+                return Err(OWN_PAGE.into());
+            }
+            // Mask sensitive values AND hide approval-link tokens BEFORE matching so `wait_until` can never oracle-probe
+            // passwords, cards, IDs, accounts, phones, or approval links.
+            let _ = privacy::mask_nodes(&mut nodes);
+            let title = sanitize_reply_text(&titles[w - 1]);
+
+            let el_ok = match &want_el {
+                None => true,
+                Some(q) => {
+                    let ql = q.to_lowercase();
+                    nodes.iter().any(|n| {
+                        let safe_name = sanitize_reply_text(&control_name(n)).to_lowercase();
+                        safe_name.contains(&ql) || role_words(&n.role).to_lowercase().contains(&ql)
+                    })
+                }
+            };
+            let text_ok = match &want_text {
+                None => true,
+                Some(q) => {
+                    let ql = q.to_lowercase();
+                    title.to_lowercase().contains(&ql)
+                        || nodes.iter().any(|n| {
+                            hide_links(&n.label).to_lowercase().contains(&ql)
+                                || (!n.secure() && n.value.as_deref().is_some_and(|v| hide_links(v).to_lowercase().contains(&ql)))
+                        })
+                }
+            };
+            if el_ok && text_ok {
+                let win_num = nodes.first().and_then(|n| self.desk.window_of(&n.handle)).and_then(|win| win.number);
+                let rendered = render(&app, w, titles.len(), &title, &nodes);
+                {
+                    let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if self.control.run_number() != run {
+                        return Err(self.control.stale_reason(run));
+                    }
+                    st.looks.insert(app.pid, Look { title, nodes });
+                }
+                guard.finish(true, Some(WorkedTarget::background(app.pid, win_num)));
+                return Ok(Reply::ok(format!("Condition met in {}.\n{rendered}", app.name)));
+            }
+            if !fast && start.elapsed() >= Duration::from_millis(timeout_ms) {
+                break;
+            }
+            if iter + 1 < max_iters {
+                if fast {
+                    std::thread::yield_now();
+                } else {
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+            }
+        }
+        Err(format!("Timed out after {timeout_ms} ms waiting for the condition in {}.", app.name))
     }
 
     /// The app `pid` names, when it still runs and computer use may still touch it.
     fn still_app(&self, pid: i32) -> Result<App, String> {
-        let app = self.apps().into_iter().find(|a| a.pid == pid).ok_or("The app is no longer open, so nothing was done.")?;
-        if let Some(why) = refused(&app, self.desk.own_pid()) {
-            return Err(format!("Computer use never looks at or works {why}."));
-        }
-        Ok(app)
+        still_app_on(self.desk.as_ref(), pid)
     }
 
-    fn act(&self, target: Target) -> Result<Reply, String> {
+    fn act(&self, target: Target, grant_run: u64) -> Result<Reply, String> {
         match target {
             Target::App { .. } => Err(NO_YES.into()),
-            Target::Node { pid, role, label, handle, value, held, place } => {
+            Target::Node { pid, window_number, role, label, handle, value, held, before_value, place, screen_at_ask } => {
                 let app = self.still_app(pid)?;
-                let raw = self.desk.again(&handle).ok_or("The control is gone from the window, so nothing was done. Look again.")?;
-                let now = Room::tidy(raw.clone());
-                if now.secure() {
-                    return Err("Computer use never touches a password field.".into());
-                }
-                if now.role != role || now.label != label {
-                    return Err("The control changed since the person said yes, so nothing was done. Look again and ask again.".into());
-                }
-                // the same name is not enough: the same window, the same place in its tree, the same spot on screen
-                if self.desk.place(&handle).as_ref() != Some(&place) {
-                    return Err("The control moved or changed its place in the window since the person said yes, so nothing was done. Look again and ask again.".into());
-                }
-                self.window_of(&handle)?;
-                let name = control_name(&now);
-                match value {
-                    None => {
-                        self.desk.press(&handle)?;
-                        Ok(Reply::ok(format!("Clicked {name} in {}. Call `get_app_state` to see what changed.", app.name)))
-                    }
-                    Some(text) => {
-                        // the yes was for the field as it was at the ask: empty to type into, or holding exactly what
-                        // the card said the text replaces; a yes to type never covers a field filled since
-                        if raw.value != held {
-                            return Err(HELD_CHANGED.into());
+                let doing = match &value {
+                    None => format!("Clicking {} in {}", role_words(&role), app.name),
+                    Some(_) => format!("Typing in {}", app.name),
+                };
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, place.window))?;
+                let desk = self.desk.clone();
+                // Re-check every bound inside the cancellable worker so even a slow AX re-check wakes within 1s on Stop.
+                let text = self
+                    .control
+                    .run_desk_checked(ticket, move |gate| {
+                        let app = still_app_on(desk.as_ref(), pid)?;
+                        let raw = desk.again(&handle).ok_or("The control is gone from the window, so nothing was done. Look again.")?;
+                        let now = Room::tidy(raw.clone());
+                        if now.secure() {
+                            return Err("Computer use never touches a password field.".into());
                         }
-                        self.desk.set_value(&handle, &text)?;
-                        // read back: an app can take the text, change it or ignore it
-                        let back = self.again(&handle).and_then(|n| n.value);
-                        let how = if back.as_deref() == Some(text.as_str()) { "it now holds exactly that text" } else { "it does not read back as exactly that text, so check with `get_app_state` before going on" };
-                        let did = if held.as_deref().is_some_and(|h| !h.is_empty()) { "Replaced everything in" } else { "Typed into" };
-                        Ok(Reply::ok(format!("{did} {name} in {}: {how}.", app.name)))
-                    }
-                }
+                        if now.role != role || now.label != label {
+                            return Err("The control changed after this card was shown, so nothing was done. Look again and ask again.".into());
+                        }
+                        // the same name is not enough: the same window, the same place in its tree, the same spot on screen
+                        if desk.place(&handle).as_ref() != Some(&place) {
+                            return Err("The control moved or changed its place in the window after this card was shown, so nothing was done. Look again and ask again.".into());
+                        }
+                        window_of_on(desk.as_ref(), &handle)?;
+                        let name = sanitize_reply_text(&control_name(&now));
+                        match value {
+                            None => {
+                                // Never skip pixel settling if Screen capture was revoked mid-step.
+                                if screen_at_ask && !desk.screen() {
+                                    return Err("Screen capture was turned off after this card was shown, so nothing was clicked. Look again.".into());
+                                }
+                                // Never click a moving window: resolve the bound window by `window_number`, wait up to
+                                // 2s for calm, and fail closed if still moving or unavailable.
+                                if desk.screen() {
+                                    let win_idx = window_index_for_number(desk.as_ref(), pid, window_number).ok_or(NO_WINDOW)?;
+                                    match settle_window_on(desk.as_ref(), pid, win_idx, || gate.is_aborted()) {
+                                        SettleOutcome::StillMoving { frames_checked, changed_rect } => {
+                                            return Err(format!(
+                                                "The window is still moving ({}x{} px across {} checks), so nothing was clicked. Wait for it to settle and look again.",
+                                                changed_rect[2], changed_rect[3], frames_checked
+                                            ));
+                                        }
+                                        SettleOutcome::Aborted => return Err(gate.abort_reason()),
+                                        SettleOutcome::Unavailable => {
+                                            return Err("Could not verify whether the window finished moving within 2 seconds, so nothing was clicked. Wait for it to settle and look again.".into());
+                                        }
+                                        SettleOutcome::Calm { .. } => {}
+                                    }
+                                    // Re-verify control stayed in place after settling.
+                                    if desk.place(&handle).as_ref() != Some(&place) {
+                                        return Err("The control moved while settling, so nothing was clicked. Look again and ask again.".into());
+                                    }
+                                }
+                                let pt = place.frame.map(|f| [f[0] as f64 + f[2] as f64 / 2.0, f[1] as f64 + f[3] as f64 / 2.0]);
+                                let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
+                                let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
+                                // Repeat the full target check (existence, password field, role/label, place, window,
+                                // Accessibility, and screen lock) immediately before `begin_mutation` so a label or
+                                // role change during settling or observation is refused.
+                                let latest = desk.again(&handle).ok_or("The control is gone from the window, so nothing was clicked. Look again.")?;
+                                let latest_tidy = Room::tidy(latest);
+                                if latest_tidy.secure() {
+                                    return Err("Computer use never touches a password field.".into());
+                                }
+                                if latest_tidy.role != role || latest_tidy.label != label {
+                                    return Err("The control changed after this card was shown, so nothing was clicked. Look again and ask again.".into());
+                                }
+                                if desk.place(&handle).as_ref() != Some(&place) {
+                                    return Err("The control moved or changed its place in the window after this card was shown, so nothing was clicked. Look again and ask again.".into());
+                                }
+                                window_of_on(desk.as_ref(), &handle)?;
+                                if !desk.accessibility() {
+                                    return Err(NO_ACCESSIBILITY.into());
+                                }
+                                if desk.locked() {
+                                    return Err(LOCKED.into());
+                                }
+                                gate.begin_mutation()?;
+                                desk.press(&handle)?;
+                                // Watch up to 1 second (including observation work) for the clicked control's toggle state or window tree/pixels to update.
+                                let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                                    let after_value = desk.again(&handle).map(Room::tidy).filter(|n| !n.secure()).and_then(|n| n.value);
+                                    let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
+                                    let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, desk.screen(), budget)).unwrap_or_default();
+                                    outcome::evaluate_outcome(
+                                        &ActionKind::Click {
+                                            target_role: role.clone(),
+                                            before_value: before_value.clone(),
+                                            after_value,
+                                            point_pt: pt,
+                                        },
+                                        &before,
+                                        &after,
+                                    )
+                                });
+                                Ok(format!("Clicked {name} in {}. {}", app.name, outcome.summary))
+                            }
+                            Some(text) => {
+                                if is_key_refused_terminal(&app.bundle, &app.path) {
+                                    return Err(format!("Computer use never types or pastes into terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                                }
+                                // the yes was for the field as it was at the ask: empty to type into, or holding exactly what
+                                // the card said the text replaces; a yes to type never covers a field filled since
+                                if raw.value != held {
+                                    return Err(HELD_CHANGED.into());
+                                }
+                                let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
+                                let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, false)).unwrap_or_default();
+                                // Re-check full control identity, place, field contents, Accessibility, and screen lock
+                                // immediately before mutating.
+                                let app = still_app_on(desk.as_ref(), pid)?;
+                                if is_key_refused_terminal(&app.bundle, &app.path) {
+                                    return Err(format!("Computer use never types or pastes into terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                                }
+                                let latest = desk.again(&handle).ok_or("The control is gone from the window, so nothing was typed. Look again.")?;
+                                let latest_tidy = Room::tidy(latest.clone());
+                                if latest_tidy.secure() {
+                                    return Err("Computer use never touches a password field.".into());
+                                }
+                                if latest_tidy.role != role || latest_tidy.label != label || desk.place(&handle).as_ref() != Some(&place) {
+                                    return Err("The control changed after this card was shown, so nothing was typed. Look again and ask again.".into());
+                                }
+                                window_of_on(desk.as_ref(), &handle)?;
+                                if latest.value != held {
+                                    return Err(HELD_CHANGED.into());
+                                }
+                                if !desk.accessibility() {
+                                    return Err(NO_ACCESSIBILITY.into());
+                                }
+                                if desk.locked() {
+                                    return Err(LOCKED.into());
+                                }
+                                gate.begin_mutation()?;
+                                desk.set_value(&handle, &text)?;
+                                // Read back (watching up to 1s for slow apps): an app can take the text, change it or ignore it; never repeat by itself.
+                                let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                                    let back = desk.again(&handle).map(Room::tidy).and_then(|n| n.value);
+                                    let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
+                                    let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, false, budget)).unwrap_or_default();
+                                    outcome::evaluate_outcome(&ActionKind::SetValue { expected: text.clone(), readback: back }, &before, &after)
+                                });
+                                let did = if held.as_deref().is_some_and(|h| !h.is_empty()) { "Replaced everything in" } else { "Typed into" };
+                                Ok(format!("{did} {name} in {}: {}", app.name, outcome.summary))
+                            }
+                        }
+                    })
+                    .map_err(unclear_if_ambiguous)?;
+                Ok(Reply::ok(text))
+            }
+            Target::TypeText { pid, window_number, role, label, handle, text, held, place } => {
+                let app = self.still_app(pid)?;
+                let doing = format!("Appending text in {}", app.name);
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, place.window))?;
+                let desk = self.desk.clone();
+                let reply = self
+                    .control
+                    .run_desk_checked(ticket, move |gate| {
+                        let app = still_app_on(desk.as_ref(), pid)?;
+                        if is_key_refused_terminal(&app.bundle, &app.path) {
+                            return Err(format!("Computer use never types or pastes into terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                        }
+                        let raw = desk.again(&handle).ok_or("The control is gone from the window, so nothing was typed. Look again.")?;
+                        let now = Room::tidy(raw.clone());
+                        if now.secure() {
+                            return Err("Computer use never touches a password field.".into());
+                        }
+                        if now.role != role || now.label != label {
+                            return Err("The control changed after this card was shown, so nothing was typed. Look again and ask again.".into());
+                        }
+                        if desk.place(&handle).as_ref() != Some(&place) {
+                            return Err("The control moved or changed its place in the window after this card was shown, so nothing was typed. Look again and ask again.".into());
+                        }
+                        window_of_on(desk.as_ref(), &handle)?;
+                        if raw.value.as_deref() != Some(held.as_str()) {
+                            return Err(APPEND_HELD_CHANGED.into());
+                        }
+                        let name = sanitize_reply_text(&control_name(&now));
+                        let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
+                        let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, false)).unwrap_or_default();
+                        // Re-check app, terminal refusal, field contents, Accessibility, and screen lock immediately before mutating.
+                        let app = still_app_on(desk.as_ref(), pid)?;
+                        if is_key_refused_terminal(&app.bundle, &app.path) {
+                            return Err(format!("Computer use never types or pastes into terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                        }
+                        let latest = desk.again(&handle).ok_or("The control is gone from the window, so nothing was typed. Look again.")?;
+                        let latest_tidy = Room::tidy(latest.clone());
+                        if latest_tidy.secure() {
+                            return Err("Computer use never touches a password field.".into());
+                        }
+                        if latest_tidy.role != role || latest_tidy.label != label || desk.place(&handle).as_ref() != Some(&place) {
+                            return Err("The control changed after this card was shown, so nothing was typed. Look again and ask again.".into());
+                        }
+                        if latest.value.as_deref() != Some(held.as_str()) {
+                            return Err(APPEND_HELD_CHANGED.into());
+                        }
+                        if !desk.can_insert_text(&handle) {
+                            return Err(INSERT_NOT_SETTABLE.into());
+                        }
+                        if !desk.accessibility() {
+                            return Err(NO_ACCESSIBILITY.into());
+                        }
+                        if desk.locked() {
+                            return Err(LOCKED.into());
+                        }
+                        gate.begin_mutation()?;
+                        desk.type_text(&handle, pid, &held, &text)?;
+                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            let back = desk.again(&handle).filter(|n| !n.secure()).and_then(|n| n.value);
+                            let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
+                            let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, false, budget)).unwrap_or_default();
+                            outcome::evaluate_outcome(
+                                &ActionKind::TypeText { appended: text.clone(), before_value: held.clone(), readback: back },
+                                &before,
+                                &after,
+                            )
+                        });
+                        Ok(format!("Added to the end of {name} in {}: {}", app.name, outcome.summary))
+                    })
+                    .map_err(unclear_if_ambiguous)?;
+                Ok(Reply::ok(reply))
             }
             Target::Key { pid, aim, chord, code } => {
                 let app = self.still_app(pid)?;
-                if chord.blocked().is_some() {
-                    return Err("Computer use never sends that shortcut.".into());
-                }
-                // the layout read again: the same key must still type what the card named, and no layout turned on
-                // since may read it as a shortcut that is never sent
-                if chord.code(&self.desk.keyboard()?)? != code {
-                    return Err("The keyboard layout changed since the person said yes, so the key was not pressed. Look again and ask again.".into());
-                }
-                let now = self.focus(pid).ok_or(NO_FOCUS)?;
-                if own_window(&now.window.title, &now.window.addresses) {
-                    return Err(OWN_PAGE.into());
-                }
-                if now.control.as_ref().is_some_and(|(n, _)| n.secure()) {
-                    return Err("The keyboard is in a password field, and computer use never types into one.".into());
-                }
-                if Aim::of(&now) != aim {
-                    return Err(format!("A different window or control of {} has the keyboard now, so the key was not pressed. Look again and ask again.", app.name));
-                }
-                self.desk.key(pid, &chord, code)?;
-                Ok(Reply::ok(format!("Pressed {} in {}. Call `get_app_state` to see what changed.", chord.shown(), app.name)))
+                let can_observe = self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app));
+                let doing = format!("Pressing {} in {}", chord.shown(), app.name);
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, aim.window))?;
+                let desk = self.desk.clone();
+                let text = self
+                    .control
+                    .run_desk_checked(ticket, move |gate| {
+                        let check_key_bounds = |desk: &dyn Desk| -> Result<App, String> {
+                            let app = still_app_on(desk, pid)?;
+                            if is_key_refused_terminal(&app.bundle, &app.path) {
+                                return Err(format!("Computer use never sends keys or paste shortcuts to terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                            }
+                            if chord.blocked().is_some() {
+                                return Err("Computer use never sends that shortcut. The person can do it themselves.".into());
+                            }
+                            if chord.cmd || chord.ctrl || chord.alt {
+                                let (all_items, truncated) = desk.menu_shortcuts(pid);
+                                for m in &all_items {
+                                    if m.enabled && m.to_chord().as_ref() == Some(&chord) {
+                                        if m.path.first().is_some_and(|p| apple_menu(p)) {
+                                            return Err("Computer use never triggers items from the Apple menu. The person can do it themselves.".into());
+                                        }
+                                        if let Some(effect) = keys::blocked_menu_name(&m.path) {
+                                            return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
+                                        }
+                                    }
+                                }
+                                if truncated {
+                                    return Err("The app's menu bar could not be read completely (unreadable, too large or deeply nested) to check all shortcuts safely, so the key was not pressed. The person can do it themselves.".into());
+                                }
+                            }
+                            if !desk.accessibility() {
+                                return Err(NO_ACCESSIBILITY.into());
+                            }
+                            if desk.locked() {
+                                return Err(LOCKED.into());
+                            }
+                            // the layout read again: the same key must still type what the card named, and no layout turned on
+                            // since may read it as a shortcut that is never sent
+                            if chord.code(&desk.keyboard()?)? != code {
+                                return Err("The keyboard layout changed after this card was shown, so the key was not pressed. Look again and ask again.".into());
+                            }
+                            let now = focus_on(desk, pid).ok_or(NO_FOCUS)?;
+                            if own_window(&now.window.title, &now.window.addresses) {
+                                return Err(OWN_PAGE.into());
+                            }
+                            if now.control.as_ref().is_some_and(|(n, _)| n.secure()) {
+                                return Err("The keyboard is in a password field, and computer use never types into one.".into());
+                            }
+                            if Aim::of(&now) != aim {
+                                return Err(format!("A different window or control of {} has the keyboard now, so the key was not pressed. Look again and ask again.", app.name));
+                            }
+                            Ok(app)
+                        };
+                        // Verify every bound BEFORE activating so a stopped, locked, password, or moved-window call
+                        // never steals focus to `pid`.
+                        if gate.is_aborted() {
+                            return Err(gate.abort_reason());
+                        }
+                        let app_before = check_key_bounds(desk.as_ref())?;
+                        // Bring the target app forward ONLY from Manut AI (refuse if the person moved on to a third
+                        // app), wait at most half a second, drop the activation guard immediately (before `desk.key`
+                        // and the 1s watch), then re-verify every bound after activation.
+                        ensure_target_active_for_key_on(desk.as_ref(), gate, pid, &app_before.name)?;
+                        let _ = check_key_bounds(desk.as_ref())?;
+                        // Only read window trees/pictures if the person already let this chat look at this app.
+                        let obs_win = can_observe.then(|| window_index_for_number(desk.as_ref(), pid, aim.window)).flatten();
+                        let before = obs_win.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
+                        // Re-verify ALL bounds (app, terminal refusal, menu scan, Accessibility, screen lock, layout,
+                        // focused window/control, password field, `Aim`, and active app) IMMEDIATELY before mutating so
+                        // nothing that changed during `observe_window_on` can slip past.
+                        let app = check_key_bounds(desk.as_ref())?;
+                        if desk.front() != Some(pid) {
+                            return Err("Another app is in front now, so the key was not pressed. Look again and ask again.".into());
+                        }
+                        gate.begin_mutation()?;
+                        desk.key(pid, &chord, code)?;
+                        if !can_observe {
+                            return Ok(format!("Sent {} in {} (no after-action observation because this chat has not been allowed to look at {}). Treat it as not done until checked.", chord.shown(), app.name, app.name));
+                        }
+                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            let after = observe_after_window_on(desk.as_ref(), pid, aim.window, obs_win.is_some(), desk.screen(), budget);
+                            outcome::evaluate_outcome(&ActionKind::Key, &before, &after)
+                        });
+                        if outcome.changed {
+                            Ok(format!("Pressed {} in {}. {}", chord.shown(), app.name, outcome.summary))
+                        } else {
+                            Ok("Sent, and nothing changed. Treat it as not done.".into())
+                        }
+                    })
+                    .map_err(unclear_if_ambiguous)?;
+                Ok(Reply::ok(text))
             }
-            Target::Menu { pid, path } => {
+            Target::Menu { pid, path, expected_chord, aim } => {
                 let app = self.still_app(pid)?;
-                self.front_not_own(pid)?;
-                self.desk.menu(pid, &path)?;
-                Ok(Reply::ok(format!("Chose {} in {}. Call `get_app_state` to see what changed.", path.join(" › "), app.name)))
+                let can_observe = self.state.lock().unwrap_or_else(|e| e.into_inner()).allowed.contains(&app_key(&app));
+                let doing = format!("Choosing {} in {}", path.join(" › "), app.name);
+                let win = aim
+                    .as_ref()
+                    .and_then(|a| a.window)
+                    .or_else(|| self.control.worked_target().filter(|w| w.pid == pid).and_then(|w| w.window));
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, win))?;
+                let desk = self.desk.clone();
+                let text = self
+                    .control
+                    .run_desk_checked(ticket, move |gate| {
+                        let check_menu_bounds = |desk: &dyn Desk| -> Result<App, String> {
+                            let app = still_app_on(desk, pid)?;
+                            if is_key_refused_terminal(&app.bundle, &app.path) {
+                                return Err(format!("Computer use never chooses menu items in terminal apps ({}); use Manut AI's terminal tool instead.", app.name));
+                            }
+                            if path.first().is_some_and(|p| apple_menu(p)) {
+                                return Err("Computer use never chooses from the Apple menu. The person can do it themselves.".into());
+                            }
+                            if let Some(effect) = blocked_menu_item_on(desk, pid, &path) {
+                                return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", path.join(" › ")));
+                            }
+                            if let Some(ref want_chord) = expected_chord {
+                                let still_matches = desk
+                                    .menu_item_shortcut(pid, &path)
+                                    .is_some_and(|m| m.enabled && m.to_chord().as_ref() == Some(want_chord));
+                                if !still_matches {
+                                    return Err("That menu item's shortcut changed after this card was shown, so nothing was chosen. Look again and ask again.".into());
+                                }
+                                // A shortcut converted to a menu choice runs while the target app or Manut AI (after
+                                // clicking Allow once) is in front; refuse if the person switched to a third app.
+                                match desk.front() {
+                                    Some(front) if front == pid || front == desk.own_pid() => {}
+                                    _ => {
+                                        return Err("Another app is in front now, so nothing was chosen. Look again and ask again.".into());
+                                    }
+                                }
+                            }
+                            front_not_own_on(desk, pid)?;
+                            if let Some(raw_focus) = desk.focus(pid) {
+                                if own_window(&raw_focus.window.title, &raw_focus.window.addresses) {
+                                    return Err(OWN_PAGE.into());
+                                }
+                                if raw_focus.control.as_ref().is_some_and(|(n, _)| Room::tidy(n.clone()).secure()) {
+                                    return Err("The keyboard is in a password field, and computer use never touches one.".into());
+                                }
+                            }
+                            if let Some(ref want_aim) = aim {
+                                let now = focus_on(desk, pid).ok_or(NO_FOCUS)?;
+                                if own_window(&now.window.title, &now.window.addresses) {
+                                    return Err(OWN_PAGE.into());
+                                }
+                                if now.control.as_ref().is_some_and(|(n, _)| n.secure()) {
+                                    return Err("The keyboard is in a password field, and computer use never touches one.".into());
+                                }
+                                if Aim::of(&now) != *want_aim {
+                                    return Err(format!("A different window or control of {} has the keyboard now, so nothing was chosen. Look again and ask again.", app.name));
+                                }
+                            }
+                            if !desk.accessibility() {
+                                return Err(NO_ACCESSIBILITY.into());
+                            }
+                            if desk.locked() {
+                                return Err(LOCKED.into());
+                            }
+                            Ok(app)
+                        };
+                        let _ = check_menu_bounds(desk.as_ref())?;
+                        // Only read window trees/pictures if the person already let this chat look at this app.
+                        let focused_num = can_observe
+                            .then(|| aim.as_ref().and_then(|a| a.window).or_else(|| focus_on(desk.as_ref(), pid).and_then(|f| f.window.number)))
+                            .flatten();
+                        let obs_win = focused_num.and_then(|num| window_index_for_number(desk.as_ref(), pid, Some(num)));
+                        let before = obs_win.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
+                        // Re-check app, terminal refusal, frontmost app, password focus, bound window/control `Aim`,
+                        // shortcut/menu safety, Accessibility, and screen lock IMMEDIATELY before `begin_mutation`.
+                        let app = check_menu_bounds(desk.as_ref())?;
+                        gate.begin_mutation()?;
+                        desk.menu(pid, &path)?;
+                        if !can_observe {
+                            return Ok(format!("Chose {} in {}. (No after-action observation because this chat has not been allowed to look at {}.)", path.join(" › "), app.name, app.name));
+                        }
+                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            let after = observe_after_window_on(desk.as_ref(), pid, focused_num, obs_win.is_some(), desk.screen(), budget);
+                            outcome::evaluate_outcome(&ActionKind::Menu, &before, &after)
+                        });
+                        Ok(format!("Chose {} in {}. {}", path.join(" › "), app.name, outcome.summary))
+                    })
+                    .map_err(unclear_if_ambiguous)?;
+                Ok(Reply::ok(text))
+            }
+            Target::Scroll { pid, window_number, title, root_handle, handle, control, place, x, y, dx, dy, direction } => {
+                let app = self.still_app(pid)?;
+                let doing = format!("Scrolling {direction} in {}", app.name);
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::pointer(pid, window_number))?;
+                let desk = self.desk.clone();
+                let text = self
+                    .control
+                    .run_desk_checked(ticket, move |gate| {
+                        let app = still_app_on(desk.as_ref(), pid)?;
+                        front_not_own_on(desk.as_ref(), pid)?;
+                        let bound = handle.as_ref().or(root_handle.as_ref()).ok_or(NO_WINDOW)?;
+                        let win = window_of_on(desk.as_ref(), bound)?;
+                        if win.title != title {
+                            return Err("The window changed after this card was shown, so nothing was scrolled. Look again and ask again.".into());
+                        }
+                        if let (Some(h), Some((want_role, want_label))) = (&handle, &control) {
+                            let raw = desk.again(h).ok_or("The control is gone from the window, so nothing was scrolled. Look again.")?;
+                            let now = Room::tidy(raw);
+                            if now.secure() {
+                                return Err("Computer use never touches a password field.".into());
+                            }
+                            if now.role != *want_role || now.label != *want_label {
+                                return Err("The control changed after this card was shown, so nothing was scrolled. Look again and ask again.".into());
+                            }
+                        }
+                        // Revalidate the approved control/window Place so a shifted target is never scrolled at stale coordinates.
+                        if desk.place(bound).as_ref() != Some(&place) {
+                            return Err("The target moved or changed after this card was shown, so nothing was scrolled. Look again and ask again.".into());
+                        }
+                        let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
+                        let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, desk.screen())).unwrap_or_default();
+                        // Re-check Accessibility, screen lock, and occlusion immediately before mutating (after any
+                        // multi-second observation) so a pop-up modal or same-app window never receives the scroll.
+                        if !desk.accessibility() {
+                            return Err(NO_ACCESSIBILITY.into());
+                        }
+                        if desk.locked() {
+                            return Err(LOCKED.into());
+                        }
+                        ensure_point_not_occluded(desk.as_ref(), pid, window_number, x, y)?;
+                        gate.begin_mutation()?;
+                        desk.scroll(pid, x, y, dx, dy)?;
+                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
+                            let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, desk.screen(), budget)).unwrap_or_default();
+                            outcome::evaluate_outcome(&ActionKind::Scroll { dx, dy, point_pt: [x, y] }, &before, &after)
+                        });
+                        Ok(format!("Scrolled {direction} in {}. {}", app.name, outcome.summary))
+                    })
+                    .map_err(unclear_if_ambiguous)?;
+                Ok(Reply::ok(text))
+            }
+            Target::ClickAt { pid, window_number, title, window_frame, root_handle, x, y, spot_crop, spot_grid, spot_size } => {
+                let app = self.still_app(pid)?;
+                let doing = format!("Clicking spot in {}", app.name);
+                let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::pointer(pid, window_number))?;
+                let desk = self.desk.clone();
+                let text = self
+                    .control
+                    .run_desk_checked(ticket, move |gate| {
+                        let app = still_app_on(desk.as_ref(), pid)?;
+                        let win = window_of_on(desk.as_ref(), &root_handle)?;
+                        if win.title != title {
+                            return Err("The window changed after this card was shown, so nothing was clicked. Look again and ask again.".into());
+                        }
+                        front_not_own_on(desk.as_ref(), pid)?;
+                        // Never click if the window moved or resized after this card was shown.
+                        let cur_frame = desk.place(&root_handle).and_then(|p| p.frame);
+                        if cur_frame != Some(window_frame) {
+                            return Err("The window moved after this card was shown, so nothing was clicked. Look again and ask again.".into());
+                        }
+                        // `click_at` requires Screen capture to stay on for settling and spot verification.
+                        if !desk.screen() {
+                            return Err("Screen capture was turned off after this card was shown, so nothing was clicked. Look again.".into());
+                        }
+                        // Resolve the live window index by `window_number` and settle it (failing closed on StillMoving
+                        // OR Unavailable).
+                        let win_idx = window_index_for_number(desk.as_ref(), pid, window_number).ok_or(NO_WINDOW)?;
+                        match settle_window_on(desk.as_ref(), pid, win_idx, || gate.is_aborted()) {
+                            SettleOutcome::StillMoving { frames_checked, changed_rect } => {
+                                return Err(format!(
+                                    "The window is still moving ({}x{} px across {} checks), so nothing was clicked. Wait for it to settle and look again.",
+                                    changed_rect[2], changed_rect[3], frames_checked
+                                ));
+                            }
+                            SettleOutcome::Aborted => return Err(gate.abort_reason()),
+                            SettleOutcome::Unavailable => {
+                                return Err("Could not verify whether the window finished moving within 2 seconds, so nothing was clicked. Wait for it to settle and look again.".into());
+                            }
+                            SettleOutcome::Calm { .. } => {}
+                        }
+                        let win_after_settle = window_of_on(desk.as_ref(), &root_handle)?;
+                        if win_after_settle.title != title || desk.place(&root_handle).and_then(|p| p.frame) != Some(window_frame) {
+                            return Err("The window changed or moved while settling, so nothing was clicked. Look again and ask again.".into());
+                        }
+                        let win_idx = window_index_for_number(desk.as_ref(), pid, window_number).ok_or(NO_WINDOW)?;
+                        // Read pre-action observation FIRST so the final tree, password, spot-pixel, frame, and
+                        // occlusion checks run immediately before `begin_mutation`.
+                        let before = observe_window_on(desk.as_ref(), pid, win_idx, desk.screen());
+                        let win_before_spot = window_of_on(desk.as_ref(), &root_handle)?;
+                        if win_before_spot.title != title || desk.place(&root_handle).and_then(|p| p.frame) != Some(window_frame) {
+                            return Err("The window changed or moved after this card was shown, so nothing was clicked. Look again and ask again.".into());
+                        }
+                        let win_idx = window_index_for_number(desk.as_ref(), pid, window_number).ok_or(NO_WINDOW)?;
+                        // Fail closed: require a fresh tree read on the resolved window, verify no password field is
+                        // under (x, y) (or lacks bounds), and verify no tree-clickable control appeared at (x, y).
+                        let fresh = desk
+                            .tree(pid, win_idx)
+                            .map_err(|_| "Could not re-read the window tree to check for password fields, so nothing was clicked. Look again.")?;
+                        for (idx, n) in fresh.into_iter().map(Room::tidy).take(MAX_NODES).enumerate() {
+                            let valid = desk.place(&n.handle).and_then(|p| p.frame).filter(|r| r[2] > 0 && r[3] > 0);
+                            if n.secure() {
+                                let Some(f) = valid else {
+                                    return Err("A password field's bounds could not be read, so nothing was clicked. Look again.".into());
+                                };
+                                if point_in_rect(x, y, f) {
+                                    return Err("Computer use never touches a password field.".into());
+                                }
+                            } else if idx > 0 && is_tree_clickable_role(&n.role) {
+                                if let Some(f) = valid {
+                                    if point_in_rect(x, y, f) {
+                                        return Err("A control appeared at that spot in the tree after this card was shown; look again and use `click` instead of `click_at`.".into());
+                                    }
+                                }
+                            }
+                        }
+                        // Verify the spot's masked pixels still match what the person approved on the card (ignoring
+                        // thin blinking carets <= CARET_PX) immediately before `begin_mutation`.
+                        let (cur_rgba, _) = capture_masked_window_on(desk.as_ref(), pid, win_idx, window_number)
+                            .map_err(|_| "Could not verify the spot picture before clicking, so nothing was clicked. Look again.")?;
+                        let cur_spot = cur_rgba
+                            .crop(spot_crop)
+                            .ok_or("The approved spot is no longer inside the window, so nothing was clicked. Look again.")?;
+                        let cur_grid = capture::FrameGate::grid_rgba(&cur_spot.pixels, cur_spot.width as usize, cur_spot.height as usize);
+                        let mut spot_gate = capture::FrameGate::default();
+                        let _ = spot_gate.feed(&spot_grid, spot_size.0, spot_size.1);
+                        if (cur_spot.width as i32, cur_spot.height as i32) != spot_size
+                            || spot_gate.feed(&cur_grid, cur_spot.width as i32, cur_spot.height as i32).is_some_and(|r| !settle::is_caret_rect(r))
+                        {
+                            return Err("The spot changed after this card was shown, so nothing was clicked. Look again and ask again.".into());
+                        }
+                        // Re-check Accessibility, screen lock, and occlusion immediately before mutating.
+                        if !desk.accessibility() {
+                            return Err(NO_ACCESSIBILITY.into());
+                        }
+                        if desk.locked() {
+                            return Err(LOCKED.into());
+                        }
+                        ensure_point_not_occluded(desk.as_ref(), pid, window_number, x, y)?;
+                        gate.begin_mutation()?;
+                        desk.click_at(pid, x, y)?;
+                        let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
+                            let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, desk.screen(), budget)).unwrap_or_default();
+                            outcome::evaluate_outcome(&ActionKind::ClickAt { point_pt: [x, y] }, &before, &after)
+                        });
+                        Ok(format!("Clicked spot ({}, {}) in {}. {}", x.round() as i64, y.round() as i64, app.name, outcome.summary))
+                    })
+                    .map_err(unclear_if_ambiguous)?;
+                Ok(Reply::ok(text))
             }
         }
     }
+}
+
+fn validate_wait_until_args(args: &Value) -> Result<(Option<String>, Option<String>, u64), String> {
+    let element = text_arg(args, "element").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let text = text_arg(args, "text").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if element.is_none() && text.is_none() {
+        return Err("Name `element` or `text` (or both) to wait for.".into());
+    }
+    for s in element.iter().chain(text.iter()) {
+        if s.chars().count() > SHOWN_CHARS || s.chars().any(format_char) {
+            return Err("`element` and `text` must be at most 200 characters with no invisible formatting characters.".into());
+        }
+    }
+    let timeout_ms = match args.get("timeout_ms") {
+        None | Some(Value::Null) => 3_000,
+        Some(v) => {
+            let ms = v.as_u64().ok_or("`timeout_ms` must be a positive integer in milliseconds (up to 10000).")?;
+            if !(100..=MAX_WAIT_UNTIL_MS).contains(&ms) {
+                return Err(format!("`timeout_ms` must be between 100 and {MAX_WAIT_UNTIL_MS}."));
+            }
+            ms
+        }
+    };
+    Ok((element, text, timeout_ms))
+}
+
+fn point_in_rect(x: f64, y: f64, r: [i64; 4]) -> bool {
+    x >= r[0] as f64 && x < (r[0] + r[2]) as f64 && y >= r[1] as f64 && y < (r[1] + r[3]) as f64
+}
+
+/// Interactive leaf roles that MUST be clicked with `click { element_index }` rather than `click_at`.
+fn is_tree_clickable_role(role: &str) -> bool {
+    !matches!(
+        role,
+        "" | "AXWindow" | "AXApplication" | "AXGroup" | "AXScrollArea" | "AXWebArea" | "AXSplitGroup" | "AXToolbar" | "AXLayoutArea" | "AXSheet" | "AXDrawer" | "AXPopover" | "AXUnknown" | "AXImage"
+    )
+}
+
+/// Sanitizes any text surfaced back to the agent (window titles, control labels, focused control names) by stripping
+/// control and format characters, collapsing newlines/whitespace, hiding approval-link tokens, masking sensitive
+/// numbers, and capping length to [`SHOWN_CHARS`].
+pub(crate) fn sanitize_reply_text(s: &str) -> String {
+    let cleaned = clean(s);
+    let no_links = hide_links(&cleaned);
+    let (masked, _) = privacy::mask_text(&no_links);
+    let stripped: String = masked.chars().filter(|c| !c.is_control() || c.is_whitespace()).collect();
+    let one = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= SHOWN_CHARS {
+        one
+    } else {
+        format!("{}…", one.chars().take(SHOWN_CHARS - 1).collect::<String>())
+    }
+}
+
+/// True only when `nodes` is non-empty and did not hit `MAX_NODES` or `MAX_DEPTH` truncation (required before sending
+/// any picture so sensitive fields beyond the tree cut cannot leak unmasked).
+fn tree_is_complete(nodes: &[Node]) -> bool {
+    !nodes.is_empty() && nodes.len() < MAX_NODES && nodes.iter().all(|n| n.depth < MAX_DEPTH)
+}
+
+/// Single fail-closed occlusion rule: refuses a pointer action at `(x, y)` whenever the approved window number is
+/// unknown, the topmost on-screen window at `(x, y)` cannot be determined, or another app/window covers `(x, y)`.
+fn ensure_point_not_occluded(desk: &dyn Desk, pid: i32, window_number: Option<u32>, x: f64, y: f64) -> Result<(), String> {
+    let Some(want_win) = window_number else {
+        return Err("Computer use cannot tell which window is under that spot, so nothing was done. Look again.".into());
+    };
+    let Some((top_pid, top_win)) = desk.window_at_point(x, y) else {
+        return Err("Another window is covering that spot (or the front window could not be verified), so nothing was done. Bring the approved window to the front and look again.".into());
+    };
+    if top_pid != pid || top_win != want_win {
+        return Err("Another window is covering that spot, so nothing was done. Bring the approved window to the front and look again.".into());
+    }
+    Ok(())
+}
+
+/// Resolves the 0-based window index of `pid` whose window number equals `target_num`, using lightweight
+/// [`Desk::window_numbers`] without walking any window's accessibility tree.
+fn window_index_for_number(desk: &dyn Desk, pid: i32, target_num: Option<u32>) -> Option<usize> {
+    let want = target_num?;
+    let nums = desk.window_numbers(pid).ok()?;
+    nums.into_iter().position(|n| n == Some(want))
+}
+
+/// Privacy-relevant fingerprint of one AX element used to bracket screenshot capture so any in-place change to
+/// element identity, role/subrole/secure state, label, value, URL/address, or tree path fails closed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PrivacyNodeSnap {
+    depth: usize,
+    role: String,
+    subrole: String,
+    label: String,
+    value: Option<String>,
+    address: Option<String>,
+    window: Option<u32>,
+    path: Vec<usize>,
+}
+
+fn privacy_snapshot_of(desk: &dyn Desk, raw_nodes: &[Node]) -> (Vec<PrivacyNodeSnap>, Vec<Option<[i64; 4]>>) {
+    let mut snaps = Vec::with_capacity(raw_nodes.len());
+    let mut frames = Vec::with_capacity(raw_nodes.len());
+    for n in raw_nodes {
+        let place = desk.place(&n.handle);
+        snaps.push(PrivacyNodeSnap {
+            depth: n.depth,
+            role: n.role.clone(),
+            subrole: n.subrole.clone(),
+            label: n.label.clone(),
+            value: n.value.clone(),
+            address: n.address.clone(),
+            window: place.as_ref().and_then(|p| p.window),
+            path: place.as_ref().map(|p| p.path.clone()).unwrap_or_default(),
+        });
+        frames.push(place.and_then(|p| p.frame));
+    }
+    (snaps, frames)
+}
+
+/// Captures a single window bound by its stable `CGWindowID` (`window_number`) and paints solid opaque rectangles over
+/// every sensitive region (password fields, payment cards, bank accounts, national IDs, phone numbers, and `LINK_PATHS`
+/// approval links in single or split elements and in Vision-recognized text/QR codes) against the LIVE tree and LIVE
+/// element frames.
+///
+/// Fails closed if the window is Manut AI's own, locked, lacks permissions, lacks a stable window ID, mismatches the
+/// bound window ID, is incomplete, has unreadable frames, shifts frames or changes any privacy-relevant AX node state
+/// during capture, or if the Vision link check fails or takes longer than 1 second. Shared by `get_app_state { picture:
+/// true }`, card previews, and the snapshot key (`snap.rs`).
+pub(crate) fn capture_masked_window_on(
+    desk: &dyn Desk,
+    pid: i32,
+    win_idx: usize,
+    expected_window_number: Option<u32>,
+) -> Result<(RgbaFrame, Vec<Node>), String> {
+    if !desk.accessibility() {
+        return Err(NO_ACCESSIBILITY.into());
+    }
+    if desk.locked() {
+        return Err(LOCKED.into());
+    }
+    if !desk.screen() {
+        return Err("macOS has not given Manut AI Screen capture. The person can turn it on in Settings › Computer.".into());
+    }
+    let (raw_nodes_all, pre_children_complete) = desk.tree_checked(pid, win_idx)?;
+    let raw_nodes: Vec<Node> = raw_nodes_all.into_iter().take(MAX_NODES).collect();
+    let root = raw_nodes.first().ok_or("that window is no longer open")?;
+    let root_win = desk.window_of(&root.handle).ok_or("that window is no longer open")?;
+    let root_title = clean(&root_win.title);
+    let root_addrs: Vec<String> = root_win.addresses.iter().map(|a| clean(a)).collect();
+    if own_window(&root_title, &root_addrs) {
+        return Err(OWN_PAGE.into());
+    }
+    // Bind the walked AX tree to its single stable `CGWindowID` (`window_number`) BEFORE planning masks or capturing.
+    let expected_wid = root_win
+        .number
+        .or_else(|| desk.place(&root.handle).and_then(|p| p.window))
+        .ok_or("this window has no stable window number, so no picture was sent")?;
+    if expected_window_number.is_some_and(|want| want != expected_wid) {
+        return Err("the window changed identity before capturing the picture, so no picture was sent".into());
+    }
+    // Snapshot every privacy-relevant pre-capture AX attribute (role, subrole/secure state, label, raw value, address,
+    // window ID, path, and frame) BEFORE mask planning or screenshot capture.
+    let (privacy_before, frames_before) = privacy_snapshot_of(desk, &raw_nodes);
+    if privacy_before.iter().any(|s| s.window.is_some_and(|w| w != expected_wid)) {
+        return Err("the window changed identity while reading its tree, so no picture was sent".into());
+    }
+    // Track whether any raw `AXValue` held invisible format chars (`\p{Cf}`) before `Room::tidy` strips them: if so,
+    // cleaned UTF-16 offsets would diverge from the live `AXValue`, so promote that node to whole-control painting.
+    let mut raw_val_had_format: Vec<bool> = Vec::with_capacity(raw_nodes.len());
+    let mut nodes: Vec<Node> = Vec::with_capacity(raw_nodes.len());
+    for raw in raw_nodes {
+        raw_val_had_format.push(raw.value.as_deref().is_some_and(|v| v.chars().any(format_char)));
+        nodes.push(Room::tidy(raw));
+    }
+    let addresses: Vec<String> = nodes.iter().filter_map(|n| n.address.clone()).collect();
+    if own_window(&root_title, &addresses) {
+        return Err(OWN_PAGE.into());
+    }
+    let complete = pre_children_complete && tree_is_complete(&nodes);
+    let mut plan = privacy::mask_nodes_detailed(&mut nodes);
+    // Promote any `link_lines` node whose live `AXValue` contained `\p{Cf}` format characters to `plan.whole`.
+    let mut promoted = Vec::new();
+    plan.link_lines.retain(|(idx, _)| {
+        if raw_val_had_format.get(*idx).copied().unwrap_or(false) {
+            promoted.push(*idx);
+            false
+        } else {
+            true
+        }
+    });
+    for idx in promoted {
+        if !plan.whole.contains(&idx) {
+            plan.whole.push(idx);
+        }
+    }
+    plan.whole.sort_unstable();
+
+    let query_link_lines = |nodes: &[Node], link_lines: &[(usize, Vec<(usize, usize)>)]| -> Vec<(usize, Option<Vec<[i64; 4]>>)> {
+        let mut out = Vec::with_capacity(link_lines.len());
+        for (idx, ranges) in link_lines {
+            let mut rects = Vec::with_capacity(ranges.len());
+            let mut all_ok = !ranges.is_empty();
+            for &(start, len) in ranges {
+                if let Some(r) = desk.text_bounds(&nodes[*idx].handle, start, len).filter(|r| r[2] > 0 && r[3] > 0) {
+                    rects.push(r);
+                } else {
+                    all_ok = false;
+                    break;
+                }
+            }
+            out.push((*idx, all_ok.then_some(rects)));
+        }
+        out
+    };
+
+    let lines_before = query_link_lines(&nodes, &plan.link_lines);
+    if !desk.accessibility() {
+        return Err(NO_ACCESSIBILITY.into());
+    }
+    if desk.locked() {
+        return Err(LOCKED.into());
+    }
+    // Capture strictly by the bound stable window ID (`expected_wid`) and verify the captured window ID matches.
+    let (mut rgba, captured_wid) = desk
+        .capture_rgba_by_number(pid, expected_wid)?
+        .ok_or("the window picture could not be captured for masking.")?;
+    if captured_wid != expected_wid {
+        return Err("the captured window did not match the bound window identity, so no picture was sent".into());
+    }
+    // Re-read the bound window's live AX tree and frames AFTER capture to confirm window identity, frames, and every
+    // privacy-relevant AX attribute stayed unchanged across capture.
+    let after_idx = window_index_for_number(desk, pid, Some(expected_wid))
+        .ok_or("the bound window closed or changed identity while capturing the picture, so no picture was sent")?;
+    let (raw_after_all, post_children_complete) = desk.tree_checked(pid, after_idx)?;
+    let raw_after: Vec<Node> = raw_after_all.into_iter().take(MAX_NODES).collect();
+    if !pre_children_complete || !post_children_complete {
+        return Err("part of the window's controls could not be read, so sensitive fields could not be verified and no picture was sent".into());
+    }
+    let root_after = raw_after.first().ok_or("the bound window closed while capturing the picture, so no picture was sent")?;
+    let root_win_after = desk
+        .window_of(&root_after.handle)
+        .ok_or("the bound window closed while capturing the picture, so no picture was sent")?;
+    let root_after_wid = root_win_after
+        .number
+        .or_else(|| desk.place(&root_after.handle).and_then(|p| p.window));
+    if root_after_wid != Some(expected_wid) {
+        return Err("the bound window changed identity while capturing the picture, so no picture was sent".into());
+    }
+    let root_title_after = clean(&root_win_after.title);
+    let root_addrs_after: Vec<String> = root_win_after.addresses.iter().map(|a| clean(a)).collect();
+    if own_window(&root_title_after, &root_addrs_after) {
+        return Err(OWN_PAGE.into());
+    }
+    let (privacy_after, frames_after) = privacy_snapshot_of(desk, &raw_after);
+    if frames_after != frames_before {
+        return Err("the window moved while capturing the picture, so sensitive fields could not be aligned and no picture was sent".into());
+    }
+    if privacy_after != privacy_before {
+        return Err("the window contents changed while capturing the picture, so sensitive fields could not be verified and no picture was sent".into());
+    }
+    // Re-query `AXBoundsForRange` after capture so an internal scroll inside a fixed-frame `AXTextArea` mid-capture
+    // falls back to painting the whole control instead of painting the wrong scrolled line.
+    let lines_after = query_link_lines(&nodes, &plan.link_lines);
+    let resolved_lines: Vec<(usize, Option<Vec<[i64; 4]>>)> = lines_before
+        .into_iter()
+        .zip(lines_after)
+        .map(|((idx, before), (_, after))| (idx, if before == after { after } else { None }))
+        .collect();
+    // Second net: run Apple Vision text & barcode recognition BEFORE painting AX masks so partial AX masks can never
+    // obscure a link's path prefix from Vision. Fails closed if Vision cannot run or takes longer than 1 second.
+    let vision_rects = desk.scan_picture_links(&rgba, super::vision::VISION_TIMEOUT)?;
+    let focus = focus_on(desk, pid);
+    privacy::paint_sensitive_regions_with_plan(&mut rgba, &nodes, &frames_after, focus.as_ref(), &plan, &resolved_lines, &vision_rects, complete)?;
+    Ok((rgba, nodes))
+}
+
+/// Waits for window `window` of `pid` to settle locally (capped at 2s; instant virtual clock on `Stand`).
+fn settle_window_on<A: Fn() -> bool>(desk: &dyn Desk, pid: i32, window: usize, should_abort: A) -> SettleOutcome {
+    if desk.fast_clock() {
+        let clock = std::cell::Cell::new(0u64);
+        return settle::wait_for_calm_with_clock(
+            |budget| desk.capture_rgba_within(pid, window, budget).ok().flatten(),
+            should_abort,
+            || clock.get(),
+            |ms| clock.set(clock.get() + ms),
+            settle::QUIET_MS,
+            settle::MAX_SETTLE_MS,
+            settle::POLL_MS,
+        );
+    }
+    settle::wait_for_calm(|budget| desk.capture_rgba_within(pid, window, budget).ok().flatten(), should_abort)
+}
+
+/// Maximum time to wait for a target app to come forward after Manut activates it for a key press.
+const ACTIVATE_TIMEOUT: Duration = Duration::from_millis(500);
+const ACTIVATE_POLL: Duration = Duration::from_millis(20);
+const ACTIVATE_FAST_TICKS: usize = 25;
+
+/// Brings `pid` to the front ONLY from Manut AI (`front == Some(own_pid)`), refusing immediately if the person has
+/// moved on to a third app, and waiting at most half a second for `pid` to become active. Drops its `SelfActivateGuard`
+/// before returning (setting a short grace window only on `Ok`, clearing immediately on error/abort).
+fn ensure_target_active_for_key_on(
+    desk: &dyn Desk,
+    gate: &stop::MutationGate,
+    pid: i32,
+    app_name: &str,
+) -> Result<(), String> {
+    if gate.is_aborted() {
+        return Err(gate.abort_reason());
+    }
+    let own = desk.own_pid();
+    let front = desk.front();
+    if front == Some(pid) {
+        return Ok(());
+    }
+    if front != Some(own) {
+        return Err("Another app is in front now, so the key was not pressed. Look again and ask again.".into());
+    }
+    let mut guard = gate.begin_self_activate(pid);
+    if gate.is_aborted() {
+        return Err(gate.abort_reason());
+    }
+    desk.activate(pid)?;
+    if gate.is_aborted() {
+        return Err(gate.abort_reason());
+    }
+    if desk.front() == Some(pid) {
+        guard.mark_succeeded();
+        return Ok(());
+    }
+    if desk.fast_clock() {
+        for _ in 0..ACTIVATE_FAST_TICKS {
+            if gate.is_aborted() {
+                return Err(gate.abort_reason());
+            }
+            let cur = desk.front();
+            if cur == Some(pid) {
+                guard.mark_succeeded();
+                return Ok(());
+            }
+            if cur.is_some_and(|p| p != pid && p != own) {
+                return Err("You switched to another app, so the key was not pressed. Look again and ask again.".into());
+            }
+        }
+        return Err(format!("{app_name} did not come to the front within half a second, so the key was not pressed."));
+    }
+    let start = Instant::now();
+    while !gate.is_aborted() && start.elapsed() < ACTIVATE_TIMEOUT {
+        let cur = desk.front();
+        if cur == Some(pid) {
+            guard.mark_succeeded();
+            return Ok(());
+        }
+        if cur.is_some_and(|p| p != pid && p != own) {
+            return Err("You switched to another app, so the key was not pressed. Look again and ask again.".into());
+        }
+        let rem = ACTIVATE_TIMEOUT.saturating_sub(start.elapsed());
+        if rem.is_zero() {
+            break;
+        }
+        std::thread::sleep(rem.min(ACTIVATE_POLL));
+    }
+    if gate.is_aborted() {
+        return Err(gate.abort_reason());
+    }
+    if desk.front() == Some(pid) {
+        guard.mark_succeeded();
+        Ok(())
+    } else {
+        Err(format!("{app_name} did not come to the front within half a second, so the key was not pressed."))
+    }
+}
+
+/// Observes the target window after an action using ONE authoritative `desk.window_numbers(pid)` enumeration: when the
+/// window was open before the action and that single successful enumeration confirms the window number is absent,
+/// reports `window_closed = true`. Enumeration errors stay unknown (`Observation::default()`), never closed.
+fn observe_after_window_on(desk: &dyn Desk, pid: i32, window_number: Option<u32>, had_before: bool, with_frame: bool, frame_budget: Duration) -> Observation {
+    if let Some(target) = window_number {
+        match desk.window_numbers(pid) {
+            Ok(nums) => {
+                if let Some(w) = nums.iter().position(|n| *n == Some(target)) {
+                    return observe_window_on_within(desk, pid, w, with_frame, frame_budget);
+                }
+                if had_before {
+                    return Observation { window_closed: true, ..Default::default() };
+                }
+                return Observation::default();
+            }
+            Err(_) => return Observation::default(),
+        }
+    }
+    if let Some(w) = window_index_for_number(desk, pid, window_number) {
+        return observe_window_on_within(desk, pid, w, with_frame, frame_budget);
+    }
+    Observation::default()
+}
+
+/// Maximum time to watch for a post-action change after any mutating action (including observation work).
+const AFTER_ACTION_TIMEOUT: Duration = Duration::from_secs(1);
+const AFTER_ACTION_POLL: Duration = Duration::from_millis(80);
+const AFTER_ACTION_FAST_TICKS: usize = 5;
+
+/// Polls `probe` for up to 1 second starting BEFORE the first probe (or `AFTER_ACTION_FAST_TICKS` instant iterations on
+/// `fast_clock()`), passing the remaining time budget into each probe and returning immediately once `Outcome::changed`
+/// is true or Stop/TakeOver aborts the action.
+fn poll_outcome_after_action_on<F>(desk: &dyn Desk, gate: &stop::MutationGate, mut probe: F) -> outcome::Outcome
+where
+    F: FnMut(Duration) -> outcome::Outcome,
+{
+    let start = Instant::now();
+    let mut last = probe(AFTER_ACTION_TIMEOUT);
+    if last.changed || gate.is_aborted() {
+        return last;
+    }
+    if desk.fast_clock() {
+        for _ in 0..AFTER_ACTION_FAST_TICKS {
+            if gate.is_aborted() {
+                break;
+            }
+            last = probe(AFTER_ACTION_TIMEOUT);
+            if last.changed {
+                return last;
+            }
+        }
+        return last;
+    }
+    while !gate.is_aborted() {
+        let rem = AFTER_ACTION_TIMEOUT.saturating_sub(start.elapsed());
+        if rem.is_zero() {
+            break;
+        }
+        std::thread::sleep(rem.min(AFTER_ACTION_POLL));
+        if gate.is_aborted() {
+            break;
+        }
+        let probe_budget = AFTER_ACTION_TIMEOUT.saturating_sub(start.elapsed());
+        if probe_budget.is_zero() {
+            break;
+        }
+        last = probe(probe_budget);
+        if last.changed {
+            return last;
+        }
+    }
+    last
+}
+
+/// Captures a lightweight, privacy-masked [`Observation`] of window `window` of `pid` for before/after outcome diffing.
+fn observe_window_on(desk: &dyn Desk, pid: i32, window: usize, with_frame: bool) -> Observation {
+    observe_window_on_within(desk, pid, window, with_frame, AFTER_ACTION_TIMEOUT)
+}
+
+fn observe_window_on_within(desk: &dyn Desk, pid: i32, window: usize, with_frame: bool, frame_budget: Duration) -> Observation {
+    let raw_title = desk.windows(pid).ok().and_then(|t| t.into_iter().nth(window)).map(|t| clean(&t));
+    // Check own_window on the window title BEFORE calling `desk.tree` so refused windows are never walked.
+    if raw_title.as_deref().is_some_and(|t| own_window(t, &[])) {
+        return Observation::default();
+    }
+    let raw_tree = desk.tree(pid, window).ok();
+    let (nodes, observed_win_num) = match raw_tree {
+        Some(list) => {
+            let mut nodes: Vec<Node> = list.into_iter().map(Room::tidy).collect();
+            nodes.truncate(MAX_NODES);
+            let addresses: Vec<String> = nodes.iter().filter_map(|n| n.address.clone()).collect();
+            if raw_title.as_deref().is_some_and(|t| own_window(t, &addresses)) {
+                return Observation::default();
+            }
+            let win_num = nodes.first().and_then(|r| desk.window_of(&r.handle).and_then(|w| w.number).or_else(|| desk.place(&r.handle).and_then(|p| p.window)));
+            let _ = privacy::mask_nodes(&mut nodes);
+            (Some(nodes), win_num)
+        }
+        None => (None, None),
+    };
+    let title = raw_title.as_deref().map(sanitize_reply_text);
+    let focus = focus_on(desk, pid);
+    let frame = if with_frame && !frame_budget.is_zero() {
+        desk.capture_rgba_within(pid, window, frame_budget).ok().flatten()
+    } else {
+        None
+    };
+    Observation::from_masked(title, nodes.as_deref(), observed_win_num, focus.as_ref(), frame)
+}
+
+fn still_app_on(desk: &dyn Desk, pid: i32) -> Result<App, String> {
+    let app = desk
+        .apps()
+        .into_iter()
+        .map(|a| App { name: clean(&a.name), bundle: clean(&a.bundle), ..a })
+        .find(|a| a.pid == pid)
+        .ok_or("The app is no longer open, so nothing was done.")?;
+    if let Some(why) = refused(&app, desk.own_pid()) {
+        return Err(format!("Computer use never looks at or works {why}."));
+    }
+    Ok(app)
+}
+
+fn window_of_on(desk: &dyn Desk, handle: &Handle) -> Result<Win, String> {
+    let w = desk.window_of(handle).ok_or(NO_WINDOW)?;
+    let w = Win { title: clean(&w.title), addresses: w.addresses.iter().map(|a| clean(a)).collect(), ..w };
+    if own_window(&w.title, &w.addresses) {
+        return Err(OWN_PAGE.into());
+    }
+    Ok(w)
+}
+
+fn focus_on(desk: &dyn Desk, pid: i32) -> Option<Focus> {
+    let f = desk.focus(pid)?;
+    f.window.number?;
+    let window = Win { title: clean(&f.window.title), addresses: f.window.addresses.iter().map(|a| clean(a)).collect(), ..f.window };
+    Some(Focus { window, control: f.control.map(|(n, p)| (Room::tidy(n), p)) })
+}
+
+fn front_not_own_on(desk: &dyn Desk, pid: i32) -> Result<(), String> {
+    match desk.focus(pid) {
+        Some(f) if own_window(&f.window.title, &f.window.addresses) => Err(OWN_PAGE.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Adds explicit do-not-repeat guidance when a desk action timed out or returned an unclear outcome.
+fn unclear_if_ambiguous(err: String) -> String {
+    if err.contains("stopped by the person") || err.contains("person took over") || err.contains("the person said more") || err.contains("unclear") {
+        return err;
+    }
+    if err.contains("may not have happened") || err.contains("did not answer in time") {
+        return format!("{err} {UNCLEAR_GUIDANCE}");
+    }
+    err
 }
 
 /// The tree as the agent reads it: one element a line, `[n]` the number an action names, indented by depth.
@@ -1169,20 +3023,32 @@ pub fn tools() -> Value {
     json!([
         {"name": LIST, "title": "List apps and windows", "description": "Lists the apps with windows on this Mac. Window titles show only for apps the person let this chat look at.",
          "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": true}},
-        {"name": LOOK, "title": "Look at an app's window", "description": "Reads one window of an app as an accessibility tree of numbered elements, and with picture true also a picture of it. The first look at each app in a chat asks the person.",
-         "inputSchema": {"type": "object", "properties": {"app": app, "window": {"type": "integer", "minimum": 1, "description": "The window's number from list_windows; the frontmost when left out."}, "picture": {"type": "boolean", "description": "Also return a picture of the window."}}, "required": ["app"]},
+        {"name": LOOK, "title": "Look at an app's window", "description": "Reads one window of an app as an accessibility tree of numbered elements (tree first; waits up to 2s for calm). Only returns a picture when picture is true, with password fields, card/bank/ID/phone numbers and approval links painted over. The first look at each app in a chat asks the person.",
+         "inputSchema": {"type": "object", "properties": {"app": app, "window": {"type": "integer", "minimum": 1, "description": "The window's number from list_windows; the frontmost when left out."}, "picture": {"type": "boolean", "description": "Also return a masked picture of the window. Leave false unless the tree is not enough."}}, "required": ["app"]},
          "annotations": {"readOnlyHint": true}},
-        {"name": CLICK, "title": "Click a control", "description": "Presses one element from the latest get_app_state. Asks the person first, every time.",
+        {"name": WAIT_UNTIL, "title": "Wait for a control or text", "description": "Polls an allowed app's accessibility tree until a matching element or text appears (up to 10 seconds), matching only on masked text. The first look at each app in a chat asks the person.",
+         "inputSchema": {"type": "object", "properties": {"app": app, "element": {"type": "string", "maxLength": SHOWN_CHARS, "description": "Control role or label text to wait for."}, "text": {"type": "string", "maxLength": SHOWN_CHARS, "description": "Visible window or control text to wait for."}, "window": {"type": "integer", "minimum": 1}, "timeout_ms": {"type": "integer", "minimum": 100, "maximum": MAX_WAIT_UNTIL_MS}}, "required": ["app"]},
+         "annotations": {"readOnlyHint": true}},
+        {"name": CLICK, "title": "Click a control", "description": "Presses one element from the latest get_app_state after the window is calm, then reports what changed. Asks the person first, every time.",
          "inputSchema": {"type": "object", "properties": {"app": app, "element_index": element}, "required": ["app", "element_index"]},
          "annotations": {"readOnlyHint": false, "destructiveHint": true}, "_meta": write_meta},
-        {"name": SET, "title": "Type into a field", "description": "Puts text into one text field from the latest get_app_state. An empty field is typed into; a field that holds anything has all of it replaced by the text, and the person's card says so and how many characters it holds. Asks the person first, every time. Never a password field.",
+        {"name": SET, "title": "Replace or set a field", "description": "Puts text into one text field from the latest get_app_state. An empty field is typed into; a field that holds anything has all of it replaced by the text, and the person's card says so, how many characters it holds, and for a text area that bold, colours and links are lost. Asks the person first, every time. Never a password field.",
          "inputSchema": {"type": "object", "properties": {"app": app, "element_index": element, "value": {"type": "string", "maxLength": TEXT_CHARS}}, "required": ["app", "element_index", "value"]},
+         "annotations": {"readOnlyHint": false, "destructiveHint": true}, "_meta": write_meta},
+        {"name": TYPE_TEXT, "title": "Add text to the end of a field", "description": "Adds text to the end of one text field from the latest get_app_state by inserting at the end without replacing what it already holds or its formatting. Refuses if the field does not allow inserting (use set_value instead). Asks the person first, every time. Never a password field.",
+         "inputSchema": {"type": "object", "properties": {"app": app, "element_index": element, "value": {"type": "string", "minLength": 1, "maxLength": TEXT_CHARS}}, "required": ["app", "element_index", "value"]},
          "annotations": {"readOnlyHint": false, "destructiveHint": true}, "_meta": write_meta},
         {"name": KEY, "title": "Press a key", "description": "Presses one key, with modifiers if any (\"Return\", \"Escape\", \"Cmd+S\"), in the control that has the keyboard in the app's focused window. A letter, digit or punctuation mark is the character the key types on the Mac's keyboard layout. Asks the person first, every time. Shortcuts that quit, log out, lock the screen, force quit or empty the Trash are never sent, on any layout.",
          "inputSchema": {"type": "object", "properties": {"app": app, "key": {"type": "string"}}, "required": ["app", "key"]},
          "annotations": {"readOnlyHint": false, "destructiveHint": true}, "_meta": write_meta},
         {"name": MENU, "title": "Choose a menu item", "description": "Chooses one item from the app's menu bar by its path of titles, such as [\"File\", \"Save…\"]. Asks the person first, every time. Never the Apple menu.",
          "inputSchema": {"type": "object", "properties": {"app": app, "menu": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": MENU_DEPTH}}, "required": ["app", "menu"]},
+         "annotations": {"readOnlyHint": false, "destructiveHint": true}, "_meta": write_meta},
+        {"name": SCROLL, "title": "Scroll a window or control", "description": "Scrolls up, down, left or right in the window (or on a named element) and reports whether content moved. Asks the person first, every time.",
+         "inputSchema": {"type": "object", "properties": {"app": app, "direction": {"type": "string", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "integer", "minimum": 1, "maximum": MAX_SCROLL_AMOUNT}, "element_index": element}, "required": ["app", "direction"]},
+         "annotations": {"readOnlyHint": false, "destructiveHint": true}, "_meta": write_meta},
+        {"name": CLICK_AT, "title": "Click a spot not in the tree", "description": "Clicks global Quartz screen coordinates (x, y) inside the looked window ONLY for a control that does not appear in the accessibility tree. Always asks with a masked picture of the spot (requires Screen capture and readable frames), refuses if another window covers the spot or a tree control/password field is there, and refuses to click a moving window.",
+         "inputSchema": {"type": "object", "properties": {"app": app, "x": {"type": "number"}, "y": {"type": "number"}}, "required": ["app", "x", "y"]},
          "annotations": {"readOnlyHint": false, "destructiveHint": true}, "_meta": write_meta},
     ])
 }
@@ -1245,7 +3111,7 @@ mod tests {
         let (s, r) = room();
         let args = json!({"app": "textedit"});
         let a = card(&r, LOOK, &args);
-        assert_eq!(a.shown, Shown { act: "look", app: "TextEdit".into(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, picture: None });
+        assert_eq!(a.shown, Shown { act: "look", app: "TextEdit".into(), window: None, control: None, text: None, keys: None, menu: None, replaces: None, rich: None, brings_front: None, picture: None });
         assert_eq!(a.shown.title(), "Let the agent look at TextEdit in this chat?");
         // run before the person answered: refused, and the window was not read
         let before = r.run(LOOK, &args);
@@ -1378,7 +3244,7 @@ mod tests {
         };
         yes(&r);
         s.change(TEXTEDIT, 0, 1, |x| x.label = "Delete".into());
-        assert!(r.run(CLICK, &click).text.contains("changed since the person said yes"));
+        assert!(r.run(CLICK, &click).text.contains("changed after this card was shown"));
         s.change(TEXTEDIT, 0, 1, |x| x.label = "Save".into());
         // a fresh look renumbers, and a click names an element of the latest look
         look(&r, "TextEdit");
@@ -1434,7 +3300,8 @@ mod tests {
         let args = json!({"app": "TextEdit", "picture": true});
         let a = card(&r, LOOK, &args);
         r.answered(LOOK, &args, &a);
-        assert_eq!(r.run(LOOK, &args).image.as_deref(), Some(&b"\x89PNG stand-in"[..]));
+        let pic = r.run(LOOK, &args).image.expect("picture returned with Screen capture on");
+        assert!(pic.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert_eq!(r.run(LOOK, &json!({"app": "TextEdit"})).image, None);
         let s = Arc::new(Stand::new().no_screen());
         let r = Room::new(s.clone());
@@ -1442,7 +3309,7 @@ mod tests {
         r.answered(LOOK, &args, &a);
         let out = r.run(LOOK, &args);
         assert!(out.image.is_none() && out.text.contains("Screen capture"));
-        assert!(!s.calls().iter().any(|c| c.starts_with("picture")));
+        assert!(!s.calls().iter().any(|c| c.starts_with("picture") || c.starts_with("capture")));
     }
 
     #[test]
@@ -1451,7 +3318,7 @@ mod tests {
         let args = json!({"app": "TextEdit", "key": "cmd+s"});
         let a = card(&r, KEY, &args);
         assert_eq!(a.shown.title(), "Press Cmd+S in TextEdit?");
-        assert_eq!(a.shown.lines(), "App: TextEdit\nWindow: Untitled\nKeys: Cmd+S");
+        assert_eq!(a.shown.lines(), "App: TextEdit\nWindow: Untitled\nKeys: Cmd+S\nTextEdit will be brought to the front.");
         r.answered(KEY, &args, &a);
         assert!(!r.run(KEY, &args).error);
         assert_eq!(s.acts(), [format!("key {TEXTEDIT} Cmd+S 0x01")]);
@@ -1561,9 +3428,10 @@ mod tests {
         let (s, r) = room();
         look(&r, "TextEdit");
         let a = card(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
-        assert_eq!(a.shown.picture.as_deref(), Some(super::super::hub::base64(b"\x89PNG control").as_str()));
-        assert!(s.calls().contains(&format!("snapshot {} [100, 130, 80, 24]", crate::computer::stand::window_number(TEXTEDIT, 0))));
-        assert_eq!(serde_json::to_value(&a.shown).unwrap()["picture"], json!(super::super::hub::base64(b"\x89PNG control")));
+        let pic_b64 = a.shown.picture.as_deref().expect("click card should carry a masked control picture");
+        assert!(pic_b64.starts_with("iVBORw0KGgo"), "expected valid PNG base64: {pic_b64}");
+        assert!(s.calls().iter().any(|c| c == &format!("capture {TEXTEDIT} 0")));
+        assert_eq!(serde_json::to_value(&a.shown).unwrap()["picture"], json!(pic_b64));
         // a key or a menu item has no control to show
         assert!(card(&r, KEY, &json!({"app": "TextEdit", "key": "Return"})).shown.picture.is_none());
         // the text area as large as a document: no picture of its content
@@ -1575,7 +3443,7 @@ mod tests {
         let r = Room::new(s.clone());
         look(&r, "TextEdit");
         assert!(card(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2})).shown.picture.is_none());
-        assert!(!s.calls().iter().any(|c| c.starts_with("snapshot")));
+        assert!(!s.calls().iter().any(|c| c.starts_with("capture")));
     }
 
     /// macOS's password prompt (SecurityAgent) and its Touch ID and password prompt (`coreautha`) run from `.bundle`s,
@@ -1619,6 +3487,8 @@ mod tests {
         assert_eq!(a.shown.act, "replace");
         assert_eq!(a.shown.title(), "Replace everything in text area (10 characters) in TextEdit?");
         assert_eq!(serde_json::to_value(&a.shown).unwrap()["replaces"], json!(10));
+        assert_eq!(serde_json::to_value(&a.shown).unwrap()["rich"], json!(true));
+        assert!(a.shown.lines().contains("Bold, colours and links in it are lost."), "{}", a.shown.lines());
         assert!(a.shown.lines().ends_with("\nReplace with: Thanks!"), "{}", a.shown.lines());
         // an empty field is typed into
         let typing = json!({"app": "TextEdit", "element_index": 6, "value": "Mint"});
@@ -1739,7 +3609,7 @@ mod tests {
         s.focus_window(TEXTEDIT, Some(0));
         s.focus_control(TEXTEDIT, 0, Some(5));
         let a = card(&r, KEY, &args);
-        assert_eq!(a.shown.lines(), "App: TextEdit\nWindow: Untitled\nControl: text field “Name”\nKeys: Return");
+        assert_eq!(a.shown.lines(), "App: TextEdit\nWindow: Untitled\nControl: text field “Name”\nKeys: Return\nTextEdit will be brought to the front.");
         r.answered(KEY, &args, &a);
         s.focus_control(TEXTEDIT, 0, Some(1));
         assert!(r.run(KEY, &args).text.contains("different window or control"));
@@ -1985,8 +3855,209 @@ mod tests {
     #[test]
     fn decision_boxes_ask_to_stay_compact_on_the_stack() {
         assert!(std::mem::size_of::<Decision>() <= 32, "Decision grew to {} bytes", std::mem::size_of::<Decision>());
-        assert!(secret_spans("").is_empty());
-        assert!(secret_spans("/approve/").is_empty());
-        assert_eq!(secret_spans("/approve/secret-token-123").len(), 1);
+        assert!(link_secret_spans("").is_empty());
+        assert!(link_secret_spans("/approve/").is_empty());
+        assert_eq!(link_secret_spans("/approve/secret-token-123").len(), 1);
+    }
+
+    /// A yes given before a stop cannot be spent after it, even after a fresh turn starts, and a late answer to an ask
+    /// made before a stop records no yes either.
+    #[test]
+    fn a_yes_given_before_a_stop_cannot_be_spent_after_it() {
+        let (s, r) = room();
+        look(&r, "TextEdit");
+        let click = json!({"app": "TextEdit", "element_index": 2});
+        let a1 = card(&r, CLICK, &click);
+        let a2 = card(&r, CLICK, &click);
+        assert!(r.answered(CLICK, &click, &a1));
+        let before = r.run_number();
+        assert_eq!(r.stop(), before + 1);
+        assert!(s.calls().contains(&"release_held".to_string()));
+        // Immediate attempt after stop says "stopped by the person" and does nothing.
+        let out = r.run(CLICK, &click);
+        assert!(out.error && out.text.contains("stopped by the person"), "{}", out.text);
+        // A late answer for an ask created before the stop is rejected.
+        assert!(!r.answered(CLICK, &click, &a2));
+        // Even after a fresh turn starts and looks again, the yes from before the stop is gone.
+        r.begin_turn();
+        look(&r, "TextEdit");
+        let after = r.run(CLICK, &click);
+        assert_eq!(after.text, NO_YES);
+        assert!(s.acts().is_empty());
+    }
+
+    /// After take over (pause), the first call must be a look: any action before a look is refused. Working in another
+    /// app never pauses a background job.
+    #[test]
+    fn after_take_over_first_call_must_be_a_look_and_other_apps_do_not_pause() {
+        use crate::computer::stop::{Decision as InputDecision, InputArbiter, UserEvent, UserEventKind};
+        let (s, r) = room();
+        look(&r, "TextEdit");
+        let mut arbiter = InputArbiter::new();
+        // Working in another app (in_worked_window = false) while TextEdit runs in background does not pause.
+        let other = UserEvent { kind: UserEventKind::KeyDown { escape: false }, tag: 0, t: 1.0, in_worked_window: false };
+        assert_eq!(r.observe_input(&mut arbiter, other), InputDecision::Ignore);
+        // Pressing a key in the worked window pauses and raises the run number.
+        let in_win = UserEvent { kind: UserEventKind::KeyDown { escape: false }, tag: 0, t: 2.0, in_worked_window: true };
+        assert_eq!(r.observe_input(&mut arbiter, in_win), InputDecision::Pause);
+        // Any write action (even press_key or choose_menu_item, which do not need an element index) is refused before a look.
+        assert!(refused(&r, KEY, &json!({"app": "TextEdit", "key": "Cmd+S"})).contains("look"));
+        assert!(refused(&r, MENU, &json!({"app": "TextEdit", "menu": ["File", "Save…"]})).contains("look"));
+        assert!(r.run(KEY, &json!({"app": "TextEdit", "key": "Cmd+S"})).text.contains("look"));
+        // Calling get_app_state clears the pause so actions can be asked again.
+        assert!(!look(&r, "TextEdit").error);
+        // Three pointer moves within 0.25s while holding the real pointer pause; while not holding it, they do not.
+        for t in [3.0, 3.05, 3.1] {
+            let mv = UserEvent { kind: UserEventKind::MouseMove, tag: 0, t, in_worked_window: false };
+            assert_eq!(r.observe_input(&mut arbiter, mv), InputDecision::Ignore);
+        }
+        r.control.set_holds_pointer(true);
+        assert_eq!(r.observe_input(&mut arbiter, UserEvent { kind: UserEventKind::MouseMove, tag: 0, t: 4.0, in_worked_window: false }), InputDecision::Ignore);
+        assert_eq!(r.observe_input(&mut arbiter, UserEvent { kind: UserEventKind::MouseMove, tag: 0, t: 4.05, in_worked_window: false }), InputDecision::Ignore);
+        assert_eq!(r.observe_input(&mut arbiter, UserEvent { kind: UserEventKind::MouseMove, tag: 0, t: 4.1, in_worked_window: false }), InputDecision::Pause);
+        assert!(!look(&r, "TextEdit").error);
+        let key_args = json!({"app": "TextEdit", "key": "Cmd+S"});
+        let a = card(&r, KEY, &key_args);
+        assert!(r.answered(KEY, &key_args, &a));
+        assert!(!r.run(KEY, &key_args).error);
+        assert_eq!(s.acts().len(), 1);
+    }
+
+    /// Manut's own Escape sent to an app is tagged and never stops the job, whereas the person's Esc twice stops it.
+    #[test]
+    fn manuts_own_escape_does_not_stop_the_job() {
+        use crate::computer::stop::{Decision as InputDecision, InputArbiter, UserEvent, UserEventKind, EVENT_TAG};
+        let (s, r) = room();
+        look(&r, "TextEdit");
+        let mut arbiter = InputArbiter::new();
+        let esc = json!({"app": "TextEdit", "key": "Escape"});
+        let a = card(&r, KEY, &esc);
+        assert!(r.answered(KEY, &esc, &a));
+        assert!(!r.run(KEY, &esc).error);
+        // Two tagged Escape events (Manut's own) within 0.1s are ignored.
+        for t in [1.0, 1.1] {
+            let ev = UserEvent { kind: UserEventKind::KeyDown { escape: true }, tag: EVENT_TAG, t, in_worked_window: true };
+            assert_eq!(r.observe_input(&mut arbiter, ev), InputDecision::Ignore);
+        }
+        // Job can still proceed cleanly.
+        let a2 = card(&r, KEY, &esc);
+        assert!(r.answered(KEY, &esc, &a2));
+        assert!(!r.run(KEY, &esc).error);
+        assert_eq!(s.acts().len(), 2);
+        // Two untagged Escape events (the person's) stop it immediately.
+        assert_eq!(r.observe_input(&mut arbiter, UserEvent { kind: UserEventKind::KeyDown { escape: true }, tag: 0, t: 2.0, in_worked_window: false }), InputDecision::Ignore);
+        assert_eq!(r.observe_input(&mut arbiter, UserEvent { kind: UserEventKind::KeyDown { escape: true }, tag: 0, t: 2.4, in_worked_window: false }), InputDecision::KillAll);
+        assert!(r.run(LIST, &json!({})).text.contains("stopped by the person"));
+    }
+
+    /// Redirect finishes the action in hand, raises the run number, and answers the next call with "the person said more".
+    #[test]
+    fn redirect_finishes_action_in_hand_and_answers_next_call_with_person_said_more() {
+        use std::sync::Condvar;
+        let (s, r) = room();
+        let r = Arc::new(r);
+        look(&r, "TextEdit");
+        let click = json!({"app": "TextEdit", "element_index": 2});
+        let a = card(&r, CLICK, &click);
+        assert!(r.answered(CLICK, &click, &a));
+
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let finish = Arc::new((Mutex::new(false), Condvar::new()));
+        let entered_h = Arc::clone(&entered);
+        let finish_h = Arc::clone(&finish);
+        s.on_press(Some(Arc::new(move || {
+            {
+                let mut e = entered_h.0.lock().unwrap();
+                *e = true;
+                entered_h.1.notify_all();
+            }
+            let mut f = finish_h.0.lock().unwrap();
+            while !*f {
+                f = finish_h.1.wait(f).unwrap();
+            }
+            Ok(())
+        })));
+
+        let r_run = Arc::clone(&r);
+        let click_run = click.clone();
+        let worker = std::thread::spawn(move || r_run.run(CLICK, &click_run));
+
+        {
+            let mut e = entered.0.lock().unwrap();
+            while !*e {
+                e = entered.1.wait(e).unwrap();
+            }
+        }
+        // New message arrives while the click is in hand: redirect raises run number, lets the click finish.
+        r.redirect();
+        *finish.0.lock().unwrap() = true;
+        finish.1.notify_all();
+        let finished = worker.join().unwrap();
+        assert!(!finished.error, "action in hand should finish: {}", finished.text);
+        // Next call tells the agent "the person said more" once, and then follow-up calls work after reading it.
+        let next = r.run(LOOK, &json!({"app": "TextEdit"}));
+        assert!(next.error && next.text.contains("the person said more"), "{}", next.text);
+        assert!(matches!(r.ask(LIST, &json!({})), Decision::Free));
+    }
+
+    /// An unclear action result (timeout or mismatch) is never repeated by Room and explicitly says it is unclear.
+    #[test]
+    fn unclear_action_result_is_never_repeated_and_says_unclear() {
+        let (s, r) = room();
+        look(&r, "TextEdit");
+        s.on_press(Some(Arc::new(|| Err("The app did not answer in time, so the click may not have happened.".into()))));
+        let click = json!({"app": "TextEdit", "element_index": 2});
+        let a = card(&r, CLICK, &click);
+        assert!(r.answered(CLICK, &click, &a));
+        let out = r.run(CLICK, &click);
+        assert!(out.error && out.text.contains("unclear"), "{}", out.text);
+        assert_eq!(s.acts().len(), 1, "room must never repeat an unclear action by itself");
+        // And the yes was spent, so it cannot run again without asking.
+        assert_eq!(r.run(CLICK, &click).text, NO_YES);
+    }
+
+    /// A stop is felt within one second with a slow fake desk through Room::run, and tells the agent whether the
+    /// in-flight click took effect is unclear.
+    #[test]
+    fn stop_is_felt_within_one_second_with_a_slow_fake_desk_in_room() {
+        use std::sync::Condvar;
+        let (s, r) = room();
+        let r = Arc::new(r);
+        look(&r, "TextEdit");
+        let click = json!({"app": "TextEdit", "element_index": 2});
+        let a = card(&r, CLICK, &click);
+        assert!(r.answered(CLICK, &click, &a));
+
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let entered_h = Arc::clone(&entered);
+        let release_h = Arc::clone(&release);
+        s.on_press(Some(Arc::new(move || {
+            {
+                let mut e = entered_h.0.lock().unwrap();
+                *e = true;
+                entered_h.1.notify_all();
+            }
+            let done = release_h.0.lock().unwrap();
+            let _ = release_h.1.wait_timeout_while(done, Duration::from_secs(5), |d| !*d);
+            Ok(())
+        })));
+
+        let r_run = Arc::clone(&r);
+        let click_run = click.clone();
+        let worker = std::thread::spawn(move || r_run.run(CLICK, &click_run));
+        {
+            let mut e = entered.0.lock().unwrap();
+            while !*e {
+                e = entered.1.wait(e).unwrap();
+            }
+        }
+        let t0 = Instant::now();
+        r.stop();
+        let out = worker.join().unwrap();
+        assert!(t0.elapsed() < Duration::from_secs(1), "stop took {:?}", t0.elapsed());
+        assert!(out.error && out.text.contains("stopped by the person") && out.text.contains("unclear"), "{}", out.text);
+        *release.0.lock().unwrap() = true;
+        release.1.notify_all();
     }
 }

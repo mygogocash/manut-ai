@@ -528,27 +528,30 @@ describe("ci.yml and this script agree", () => {
   it("ties every job but the first and the last (the run's result, item 194) to an area this script answers, and hands every area on", () => {
     const jobs = ci.slice(ci.indexOf("\njobs:\n") + "\njobs:\n".length).split(/\n(?= {2}[a-z][a-z0-9-]*:\n)/)
       .map((text) => ({ name: /^ {2}([a-z][a-z0-9-]*):/.exec(text)[1], text: `\n${text}` }));
-    assert.deepEqual(jobs.map((job) => job.name), ["changes", "typecheck", "lint", "api", "web", "web-phones", "desktop", "packages", "rust", "e2e", "e2e-summary", "result"]);
+    assert.deepEqual(jobs.map((job) => job.name), ["changes", "static-and-unit", "api", "web-phones", "desktop", "rust", "e2e", "e2e-summary", "result"]);
     const used = new Set();
     // the last job sums up the run and reads no area: it always runs, and ci-result.test.mjs holds it to every job here
     for (const job of jobs.slice(1, -1)) {
-      const area = /needs\.changes\.outputs\.([a-z0-9]+) == 'true'/.exec(job.text)?.[1];
-      assert.ok(area && AREAS.includes(area), `${job.name} reads an area`);
+      const condition = /\n {4}if: ([^\n]+)\n/.exec(job.text)?.[1] ?? "";
+      const read = [...condition.matchAll(/needs\.changes\.outputs\.([a-z0-9]+) == 'true'/g)].map((m) => m[1]);
+      assert.ok(read.length > 0 && read.every((area) => AREAS.includes(area)), `${job.name} reads valid area(s)`);
       assert.match(job.text, /\n {4}needs: (changes|\[changes, e2e\])\n/, `${job.name} waits for the first job`);
-      used.add(area);
+      for (const area of read) used.add(area);
     }
     assert.deepEqual([...used].sort(), every);
     for (const area of AREAS) assert.match(jobs[0].text, new RegExp(`\\n {6}${area}: \\$\\{\\{ steps\\.areas\\.outputs\\.${area} \\}\\}\\n`), area);
   });
 
-  // The lint job (item 208) has no area of its own: it reads the type check's. That is safe only while this area reaches
-  // every file `pnpm lint` reads and every file that decides its answer, so each is named here, and a rule that left one
-  // out would fail this test instead of skipping a lint that could have turned the tree red. Only files in the `changes`
-  // job's sparse checkout can be read here (the scripts, the workflows and the spec folder), so the paths are only named.
-  it("runs the lint job in the type check's area, which reaches every file oxlint reads and every file that decides its answer", () => {
-    const lint = /\n {2}lint:\n[\s\S]*?(?=\n {2}[a-z][a-z0-9-]*:\n)/.exec(ci)?.[0];
-    assert.ok(lint, "ci.yml has a lint job");
-    assert.match(lint, /\n {4}if: needs\.changes\.outputs\.typecheck == 'true'\n/);
+  // The lint step (item 208) sits inside static-and-unit and has no area of its own: it reads the type check's. That is
+  // safe only while this area reaches every file `pnpm lint` reads and every file that decides its answer, so each is
+  // named here, and a rule that left one out would fail this test instead of skipping a lint that could have turned the
+  // tree red. Only files in the `changes` job's sparse checkout can be read here (the scripts, the workflows and the
+  // spec folder), so the paths are only named.
+  it("runs the lint step in static-and-unit under the type check's area, which reaches every file oxlint reads and every file that decides its answer", () => {
+    const jobText = /\n {2}static-and-unit:\n[\s\S]*?(?=\n {2}[a-z][a-z0-9-]*:\n)/.exec(ci)?.[0];
+    assert.ok(jobText, "ci.yml has a static-and-unit job");
+    assert.match(jobText, /\n {4}if: [^\n]*needs\.changes\.outputs\.typecheck == 'true'/);
+    assert.match(jobText, /- name: Lint\n {8}if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.typecheck == 'true' \}\}\n {8}run: pnpm lint\n/);
     // what `pnpm lint` reads: the three apps' sources, the packages, and the tsconfig files its type information comes from
     for (const path of ["apps/desktop/src/code/useLaneFolder.test.ts", "apps/web/src/App.tsx", "apps/api/src/feed.ts", "packages/approval-core/src/index.ts", "apps/desktop/tsconfig.json"]) {
       assert.equal(areasOf([path]).typecheck, true, path);
@@ -662,10 +665,10 @@ describe("Depot runner assignments (ticket 490)", () => {
 
   it("runs every non-Rust CI job on GitHub-hosted ubuntu-latest, with the Rust matrix choosing its own runner", () => {
     const ci = workflow("ci");
-    for (const name of ["changes", "typecheck", "lint", "e2e-summary", "result"]) {
+    for (const name of ["changes", "static-and-unit", "e2e-summary", "result"]) {
       assert.equal(runner(job(ci, name)), "ubuntu-latest", name);
     }
-    for (const name of ["api", "web", "desktop", "packages", "e2e", "web-phones"]) {
+    for (const name of ["api", "desktop", "e2e", "web-phones"]) {
       assert.equal(runner(job(ci, name)), "ubuntu-latest", name);
     }
     assert.equal(runner(job(ci, "rust")), "${{ matrix.os }}");

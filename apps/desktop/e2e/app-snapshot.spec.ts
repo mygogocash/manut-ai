@@ -100,7 +100,7 @@ test("a snapshot with a picture puts the window's picture in the box too, and st
   // a 1 by 1 PNG, as the shell sends a window's picture: base64
   const picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   await press(page, { ...TAKEN, picture });
-  await expect(page.getByTestId("composer")).toHaveValue(/A picture of the window is in the box too\. It is not masked\./);
+  await expect(page.getByTestId("composer")).toHaveValue(/A picture of the window is in the box too, with password fields, sensitive numbers and approval links painted over\./);
   await expect(page.locator('[data-testid="attach-chip"][data-name="TextEdit.png"]')).toBeVisible();
   expect(await submits()).toEqual(before);
 });

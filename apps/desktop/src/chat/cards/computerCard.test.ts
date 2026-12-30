@@ -56,4 +56,69 @@ describe("a computer use card", () => {
       expect(w.lines, l).toContain("Mint");
     }
   });
+
+  it("says Add to the end of for append and warns when replacing rich text in a text area", () => {
+    setLang("en");
+    const add = computerWords({ act: "append", app: "TextEdit", window: "Draft", control: "text area", text: " more" });
+    expect(add.title).toBe("Add to the end of text area in TextEdit?");
+    expect(add.lines).toContain("Add:  more");
+    expect(add.lines).toContain("a web page names its own controls");
+
+    const repRich = computerWords({ act: "replace", app: "TextEdit", window: "Draft", control: "text area", replaces: 12, text: "plain", rich: true });
+    expect(repRich.lines).toContain("Bold, colours and links in it are lost.");
+
+    const repPlain = computerWords({ act: "replace", app: "TextEdit", window: "Draft", control: "text field “Name”", replaces: 4, text: "plain" });
+    expect(repPlain.lines).not.toContain("Bold, colours and links in it are lost.");
+
+    for (const l of LANGS) {
+      setLang(l);
+      const wAdd = computerWords({ act: "append", app: "TextEdit", control: "text area", text: "hi" });
+      const wSet = computerWords({ act: "set", app: "TextEdit", control: "text area", text: "hi" });
+      expect(wAdd.title, l).not.toBe(wSet.title);
+      expect(wAdd.title, l).toContain("TextEdit");
+      const wRich = computerWords({ act: "replace", app: "TextEdit", control: "text area", replaces: 5, text: "x", rich: true });
+      const wNorm = computerWords({ act: "replace", app: "TextEdit", control: "text area", replaces: 5, text: "x" });
+      expect(wRich.lines.length, l).toBeGreaterThan(wNorm.lines.length);
+    }
+  });
+
+  it("names both the menu item and shortcut for menu-matched keys and notes when a key brings an app forward", () => {
+    setLang("en");
+    const shortcutMenu = computerWords({ act: "menu", app: "TextEdit", window: "Draft", control: "text area", menu: ["File", "Save…"], keys: "Cmd+S" });
+    expect(shortcutMenu.title).toBe("Choose File › Save… (Cmd+S) in TextEdit?");
+    expect(shortcutMenu.lines).toContain("Window: Draft");
+    expect(shortcutMenu.lines).toContain("Control: text area");
+    expect(shortcutMenu.lines).toContain("Keys: Cmd+S");
+    expect(shortcutMenu.lines).toContain("Menu: File › Save…");
+
+    const keyFront = computerWords({ act: "key", app: "TextEdit", window: "Untitled", keys: "Return", bringsFront: true });
+    expect(keyFront.title).toBe("Press Return in TextEdit?");
+    expect(keyFront.lines).toContain("TextEdit will be brought to the front.");
+
+    for (const l of LANGS) {
+      setLang(l);
+      const sm = computerWords({ act: "menu", app: "TextEdit", menu: ["File", "Save…"], keys: "Cmd+S" });
+      expect(sm.title, l).toContain("File › Save…");
+      expect(sm.title, l).toContain("Cmd+S");
+      expect(sm.title, l).toContain("TextEdit");
+      const kf = computerWords({ act: "key", app: "TextEdit", keys: "Return", bringsFront: true });
+      const kn = computerWords({ act: "key", app: "TextEdit", keys: "Return" });
+      expect(kf.lines.length, l).toBeGreaterThan(kn.lines.length);
+    }
+  });
+
+  it("localizes scroll approval cards in all five languages", () => {
+    setLang("en");
+    const sc = computerWords({ act: "scroll", app: "TextEdit", window: "Draft", control: "down (4 lines)" });
+    expect(sc.title).toBe("Scroll down (4 lines) in TextEdit?");
+    expect(sc.lines).toContain("Window: Draft");
+    expect(sc.lines).toContain("Control: down (4 lines)");
+    for (const l of LANGS) {
+      setLang(l);
+      const w = computerWords({ act: "scroll", app: "TextEdit", window: "Draft", control: "down (4 lines)" });
+      expect(w.title, l).toContain("TextEdit");
+      expect(w.title, l).toContain("down (4 lines)");
+      expect(w.title, l).not.toContain("Choose");
+    }
+  });
 });

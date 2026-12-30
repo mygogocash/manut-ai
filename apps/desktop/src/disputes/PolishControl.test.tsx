@@ -404,4 +404,86 @@ describe("PolishControl", () => {
       container = null;
     }
   });
+
+  it("shows original beside AI-rewritten wording standalone, avoids duplicate comparison when host renders it, and rejects altered facts, bare URLs, circled digits, and bidi chars", async () => {
+    const fact = "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป";
+    const rewritten = "ขอชี้แจงว่าสินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป";
+    let nextReply = "สินค้าที่ได้รับคืนตรงกับรายการสินค้าที่จัดส่งออกไป";
+    const host: DisputeOwnKeyHost = {
+      async ownKeyStatus() {
+        return { openai: true, anthropic: false };
+      },
+      async ownKeyChat(_p, _s, _l, onEvent) {
+        const reply = nextReply;
+        queueMicrotask(() => {
+          onEvent({ event: "delta", text: reply });
+          onEvent({ event: "done" });
+        });
+        return 55;
+      },
+      async ownKeyStop() {},
+    };
+
+    const applied: string[] = [];
+    const el = mount(
+      <PolishControl
+        item={sampleCase("dc-cmp")}
+        baseStatement={fact}
+        factSentences={[fact]}
+        fileSentences={[]}
+        hasContent={true}
+        polishedText={rewritten}
+        onApplyPolished={(t) => applied.push(t)}
+        onResetPolished={() => {}}
+        ownKeyHost={host}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Standalone PolishControl shows original statement side-by-side with rewritten wording.
+    expect(el.querySelector('[data-testid="dispute-polish-compare"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="dispute-polish-original"]')?.textContent).toBe(fact);
+    expect(el.querySelector('[data-testid="dispute-polish-rewritten"]')?.textContent).toBe(rewritten);
+
+    // When parent EvidencePanel already shows side-by-side comparison (`comparisonShown`), no duplicate is rendered.
+    act(() => {
+      root!.render(
+        <PolishControl
+          item={sampleCase("dc-cmp")}
+          baseStatement={fact}
+          factSentences={[fact]}
+          fileSentences={[]}
+          hasContent={true}
+          polishedText={rewritten}
+          comparisonShown={true}
+          onApplyPolished={(t) => applied.push(t)}
+          onResetPolished={() => {}}
+          ownKeyHost={host}
+        />,
+      );
+    });
+    expect(el.querySelector('[data-testid="dispute-polish-compare"]')).toBeNull();
+
+    // Model replies with inverted fact, bare URL, circled digit, or hidden bidi char are rejected fail-closed.
+    for (const bad of [
+      "สินค้าที่ได้รับคืนตรงกับรายการสินค้าที่จัดส่งออกไป",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป example.com/foo",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป ③",
+      "สินค้าที่ได้รับคืนไม่ตรงกับรายการสินค้าที่จัดส่งออกไป\u202E",
+    ]) {
+      nextReply = bad;
+      act(() => {
+        el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-btn"]')!.click();
+      });
+      await act(async () => {
+        el.querySelector<HTMLButtonElement>('[data-testid="dispute-polish-yes"]')!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(applied, bad).toEqual([]);
+      expect(el.querySelector('[data-testid="dispute-polish-error"]'), bad).toBeTruthy();
+    }
+  });
 });

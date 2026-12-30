@@ -14,7 +14,8 @@
 //
 // --shards is how many shards the run had, so a shard that left no report is named. A report says which shard it was
 // when Playwright's own --shard made it; a shard run on a list of files does not, so its number is read from its file
-// name, playwright-results-<n>.json, as the e2e job names it.
+// name, playwright-results-<n>.json or playwright-results-<n>-attempt-<k>.json, as the e2e job names it. When a rerun
+// leaves reports from multiple attempts of the same shard, only the highest attempt number for that shard is kept.
 //
 // Without --strict the script never fails the step: a missing or unreadable report is itself what the summary then
 // says. With --strict, which the all-shards job uses so that a shard's failure fails the run, it exits 1 after writing
@@ -22,20 +23,7 @@
 // fewer shards reported than --shards names. A test that passed on its retry is flaky, which does not fail it.
 import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-
-const args = process.argv.slice(2);
-let title = "Desktop Playwright";
-let note = "A failing test fails the run. A test that passed only when run again is counted as flaky.";
-let expectedShards = 0;
-let strict = false;
-const inputs = [];
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === "--title") title = args[++i] ?? title;
-  else if (args[i] === "--note") note = args[++i] ?? note;
-  else if (args[i] === "--shards") expectedShards = Math.max(0, Math.floor(Number(args[++i])) || 0);
-  else if (args[i] === "--strict") strict = true;
-  else inputs.push(args[i]);
-}
+import { pathToFileURL } from "node:url";
 
 // Test titles and error messages come from people and tools; escaping keeps them from being read as HTML.
 const escape = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -47,6 +35,44 @@ const duration = (ms) => {
 };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
+/** Parses a shard report file name (basename only) into its shard number and rerun attempt number, or null when the
+ *  name does not follow the shard report convention. Legacy `playwright-results-3.json` maps to attempt 1. */
+export function parseShardAttempt(fileName) {
+  const match = /-(\d+)(?:-attempt-(\d+))?\.json$/.exec(basename(fileName));
+  if (!match) return null;
+  return { shard: Number(match[1]), attempt: match[2] !== undefined ? Number(match[2]) : 1 };
+}
+
+/** Keeps only the highest numeric attempt per shard (grouped by basename) while leaving files whose names do not match
+ *  the shard convention untouched. Never falls back to an earlier attempt if the latest attempt's file is unreadable. */
+export function selectLatestAttempts(files) {
+  const latestByShard = new Map();
+  const unmatched = [];
+  for (const file of files) {
+    const parsed = parseShardAttempt(file);
+    if (!parsed) {
+      unmatched.push(file);
+      continue;
+    }
+    const prev = latestByShard.get(parsed.shard);
+    if (!prev || parsed.attempt > prev.attempt || (parsed.attempt === prev.attempt && file > prev.file)) {
+      latestByShard.set(parsed.shard, { file, attempt: parsed.attempt });
+    }
+  }
+  return [...[...latestByShard.values()].map((entry) => entry.file), ...unmatched].sort();
+}
+
+/** Recursively lists every `.json` file under a directory in sorted order. */
+function listJsonFiles(dir) {
+  const found = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...listJsonFiles(path));
+    else if (entry.name.endsWith(".json")) found.push(path);
+  }
+  return found.sort();
+}
+
 /** Every report path the inputs stand for, what went wrong with an input that stands for none, and whether a
  *  directory was given: that is how the job that adds the shards up asks, where a shard's own job gives its one file. */
 function collect(paths) {
@@ -57,23 +83,22 @@ function collect(paths) {
     try {
       if (statSync(path).isDirectory()) {
         wholeRun = true;
-        const inside = readdirSync(path).filter((name) => name.endsWith(".json")).sort();
+        const inside = listJsonFiles(path);
         if (inside.length === 0) problems.push(`no report in ${path}`);
-        for (const name of inside) files.push(join(path, name));
+        files.push(...inside);
       } else files.push(path);
     } catch (error) {
       problems.push(`${path}: ${error.code === "ENOENT" ? "not found" : plain(error.message)}`);
     }
   }
-  return { files, problems, wholeRun };
+  return { files: selectLatestAttempts(files), problems, wholeRun };
 }
 
 /** Which shard a report is: what Playwright's --shard wrote in it, or else the number in its file name. */
 function shardOf({ file, report }) {
   const own = Number(report.config?.shard?.current);
   if (own > 0) return own;
-  const named = /-(\d+)\.json$/.exec(basename(file));
-  return named ? Number(named[1]) : 0;
+  return parseShardAttempt(file)?.shard ?? 0;
 }
 
 /** Each readable report, and what went wrong with each that is not. */
@@ -110,90 +135,109 @@ function failing(report) {
   return failed;
 }
 
-const lines = [`### ${escape(title)}`, ""];
-/** What makes a --strict run fail, in a few words each. */
-const broken = [];
-
-try {
-  const { files, problems: missing, wholeRun } = collect(inputs);
-  const { reports, problems: unreadable } = load(files);
-  const problems = [...missing, ...unreadable];
-
-  if (reports.length === 0) {
-    broken.push("no report");
-    lines.push(
-      inputs.length === 0 ? "No report was given." : `No usable report at ${inputs.map((input) => `\`${escape(input)}\``).join(", ")}.`,
-      ...problems.map((problem) => `- ${escape(problem)}`),
-      "",
-      "Playwright stopped before it could write one; the log of the step that ran the suite says why.",
-    );
-  } else {
-    // Shards run side by side, so the suite took as long as its slowest one; the counts are added.
-    const sum = { expected: 0, unexpected: 0, flaky: 0, skipped: 0 };
-    let slowest = 0;
-    for (const { report } of reports) {
-      for (const key of Object.keys(sum)) sum[key] += Number(report.stats[key]) || 0;
-      slowest = Math.max(slowest, Number(report.stats.duration) || 0);
-    }
-    const several = wholeRun || reports.length > 1;
-    lines.push(
-      ...(note ? [escape(note), ""] : []),
-      `| Passed | Failed | Flaky | Skipped | ${several ? "Slowest shard" : "Time"} |`,
-      "| ---: | ---: | ---: | ---: | ---: |",
-      `| ${sum.expected} | ${sum.unexpected} | ${sum.flaky} | ${sum.skipped} | ${duration(slowest)} |`,
-    );
-
-    // Which shards reported: each report says which of how many it was, so a shard that left none can be named. A
-    // shard's own job holds only its report, so only the job that adds them up says this.
-    const total = Math.max(expectedShards, ...reports.map(({ report }) => Number(report.config?.shard?.total) || 0));
-    if (wholeRun && total > 0) {
-      const seen = new Set(reports.map(shardOf));
-      const absent = Array.from({ length: total }, (_, i) => i + 1).filter((n) => !seen.has(n));
-      if (absent.length > 0) {
-        lines.push("", `Only ${reports.length} of ${total} shards left a report; ${absent.length === 1 ? "shard" : "shards"} ${absent.join(", ")} did not, so those specs are not counted.`);
-        broken.push(`${absent.length === 1 ? "a shard" : `${absent.length} shards`} left no report`);
-      }
-    }
-    if (problems.length > 0) {
-      broken.push(`${plural(problems.length, "report", "reports")} could not be read`);
-      lines.push("", "Reports that could not be read:", "");
-      for (const problem of problems) lines.push(`- ${escape(problem)}`);
-    }
-
-    // Errors that belong to no single test, such as a web server that never started, explain a run with no tests.
-    const errors = [];
-    for (const entry of reports) {
-      const shard = shardOf(entry);
-      for (const error of entry.report.errors ?? []) {
-        const message = plain(error.message ?? "").split("\n")[0];
-        if (message) errors.push(several && shard ? `shard ${shard}: ${message}` : message);
-      }
-    }
-    if (errors.length > 0) {
-      broken.push(plural(errors.length, "error outside the tests", "errors outside the tests"));
-      lines.push("", "Errors outside the tests:", "");
-      for (const message of errors) lines.push(`- ${escape(message)}`);
-    }
-
-    if (sum.unexpected > 0) broken.push(plural(sum.unexpected, "failed test", "failed tests"));
-    const failed = reports.flatMap(({ report }) => failing(report));
-    if (failed.length > 0) {
-      lines.push("", `<details><summary>${plural(failed.length, "failing test", "failing tests")}</summary>`, "");
-      for (const entry of failed) lines.push(`- ${escape(entry)}`);
-      lines.push("", "</details>");
-    }
+function main(args = process.argv.slice(2)) {
+  let title = "Desktop Playwright";
+  let note = "A failing test fails the run. A test that passed only when run again is counted as flaky.";
+  let expectedShards = 0;
+  let strict = false;
+  const inputs = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--title") title = args[++i] ?? title;
+    else if (args[i] === "--note") note = args[++i] ?? note;
+    else if (args[i] === "--shards") expectedShards = Math.max(0, Math.floor(Number(args[++i])) || 0);
+    else if (args[i] === "--strict") strict = true;
+    else inputs.push(args[i]);
   }
-} catch (error) {
-  broken.push("the summary could not be written");
-  lines.push(`The summary could not be written: ${escape(plain(error.message))}.`);
+
+  const lines = [`### ${escape(title)}`, ""];
+  /** What makes a --strict run fail, in a few words each. */
+  const broken = [];
+
+  try {
+    const { files, problems: missing, wholeRun } = collect(inputs);
+    const { reports, problems: unreadable } = load(files);
+    const problems = [...missing, ...unreadable];
+
+    if (reports.length === 0) {
+      broken.push("no report");
+      lines.push(
+        inputs.length === 0 ? "No report was given." : `No usable report at ${inputs.map((input) => `\`${escape(input)}\``).join(", ")}.`,
+        ...problems.map((problem) => `- ${escape(problem)}`),
+        "",
+        "Playwright stopped before it could write one; the log of the step that ran the suite says why.",
+      );
+    } else {
+      // Shards run side by side, so the suite took as long as its slowest one; the counts are added.
+      const sum = { expected: 0, unexpected: 0, flaky: 0, skipped: 0 };
+      let slowest = 0;
+      for (const { report } of reports) {
+        for (const key of Object.keys(sum)) sum[key] += Number(report.stats[key]) || 0;
+        slowest = Math.max(slowest, Number(report.stats.duration) || 0);
+      }
+      const several = wholeRun || reports.length > 1;
+      lines.push(
+        ...(note ? [escape(note), ""] : []),
+        `| Passed | Failed | Flaky | Skipped | ${several ? "Slowest shard" : "Time"} |`,
+        "| ---: | ---: | ---: | ---: | ---: |",
+        `| ${sum.expected} | ${sum.unexpected} | ${sum.flaky} | ${sum.skipped} | ${duration(slowest)} |`,
+      );
+
+      // Which shards reported: each report says which of how many it was, so a shard that left none can be named. A
+      // shard's own job holds only its report, so only the job that adds them up says this.
+      const total = Math.max(expectedShards, ...reports.map(({ report }) => Number(report.config?.shard?.total) || 0));
+      if (wholeRun && total > 0) {
+        const seen = new Set(reports.map(shardOf));
+        const absent = Array.from({ length: total }, (_, i) => i + 1).filter((n) => !seen.has(n));
+        if (absent.length > 0) {
+          lines.push("", `Only ${reports.length} of ${total} shards left a report; ${absent.length === 1 ? "shard" : "shards"} ${absent.join(", ")} did not, so those specs are not counted.`);
+          broken.push(`${absent.length === 1 ? "a shard" : `${absent.length} shards`} left no report`);
+        }
+      }
+      if (problems.length > 0) {
+        broken.push(`${plural(problems.length, "report", "reports")} could not be read`);
+        lines.push("", "Reports that could not be read:", "");
+        for (const problem of problems) lines.push(`- ${escape(problem)}`);
+      }
+
+      // Errors that belong to no single test, such as a web server that never started, explain a run with no tests.
+      const errors = [];
+      for (const entry of reports) {
+        const shard = shardOf(entry);
+        for (const error of entry.report.errors ?? []) {
+          const message = plain(error.message ?? "").split("\n")[0];
+          if (message) errors.push(several && shard ? `shard ${shard}: ${message}` : message);
+        }
+      }
+      if (errors.length > 0) {
+        broken.push(plural(errors.length, "error outside the tests", "errors outside the tests"));
+        lines.push("", "Errors outside the tests:", "");
+        for (const message of errors) lines.push(`- ${escape(message)}`);
+      }
+
+      if (sum.unexpected > 0) broken.push(plural(sum.unexpected, "failed test", "failed tests"));
+      const failed = reports.flatMap(({ report }) => failing(report));
+      if (failed.length > 0) {
+        lines.push("", `<details><summary>${plural(failed.length, "failing test", "failing tests")}</summary>`, "");
+        for (const entry of failed) lines.push(`- ${escape(entry)}`);
+        lines.push("", "</details>");
+      }
+    }
+  } catch (error) {
+    broken.push("the summary could not be written");
+    lines.push(`The summary could not be written: ${escape(plain(error.message))}.`);
+  }
+
+  if (strict && broken.length > 0) lines.push("", `**This fails the run:** ${escape(broken.join("; "))}.`);
+  const markdown = `${lines.join("\n")}\n`;
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
+  else process.stdout.write(markdown);
+  if (strict && broken.length > 0) {
+    // The reason also goes to the log, where a person reading the failed step looks first.
+    console.error(`Failing: ${broken.join("; ")}.`);
+    process.exitCode = 1;
+  }
 }
 
-if (strict && broken.length > 0) lines.push("", `**This fails the run:** ${escape(broken.join("; "))}.`);
-const markdown = `${lines.join("\n")}\n`;
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
-else process.stdout.write(markdown);
-if (strict && broken.length > 0) {
-  // The reason also goes to the log, where a person reading the failed step looks first.
-  console.error(`Failing: ${broken.join("; ")}.`);
-  process.exitCode = 1;
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main();
 }

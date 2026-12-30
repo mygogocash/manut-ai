@@ -44,7 +44,7 @@ headers and the Mac's own files. Nothing was read from another app's window, no 
 | Signed or not, read | The requirement `anchor apple generic` holds only for code signed by a certificate Apple issued (Developer ID, App Store) | `SecCodeCheckValidity` through `security-framework` 3.7's `SecCode::for_self` |
 | Locked | `CGSessionCopyCurrentDictionary()`; `kCGSSessionOnConsoleKey` false is another session in front; the undocumented `CGSSessionScreenIsLocked` is the lock and sleep (Orca's check). No dictionary counts as locked here | `CoreGraphics/CGSession.h`, Orca `SessionLockProbe.swift` |
 | Windows, trees, actions | `AXUIElementCreateApplication`, `AXUIElementCopyAttributeValue` (`AXWindows`, `AXChildren`, `AXRole`, `AXSubrole`, `AXTitle`, `AXDescription`, `AXPlaceholderValue`, `AXValue`, `AXEnabled`, `AXFocusedWindow`, `AXMenuBar`), `AXUIElementPerformAction` (`AXPress`), `AXUIElementSetAttributeValue` (`AXValue`), a password field's role `AXSecureTextField`; `CGEventCreateKeyboardEvent`, `CGEventSetFlags`, `CGEventPostToPid`; key codes from `HIToolbox/Events.h` | the SDK's headers |
-| Pictures | `CGWindowListCreateImage` with the window alone, its frame left out, one pixel a point, made a PNG by ImageIO; deprecated for ScreenCaptureKit and still Orca's default engine | `CGWindow.h`, Orca `main.swift` `captureImage` |
+| Pictures | ScreenCaptureKit (`SCShareableContent`, `SCContentFilter(desktopIndependentWindow:)`, `SCStreamConfiguration`, `SCScreenshotManager`) declared via `objc2` (`capture.rs`), single window at a time, gated behind `CGPreflightScreenCaptureAccess()`, encoded as PNG by ImageIO | `ScreenCaptureKit`, `capture.rs`, Freefall `Capture.swift` |
 | Sensitive apps | Bundle identifiers read from this Mac's own `Info.plist` files: System Settings `com.apple.systempreferences`, Keychain Access `com.apple.keychainaccess`, Passwords `com.apple.Passwords`, the login window, SecurityAgent, Touch ID's prompt, TCC's prompt service, the Accessibility prompt and the others in `room.rs` `REFUSED` | `/System/...` |
 | A program's bundle identifier | `NSRunningApplication`'s `runningApplicationWithProcessIdentifier:` and `bundleIdentifier` ("the `CFBundleIdentifier` of the application, or nil if the application does not have an `Info.plist`"); it tracks "only user applications", so the `Info.plist` of the bundle a program runs from (`<name>.<kind>/Contents/MacOS/`) is read when it has none. SecurityAgent runs from `SecurityAgent.bundle` (`com.apple.SecurityAgent`) and the Touch ID and password prompt from `coreautha.bundle` (`com.apple.LocalAuthentication.UIAgent`) | AppKit's `NSRunningApplication.h`, the two bundles' `Info.plist` on this Mac |
 | Who a program runs as | `proc_pidinfo` with `PROC_PIDTBSDINFO`: `pbi_uid` and `pbi_ruid` | `sys/proc_info.h`, `libproc.h` |
@@ -145,17 +145,21 @@ Reads (`room.rs` tests unless named):
     page (`manut_ais_own_windows_and_pages_are_refused_wherever_they_show`, `manut_ais_own_pages_are_known_by_their_address`,
     `every_title_manut_ais_own_pages_set_is_known`).
   - A link that answers an ask by itself approves for whoever opens it, so its token is taken out of every name, value
-    and title an agent reads, in any app (`/approve/…`, `an_approval_link_is_never_read_out`). Since the third review
-    (26 Nov 2026) each word is read decoded first, since an agent decodes as easily as a browser: percent-encoding in
-    either case and nested up to eight times (a redirect's or a tracking link's address), HTML character references
-    (`&#47;`, `&#x2F;`, `&sol;`), JSON and script escapes (`\/`, `\u002F`, `\x2f`), a backslash for a slash, a doubled
-    slash before the token, and the token itself encoded. A word still encoded after eight rounds is hidden whole. A
-    window's address is read decoded the same way (`%61pprove`, `d%65v.manut.xyz`), and one still encoded after eight
-    rounds counts as Manut AI's own (`an_encoded_approval_link_is_never_read_out`). Not covered: a link split by
-    a line break or spaces, spelled out in words, or shown as a picture.
-  - What remains: a browser that gives neither the page's address nor its title; a picture of a window can still show a
-    link; and Chromium's `AXURL` on its web areas is read but was not checked against a real Chrome here (a step for
-    the owner below).
+    and title an agent reads, in any app (`/approve/…`, `an_approval_link_is_never_read_out`), and painted over in every
+    window picture (including the snapshot key's picture, `snap.rs`). Since the third review (26 Nov 2026) each word is
+    read decoded first, since an agent decodes as easily as a browser: percent-encoding in either case and nested up to
+    eight times (a redirect's or a tracking link's address), HTML character references (`&#47;`, `&#x2F;`, `&sol;`),
+    JSON and script escapes (`\/`, `\u002F`, `\x2f`), a backslash for a slash, a doubled slash before the token, and the
+    token itself encoded. A word still encoded after eight rounds is hidden whole. A window's address is read decoded
+    the same way (`%61pprove`, `d%65v.manut.xyz`), and one still encoded after eight rounds counts as Manut AI's own
+    (`an_encoded_approval_link_is_never_read_out`). Neighbouring inline elements joined together are checked too so a
+    link cut across two elements has every piece hidden and painted; when `AXBoundsForRange` answers, only the lines
+    holding the link are painted (falling back to the whole control when it does not). A second on-device net via
+    Apple Vision (`VNRecognizeTextRequest` + `VNDetectBarcodesRequest`, 1-second fail-closed timeout) catches links in
+    photos, half-scrolled views and QR codes.
+  - What remains: a browser that gives neither the page's address nor its title; a link split by a line break or spaces
+    inside a single element in tree text (Vision still checks the picture); a link spelled out in words; and Chromium's
+    `AXURL` on its web areas is read but was not checked against a real Chrome here (a step for the owner below).
 - The prompts that are not `.app`s (security review, 25 Nov 2026). The bundle identifier used to be read only for a
   program under `.app/Contents/MacOS/`, so SecurityAgent (`SecurityAgent.bundle`) and the Touch ID and password prompt
   (`coreautha.bundle`) read as having none and missed the list. Now it is the system's own (`NSRunningApplication`),
@@ -206,9 +210,10 @@ Writes:
     window's tree and its position and size on screen (`Place`): a control that moved, changed place or window since
     the ask is refused and the agent asks again (`a_yes_is_bound_to_where_the_control_was_at_the_ask`). A page that keeps
     all of these and changes only what a click does is not seen; that is why the card says whose name it is.
-  - With Screen capture, the card shows a picture of just that part of the window (`CGWindowListCreateImage` with the
-    control's frame), for a control up to 640 by 320 points and 256 KB; a larger one, such as a document's text area,
-    has none (`a_card_shows_a_small_picture_of_the_control_with_screen_capture`, `computer.test.tsx`).
+  - With Screen capture, the card shows a privacy-masked picture of just that part of the window (captured via
+    ScreenCaptureKit through `capture_masked_window_on`, cropped to the control's frame), for a control up to 640 by
+    320 points and 256 KB; a larger one, such as a document's text area, has none
+    (`a_card_shows_a_small_picture_of_the_control_with_screen_capture`, `computer.test.tsx`).
 - A key is the character it types, on any keyboard (second security review, 26 Nov 2026). Keys were sent by their
   place on a US keyboard (`kVK_ANSI_*`), so on a French (AZERTY) Mac a card that said Cmd+A sent the key that types Q
   there and quit the app, past the blocked shortcuts, and Cmd+X on Dvorak did the same. Now (`keys.rs`, `Chord::code`):
@@ -246,16 +251,16 @@ Writes:
   of text into "Thanks!". Now what the field holds is read at the ask, as the Mac gives it:
   - An empty field is typed into: "Type into <field> in <app>?".
   - A field that holds anything (a space, an invisible character and a number count) is a different, stronger card:
-    "Replace everything in <field> (N characters) in <app>?", with "Replace with: <text>".
+    "Replace everything in <field> (N characters) in <app>?", with "Replace with: <text>", and for a text area
+    (`AXTextArea`) an extra line warning that bold, colours and links in it are lost.
   - The yes is bound to exactly what the field held at the ask. If it holds anything else when the action runs (filled
     since a yes to type, or changed since a yes to replace), nothing is typed and the agent asks again, so a yes to type
     never covers replacing (`typing_into_a_field_that_holds_text_says_it_replaces_everything`; the page draws a replace
     card only with its count, `computer.test.ts`, `computerCard.test.ts`).
   - A field whose content cannot be read is not asked about, since the card could not say what typing replaces.
-  - Inserting at the caret was not taken. Orca's `type-text` (at `a634526a`, `TextInput.replaceSelection`) reads the
-    field's whole value and its `AXSelectedTextRange`, splices the text in and writes the whole value back, skipping
-    Chromium, whose writes fire no input events: it still replaces a selection, and the app's text can change between
-    the read and the write. So the card could not promise it.
+  - Appending without replacing (`type_text`, item 408) uses `AXSelectedTextRange` (UTF-16 units) and `AXSelectedText`
+    only (never overwriting `AXValue`), requires both attributes to be settable before showing its "Add to the end of"
+    card, restores the person's prior selection, and checks exact `old + new` readback.
 - Nothing while the screen is locked, and a yes waiting then is spent (`nothing_runs_while_the_screen_is_locked`).
 - Never the Apple menu (`a_menu_item_is_chosen_by_its_path_and_never_from_the_apple_menu`), never a blocked shortcut
   (`keys.rs`).
@@ -344,8 +349,9 @@ person", so this is the design, written before the code, and what was built from
   `CGRequestListenEventAccess` as well). A window that is never read, nothing in front, or a locked screen say so on the
   same line.
 - **A picture only if asked.** A second switch, off, adds a picture of the window to the box, and only when Screen
-  capture is already allowed (`CGPreflightScreenCaptureAccess`); otherwise the block says no picture was taken. A
-  picture is not masked, and the switch's line says so.
+  capture is already allowed (`CGPreflightScreenCaptureAccess`); otherwise the block says no picture was taken. Since
+  item 408, the snapshot key's picture passes through the exact same `capture_masked_window_on` masking and Vision
+  link-check pipeline as `get_app_state` (failing closed to `noPicture` if frames cannot be read or Vision fails).
 - **The page cannot register keys.** The plugin's four commands are given to no page (`capabilities/default.json`), so
   only the shell registers, from the person's change in Settings. The App Store edition, whose sandbox refuses
   accessibility, registers nothing and does not show the rows; nor does Windows or Linux.
@@ -438,6 +444,226 @@ The snapshot key (item 104), on the Mac app built from this branch:
 18. Turn the switch Off: ⌃⌥⌘M does nothing again in any app. Quit and reopen Manut AI with it On: the key works without
     opening Settings.
 
+Stop, take over and redirect (item 407), on the Mac app built from this branch:
+
+19. With Accessibility allowed and Input Monitoring NOT granted in System Settings, launch Manut AI with
+    `MANUT_COMPUTER_GLOBAL_MONITOR=1` and start a Buddy chat that uses TextEdit: confirm macOS shows no Input
+    Monitoring permission prompt when global `NSEvent` monitoring installs. If macOS prompts for Input Monitoring, stop
+    and report it instead of granting a third permission (global monitoring stays off by default until this check
+    passes; the in-process local monitor for Esc twice inside Manut AI is already on).
+20. While a computer use action is running, confirm the small running bar shows what it is doing and offers Stop; press
+    Stop on the bar (or Esc twice within one second in Manut AI, or in any app with `MANUT_COMPUTER_GLOBAL_MONITOR=1`,
+    or Stop in the chat) and confirm waiting actions stop immediately, no key stays held down, and the agent hears
+    "stopped by the person".
+21. With `MANUT_COMPUTER_GLOBAL_MONITOR=1`, while Manut AI works on a TextEdit window in the background, click and type
+    in Safari or Notes: confirm the background job does not pause. Then click, scroll or type inside the TextEdit
+    window being worked: confirm it pauses and requires a fresh look before any next action.
+22. Ask Manut AI to press Escape twice in TextEdit: confirm its own tagged Escape presses do not stop the job.
+23. While a computer use job is running, send a new message in that chat: confirm the action in hand finishes and the
+    agent's next call hears "the person said more" so it reads the new message and can follow the new instruction, and
+    confirm sending a message in a second unrelated chat does not redirect the first.
+
+Better eyes and hands (item 408), on the Mac app built from this branch:
+
+24. With Screen capture allowed, ask the agent for `get_app_state` with `"picture": true` on a TextEdit window: confirm
+    ScreenCaptureKit captures only that one window (no desktop wallpaper or overlapping windows) and produces a valid
+    PNG without prompting macOS.
+25. Open a TextEdit window or browser page containing a made-up 16-digit card number, a Thai 13-digit national ID, a
+    bank account number, a phone number and a password field, and ask the agent to look with `"picture": true`: confirm
+    every sensitive value is masked in the tree and painted over with an opaque dark rectangle (not blurred) in the
+    returned picture, leaving no digit readable.
+26. Open a window with a continuous animation or moving panel (for example a loading spinner or scrolling ticker) and
+    ask the agent to click a button in it: confirm it waits up to 2 seconds for the window to settle and refuses to
+    click while the window keeps moving.
+27. Try each new tool on TextEdit: `type_text` into a document holding existing text (confirms it appends without
+    replacing), `scroll` down a multi-page document (confirms the card asks and the outcome says the content scrolled),
+    `wait_until` waiting for text that appears a second later (confirms read-only polling returns the fresh tree), and
+    `click_at` on a spot inside the window (confirms the card asks and shows a masked picture of the spot with a
+    crosshair before clicking).
+28. Trigger a click on a no-op area or disabled/unchanged control and confirm the action's reply reports explicitly
+    that nothing visibly changed instead of repeating by itself.
+
+## Stop, take over and redirect (item 407)
+
+Code: `apps/desktop/src-tauri/src/computer/stop.rs` (`KillSwitch`, `InputArbiter`, `Control`, `EVENT_TAG`, adapted from
+Freefall's `clients/core/src/safety.rs` and `Safety.swift`, MIT, `walidboulanouar/freefall` at `b619728`), wired into
+`room.rs`, `tap.rs`, `hub.rs`, `mac.rs`, `mod.rs` and `agent_chat/live.rs`, with the running bar in
+`apps/desktop/src/computer/ComputerRunBar.tsx` and `computerRun.ts`.
+
+- **Run numbers:** each room holds an atomic `u64` run number. Every ask (`Ask`), yes (`Grant`) and queued action
+  carries the run number it was made under. Stop, take over and redirect each raise it and drop waiting grants;
+  `Room::run` compares it inside the queue and again immediately before calling into the desk (`MutationGate::begin_mutation`
+  inside `Control::run_desk_checked`), so an old number does nothing and a yes given before a stop can never be spent
+  after it. If the person clicks Allow once on a stale card, `Tap` denies with the actual reason (stopped, paused or
+  redirected), never "The person denied this in Manut AI."
+- **Stop:** Esc twice within 1.0 second (while a job is busy; ignored while idle so vim and dialogs are unaffected),
+  Stop on the small running bar (`computer_stop`), or the chat's own Stop (`Input::Interrupt`). Drops up to
+  `MAX_QUEUED_ACTIONS` (64) waiting actions, returns within 1 second even when an AX check or desk call is slow
+  (reporting "Nothing more was done" if the OS write had not started yet, or "stopped by the person" plus that the
+  in-flight outcome is unclear if the OS write had already started, while keeping writes strictly one at a time until
+  the 2-second AX timeout finishes), calls `Desk::release_held` to release every held key, modifier and mouse button,
+  and pushes a hub-wide monotonic `seq` to the running bar so a new chat's bar always shows afterwards.
+- **Take over:** a key, mouse button or scroll in the window currently being worked (resolving global pointer targets
+  via `NSEvent.windowNumber` and `kCGMouseEventWindowUnderMousePointer*`), or 3 pointer moves within 0.25 seconds while
+  Manut holds the real pointer. Pauses and sets `needs_look`: working in another app never pauses a background job.
+  After any pause, the first call must be `get_app_state`; any write action before it is refused.
+- **Redirect:** a new user message in the same chat while its job runs (`Input::Send` / `Input::Steer` mid-turn,
+  `ChatSessions::queue_hold` for a coding lane, or chat-scoped `computer_redirect` from `store.ts`'s `onAction`).
+  Scoped strictly to that chat (`"agent:<session>"` or `"buddy:<chat_id>"`) so a message in another chat never
+  redirects an unrelated job. Lets the action in hand finish, raises the run number (dropping queued actions behind
+  it), and answers the agent's next call once with `"the person said more"` (cleared after that call or on `turn.end`)
+  so the agent reads the new message and can follow it cleanly.
+- **Tagged input, panic safety and unclear results:** every `CGEvent` Manut AI posts carries `EVENT_TAG`
+  (`kCGEventSourceUserData`), so Manut's own Escape or key events never trigger Stop or take over. If creating a key-up
+  event fails after key-down was sent, the key stays tracked for `release_held` and the error says the result is
+  unclear. AppKit monitor callbacks catch panics so nothing unwinds across FFI, and `MouseMove` fast-paths on a single
+  atomic `holds_pointer` check. Global `NSEvent` monitoring stays off by default (`MANUT_COMPUTER_GLOBAL_MONITOR=1`)
+  until owner check 19 verifies macOS does not prompt for Input Monitoring; the in-process local monitor runs safely
+  without TCC. An unclear action result is never repeated by itself and explicitly says the result is unclear.
+- **Tests:** `stop.rs` (`escape_twice_within_a_second_kills_only_while_busy_from_any_window`,
+  `manuts_own_escape_and_input_never_stop_or_pause_the_job`,
+  `take_over_scopes_to_worked_window_and_pointer_ownership`,
+  `stop_with_ten_waiting_actions_lets_none_run_in_1000_random_orders`,
+  `stop_is_felt_within_one_second_with_a_slow_desk_and_marks_in_flight_unclear`,
+  `stop_during_pre_desk_check_prevents_mutation_and_returns_under_one_second`,
+  `redirect_finishes_action_in_hand_answers_next_call_once_and_allows_follow_up`,
+  `queue_full_refuses_excess_waiting_actions`, `copied_code_opens_no_network_connection`),
+  `room.rs` (`a_yes_given_before_a_stop_cannot_be_spent_after_it`,
+  `after_take_over_first_call_must_be_a_look_and_other_apps_do_not_pause`, `manuts_own_escape_does_not_stop_the_job`,
+  `redirect_finishes_action_in_hand_and_answers_next_call_with_person_said_more`,
+  `unclear_action_result_is_never_repeated_and_says_unclear`,
+  `stop_is_felt_within_one_second_with_a_slow_fake_desk_in_room`),
+  `tap.rs` (`chat_stop_and_mid_turn_message_stop_and_redirect_the_room`),
+  `hub.rs` (`hub_routes_stop_takeover_redirect_and_job_status`),
+  `mac.rs` (`classifies_nsevent_types_and_monitor_masks_accurately`,
+  `resolves_window_under_pointer_when_nsevent_window_number_is_zero`,
+  `global_input_monitor_stays_off_until_explicitly_enabled`,
+  `mac_key_tags_posted_events_and_keeps_held_key_on_keyup_failure`),
+  `ComputerRunBar.test.tsx`, and `e2e/computer-run-bar.spec.ts`.
+
+## Better eyes and hands (item 408)
+
+Code: `apps/desktop/src-tauri/src/computer/capture.rs` (ScreenCaptureKit single-window capture via `objc2` and
+`block2`, `FrameGate` and pure-Rust/ImageIO PNG encoding, adapted from Freefall's `Capture.swift` and `FrameGate.swift`,
+MIT, `walidboulanouar/freefall` at `b619728`), `privacy.rs` (card, bank account, national ID, phone and password masking
+in both the accessibility tree and solid opaque painted rectangles on pictures, fail-closed when frames cannot be read,
+adapted from Freefall's `SecureFieldMask.swift` and `privacy.rs`), `settle.rs` (wait-for-calm local frame comparison
+with 4-pixel caret filtering and a 2-second cap, adapted from Freefall's `settle.py`), and `outcome.rs` (after-action
+look-again summary, scroll column-matching and toggle verification, adapted from Opensky's `app/controls/outcome.js` and
+`app/controls/guard.js`, MIT, `saadkamal/opensky` at `6b91746`), wired into `room.rs`, `mac.rs`, `mcp.rs`, `hub.rs` and
+`stand.rs`.
+
+- **Single-window ScreenCaptureKit capture:** replaces deprecated `CGWindowListCreateImage` with `SCShareableContent`,
+  `SCContentFilter(desktopIndependentWindow:)`, `SCStreamConfiguration` and `SCScreenshotManager` declared directly via
+  `objc2` (no new crate or `Cargo.lock` change). Strictly gated behind `CGPreflightScreenCaptureAccess()` so nothing
+  ever prompts macOS, and serialized through `FrameGate` so captures never pile up.
+- **Hide before sending:** every `get_app_state`, `wait_until`, `list_windows` title, and tool-reply control name masks
+  password fields, approval links (single elements and split across neighbouring inline elements), payment card numbers
+  (Luhn and grouped), bank account numbers (IBAN, Thai formats and labeled accounts, including split label/value fields
+  and adjacent static-text label/value siblings), national IDs (Thai 13-digit mod-11/grouped, SSN and labeled IDs) and
+  phone numbers (including Thai-adjacent digits, Thai/fullwidth numerals, Unicode space separators such as NBSP/narrow
+  NBSP/figure space, and Unicode dashes/hyphens such as en/em dash and non-breaking hyphen). Whenever a picture is
+  produced (`get_app_state` with `"picture": true`, the snapshot key in `snap.rs`, or the ask card's preview for
+  `click`, `click_at`, `set_value` or `type_text`), `capture_masked_window_on` binds the walked `AXWindow` root to one
+  stable `CGWindowID` (`Desk::capture_rgba_by_number`), verifies live element frames and privacy-relevant AX node state
+  before and after capture, paints only the link lines when `AXBoundsForRange` answers (falling back to the whole
+  control frame when it does not), runs on-device Apple Vision text and QR barcode recognition (`vision.rs`, `objc2`,
+  1-second cap) checking BOTH `LINK_PATHS` approval links and the card/bank/ID/phone patterns over OCR text and
+  barcodes as defense in depth, and paints every sensitive control and recognized match with a solid opaque dark
+  rectangle (never blurred) while leaving clean windows completely unpainted. Pictures fail closed whenever the
+  accessibility tree is empty, truncated at `MAX_NODES` (400) / `MAX_DEPTH` (30), or has unreadable `AXChildren`
+  (`Desk::tree_checked`), when element frames cannot be read, when the window changes identity, moves, or mutates
+  content during capture, or when the Vision scan fails or exceeds 1 second: no picture is sent. Note: Electron apps
+  may omit inner web content from macOS Accessibility unless VoiceOver is active or `AXManualAccessibility` is set
+  (which Manut AI does not set); Vision's OCR number/link pass provides defense in depth for visible text on pictures,
+  and real-Mac verification on an Electron app remains an owner check.
+- **Wait for calm:** when Screen capture is on, `settle.rs` compares small local RGBA captures of the window resolved by
+  its live `window_number` (never sent off the Mac) for up to 2 seconds (including capture time) until frames stay quiet
+  for 300 ms (filtering blinking carets up to 4 px) and window bounds stop shifting, failing closed if fewer than 2
+  frames are compared, capture is unavailable, or frames drop after motion is detected. In that mode `click` and
+  `click_at` refuse while the window keeps moving or settling is unavailable (and if Screen capture is revoked mid-step);
+  when Screen capture is off at ask time, pixel settling is unavailable and control-place plus window-bounds geometry
+  checks still reject shifted targets.
+- **Four new tools, one road:** `scroll`, `type_text` (appends to existing text, never replaces, refuses if the field
+  changed right up to `begin_mutation`), `wait_until` (read-only poll on an allowed app for an element or masked text,
+  capped at 10 s), and `click_at` (global Quartz screen points only for controls not in the tree; always asks and refuses
+  unless Screen capture and readable frames provide a masked reticle preview of the spot, and re-verifies title,
+  tree controls, password bounds, and masked spot pixels before clicking). Both `scroll` and `click_at` run the single
+  fail-closed on-screen occlusion check (`window_at_point`) in `room.rs` at ask time and again right before
+  `begin_mutation`; `scroll` also revalidates window title, target `Place`, and control identity. Every write re-checks
+  Accessibility and screen lock right before `begin_mutation`, and `press_key`/`choose_menu_item` skip after-action
+  window observation when the chat has not been allowed to look at the app. Every new tool passes through
+  `Room::ask_inner` (`target_app`, `window_of`, `front_not_own`, `own_window` and `Decision::Card(Ask)`), so existing
+  and sibling app/window/risk rules cover all 10 tools from one place without a second list.
+- **After-action outcome and tree-first pictures:** every write tool watches for up to 1 second (including observation
+  and capture work) after running (respecting Stop/TakeOver, resolving the bound target window via one authoritative
+  `window_numbers` enumeration without walking refused windows' trees, sanitizing and capping titles, updated labels and
+  same-window focus labels through `hide_links` plus numeric masking, matching toggled controls by handle identity, and
+  distinguishing failed AX/focus reads from empty windows or confirmed focus loss) and appends a masked summary of what
+  changed, or explicitly reports "No visible change" or unconfirmed outcome without repeating itself. `press_key` starts
+  with `"Pressed"` only when a change was observed; otherwise it replies `"Sent, and nothing changed. Treat it as not
+  done."`. `get_app_state` returns the accessibility tree alone unless the agent explicitly passes `"picture": true`.
+- **Menu-matched shortcuts, active-app key delivery, and unified refusals (item 414):**
+  - Terminal emulators (`REFUSED_KEY_TERMINALS`: Terminal, iTerm2, Warp, Alacritty, Kitty, Ghostty, WezTerm, Hyper,
+    Tabby) refuse `press_key`, `choose_menu_item`, `set_value`, and `type_text` fail-closed at ask and run time (and
+    `Mac::key` at the macOS event boundary); Manut AI uses its own gated terminal tool instead. Note: this list covers
+    those listed standalone terminal emulators and may not cover every third-party terminal emulator or terminal pane
+    embedded inside a code editor or IDE.
+  - A `press_key` chord with Cmd, Control or Option checks focused window, own-page, and password-field bounds first,
+    then queries `Desk::menu_shortcuts(pid)` (`AXMenuBar` leaf items including the Apple menu via `AXMenuItemCmdChar`,
+    `AXMenuItemCmdVirtualKey`, and `AXMenuItemCmdModifiers`, distinguishing an app with genuinely no `AXMenuBar` from an
+    unreadable app/menu bar/submenu read, which is treated as truncated). If ANY enabled matching item is in the Apple
+    menu or has a blocked effect name, the ask refuses immediately with no card (never falling back to `Target::Key`,
+    even with multiple matches or a truncated walk). If the menu walk was truncated or unreadable (500-item cap,
+    `MENU_DEPTH`, or AX read error), modified shortcuts fail closed at both ask and run because a blocked menu item
+    could own the chord. Otherwise, conversion into a menu choice (no key event posted; card names menu path, shortcut,
+    window, and control: `Choose File › Save… (Cmd+S) in TextEdit?`) requires an untruncated menu walk with exactly one
+    enabled matching item whose path is valid and unique in the menu bar; at run time `room.rs` re-verifies the app,
+    terminal refusal, frontmost app (target app or Manut AI), password focus, bound `Aim` (window and control),
+    approved chord match, and menu safety immediately before `begin_mutation`. Explicit `choose_menu_item` applies the
+    same terminal, password-field, and focused-window `Aim` checks at ask and right before `begin_mutation`.
+  - Keys that stay on `Target::Key` (zero matches, multiple enabled matches, duplicate path, or keys without
+    Cmd/Control/Option) disclose on the card that the app will be brought to the front, bring the app forward only from
+    Manut AI (refusing if the person switched to a third app), wait up to 0.5 s for activation while exempting only
+    Manut's own activation zero-flags transition from C4 take-over, re-verify every bound (including focus, password
+    field, `Aim`, layout, terminal refusal, and menu-derived refusals) both before activation and immediately before
+    `begin_mutation` (after pre-action observation), and post strictly through `CGEventPostToPid` (never `CGEventPost`)
+    only while that app is active (with defensive active-app, terminal, and fail-closed focus/secure-field checks in
+    `Mac::key`).
+  - Menu items whose own shortcut is in `BLOCKED` or whose title means quit, log out, lock the screen, force quit or
+    empty the Trash in any of the five languages are refused before any card and again at run time (telling the person
+    they can do it themselves), while open document titles inside the `Window` menu (such as `"Quit plan"`) remain
+    selectable when they do not carry a blocked shortcut.
+  - The activity step list (`StepRow.tsx`) renders plain localized labels for all ten `mcp__manut-computer__*` tools,
+    and stale-card refusals say `"after this card was shown"`.
+- **Tests:** `c6_tests.rs` (`fifty_made_up_windows_leave_no_digit_readable_in_picture_or_tree`,
+  `unreadable_frames_fail_closed_and_send_no_picture`, `a_moving_window_is_never_clicked`,
+  `new_tools_enforce_refusals_cards_and_privacy_bounds`, `the_tree_only_road_finishes_the_ten_sample_jobs`,
+  `overlapping_window_blocks_click_at_and_scroll_at_ask_and_run`,
+  `duplicate_checkbox_labels_confirm_clicked_control_by_identity`, `truncated_or_empty_tree_refuses_to_send_any_picture`,
+  `card_previews_mask_sensitive_payment_fields_even_after_look_redaction`,
+  `key_action_observes_focused_target_window_not_last_looked_window`, `click_at_refuses_without_masked_spot_preview`,
+  `still_moving_look_refreshes_tree_and_masks_newly_appeared_sensitive_field`,
+  `wait_until_hides_approval_links_before_matching`, `scroll_refuses_when_approved_target_moved_before_run`,
+  `failed_after_action_tree_read_reports_unconfirmed_instead_of_disappeared`,
+  `click_at_fails_closed_when_password_check_cannot_read_tree_or_bounds`,
+  `approval_links_painted_in_look_and_snap_and_append_and_rich_replace_cards`,
+  `ax_bounds_for_range_paints_only_link_line_and_falls_back_to_whole_control`,
+  `vision_error_or_timeout_fails_closed_with_no_picture_in_look_and_snap`,
+  `clean_window_comes_back_unpainted_in_look_and_snap`,
+  `type_text_settability_selection_restore_and_exact_readback`,
+  `sixty_made_up_windows_leave_zero_tokens_readable_in_look_and_snap`,
+  `fixture_nstextview_preserves_single_bold_word_with_thai_and_emoji_and_rejects_non_insertable`,
+  `cmd_s_turns_into_one_card_and_one_menu_press_with_zero_key_events_across_us_french_and_thai_layouts`,
+  `thousand_random_app_switching_orders_never_post_a_key_while_another_app_is_active`,
+  `key_that_changes_nothing_never_answers_pressed_and_delayed_change_within_one_second_answers_pressed`,
+  `every_blocked_effect_refused_with_no_card_as_key_menu_in_five_languages_and_shortcutless_menu_while_quit_plan_in_window_menu_succeeds`,
+  `self_activation_for_key_press_does_not_trigger_c4_take_over`,
+  `moved_window_and_control_refusals_say_after_this_card_was_shown`), plus unit and
+  no-network-grep tests in `capture.rs`, `privacy.rs`, `vision.rs`, `settle.rs`, `outcome.rs`, `keys.rs`, `room.rs`,
+  `snap.rs`, `mcp.rs`, `hub.rs`, `mod.rs` and `preview_view/mac.rs`, and `computerCard.test.ts` / `computer.test.ts` /
+  `StepRow.test.tsx`.
+
 ## Needs the owner
 
 - **The suggested keys.** ⌃⌥⌘M is the suggestion (no shortcut macOS answers on this Mac, and three modifiers keep it out
@@ -446,5 +672,11 @@ The snapshot key (item 104), on the Mac app built from this branch:
 - **A Developer ID signature** (item 63's Apple secrets), so both permissions survive updates.
 - **Which agents get it.** Only Claude Code chats (Buddy's and Kit's) have it: their asks are cards the shell sees.
   Codex and the ACP agents' chats, and terminal sessions, have no computer use yet.
-- **Picture engine.** `CGWindowListCreateImage` is deprecated in favour of ScreenCaptureKit, a Swift-first API; if a later
-  macOS stops answering it, pictures need a small Swift part.
+- **Real-Mac verification of ScreenCaptureKit, new tools, and shortcuts.** Checks 24 to 28 above and 29 to 31 below verify live macOS
+  behavior (tests use the fake desk `stand.rs` and never click or focus the owner's real windows):
+  29. Run `tests/fixtures/computer_fixture.swift --shortcut-proof` (inactive vs `--activate`) with `Mac::key` posting
+      `Cmd+S` and `Return` to confirm what an inactive vs active macOS app receives.
+  30. In TextEdit, verify `Cmd+S` opens the Save sheet (through the matched `File › Save…` menu item) and `Cmd+A`
+      selects the text.
+  31. Verify `choose_menu_item` refuses `TextEdit › Quit TextEdit` with no card while allowing a document named
+      `"Quit plan"` in the `Window` menu.

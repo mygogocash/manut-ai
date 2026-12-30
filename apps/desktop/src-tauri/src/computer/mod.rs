@@ -19,15 +19,24 @@
 //!
 //! Elsewhere than macOS there is no computer use: the commands say so and no chat is handed the tools.
 
+pub mod capture;
 pub mod hub;
 pub mod keys;
 pub mod mcp;
+pub mod outcome;
+pub mod privacy;
 pub mod room;
+pub mod settle;
 pub mod snap;
+pub mod stop;
 pub mod tap;
+pub mod vision;
 
 #[cfg(test)]
 pub mod stand;
+
+#[cfg(test)]
+mod c6_tests;
 
 #[cfg(target_os = "macos")]
 pub mod mac;
@@ -111,6 +120,44 @@ pub async fn computer_open(pane: String) -> Result<(), String> {
     tauri_plugin_opener::open_url(address, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Current active computer use job snapshot for the small running bar, if any (main window only).
+#[tauri::command]
+pub fn computer_job_status(webview: tauri::Webview) -> Result<Option<stop::ComputerJob>, String> {
+    crate::main_window_only(webview.label())?;
+    Ok(hub::job_status())
+}
+
+/// Main window subscribes to computer use job status updates on a private channel (never an app-wide event).
+#[tauri::command]
+pub fn computer_job_listen(webview: tauri::Webview, on_state: tauri::ipc::Channel<Option<stop::ComputerJob>>) -> Result<(), String> {
+    crate::main_window_only(webview.label())?;
+    hub::listen_jobs(std::sync::Arc::new(move |job| {
+        let _ = on_state.send(job);
+    }));
+    Ok(())
+}
+
+/// Stop button on the running bar: stops every active computer use room immediately, drops waiting actions and releases
+/// held keys/buttons (main window only).
+#[tauri::command]
+pub async fn computer_stop(webview: tauri::Webview) -> Result<(), String> {
+    crate::main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(hub::stop_all).await.map_err(|e| e.to_string())
+}
+
+/// New message sent in chat `scope` (`"agent:<session>"` or `"buddy:<chat_id>"`) while a computer use job runs: lets
+/// the action in hand finish, raises the run number on that chat's room alone, and tells the agent "the person said
+/// more" on its next call (main window only).
+#[tauri::command]
+pub async fn computer_redirect(webview: tauri::Webview, scope: String) -> Result<(), String> {
+    crate::main_window_only(webview.label())?;
+    let scope = scope.trim().to_string();
+    if scope.is_empty() || scope.len() > 256 {
+        return Err("invalid computer redirect scope".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || hub::redirect_scope(&scope)).await.map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,22 +175,57 @@ mod tests {
 
     /// Reading where things stand asks nothing: no function that prompts is named anywhere in computer use, and nothing
     /// asks macOS to grant anything (the two prompting calls, and Accessibility's prompt option). Only the person can
-    /// grant either permission, in System Settings.
+    /// grant either permission, in System Settings. ScreenCaptureKit (`SCShareableContent`) appears only inside
+    /// `capture.rs`, strictly gated behind `CGPreflightScreenCaptureAccess()`.
     #[test]
     fn reading_the_permissions_never_prompts() {
-        let files = [include_str!("mod.rs"), include_str!("mac.rs"), include_str!("room.rs"), include_str!("hub.rs"), include_str!("tap.rs"), include_str!("mcp.rs"), include_str!("snap.rs")];
-        for src in files {
+        let files = [
+            ("mod.rs", include_str!("mod.rs")),
+            ("mac.rs", include_str!("mac.rs")),
+            ("room.rs", include_str!("room.rs")),
+            ("hub.rs", include_str!("hub.rs")),
+            ("tap.rs", include_str!("tap.rs")),
+            ("mcp.rs", include_str!("mcp.rs")),
+            ("snap.rs", include_str!("snap.rs")),
+            ("stop.rs", include_str!("stop.rs")),
+            ("privacy.rs", include_str!("privacy.rs")),
+            ("settle.rs", include_str!("settle.rs")),
+            ("outcome.rs", include_str!("outcome.rs")),
+            ("vision.rs", include_str!("vision.rs")),
+        ];
+        for (name, src) in files {
+            // Ensure `#[cfg(test)]\nmod tests` sits at the end of every file so production code is never skipped.
+            let mut parts = src.split("#[cfg(test)]\nmod tests");
+            let head = parts.next().unwrap();
+            if let Some(tail) = parts.next() {
+                assert!(
+                    parts.next().is_none() && tail.trim_end().ends_with('}'),
+                    "{name}: #[cfg(test)] mod tests must sit at the bottom of the file"
+                );
+            }
             // the code, without the comments that name what is not here
-            let code: String = src.split("#[cfg(test)]\nmod tests").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+            let code: String = head.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
             // and no event tap, which macOS lets run only with Input Monitoring or Accessibility asked for (the snapshot's
             // key is a Carbon hot key, snap.rs, which needs neither)
             for banned in ["AXIsProcessTrustedWithOptions", "kAXTrustedCheckOptionPrompt", "CGRequestScreenCaptureAccess", "AXMakeProcessTrusted", "tccutil", "SCShareableContent", "CGEventTapCreate", "CGRequestListenEventAccess"] {
-                assert!(!code.contains(banned), "{banned}");
+                assert!(!code.contains(banned), "{name}: {banned}");
             }
         }
+        // `capture.rs` never names any prompting API or deprecated CGWindowListCreateImage; SCShareableContent is gated
+        // behind `screen_granted()` (`CGPreflightScreenCaptureAccess`).
+        let cap_code: String = include_str!("capture.rs").split("#[cfg(test)]\nmod tests").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        for banned in ["AXIsProcessTrustedWithOptions", "kAXTrustedCheckOptionPrompt", "CGRequestScreenCaptureAccess", "AXMakeProcessTrusted", "tccutil", "CGEventTapCreate", "CGRequestListenEventAccess", "CGWindowListCreateImage"] {
+            assert!(!cap_code.contains(banned), "capture.rs must not contain {banned}");
+        }
         let mac = include_str!("mac.rs");
-        assert!(mac.contains("fn AXIsProcessTrusted() -> u8"));
-        assert!(mac.contains("fn CGPreflightScreenCaptureAccess() -> bool"));
+        let mac_code: String = mac.split("#[cfg(test)]\nmod tests").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        assert!(mac_code.contains("fn AXIsProcessTrusted() -> u8"));
+        assert!(mac_code.contains("fn CGPreflightScreenCaptureAccess() -> bool"));
+        assert!(mac_code.contains("CGWindowListCopyWindowInfo(LIST_ON_SCREEN, 0)"), "window_at_point must filter on-screen windows only");
+        assert!(mac_code.contains("fn window_numbers("), "mac.rs must implement Desk::window_numbers without walking trees");
+        assert!(!mac_code.contains("CGWindowListCreateImage"), "deprecated CGWindowListCreateImage must be replaced by ScreenCaptureKit");
+        assert!(!mac_code.contains("SCShareableContent"), "SCShareableContent belongs solely in capture.rs behind screen_granted()");
+        assert!(cap_code.contains("screen_granted()"), "capture.rs must gate ScreenCaptureKit behind screen_granted()");
     }
 
     /// The signature is read from this very program: a test binary is never signed by a Developer ID, so it reads as

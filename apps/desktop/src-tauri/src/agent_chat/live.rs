@@ -586,9 +586,15 @@ impl ChatSessions {
         self.keep_page(started, page, gen)
     }
 
-    /// Hold a message in the core steer queue behind `session`'s running turn (item 219b).
+    /// Hold a message in the core steer queue behind `session`'s running turn (item 219b). When held, also redirect
+    /// this coding lane's own computer use room (and no other chat's) so the action in hand finishes and the next call
+    /// hears "the person said more" (item 407).
     pub fn queue_hold(&self, session: &str, id: &str, text: String, images: Vec<String>) -> crate::session_core::steer_queue::QueueHoldResult {
-        self.steer_queue.hold(session, id, text, images)
+        let res = self.steer_queue.hold(session, id, text, images);
+        if matches!(res, crate::session_core::steer_queue::QueueHoldResult::Held { .. }) {
+            crate::computer::hub::redirect_scope(&format!("agent:{session}"));
+        }
+        res
     }
 
     /// List currently waiting steer-queue messages for `session`, oldest first (item 219b).
@@ -1667,7 +1673,7 @@ impl ChatSessions {
         #[cfg(not(target_os = "macos"))]
         let _ = lane;
         let started = self.spawn(argv, cwd, Some(path_env), &env, adapter, sink);
-        self.bind_computer(computer.as_deref(), &started);
+        self.bind_computer(computer.as_deref(), &started, lane.map(|s| format!("agent:{s}")));
         // the chat says once what its agent was told: the files read, and those left out and why; and the app's servers it
         // was not handed for lack of room
         if let (Ok(id), false) = (&started, said.is_empty()) {
@@ -1722,12 +1728,17 @@ impl ChatSessions {
     }
 
     /// Computer use serves only a server under the process started for its chat (`computer/hub.rs`): name that process
-    /// to the hub once it runs, or let the chat's room go when it did not start.
-    fn bind_computer(&self, token: Option<&str>, started: &Result<u32, String>) {
+    /// and chat scope to the hub once it runs, or let the chat's room go when it did not start.
+    fn bind_computer(&self, token: Option<&str>, started: &Result<u32, String>, scope: Option<String>) {
         let Some(token) = token else { return };
         let pid = started.as_ref().ok().and_then(|id| self.live.lock().unwrap().get(id).map(|c| c.pid));
         match pid {
-            Some(pid) => crate::computer::hub::bind(token, pid as i32),
+            Some(pid) => {
+                crate::computer::hub::bind(token, pid as i32);
+                if let Some(s) = scope {
+                    crate::computer::hub::bind_scope(token, s);
+                }
+            }
             None => crate::computer::hub::detach(token),
         }
     }
@@ -1813,7 +1824,8 @@ impl ChatSessions {
         // left out without one (`docs/decisions/2026-12-03-mcp-servers.md`).
         let (sink, _left, _unwritten) = with_servers("claude", cwd, account_env, &env, &self.app_servers_for("claude", cwd), through_cmd, &mut argv, sink);
         let started = self.spawn(argv, cwd, Some(path_env), &env, adapter, sink);
-        self.bind_computer(computer.as_deref(), &started);
+        let scope = started.as_ref().ok().map(|id| format!("buddy:{id}"));
+        self.bind_computer(computer.as_deref(), &started, scope);
         started
     }
 

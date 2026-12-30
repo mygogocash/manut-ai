@@ -29,6 +29,7 @@ import {
   type DisputesHost,
 } from "./host";
 import { onDisputeSignOut } from "./reminders";
+import { retentionText } from "./retentionCopy";
 import { ATTACHMENT_MENTION_FACTS, buildThaiStatement, REASON_FACTS, type FactNumericField } from "./statement";
 import type { DisputeCase, EvidenceSlot, FactId, FactValues } from "./types";
 
@@ -39,6 +40,8 @@ export interface PolishSlotArgs {
   fileSentences: readonly string[];
   hasContent: boolean;
   polishedText: string | null;
+  /** True when the host panel already displays the original statement beside the rewritten wording. */
+  comparisonShown?: boolean;
   onApplyPolished: (text: string) => void;
   onResetPolished: () => void;
 }
@@ -671,6 +674,9 @@ export function EvidencePanel({
       <p className="dispute-note" data-testid="dispute-ev-privacy">
         {t("dispute.ev.privacyNote")}
       </p>
+      <p className="dispute-note" data-testid="dispute-ev-local-retention">
+        {retentionText("dispute.ev.localRetentionNote")}
+      </p>
 
       {error && (
         <p className="art-msg err" role="alert" data-testid="dispute-ev-error">
@@ -841,19 +847,42 @@ export function EvidencePanel({
           <h4 className="dispute-ev-title">{t("dispute.stmt.heading")}</h4>
           {polishedText && <Tag tone="ok" testId="dispute-stmt-polished-tag">{t("dispute.stmt.polishedTag")}</Tag>}
         </div>
-        <p className="dispute-note">{t("dispute.stmt.hint")}</p>
+        {!polishedText && (
+          <p className="dispute-note" data-testid="dispute-stmt-hint">
+            {t("dispute.stmt.hint")}
+          </p>
+        )}
 
         {built.hasContent ? (
-          <>
-            <pre className="dispute-stmt-box" data-testid="dispute-statement-text">
-              {activeStatement}
-            </pre>
-            {polishedText && (
+          polishedText ? (
+            <>
+              <div className="dispute-grid-2" data-testid="dispute-statement-compare">
+                <div className="dispute-col">
+                  <span className="dispute-sub" data-testid="dispute-statement-original-label">
+                    {retentionText("dispute.stmt.originalLabel")}
+                  </span>
+                  <pre className="dispute-stmt-box" data-testid="dispute-statement-original">
+                    {built.text}
+                  </pre>
+                </div>
+                <div className="dispute-col">
+                  <span className="dispute-sub" data-testid="dispute-statement-rewritten-label">
+                    {retentionText("dispute.stmt.rewrittenLabel")}
+                  </span>
+                  <pre className="dispute-stmt-box" data-testid="dispute-statement-text">
+                    {polishedText}
+                  </pre>
+                </div>
+              </div>
               <p className="dispute-warn" data-testid="dispute-stmt-check-note">
                 {t("dispute.stmt.checkPolished")}
               </p>
-            )}
-          </>
+            </>
+          ) : (
+            <pre className="dispute-stmt-box" data-testid="dispute-statement-text">
+              {built.text}
+            </pre>
+          )
         ) : (
           <p className="dispute-note" data-testid="dispute-statement-empty">
             {t("dispute.stmt.empty")}
@@ -867,6 +896,7 @@ export function EvidencePanel({
           fileSentences: built.fileSentences,
           hasContent: built.hasContent,
           polishedText,
+          comparisonShown: true,
           onApplyPolished: (text) => setPolishedText(text),
           onResetPolished: () => setPolishedText(null),
         })}
