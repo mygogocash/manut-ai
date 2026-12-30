@@ -804,11 +804,12 @@ describe("PhoneHome + MobileShell integration (item 387a Part 1)", () => {
       </MobileHostProvider>
     );
 
-    // 1. Waiting asks drop 2 -> 1 (HomeNeedsList unmounts while focused on follow-up row): focus moves to phone-home-needs, never body.
+    // 1. Waiting asks drop 2 -> 1 -> 0: 2 -> 1 moves focus to phone-home-needs, and 1 -> 0 moves focus to home-greeting (never body).
     const twoAsks = machinesOf(
       view({ chats: [row("nam", "needs_you", 20, "Ask 1"), row("pim", "needs_you", 10, "Ask 2")] }),
     );
     const oneAsk = machinesOf(view({ chats: [row("nam", "needs_you", 20, "Ask 1")] }));
+    const zeroAsks = machinesOf(view({ chats: [row("nam", "done", 20, "Ask 1")] }));
     const rNeeds = render(renderHome(twoAsks));
     const followRow = within(screen.getByTestId("phone-needs-surface")).getByTestId("phone-needs-row");
     followRow.focus();
@@ -816,7 +817,36 @@ describe("PhoneHome + MobileShell integration (item 387a Part 1)", () => {
     rNeeds.rerender(renderHome(oneAsk));
     expect(screen.queryByTestId("phone-needs-surface")).toBeNull();
     expect(document.activeElement).toBe(screen.getByTestId("phone-home-needs"));
+    rNeeds.rerender(renderHome(zeroAsks));
+    expect(screen.queryByTestId("phone-home-needs")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("home-greeting"));
     rNeeds.unmount();
+
+    // 1b. Cloud-only overflow (0,4) -> (0,3): HomeNeedsList unmounts while focused on See all 4 -> moves focus to phone-home-needs.
+    const renderCloud = (count: number) => (
+      <MobileHostProvider host={{ YourMac: () => null }}>
+        <PhoneHome
+          s={s}
+          words={f}
+          machines={machinesOf()}
+          chats={[]}
+          multi={false}
+          settled
+          now={NOW}
+          go={vi.fn()}
+          cloudNeeds={{ count, title: "Cloud ask", open: vi.fn() }}
+          brief={null}
+        />
+      </MobileHostProvider>
+    );
+    const rCloud = render(renderCloud(4));
+    const cloudSeeAll = screen.getByTestId("phone-needs-see-all");
+    cloudSeeAll.focus();
+    expect(document.activeElement).toBe(cloudSeeAll);
+    rCloud.rerender(renderCloud(3));
+    expect(screen.queryByTestId("phone-needs-surface")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("phone-home-needs"));
+    rCloud.unmount();
 
     // 2. TeamChatList unmounts (1 -> 0 while focused on the lone team row): focus moves to home-greeting, never body.
     const oneMember = machinesOf(view({ chats: [row("nam", "working", 2, "Task A")] }));
