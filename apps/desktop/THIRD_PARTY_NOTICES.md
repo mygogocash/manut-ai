@@ -1182,10 +1182,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 
-## Freefall (items 407, 408 and 413)
+## Freefall (items 393, 407, 408 and 413)
 
 Source: <https://github.com/walidboulanouar/freefall> at commit `b619728a38d37d1a084d00f8411d0ddbf82c67bb`.
-Adapted in `apps/desktop/src-tauri/src/computer/` (`stop.rs`, `capture.rs`, `privacy.rs`, `settle.rs`), and
+Adapted in `apps/desktop/src-tauri/src/computer/` (`places.json`, `places.rs`, `stop.rs`, `capture.rs`, `privacy.rs`, `settle.rs`), and
 read-only into `apps/desktop/src-tauri/crates/win-desk` (`src/uia.rs` from `clients/windows/src/uia.rs`,
 `src/winlist.rs` from `clients/windows/src/winlist.rs`, `src/win/ax.rs` from `clients/windows/src/win/ax.rs`,
 `src/win/probe.rs` from `clients/windows/src/win/probe.rs` and the read-only `GetGUIThreadInfo` helper of
@@ -1219,9 +1219,10 @@ SOFTWARE.
 ```
 
 
-## Opensky (item 408)
+## Opensky (items 392 and 408)
 
 Source: <https://github.com/saadkamal/opensky> at commit `6b91746`. Adapted in
+`packages/step-risk/src/words.json`, `apps/desktop/src-tauri/src/computer/risk.rs`, and
 `apps/desktop/src-tauri/src/computer/outcome.rs`.
 
 ```

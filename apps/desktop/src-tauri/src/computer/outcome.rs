@@ -633,7 +633,7 @@ mod tests {
         use super::super::room::{Place, Win};
 
         let make_focus = |win_num: u32, label: &str| Focus {
-            window: Win { number: Some(win_num), title: "W".into(), addresses: vec![] },
+            window: Win { number: Some(win_num), title: "W".into(), addresses: vec![], unaddressed_web_area: false },
             control: Some((
                 Node {
                     depth: 1,

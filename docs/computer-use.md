@@ -180,6 +180,35 @@ Reads (`room.rs` tests unless named):
   (`macos_helpers_that_are_not_apps_a_person_opens_are_refused_by_where_they_run`). On this Mac, UserNotificationCenter
   and AuthorizationPromptService declare no agent key in their `Info.plist`, so a rule on agents alone would have missed
   them: that is why the rule names where apps are, not what a helper is.
+- Listed places computer use never touches (item 393, `computer/places.json` and `computer/places.rs`): Thai commercial
+  and state web banking (`bank`), payment and wallet checkouts (`payment`), sites whose terms bar automated use
+  (`no_bots`, including Shopee, Lazada and TikTok Shop Thai seller/sign-in hosts, Thaimart, Facebook/Meta Business
+  Suite, Instagram and FlowAccount), password managers (`passwords`, started from Freefall `b619728` plus macOS bundle
+  identifiers and web vaults), and remote control apps (`remote_control`, including AnyDesk, TeamViewer, RustDesk,
+  Chrome Remote Desktop, Apple Screen Sharing and Apple iPhone Mirroring). Host matching reuses `room.rs`'s single
+  decoded address helper (`decoded_address`, refusing addresses still encoded past `DECODE_ROUNDS`, folding format and
+  fullwidth characters both before and after decoding, reading hosts through `tauri::Url::parse` as well as raw
+  authority, and matching exact host and subdomains without matching look-alikes). Window checks walk non-web-area
+  window chrome up to `MAX_ADDRESS_SCAN` (600) elements and `MAX_DEPTH` (30) levels (`Desk::window_state` /
+  `Ax::web_addresses`) and fail closed whenever that budget, depth limit or an accessibility read fails, while nested
+  web areas inside a page are checked via the 400-element look tree and the targeted or focused control's ancestor
+  walk (so a deeply nested frame outside both may not be seen until targeted). Checks apply title matching only for
+  known browsers (by exact bundle identifier or exact normalized program name) that give no address, fail menus closed
+  when focus cannot be told, withhold site names on unallowed apps, blank listed background browser tab labels and
+  withhold whole-window pictures whenever a background tab label was hidden, bind look trees, window pictures and
+  post-capture checks to the window's stable window number (`tree_checked_by_id`, `capture_rgba_by_number`,
+  `capture_rgba_by_number_within`, `window_state_by_id`, withholding or refusing the image if the window closes, fails
+  validation or navigates), and hide
+  refused apps and refused window titles from `list_windows`. Reasons name the group in plain words (`no_bots` points to
+  a file or connector instead; `bank` and `payment` say the person does the step themselves). Listed places refuse every
+  look, wait, click, typing, append, scroll, coordinate click, key press and menu choice, except a deliberate snapshot
+  taken with the snapshot key (`snap.rs`, item 104), which does not check `places.json` and can still read a listed
+  place (`places::tests::*`, `room.rs`
+  `every_place_group_refuses_look_click_typing_key_and_menu_before_any_card`,
+  `thaimart_hosts_subdomains_encoded_and_titles_are_refused_and_lookalikes_are_not`,
+  `a_tab_that_changes_to_a_listed_place_between_ask_and_run_is_refused`,
+  `places_hardening_covers_focus_privacy_large_trees_pictures_tabs_and_documents`,
+  `incomplete_address_scans_window_reorders_and_blanked_tabs_fail_closed`).
 - At most 400 elements and 30 levels a look; a picture only with Screen capture
   (`a_picture_comes_only_with_screen_capture`).
 
@@ -289,12 +318,14 @@ person", so this is the design, written before the code, and what was built from
   ⌃⌥⌘J. Choose other keys." and are not held. What cannot be seen: another app's own hot key. macOS lets several apps
   register the same key and tells each of them (`CarbonEvents.h`), so registering it does not fail; pressing it then
   does both things. The person sees that and picks other keys.
-- **What the key reads is a look's, with a look's refusals.** The app that has the keyboard (`AXFocusedApplication`), its
-  frontmost window (the first `AXWindows` gives, as a look with no window named), walked by the same desk to at most 400
-  elements and 30 levels. Never Manut AI or another copy of it (pressed with Manut AI in front, it says to press the key
-  in the app to bring in), System Settings, Keychain Access, Passwords, macOS's prompts and helpers, an app that does not
-  run as the person, a window that shows one of Manut AI's pages by its address or title, or what a password field
-  holds (named, never read). Nothing while the screen is locked. Nothing on the Mac is changed: a snapshot only reads.
+- **What the key reads is a look's, with Manut AI's own and system refusals.** The app that has the keyboard
+  (`AXFocusedApplication`), its frontmost window (the first `AXWindows` gives, as a look with no window named), walked
+  by the same desk to at most 400 elements and 30 levels. Never Manut AI or another copy of it (pressed with Manut AI in
+  front, it says to press the key in the app to bring in), System Settings, Keychain Access, Passwords, macOS's prompts
+  and helpers, an app that does not run as the person, a window that shows one of Manut AI's pages by its address or
+  title, or what a password field holds (named, never read); because the person presses the key deliberately, it does
+  not check item 393's `places.json` list and can still read a listed place. Nothing while the screen is locked. Nothing
+  on the Mac is changed: a snapshot only reads.
 - **Masked before it leaves the shell.** Every name, title and value loses its invisible format characters and control
   characters, a link that answers an ask loses its token (`/approve/…`, `room.rs` `hide_links`), and text that looks
   like a key or a password becomes `••••` through the app's one masker (`packages/mask-secrets/src/secrets.json`, the shell's
@@ -663,6 +694,43 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   no-network-grep tests in `capture.rs`, `privacy.rs`, `vision.rs`, `settle.rs`, `outcome.rs`, `keys.rs`, `room.rs`,
   `snap.rs`, `mcp.rs`, `hub.rs`, `mod.rs` and `preview_view/mac.rs`, and `computerCard.test.ts` / `computer.test.ts` /
   `StepRow.test.tsx`.
+
+## Risk words for controls, menus and keys (item 392)
+
+One shared list (`packages/step-risk/src/words.json`), read by `@manut/step-risk` and at compile time by the desktop
+shell (`apps/desktop/src-tauri/src/computer/risk.rs`, with Unicode 18.0 NFC in `computer/nfc.rs`), classifies a
+control's name into one of twelve risk classes (`pay`, `delete`, `run`, `install`, `send`, `publish`, `agree`,
+`overwrite`, `move`, `record`, `print`, `vague`), `plain`, or `unknown` across Thai, English, Japanese, Korean and
+Chinese. Both languages run the same shared table (`packages/step-risk/test/names.cases.json`, 331 names including 168
+Thai).
+
+- **Normalization.** Both implementations strip Unicode `Cf` format characters (`room.rs` `FORMAT`) first, apply
+  Unicode 18.0 NFC, fold Thai visual look-alikes (`ๅ` into `า` except after `ฤ`/`ฦ`, tone-before-vowel ordering such as
+  `ซ้ือ`, duplicate Thai combining marks such as `ส่่ง`), compose split Thai sara am (`\u{0E4D}` with optional Thai tone
+  mark then `\u{0E32}`) and doubled sara e (`เเ` into `แ`), convert Thai digits (`๐` to `๙`) to ASCII digits and curly
+  apostrophe (`’`) to `'`, and collapse whitespace.
+- **Matching.** Unspaced languages (`th`, `ja`, `ko`, `zh`) match inside the name longest word first (with a Thai
+  leading-vowel start check so `เปิดบัญชี` does not match `ปิดบัญชี`); English matches whole words case-insensitively
+  using ASCII word boundaries (so `Deleteรายการ` and `กดPay` still match). Phrases in `except` (such as `ขนส่ง`,
+  `ส่งออก` and `หัก ณ ที่จ่าย`) cancel only matches wholly inside their own span (checked via compacted spans in
+  O(log k)), so `ขนส่ง ลบ` stays `delete` and `ยืนยันรายการสั่งซื้อ` stays `pay`. When several risk words match, all
+  are kept and the strictest class in `order` leads (`pay`, `delete`, then the others, `vague` last).
+- **Fail-closed `plain`.** An empty name, a name longer than `MAX_NAME_CHARS` (16,384 scalar values) or a menu path
+  longer than `MAX_MENU_SEGMENTS` (32 segments) is `unknown` before normalization or scanning. Any unlisted script,
+  control character, unassigned code point, enclosing/stray combining mark or variation selector not directly following
+  an emoji base (when no risk word already matched) is `unknown`, never `plain`. State-toggling controls
+  (`nonPlainRoles`: checkboxes, switches, ordinary radio buttons, pop-ups, combo boxes, sliders, steppers) never
+  classify as `plain` by word list, and arrow keys on those controls return `unknown`. Menu paths return `plain` only
+  when both the leaf item and every parent segment are plain or listed in `plainMenuParents` (so `["Account", "Close"]`
+  stays `unknown`). A named tab (`AXTab` or `AXTabButton` subrole), menu-opening control (`AXMenuBarItem`,
+  `AXMenuButton`), scroll bar (`AXScrollBar`), row (`AXRow`, `AXTableRow`, `AXOutlineRow`) or disclosure triangle
+  (`AXDisclosureTriangle`) with supported characters and no risk word follows rule 4c (`plain`); any other action
+  control is `plain` only when every word of its name is on the `plain` list with no unlisted words, digits or currency
+  signs.
+- **No ask changes.** The shell attaches the class as optional `risk` on `tool.computer` (`Shown` in `room.rs`) for
+  click (`click` and `click_at`), menu and key asks (`look`, `set`, `append`, `replace` and `scroll` omit it). The
+  page's reader (`computerAsk.ts`) ignores unknown fields, card wording stays unchanged, and every write still asks on
+  its card once.
 
 ## Needs the owner
 
