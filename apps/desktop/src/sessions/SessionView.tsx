@@ -175,17 +175,19 @@ function TerminalPaneBody({ rec, splits }: { rec: SessionRec; splits?: boolean }
     getSessions().setLook(mode);
   }, [mode]);
   return (
-    <div className="term-wrap" ref={wrap} data-testid="terminal" data-session={rec.id}>
-      <div className="term-box" ref={box} />
-      {find && <FindBar req={find} onClose={() => setFind(null)} />}
-      {copied && (
-        <div className="tlink-copied" role="status" data-testid="term-link-copied">
-          {t("tlink.copied")}
-        </div>
-      )}
-      <TermShareCards sessionId={rec.id} title={pickTitle(rec, termFallbackName(rec, getSessions().getState().agents)).title} />
+    <>
+      <div className="term-wrap" ref={wrap} data-testid="terminal" data-session={rec.id}>
+        <div className="term-box" ref={box} />
+        {find && <FindBar req={find} onClose={() => setFind(null)} />}
+        {copied && (
+          <div className="tlink-copied" role="status" data-testid="term-link-copied">
+            {t("tlink.copied")}
+          </div>
+        )}
+        <TermShareCards sessionId={rec.id} title={pickTitle(rec, termFallbackName(rec, getSessions().getState().agents)).title} />
+      </div>
       <TerminalRunning sessionId={rec.id} />
-    </div>
+    </>
   );
 }
 

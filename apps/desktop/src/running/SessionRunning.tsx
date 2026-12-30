@@ -69,13 +69,18 @@ export function SessionRunningView({ items, onStop }: { items: RunningItem[]; on
   );
 }
 
+const NOOP_SUBSCRIBE = () => () => undefined;
+
 function RunningFor({ kind, resolve }: { kind: RunningRow["kind"]; resolve: () => number | null }) {
   const feed = getRunningFeed();
   useEffect(() => feed.start(), [feed]);
   const s = useSyncExternalStore(feed.subscribe, feed.getState, feed.getState);
+  const sessions = getSessions();
+  const subscribeSessions = typeof sessions.subscribe === "function" ? sessions.subscribe : NOOP_SUBSCRIBE;
+  const session = useSyncExternalStore(subscribeSessions, resolve, resolve);
   const now = useNow(true, POLL_MS);
   if (!s.supported || !s.loaded) return null;
-  return <SessionRunningView items={sessionItems(s, kind, resolve(), now)} onStop={(r) => void feed.stop(r)} />;
+  return <SessionRunningView items={sessionItems(s, kind, session, now)} onStop={(r) => void feed.stop(r)} />;
 }
 
 /** What the chat with key `chatKey` started that still runs. The feed is asked only while this is on screen, as the panel's is. */
@@ -85,23 +90,24 @@ export function SessionRunning({ chatKey }: { chatKey: string }) {
       kind="chat"
       resolve={() => {
         const sessions = getSessions();
-        const rec = sessions.byKey(chatKey);
-        return rec ? sessions.chatIdOf(rec.id) : null;
+        const rec = typeof sessions.byKey === "function" ? sessions.byKey(chatKey) : null;
+        return rec && typeof sessions.chatIdOf === "function" ? (sessions.chatIdOf(rec.id) ?? null) : null;
       }}
     />
   );
 }
 
-/** What the terminal for session `sessionId` started that still runs, including detached commands still in its session or
- *  process group (item 270b). It shares the feed, view and Stop path with `SessionRunning`, and draws nothing before the
- *  terminal has a pty id, on unsupported platforms, or while no command runs. */
+/** What the terminal for session `sessionId` started that still runs, including detached commands still in the session or
+ *  process group of a Shell terminal whose shell leads its own session (not agent CLI terminals or `setsid` daemons; item 270b).
+ *  It shares the feed, view and Stop path with `SessionRunning`, and draws nothing before the feed loads, before the terminal
+ *  has a pty id, on unsupported platforms, or while no command has run long enough (`MIN_AGE_MS`) to be listed. */
 export function TerminalRunning({ sessionId }: { sessionId: string }) {
   return (
     <RunningFor
       kind="pty"
       resolve={() => {
         const sessions = getSessions();
-        return typeof sessions.ptyOf === "function" ? sessions.ptyOf(sessionId) : null;
+        return typeof sessions.ptyOf === "function" ? (sessions.ptyOf(sessionId) ?? null) : null;
       }}
     />
   );

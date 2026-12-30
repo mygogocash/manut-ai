@@ -1,5 +1,5 @@
 // What keeps running inside an open session (items 270 and 270b), both chat lanes and terminal sessions: pure props
-// rendering with react-dom/server plus component integration tests for `TerminalRunning` and `TerminalPane`.
+// rendering with react-dom/server plus component integration tests for `SessionRunning`, `TerminalRunning`, and `TerminalPane`.
 // @vitest-environment jsdom
 import { act, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -13,15 +13,24 @@ import { rowKey, type RunningRow } from "./model";
 const NOW = 10_000_000;
 
 const mocks = vi.hoisted(() => {
-  const listeners = new Set<() => void>();
+  const feedListeners = new Set<() => void>();
+  const sessionListeners = new Set<() => void>();
   let feedState: RunningState = { supported: true, loaded: true, rows: [], seen: {}, stopping: {}, failed: {} };
-  const stopFeedStart = vi.fn();
+  let readers = 0;
   const feed = {
-    start: vi.fn(() => stopFeedStart),
-    subscribe: (fn: () => void) => {
-      listeners.add(fn);
+    start: vi.fn(() => {
+      readers++;
+      let done = false;
       return () => {
-        listeners.delete(fn);
+        if (done) return;
+        done = true;
+        readers--;
+      };
+    }),
+    subscribe: (fn: () => void) => {
+      feedListeners.add(fn);
+      return () => {
+        feedListeners.delete(fn);
       };
     },
     getState: () => feedState,
@@ -30,14 +39,52 @@ const mocks = vi.hoisted(() => {
   };
   const setFeedState = (next: Partial<RunningState>) => {
     feedState = { ...feedState, ...next };
-    for (const fn of [...listeners]) fn();
+    for (const fn of [...feedListeners]) fn();
   };
   const resetFeedState = (next?: Partial<RunningState>) => {
     feedState = { supported: true, loaded: true, rows: [], seen: {}, stopping: {}, failed: {}, ...next };
-    for (const fn of [...listeners]) fn();
+    for (const fn of [...feedListeners]) fn();
   };
   const ptyBySession = new Map<string, number | null>();
-  return { feed, stopFeedStart, setFeedState, resetFeedState, ptyBySession };
+  const chatIdBySession = new Map<string, number | null>();
+  const sessionByChatKey = new Map<string, { id: string }>();
+  const notifySessions = () => {
+    for (const fn of [...sessionListeners]) fn();
+  };
+  let partialSessionsMock: Record<string, unknown> | null = null;
+  const defaultSessions = {
+    subscribe: (fn: () => void) => {
+      sessionListeners.add(fn);
+      return () => {
+        sessionListeners.delete(fn);
+      };
+    },
+    ptyOf: (id: string) => ptyBySession.get(id) ?? null,
+    chatIdOf: (id: string) => chatIdBySession.get(id) ?? null,
+    byKey: (key: string) => sessionByChatKey.get(key) ?? null,
+    attach: () => () => undefined,
+    setLook: () => undefined,
+    dropOnTerminal: () => undefined,
+    copyLink: () => Promise.resolve(false),
+    getState: () => ({ agents: [] }),
+  };
+  return {
+    feed,
+    getReaders: () => readers,
+    resetReaders: () => {
+      readers = 0;
+    },
+    setFeedState,
+    resetFeedState,
+    ptyBySession,
+    chatIdBySession,
+    sessionByChatKey,
+    notifySessions,
+    getSessionsObj: () => partialSessionsMock ?? defaultSessions,
+    setPartialSessionsMock: (m: Record<string, unknown> | null) => {
+      partialSessionsMock = m;
+    },
+  };
 });
 
 vi.mock("./feed", async (original) => ({
@@ -60,16 +107,7 @@ vi.mock("../state/store", async (original) => ({
 
 vi.mock("../sessions/sessions", async (original) => ({
   ...(await original<typeof import("../sessions/sessions")>()),
-  getSessions: () => ({
-    ptyOf: (id: string) => mocks.ptyBySession.get(id) ?? null,
-    chatIdOf: () => null,
-    byKey: () => null,
-    attach: () => () => undefined,
-    setLook: () => undefined,
-    dropOnTerminal: () => undefined,
-    copyLink: () => Promise.resolve(false),
-    getState: () => ({ agents: [] }),
-  }),
+  getSessions: () => mocks.getSessionsObj(),
 }));
 
 vi.mock("../windows/termPlacement", () => ({
@@ -82,7 +120,7 @@ vi.mock("../sessions/TermShareCard", () => ({ TermShareCards: () => null }));
 vi.mock("../terminal/terms", () => ({ wireFileDrop: () => () => undefined, isWindows: () => false }));
 vi.mock("../sessions/splitActions", () => ({ useSplitKeys: () => undefined }));
 
-const { SessionRunningView, TerminalRunning, sessionItems } = await import("./SessionRunning");
+const { SessionRunning, SessionRunningView, TerminalRunning, sessionItems } = await import("./SessionRunning");
 const { TerminalPane } = await import("../sessions/SessionView");
 
 const row = (o: Partial<RunningRow> = {}): RunningRow => ({
@@ -138,8 +176,11 @@ const termRec: SessionRec = {
 
 beforeEach(() => {
   mocks.ptyBySession.clear();
+  mocks.chatIdBySession.clear();
+  mocks.sessionByChatKey.clear();
+  mocks.setPartialSessionsMock(null);
+  mocks.resetReaders();
   mocks.feed.start.mockClear();
-  mocks.stopFeedStart.mockClear();
   mocks.feed.stop.mockClear();
   mocks.resetFeedState();
 });
@@ -194,11 +235,41 @@ describe("the view", () => {
   });
 });
 
+describe("SessionRunning (mounted chat lane regression)", () => {
+  it("reacts to async chatId attachment, filters strictly to chat rows, and stops via feed.stop", () => {
+    mocks.sessionByChatKey.set("agent:s-chat", { id: "s-chat" });
+    const chatCmd = row({ kind: "chat", session: 7, pid: 151, started: NOW - 10 * 60_000, ports: [3000] });
+    const sameIdPty = row({ kind: "pty", session: 7, pid: 152, argv: ["vite"], ports: [5173] });
+    const sameIdPreview = row({ kind: "preview", session: 7, pid: 153, argv: ["pnpm", "preview"], ports: [4173] });
+    mocks.resetFeedState({ rows: [chatCmd, sameIdPty, sameIdPreview] });
+
+    const view = mount(<SessionRunning chatKey="agent:s-chat" />);
+    try {
+      expect(view.host.querySelector('[data-testid="session-running"]')).toBeNull();
+
+      // Async chatId attachment via sessions.subscribe alone (no rerender, no setFeedState).
+      mocks.chatIdBySession.set("s-chat", 7);
+      act(() => mocks.notifySessions());
+
+      const commands = [...view.host.querySelectorAll('[data-testid="session-running-command"]')].map((el) => el.textContent);
+      expect(commands).toEqual(["pnpm dev"]);
+      expect(view.host.textContent).not.toContain("vite");
+      expect(view.host.textContent).not.toContain("pnpm preview");
+
+      act(() => view.host.querySelector<HTMLButtonElement>('[data-testid="session-running-stop"]')!.click());
+      expect(mocks.feed.stop).toHaveBeenCalledExactlyOnceWith(chatCmd);
+    } finally {
+      view.unmount();
+    }
+    expect(mocks.getReaders()).toBe(0);
+  });
+});
+
 describe("TerminalRunning", () => {
   it("renders only the terminal's own pty rows (including detached commands) and excludes other ptys, chats, and previews", () => {
     mocks.ptyBySession.set("s-term", 11);
     const devServer = row({ kind: "pty", session: 11, pid: 201, started: NOW - 42 * 60_000, ports: [3000] });
-    // Detached/leaver process reported by running.rs under the same pty session id.
+    // Detached/leaver process reported by running.rs under the same Shell pty session id.
     const leaver = row({
       kind: "pty",
       session: 11,
@@ -215,6 +286,7 @@ describe("TerminalRunning", () => {
     const view = mount(<TerminalRunning sessionId="s-term" />);
     try {
       expect(mocks.feed.start).toHaveBeenCalledTimes(1);
+      expect(mocks.getReaders()).toBe(1);
       expect(view.host.querySelector('[data-testid="session-running"]')).not.toBeNull();
       const commands = [...view.host.querySelectorAll('[data-testid="session-running-command"]')].map((el) => el.textContent);
       expect(commands).toEqual(["pnpm dev", "python3 -m http.server 8000"]);
@@ -224,7 +296,92 @@ describe("TerminalRunning", () => {
     } finally {
       view.unmount();
     }
-    expect(mocks.stopFeedStart).toHaveBeenCalledTimes(1);
+    expect(mocks.getReaders()).toBe(0);
+  });
+
+  it("reacts immediately to async null -> 11 ptyId attachment and 11 -> null reset via sessions.subscribe without rerender or feed change", () => {
+    const cmd = row({ kind: "pty", session: 11, pid: 251, started: NOW - 10 * 60_000, ports: [3000] });
+    // Feed is already loaded with the matching pty row before hostId attaches.
+    mocks.resetFeedState({ loaded: true, supported: true, rows: [cmd] });
+
+    const view = mount(<TerminalRunning sessionId="s-term" />);
+    try {
+      expect(view.host.querySelector('[data-testid="session-running"]')).toBeNull();
+
+      // Only sessions.subscribe fires: no view.rerender(), no mocks.setFeedState().
+      mocks.ptyBySession.set("s-term", 11);
+      act(() => mocks.notifySessions());
+      expect(view.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("pnpm dev");
+
+      // Reset hostId -> null via sessions.subscribe alone clears the view immediately.
+      mocks.ptyBySession.set("s-term", null);
+      act(() => mocks.notifySessions());
+      expect(view.host.querySelector('[data-testid="session-running"]')).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("renders nothing while the feed has not loaded yet (loaded: false) or when a partial sessions mock lacks ptyOf/subscribe", () => {
+    mocks.ptyBySession.set("s-term", 11);
+    const cmd = row({ kind: "pty", session: 11, pid: 261, started: NOW - 10 * 60_000, ports: [3000] });
+    mocks.resetFeedState({ loaded: false, supported: true, rows: [cmd] });
+
+    const view = mount(<TerminalRunning sessionId="s-term" />);
+    try {
+      expect(view.host.querySelector('[data-testid="session-running"]')).toBeNull();
+      act(() => mocks.setFeedState({ loaded: true }));
+      expect(view.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("pnpm dev");
+    } finally {
+      view.unmount();
+    }
+
+    mocks.setPartialSessionsMock({});
+    const partialView = mount(<TerminalRunning sessionId="s-term" />);
+    try {
+      expect(partialView.host.querySelector('[data-testid="session-running"]')).toBeNull();
+    } finally {
+      partialView.unmount();
+    }
+  });
+
+  it("switches rows when sessionId prop changes without remounting and refcounts multi-pane mounts independently", () => {
+    mocks.ptyBySession.set("s-a", 11);
+    mocks.ptyBySession.set("s-b", 12);
+    const cmdA = row({ kind: "pty", session: 11, pid: 271, started: NOW - 10 * 60_000, argv: ["pnpm", "dev"], ports: [3000] });
+    const cmdB = row({ kind: "pty", session: 12, pid: 272, started: NOW - 10 * 60_000, argv: ["vite"], ports: [5173] });
+    mocks.resetFeedState({ rows: [cmdA, cmdB] });
+
+    const single = mount(<TerminalRunning sessionId="s-a" />);
+    try {
+      expect(single.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("pnpm dev");
+      single.rerender(<TerminalRunning sessionId="s-b" />);
+      expect(single.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("vite");
+    } finally {
+      single.unmount();
+    }
+    expect(mocks.getReaders()).toBe(0);
+
+    // Multi-pane SplitView mount/unmount refcounting: unmounting pane A keeps feed active for pane B.
+    const paneA = mount(<TerminalRunning sessionId="s-a" />);
+    const paneB = mount(<TerminalRunning sessionId="s-b" />);
+    try {
+      expect(mocks.getReaders()).toBe(2);
+      expect(paneA.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("pnpm dev");
+      expect(paneB.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("vite");
+
+      paneA.unmount();
+      expect(mocks.getReaders()).toBe(1);
+      expect(paneB.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("vite");
+
+      // Pane B still receives live feed updates while active.
+      const cmdB2 = row({ kind: "pty", session: 12, pid: 273, started: NOW - 8 * 60_000, argv: ["vitest", "--watch"], ports: [] });
+      act(() => mocks.setFeedState({ rows: [cmdA, cmdB2] }));
+      expect(paneB.host.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("vitest --watch");
+    } finally {
+      paneB.unmount();
+    }
+    expect(mocks.getReaders()).toBe(0);
   });
 
   it("stops the pressed command via feed.stop once and shows busy and failure states identically to chat lanes", () => {
@@ -262,27 +419,34 @@ describe("TerminalRunning", () => {
 });
 
 describe("TerminalPane running list", () => {
-  it("shows the terminal's running commands inside TerminalPane and renders nothing when ptyId is null, unsupported, or empty", () => {
+  it("docks the running list below .term-wrap (never inside it) and renders nothing when ptyId is null, unloaded, unsupported, or empty", () => {
     const cmd = row({ kind: "pty", session: 11, pid: 401, started: NOW - 8 * 60_000, ports: [3000] });
-    mocks.ptyBySession.set("s-term", 11);
     mocks.resetFeedState({ rows: [cmd] });
 
     const view = mount(<TerminalPane rec={termRec} />);
     try {
-      const term = view.host.querySelector('[data-testid="terminal"][data-session="s-term"]');
-      expect(term).not.toBeNull();
-      expect(term?.querySelector('[data-testid="session-running"]')).not.toBeNull();
-      expect(term?.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("pnpm dev");
+      const term = () => view.host.querySelector('[data-testid="terminal"][data-session="s-term"]');
+      const running = () => view.host.querySelector('[data-testid="session-running"]');
 
-      // ptyId is null -> TerminalRunning renders nothing.
-      mocks.ptyBySession.set("s-term", null);
-      view.rerender(<TerminalPane rec={termRec} />);
-      expect(term?.querySelector('[data-testid="session-running"]')).toBeNull();
+      // Starts with ptyId null -> TerminalRunning renders nothing.
+      expect(term()).not.toBeNull();
+      expect(running()).toBeNull();
 
-      // supported is false -> TerminalRunning renders nothing even with a valid ptyId and rows.
+      // Async ptyId attachment via sessions.subscribe docks session-running right after .term-wrap (never inside it).
       mocks.ptyBySession.set("s-term", 11);
-      act(() => mocks.setFeedState({ supported: false, rows: [cmd] }));
-      expect(term?.querySelector('[data-testid="session-running"]')).toBeNull();
+      act(() => mocks.notifySessions());
+      expect(running()).not.toBeNull();
+      expect(term()?.querySelector('[data-testid="session-running"]')).toBeNull();
+      expect(term()?.nextElementSibling).toBe(running());
+      expect(running()?.querySelector('[data-testid="session-running-command"]')?.textContent).toBe("pnpm dev");
+
+      // loaded is false -> renders nothing.
+      act(() => mocks.setFeedState({ loaded: false }));
+      expect(running()).toBeNull();
+
+      // supported is false -> renders nothing even when loaded with valid ptyId and rows.
+      act(() => mocks.setFeedState({ loaded: true, supported: false, rows: [cmd] }));
+      expect(running()).toBeNull();
 
       // supported is true, valid ptyId, zero running commands for this pty -> renders nothing.
       act(() =>
@@ -295,7 +459,7 @@ describe("TerminalPane running list", () => {
           ],
         }),
       );
-      expect(term?.querySelector('[data-testid="session-running"]')).toBeNull();
+      expect(running()).toBeNull();
     } finally {
       view.unmount();
     }
