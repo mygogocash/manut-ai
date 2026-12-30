@@ -165,10 +165,12 @@ describe("formatParcelListCopy (item U12)", () => {
       id: "to_send_24h",
       items: [
         {
+          listId: "to_send_24h",
           record: {
             key: "shopee:SHP-101",
             marketplace: "shopee",
             orderId: "SHP-101",
+            fileId: "ord-1",
             fileName: "orders.xlsx",
             fileTimestampMs: NOW,
             orderStatus: "To Ship",
@@ -178,6 +180,9 @@ describe("formatParcelListCopy (item U12)", () => {
             deliveredAt: null,
             carrier: "Flash Express",
             trackingNumber: "FL-9001",
+            itemCount: 1,
+            grossSatang: 25_000,
+            productNames: ["Ceramic Mug"],
           },
           alsoInLists: [],
           hoursUntilShipBy: 4,
@@ -186,10 +191,14 @@ describe("formatParcelListCopy (item U12)", () => {
           isLate: false,
         },
       ],
+      fileAgeMs: 60_000,
+      oldestFileAgeMs: 60_000,
       isStale: false,
+      hasStaleFiles: false,
       suppressedBecauseStale: false,
       missingColumns: [],
       needsIncomeFile: false,
+      missingIncomeMarketplaces: [],
     };
     const text = formatParcelListCopy("To send within 24 hours", list);
     expect(text).toBe("To send within 24 hours\n- SHP-101 | shopee | Flash Express | FL-9001");
