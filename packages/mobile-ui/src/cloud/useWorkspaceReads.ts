@@ -13,7 +13,24 @@ import { answerable, detailOf, isAsk, optionFor, readDecision, readListing, type
 import type { CloudClient, CloudWorkspace } from "./client";
 import { openCompanion, readOlder, sendToCompanion, type CompanionMessage, type CompanionRefusal, type Pager } from "./companion";
 import { givenMemberName, isGivenMessage } from "./given";
-import { companionApi, endsSession, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPresenceOf, type CloudMessage, type CloudThread, type FeedPost, type FeedWords, type ReadOf, type ThreadPresence } from "./reads";
+import {
+  companionApi,
+  endsSession,
+  feedOf,
+  feedSentence,
+  fetchNextCloudThreadsPage,
+  readAnswer,
+  taskThreadsPageOf,
+  threadPresenceOf,
+  THREADS_PAGE_SIZE,
+  type CloudMessage,
+  type CloudThread,
+  type CloudThreadsPage,
+  type FeedPost,
+  type FeedWords,
+  type ReadOf,
+  type ThreadPresence,
+} from "./reads";
 
 /** One read's state: not asked (a helper is never asked an owner's read), on its way, read, or why it failed. */
 export type Part<T> = { state: "none" } | { state: "loading" } | { state: "ok"; value: T } | { state: "failed"; offline: boolean };
@@ -196,6 +213,11 @@ const EMPTY_PASSES: ReadonlyMap<string, PassOutcome> = new Map();
 export function useWorkspaceReads({ client, workspace, ended, offline, keepWords, feedWords, reason, clock = Date.now, skipCompanion = false, skipAsks = false }: WorkspaceReadsInput) {
   const owner = workspace?.role === "owner";
   const [threads, setThreads] = useState<Part<CloudThread[]>>({ state: "none" });
+  const [threadsHasMore, setThreadsHasMore] = useState(false);
+  const [threadsLoadingMore, setThreadsLoadingMore] = useState(false);
+  const [threadsMoreFailed, setThreadsMoreFailed] = useState(false);
+  const threadsLoadingMoreRef = useRef<number | null>(null);
+  const threadsPageRef = useRef<CloudThreadsPage | null>(null);
   // The workspace the parts below were last loaded for. On the render where the active workspace has just changed, the
   // stored parts are still the previous workspace's, so they are hidden until `load` has begun for the new one.
   const [loadedFor, setLoadedFor] = useState<string | null>(workspace?.id ?? null);
@@ -300,19 +322,83 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   /** The newest chat-list read of the hook, so a read that a newer one overtook (two Try agains, or one beside the load's)
    *  publishes nothing and is never returned as current, whichever caller started it. */
   const threadsSeq = useRef(0);
-  /** The chats the workspace keeps, read for one workspace; refreshes the drawer list only (never proves a chat is gone, since
-   *  the route is capped at 500 threads). */
+  /** The chats the workspace keeps, read for one workspace; refreshes page 1 (with pinned rows) and records `next`/`orderRev`
+   *  for incremental scroll paging (`moreThreads`). Never proves a chat is gone on its own. */
   const readThreads = useCallback(async (shop: string, mine: number, since: number = erasedNow()): Promise<boolean> => {
     const seq = ++threadsSeq.current;
+    threadsPageRef.current = null;
+    threadsLoadingMoreRef.current = null;
+    setThreadsHasMore(false);
+    setThreadsLoadingMore(false);
+    setThreadsMoreFailed(false);
     setThreads({ state: "loading" });
     const result = await client.threads(shop);
     if (!live.current || mine !== generation.current || seq !== threadsSeq.current) return false;
-    const read = readAnswer(result, taskThreadsOf);
+    const read = readAnswer(result, taskThreadsPageOf);
     if (!read.ok && read.why === "ended") over();
-    setThreads(read.ok ? { state: "ok", value: read.value } : failedOf(read));
-    if (read.ok) keep({ threads: read.value }, since);
-    return read.ok;
+    if (read.ok) {
+      threadsPageRef.current = read.value;
+      setThreadsHasMore(read.value.next !== null);
+      setThreads({ state: "ok", value: read.value.threads });
+      keep({ threads: read.value.threads }, since);
+      return true;
+    }
+    setThreads(failedOf(read));
+    return false;
   }, [client, keep, over, erasedNow]);
+
+  /** Loads the next page of task chats on scroll with bounded head-walk reconciliation when `orderRev` changes. */
+  const moreThreads = useCallback(async (limit = THREADS_PAGE_SIZE): Promise<boolean> => {
+    if (!workspace || !owner || threadsLoadingMoreRef.current !== null) return false;
+    const currentPage = threadsPageRef.current;
+    if (!currentPage || currentPage.next === null) return false;
+    const shop = workspace.id;
+    const mine = generation.current;
+    const seq = ++threadsSeq.current;
+    const since = erasedNow();
+    endedOnce.current = false;
+    threadsLoadingMoreRef.current = seq;
+    setThreadsLoadingMore(true);
+    setThreadsMoreFailed(false);
+    const isCurrent = () => live.current && mine === generation.current && seq === threadsSeq.current && shopNow.current === shop;
+    try {
+      const read = await fetchNextCloudThreadsPage(
+        currentPage,
+        async (page) => {
+          if (!isCurrent()) return { ok: false, why: "failed" };
+          const result = await client.threads(shop, page);
+          if (!isCurrent()) return { ok: false, why: "failed" };
+          return readAnswer(result, taskThreadsPageOf);
+        },
+        limit,
+      );
+      if (!isCurrent()) return false;
+      if (!read.ok) {
+        setThreadsMoreFailed(true);
+        if (read.why === "ended") over();
+        return false;
+      }
+      threadsPageRef.current = read.value.page;
+      setThreadsHasMore(read.value.page.next !== null);
+      setThreads({ state: "ok", value: read.value.page.threads });
+      // Persist only newly fetched or modified thread rows so scrolling stays O(N) rather than O(N^2) in offline writes.
+      const prevById = new Map(currentPage.threads.map((t) => [t.id, t]));
+      const delta = read.value.page.threads.filter((t) => {
+        const prev = prevById.get(t.id);
+        return !prev || prev.at !== t.at || prev.title !== t.title;
+      });
+      if (delta.length > 0) keep({ threads: delta }, since);
+      return true;
+    } catch {
+      if (isCurrent()) setThreadsMoreFailed(true);
+      return false;
+    } finally {
+      if (threadsLoadingMoreRef.current === seq) {
+        threadsLoadingMoreRef.current = null;
+        if (live.current) setThreadsLoadingMore(false);
+      }
+    }
+  }, [client, workspace, owner, keep, over, erasedNow]);
 
   /** Reads only the chat list again (the drawer's Try again). The conversation and the box's unsent words are left alone,
    *  as the requests' retry leaves them (CodeRabbit on #571). */
@@ -369,6 +455,11 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     setLoadedFor(workspace?.id ?? null);
     if (!workspace) {
       // No workspace (signed out): nothing read under the last one stays on screen.
+      threadsPageRef.current = null;
+      threadsLoadingMoreRef.current = null;
+      setThreadsHasMore(false);
+      setThreadsLoadingMore(false);
+      setThreadsMoreFailed(false);
       setThreads({ state: "none" });
       setCompanion({ state: "none" });
       setFeed({ state: "none" });
@@ -381,6 +472,11 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     const reads: Promise<void>[] = [];
     if (!owner) {
       // A helper's workspace has no conversations of its own to show: what an owner's workspace read stays off the screen.
+      threadsPageRef.current = null;
+      threadsLoadingMoreRef.current = null;
+      setThreadsHasMore(false);
+      setThreadsLoadingMore(false);
+      setThreadsMoreFailed(false);
       setThreads({ state: "none" });
       setCompanion({ state: "none" });
     } else {
@@ -558,6 +654,9 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   return {
     owner,
     threads: hidden(threads),
+    threadsHasMore: fresh && threadsHasMore,
+    threadsLoadingMore: fresh && threadsLoadingMore,
+    threadsMoreFailed: fresh && threadsMoreFailed,
     companion: hidden(companion),
     feed: hidden(feed),
     feedPartial: fresh && feedPartial,
@@ -569,8 +668,10 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     deciding,
     passes: fresh ? passes : (EMPTY_PASSES),
     passing,
-    retry: load, retryThreads, checkThread, retryAsks, readEarlier, send, decide, passOn,
+    retry: load, retryThreads, moreThreads, checkThread, retryAsks, readEarlier, send, decide, passOn,
   };
 }
 
-export type WorkspaceReads = ReturnType<typeof useWorkspaceReads>;
+type WorkspaceReadsReturn = ReturnType<typeof useWorkspaceReads>;
+export type WorkspaceReads = Omit<WorkspaceReadsReturn, "threadsHasMore" | "threadsLoadingMore" | "threadsMoreFailed" | "moreThreads"> &
+  Partial<Pick<WorkspaceReadsReturn, "threadsHasMore" | "threadsLoadingMore" | "threadsMoreFailed" | "moreThreads">>;

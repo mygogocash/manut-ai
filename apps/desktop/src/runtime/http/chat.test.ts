@@ -2234,4 +2234,231 @@ describe("a text file to Manut (item 238d)", () => {
     expect(mine.text).toBe("How much rice is left?");
     expect(mine.files?.map((f) => f.name)).toEqual(["stock.txt"]);
   });
+
+  it("tracks cursor/orderRev on rows() and reconciles cross-page updates on moreRows() (item 383f Phase 1)", async () => {
+    const { api, host } = await opened();
+    const chat = (host as unknown as { chat: { rows(): Promise<{ thread: string; title: string }[]>; hasMoreRows(): boolean; moreRows(limit?: number): Promise<{ thread: string; title: string }[]> } }).chat;
+    const mk = (n: number, ms: number, extra: Record<string, unknown> = {}) => ({
+      id: chatId(n),
+      title: `Chat ${n}`,
+      createdAt: new Date(ms).toISOString(),
+      updatedAt: new Date(ms).toISOString(),
+      messageCount: 2,
+      ...extra,
+    });
+    let orderRev = 1;
+    let promoted = false;
+    api.on("GET", "/v1/chat/threads", (call) => {
+      const url = new URL(call.url);
+      const before = url.searchParams.get("before");
+      const all = [
+        mk(5, NOW + 5_000),
+        mk(4, NOW + 4_000),
+        mk(3, NOW + 3_000),
+        mk(2, promoted ? NOW + 9_000 : NOW + 2_000, promoted ? { title: "Promoted 2" } : {}),
+        mk(1, NOW + 1_000, { pinned: true }),
+      ].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+      const eligible = before
+        ? all.filter((t) => `${String(Date.parse(t.updatedAt)).padStart(15, "0")}:${t.id}` < before)
+        : all;
+      const limit = url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : 2;
+      const hasMore = eligible.length > limit;
+      const recency = eligible.slice(0, limit);
+      const last = recency.at(-1);
+      const next = hasMore && last ? `${String(Date.parse(last.updatedAt)).padStart(15, "0")}:${last.id}` : null;
+      if (before) return { status: 200, json: { threads: recency, next, orderRev } };
+      const seen = new Set(recency.map((t) => t.id));
+      const extraPinned = all.filter((t) => (t as { pinned?: boolean }).pinned === true && !seen.has(t.id));
+      return { status: 200, json: { threads: [...recency, ...extraPinned], next, orderRev } };
+    });
+
+    const page1 = await chat.rows();
+    expect(page1.map((r) => r.thread)).toEqual(expect.arrayContaining([chatId(5), chatId(4), chatId(1)]));
+    expect(chat.hasMoreRows()).toBe(true);
+
+    // Promote chat 2 ahead of cursor 4 before fetching page 2: moreRows reconciles via head walk and recovers chat 2.
+    promoted = true;
+    orderRev = 2;
+    const afterMore = await chat.moreRows(2);
+    expect(afterMore.find((r) => r.thread === chatId(2))?.title).toBe("Promoted 2");
+    expect(afterMore.map((r) => r.thread)).toEqual(expect.arrayContaining([chatId(5), chatId(4), chatId(3), chatId(2), chatId(1)]));
+  });
+
+  it("drops stale rows() responses after forget() without repopulating conversations or cursors", async () => {
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const { api, host } = await opened({}, (path) => (path === "/v1/chat/threads" ? gate : null));
+    const chat = (host as unknown as {
+      chat: { rows(): Promise<{ thread: string }[]>; hasMoreRows(): boolean; forget(): void; knows(id: string): boolean };
+    }).chat;
+    api.on("GET", "/v1/chat/threads", {
+      status: 200,
+      json: {
+        threads: [{ id: chatId(9), title: "Leaked", createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString(), messageCount: 2 }],
+        next: `${String(NOW).padStart(15, "0")}:${chatId(9)}`,
+        orderRev: 1,
+      },
+    });
+    const inflight = chat.rows();
+    chat.forget();
+    releaseGate();
+    expect(await inflight).toEqual([]);
+    expect(chat.knows(chatId(9))).toBe(false);
+    expect(chat.hasMoreRows()).toBe(false);
+  });
+
+  it("releases stale pagingMore lock on rows(), ignores stale departed after shopMoved(), and keeps active main chat on head_replaced", async () => {
+    // 1. Tokenized pagingMore lock: rows() cancels an in-flight moreRows() so a fresh moreRows() proceeds immediately,
+    // and the abandoned moreRows() returns the current shop rows (not []) without clearing the newer lock.
+    let releaseFirstMore!: () => void;
+    const firstMoreGate = new Promise<void>((resolve) => {
+      releaseFirstMore = resolve;
+    });
+    let markFirstMoreStarted!: () => void;
+    const firstMoreStarted = new Promise<void>((resolve) => {
+      markFirstMoreStarted = resolve;
+    });
+    let listCalls = 0;
+    const { api, host } = await opened({}, (path) => {
+      if (path === "/v1/chat/threads") {
+        listCalls += 1;
+        if (listCalls === 2) {
+          markFirstMoreStarted();
+          return firstMoreGate;
+        }
+      }
+      return null;
+    });
+    const chat = (host as unknown as {
+      chat: {
+        rows(): Promise<{ thread: string; title: string }[]>;
+        moreRows(limit?: number): Promise<{ thread: string; title: string }[]>;
+        shopMoved(): void;
+        knows(id: string): boolean;
+      };
+    }).chat;
+    const mk = (n: number, ms: number) => ({
+      id: chatId(n),
+      title: `Chat ${n}`,
+      createdAt: new Date(ms).toISOString(),
+      updatedAt: new Date(ms).toISOString(),
+      messageCount: 2,
+    });
+    api.on("GET", "/v1/chat/threads", (call) => {
+      const url = new URL(call.url);
+      if (url.searchParams.get("before")) {
+        return { status: 200, json: { threads: [mk(1, NOW + 1_000)], next: null, orderRev: 1 } };
+      }
+      return {
+        status: 200,
+        json: {
+          threads: [mk(2, NOW + 2_000)],
+          next: `${String(NOW + 2_000).padStart(15, "0")}:${chatId(2)}`,
+          orderRev: 1,
+        },
+      };
+    });
+    await chat.rows();
+    const abandonedMore = chat.moreRows(1);
+    await firstMoreStarted;
+    // Refreshing rows() supersedes abandonedMore and releases the shop's pagingMore lock.
+    await chat.rows();
+    const freshMore = await chat.moreRows(1);
+    expect(freshMore.map((r) => r.thread)).toEqual(expect.arrayContaining([chatId(2), chatId(1)]));
+    releaseFirstMore();
+    // Abandoned moreRows() returns the current shop's known rows (not []) when superseded on the same shop.
+    expect((await abandonedMore).map((r) => r.thread)).toEqual(expect.arrayContaining([chatId(2), chatId(1)]));
+
+    // 2. shopMoved() invalidates in-flight moreRows() even if returning to the same shop, and suppresses late departed().
+    let releaseMoved!: () => void;
+    const movedGate = new Promise<void>((resolve) => {
+      releaseMoved = resolve;
+    });
+    let markMovedStarted!: () => void;
+    const movedStarted = new Promise<void>((resolve) => {
+      markMovedStarted = resolve;
+    });
+    let movedCalls = 0;
+    const moved = await opened({}, (path) => {
+      if (path === "/v1/chat/threads") {
+        movedCalls += 1;
+        if (movedCalls === 2) {
+          markMovedStarted();
+          return movedGate;
+        }
+      }
+      return null;
+    });
+    const movedChat = (moved.host as unknown as {
+      chat: { rows(): Promise<unknown[]>; moreRows(limit?: number): Promise<unknown[]>; shopMoved(): void };
+    }).chat;
+    moved.api.on("GET", "/v1/chat/threads", (call) => {
+      const url = new URL(call.url);
+      if (url.searchParams.get("before")) {
+        return { status: 401, json: { error: "removed" } };
+      }
+      return {
+        status: 200,
+        json: {
+          threads: [mk(2, NOW + 2_000)],
+          next: `${String(NOW + 2_000).padStart(15, "0")}:${chatId(2)}`,
+          orderRev: 1,
+        },
+      };
+    });
+    await movedChat.rows();
+    moved.events.length = 0;
+    const inflightMoved = movedChat.moreRows(1);
+    await movedStarted;
+    movedChat.shopMoved();
+    releaseMoved();
+    expect(await inflightMoved).toEqual([]);
+    // Late 401 `removed` must not trigger departure of the workspace after shopMoved().
+    expect((moved.host as unknown as { departed: unknown[] }).departed).toEqual([]);
+    expect(moved.events.some((e) => e.event === "shops.update")).toBe(false);
+
+    // 3. head_replaced truncates the paged list without dropping the active main chat or clearing this.main.api.
+    const active = await opened();
+    const activeChat = (active.host as unknown as {
+      chat: { rows(): Promise<{ thread: string }[]>; moreRows(limit?: number): Promise<{ thread: string }[]>; knows(id: string): boolean };
+    }).chat;
+    await active.req("chat.open", { bot: "buddy" });
+    await active.req("chat.send", { bot: "buddy", text: "Active main chat" });
+    const activeId = chatId(1);
+    let rev = 1;
+    active.api.on("GET", "/v1/chat/threads", (call) => {
+      const url = new URL(call.url);
+      const before = url.searchParams.get("before");
+      if (rev === 1) {
+        return {
+          status: 200,
+          json: {
+            threads: [mk(1, NOW)],
+            next: `${String(NOW).padStart(15, "0")}:${activeId}`,
+            orderRev: 1,
+          },
+        };
+      }
+      // Rev 2: 20 newer chats ahead of activeId so a 4-page walk of limit=2 hits head_replaced without reaching activeId.
+      const newer = Array.from({ length: 12 }, (_, i) => mk(100 + i, NOW + 10_000 + i * 1_000)).reverse();
+      const eligible = before
+        ? newer.filter((t) => `${String(Date.parse(t.updatedAt)).padStart(15, "0")}:${t.id}` < before)
+        : newer;
+      const limit = Number(url.searchParams.get("limit") ?? 2);
+      const slice = eligible.slice(0, limit);
+      const last = slice.at(-1);
+      const next = eligible.length > limit && last ? `${String(Date.parse(last.updatedAt)).padStart(15, "0")}:${last.id}` : null;
+      return { status: 200, json: { threads: slice, next, orderRev: 2 } };
+    });
+    await activeChat.rows();
+    rev = 2;
+    const afterReplace = await activeChat.moreRows(2);
+    // Truncated sidebar rows omit activeId, yet the active main conversation stays intact and keeps posting to activeId!
+    expect(afterReplace.some((r) => r.thread === activeId)).toBe(false);
+    expect(activeChat.knows(activeId)).toBe(true);
+    await active.req("chat.send", { bot: "buddy", text: "Follow-up on same thread" });
+    expect(posts(active.api).at(-1)).toEqual([OWNER_A, { thread: activeId, text: "Follow-up on same thread" }]);
+  });
 });

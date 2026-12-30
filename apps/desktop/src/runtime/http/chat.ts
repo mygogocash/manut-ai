@@ -59,6 +59,13 @@ import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
 import { getActiveCharacterId } from "../characters";
 import { OpError, UNCONFIRMED } from "../opError";
 import { API_ID, characters, ChatPresses, jobGiven, type Asked, type JobGiven, type Refused } from "./chatAsk";
+import {
+  CHAT_THREADS_PAGE_SIZE,
+  chatThreadsPagePath,
+  fetchNextThreadListPage,
+  isChatListCursor,
+  type ThreadListPage,
+} from "./chatListPaging";
 import type { Departure, ShopAnswer } from "./shops";
 import { TEAM } from "./view";
 
@@ -183,6 +190,7 @@ export interface ChatThreadView {
   updatedAt: number;
   messageCount: number;
   titleCustom?: true;
+  pinned?: true;
 }
 
 /** One message of a conversation (`Message`), its time in ms. `stopReason` is on Buddy's, as the provider gave it. `sentOnFrom` and
@@ -218,7 +226,15 @@ function decodeChatThread(v: unknown): ChatThreadView | null {
   const updatedAt = msOf(v.updatedAt);
   const messageCount = count(v.messageCount);
   if (createdAt === null || updatedAt === null || messageCount === null) return null;
-  return { id: v.id, title: v.title, createdAt, updatedAt, messageCount, ...(v.titleCustom === true ? { titleCustom: true as const } : {}) };
+  return {
+    id: v.id,
+    title: v.title,
+    createdAt,
+    updatedAt,
+    messageCount,
+    ...(v.titleCustom === true ? { titleCustom: true as const } : {}),
+    ...(v.pinned === true ? { pinned: true as const } : {}),
+  };
 }
 
 /** A message of a conversation, or null when its id, author, words or time cannot be read. `sentOnFrom` and `noted` are read strictly and
@@ -258,11 +274,37 @@ function keptFile(v: unknown): { name: string; chars: number } | null {
   return chars === null ? null : { name: v.name, chars };
 }
 
+/** One paged `GET /v1/chat/threads` response: task conversations this build can read, the opaque `next` cursor (`null` at
+ *  the end), and `orderRev` (`null` for older servers that do not send it). Fails closed (`null`) if `next` or `orderRev`
+ *  is present with an invalid shape so a corrupt cursor is never mistaken for the end of the list. */
+export function decodeChatThreadsPage(json: unknown): ThreadListPage<ChatThreadView> | null {
+  if (!isObj(json) || !Array.isArray(json.threads)) return null;
+  let next: string | null = null;
+  if ("next" in json && json.next !== undefined) {
+    if (json.next === null) next = null;
+    else if (isChatListCursor(json.next)) next = json.next;
+    else return null;
+  }
+  let orderRev: number | null = null;
+  if ("orderRev" in json && json.orderRev !== undefined) {
+    if (typeof json.orderRev === "number" && Number.isSafeInteger(json.orderRev) && json.orderRev >= 0) {
+      orderRev = json.orderRev;
+    } else {
+      return null;
+    }
+  }
+  return {
+    threads: json.threads.map(decodeChatThread).filter((x): x is ChatThreadView => x !== null),
+    next,
+    orderRev,
+  };
+}
+
 /** The shop's conversations (`GET /v1/chat/threads`), each one this build can read, in the API's order; null when the answer is no
  *  list. One it cannot read is left out rather than guessed, as a sign-in the vault lists is. */
 export function decodeChatThreads(json: unknown): ChatThreadView[] | null {
-  if (!isObj(json) || !Array.isArray(json.threads)) return null;
-  return json.threads.map(decodeChatThread).filter((x): x is ChatThreadView => x !== null);
+  const page = decodeChatThreadsPage(json);
+  return page ? [...page.threads] : null;
 }
 
 /** What a message came to (`POST /v1/chat/messages`): the conversation, the owner's message as kept and Buddy's answer; null when
@@ -338,6 +380,8 @@ interface Conversation {
   title: string;
   /** The owner renamed this conversation by hand (item 366): an auto-generated title never replaces it. */
   titleCustom?: boolean;
+  /** Whether the conversation is pinned in the server chat list. */
+  pinned?: true;
   /** An auto-generated title was already attempted once for this conversation. */
   titleGenerated?: boolean;
   /** Monotonic version bumped on every local rename or applied auto-title so a stale list read cannot revert it. */
@@ -400,6 +444,15 @@ export class BuddyChat {
   private forgottenGen = 0;
   /** How often the switcher has moved to another workspace: the main chat an answer was asked in is no longer the one shown after it. */
   private moves = 0;
+  /** Per-shop cursor and `orderRev` from the latest paged `GET /v1/chat/threads` read (item 383f). */
+  private readonly listPages = new Map<string, { next: string | null; orderRev: number | null }>();
+  /** Per-shop API thread ids currently shown in the paged list; kept separate from `convs` so head-walk truncation never
+   *  drops an open or active conversation (`this.main.api` / `open` / `send`). */
+  private readonly listIds = new Map<string, Set<string>>();
+  /** Per-shop monotonic sequence shared by `rows()` and `moreRows()` so stale responses never overwrite newer paging state. */
+  private readonly listSeq = new Map<string, number>();
+  /** Per-shop active `moreRows()` sequence token so `rows()`/`shopMoved()` release stale locks without unlocking a newer call. */
+  private readonly pagingMore = new Map<string, number>();
   /** The presses of Send whose words are read as a request for the team (item 383c3c). */
   private readonly presses: ChatPresses;
 
@@ -448,6 +501,10 @@ export class BuddyChat {
     this.convs.clear();
     this.byApi.clear();
     this.gone.clear();
+    this.listPages.clear();
+    this.listIds.clear();
+    this.listSeq.clear();
+    this.pagingMore.clear();
   }
 
   /** `chat.send` to Buddy: one message, posted once with the owner session of the chat's shop, and Buddy's answer as one turn. `note`:
@@ -559,6 +616,7 @@ export class BuddyChat {
   shopMoved(): void {
     this.moves += 1;
     this.held.clear();
+    this.pagingMore.clear();
   }
 
   /** `thread.create` for Buddy: a conversation prepared here, for the shop the switcher shows, with nothing sent. The API makes a
@@ -579,6 +637,13 @@ export class BuddyChat {
     return { ...rowOf(conv), model: "", provider: "", reasoning: "" };
   }
 
+  private listedRows(shop: string): ThreadRow[] {
+    const listed = this.listIds.get(shop);
+    return [...this.convs.values()]
+      .filter((c) => c.shop === shop && (c.api === null || !listed || listed.has(c.api)))
+      .map(rowOf);
+  }
+
   /** The conversations of the shop the switcher shows, as Buddy's threads beside its tasks, for a shop the person owns: read from
    *  the API each time the list is asked for, with the prepared ones not sent to yet. A read that fails lists what this run last
    *  knew of them, so a slow or failing chat never hides a conversation; nothing is listed while only a kept read is shown. */
@@ -594,17 +659,34 @@ export class BuddyChat {
     // while the read was on its way may be missing from an answer the API gave before it, and is kept.
     const before = new Set([...this.convs.values()].filter((c) => c.shop === shop && c.api !== null).map((c) => c.api));
     const beforeTitleGen = this.titleGen;
+    const forgot = this.forgottenGen;
+    const moves = this.moves;
+    const seq = (this.listSeq.get(shop) ?? 0) + 1;
+    this.listSeq.set(shop, seq);
+    this.pagingMore.delete(shop);
     const answer = await this.link.read(shop, CHAT_THREADS_PATH);
-    const views = answer.kind === "ok" ? decodeChatThreads(answer.json) : null;
+    if (forgot !== this.forgottenGen || moves !== this.moves || this.link.viewing() !== shop) return [];
+    const page = answer.kind === "ok" ? decodeChatThreadsPage(answer.json) : null;
     if (answer.kind === "left") {
       this.link.departed(shop, answer.departure);
       return [];
     }
-    if (views) {
-      const listed = new Set(views.map((v) => v.id));
-      // one removed elsewhere is gone here too; a prepared one has nothing to be listed yet
-      // (a Map's own iteration goes on safely past an entry deleted under it)
-      for (const conv of this.convs.values()) if (conv.shop === shop && conv.api !== null && before.has(conv.api) && !listed.has(conv.api)) this.drop(conv);
+    if (this.listSeq.get(shop) !== seq) {
+      return this.listedRows(shop);
+    }
+    if (page) {
+      this.listPages.set(shop, { next: page.next, orderRev: page.orderRev });
+      const views = page.threads;
+      const listed = new Set(views.filter((v) => !this.gone.has(v.id)).map((v) => v.id));
+      // When the first page returned the complete list (`next === null`), any conversation absent from it was removed
+      // elsewhere; when more pages remain (`next !== null`), keep previously known conversations in `convs` intact.
+      if (page.next === null) {
+        for (const conv of this.convs.values()) if (conv.shop === shop && conv.api !== null && before.has(conv.api) && !listed.has(conv.api)) this.drop(conv);
+      }
+      for (const conv of this.convs.values()) {
+        if (conv.shop === shop && conv.api !== null && !before.has(conv.api) && !this.gone.has(conv.api)) listed.add(conv.api);
+      }
+      this.listIds.set(shop, listed);
       for (const view of views) {
         // one removed while the read was on its way is not brought back by an answer from before the removal
         if (this.gone.has(view.id)) continue;
@@ -617,7 +699,104 @@ export class BuddyChat {
         }
       }
     }
-    return [...this.convs.values()].filter((c) => c.shop === shop).map(rowOf);
+    return this.listedRows(shop);
+  }
+
+  /** Whether the server reported another page (`next !== null`) for the currently viewed workspace's chat list. */
+  hasMoreRows(shop = this.link.viewing()): boolean {
+    return shop !== null && (this.listPages.get(shop)?.next ?? null) !== null;
+  }
+
+  /** Loads the next page of conversations for the currently viewed workspace using bounded head-walk reconciliation when
+   *  `orderRev` changes across pages (item 383f Phase 1). Returns the updated workspace rows, or the current rows on error. */
+  async moreRows(limit = CHAT_THREADS_PAGE_SIZE): Promise<ThreadRow[]> {
+    const shop = this.link.viewing();
+    if (shop === null || this.link.roleAt(shop) !== "owner") return [];
+    try {
+      this.link.live();
+    } catch {
+      return [];
+    }
+    if (this.pagingMore.has(shop)) {
+      return this.listedRows(shop);
+    }
+    const cursorState = this.listPages.get(shop);
+    if (!cursorState || cursorState.next === null) {
+      return this.listedRows(shop);
+    }
+    const before = new Set([...this.convs.values()].filter((c) => c.shop === shop && c.api !== null).map((c) => c.api));
+    const beforeTitleGen = this.titleGen;
+    const forgot = this.forgottenGen;
+    const moves = this.moves;
+    const seq = (this.listSeq.get(shop) ?? 0) + 1;
+    this.listSeq.set(shop, seq);
+    this.pagingMore.set(shop, seq);
+    try {
+      const listed = this.listIds.get(shop);
+      const currentViews: ChatThreadView[] = [...this.convs.values()].flatMap((c) =>
+        c.shop === shop && c.api !== null && (!listed || listed.has(c.api))
+          ? [{
+              id: c.api,
+              title: c.title,
+              createdAt: c.createdAt,
+              updatedAt: c.updatedAt,
+              messageCount: c.count,
+              ...(c.titleCustom ? { titleCustom: true as const } : {}),
+              ...(c.pinned ? { pinned: true as const } : {}),
+            }]
+          : [],
+      );
+      let departed: Departure | null = null;
+      const isCurrent = () =>
+        forgot === this.forgottenGen &&
+        moves === this.moves &&
+        this.listSeq.get(shop) === seq &&
+        this.link.viewing() === shop;
+      const reconciled = await fetchNextThreadListPage(
+        { threads: currentViews, next: cursorState.next, orderRev: cursorState.orderRev },
+        async (reqPage) => {
+          if (!isCurrent()) return null;
+          const answer = await this.link.read(shop, chatThreadsPagePath(reqPage));
+          if (!isCurrent()) return null;
+          if (answer.kind === "left") {
+            departed = answer.departure;
+            return null;
+          }
+          return answer.kind === "ok" ? decodeChatThreadsPage(answer.json) : null;
+        },
+        limit,
+      );
+      if (!isCurrent()) {
+        if (forgot !== this.forgottenGen || moves !== this.moves || this.link.viewing() !== shop) return [];
+        return this.listedRows(shop);
+      }
+      if (departed) {
+        this.link.departed(shop, departed);
+        return [];
+      }
+      if (!reconciled.ok) {
+        return this.listedRows(shop);
+      }
+      this.listPages.set(shop, { next: reconciled.state.next, orderRev: reconciled.state.orderRev });
+      const nextIds = new Set(reconciled.state.threads.filter((v) => !this.gone.has(v.id)).map((v) => v.id));
+      for (const conv of this.convs.values()) {
+        if (conv.shop === shop && conv.api !== null && !before.has(conv.api) && !this.gone.has(conv.api)) nextIds.add(conv.api);
+      }
+      // Update only the paged list membership (`listIds`) rather than calling `drop()` on `convs`, so active or open
+      // conversations (including `this.main.api`) are never severed when `head_replaced` or `reset_page1` truncates the list.
+      this.listIds.set(shop, nextIds);
+      for (const view of reconciled.state.threads) {
+        if (this.gone.has(view.id)) continue;
+        const known = this.convs.get(this.byApi.get(view.id) ?? view.id);
+        if (!known || known.updatedAt <= view.updatedAt) {
+          const keepLocalTitle = !!known && known.titleVer > beforeTitleGen;
+          this.remember(shop, keepLocalTitle ? { ...view, title: known.title, ...(known.titleCustom ? { titleCustom: true as const } : {}) } : view);
+        }
+      }
+      return this.listedRows(shop);
+    } finally {
+      if (forgot === this.forgottenGen && this.pagingMore.get(shop) === seq) this.pagingMore.delete(shop);
+    }
   }
 
   /** `thread.open` of a conversation: its newest messages, oldest first, read with the owner session of its shop. A prepared one has
@@ -1052,15 +1231,21 @@ export class BuddyChat {
     };
     const was = this.convs.get(id);
     const conv: Conversation = was ? Object.assign(was, said) : { id, key: null, titleVer: 0, ...said };
+    if (view.pinned === true) conv.pinned = true;
+    else delete conv.pinned;
     this.convs.set(id, conv);
     this.byApi.set(view.id, id);
+    this.listIds.get(shop)?.add(view.id);
     if (id !== view.id) recordDurableThread(shop, TEAM, id, view.id);
     return conv;
   }
 
   private drop(conv: Conversation): void {
     this.convs.delete(conv.id);
-    if (conv.api !== null) this.byApi.delete(conv.api);
+    if (conv.api !== null) {
+      this.byApi.delete(conv.api);
+      this.listIds.get(conv.shop)?.delete(conv.api);
+    }
     if (this.main && conv.api !== null && this.main.api === conv.api) this.main.api = null;
   }
 

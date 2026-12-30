@@ -447,6 +447,7 @@ describe("one press is kept once", () => {
       job: { kind: "post", member: "pim" }, taskId, costSatang: expect.any(Number) });
     expect((await post(one.headers, sent, scripted({ job: "post" }))).body).toEqual({ error: "already_sent" });
     expect(await kept(one.shop.tenant, "chat-threads:")).toEqual([]);
+    expect(await kept(one.shop.tenant, "chat-thread:")).toEqual([]);
     gate.resolve();
     await ended(one.shop.tenant, taskId);
     const again = await post(one.headers, { ...sent, words: "Post about the sun" }, scripted({ job: "page" }));

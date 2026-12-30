@@ -68,6 +68,39 @@ export interface CloudThread {
   readonly title: string;
   /** When it was last written, in milliseconds. */
   readonly at: number;
+  readonly pinned?: true;
+}
+
+/** Opaque recency cursor `<updatedAt15>:<threadId>` returned by paged `GET /v1/web/chat/threads` (item 383f). */
+export const THREAD_LIST_CURSOR = /^\d{15}:cht-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
+/** Default page size, max page size, and bounded head-walk limits matching `docs/design/team-first/more-than-500-chats.md`. */
+export const THREADS_PAGE_SIZE = 50;
+export const THREADS_PAGE_MAX = 200;
+export const MAX_HEAD_RECONCILE_PAGES = 4;
+export const MAX_HEAD_RECONCILE_ROWS = MAX_HEAD_RECONCILE_PAGES * THREADS_PAGE_SIZE;
+export const MAX_HEAD_RECONCILE_RETRIES = 2;
+
+export interface CloudThreadsPage {
+  readonly threads: CloudThread[];
+  readonly next: string | null;
+  readonly orderRev: number | null;
+}
+
+/** Single-page `taskThreadsOf` preserves server/input order on equal timestamps; multi-page `mergeCloudThreads` uses
+ *  descending `id` tie-breaks matching server `chat-order:` and desktop `chatListPaging.ts`. */
+const compareCloudThreadsByTime = (a: CloudThread, b: CloudThread): number => b.at - a.at;
+const compareCloudThreadsMerged = (a: CloudThread, b: CloudThread): number => {
+  if (b.at !== a.at) return b.at - a.at;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+};
+
+/** Merges two cloud thread lists deduplicated by `id`, `primary` winning on conflicts, sorted newest-first with
+ *  descending `id` tie-breaks matching server `chat-order:` across page boundaries. */
+export function mergeCloudThreads(primary: readonly CloudThread[], secondary: readonly CloudThread[]): CloudThread[] {
+  const byId = new Map<string, CloudThread>();
+  for (const t of secondary) byId.set(t.id, t);
+  for (const t of primary) byId.set(t.id, t);
+  return [...byId.values()].sort(compareCloudThreadsMerged);
 }
 
 /** The task conversations of a `GET /v1/web/chat/threads` answer, newest first: a companion segment (`companion: true`)
@@ -81,9 +114,134 @@ export function taskThreadsOf(body: Obj): CloudThread[] | null {
     const at = msOf(t.updatedAt) ?? msOf(t.createdAt);
     if (at === null) continue;
     seen.add(t.id);
-    out.push({ id: t.id, title: t.title, at });
+    out.push({ id: t.id, title: t.title, at, ...(t.pinned === true ? { pinned: true as const } : {}) });
   }
-  return out.toSorted((a, b) => b.at - a.at);
+  return out.toSorted(compareCloudThreadsByTime);
+}
+
+/** One page of a `GET /v1/web/chat/threads` answer with its `next` cursor and `orderRev` (item 383f). Fails closed (`null`)
+ *  if `next` or `orderRev` is present with an invalid shape. */
+export function taskThreadsPageOf(body: Obj): CloudThreadsPage | null {
+  const threads = taskThreadsOf(body);
+  if (threads === null) return null;
+  let next: string | null = null;
+  if ("next" in body && body.next !== undefined) {
+    if (body.next === null) next = null;
+    else if (typeof body.next === "string" && THREAD_LIST_CURSOR.test(body.next)) next = body.next;
+    else return null;
+  }
+  let orderRev: number | null = null;
+  if ("orderRev" in body && body.orderRev !== undefined) {
+    if (typeof body.orderRev === "number" && Number.isSafeInteger(body.orderRev) && body.orderRev >= 0) {
+      orderRev = body.orderRev;
+    } else {
+      return null;
+    }
+  }
+  return { threads, next, orderRev };
+}
+
+/** Fetches the next page of cloud task threads after `state.next` and runs bounded head-walk reconciliation when `orderRev`
+ *  changes across pages, discarding mixed-revision pages on retry exhaustion. */
+export async function fetchNextCloudThreadsPage(
+  state: CloudThreadsPage,
+  fetchPage: (page: { before?: string; limit: number; includeCompanion?: boolean }) => Promise<ReadOf<CloudThreadsPage>>,
+  limit = THREADS_PAGE_SIZE,
+): Promise<ReadOf<{ page: CloudThreadsPage; mode: "append" | "head_merged" | "head_replaced" | "reset_page1" }>> {
+  if (state.next === null) return { ok: true, value: { page: state, mode: "append" } };
+  const pageLimit = Number.isInteger(limit) && limit >= 1 ? Math.min(limit, THREADS_PAGE_MAX) : THREADS_PAGE_SIZE;
+  const maxWalkPages = Math.max(1, Math.min(MAX_HEAD_RECONCILE_PAGES, Math.floor(MAX_HEAD_RECONCILE_ROWS / pageLimit)));
+  const boundary = state.next;
+  const nextRead = await fetchPage({ before: boundary, limit: pageLimit });
+  if (!nextRead.ok) return nextRead;
+  const page = nextRead.value;
+  // Fail closed on a non-advancing or reversed cursor so a misbehaving server/proxy cannot cause an infinite scroll loop.
+  if (page.next !== null && page.next >= boundary) return { ok: false, why: "failed" };
+  if (state.orderRev === null || page.orderRev === null || page.orderRev === state.orderRev) {
+    return {
+      ok: true,
+      value: {
+        mode: "append",
+        page: {
+          threads: mergeCloudThreads(page.threads, state.threads),
+          next: page.next,
+          orderRev: page.orderRev ?? state.orderRev,
+        },
+      },
+    };
+  }
+
+  for (let attempt = 0; attempt <= MAX_HEAD_RECONCILE_RETRIES; attempt += 1) {
+    let walked: CloudThread[] = [];
+    let walkOrderRev: number | null = null;
+    let cursor: string | null = null;
+    let mixed = false;
+    let reached = false;
+
+    for (let step = 0; step < maxWalkPages; step += 1) {
+      const headRead = await fetchPage(cursor === null ? { limit: pageLimit, includeCompanion: false } : { before: cursor, limit: pageLimit });
+      if (!headRead.ok) return headRead;
+      const head = headRead.value;
+      if (cursor !== null && head.next !== null && head.next >= cursor) return { ok: false, why: "failed" };
+      if (step === 0) {
+        walkOrderRev = head.orderRev;
+      } else if (head.orderRev !== walkOrderRev) {
+        mixed = true;
+        break;
+      }
+      walked = mergeCloudThreads(head.threads, walked);
+      cursor = head.next;
+      if (cursor === null || cursor <= boundary) {
+        reached = true;
+        break;
+      }
+    }
+
+    if (mixed) continue;
+
+    if (reached) {
+      const canUseOriginalPage =
+        walkOrderRev !== null &&
+        page.orderRev === walkOrderRev &&
+        cursor !== null &&
+        (cursor === boundary || page.next === null || page.next < cursor);
+      const consistent = canUseOriginalPage ? mergeCloudThreads(walked, page.threads) : walked;
+      const nextCursor = canUseOriginalPage ? page.next : cursor;
+      return {
+        ok: true,
+        value: {
+          mode: "head_merged",
+          page: {
+            threads: consistent,
+            next: nextCursor,
+            orderRev: walkOrderRev,
+          },
+        },
+      };
+    }
+
+    return {
+      ok: true,
+      value: {
+        mode: "head_replaced",
+        page: { threads: walked, next: cursor, orderRev: walkOrderRev },
+      },
+    };
+  }
+
+  const fresh = await fetchPage({ limit: pageLimit, includeCompanion: false });
+  if (!fresh.ok) return fresh;
+  return {
+    ok: true,
+    value: {
+      mode: "reset_page1",
+      page: {
+        threads: mergeCloudThreads(fresh.value.threads, []),
+        next: fresh.value.next,
+        orderRev: fresh.value.orderRev,
+      },
+    },
+  };
 }
 
 /** Whether one chat still exists on the server from `GET /v1/web/chat/threads/{id}?shop=`: only 404 `thread_not_found`

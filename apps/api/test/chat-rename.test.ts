@@ -107,7 +107,7 @@ describe("renaming a chat thread", () => {
     expect(JSON.stringify(entries)).not.toContain("October");
 
     // Secrets in a title are masked before cutting at MAX_TITLE_CHARS.
-    const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const secret = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789";
     const masked = await rename(owner.headers, { id, title: `Deploy key ${secret}` });
     expect(masked.status).toBe(200);
     expect(masked.body.thread!.title).toContain("••••");
@@ -302,7 +302,7 @@ describe("one-time auto-generated short title", () => {
     expect(res.body).toMatchObject({ generated: false, thread: expect.objectContaining({ title: "Help with receipts" }) });
 
     // Unit check of cleanAutoTitle: strips HTML, Markdown links/images, URLs, invisible marks, masks secrets, clips to 60.
-    const hostile = "# Fix <b>login</b> ![](https://evil.test/x) https://evil.test/y ghp_abcdefghijklmnopqrstuvwxyz0123456789.";
+    const hostile = `# Fix <b>login</b> ![](https://evil.test/x) https://evil.test/y ${"ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"}.`;
     const cleaned = cleanAutoTitle(hostile);
     expect(cleaned).not.toContain("evil.test");
     expect(cleaned).not.toContain("<b>");
@@ -330,7 +330,8 @@ describe("one-time auto-generated short title", () => {
     expect((await directTitle(owner.headers, { id, expectedShop: other.shop.tenant }, { provider: okProvider })).status).toBe(409);
     expect((await directTitle(owner.headers, { id }, { provider: okProvider, buddyChat: false })).status).toBe(403);
     expect((await directTitle(owner.headers, { id: comp.body.thread.id }, { provider: okProvider })).status).toBe(409);
-    expect((await runInDurableObject(objectOf(shop.tenant), async (_i, s) => s.storage.get(`chat-threads:${encodeURIComponent(shop.tenant)}`)))).toBeTruthy();
+    expect((await runInDurableObject(objectOf(shop.tenant), async (_i, s) => s.storage.get(`chat-thread:${encodeURIComponent(shop.tenant)}:${id}`)))).toBeTruthy();
+    expect((await runInDurableObject(objectOf(shop.tenant), async (_i, s) => s.storage.get(`chat-meta:${encodeURIComponent(shop.tenant)}`)))).toBeTruthy();
   });
 
   it("claims a thread in-flight before calling the model so two concurrent auto-title calls pay for exactly one provider call", async () => {

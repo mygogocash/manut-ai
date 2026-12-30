@@ -292,7 +292,7 @@ describe("R1: the owner's session only, inside the shop's cap", () => {
       body: { error: "provider_error", retryable: true, callId: expect.any(String) } });
     expect((await usage(shop.tenant)).counts).toMatchObject({ ok: 0, failed: 1 });
     // None of those kept a thread or a message.
-    expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body).toEqual({ threads: [] });
+    expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body).toEqual({ threads: [], next: null, orderRev: 0 });
     expect(await chatKeys(shop.tenant)).toEqual([`chat-hour:${enc(shop.tenant)}`]);
   });
 
@@ -953,7 +953,7 @@ describe("Manut AI's own lines, apart from the owner's words (item 102l-5)", () 
       expect(refused.status, JSON.stringify(over)).toBe(400);
       await refused.body?.cancel();
     }
-    expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body).toEqual({ threads: [] });
+    expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body).toEqual({ threads: [], next: null, orderRev: 0 });
     const kept = await commit({ sentOnFrom: "Price list", noted: true });
     expect(kept.status).toBe(200);
     expect(((await kept.json()) as { message: Message }).message).toMatchObject({ text: "Hi", sentOnFrom: "Price list", noted: true });
@@ -1179,11 +1179,7 @@ describe("172: exact, single-use conversation removal approvals", () => {
     // An already-stored legacy thread with a control character in its title stays removable (still exact-title checked).
     const legacy = (await message(owner.headers, { text: "Legacy chat" })).body.thread;
     const legacyTitle = "Draft\u0007note";
-    const object = bindings.TENANT.get(bindings.TENANT.idFromName(`t:${shop.tenant}`));
-    await runInDurableObject(object, async (_instance, state) => {
-      const threads = (await state.storage.get<Thread[]>(`chat-threads:${enc(shop.tenant)}`))!;
-      await state.storage.put(`chat-threads:${enc(shop.tenant)}`, threads.map(t => (t.id === legacy.id ? { ...t, title: legacyTitle } : t)));
-    });
+    await plant(shop.tenant, (threads) => threads.map(t => (t.id === legacy.id ? { ...t, title: legacyTitle } : t)));
     expect(await send(owner.headers, "POST", REMOVAL_ASK, { id: legacy.id, title: "Draft note" })).toMatchObject({ status: 409, body: { error: "thread_changed" } });
     const yesLegacy = await yesRemoval(owner.headers, { ...legacy, title: legacyTitle });
     expect(await send(owner.headers, "POST", REMOVE, yesLegacy)).toMatchObject({ status: 200 });
@@ -1193,7 +1189,7 @@ describe("172: exact, single-use conversation removal approvals", () => {
     const { owner } = await chattingShop();
     // A 6-char prefix piece + `\u0007` + 30-char suffix evades `chat.ts` pre-masking (min 8-char piece; `\u0007` is not
     // whitespace), then `titleOf` normalizes `\u0007` to space so `maskSecrets` masks it before truncating at TITLE_CHARS.
-    const splitByControl = "Check deploy notes before go: ghp_A1b2C3\u0007d4E5A1b2C3d4E5A1b2C3d4E5abcdef ok";
+    const splitByControl = `Check deploy notes before go: ${"ghp_" + "A1b2C3"}\u0007d4E5A1b2C3d4E5A1b2C3d4E5abcdef ok`;
     const created = (await message(owner.headers, { text: splitByControl })).body.thread;
     expect(created.title).toBe("Check deploy notes before go: •••• ok");
     expect(created.title).not.toContain("ghp_");

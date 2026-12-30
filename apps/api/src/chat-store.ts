@@ -3,10 +3,21 @@
 /// The routes, the model call and the masking are chat.ts's: this file only keeps threads and messages, counts the shop's
 /// messages in the hour, and records each change.
 ///
-/// What is kept, per shop:
+/// What is kept, per shop (V2 per-chat storage, item 383f Phase 1, docs/design/team-first/more-than-500-chats.md):
 ///
-/// - `chat-threads:<tenant>`: the shop's threads, newest first, at most MAX_THREADS. Each knows its title (the owner's
-///   first words), when it was made and last written, how many messages it holds and the number of its next message.
+/// - `chat-thread:<tenant>:<id>`: one `ThreadRecord` per chat (O(1) lookup and update). Each knows its title (the owner's
+///   first words or renamed title), when it was made and last written, how many messages and files it holds, and the number
+///   of its next message.
+/// - `chat-order:<tenant>:<updatedAt15>:<id>`: recency index for task chats (`1` marker), where `<updatedAt15>` is
+///   `String(updatedAt).padStart(15, "0")`, listed in reverse order for newest-first cursor paging.
+/// - `chat-pinned:<tenant>`: pinned task thread ids, maintained in `pin`, `remove`, and lazy migration so page 1 always
+///   includes every pinned chat regardless of age.
+/// - `chat-companion:<tenant>`: companion segment ids (at most MAX_COMPANION_SEGMENTS), so companion lookups stay O(1).
+/// - `chat-meta:<tenant>`: `{ version: 2, orderRev, taskThreads, taskMessages, taskFiles, taskFileBytes }`, atomic workspace
+///   counters checked in O(1) and updated inside `commit` and `remove` transactions; `orderRev` increments on every task
+///   `commit` so paging clients detect recency moves across pages.
+/// - Legacy `chat-threads:<tenant>`: carried over atomically into V2 keys on the first mutating thread write (`ensureV2`)
+///   inside the caller's `transactionSync`, and read non-mutatingly by read paths before first write.
 /// - `chat-msg:<tenant>:<thread>:<number>`: one record per message, the owner's or Buddy's, numbered from 1 in each thread
 ///   and never reused. A thread is many keys rather than one record because a Durable Object keeps a value of at most a
 ///   couple of megabytes, and a thread can hold MAX_THREAD_MESSAGES messages of up to 8,000 characters.
@@ -97,8 +108,8 @@ import { pilotShopKey } from "./shop-waits";
 
 /// The most threads a shop keeps, and messages a thread keeps, the owner's and Buddy's both counted. Companion segments are
 /// not among the MAX_THREADS, so a busy companion never blocks a new task chat. Each request to the team is a thread of its own,
-/// so there is room for many (item 383c1; it was 50). They are listed in one record, read whole for each message, and a Durable
-/// Object keeps a value of at most a couple of megabytes: 500 with the longest titles and every field set come to about 290 KB.
+/// so there is room for many (item 383c1; it was 50). Phase 1 of item 383f moves storage off the monolithic array into per-chat
+/// records while keeping MAX_THREADS at 500 so installed non-paging clients still receive every chat until Phase 2.
 export const MAX_THREADS = 500;
 export const MAX_THREAD_MESSAGES = 1_000;
 /// The most messages all the task threads keep together, which is what 50 full ones held: more threads make no longer an export
@@ -130,6 +141,10 @@ export const MAX_BEFORE = 3;
 /// A page of a thread's messages: the default and the most.
 const PAGE_DEFAULT = 50;
 export const PAGE_MAX = 200;
+/// A page of the workspace's task chat list (`GET /chat/threads?before=&limit=`, item 383f): default and maximum when paging.
+/// While MAX_THREADS remains 500 in Phase 1, omitting both `before` and `limit` returns up to MAX_THREADS task chats.
+export const THREADS_PAGE_DEFAULT = 50;
+export const THREADS_PAGE_MAX = 200;
 /// A thread's title: its first message's first words, on one line.
 const TITLE_CHARS = 60;
 /// The longest title the owner may give a chat thread by hand (item 366), in code points.
@@ -186,11 +201,25 @@ const STOP_REASON = /^[a-z_]{1,32}$/;
 
 /// A thread's id, as `sortableId` mints it.
 export const THREAD_ID = /^cht-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
+/// An opaque recency cursor for `GET /chat/threads?before=`: `<updatedAt15>:<threadId>` matching the `chat-order:` suffix.
+export const THREAD_LIST_CURSOR = /^\d{15}:cht-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
 /// Whether `value` says where an exchange goes: a thread by its id, the companion, or null for a new thread.
 export const isThreadTarget = (value: unknown): value is string | null =>
   value === null || (typeof value === "string" && (THREAD_ID.test(value) || value === COMPANION));
 /// A message's id within its thread: `m` and its number.
 export const MESSAGE_ID = /^m([1-9][0-9]{0,5})$/;
+
+/// Atomic V2 workspace metadata kept at `chat-meta:<tenant>` (item 383f Phase 1): allows O(1) limit checks in `admit` and
+/// `commit` without scanning every chat, and carries `orderRev` (incremented on every task-chat `commit`) so paged clients
+/// detect recency moves across pages.
+export type ChatMeta = {
+  version: 2;
+  orderRev: number;
+  taskThreads: number;
+  taskMessages: number;
+  taskFiles: number;
+  taskFileBytes: number;
+};
 
 /// `files` is how many of the thread's messages came with a file, left out while there are none, and `fileBytes` is the
 /// cumulative UTF-8 byte length of kept text files in the thread (0 for media-only threads; omitted before this field existed,
@@ -269,14 +298,43 @@ export type JobEnd = Unstarted | { error: string; status: number; feature?: stri
 type JobPress = { id: string; at: number; target?: string; end?: JobEnd; used?: true };
 
 const enc = encodeURIComponent;
+/// Maximum timestamp representable in a 15-digit `chat-order:` cursor (`\d{15}`, year 33,658 CE).
+const MAX_ORDER_TIME = 999_999_999_999_999;
+const orderStamp = (updatedAt: number): string => {
+  if (!Number.isFinite(updatedAt)) return "000000000000000";
+  return String(Math.min(MAX_ORDER_TIME, Math.max(0, Math.trunc(updatedAt)))).padStart(15, "0");
+};
+/// The `chat-order:` key suffix (`<updatedAt15>:<id>`) used as the opaque `before`/`next` paging cursor.
+export function chatOrderCursor(thread: Pick<ThreadRecord, "updatedAt" | "id">): string {
+  return `${orderStamp(thread.updatedAt)}:${thread.id}`;
+}
+/// Canonical newest-first order matching `chat-order:` listed with `reverse: true`: higher `updatedAt` first, ties broken by
+/// descending `id` (which matches lexicographical descending order on `<updatedAt15>:<id>`).
+function compareNewestFirst(a: Pick<ThreadRecord, "updatedAt" | "id">, b: Pick<ThreadRecord, "updatedAt" | "id">): number {
+  if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
+
 const keys = {
-  threads: (tenant: string) => `chat-threads:${enc(tenant)}`,
+  /// Legacy monolithic thread array, carried over atomically into V2 keys on first mutating write.
+  legacyThreads: (tenant: string) => `chat-threads:${enc(tenant)}`,
+  /// Per-chat V2 record (`ThreadRecord`), and prefix for export/wipe.
+  threadRecord: (tenant: string, id: string) => `chat-thread:${enc(tenant)}:${id}`,
+  threadRecords: (tenant: string) => `chat-thread:${enc(tenant)}:`,
+  /// Task-chat recency index key (`1`), cursor key, and prefix for reverse paging and wipe.
+  orderKey: (tenant: string, updatedAt: number, id: string) => `chat-order:${enc(tenant)}:${orderStamp(updatedAt)}:${id}`,
+  orderCursorKey: (tenant: string, cursor: string) => `chat-order:${enc(tenant)}:${cursor}`,
+  orderPrefix: (tenant: string) => `chat-order:${enc(tenant)}:`,
+  /// Pinned task thread ids (`string[]`), companion segment ids (`string[]`), and atomic V2 counters (`ChatMeta`).
+  pinned: (tenant: string) => `chat-pinned:${enc(tenant)}`,
+  companion: (tenant: string) => `chat-companion:${enc(tenant)}`,
+  meta: (tenant: string) => `chat-meta:${enc(tenant)}`,
   hour: (tenant: string) => `chat-hour:${enc(tenant)}`,
   jobHour: (tenant: string) => `chat-job-hour:${enc(tenant)}`,
   /// Every message of the shop, for the wipe.
   messages: (tenant: string) => `chat-msg:${enc(tenant)}:`,
   /// One thread's messages. The colon after the id keeps one thread's prefix from matching another's.
-  thread: (tenant: string, id: string) => `chat-msg:${enc(tenant)}:${id}:`,
+  threadMessages: (tenant: string, id: string) => `chat-msg:${enc(tenant)}:${id}:`,
   /// The shop's choice of the model Buddy answers with (item 238i): one short string, kept beside the threads.
   model: (tenant: string) => `chat-model:${enc(tenant)}`,
   /// Every job's line, for the wipe, and one job's.
@@ -294,7 +352,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isTime(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= MAX_ORDER_TIME;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -424,8 +482,82 @@ function titleOf(text: string): string {
   return line.length <= TITLE_CHARS ? line.join("") : `${line.slice(0, TITLE_CHARS - 1).join("").trimEnd()}…`;
 }
 
-function readThreads(kv: SyncKvStorage, tenant: string): ThreadRecord[] {
-  return kv.get<ThreadRecord[]>(keys.threads(tenant)) ?? [];
+function readMeta(kv: SyncKvStorage, tenant: string): ChatMeta | null {
+  const meta = kv.get<ChatMeta>(keys.meta(tenant));
+  return meta && meta.version === 2 ? meta : null;
+}
+
+function readLegacyThreads(kv: SyncKvStorage, tenant: string): ThreadRecord[] {
+  return kv.get<ThreadRecord[]>(keys.legacyThreads(tenant)) ?? [];
+}
+
+/// Deduplicated view of legacy `chat-threads:<tenant>` preserving first occurrence per id (matching legacy `.find()`).
+function dedupedLegacy(kv: SyncKvStorage, tenant: string): ThreadRecord[] {
+  const seen = new Set<string>();
+  const out: ThreadRecord[] = [];
+  for (const record of readLegacyThreads(kv, tenant)) {
+    if (seen.has(record.id)) continue;
+    seen.add(record.id);
+    out.push(record);
+  }
+  return out;
+}
+
+/// Lazy, atomic, per-tenant migration from legacy `chat-threads:<tenant>` into V2 per-chat keys (`chat-thread:`, `chat-order:`,
+/// `chat-pinned:`, `chat-companion:`, `chat-meta:`). Runs inside the caller's existing `transactionSync` on the first mutating
+/// thread write so any failure rolls back atomically, leaving `chat-threads:<tenant>` untouched. Once migrated, returns in O(1)
+/// without touching `chat-threads:<tenant>`.
+function ensureV2(kv: SyncKvStorage, tenant: string): ChatMeta {
+  const existing = readMeta(kv, tenant);
+  if (existing !== null) return existing;
+  const legacy = dedupedLegacy(kv, tenant);
+  const companions: string[] = [];
+  const pinned: string[] = [];
+  let taskThreads = 0;
+  let taskMessages = 0;
+  let taskFiles = 0;
+  let taskFileBytes = 0;
+  for (const record of legacy) {
+    kv.put(keys.threadRecord(tenant, record.id), record);
+    if (record.companion) {
+      companions.push(record.id);
+    } else {
+      kv.put(keys.orderKey(tenant, record.updatedAt, record.id), 1);
+      if (record.pinned === true) pinned.push(record.id);
+      taskThreads += 1;
+      taskMessages += record.count;
+      taskFiles += record.files ?? 0;
+      taskFileBytes += threadFileBytes(record);
+    }
+  }
+  if (companions.length > 0) kv.put(keys.companion(tenant), companions);
+  else kv.delete(keys.companion(tenant));
+  if (pinned.length > 0) kv.put(keys.pinned(tenant), pinned);
+  else kv.delete(keys.pinned(tenant));
+  const meta: ChatMeta = { version: 2, orderRev: 0, taskThreads, taskMessages, taskFiles, taskFileBytes };
+  kv.put(keys.meta(tenant), meta);
+  kv.delete(keys.legacyThreads(tenant));
+  return meta;
+}
+
+/// Reads one thread record in O(1) on V2 workspaces, or falls back non-mutatingly to legacy `chat-threads:<tenant>`.
+function readThreadRecord(kv: SyncKvStorage, tenant: string, id: string): ThreadRecord | null {
+  if (readMeta(kv, tenant) !== null) return kv.get<ThreadRecord>(keys.threadRecord(tenant, id)) ?? null;
+  return readLegacyThreads(kv, tenant).find((one) => one.id === id) ?? null;
+}
+
+/// Reads all companion segments, live segment (highest `segment`) first, in O(1) on V2 workspaces or from legacy before migration.
+function readCompanionSegments(kv: SyncKvStorage, tenant: string): ThreadRecord[] {
+  if (readMeta(kv, tenant) !== null) {
+    const ids = kv.get<string[]>(keys.companion(tenant)) ?? [];
+    const found: ThreadRecord[] = [];
+    for (const id of ids) {
+      const rec = kv.get<ThreadRecord>(keys.threadRecord(tenant, id));
+      if (rec?.companion) found.push(rec);
+    }
+    return found.sort((a, b) => (b.segment ?? 1) - (a.segment ?? 1));
+  }
+  return companionSegments(dedupedLegacy(kv, tenant));
 }
 
 /// The shop's admissions still inside the hour before `nowMs`, oldest first.
@@ -440,7 +572,7 @@ function jobHourOf(kv: SyncKvStorage, tenant: string, nowMs: number): JobPress[]
 
 /// The newest `count` messages of a thread, oldest first.
 function lastMessages(kv: SyncKvStorage, tenant: string, id: string, count: number): MessageRecord[] {
-  return [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, id), reverse: true, limit: count })]
+  return [...kv.list<MessageRecord>({ prefix: keys.threadMessages(tenant, id), reverse: true, limit: count })]
     .map(([, message]) => message).reverse();
 }
 
@@ -462,7 +594,7 @@ type Target = { thread: ThreadRecord | null; companion: boolean; previous: Threa
 /// Stored UTF-8 bytes of kept text files in `thread`. A pre-existing thread that recorded `files > 0` without `fileBytes`
 /// falls back conservatively to the worst-case 4 UTF-8 bytes per allowed character per file (`MAX_TEXT_FILE_BYTES`, fail closed,
 /// zero migration).
-function threadFileBytes(thread: ThreadRecord): number {
+export function threadFileBytes(thread: ThreadRecord): number {
   if (thread.fileBytes !== undefined) return thread.fileBytes;
   const count = thread.files ?? 0;
   return count > 0 ? count * MAX_TEXT_FILE_BYTES : 0;
@@ -474,14 +606,35 @@ function pressTarget(target: Exclude<Target, { refused: Answer }>, id: string | 
   return target.companion ? COMPANION : id;
 }
 
+/// Workspace task-chat aggregate counters, read in O(1) from `chat-meta:<tenant>` after V2 migration or computed in memory
+/// from legacy `chat-threads:<tenant>` before the first mutating write.
+function taskCountersOf(kv: SyncKvStorage, tenant: string): { taskThreads: number; taskMessages: number; taskFiles: number; taskFileBytes: number } {
+  const meta = readMeta(kv, tenant);
+  if (meta !== null) {
+    return {
+      taskThreads: meta.taskThreads,
+      taskMessages: meta.taskMessages,
+      taskFiles: meta.taskFiles,
+      taskFileBytes: meta.taskFileBytes,
+    };
+  }
+  const tasks = dedupedLegacy(kv, tenant).filter((one) => !one.companion);
+  return {
+    taskThreads: tasks.length,
+    taskMessages: tasks.reduce((sum, one) => sum + one.count, 0),
+    taskFiles: tasks.reduce((sum, one) => sum + (one.files ?? 0), 0),
+    taskFileBytes: tasks.reduce((sum, one) => sum + threadFileBytes(one), 0),
+  };
+}
+
 /// Where the next exchange goes, from what the shop keeps now. `admit` and `commit` both ask, each in its own transaction,
 /// so the commit decides again with whatever was written while Buddy answered: a companion segment another message filled
-/// meanwhile is rolled over at this commit, not refused.
-function targetOf(threads: ThreadRecord[], id: string | null, withFile: boolean, fileBytes = 0): Target {
-  const named = id === null || id === COMPANION ? null : threads.find((one) => one.id === id) ?? null;
+/// meanwhile is rolled over at this commit, not refused. Runs in O(1) on V2 workspaces and leaves legacy storage unmutated.
+function targetOf(kv: SyncKvStorage, tenant: string, id: string | null, withFile: boolean, fileBytes = 0): Target {
+  const named = id === null || id === COMPANION ? null : readThreadRecord(kv, tenant, id);
   if (id !== null && id !== COMPANION && !named) return { refused: { status: 404, body: { error: "thread_not_found" } } };
   if (id === COMPANION || named?.companion) {
-    const segments = companionSegments(threads);
+    const segments = readCompanionSegments(kv, tenant);
     const live = segments[0] ?? null;
     if (live && hasRoom(live, withFile)) return { thread: live, companion: true, previous: null };
     if (segments.length >= MAX_COMPANION_SEGMENTS) {
@@ -492,17 +645,15 @@ function targetOf(threads: ThreadRecord[], id: string | null, withFile: boolean,
   if (named && named.count + 2 > MAX_THREAD_MESSAGES) {
     return { refused: { status: 409, body: { error: "thread_full", maxMessages: MAX_THREAD_MESSAGES } } };
   }
-  const tasks = threads.filter((one) => !one.companion);
-  if (!named && tasks.length >= MAX_THREADS) {
+  const counters = taskCountersOf(kv, tenant);
+  if (!named && counters.taskThreads >= MAX_THREADS) {
     return { refused: { status: 409, body: { error: "threads_full", maxThreads: MAX_THREADS } } };
   }
-  if (tasks.reduce((sum, one) => sum + one.count, 0) + 2 > MAX_TASK_MESSAGES) {
+  if (counters.taskMessages + 2 > MAX_TASK_MESSAGES) {
     return { refused: { status: 409, body: { error: "chats_full", maxMessages: MAX_TASK_MESSAGES } } };
   }
   if (withFile) {
-    const taskFiles = tasks.reduce((sum, one) => sum + (one.files ?? 0), 0);
-    const taskFileBytes = tasks.reduce((sum, one) => sum + threadFileBytes(one), 0);
-    if (taskFiles + 1 > MAX_TASK_FILES || taskFileBytes + fileBytes > MAX_TASK_FILE_BYTES) {
+    if (counters.taskFiles + 1 > MAX_TASK_FILES || counters.taskFileBytes + fileBytes > MAX_TASK_FILE_BYTES) {
       return { refused: { status: 409, body: { error: "chat_files_full", maxFiles: MAX_TASK_FILES, maxFileBytes: MAX_TASK_FILE_BYTES } } };
     }
     if (named && (named.files ?? 0) >= MAX_THREAD_FILES) {
@@ -516,23 +667,112 @@ function targetOf(threads: ThreadRecord[], id: string | null, withFile: boolean,
 /// the rest from the segments it continues, walked back one at a time until the read is full or the chain ends. A segment
 /// rolled over by its file cap holds as few as 20 messages, so one segment back is not always enough. A new segment's
 /// history is its predecessor's, and the predecessors before that when the predecessor is short.
-function historyOf(kv: SyncKvStorage, tenant: string, threads: ThreadRecord[], target: Exclude<Target, { refused: Answer }>,
-  count: number): MessageRecord[] {
+function historyOf(kv: SyncKvStorage, tenant: string, target: Exclude<Target, { refused: Answer }>, count: number): MessageRecord[] {
   let at: ThreadRecord | null = target.thread ?? target.previous;
   const messages: MessageRecord[] = [];
   // The chain is at most MAX_COMPANION_SEGMENTS long; the guard keeps a corrupt `continues` loop from spinning.
   for (let hops = 0; at && messages.length < count && hops <= MAX_COMPANION_SEGMENTS; hops += 1) {
     messages.unshift(...lastMessages(kv, tenant, at.id, count - messages.length));
     const next: string | undefined = at.continues;
-    at = next === undefined ? null : threads.find((one) => one.id === next) ?? null;
+    at = next === undefined ? null : readThreadRecord(kv, tenant, next);
   }
   return messages;
 }
 
 /// The shop's companion: its live segment, or null before the first message, and every earlier one, newest first.
 function companionOf(kv: SyncKvStorage, tenant: string): { current: ThreadView | null; earlier: ThreadView[] } {
-  const segments = companionSegments(readThreads(kv, tenant));
+  const segments = readCompanionSegments(kv, tenant);
   return { current: segments[0] ? threadView(segments[0]) : null, earlier: segments.slice(1).map(threadView) };
+}
+
+/// `GET /chat/threads?tenant=[&before=&limit=&includeCompanion=]`: paged newest-first thread list with `next` cursor and
+/// `orderRev`. Page 1 (`before` absent) includes every pinned task chat from `chat-pinned:<tenant>` (deduplicated by id, with
+/// `next` anchored strictly to the oldest row of the recency page) and companion segments unless `includeCompanion` is `"false"`
+/// or `"0"`. While `MAX_THREADS` stays 500 in Phase 1, omitting both `before` and `limit` defaults to returning up to 500 task
+/// chats so non-paging clients see every chat. Reads legacy `chat-threads:<tenant>` in memory before first write.
+function listThreadsPage(kv: SyncKvStorage, tenant: string, url: URL): Response {
+  const names = [...url.searchParams.keys()];
+  if (names.some((name) => name !== "tenant" && name !== "before" && name !== "limit" && name !== "includeCompanion") ||
+      new Set(names).size !== names.length) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const before = url.searchParams.get("before");
+  if (before !== null && !THREAD_LIST_CURSOR.test(before)) return json({ error: "invalid_request" }, 400);
+  const limitText = url.searchParams.get("limit");
+  let pageSize: number;
+  if (limitText !== null) {
+    const parsed = Number(limitText);
+    if (!/^\d{1,3}$/.test(limitText) || !Number.isSafeInteger(parsed) || parsed < 1 || parsed > THREADS_PAGE_MAX) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    pageSize = parsed;
+  } else {
+    pageSize = before === null ? MAX_THREADS : THREADS_PAGE_DEFAULT;
+  }
+  const incText = url.searchParams.get("includeCompanion");
+  if (incText !== null && incText !== "true" && incText !== "false" && incText !== "1" && incText !== "0") {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const includeCompanion = before === null && incText !== "false" && incText !== "0";
+
+  const meta = readMeta(kv, tenant);
+  if (meta !== null) {
+    const prefix = keys.orderPrefix(tenant);
+    const raw = [...kv.list({
+      prefix,
+      reverse: true,
+      limit: pageSize + 1,
+      ...(before !== null ? { end: keys.orderCursorKey(tenant, before) } : {}),
+    })];
+    const hasMore = raw.length > pageSize;
+    const pageEntries = raw.slice(0, pageSize);
+    const lastEntry = pageEntries.at(-1);
+    const next = hasMore && lastEntry ? lastEntry[0].slice(prefix.length) : null;
+    const recency: ThreadRecord[] = [];
+    const seen = new Set<string>();
+    for (const [key] of pageEntries) {
+      const suffix = key.slice(prefix.length);
+      const sep = suffix.indexOf(":");
+      const id = sep >= 0 ? suffix.slice(sep + 1) : "";
+      const rec = id ? kv.get<ThreadRecord>(keys.threadRecord(tenant, id)) : undefined;
+      if (rec && !rec.companion && !seen.has(rec.id)) {
+        seen.add(rec.id);
+        recency.push(rec);
+      }
+    }
+    if (before !== null) {
+      return json({ threads: recency.map(threadView), next, orderRev: meta.orderRev });
+    }
+    const extraPinned: ThreadRecord[] = [];
+    for (const id of kv.get<string[]>(keys.pinned(tenant)) ?? []) {
+      if (seen.has(id)) continue;
+      const rec = kv.get<ThreadRecord>(keys.threadRecord(tenant, id));
+      if (rec && !rec.companion && rec.pinned === true) {
+        seen.add(rec.id);
+        extraPinned.push(rec);
+      }
+    }
+    const companions = includeCompanion ? readCompanionSegments(kv, tenant) : [];
+    const combined = [...recency, ...extraPinned, ...companions].sort(compareNewestFirst);
+    return json({ threads: combined.map(threadView), next, orderRev: meta.orderRev });
+  }
+
+  // Unmigrated legacy workspace: read in memory without mutating storage, applying identical ordering, slicing and pin rules.
+  const legacy = dedupedLegacy(kv, tenant);
+  const tasks = legacy.filter((one) => !one.companion).sort(compareNewestFirst);
+  const eligible = before === null ? tasks : tasks.filter((one) => chatOrderCursor(one) < before);
+  const hasMore = eligible.length > pageSize;
+  const recency = eligible.slice(0, pageSize);
+  const lastRecency = recency.at(-1);
+  const next = hasMore && lastRecency ? chatOrderCursor(lastRecency) : null;
+  if (before !== null) {
+    return json({ threads: recency.map(threadView), next, orderRev: 0 });
+  }
+  const seen = new Set(recency.map((one) => one.id));
+  const extraPinned = tasks.filter((one) => one.pinned === true && !seen.has(one.id));
+  const companions = includeCompanion ? companionSegments(legacy) : [];
+  const combined = [...recency, ...extraPinned, ...companions].sort(compareNewestFirst);
+  return json({ threads: combined.map(threadView), next, orderRev: 0 });
 }
 
 /// The paths that let an exchange through or keep one, a message to Buddy's or a request to the team's.
@@ -557,7 +797,7 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
   if (request.method === "GET") {
     const tenant = url.searchParams.get("tenant") ?? "";
     if (!isValidTenant(tenant)) return json({ error: "invalid_request" }, 400);
-    if (url.pathname === "/chat/threads") return json({ threads: readThreads(storage.kv, tenant).map(threadView) });
+    if (url.pathname === "/chat/threads") return listThreadsPage(storage.kv, tenant, url);
     if (url.pathname === "/chat/thread") return readThread(storage.kv, tenant, url);
     if (url.pathname === "/chat/companion") return json(companionOf(storage.kv, tenant));
     if (url.pathname === "/chat/export") return json(exportChat(storage.kv, tenant));
@@ -719,7 +959,7 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
     case "/chat/removal": {
       if (thread === null || typeof body.title !== "string" || typeof body.shopName !== "string" || typeof body.owner !== "string") return json({ error: "invalid_request" }, 400);
       answer = removalAction(() => {
-        const current = readThreads(storage.kv, tenant).find(one => one.id === thread);
+        const current = readThreadRecord(storage.kv, tenant, thread);
         if (!current) return { status: 404, body: { error: "thread_not_found" } };
         if (current.title !== body.title) return { status: 409, body: { error: "thread_changed" } };
         return chatRemoval.open(storage.kv, body.owner as string, { tenant,
@@ -759,13 +999,12 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
 /// (`unstarted`, item 383c2). Nothing does for a press the hour does not hold, or one that ended any other way.
 function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: number, withFile: boolean, fileBytes: number,
   press: string | undefined): Answer {
-  const threads = readThreads(kv, tenant);
-  const target = targetOf(threads, id, withFile, fileBytes);
+  const target = targetOf(kv, tenant, id, withFile, fileBytes);
   if ("refused" in target) return target.refused;
   const hour = hourOf(kv, tenant, nowMs);
   if (hour.length >= MESSAGES_PER_HOUR) return hourFull(hour[0]!, nowMs, MESSAGES_PER_HOUR);
   kv.put(keys.hour(tenant), [...hour, nowMs]);
-  const history = historyOf(kv, tenant, threads, target, HISTORY_READ);
+  const history = historyOf(kv, tenant, target, HISTORY_READ);
   const wantTarget = pressTarget(target, id);
   const entry = press === undefined ? undefined : jobHourOf(kv, tenant, nowMs).find((one) => one.id === press);
   const end = entry && entry.used !== true && (entry.target ?? null) === wantTarget ? entry.end : undefined;
@@ -805,8 +1044,7 @@ function admitJobRead(kv: SyncKvStorage, tenant: string, press: { requestId: str
   const hour = jobHourOf(kv, tenant, nowMs);
   const known = hour.find((one) => one.id === requestId);
   if (known?.end) return { status: 200, body: { counted: false, end: known.end } };
-  const threads = readThreads(kv, tenant);
-  const target = made ? null : targetOf(threads, thread, false);
+  const target = made ? null : targetOf(kv, tenant, thread, false);
   if (target === null || (known && "refused" in target)) return { status: 200, body: { counted: false, sentBefore: true } };
   if ("refused" in target) return target.refused;
   if (!known) {
@@ -815,7 +1053,7 @@ function admitJobRead(kv: SyncKvStorage, tenant: string, press: { requestId: str
     kv.put(keys.jobHour(tenant), [...hour, { id: requestId, at: nowMs, ...(bound !== null ? { target: bound } : {}) }]);
   }
   // Each of the owner's messages has Manut's answer after it.
-  const before = requestSoFar(historyOf(kv, tenant, threads, target, 2 * MAX_BEFORE));
+  const before = requestSoFar(historyOf(kv, tenant, target, 2 * MAX_BEFORE));
   return { status: 200, body: { counted: !known, ...(before.length > 0 ? { before } : {}) } };
 }
 
@@ -841,7 +1079,7 @@ function keepJob(kv: SyncKvStorage, tenant: string, requestId: string, id: strin
   actor: AuditActor | undefined): Answer {
   const line = kv.get<JobLine>(keys.jobLine(tenant, kept.job.taskId));
   if (line) {
-    const thread = readThreads(kv, tenant).find((one) => one.id === line.thread);
+    const thread = readThreadRecord(kv, tenant, line.thread);
     const [mine, buddys] = [line.n, line.n + 1].map((n) => kv.get<MessageRecord>(keys.message(tenant, line.thread, n)));
     if (!thread || !mine || !buddys) return { status: 404, body: { error: "thread_not_found" } };
     return { status: 200, body: { thread: threadView(thread), message: messageView(mine), answer: messageView(buddys) } };
@@ -849,8 +1087,7 @@ function keepJob(kv: SyncKvStorage, tenant: string, requestId: string, id: strin
   if (kv.get(pilotShopKey(tenant)) === undefined) return { status: 403, body: { error: "workspace_gone" } };
   const press = (kv.get<JobPress[]>(keys.jobHour(tenant)) ?? []).find((one) => one.id === requestId);
   if (press) {
-    const threads = readThreads(kv, tenant);
-    const named = id === null || id === COMPANION ? null : threads.find((one) => one.id === id) ?? null;
+    const named = id === null || id === COMPANION ? null : readThreadRecord(kv, tenant, id);
     const requested = id === COMPANION || named?.companion ? COMPANION : id;
     if ((press.target ?? null) !== requested) return { status: 409, body: { error: "thread_mismatch" } };
   }
@@ -951,10 +1188,10 @@ function keptExchange(body: Record<string, unknown>): Exchange | null {
 /// two exchanges at the boundary make one new segment between them and lose neither. With a request that was given to the team
 /// (`kept.job`) goes the record of where its line is.
 function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exchange, actor: AuditActor | undefined): Answer {
-  const threads = readThreads(kv, tenant);
   const addedBytes = kept.file && !isMediaFile(kept.file) ? utf8Bytes(kept.file.text) : 0;
-  const target = targetOf(threads, id, kept.file !== undefined, addedBytes);
+  const target = targetOf(kv, tenant, id, kept.file !== undefined, addedBytes);
   if ("refused" in target) return target.refused;
+  const meta = ensureV2(kv, tenant);
   let unstarted = kept.unstarted;
   let markUsed: JobPress[] | null = null;
   if (unstarted !== undefined && kept.press !== undefined) {
@@ -986,10 +1223,31 @@ function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exch
   if (kept.job) kv.put(keys.jobLine(tenant, kept.job.taskId), { thread: thread.id, n: thread.next } satisfies JobLine);
   const files = (thread.files ?? 0) + (kept.file ? 1 : 0);
   const keepFileBytes = files > 0 && (kept.file !== undefined || thread.fileBytes !== undefined);
-  const fileBytes = keepFileBytes ? threadFileBytes(thread) + addedBytes : undefined;
+  const prevThreadFileBytes = threadFileBytes(thread);
+  const fileBytes = keepFileBytes ? prevThreadFileBytes + addedBytes : undefined;
   const updated: ThreadRecord = { ...thread, count: thread.count + 2, next: thread.next + 2, updatedAt: kept.nowMs,
     ...(files > 0 ? { files } : {}), ...(fileBytes !== undefined ? { fileBytes } : {}) };
-  kv.put(keys.threads(tenant), [updated, ...threads.filter((one) => one.id !== updated.id)]);
+  kv.put(keys.threadRecord(tenant, updated.id), updated);
+  if (updated.companion) {
+    if (target.thread === null) {
+      const companions = kv.get<string[]>(keys.companion(tenant)) ?? [];
+      if (!companions.includes(updated.id)) kv.put(keys.companion(tenant), [...companions, updated.id]);
+    }
+  } else {
+    if (target.thread !== null && target.thread.updatedAt !== updated.updatedAt) {
+      kv.delete(keys.orderKey(tenant, target.thread.updatedAt, updated.id));
+    }
+    kv.put(keys.orderKey(tenant, updated.updatedAt, updated.id), 1);
+    const nextMeta: ChatMeta = {
+      version: 2,
+      orderRev: meta.orderRev + 1,
+      taskThreads: meta.taskThreads + (target.thread === null ? 1 : 0),
+      taskMessages: meta.taskMessages + 2,
+      taskFiles: meta.taskFiles + (kept.file !== undefined ? 1 : 0),
+      taskFileBytes: meta.taskFileBytes + (threadFileBytes(updated) - (target.thread === null ? 0 : prevThreadFileBytes)),
+    };
+    kv.put(keys.meta(tenant), nextMeta);
+  }
   if (markUsed) kv.put(keys.jobHour(tenant), markUsed);
   auditPutSync(kv, tenant, actor ? { actor, action: "chat.message_sent",
     subject: { threadId: updated.id, messageId: mine.id }, outcome: "ok" } : null, "chat.message_sent");
@@ -1000,15 +1258,21 @@ function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exch
 /// A companion segment is refused (409 `not_pinnable`): the companion is always the Manut tab, so a pin would only list it
 /// twice. Setting a pin that is set, or clearing one that is not, changes nothing and writes no audit entry.
 function pin(kv: SyncKvStorage, tenant: string, id: string, pinned: boolean, actor: AuditActor | undefined): Answer {
-  const threads = readThreads(kv, tenant);
-  const current = threads.find((one) => one.id === id);
+  const current = readThreadRecord(kv, tenant, id);
   if (!current) return { status: 404, body: { error: "thread_not_found" } };
   if (current.companion) return { status: 409, body: { error: "not_pinnable" } };
   if ((current.pinned === true) === pinned) return { status: 200, body: { thread: threadView(current) } };
+  ensureV2(kv, tenant);
   const { pinned: _was, ...rest } = current;
   const updated: ThreadRecord = pinned ? { ...rest, pinned: true } : rest;
-  // The list keeps its order: a pin is not a write to the conversation, so it does not move the thread to the top.
-  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? updated : one)));
+  // `chat-order:` and `orderRev` stay untouched: pinning never pulls an older chat into Today.
+  kv.put(keys.threadRecord(tenant, id), updated);
+  const prevPinned = kv.get<string[]>(keys.pinned(tenant)) ?? [];
+  const nextPinned = pinned
+    ? (prevPinned.includes(id) ? prevPinned : [...prevPinned, id])
+    : prevPinned.filter((one) => one !== id);
+  if (nextPinned.length > 0) kv.put(keys.pinned(tenant), nextPinned);
+  else kv.delete(keys.pinned(tenant));
   const action = pinned ? "chat.thread_pinned" : "chat.thread_unpinned";
   auditPutSync(kv, tenant, actor ? { actor, action, subject: { threadId: id }, outcome: "ok" } : null, action);
   return { status: 200, body: { thread: threadView(updated) } };
@@ -1018,18 +1282,18 @@ function pin(kv: SyncKvStorage, tenant: string, id: string, pinned: boolean, act
 /// afterwards, with its audit entry naming the thread by its id alone, in one transaction. A companion segment is refused
 /// (409 `not_renamable`), and renaming to the exact title already set by hand changes nothing and writes no second entry.
 function rename(kv: SyncKvStorage, tenant: string, id: string, title: string, actor: AuditActor | undefined): Answer {
-  const threads = readThreads(kv, tenant);
-  const current = threads.find((one) => one.id === id);
+  const current = readThreadRecord(kv, tenant, id);
   if (!current) return { status: 404, body: { error: "thread_not_found" } };
   if (current.companion) return { status: 409, body: { error: "not_renamable" } };
   // Redact before cutting in case masking expands a short secret past MAX_TITLE_CHARS.
   const next = [...maskSecrets(title)].slice(0, MAX_TITLE_CHARS).join("").trim();
   if (!next) return { status: 400, body: { error: "invalid_title" } };
   if (current.title === next && current.titleCustom === true) return { status: 200, body: { thread: threadView(current) } };
+  ensureV2(kv, tenant);
   const { titleClaim: _dropClaim, ...base } = current;
   const updated: ThreadRecord = { ...base, title: next, titleCustom: true };
-  // Keep the list order and updatedAt intact: renaming arranges the sidebar without pulling an older chat into Today.
-  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? updated : one)));
+  // Keep `chat-order:`, `orderRev`, and `updatedAt` intact: renaming arranges the sidebar without pulling an older chat into Today.
+  kv.put(keys.threadRecord(tenant, id), updated);
   auditPutSync(kv, tenant, actor ? { actor, action: "chat.thread_renamed", subject: { threadId: id }, outcome: "ok" } : null,
     "chat.thread_renamed");
   return { status: 200, body: { thread: threadView(updated) } };
@@ -1040,8 +1304,7 @@ function rename(kv: SyncKvStorage, tenant: string, id: string, title: string, ac
 /// already settled (`titleGenerated`), holding a live in-flight claim (`titleClaim.until > nowMs`), or older than its first
 /// exchange (`count > 2`, settled without calling the model) answers `ready: false` so the Worker spends no model call.
 function admitAutoTitle(kv: SyncKvStorage, tenant: string, id: string, nowMs: number): Answer {
-  const threads = readThreads(kv, tenant);
-  const current = threads.find((one) => one.id === id);
+  const current = readThreadRecord(kv, tenant, id);
   if (!current) return { status: 404, body: { error: "thread_not_found" } };
   if (current.companion) return { status: 409, body: { error: "not_renamable" } };
   if (current.titleCustom === true || current.titleGenerated === true) {
@@ -1053,18 +1316,20 @@ function admitAutoTitle(kv: SyncKvStorage, tenant: string, id: string, nowMs: nu
     return { status: 200, body: { ready: false, thread: threadView(current) } };
   }
   if (current.count > 2) {
+    ensureV2(kv, tenant);
     const { titleClaim: _dropClaim, ...base } = current;
     const settled: ThreadRecord = { ...base, titleGenerated: true };
-    kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? settled : one)));
+    kv.put(keys.threadRecord(tenant, id), settled);
     return { status: 200, body: { ready: false, thread: threadView(settled) } };
   }
-  const firstTwo = [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, id), limit: 2 })].map(([, m]) => m);
+  const firstTwo = [...kv.list<MessageRecord>({ prefix: keys.threadMessages(tenant, id), limit: 2 })].map(([, m]) => m);
   const owner = firstTwo.find((m) => m.from === "owner");
   const buddy = firstTwo.find((m) => m.from === "buddy");
   if (!owner || !buddy) return { status: 409, body: { error: "not_ready" } };
+  ensureV2(kv, tenant);
   const claim = crypto.randomUUID();
   const claimed: ThreadRecord = { ...current, titleClaim: { nonce: claim, until: nowMs + TITLE_CLAIM_TTL_MS } };
-  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? claimed : one)));
+  kv.put(keys.threadRecord(tenant, id), claimed);
   return { status: 200, body: { ready: true, claim, thread: threadView(claimed), owner: owner.text, buddy: buddy.text } };
 }
 
@@ -1073,56 +1338,76 @@ function admitAutoTitle(kv: SyncKvStorage, tenant: string, id: string, nowMs: nu
 /// was cleared/replaced by another caller, the late title is dropped and the current record stays untouched. An empty `title`
 /// marks the attempt settled while keeping the initial first-words title.
 function applyAutoTitle(kv: SyncKvStorage, tenant: string, id: string, claim: string, title: string): Answer {
-  const threads = readThreads(kv, tenant);
-  const current = threads.find((one) => one.id === id);
+  const current = readThreadRecord(kv, tenant, id);
   if (!current) return { status: 404, body: { error: "thread_not_found" } };
   if (current.companion) return { status: 409, body: { error: "not_renamable" } };
   if (current.titleCustom === true || current.titleGenerated === true || current.titleClaim?.nonce !== claim) {
     return { status: 200, body: { thread: threadView(current), generated: false } };
   }
+  ensureV2(kv, tenant);
   const { titleClaim: _dropClaim, ...base } = current;
   const next = title === "" ? "" : cleanAutoTitle(title, AUTO_TITLE_MAX_CHARS);
   if (!next) {
     const settled: ThreadRecord = { ...base, titleGenerated: true };
-    kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? settled : one)));
+    kv.put(keys.threadRecord(tenant, id), settled);
     return { status: 200, body: { thread: threadView(settled), generated: false } };
   }
   const updated: ThreadRecord = { ...base, title: next, titleGenerated: true };
-  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? updated : one)));
+  kv.put(keys.threadRecord(tenant, id), updated);
   return { status: 200, body: { thread: threadView(updated), generated: true } };
 }
 
 /// Releases an in-flight auto-title claim if its nonce still matches, without marking the thread settled, when the gateway
 /// refuses or fails before returning an answer.
 function releaseAutoTitle(kv: SyncKvStorage, tenant: string, id: string, claim: string): Answer {
-  const threads = readThreads(kv, tenant);
-  const current = threads.find((one) => one.id === id);
+  const current = readThreadRecord(kv, tenant, id);
   if (!current) return { status: 404, body: { error: "thread_not_found" } };
   if (current.titleClaim?.nonce !== claim) return { status: 200, body: { released: false } };
+  ensureV2(kv, tenant);
   const { titleClaim: _dropClaim, ...base } = current;
-  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? base : one)));
+  kv.put(keys.threadRecord(tenant, id), base);
   return { status: 200, body: { released: true } };
 }
 
-/// The owner's deletion of one thread: its record and every message, with the audit entry, in one transaction. A thread
-/// holds at most MAX_THREAD_MESSAGES keys, so one transaction takes it whole.
+/// The owner's deletion of one thread: its record, index entry, pin/companion membership, and every message, with the audit
+/// entry, in one transaction. A thread holds at most MAX_THREAD_MESSAGES keys, so one transaction takes it whole.
 function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, approval: string, actor: AuditActor | undefined): { status: number; body: unknown } {
   const now = Date.now();
   const permission = chatRemoval.permission(kv, tenant, owner, id, approval, now);
   if (!permission.ok) return permission.answer;
-  const threads = readThreads(kv, tenant);
-  if (!threads.some((one) => one.id === id)) return { status: 404, body: { error: "thread_not_found" } };
-  const title = threads.find(one => one.id === id)!.title;
-  if (permission.detail.title !== title) return { status: 409, body: { error: "thread_changed" } };
+  const current = readThreadRecord(kv, tenant, id);
+  if (!current) return { status: 404, body: { error: "thread_not_found" } };
+  if (permission.detail.title !== current.title) return { status: 409, body: { error: "thread_changed" } };
+  const meta = ensureV2(kv, tenant);
   kv.put(chatRemoval.key(tenant, approval), chatRemoval.consumed(permission.stored, now));
   // Deleting a conversation switches its chat links off in the same transaction, so no copy of it opens afterwards
   // (chat-link-store.ts).
   endThreadLinks(kv, tenant, id, now);
-  const doomed = [...kv.list({ prefix: keys.thread(tenant, id) })].map(([key]) => key);
+  const doomed = [...kv.list({ prefix: keys.threadMessages(tenant, id) })].map(([key]) => key);
   for (const key of doomed) kv.delete(key);
-  const rest = threads.filter((one) => one.id !== id);
-  if (rest.length) kv.put(keys.threads(tenant), rest);
-  else kv.delete(keys.threads(tenant));
+  kv.delete(keys.threadRecord(tenant, id));
+  if (current.companion) {
+    const restComp = (kv.get<string[]>(keys.companion(tenant)) ?? []).filter((one) => one !== id);
+    if (restComp.length > 0) kv.put(keys.companion(tenant), restComp);
+    else kv.delete(keys.companion(tenant));
+  } else {
+    kv.delete(keys.orderKey(tenant, current.updatedAt, id));
+    const prevPinned = kv.get<string[]>(keys.pinned(tenant));
+    if (prevPinned && prevPinned.includes(id)) {
+      const restPinned = prevPinned.filter((one) => one !== id);
+      if (restPinned.length > 0) kv.put(keys.pinned(tenant), restPinned);
+      else kv.delete(keys.pinned(tenant));
+    }
+    const nextMeta: ChatMeta = {
+      version: 2,
+      orderRev: meta.orderRev,
+      taskThreads: Math.max(0, meta.taskThreads - 1),
+      taskMessages: Math.max(0, meta.taskMessages - current.count),
+      taskFiles: Math.max(0, meta.taskFiles - (current.files ?? 0)),
+      taskFileBytes: Math.max(0, meta.taskFileBytes - threadFileBytes(current)),
+    };
+    kv.put(keys.meta(tenant), nextMeta);
+  }
   auditPutSync(kv, tenant, actor ? { actor, action: "chat.thread_deleted", subject: { threadId: id }, outcome: "ok" } : null,
     "chat.thread_deleted");
   return { status: 200, body: { id } };
@@ -1141,9 +1426,9 @@ function readThread(kv: SyncKvStorage, tenant: string, url: URL): Response {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > PAGE_MAX || (limitText !== null && !/^\d+$/.test(limitText))) {
     return json({ error: "invalid_request" }, 400);
   }
-  const thread = readThreads(kv, tenant).find((one) => one.id === id);
+  const thread = readThreadRecord(kv, tenant, id);
   if (!thread) return json({ error: "thread_not_found" }, 404);
-  const page = [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, id), reverse: true, limit: limit + 1,
+  const page = [...kv.list<MessageRecord>({ prefix: keys.threadMessages(tenant, id), reverse: true, limit: limit + 1,
     ...(beforeN !== null ? { end: keys.message(tenant, id, beforeN) } : {}) })].map(([, message]) => message);
   const more = page.length > limit;
   const shown = page.slice(0, limit).reverse();
@@ -1156,7 +1441,7 @@ function readThread(kv: SyncKvStorage, tenant: string, url: URL): Response {
 /// Read inside the caller's transaction, so the copy is the conversation at one moment.
 export function threadSnapshot(kv: SyncKvStorage, tenant: string, id: string, limit: number): { title: string; count: number;
   messages: { from: "owner" | "buddy"; text: string; at: number; file?: string; job?: { kind: string; member: string } }[] } | null {
-  const thread = readThreads(kv, tenant).find((one) => one.id === id);
+  const thread = readThreadRecord(kv, tenant, id);
   if (!thread) return null;
   return { title: thread.title, count: thread.count, messages: lastMessages(kv, tenant, id, limit).map((message) => ({
     from: message.from, text: message.text, at: message.at, ...(message.file ? { file: message.file.name } : {}),
@@ -1167,11 +1452,14 @@ export function threadSnapshot(kv: SyncKvStorage, tenant: string, id: string, li
 /// file goes with it, name and words, since the export promises everything the owner gave the chat.
 function exportChat(kv: SyncKvStorage, tenant: string):
   { model: string | null; threads: (ThreadView & { messages: ExportedMessage[] })[] } {
+  const allThreads = readMeta(kv, tenant) !== null
+    ? [...kv.list<ThreadRecord>({ prefix: keys.threadRecords(tenant) })].map(([, rec]) => rec).sort(compareNewestFirst)
+    : dedupedLegacy(kv, tenant).sort(compareNewestFirst);
   return {
     model: kv.get<string>(keys.model(tenant)) ?? null,
-    threads: readThreads(kv, tenant).map((thread) => ({
+    threads: allThreads.map((thread) => ({
       ...threadView(thread),
-      messages: [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, thread.id) })].map(([, message]) =>
+      messages: [...kv.list<MessageRecord>({ prefix: keys.threadMessages(tenant, thread.id) })].map(([, message]) =>
         exportedMessage(message)),
     })),
   };
@@ -1213,13 +1501,19 @@ export type ChatSearchHit =
 /// last without another read (a thread's `count` is the number of message keys it holds).
 type Cursor = { thread: ThreadRecord; buffered: MessageRecord[]; end: string | null; done: boolean; bound: number; read: number };
 
-/// The chat's part of a search: thread titles (one key, read whole), then messages newest first across every thread, merged
-/// by time, until `limit` messages matched or a bound was reached. Read only, so it needs no transaction: a message written
-/// while the scan runs is simply not found this time.
+/// Order-index keys read per page during a V2 bounded search walk.
+const SEARCH_ORDER_PAGE = 25;
+
+/// The chat's part of a search: thread titles and messages newest first across companion segments and task threads, merged by
+/// time, until `limit` messages matched or a bound (`SEARCH_MAX_KEYS`, `SEARCH_MAX_CHARS`, `SEARCH_MAX_MS`) was reached.
+/// On V2 workspaces, companion segments (`chat-companion:`) and lazily paged `chat-order:` entries are materialized into one
+/// unified newest-first merge, counting thread-record reads against the scan bounds; unmigrated workspaces read legacy
+/// `chat-threads:<tenant>` without mutating storage.
 export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, limit: number, now: () => number):
   { hits: ChatSearchHit[]; partial: boolean; keysRead: number } {
+  if (readMeta(kv, tenant) !== null) return searchChatV2(kv, tenant, needle, limit, now);
   const started = now();
-  const threads = readThreads(kv, tenant);
+  const threads = dedupedLegacy(kv, tenant).sort(compareNewestFirst);
   const hits: ChatSearchHit[] = [];
   for (const thread of threads) {
     const snippet = snippetOf(thread.title, needle);
@@ -1247,7 +1541,7 @@ export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, li
       // been read never passes the bound by more than one record.
       const room = Math.floor((SEARCH_MAX_CHARS - chars) / SEARCH_MAX_RECORD_CHARS);
       const want = Math.min(SEARCH_PAGE, SEARCH_MAX_KEYS - keysRead, Math.max(1, room));
-      const page = [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, next.thread.id), reverse: true,
+      const page = [...kv.list<MessageRecord>({ prefix: keys.threadMessages(tenant, next.thread.id), reverse: true,
         limit: want, ...(next.end !== null ? { end: next.end } : {}) })];
       keysRead += page.length;
       for (const [, message] of page) chars += recordChars(message);
@@ -1277,10 +1571,145 @@ export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, li
   return { hits, partial: false, keysRead };
 }
 
-/// Part of the TenantObject's tenant wipe: every thread, message, job's line, removal approval and the hour's two counts, a page
-/// at a time.
+function searchChatV2(kv: SyncKvStorage, tenant: string, needle: string, limit: number, now: () => number):
+  { hits: ChatSearchHit[]; partial: boolean; keysRead: number } {
+  const started = now();
+  const hits: ChatSearchHit[] = [];
+  const cursors: Cursor[] = [];
+  let keysRead = 0;
+  let chars = 0;
+  let found = 0;
+  const overBudget = () => keysRead >= SEARCH_MAX_KEYS || chars >= SEARCH_MAX_CHARS || now() - started > SEARCH_MAX_MS;
+
+  const loadThread = (id: string): "budget" | "ok" => {
+    if (overBudget()) return "budget";
+    const thread = kv.get<ThreadRecord>(keys.threadRecord(tenant, id));
+    keysRead += 1;
+    if (!thread) return "ok";
+    chars += thread.title.length;
+    const snippet = snippetOf(thread.title, needle);
+    if (snippet !== null) hits.push({ kind: "thread", threadId: thread.id, at: thread.updatedAt, snippet });
+    if (thread.count > 0) {
+      cursors.push({ thread, buffered: [], end: null, done: false, bound: thread.updatedAt, read: 0 });
+    }
+    return "ok";
+  };
+
+  const companionIds = kv.get<string[]>(keys.companion(tenant)) ?? [];
+  keysRead += 1;
+  for (const id of companionIds) {
+    if (loadThread(id) === "budget") return { hits, partial: true, keysRead };
+  }
+
+  const orderPrefix = keys.orderPrefix(tenant);
+  let orderEnd: string | null = null;
+  let orderEndAt: number | null = null;
+  let orderDone = false;
+  const orderQueue: { updatedAt: number; id: string }[] = [];
+  const refillOrder = (): "ok" | "budget" => {
+    if (orderDone || orderQueue.length > 0) return "ok";
+    if (overBudget()) return "budget";
+    const remaining = SEARCH_MAX_KEYS - keysRead;
+    if (remaining <= 0) return "budget";
+    // Request +1 peek key whenever budget allows so exact multiples of SEARCH_ORDER_PAGE mark `orderDone = true`
+    // immediately without an extra round-trip or false `partial: true`, while keeping `keysRead <= SEARCH_MAX_KEYS`.
+    const canPeek = remaining >= 2;
+    const pageLimit = canPeek ? Math.min(SEARCH_ORDER_PAGE, remaining - 1) : 1;
+    const raw = [...kv.list({
+      prefix: orderPrefix,
+      reverse: true,
+      limit: canPeek ? pageLimit + 1 : 1,
+      ...(orderEnd !== null ? { end: orderEnd } : {}),
+    })];
+    keysRead += raw.length;
+    if (raw.length === 0) {
+      orderDone = true;
+      return "ok";
+    }
+    const hasMore = canPeek ? raw.length > pageLimit : true;
+    const page = canPeek && raw.length > pageLimit ? raw.slice(0, pageLimit) : raw;
+    orderEnd = page[page.length - 1]![0];
+    // Parse `orderEndAt` from the already-peeked next unread key (`raw[pageLimit]`) when available so it gives the true
+    // upper bound on remaining unread order keys after `orderQueue` drains `page`.
+    const boundKey = canPeek && raw.length > pageLimit ? raw[pageLimit]![0] : orderEnd;
+    const boundSuffix = boundKey.slice(orderPrefix.length);
+    const boundSep = boundSuffix.indexOf(":");
+    const parsedEndAt = boundSep > 0 ? Number(boundSuffix.slice(0, boundSep)) : NaN;
+    orderEndAt = Number.isFinite(parsedEndAt) ? parsedEndAt : null;
+    if (!hasMore) orderDone = true;
+    for (const [key] of page) {
+      const suffix = key.slice(orderPrefix.length);
+      const sep = suffix.indexOf(":");
+      if (sep <= 0) continue;
+      orderQueue.push({ updatedAt: Number(suffix.slice(0, sep)), id: suffix.slice(sep + 1) });
+    }
+    return "ok";
+  };
+
+  while (found < limit) {
+    let next: Cursor | null = null;
+    for (const cursor of cursors) {
+      if (cursor.buffered.length === 0 && cursor.done) continue;
+      if (!next || cursor.bound > next.bound) next = cursor;
+    }
+    // Defer refilling `chat-order:` whenever `next` is already strictly newer than every remaining unread order key
+    // (`orderEndAt`), so already-buffered messages are inspected before checking budget for another index page.
+    if (!orderDone && orderQueue.length === 0 && !(next && orderEndAt !== null && next.bound > orderEndAt)) {
+      if (refillOrder() === "budget") return { hits, partial: true, keysRead };
+    }
+    const nextOrder = orderQueue[0];
+    if (nextOrder && (!next || nextOrder.updatedAt >= next.bound)) {
+      if (loadThread(nextOrder.id) === "budget") return { hits, partial: true, keysRead };
+      orderQueue.shift();
+      continue;
+    }
+    if (!next) break;
+    if (next.buffered.length === 0) {
+      if (overBudget()) return { hits, partial: true, keysRead };
+      const room = Math.floor((SEARCH_MAX_CHARS - chars) / SEARCH_MAX_RECORD_CHARS);
+      const want = Math.min(SEARCH_PAGE, SEARCH_MAX_KEYS - keysRead, Math.max(1, room));
+      const page = [...kv.list<MessageRecord>({ prefix: keys.threadMessages(tenant, next.thread.id), reverse: true,
+        limit: want, ...(next.end !== null ? { end: next.end } : {}) })];
+      keysRead += page.length;
+      for (const [, message] of page) chars += recordChars(message);
+      if (page.length === 0) {
+        next.done = true;
+        continue;
+      }
+      next.end = page[page.length - 1]![0];
+      next.buffered = page.map(([, message]) => message);
+      next.read += page.length;
+      if (page.length < want || next.read >= next.thread.count) next.done = true;
+      next.bound = next.buffered[0]!.at;
+      continue;
+    }
+    const message = next.buffered.shift()!;
+    next.bound = next.buffered[0]?.at ?? message.at;
+    const text = message.file ? `${message.text}\n${message.file.name}` : message.text;
+    const snippet = snippetOf(text, needle);
+    if (snippet !== null) {
+      hits.push({ kind: "message", threadId: next.thread.id, messageId: message.id, from: message.from, at: message.at,
+        snippet });
+      found++;
+    }
+  }
+  return { hits, partial: false, keysRead };
+}
+
+/// Part of the TenantObject's tenant wipe: every V2 and legacy thread/index/meta key, message, job's line, removal approval
+/// and the hour's two counts, a page at a time, so a wipe leaves zero records whether or not the workspace migrated.
 export async function wipeChatTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
-  const doomed = [keys.threads(tenant), keys.hour(tenant), keys.jobHour(tenant), keys.model(tenant)];
+  const doomed = [
+    keys.legacyThreads(tenant),
+    keys.meta(tenant),
+    keys.pinned(tenant),
+    keys.companion(tenant),
+    keys.hour(tenant),
+    keys.jobHour(tenant),
+    keys.model(tenant),
+  ];
+  for await (const page of keyPages(storage, keys.threadRecords(tenant))) doomed.push(...page);
+  for await (const page of keyPages(storage, keys.orderPrefix(tenant))) doomed.push(...page);
   for await (const page of keyPages(storage, keys.messages(tenant))) doomed.push(...page);
   for await (const page of keyPages(storage, keys.jobLines(tenant))) doomed.push(...page);
   for await (const page of keyPages(storage, `chat-removal:${enc(tenant)}:`)) doomed.push(...page);
