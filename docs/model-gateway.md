@@ -239,8 +239,9 @@ was not, and the next settle writes those shares as they read. A share under a n
 ### Spend by member (item 412)
 
 Every caller of the gateway also names which team member made the call in server code (`apps/api/src/model-members.ts`),
-never from a client-supplied `member` body field: in chat it follows the verified active workspace character bound to the
-thread (or `manut`), and in jobs it follows the server-side `TaskObject` `executorId`. Valid caller values are a built-in
+never from a client-supplied `member` body field: in chat it follows the per-message `body.characterId` validated
+fail-closed against `/routines/team/characters` (or `manut`), and in jobs it follows the server-side `TaskObject`
+`executorId`. Valid caller values are a built-in
 roster id (`manut`, `nam`, `pim`, `ton`, `kit`), a workspace character id (`ch-...`, verified against the workspace's
 live `team.characters` inside `reserve`'s transaction before anything is held), or `no_member` for a utility call no
 team member made (a chat's title, reading a routine's words, or a non-team test executor). `callModel`, `callModelNamed`
