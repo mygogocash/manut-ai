@@ -298,9 +298,9 @@ const TALK_ONLY_NAMES = ["Narin", "Khao", "Tawan", "Bua"] as const;
 /** Requests for capabilities explicitly not built in the app yet (docs/design/team-first/README.md:
  *  "Drawn, but not in the app": paying bills, drawing pictures, putting a site live). */
 const UNSUPPORTED_PATTERNS: readonly RegExp[] = [
-  /\b(?:pay|paying|settle)\s+(?:my\s+|our\s+|the\s+)?(?:bills?|invoices?|utilities|electricity|rent|vendors?|suppliers?)\b/i,
-  /\b(?:draw|paint|illustrate|generate|create|make)\s+(?:a\s+|an\s+|me\s+)?(?:picture|pictures|image|images|photo|photos|illustration|illustrations|artwork|logo|logos|poster|posters|video|videos)\b/i,
-  /\b(?:publish|put|deploy|launch)\s+(?:an?\s+|our\s+|the\s+)?(?:order\s+page|website|site)\s+(?:online|live)\b/i,
+  /\b(?:pay|paying|settle)\s+(?:[a-z0-9'-]+\s+){0,3}(?:bills?|invoices?|utilities|electricity|rent|vendors?|suppliers?)\b/i,
+  /\b(?:draw|paint|illustrate|generate|create|make)\s+(?:[a-z0-9'-]+\s+){0,3}(?:picture|pictures|image|images|photo|photos|illustration|illustrations|artwork|logo|logos|poster|posters|video|videos)\b/i,
+  /\b(?:publish|put|deploy|launch)\s+(?:[a-z0-9'-]+\s+){0,3}(?:order\s+page|website|site)\s+(?:online|live)\b/i,
   /(?:จ่ายบิล|จ่ายค่าไฟ|จ่ายค่าน้ำ|โอนเงินให้|วาดรูป|วาดภาพ|สร้างรูปภาพ|เจนรูป|สร้างวิดีโอ)/,
   /(?:請求書を支払|絵を描|画像を生成|イラストを描)/,
   /(?:청구서\s*결제|그림\s*그려|이미지\s*생성)/,
