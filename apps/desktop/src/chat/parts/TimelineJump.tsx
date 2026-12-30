@@ -1,10 +1,11 @@
-// The timeline's way back: a "Jump to latest" pill when the view is more than a screen above the bottom (with "· N new"
-// once messages came in since the person scrolled up), and a one-line header with the person's last message while the
+// The timeline's way back: a "Jump to latest" pill as soon as the person detaches above the bottom (with "· N new"
+// once messages came in since they scrolled up), and a one-line header with the person's last message while the
 // answer below it is read (that bubble scrolled off the top). Both sit in the scrolling column on 0-high sticky anchors,
 // so they take no room and never move the messages.
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { t } from "../../i18n";
 import type { TimelineItem } from "../../state/store";
+import { distanceFromBottom, isAwayFromBottom, maxScrollTop } from "./timelineScroll";
 
 /** The kinds that count as a new message under the pill: what people and the team said, and the line that says a member has the work
  *  (item 383c3a), which is what came of a message. */
@@ -22,7 +23,7 @@ export function freshSince(items: readonly TimelineItem[], since: ReadonlySet<st
 }
 
 export interface TimelineNav {
-  /** more than a screen from the bottom */
+  /** detached above the bottom */
   away: boolean;
   /** messages that arrived since the person let go of the bottom */
   fresh: number;
@@ -36,8 +37,15 @@ export interface TimelineNav {
   showPin(): void;
 }
 
-/** `pinned` is the Timeline's own stick-to-bottom flag: the pill's click sets it again. */
-export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: TimelineItem[], bot: string, pinned: { current: boolean }): TimelineNav {
+/** `pinned` is the Timeline's own stick-to-bottom flag: the pill's click sets it again. `onScrollSync` lets the
+ *  caller keep its tracked scroll baseline synchronized when `jump()` moves immediately (reduced motion / tests). */
+export function useTimelineNav(
+  ref: RefObject<HTMLDivElement | null>,
+  items: TimelineItem[],
+  bot: string,
+  pinned: { current: boolean },
+  onScrollSync?: (top: number) => void,
+): TimelineNav {
   const [away, setAway] = useState(false);
   const [pin, setPin] = useState<{ id: string; text: string } | null>(null);
   const [since, setSince] = useState<Set<string> | null>(null);
@@ -51,7 +59,7 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
   const measure = useCallback(() => {
     const el = ref.current;
     if (!el) return;
-    setAway(el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight);
+    setAway(isAwayFromBottom(pinned.current, distanceFromBottom(el)));
     let next: { id: string; text: string } | null = null;
     if (ownId && ownText) {
       const row = el.querySelector<HTMLElement>(`[data-item="${CSS.escape(ownId)}"]`);
@@ -60,7 +68,7 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
       if (row && after && !after.classList.contains("tl-anchor") && row.getBoundingClientRect().bottom <= el.getBoundingClientRect().top + 4) next = { id: ownId, text: ownText };
     }
     setPin((p) => (p?.id === next?.id && p?.text === next?.text ? p : next));
-  }, [ref, ownId, ownText]);
+  }, [ref, pinned, ownId, ownText]);
 
   const letGo = useCallback((off: boolean) => {
     setSince((s) => (off ? (s ?? new Set(itemsRef.current.filter(counts).map((i) => i.id))) : null));
@@ -82,13 +90,20 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
     setSince(null);
     setAway(false);
     el.scrollTo({ top: el.scrollHeight, behavior: scrollBehavior() });
-  }, [ref, pinned]);
+    onScrollSync?.(Math.min(el.scrollTop, maxScrollTop(el)));
+  }, [ref, pinned, onScrollSync]);
 
   const showPin = useCallback(() => {
     const el = ref.current;
     if (!el || !pin) return;
-    el.querySelector<HTMLElement>(`[data-item="${CSS.escape(pin.id)}"]`)?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
-  }, [ref, pin]);
+    const target = el.querySelector<HTMLElement>(`[data-item="${CSS.escape(pin.id)}"]`);
+    if (!target) return;
+    const was = pinned.current;
+    pinned.current = false;
+    if (was) letGo(true);
+    target.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+    measure();
+  }, [ref, pin, pinned, letGo, measure]);
 
   const fresh = since ? freshSince(items, since) : 0;
   return { away, fresh, pin, measure, letGo, jump, showPin };

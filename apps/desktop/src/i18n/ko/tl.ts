@@ -14,4 +14,5 @@ export const tl: Record<keyof typeof en, string> = {
   "tl.greet.2": "무엇을 도와줄 수 있나요?",
   "tl.greet.3": "고객에게 보낼 답장 쓰는 것을 도와 주세요",
   "tl.rowFailed": "This part of the chat could not be shown.",
+  "tl.readFromHere": "Manut는 여기부터 읽어요 · 이전 메시지는 함께 보내지 않아요",
 };

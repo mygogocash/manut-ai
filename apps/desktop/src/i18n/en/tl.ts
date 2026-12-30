@@ -12,4 +12,5 @@ export const tl = {
   "tl.greet.2": "What can you do for me?",
   "tl.greet.3": "Help me write a reply to a customer",
   "tl.rowFailed": "This part of the chat could not be shown.",
+  "tl.readFromHere": "Manut reads from here — earlier messages are not sent",
 };

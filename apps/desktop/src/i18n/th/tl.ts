@@ -14,4 +14,5 @@ export const tl: Record<keyof typeof en, string> = {
   "tl.greet.2": "คุณช่วยอะไรฉันได้บ้าง",
   "tl.greet.3": "ช่วยร่างข้อความตอบลูกค้าหน่อย",
   "tl.rowFailed": "แสดงส่วนนี้ของแชตไม่ได้",
+  "tl.readFromHere": "Manut อ่านจากตรงนี้ · ข้อความก่อนหน้านี้จะไม่ได้ส่งไปด้วย",
 };
