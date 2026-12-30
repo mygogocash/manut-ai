@@ -239,6 +239,39 @@ describe("MemberPage custom members (item 386b)", () => {
     ).toBe("true");
   });
 
+  it("fails closed to read-only static when connected team.powers returns not_found instead of falling back to fake local toggles", async () => {
+    const client = {
+      request: vi.fn(async (op: string) => {
+        if (op === "team.powers") {
+          throw Object.assign(new Error("unknown_member"), { code: "not_found" });
+        }
+        throw new Error(`unexpected ${op}`);
+      }),
+    };
+    const onUpdateCustomPower = vi.fn(async () => ({ ok: true, never: ["reply_customers"] }));
+
+    act(() =>
+      root.render(
+        <MemberPage
+          shop="shop-own"
+          switching={false}
+          row={{ name: workingCustom.id, displayName: workingCustom.name, role: workingCustom.role, status: "idle" }}
+          customMember={workingCustom}
+          powersClient={client as never}
+          onUpdateCustomPower={onUpdateCustomPower}
+          onBack={() => {}}
+          onMessage={() => {}}
+        />,
+      ),
+    );
+    await flush();
+
+    expect(client.request).toHaveBeenCalledWith("team.powers", { member: workingCustom.id, shop: "shop-own" });
+    expect(host.querySelectorAll('[role="radiogroup"], [role="radio"]')).toHaveLength(0);
+    expect(host.querySelector('[data-testid="member-power-reply_customers"]')).not.toBeNull();
+    expect(onUpdateCustomPower).not.toHaveBeenCalled();
+  });
+
   it("preserves live announcements, inline errors, and in-flight lock across parent re-renders with new closures and catches rejections", async () => {
     let resolveSave!: (v: { ok: boolean; never?: readonly string[]; error?: string }) => void;
     const firstUpdater = vi.fn(

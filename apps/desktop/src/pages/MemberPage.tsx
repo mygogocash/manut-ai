@@ -872,9 +872,7 @@ export function MemberPage({
         : isCustomWorking && !prefersRuntimePowers && hasLocalCustomUpdater
           ? { kind: "ready", never: powersStored?.key === key && powersStored.read.kind === "ready" ? powersStored.read.never : customLocalNever }
           : powersStored?.key === key
-            ? powersStored.read.kind === "static" && isCustomWorking && hasLocalCustomUpdater
-              ? { kind: "ready", never: customLocalNever }
-              : powersStored.read
+            ? powersStored.read
             : { kind: "loading" };
   const effectiveBusyPower =
     !isHelper && !switching && busyPowerStored?.key === key ? busyPowerStored.power : null;
@@ -1024,10 +1022,7 @@ export function MemberPage({
     const c = ownPowersClient.current;
     const localUpdater = onUpdateCustomPowerRef.current;
     const activeCustom = customMemberRef.current;
-    const useLocalCustom =
-      isCustomWorking &&
-      (!c || (powersStored?.key === key && powersStored.read.kind === "static")) &&
-      Boolean(localUpdater);
+    const useLocalCustom = isCustomWorking && !prefersRuntimePowers && !c && Boolean(localUpdater);
     if (isHelper || switching || (!c && !useLocalCustom) || effectivePowersRead.kind !== "ready" || activePowerChange.current !== null) return;
     const currentShops = getStore().getState().shops;
     const liveRole = currentShops?.list?.find((r) => r.id === shop)?.role ?? null;
