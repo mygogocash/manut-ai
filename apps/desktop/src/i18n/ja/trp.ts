@@ -49,7 +49,7 @@ export const trp: Record<keyof typeof en, string> = {
   "trp.card.redacted": "個人情報と思われる箇所を下のテキストから削除しました。",
   "trp.card.loadingNames": "送信前に除外するワークスペース名を確認しています...",
   "trp.card.namesFailed":
-    "自動除外用のワークスペース名をすべて読み込めませんでした。送信を押す前にプレビューをよく確認してください。",
+    "自動除外用のワークスペース名を読み込めませんでした。再試行して読み込めるまで送信を停止しています。",
   "trp.card.namesRetry": "もう一度試す",
   "trp.card.truncated": "確認対象の名前が多すぎるため、この報告の送信を一時停止しています。",
   "trp.card.send": "送信",

@@ -1,6 +1,7 @@
 import {
   buildReportPayload,
   createReportId,
+  isKnownReportModel,
   REPORT_FORMAT_VERSION,
   REPORT_ID_SHAPE,
   REPORT_RETENTION_DAYS,
@@ -11,10 +12,13 @@ import {
 import { createExecutionContext, createScheduledController, env, SELF, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
+import { MODEL_PRICES } from "../src/model-price";
 import { bangkokDay } from "../src/pilot-gate";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
 import {
+  DEDUP_RETENTION_MS,
   MAX_DAILY_REPORTS,
+  MAX_STORED_REPORT_TEXTS,
   pruneExpiredReportTexts,
   reportsAuthRoute,
   type ReportsPage,
@@ -462,20 +466,151 @@ describe("POST /v1/reports and operator reports list", () => {
     await waitOnExecutionContext(schedCtx);
   });
 
-  it("exposes reports on/off in GET /v1/health so desktop hides the feature while off", async () => {
-    await setReportsFlag(false);
-    const offRes = await SELF.fetch("https://test/v1/health");
-    expect(offRes.status).toBe(200);
-    expect(((await offRes.json()) as { reports?: unknown }).reports).toBe("off");
+  it("reports static REPORTS_ENABLED readiness on GET /v1/health with zero Durable Object calls", async () => {
+    const baseEnv = env as unknown as Env;
+    let authDoCalls = 0;
+    const spiedAuth = new Proxy(baseEnv.AUTH, {
+      get(target, prop, receiver) {
+        if (prop === "get") {
+          return (id: DurableObjectId, options?: Parameters<DurableObjectNamespace["get"]>[1]) => {
+            authDoCalls += 1;
+            return target.get(id, options);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
 
+    // Even if the runtime flag is toggled on, GET /v1/health never wakes AuthObject and reports "off" unless REPORTS_ENABLED="1".
     await setReportsFlag(true);
-    const onRes = await SELF.fetch("https://test/v1/health");
-    expect(onRes.status).toBe(200);
-    expect(((await onRes.json()) as { reports?: unknown }).reports).toBe("on");
+    try {
+      for (const [value, expected] of [
+        [undefined, "off"],
+        ["0", "off"],
+        ["1 ", "off"],
+        ["1", "on"],
+      ] as const) {
+        const ctx = createExecutionContext();
+        const targetEnv: Env = { ...baseEnv, AUTH: spiedAuth, ...(value === undefined ? {} : { REPORTS_ENABLED: value }) };
+        if (value === undefined) delete (targetEnv as { REPORTS_ENABLED?: string }).REPORTS_ENABLED;
+        const res = await worker.fetch(new Request("https://test/v1/health"), targetEnv, ctx);
+        await waitOnExecutionContext(ctx);
+        expect(res.status).toBe(200);
+        expect(((await res.json()) as { reports?: unknown }).reports).toBe(expected);
+      }
+      expect(authDoCalls).toBe(0);
+    } finally {
+      await setReportsFlag(false);
+    }
+  });
 
-    await setReportsFlag(false);
-    const offAgain = await SELF.fetch("https://test/v1/health");
-    expect(((await offAgain.json()) as { reports?: unknown }).reports).toBe("off");
+  it("paginates dedup pruning across >200 random keys, expires dedup entries after DEDUP_RETENTION_MS, isolates post-commit cap trim errors, and covers MODEL_PRICES", async () => {
+    // Drift check: every first-party model priced by the API gateway must be accepted by KNOWN_REPORT_MODELS.
+    for (const model of Object.keys(MODEL_PRICES)) {
+      expect(isKnownReportModel(model), model).toBe(true);
+    }
+
+    const backing = new Map<string, unknown>();
+    let failCapList = false;
+    const stubStorage = {
+      get: async (k: string) => backing.get(k),
+      put: async (k: string, v: unknown) => {
+        backing.set(k, v);
+      },
+      delete: async (keys: string | string[]) => {
+        if (Array.isArray(keys)) {
+          let count = 0;
+          for (const k of keys) if (backing.delete(k)) count += 1;
+          return count;
+        }
+        return backing.delete(keys);
+      },
+      list: async (opts: { prefix?: string; startAfter?: string; end?: string; limit?: number; reverse?: boolean } = {}) => {
+        if (failCapList && opts.prefix === "reports:item:" && opts.end) {
+          throw new Error("injected_post_commit_trim_failure");
+        }
+        let keys = [...backing.keys()].filter((k) => !opts.prefix || k.startsWith(opts.prefix)).sort();
+        if (opts.startAfter) keys = keys.filter((k) => k > opts.startAfter!);
+        if (opts.end) keys = keys.filter((k) => k < opts.end!);
+        if (opts.reverse) keys.reverse();
+        if (opts.limit !== undefined) keys = keys.slice(0, opts.limit);
+        return new Map(keys.map((k) => [k, backing.get(k)]));
+      },
+      transaction: async <T>(fn: (txn: DurableObjectStorage) => Promise<T>) => fn(stubStorage as unknown as DurableObjectStorage),
+    } as unknown as DurableObjectStorage;
+
+    const nowMs = Date.UTC(2026, 11, 30, 8, 0, 0);
+    const expiredMs = nowMs - DEDUP_RETENTION_MS - 60_000;
+    const freshMs = nowMs - 60_000;
+    const expiredKeys: string[] = [];
+    const freshKeys: string[] = [];
+    // Seed 240 interleaved expired + fresh dedup keys across the random-hex keyspace (>128 single-page cap).
+    for (let i = 0; i < 120; i += 1) {
+      const ek = `reports:dedup:${createReportId()}`;
+      const fk = `reports:dedup:${createReportId()}`;
+      expiredKeys.push(ek);
+      freshKeys.push(fk);
+      backing.set(ek, { id: `rep_exp_${i}`, receivedAtMs: expiredMs });
+      backing.set(fk, { id: `rep_fresh_${i}`, receivedAtMs: freshMs });
+    }
+    await pruneExpiredReportTexts(stubStorage, nowMs);
+    for (const ek of expiredKeys) expect(backing.has(ek)).toBe(false);
+    for (const fk of freshKeys) expect(backing.has(fk)).toBe(true);
+
+    // Submit-time dedup honors DEDUP_RETENTION_MS: replays within 24h return 200 same id; after 24h return 201 new id.
+    const reportId = createReportId();
+    const body = JSON.parse(validWire({ reportId })) as Record<string, unknown>;
+    const first = await reportsAuthRoute(
+      stubStorage,
+      new Request("https://reports/reports/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ report: body, nowMs }),
+      }),
+      new URL("https://reports/reports/submit"),
+    );
+    expect(first.status).toBe(201);
+    const firstId = ((await first.json()) as { id: string }).id;
+
+    const replay = await reportsAuthRoute(
+      stubStorage,
+      new Request("https://reports/reports/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ report: body, nowMs: nowMs + DEDUP_RETENTION_MS - 1_000 }),
+      }),
+      new URL("https://reports/reports/submit"),
+    );
+    expect(replay.status).toBe(200);
+    expect(((await replay.json()) as { id: string }).id).toBe(firstId);
+
+    const afterExpiry = await reportsAuthRoute(
+      stubStorage,
+      new Request("https://reports/reports/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ report: body, nowMs: nowMs + DEDUP_RETENTION_MS + 1_000 }),
+      }),
+      new URL("https://reports/reports/submit"),
+    );
+    expect(afterExpiry.status).toBe(201);
+    expect(((await afterExpiry.json()) as { id: string }).id).not.toBe(firstId);
+
+    // Post-commit enforceStoredTextCap error must NOT turn a committed 201 write into 500 storage_failed.
+    backing.set("reports:seq", MAX_STORED_REPORT_TEXTS + 5);
+    failCapList = true;
+    const trimmedFail = await reportsAuthRoute(
+      stubStorage,
+      new Request("https://reports/reports/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ report: JSON.parse(validWire()), nowMs: nowMs + DEDUP_RETENTION_MS + 2_000 }),
+      }),
+      new URL("https://reports/reports/submit"),
+    );
+    expect(trimmedFail.status).toBe(201);
+    expect(((await trimmedFail.json()) as { ok: boolean }).ok).toBe(true);
   });
 
   it("deduplicates retried submissions by reportId, returns purely random ids, and rejects unknown models", async () => {

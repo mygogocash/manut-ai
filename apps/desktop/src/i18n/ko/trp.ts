@@ -49,7 +49,7 @@ export const trp: Record<keyof typeof en, string> = {
   "trp.card.redacted": "개인정보를 아래 텍스트에서 제거했습니다.",
   "trp.card.loadingNames": "보내기 전에 제거할 워크스페이스 이름을 확인하는 중...",
   "trp.card.namesFailed":
-    "자동 제거용 워크스페이스 이름을 모두 불러오지 못했습니다. 보내기를 누르기 전에 미리보기를 꼼꼼히 확인하세요.",
+    "자동 제거용 워크스페이스 이름을 불러오지 못했습니다. 다시 시도할 때까지 전송이 일시 중지됩니다.",
   "trp.card.namesRetry": "다시 시도",
   "trp.card.truncated": "확인할 이름 목록이 너무 많아 안전을 위해 전송이 일시 중지되었습니다.",
   "trp.card.send": "보내기",

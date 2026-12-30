@@ -110,7 +110,7 @@ describe("TeamReportCardView layout and safety states", () => {
       <TeamReportCardView
         card={{ draft, sending: false, sent: false, error: null }}
         payload={payload}
-        canSend
+        canSend={false}
         namesState="failed"
         onRetryNames={() => undefined}
         onSend={() => undefined}
@@ -118,6 +118,7 @@ describe("TeamReportCardView layout and safety states", () => {
     );
     expect(failedHtml).toContain('data-testid="team-report-names-failed"');
     expect(failedHtml).toContain('data-testid="team-report-names-retry"');
+    expect(failedHtml).toMatch(/<button[^>]*disabled=""[^>]*data-testid="team-report-send"/);
   });
 
   it("renders the unconfirmed error copy when the response was lost", () => {

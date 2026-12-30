@@ -5591,9 +5591,10 @@ provider failure is 502 or 503 `provider_error` with `retryable`, as for the who
 
 ### Problem reports to the Manut team (items 401 and 402)
 
-Built switched off (`reports` flag in `PUT /v1/admin/flags`, default `REPORTS_ENABLED` unset in every environment; pinned
-by `apps/api/scripts/one-origin-contract.mjs`). `GET /v1/health` exposes `"reports": "on" | "off"` alongside `relay`
-and `hooks` so the desktop app hides the Settings section, search entries, and chat offer while the server switch is off.
+Built switched off (`REPORTS_ENABLED` unset in every environment, pinned by `apps/api/scripts/one-origin-contract.mjs`,
+and runtime kill switch `reports` in `PUT /v1/admin/flags`). `GET /v1/health` reads static `REPORTS_ENABLED === "1"` only
+(zero Durable Object calls, matching `relay` and `hooks`) and exposes `"reports": "on" | "off"` so the desktop app hides
+the Settings section, search entries, and chat offer while off.
 
 - **`POST /v1/reports`** (unauthenticated; `REPORT_LIMITER` enforces 5 requests per 60 seconds per IPv4 or IPv6 `/64`
   source group before the body or switch is read). While `reports` is off, answers `404 { "error": "not_found" }` and

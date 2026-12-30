@@ -12,10 +12,10 @@ import {
   JWT,
   matchPatternSpans,
   REDACTED,
-  redactLongRuns,
-  redactPaths,
+  redactLongRunsProjected,
+  redactPathsProjected,
   redactSpans,
-  stripUrlQueryAndHash,
+  stripUrlQueryAndHashProjected,
   TOKEN_PREFIX,
   type RedactSpan,
 } from "./telemetryScrub";
@@ -55,25 +55,32 @@ const ASCII_WORD_CHAR = /[A-Za-z0-9_]/u;
 const DIGIT_OR_LATIN = /[A-Za-z0-9]/u;
 const HAS_DIGIT = /\d/u;
 
-/** Whether a UTF-16 code unit is an invisible, control (other than `\n`/`\t`), bidi, CGJ, or variation-selector char. */
-function isInvisibleOrControl(code: number): boolean {
+/**
+ * Whether a BMP UTF-16 code unit is an invisible, control (other than `\n`/`\t`), C1 control, bidi, CGJ,
+ * filler, line/paragraph separator, interlinear annotation, or variation-selector char. Mirrors every BMP
+ * range of `packages/mask-secrets/src/secrets.json`'s `"hidden"` table.
+ */
+export function isInvisibleOrControl(code: number): boolean {
   return (
     (code >= 0x0000 && code <= 0x0008) ||
     code === 0x000b ||
     code === 0x000c ||
     (code >= 0x000e && code <= 0x001f) ||
-    code === 0x007f ||
+    (code >= 0x007f && code <= 0x009f) ||
     code === 0x00ad ||
     code === 0x034f ||
     code === 0x061c ||
-    code === 0x180e ||
+    (code >= 0x115f && code <= 0x1160) ||
+    (code >= 0x17b4 && code <= 0x17b5) ||
+    (code >= 0x180b && code <= 0x180f) ||
     (code >= 0x200b && code <= 0x200f) ||
-    (code >= 0x202a && code <= 0x202e) ||
-    code === 0x2060 ||
-    (code >= 0x2066 && code <= 0x2069) ||
+    (code >= 0x2028 && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x206f) ||
     code === 0x3164 ||
     (code >= 0xfe00 && code <= 0xfe0f) ||
-    code === 0xfeff
+    code === 0xfeff ||
+    code === 0xffa0 ||
+    (code >= 0xfff0 && code <= 0xfffb)
   );
 }
 
@@ -93,20 +100,30 @@ const FULLWIDTH_AND_SPACE_MAP: Record<string, string> = {
   "\u202F": " ",
   "\u205F": " ",
   "\u3000": " ",
-  "\uFF1A": ":",
-  "\uFF1D": "=",
-  "\uFF0B": "+",
-  "\uFF0D": "-",
-  "\uFF0C": ",",
-  "\uFF0E": ".",
-  "\uFF20": "@",
+  "\uFF01": "!",
+  "\uFF02": '"',
   "\uFF03": "#",
+  "\uFF04": "$",
+  "\uFF05": "%",
+  "\uFF06": "&",
+  "\uFF07": "'",
   "\uFF08": "(",
   "\uFF09": ")",
-  "\uFF3F": "_",
+  "\uFF0B": "+",
+  "\uFF0C": ",",
+  "\uFF0D": "-",
+  "\uFF0E": ".",
   "\uFF0F": "/",
+  "\uFF1A": ":",
+  "\uFF1B": ";",
+  "\uFF1D": "=",
+  "\uFF1F": "?",
+  "\uFF20": "@",
+  "\uFF3C": "\\",
+  "\uFF3E": "^",
+  "\uFF3F": "_",
+  "\uFF5E": "~",
   "\uFFE5": "\u00A5",
-  "\uFF04": "$",
   "\u2010": "-",
   "\u2011": "-",
   "\u2012": "-",
@@ -118,13 +135,18 @@ const FULLWIDTH_AND_SPACE_MAP: Record<string, string> = {
 };
 
 /**
- * Whether a UTF-16 surrogate pair encodes an invisible astral code point that cannot be seen in the report preview:
- * Unicode Tag characters (`U+E0000`–`U+E007F`) and Variation Selectors Supplement (`U+E0100`–`U+E01EF`).
+ * Whether a UTF-16 surrogate pair encodes an invisible astral code point that cannot be seen in the report preview.
+ * Mirrors every astral range of `packages/mask-secrets/src/secrets.json`'s `"hidden"` table: Shorthand Format
+ * Controls (`U+1BCA0`–`U+1BCA3`), Musical Format Controls (`U+1D173`–`U+1D17A`), and Plane 14 Tags/Variation
+ * Selectors Supplement (`U+E0000`–`U+E0FFF`).
  */
 export function isAstralInvisiblePair(high: number, low: number): boolean {
+  if (high < 0xd800 || high > 0xdbff || low < 0xdc00 || low > 0xdfff) return false;
+  const cp = ((high - 0xd800) << 10) + (low - 0xdc00) + 0x10000;
   return (
-    high === 0xdb40 &&
-    ((low >= 0xdc00 && low <= 0xdc7f) || (low >= 0xdd00 && low <= 0xddef))
+    (cp >= 0x1bca0 && cp <= 0x1bca3) ||
+    (cp >= 0x1d173 && cp <= 0x1d17a) ||
+    (cp >= 0xe0000 && cp <= 0xe0fff)
   );
 }
 
@@ -212,6 +234,11 @@ const GENERIC_NAME_PARTS: ReadonlySet<string> = new Set([
   "นาย",
   "นาง",
   "นางสาว",
+  "ดร",
+  "เจ๊",
+  "เฮีย",
+  "ป้า",
+  "ลุง",
   "ลูกค้า",
   "ทีม",
   "shop",
@@ -238,8 +265,8 @@ const GENERIC_NAME_PARTS: ReadonlySet<string> = new Set([
 
 const WORKSPACE_PREFIX = /^(?:ร้าน|บริษัท|ห้างหุ้นส่วนจำกัด|หจก\.?|บจก\.?)\s*/u;
 const WORKSPACE_SUFFIX = /\s*(?:จำกัด(?:\s*\(มหาชน\))?|co\.?,?\s*ltd\.?|ltd\.?|inc\.?)$/iu;
-const PERSON_TITLE_PREFIX = /^(?:คุณ|พี่|น้อง|นาย|นางสาว|นาง|น\.ส\.|mr\.?|mrs\.?|ms\.?|khun|k\.)\s*/iu;
-const SHORT_NAME_TITLE_BEFORE = /(?:คุณ|พี่|น้อง|ลูกค้า|นาย|นาง|นางสาว|น\.ส\.|K\.|Khun)[ \t]*$/iu;
+const PERSON_TITLE_PREFIX = /^(?:คุณ|พี่|น้อง|นาย|นางสาว|นาง|น\.ส\.|ด\.ช\.|ด\.ญ\.|ดร\.|ผศ\.|รศ\.|ศ\.|เจ๊|เฮีย|ป้า|ลุง|mr\.?|mrs\.?|ms\.?|dr\.?|khun|k\.)\s*/iu;
+const SHORT_NAME_TITLE_BEFORE = /(?:คุณ|พี่|น้อง|ลูกค้า|นาย|นาง|นางสาว|น\.ส\.|ด\.ช\.|ด\.ญ\.|ดร\.|ผศ\.|รศ\.|ศ\.|เจ๊|เฮีย|ป้า|ลุง|K\.|Khun)[ \t]*$/iu;
 const SHORT_NAME_SPACE_BEFORE = /(?:^|[\s.,;:!?()[\]"'/-])$/u;
 const SHORT_NAME_AFTER = /^(?:$|[\s.,;:!?()[\]"'/-])/u;
 
@@ -399,28 +426,32 @@ function matchKnownTerms(proj: string, terms: readonly KnownTerm[]): RedactSpan[
 
 // ---- Phone numbers, 13-digit IDs, cards, and bank accounts (matched against projected ASCII digits) ----
 
-const PHONE_INTL_MOBILE = /(?:\+66|0066)(?:[ \t.-]*\(?0\)?)?[ \t.-]*[689](?:[ \t.-]{0,3}\d){8}(?!\d)/gu;
-const PHONE_INTL_LANDLINE = /(?:\+66|0066)(?:[ \t.-]*\(?0\)?)?[ \t.-]*[2-57](?:[ \t.-]{0,3}\d){7}(?!\d)/gu;
-const PHONE_BARE_66_MOBILE = /66[ \t.-]+[689](?:[ \t.-]{0,3}\d){8}(?!\d)/gu;
-const PHONE_LOCAL_MOBILE_PAREN = /\(0[689]\d\)[ \t.-]{0,3}\d{3}[ \t.-]{0,3}\d{4}(?!\d)/gu;
+const PHONE_INTL_MOBILE = /(?:\+66|0066)(?:[ \t._/-]*\(?0\)?)?[ \t._/-]*[689](?:[ \t._/-]{0,3}\d){8}(?!\d)/gu;
+const PHONE_INTL_LANDLINE = /(?:\+66|0066)(?:[ \t._/-]*\(?0\)?)?[ \t._/-]*[2-57](?:[ \t._/-]{0,3}\d){7}(?!\d)/gu;
+const PHONE_BARE_66_MOBILE = /66[ \t._/-]+[689](?:[ \t._/-]{0,3}\d){8}(?!\d)/gu;
+const PHONE_LOCAL_MOBILE_PAREN = /\(0[689]\d\)[ \t._/-]{0,3}\d{3}[ \t._/-]{0,3}\d{4}(?!\d)/gu;
 const PHONE_LOCAL_MOBILE_SLASH = /0[689]\d\/\d{3}\/\d{4}(?!\d)/gu;
-const PHONE_LOCAL_MOBILE = /0[689](?:[ \t.-]{0,3}\d){8}(?!\d)/gu;
-const PHONE_LOCAL_LANDLINE_PAREN = /\(0(?:2|[3457]\d)\)[ \t.-]{0,3}\d{3,4}[ \t.-]{0,3}\d{3,4}(?!\d)/gu;
+const PHONE_LOCAL_MOBILE_COMMA = /0[689]\d,\d{3},\d{4}(?!\d)/gu;
+const PHONE_LOCAL_MOBILE = /0[689](?:[ \t._/-]{0,3}\d){8}(?!\d)/gu;
+const PHONE_LOCAL_LANDLINE_PAREN = /\(0(?:2|[3457]\d)\)[ \t._/-]{0,3}\d{3,4}[ \t._/-]{0,3}\d{3,4}(?!\d)/gu;
 const PHONE_LOCAL_LANDLINE_SLASH = /0(?:2\/\d{3}\/\d{4}|[3457]\d\/\d{3}\/\d{3})(?!\d)/gu;
-const PHONE_LOCAL_LANDLINE = /0[2-57](?:[ \t.-]{0,3}\d){7}(?!\d)/gu;
+const PHONE_LOCAL_LANDLINE = /0[2-57](?:[ \t._/-]{0,3}\d){7}(?!\d)/gu;
 const PHONE_LABELED =
-  /(?:(?:เบอร์(?:โทรศัพท์|โทร|มือถือ|ติดต่อ|ลูกค้า|ร้าน)?|โทรศัพท์|โทร|ติดต่อ|tel|phone|mobile|cell|hotline)(?:[ \t]*(?:[:=]|ที่|ได้|มา|คือ|ของลูกค้า|ของร้าน)){0,2}[ \t]*)(\+?\(?\d[\d \t()./-]{6,18}\d)(?!\d)/giu;
+  /(?:(?:เบอร์(?:โทรศัพท์|โทร|มือถือ|ติดต่อ|ลูกค้า|ร้าน)?|โทรศัพท์|โทร|ติดต่อ|tel|phone|mobile|cell|hotline)(?:[ \t]*(?:[:=]|ที่|ได้|มา|คือ|ของลูกค้า|ของร้าน)){0,2}[ \t]*)(\+?\(?\d[\d \t().,_/-]{6,18}\d)(?!\d)/giu;
 
 // Any contiguous run of 10 or more digits (unformatted phones, bank accounts, 13-digit IDs, 15-digit e-wallets,
 // 16-digit cards, Lazada/TikTok order IDs, concatenated IDs). No upper bound so 20+ digits never escape.
 const LONG_DIGIT_RUN = /\d{10,}/gu;
 
-// Grouped numbers separated by spaces, dashes, or dots: redacts any grouped numeric run with >= 10 total digits
-// unless it is a calendar date + clock prefix (`2026-12-27 10:30` or `27-12-2026 10:30`).
-const GROUPED_DIGITS = /\d+(?:[ \t.-]{1,3}\d+)+/gu;
+// Grouped numbers separated by spaces, dashes, dots, underscores, or slashes: redacts any grouped numeric run with
+// >= 10 total digits unless it is a calendar date + clock prefix (`2026-12-27 10:30` or `27/12/2026 10:30`).
+const GROUPED_DIGITS = /\d+(?:[ \t._/-]{1,3}\d+)+/gu;
 
 const BANK_OR_ID_LABELED =
-  /(?:(?:เลขที่บัญชี|เลขบัญชี|บัญชีธนาคาร|บัญชี|บช\.?|พร้อมเพย์|promptpay|บัตรประชาชน|เลขบัตรประชาชน|เลขบัตร|เลขประจำตัวประชาชน|เลขประจำตัว|เลขผู้เสียภาษี|เลขที่ผู้เสียภาษี|เลขภาษี|ทะเบียนนิติบุคคล|ธนาคาร|กสิกรไทย|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ออมสิน|ธ\.?ก\.?ส\.?|เกียรตินาคิน|ทรูมันนี่|\b(?:kbank|k-?bank|scb|bbl|ktb|bay|ttb|gsb|baac|uob|cimb|kkp|tisco|lhbank|ibank|truemoney|bank\s*account|account|acct|iban|a\/c|tax\s*id|citizen\s*id|national\s*id|id\s*card|card\s*(?:no\.?|number)?)\b)(?:[ \t]*(?:[:=#-]|ที่|เลขที่|เลข|หมายเลข|ธนาคาร|กสิกรไทย|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ออมสิน|ของลูกค้า|ของร้าน|ลูกค้า|ร้าน|คือ|no\.?|number)){0,3}[ \t]*)(\d(?:[ \t.-]{0,2}\d){7,24})(?!\d)/giu;
+  /(?:(?:เลขที่บัญชี|เลขบัญชี|บัญชีธนาคาร|บัญชี|บช\.?|พร้อมเพย์|promptpay|บัตรประชาชน|เลขบัตรประชาชน|เลขบัตร|เลขประจำตัวประชาชน|เลขประจำตัว|เลขผู้เสียภาษี|เลขที่ผู้เสียภาษี|เลขภาษี|ทะเบียนนิติบุคคล|ธนาคาร|กสิกรไทย|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ออมสิน|ธ\.?ก\.?ส\.?|เกียรตินาคิน|ทรูมันนี่|\b(?:kbank|k-?bank|scb|bbl|ktb|bay|ttb|gsb|baac|uob|cimb|kkp|tisco|lhbank|ibank|truemoney|bank\s*account|account|acct|iban|a\/c|tax\s*id|citizen\s*id|national\s*id|id\s*card|card\s*(?:no\.?|number)?)\b)(?:[ \t]*(?:[:=#-]|ที่|เลขที่|เลข|หมายเลข|ธนาคาร|กสิกรไทย|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ออมสิน|ของลูกค้า|ของร้าน|ลูกค้า|ร้าน|คือ|no\.?|number)){0,3}[ \t]*)(\d(?:[ \t._/-]{0,2}\d){7,24})(?!\d)/giu;
+
+const PASSPORT_LABELED =
+  /(?:(?:เลขที่พาสปอร์ต|เลขพาสปอร์ต|พาสปอร์ต|หนังสือเดินทาง|\bpassport(?:\s*(?:no\.?|number|id))?\b)(?:[ \t]*(?:[:=#-]|ที่|เลขที่|เลข|หมายเลข|ของลูกค้า|ลูกค้า|คือ|no\.?|number)){0,2}[ \t]*)([A-Za-z0-9](?:[ \t._/-]{0,2}[A-Za-z0-9]){5,19})(?=$|[\s.,;:!?()[\]"'”’\u0E00-\u0E7F])/giu;
 
 // ---- Order, invoice, receipt, slip, and parcel tracking numbers ----
 
@@ -505,7 +536,7 @@ const ID_KEY_VALUE =
 const SAFE_ID_KEY_VALUES: ReadonlySet<string> = new Set(["true", "false", "null", "none", "undefined", REDACTED]);
 
 const PASSWORD_PIN_OTP_LABELED =
-  /(?:(?:รหัสผ่าน|พาสเวิร์ด|พาสเวิด|รหัสลับ|รหัสเข้าเครื่อง|รหัสเข้าระบบ|รหัสปลดล็อ[คก]|รหัสไวไฟ|รหัส[ \t]*(?:otp|pin|พิน|เอทีเอ็ม|โอทีพี)|รหัสยืนยัน|รหัส(?=[ \t]*(?:[:=]|คือ))|\b(?:otp|pin(?:[ \t]*code)?|passcode|password|passwd|pwd)\b)(?:[ \t]*(?:[:=]|คือ|เป็น|is|was|are|ของร้าน|ของเครื่อง|ของลูกค้า|ไวไฟ|wi-?fi)){0,2}[ \t]*)(?:"([^"\n]{1,64})"|'([^'\n]{1,64})'|["']?([^\s"',;)}\]]{3,64}))/giu;
+  /(?:(?:รหัสผ่าน|พาสเวิร์ด|พาสเวิด|รหัสลับ|รหัสเข้าเครื่อง|รหัสเข้าระบบ|รหัสปลดล็อ[คก]|รหัสไวไฟ|รหัส[ \t]*(?:otp|pin|พิน|เอทีเอ็ม|โอทีพี)|รหัสยืนยัน|รหัส(?=[ \t]*(?:[:=]|คือ))|\b(?:otp|pin(?:[ \t]*code)?|passcode|password|passwd|pwd|cvv2?|cvc2?|csc)\b|\bpass(?=[ \t]*[:=]))(?:[ \t]*(?:[:=]|คือ|เป็น|is|was|are|ของร้าน|ของเครื่อง|ของลูกค้า|ไวไฟ|wi-?fi)){0,2}[ \t]*)(?:"([^"\n]{1,64})"|'([^'\n]{1,64})'|["']?([^\s"',;)}\]]{3,64}))/giu;
 
 const SAFE_PASSWORD_WORDS: ReadonlySet<string> = new Set([
   "ผิด",
@@ -544,7 +575,8 @@ const THAI_ADDR_SOI_ROAD =
 const THAI_ADDR_ADMIN =
   /(?:แขวง|เขต|ตำบล|ต\.|อำเภอ|อ\.|จังหวัด|จ\.)[ \t]*([\u0E00-\u0E7FA-Za-z-]{2,32}(?:[ \t]+[1-9]\d{4}(?!\d))?)/gu;
 
-const THAI_ADDR_BANGKOK_POSTAL = /(?:กรุงเทพมหานคร|กรุงเทพฯ|กรุงเทพ|กทม\.?)[ \t]*[1-9]\d{4}(?!\d)/gu;
+const THAI_ADDR_PROVINCE_POSTAL =
+  /(?:กรุงเทพมหานคร|กรุงเทพฯ|กรุงเทพ|กทม\.?|กระบี่|กาญจนบุรี|กาฬสินธุ์|กำแพงเพชร|ขอนแก่น|จันทบุรี|ฉะเชิงเทรา|ชลบุรี|ชัยนาท|ชัยภูมิ|ชุมพร|เชียงราย|เชียงใหม่|ตรัง|ตราด|ตาก|นครนายก|นครปฐม|นครพนม|นครราชสีมา|โคราช|นครศรีธรรมราช|นครสวรรค์|นนทบุรี|นราธิวาส|น่าน|บึงกาฬ|บุรีรัมย์|ปทุมธานี|ประจวบคีรีขันธ์|ปราจีนบุรี|ปัตตานี|พระนครศรีอยุธยา|อยุธยา|พะเยา|พังงา|พัทลุง|พิจิตร|พิษณุโลก|เพชรบุรี|เพชรบูรณ์|แพร่|ภูเก็ต|มหาสารคาม|มุกดาหาร|แม่ฮ่องสอน|ยโสธร|ยะลา|ร้อยเอ็ด|ระนอง|ระยอง|ราชบุรี|ลพบุรี|ลำปาง|ลำพูน|เลย|ศรีสะเกษ|สกลนคร|สงขลา|หาดใหญ่|สตูล|สมุทรปราการ|สมุทรสงคราม|สมุทรสาคร|สระแก้ว|สระบุรี|สิงห์บุรี|สุโขทัย|สุพรรณบุรี|สุราษฎร์ธานี|สุรินทร์|หนองคาย|หนองบัวลำภู|อ่างทอง|อำนาจเจริญ|อุดรธานี|อุตรดิตถ์|อุทัยธานี|อุบลราชธานี|\b(?:bangkok|chiang\s*mai|chiang\s*rai|phuket|chonburi|pattaya|nonthaburi|pathum\s*thani|samut\s*prakan|khon\s*kaen|nakhon\s*ratchasima|hat\s*yai|songkhla|udon\s*thani|surat\s*thani|rayong|ayutthaya|krabi)\b)[ \t]*[1-9]\d{4}(?!\d)/giu;
 
 const THAI_POSTAL_LABELED =
   /(?:รหัสไปรษณีย์|ไปรษณีย์|ปณ\.?|\b(?:postal|zip)(?:[ \t]*code)?\b)[ \t]*[:=]?[ \t]*([1-9]\d{4})(?!\d)/giu;
@@ -599,20 +631,21 @@ function matchCapturedValueSpans(
   return spans;
 }
 
-/** Whether a grouped digit run starts like a calendar date (`2026-12-27 10` or `27-12-2026 10`) followed by a time. */
+/** Whether a grouped digit run starts like a calendar date (`2026-12-27 10` or `27/12/2026 10`) followed by a time. */
 function isDateTimeGrouped(groups: readonly string[], raw: string, proj: string, end: number): boolean {
   if (groups.length === 4 && proj[end] === ":") {
     const [g0 = "", g1 = "", g2 = "", g3 = ""] = groups;
-    const isoDate = g0.length === 4 && g1.length === 2 && g2.length === 2 && g3.length <= 2 && raw.includes("-");
-    const dmyDate = g0.length <= 2 && g1.length <= 2 && g2.length === 4 && g3.length <= 2 && raw.includes("-");
+    const hasDateSep = raw.includes("-") || raw.includes("/");
+    const isoDate = g0.length === 4 && g1.length === 2 && g2.length === 2 && g3.length <= 2 && hasDateSep;
+    const dmyDate = g0.length <= 2 && g1.length <= 2 && g2.length === 4 && g3.length <= 2 && hasDateSep;
     if (isoDate || dmyDate) return true;
   }
   return false;
 }
 
 /**
- * Detects grouped numeric identifiers (10+ total digits across space/dash/dot-separated groups), redacting
- * Thai 13-digit IDs, bank accounts, cards, and unusual grouped digit sequences while preserving date/time strings.
+ * Detects grouped numeric identifiers (10+ total digits across space/dash/dot/underscore/slash-separated groups),
+ * redacting Thai 13-digit IDs, bank accounts, cards, and unusual grouped digit sequences while preserving date/time strings.
  */
 function matchGroupedNumericIds(proj: string): RedactSpan[] {
   const spans: RedactSpan[] = [];
@@ -624,7 +657,7 @@ function matchGroupedNumericIds(proj: string): RedactSpan[] {
     const end = start + raw.length;
     if (end < proj.length && /\d/u.test(proj[end]!)) continue;
 
-    const groups = raw.split(/[ \t.-]+/u);
+    const groups = raw.split(/[ \t._/-]+/u);
     if (groups.length < 2) continue;
     const totalDigits = groups.reduce((sum, g) => sum + g.length, 0);
     if (totalDigits < 10) continue;
@@ -639,11 +672,12 @@ function matchGroupedNumericIds(proj: string): RedactSpan[] {
 export function collectManutSpans(proj: string): RedactSpan[] {
   const spans: RedactSpan[] = [];
 
-  // 1. Phone numbers (+66, 0066, local 0 mobile & landline, slash-separated phones, labeled phones).
+  // 1. Phone numbers (+66, 0066, local 0 mobile & landline, slash/comma/underscore phones, labeled phones).
   spans.push(...matchPatternSpans(proj, [PHONE_INTL_MOBILE, PHONE_INTL_LANDLINE]));
   spans.push(...matchWithPrefixGuard(proj, PHONE_BARE_66_MOBILE, DIGIT_OR_LATIN));
   spans.push(...matchWithPrefixGuard(proj, PHONE_LOCAL_MOBILE_PAREN, DIGIT_OR_LATIN));
   spans.push(...matchWithPrefixGuard(proj, PHONE_LOCAL_MOBILE_SLASH, /[A-Za-z0-9/]/u));
+  spans.push(...matchWithPrefixGuard(proj, PHONE_LOCAL_MOBILE_COMMA, /[A-Za-z0-9/]/u));
   spans.push(...matchWithPrefixGuard(proj, PHONE_LOCAL_MOBILE, /[A-Za-z0-9/]/u));
   spans.push(
     ...matchWithPrefixGuard(proj, PHONE_LOCAL_LANDLINE_PAREN, DIGIT_OR_LATIN).filter(([s, e]) => {
@@ -663,12 +697,18 @@ export function collectManutSpans(proj: string): RedactSpan[] {
   // 2. Contiguous 10+ digit runs (unformatted phones, bank accounts, 13-digit IDs, cards, order IDs, letter-prefixed IDs).
   spans.push(...matchWithPrefixGuard(proj, LONG_DIGIT_RUN, /\d/u));
 
-  // 3. Grouped 10+ digit identifiers (Thai IDs, bank accounts, cards) and labeled bank/ID numbers.
+  // 3. Grouped 10+ digit identifiers (Thai IDs, bank accounts, cards), labeled bank/ID numbers, and passports.
   spans.push(...matchGroupedNumericIds(proj));
   spans.push(
     ...matchCapturedValueSpans(proj, BANK_OR_ID_LABELED, [1], (value) => {
       const digits = value.replace(/\D/gu, "");
       return digits.length >= 8 && digits.length <= 24 && !DATE_LIKE.test(value.trim());
+    }),
+  );
+  spans.push(
+    ...matchCapturedValueSpans(proj, PASSPORT_LABELED, [1], (value) => {
+      const digits = value.replace(/\D/gu, "");
+      return digits.length >= 4 && !DATE_LIKE.test(value.trim());
     }),
   );
 
@@ -703,10 +743,12 @@ export function collectManutSpans(proj: string): RedactSpan[] {
     }),
   );
   spans.push(
-    ...matchCapturedValueSpans(proj, LINE_ID_NATURAL, [1], (value) => {
+    ...matchCapturedValueSpans(proj, LINE_ID_NATURAL, [1], (value, matchStart, valueStart) => {
       const low = value.toLowerCase();
       if (low === REDACTED || SAFE_LINE_WORDS.has(low)) return false;
-      return value.startsWith("@") || /[\d._]/u.test(value);
+      if (value.startsWith("@") || /[\d._]/u.test(value)) return true;
+      const prefix = proj.slice(matchStart, valueStart).toLowerCase();
+      return /(?:ทักไลน์|แอดไลน์|คือ|\bis\b|my[ \t]+line|[:=])/u.test(prefix);
     }),
   );
 
@@ -747,16 +789,20 @@ export function collectManutSpans(proj: string): RedactSpan[] {
       if (proj.startsWith(REDACTED, valueStart)) return false;
       if (SAFE_PASSWORD_WORDS.has(value.toLowerCase())) return false;
       const labelSlice = proj.slice(matchStart, valueStart).toLowerCase();
-      const digitsOnlyLabel =
+      const cvvLabel =
+        labelSlice.includes("cvv") || labelSlice.includes("cvc") || labelSlice.includes("csc");
+      if (cvvLabel) {
+        return value.length >= 3 && value.length <= 4 && /^\d+$/u.test(value);
+      }
+      const codeLabel =
         labelSlice.includes("otp") ||
         labelSlice.includes("pin") ||
         labelSlice.includes("พิน") ||
         labelSlice.includes("โอทีพี") ||
         labelSlice.includes("เอทีเอ็ม") ||
         labelSlice.includes("รหัสยืนยัน");
-      if (digitsOnlyLabel) {
-        const digits = value.replace(/\D/gu, "");
-        return digits.length >= 4 && digits.length <= 12 && /^[\d-]+$/u.test(value);
+      if (codeLabel) {
+        return value.length >= 4 && value.length <= 12 && /^[A-Za-z0-9-]+$/u.test(value) && /\d/u.test(value);
       }
       return /[A-Za-z0-9!@#$%^&*_+=?-]/u.test(value);
     }),
@@ -797,7 +843,7 @@ export function collectManutSpans(proj: string): RedactSpan[] {
       return !SAFE_ADMIN_WORDS.has(value.trim());
     }),
   );
-  spans.push(...matchPatternSpans(proj, [THAI_ADDR_BANGKOK_POSTAL]));
+  spans.push(...matchPatternSpans(proj, [THAI_ADDR_PROVINCE_POSTAL]));
   spans.push(
     ...matchCapturedValueSpans(proj, THAI_POSTAL_LABELED, [1], (_v, _ms, valueStart) => {
       return !proj.startsWith(REDACTED, valueStart);
@@ -826,18 +872,23 @@ function runScrubPasses(working: string, terms: readonly KnownTerm[]): string {
   // Pass 1: run `@manut/mask-secrets` first.
   let scrubbed = maskSecretsPass(working);
 
-  // Pass 2: simultaneous union-span redaction so overlapping matches redact whole.
+  // Pass 2: simultaneous union-span redaction against the 1-to-1 projected string so fullwidth ASCII
+  // (`somchai＠example.com`, `ｓｋ－ｐｒｏｊ－...`, `ｅｙＪ...`, `ｈｔｔｐｓ：／／user：pass＠host`) cannot bypass.
   const proj = projectForMatching(scrubbed);
   const spans: RedactSpan[] = [
-    ...matchPatternSpans(scrubbed, [CREDENTIAL_URL, TOKEN_PREFIX, JWT, EMAIL]),
+    ...maskSpans(proj).map((span) => [span.from, span.to] as const),
+    ...matchPatternSpans(proj, [CREDENTIAL_URL, TOKEN_PREFIX, JWT, EMAIL]),
     ...matchKnownTerms(proj, terms),
     ...collectManutSpans(proj),
   ];
   scrubbed = redactSpans(scrubbed, spans);
 
   // Pass 3: T3 Code's URL query/hash, path (without letting `[redacted]/ชิ้น` wipe lines; known path prefixes
-  // already extended to end-of-line in `matchKnownTerms`), and long random run passes.
-  return redactLongRuns(redactPaths(stripUrlQueryAndHash(scrubbed), false));
+  // already extended to end-of-line in `matchKnownTerms`), and long random run passes against `projectForMatching`.
+  return redactLongRunsProjected(
+    redactPathsProjected(stripUrlQueryAndHashProjected(scrubbed, projectForMatching), false, projectForMatching),
+    projectForMatching,
+  );
 }
 
 /**

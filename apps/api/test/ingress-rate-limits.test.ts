@@ -136,13 +136,16 @@ describe("public ingress rate limits", () => {
     expect(counter.calls()).toBe(1);
   });
 
-  it("leaves health and unrelated methods outside the limits", async () => {
+  it("leaves health and unrelated methods outside the limits and wakes zero Durable Objects", async () => {
     const counter = fixture(async () => { throw new Error("must_not_limit"); });
-    expect((await send(new Request("https://test/v1/health"), counter.target)).status).toBe(200);
+    const health = await send(new Request("https://test/v1/health"), counter.target);
+    expect(health.status).toBe(200);
+    expect(((await health.json()) as { reports?: unknown }).reports).toBe("off");
     expect((await send(new Request("https://test/v1/auth/exchange"), counter.target)).status).toBe(404);
     expect((await send(new Request("https://test/v1/auth/email/code"), counter.target)).status).toBe(404);
     expect((await send(new Request("https://test/v1/outposts/heartbeat"), counter.target)).status).toBe(404);
     expect(counter.keys).toEqual([]);
+    expect(counter.calls()).toBe(0);
   });
 
   it("counts nothing for making a shop while sign-ups are closed, and wakes nothing", async () => {

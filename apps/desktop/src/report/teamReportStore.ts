@@ -101,6 +101,8 @@ interface InternalStore {
   waitingOffer: PendingReportOffer | null;
   activeCard: ActiveReportCard | null;
   generation: number;
+  /** Monotonic counter incremented solely on deliberate sign-out so an in-flight POST never writes back after sign-out. */
+  signOutGeneration: number;
 }
 
 const listeners = new Set<() => void>();
@@ -183,6 +185,7 @@ function initInternal(): InternalStore {
     waitingOffer: null,
     activeCard: null,
     generation: 0,
+    signOutGeneration: 0,
   };
 }
 
@@ -412,16 +415,18 @@ export function resetTeamReportStore(storage?: Storage): void {
     waitingOffer: null,
     activeCard: null,
     generation: store.generation + 1,
+    signOutGeneration: store.signOutGeneration + 1,
   };
   emit();
 }
 
 /**
  * Clears local copies of sent reports, waiting offers, and open cards on deliberate sign-out (`signOutClear.ts`).
- * Keeps the person's `"never"` preference intact (fail-closed) and resets server availability so the next session
- * re-probes `/v1/health`.
+ * Keeps the person's `"never"` preference intact (fail-closed), invalidates any in-flight report send write-back via
+ * `signOutGeneration`, and resets server availability so the next session re-probes `/v1/health`.
+ * Returns `false` if `localStorage.setItem` fails while clearing saved copies.
  */
-export function clearTeamReportsOnSignOut(): void {
+export function clearTeamReportsOnSignOut(): boolean {
   syncTeamReportsFromStorage();
   store.waitingOffer = null;
   store.activeCard = null;
@@ -433,12 +438,17 @@ export function clearTeamReportsOnSignOut(): void {
   store.probePromise = null;
   store.probeGeneration += 1;
   store.generation += 1;
+  store.signOutGeneration += 1;
+  let ok = true;
   if (!store.unsupportedVersion && store.local.sent.length > 0) {
     const nextLocal: ReportLocalState = { ...store.local, sent: [] };
-    saveToStorage(nextLocal);
-    store.local = nextLocal;
+    ok = saveToStorage(nextLocal);
+    if (ok) {
+      store.local = nextLocal;
+    }
   }
   emit();
+  return ok;
 }
 
 /** Updates preference (`"ask"` or `"never"`). Switching to `"never"` cancels waiting offers and open cards at once,
@@ -648,7 +658,7 @@ export async function defaultReportTransport(wireBody: string): Promise<ReportTr
     }
     if (status === 404) return { ok: false, error: "disabled" };
     if (status === 429) return { ok: false, error: "rate_limited" };
-    if (status === 502 || status === 503 || status === 504) return { ok: false, error: "unconfirmed" };
+    if (status === 500 || status === 502 || status === 503 || status === 504) return { ok: false, error: "unconfirmed" };
     return { ok: false, error: "failed" };
   } catch (err) {
     // If the Tauri shell explicitly proved nothing left this computer (`unsent`), report a clean failure;
@@ -683,14 +693,20 @@ export async function sendActiveTeamReport(
     return { ok: false, error: "failed" };
   }
   const gen = store.generation;
+  const startSignOutGen = store.signOutGeneration;
   store.activeCard = { ...store.activeCard, sending: true, error: null };
   emit();
 
   const result = await transport(wireBody);
   if (!result.ok) {
-    if (store.generation !== gen || !store.activeCard) return result;
+    if (store.signOutGeneration !== startSignOutGen || store.generation !== gen || !store.activeCard) return result;
     store.activeCard = { ...store.activeCard, sending: false, error: result.error };
     emit();
+    return result;
+  }
+
+  // Never write a signed-out person's report copy back to localStorage if deliberate sign-out ran while in flight.
+  if (store.signOutGeneration !== startSignOutGen) {
     return result;
   }
 

@@ -83,7 +83,8 @@ export function TeamReportsSettings() {
                 { value: "never", label: t("trp.pref.never") },
               ]}
               onChange={(value) => {
-                if (!setTeamReportPreference(value as ReportPreference)) throw new Error("save_failed");
+                // Empty message delegates to SavedRow's own localized failure copy instead of surfacing a raw code.
+                if (!setTeamReportPreference(value as ReportPreference)) throw new Error("");
               }}
               testId="team-report-pref"
             />

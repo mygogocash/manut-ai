@@ -299,7 +299,7 @@ describe("teamReportStore and TeamReportCard", () => {
     await sendActiveTeamReport(p.wire, p.report, async () => ({ ok: true, id: "rep_saved_1" }));
     expect(getTeamReportSnapshot().local.sent).toHaveLength(1);
 
-    // Failing localStorage.setItem on delete keeps the item intact and returns false.
+    // Failing localStorage.setItem on delete or sign-out returns false and does not falsely claim storage was cleared.
     const throwingWrite: Storage = {
       get length() { return storage.length; },
       clear: () => storage.clear(),
@@ -311,17 +311,54 @@ describe("teamReportStore and TeamReportCard", () => {
     Object.defineProperty(globalThis, "localStorage", { value: throwingWrite, configurable: true, writable: true });
     expect(deleteSentReportCopy("rep_saved_1")).toBe(false);
     expect(deleteAllSentReportCopies()).toBe(false);
+    expect(clearTeamReportsOnSignOut()).toBe(false);
     expect(getTeamReportSnapshot().local.sent).toHaveLength(1);
+    expect(getTeamReportSnapshot().available).toBe(false);
 
     // Restore writable storage, switch to "never", then sign out -> sent copies cleared, preference stays "never".
     Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true });
     expect(setTeamReportPreference("never")).toBe(true);
-    clearTeamReportsOnSignOut();
+    expect(clearTeamReportsOnSignOut()).toBe(true);
     expect(getTeamReportSnapshot().local.sent).toEqual([]);
     expect(getTeamReportSnapshot().local.preference).toBe("never");
     expect(getTeamReportSnapshot().available).toBe(false);
     expect(JSON.parse(storage.getItem(TEAM_REPORTS_STORAGE_KEY)!).sent).toEqual([]);
     expect(JSON.parse(storage.getItem(TEAM_REPORTS_STORAGE_KEY)!).preference).toBe("never");
+
+    // In-flight sendActiveTeamReport must NOT write the signed-out person's copy back to localStorage after sign-out.
+    enableConnectedReports();
+    expect(setTeamReportPreference("ask")).toBe(true);
+    openTeamReportCard({ happened: "in-flight during deliberate sign-out" });
+    const inFlightPayload = buildReportPayload(getTeamReportSnapshot().activeCard!.draft);
+    let resolveInFlight!: (res: { ok: true; id: string }) => void;
+    const pendingSend = sendActiveTeamReport(
+      inFlightPayload.wire,
+      inFlightPayload.report,
+      () => new Promise<{ ok: true; id: string }>((resolve) => { resolveInFlight = resolve; }),
+    );
+    expect(clearTeamReportsOnSignOut()).toBe(true);
+    resolveInFlight({ ok: true, id: "rep_inflight_after_signout" });
+    await pendingSend;
+    expect(getTeamReportSnapshot().local.sent).toEqual([]);
+    const persisted = storage.getItem(TEAM_REPORTS_STORAGE_KEY);
+    expect(persisted ? JSON.parse(persisted).sent : []).toEqual([]);
+  });
+
+  it("maps HTTP 500 on POST /v1/reports to unconfirmed so retry stays safe", async () => {
+    enableConnectedReports();
+    openTeamReportCard({ happened: "http 500 response" });
+    const payload = buildReportPayload(getTeamReportSnapshot().activeCard!.draft);
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn<typeof fetch>(async () =>
+      new Response(JSON.stringify({ error: "storage_failed" }), { status: 500 }),
+    );
+    try {
+      const res = await sendActiveTeamReport(payload.wire, payload.report);
+      expect(res).toEqual({ ok: false, error: "unconfirmed" });
+      expect(getTeamReportSnapshot().activeCard?.error).toBe("unconfirmed");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
   it("reports failed=true from loadRuntimeKnownNames when any workspace read rejects", async () => {

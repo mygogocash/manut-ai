@@ -48,7 +48,7 @@ export const trp: Record<keyof typeof en, string> = {
     "点击发送前请逐字检查上方框中的内容。之后删除本机副本不会删除已发送的内容。",
   "trp.card.redacted": "已从下方文本中移除私密信息。",
   "trp.card.loadingNames": "正在检查发送前需要移除的工作区名称...",
-  "trp.card.namesFailed": "未能加载全部工作区名称以自动移除，请在点击发送前仔细检查预览内容。",
+  "trp.card.namesFailed": "无法加载用于自动移除的工作区名称，在重试成功前将暂停发送。",
   "trp.card.namesRetry": "重试",
   "trp.card.truncated": "已知名称过多，无法安全检查，已暂停发送此报告。",
   "trp.card.send": "发送",

@@ -39,7 +39,8 @@ const COUNTS_KEY = "reports:counts";
 const ITEM_PREFIX = "reports:item:";
 const DEDUP_PREFIX = "reports:dedup:";
 /** How long a client submission id (`reportId`) is remembered to deduplicate retries after a lost response (24 hours). */
-const DEDUP_RETENTION_MS = 24 * 60 * 60 * 1000;
+/** Retention window for per-submission deduplication keys (`reports:dedup:*`, 24 hours). */
+export const DEDUP_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 interface DedupRecord {
   readonly id: string;
@@ -228,24 +229,36 @@ export async function pruneExpiredReportTexts(storage: DurableObjectStorage, now
   return pruned;
 }
 
-/** Removes expired per-submission deduplication keys (`reports:dedup:*`) in a bounded sweep. */
+/** Removes expired per-submission deduplication keys (`reports:dedup:*`) across paginated batches (bounded). */
 async function pruneExpiredDedupKeys(storage: DurableObjectStorage, nowMs: number): Promise<void> {
-  const batch = await storage.list<DedupRecord>({ prefix: DEDUP_PREFIX, limit: 128 });
-  if (batch.size === 0) return;
-  const expired: string[] = [];
-  for (const [key, value] of batch) {
-    if (
-      !value ||
-      typeof value !== "object" ||
-      typeof value.receivedAtMs !== "number" ||
-      !Number.isFinite(value.receivedAtMs) ||
-      nowMs >= value.receivedAtMs + DEDUP_RETENTION_MS
-    ) {
-      expired.push(key);
+  const MAX_PAGES = 16;
+  let startAfter: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const batch = await storage.list<DedupRecord>({
+      prefix: DEDUP_PREFIX,
+      limit: 128,
+      ...(startAfter ? { startAfter } : {}),
+    });
+    if (batch.size === 0) break;
+    const expired: string[] = [];
+    let lastKey: string | undefined;
+    for (const [key, value] of batch) {
+      lastKey = key;
+      if (
+        !value ||
+        typeof value !== "object" ||
+        typeof value.receivedAtMs !== "number" ||
+        !Number.isFinite(value.receivedAtMs) ||
+        nowMs >= value.receivedAtMs + DEDUP_RETENTION_MS
+      ) {
+        expired.push(key);
+      }
     }
-  }
-  if (expired.length > 0) {
-    await storage.delete(expired);
+    if (expired.length > 0) {
+      await storage.delete(expired);
+    }
+    if (batch.size < 128 || !lastKey) break;
+    startAfter = lastKey;
   }
 }
 
@@ -253,9 +266,11 @@ async function pruneExpiredDedupKeys(storage: DurableObjectStorage, nowMs: numbe
 async function enforceStoredTextCap(storage: DurableObjectStorage, latestSeq: number): Promise<void> {
   if (latestSeq <= MAX_STORED_REPORT_TEXTS) return;
   const cutoffKey = itemKey(latestSeq - MAX_STORED_REPORT_TEXTS + 1);
-  const old = await storage.list({ prefix: ITEM_PREFIX, end: cutoffKey, limit: 128 });
-  if (old.size > 0) {
+  for (let page = 0; page < 16; page += 1) {
+    const old = await storage.list({ prefix: ITEM_PREFIX, end: cutoffKey, limit: 128 });
+    if (old.size === 0) break;
     await storage.delete([...old.keys()]);
+    if (old.size < 128) break;
   }
 }
 
@@ -295,12 +310,20 @@ export async function reportsAuthRoute(
 
     let id = "";
     let duplicate = false;
+    let committedSeq = 0;
     try {
       const result = await storage.transaction(async (txn) => {
         const dedupKey = isValidReportId(clean.reportId) ? `${DEDUP_PREFIX}${clean.reportId}` : null;
         if (dedupKey) {
           const existing = await txn.get<DedupRecord>(dedupKey);
-          if (existing && typeof existing.id === "string" && existing.id) {
+          if (
+            existing &&
+            typeof existing.id === "string" &&
+            existing.id &&
+            typeof existing.receivedAtMs === "number" &&
+            Number.isFinite(existing.receivedAtMs) &&
+            nowMs < existing.receivedAtMs + DEDUP_RETENTION_MS
+          ) {
             return { limited: false as const, duplicate: true as const, id: existing.id, seq: 0 };
           }
         }
@@ -351,13 +374,20 @@ export async function reportsAuthRoute(
       }
       id = result.id;
       duplicate = result.duplicate;
-      if (!duplicate) {
-        await enforceStoredTextCap(storage, result.seq);
-      }
+      committedSeq = result.seq;
     } catch (error) {
       const msg = error instanceof Error ? error.message : "";
       if (msg.includes("unsupported_")) return noStoreJson({ error: "unsupported_version" }, 409);
       return noStoreJson({ error: "storage_failed" }, 500);
+    }
+
+    // Best-effort post-commit trim: never turn an already-persisted report into a 500 error.
+    if (!duplicate && committedSeq > MAX_STORED_REPORT_TEXTS) {
+      try {
+        await enforceStoredTextCap(storage, committedSeq);
+      } catch {
+        // Next submission or scheduled prune retries trimming safely.
+      }
     }
 
     return noStoreJson({ ok: true, id }, duplicate ? 200 : 201);

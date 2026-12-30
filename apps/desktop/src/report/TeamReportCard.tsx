@@ -191,8 +191,8 @@ function TeamReportDialog({
     };
   }, []);
 
-  // Hold Send while known workspace names are still loading so a fast press cannot beat automatic redaction.
-  const canSend = !card.sending && !card.sent && !payload.namesTruncated && namesState !== "loading";
+  // Hold Send until known workspace names have loaded cleanly so nothing leaves without automatic workspace-name checks.
+  const canSend = !card.sending && !card.sent && !payload.namesTruncated && namesState === "ready";
 
   useEffect(() => {
     if (card.sent) {

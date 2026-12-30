@@ -918,12 +918,11 @@ export default {
     const adminDenial = adminGate(request, url.pathname, env, ctx);
     if (adminDenial) return adminDenial;
 
-    // Health carries no task data and stays public. It also says whether the relay is switched on, which anyone can
-    // already learn from a relay route's 503: the desktop's page cannot read that answer from a socket, and asks here
-    // before dialling again (apps/desktop/src/remote/link.ts). While the relay is on and its push key is set, it also
-    // offers the key's public half (`webPush`), which a paired phone subscribes with (item 78d): a public key, by design.
+    // Health carries no task data and stays public. It reads static Worker env vars only (zero Durable Object
+    // calls) so unauthenticated health checks can never wake or saturate the global "auth" Durable Object.
+    // It reports whether the relay is switched on (which anyone can already learn from a relay route's 503),
+    // its public webPush key when on, whether APNs, hooks, and optional problem reports are configured on.
     if (request.method === "GET" && url.pathname === "/v1/health") {
-      const currentFlags = await featureFlags(env);
       return json({
         ok: true,
         service: "manut-api",
@@ -933,8 +932,9 @@ export default {
         apns: relayEnabled(env) && apnsConfig(env) !== null ? "on" : "off",
         // Whether webhook addresses are taken (item 109): both switches on. Anyone could learn it from the route itself.
         hooks: hooksEnabled(env) ? "on" : "off",
-        // Whether optional problem reports are accepted (item 402): off by default so the app hides the feature while off.
-        reports: currentFlags.reports ? "on" : "off",
+        // Static env readiness for optional problem reports (item 402): off by default (REPORTS_ENABLED unset everywhere),
+        // zero Durable Object calls. Runtime kill-switch toggling on POST /v1/reports remains via PUT /v1/admin/flags.
+        reports: env.REPORTS_ENABLED === "1" ? "on" : "off",
         families: [
           "tasks",
           "work",

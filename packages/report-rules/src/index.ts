@@ -28,6 +28,8 @@ export {
 
 export {
   collectManutSpans,
+  isAstralInvisiblePair,
+  isInvisibleOrControl,
   isSafeErrorCode,
   MAX_ERROR_CODE_CHARS,
   MAX_KNOWN_VALUE_CHARS,

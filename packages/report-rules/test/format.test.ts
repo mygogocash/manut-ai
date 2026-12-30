@@ -274,27 +274,82 @@ describe("versioned wire format and strict validation", () => {
       });
     }
 
-    // Disallowed control / bidi / CR / soft-hyphen / lone-surrogate / Unicode Tag (U+E0000..U+E007F) chars refused.
-    const tagHidden = `visible${String.fromCodePoint(0xe0001, 0xe0041, 0xe007f)}text`;
-    const vsSupp = `visible${String.fromCodePoint(0xe0100)}text`;
-    expect(scrubReportText(tagHidden).text).toBe("visibletext");
-    expect(scrubReportText(vsSupp).text).toBe("visibletext");
-    for (const badText of [
-      "bad\u202Etext",
-      "bad\rtext",
-      "bad\u00ADtext",
-      "bad\u2060text",
-      "bad\uD800text",
-      "bad\uDC00text",
-      tagHidden,
-      vsSupp,
-    ]) {
+    // Every boundary range in packages/mask-secrets/src/secrets.json's "hidden" table must be both stripped by
+    // scrubReportText and rejected by parseReport (`invalid_text`).
+    const secretsConfig = JSON.parse(
+      readFileSync(fileURLToPath(new URL("../../mask-secrets/src/secrets.json", import.meta.url)), "utf8"),
+    ) as { hidden: [string, string][] };
+    for (const [loHex, hiHex] of secretsConfig.hidden) {
+      for (const hex of loHex === hiHex ? [loHex] : [loHex, hiHex]) {
+        const cp = Number.parseInt(hex, 16);
+        const ch = String.fromCodePoint(cp);
+        expect(scrubReportText(`a${ch}b`).text, `U+${hex}`).toBe("ab");
+        expect(parseReport(validReport({ happened: `a${ch}b` })), `U+${hex}`).toEqual({
+          ok: false,
+          error: "invalid_text",
+          field: "happened",
+        });
+      }
+    }
+    // Lone surrogates and CR are also refused on the wire.
+    for (const badText of ["bad\rtext", "bad\uD800text", "bad\uDC00text"]) {
       expect(parseReport(validReport({ happened: badText })), JSON.stringify(badText)).toEqual({
         ok: false,
         error: "invalid_text",
         field: "happened",
       });
     }
+
+    // Fullwidth ASCII bypasses (email, API tokens incl. AQ. keys, JWT, credential URLs, paths, query strings, long runs).
+    const toFullwidth = (s: string) =>
+      Array.from(s, (ch) => {
+        const c = ch.charCodeAt(0);
+        return c >= 0x21 && c <= 0x7e ? String.fromCharCode(c + 0xfee0) : ch;
+      }).join("");
+    const fwEmail = "somchai\uFF20example.com";
+    expect(scrubReportText(fwEmail).text).toBe("[redacted]");
+    expect(scrubReportText(toFullwidth("somchai@example.com")).text).toBe("[redacted]");
+    const fakeSk = "sk" + "-proj-" + "AbCdEfGhIjKlMnOpQrStUvWx";
+    expect(scrubReportText(toFullwidth(fakeSk)).text).toBe("[redacted]");
+    const fakeAq = "A" + "Q." + "AbCdEfGhIjKlMnOp.QrSt1234";
+    expect(scrubReportText(fakeAq).text).toBe("[redacted]");
+    expect(scrubReportText(toFullwidth(fakeAq)).text).toBe("[redacted]");
+    const fakeJwt = "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0NSJ9." + "signaturepart123456";
+    expect(scrubReportText(toFullwidth(fakeJwt)).text).toBe("[redacted]");
+    expect(scrubReportText(toFullwidth("https://alice:topsecret@api.example.com/v1")).text).toBe("[redacted]");
+    expect(scrubReportText(toFullwidth("/Users/owner/secret.txt")).text).toBe("[redacted]");
+    expect(scrubReportText("https://example.com/hook\uFF1Ftoken=secret123").text).toBe("https://example.com/hook?[redacted]");
+    expect(scrubReportText(toFullwidth("a9K2mP7qR4xT8vW1zB5nL3cD6fG0hJ2y")).text).toBe("[redacted]");
+
+    // Thai/PII delimiter, LINE, passport/CVV/OTP, province+postal, non-http URL query, and honorific coverage.
+    for (const [sample, leak] of [
+      ["โทร 081/234-5678", "234"],
+      ["โทร 081_234_5678", "234"],
+      ["โทร 081,234,5678", "234"],
+      ["เลขบัตร 1_1004_00123_45_6", "1004"],
+      ["เลขบัตร 1/1004/00123/45/6", "1004"],
+      ["ทักไลน์ somchai ได้เลย", "somchai"],
+      ["ไลน์คือ somchai", "somchai"],
+      ["line is somchai", "somchai"],
+      ["passport AA1234567", "AA1234567"],
+      ["พาสปอร์ต AB987654", "AB987654"],
+      ["cvv 419", "419"],
+      ["cvc 882", "882"],
+      ["pass: MyShopSecret99", "MyShopSecret99"],
+      ["OTP: A9K2M1", "A9K2M1"],
+      ["รหัสยืนยัน AB1234", "AB1234"],
+      ["ส่งไป เชียงใหม่ 50000", "50000"],
+      ["ws://relay.example.com/live?token=secret1", "secret1"],
+      ["wss://relay.example.com/live#secret2", "secret2"],
+      ["ftp://files.example.com/a?key=secret3", "secret3"],
+      ["example.com/api?api_key=secret4", "secret4"],
+    ] as const) {
+      expect(scrubReportText(sample).text, sample).not.toContain(leak);
+    }
+    // Honorific stripping expands bare names for known people/customers.
+    expect(scrubReportText("หมวยและตี๋ถามเรื่องบิล", { customers: ["เจ๊หมวย", "เฮียตี๋", "ดร.วิชัย", "ด.ช.นนท์"] }).text).toBe(
+      "[redacted]และ[redacted]ถามเรื่องบิล",
+    );
 
     // Raw JSON body limit: 4096 bytes accepted (with harmless whitespace), 4097 bytes refused BEFORE JSON.parse.
     const base = serializeReport(validReport());

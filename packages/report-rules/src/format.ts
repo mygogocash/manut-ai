@@ -15,6 +15,7 @@ import {
 } from "./lists";
 import {
   isAstralInvisiblePair,
+  isInvisibleOrControl,
   isSafeErrorCode,
   MAX_ERROR_CODE_CHARS,
   scrubErrorCode,
@@ -146,22 +147,7 @@ function hasDisallowedWireChars(text: string): boolean {
       return true;
     }
     if (code >= 0xdc00 && code <= 0xdfff) return true;
-    if (
-      (code >= 0x0000 && code <= 0x0008) ||
-      (code >= 0x000b && code <= 0x001f) ||
-      code === 0x007f ||
-      code === 0x00ad ||
-      code === 0x034f ||
-      code === 0x061c ||
-      code === 0x180e ||
-      (code >= 0x200b && code <= 0x200f) ||
-      (code >= 0x202a && code <= 0x202e) ||
-      code === 0x2060 ||
-      (code >= 0x2066 && code <= 0x2069) ||
-      code === 0x3164 ||
-      (code >= 0xfe00 && code <= 0xfe0f) ||
-      code === 0xfeff
-    ) {
+    if (code === 0x000d || isInvisibleOrControl(code)) {
       return true;
     }
   }

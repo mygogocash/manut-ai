@@ -17,13 +17,16 @@ export type RedactSpan = readonly [start: number, end: number];
 export const escapeRegExp = (value: string): string => value.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
 export const TOKEN_PREFIX =
-  /\b(?:sk-|sk_live_|pk_live_|rk_live_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xapp-|npm_|hf_|AIza|AKIA|ASIA)[A-Za-z0-9_-]{8,}/gu;
+  /\b(?:AQ\.[A-Za-z0-9_.-]{8,}|(?:sk-|sk_(?:live|test)_|pk_(?:live|test)_|rk_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xapp-|npm_|hf_|re_|lin_api_|cfut_|AIza|AKIA|ASIA)[A-Za-z0-9_-]{8,})/gu;
 export const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/gu;
 export const CREDENTIAL_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@\S+/giu;
 export const EMAIL = /[A-Za-z0-9.!#$%&'*+=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gu;
 
 // A URL's query and fragment can name a project, a user or a token, so only the address stays.
-const URL_QUERY_OR_HASH = /(\bhttps?:\/\/[^\s?#]+)[?#][^\s"`<>]*/giu;
+const URL_QUERY_OR_HASH = /(\b(?:https?|wss?|ftp):\/\/[^\s?#]+)[?#][^\s"`<>]*/giu;
+// Scheme-less host/path URLs carrying query or fragment tokens (`example.com/api?api_key=secret`).
+const SCHEMELESS_URL_QUERY_OR_HASH =
+  /(\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)+\/[^\s?#]*)[?#][^\s"`<>]*/giu;
 // The same for an address that a known value already replaced.
 const REDACTED_URL_QUERY_OR_HASH = /(\[redacted\])[?#][^\s"`<>]+/gu;
 
@@ -134,40 +137,115 @@ function matchKnownWordSpans(text: string, values: readonly string[]): RedactSpa
   return spans;
 }
 
+type TextReplacement = readonly [start: number, end: number, replacement: string];
+
+function applyReplacements(text: string, edits: readonly TextReplacement[]): string {
+  if (edits.length === 0) return text;
+  const sorted = [...edits].sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  let result = "";
+  let at = 0;
+  for (const [start, end, replacement] of sorted) {
+    if (end < start || start < at) continue;
+    result += `${text.slice(at, start)}${replacement}`;
+    at = end;
+  }
+  return result + text.slice(at);
+}
+
+const IDENTITY_PROJECT = (value: string): string => value;
+
+/**
+ * Strips URL query strings and fragments (including `ws://`, `wss://`, `ftp://`, scheme-less URLs, and after a
+ * redacted URL prefix), optionally matching against a 1-to-1 length-preserving projection (for fullwidth ASCII).
+ */
+export function stripUrlQueryAndHashProjected(
+  text: string,
+  project: (value: string) => string = IDENTITY_PROJECT,
+): string {
+  let current = text;
+
+  const proj1 = project(current);
+  const schemeEdits: TextReplacement[] = [];
+  for (const match of proj1.matchAll(URL_QUERY_OR_HASH)) {
+    const start = match.index;
+    const prefix = match[1];
+    if (start === undefined || !prefix) continue;
+    schemeEdits.push([start + prefix.length, start + match[0].length, `?${REDACTED}`]);
+  }
+  current = applyReplacements(current, schemeEdits);
+
+  const proj2 = project(current);
+  const bareEdits: TextReplacement[] = [];
+  for (const match of proj2.matchAll(SCHEMELESS_URL_QUERY_OR_HASH)) {
+    const start = match.index;
+    const prefix = match[1];
+    if (start === undefined || !prefix) continue;
+    if (start >= 3 && proj2.slice(start - 3, start) === "://") continue;
+    if (start > 0 && /[A-Za-z0-9_@/-]/u.test(proj2[start - 1]!)) continue;
+    const qStart = start + prefix.length;
+    const qEnd = start + match[0].length;
+    if (proj2.slice(qStart, qEnd) === `?${REDACTED}`) continue;
+    bareEdits.push([qStart, qEnd, `?${REDACTED}`]);
+  }
+  current = applyReplacements(current, bareEdits);
+
+  const proj3 = project(current);
+  const redactedEdits: TextReplacement[] = [];
+  for (const match of proj3.matchAll(REDACTED_URL_QUERY_OR_HASH)) {
+    const start = match.index;
+    const prefix = match[1];
+    if (start === undefined || !prefix) continue;
+    redactedEdits.push([start + prefix.length, start + match[0].length, ""]);
+  }
+  return applyReplacements(current, redactedEdits);
+}
+
 /** Strips URL query strings and fragments (including after a redacted URL prefix). */
 export function stripUrlQueryAndHash(text: string): string {
-  return text
-    .replaceAll(URL_QUERY_OR_HASH, `$1?${REDACTED}`)
-    .replaceAll(REDACTED_URL_QUERY_OR_HASH, "$1");
+  return stripUrlQueryAndHashProjected(text, IDENTITY_PROJECT);
 }
 
 /**
- * Replaces quoted paths and unquoted paths to end-of-line without RegExp lookbehind.
- * When `includeRedactedPrefix` is false, `[redacted]/...` is not treated as a path start (so a redacted
- * amount like `[redacted]/ชิ้น` does not wipe the rest of the line).
+ * Replaces quoted paths and unquoted paths to end-of-line without RegExp lookbehind, matching against a 1-to-1
+ * length-preserving projection so fullwidth ASCII paths cannot bypass redaction.
  */
-export function redactPaths(text: string, includeRedactedPrefix = true): string {
+export function redactPathsProjected(
+  text: string,
+  includeRedactedPrefix = true,
+  project: (value: string) => string = IDENTITY_PROJECT,
+): string {
   const quoted = includeRedactedPrefix ? QUOTED_PATH_WITH_REDACTED : QUOTED_PATH_WITHOUT_REDACTED;
   const triggers = includeRedactedPrefix ? PATH_TRIGGERS_ALL : PATH_TRIGGERS_BASE;
-  const withQuoted = text.replaceAll(quoted, (m) => `${m[0]}${REDACTED}${m[0]}`);
+
+  const proj1 = project(text);
+  const quotedEdits: TextReplacement[] = [];
+  for (const match of proj1.matchAll(quoted)) {
+    const start = match.index;
+    if (start === undefined || match[0].length < 2) continue;
+    quotedEdits.push([start + 1, start + match[0].length - 1, REDACTED]);
+  }
+  const withQuoted = applyReplacements(text, quotedEdits);
+
   const lines = withQuoted.split("\n");
+  const projLines = project(withQuoted).split("\n");
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
+    const projLine = projLines[i] ?? line;
     let earliest = -1;
     for (const { re, forbidBefore } of triggers) {
       re.lastIndex = 0;
-      let match: RegExpExecArray | null = re.exec(line);
+      let match: RegExpExecArray | null = re.exec(projLine);
       while (match !== null) {
         const at = match.index;
         if (earliest !== -1 && at >= earliest) break;
-        const ok = forbidBefore === null || at === 0 || !forbidBefore.test(line[at - 1]!);
+        const ok = forbidBefore === null || at === 0 || !forbidBefore.test(projLine[at - 1]!);
         if (ok) {
           earliest = at;
           break;
         }
         // Advance past the rejected start by one character so a valid path later on the same line is still found.
         re.lastIndex = at + 1;
-        match = re.exec(line);
+        match = re.exec(projLine);
       }
     }
     if (earliest !== -1) {
@@ -177,11 +255,36 @@ export function redactPaths(text: string, includeRedactedPrefix = true): string 
   return lines.join("\n");
 }
 
+/**
+ * Replaces quoted paths and unquoted paths to end-of-line without RegExp lookbehind.
+ * When `includeRedactedPrefix` is false, `[redacted]/...` is not treated as a path start (so a redacted
+ * amount like `[redacted]/ชิ้น` does not wipe the rest of the line).
+ */
+export function redactPaths(text: string, includeRedactedPrefix = true): string {
+  return redactPathsProjected(text, includeRedactedPrefix, IDENTITY_PROJECT);
+}
+
+/** Redacts long runs of 32+ characters matched against a 1-to-1 length-preserving projection. */
+export function redactLongRunsProjected(
+  text: string,
+  project: (value: string) => string = IDENTITY_PROJECT,
+): string {
+  const proj = project(text);
+  const spans: RedactSpan[] = [];
+  for (const match of proj.matchAll(LONG_RUN)) {
+    const start = match.index;
+    const run = match[0];
+    if (start === undefined) continue;
+    if (run.length >= 32 && (run.includes(REDACTED) || looksRandom(run))) {
+      spans.push([start, start + run.length]);
+    }
+  }
+  return redactSpans(text, spans);
+}
+
 /** Redacts long runs of 32+ characters that either contain a prior redaction or look high-entropy random. */
 export function redactLongRuns(text: string): string {
-  return text.replaceAll(LONG_RUN, (run) =>
-    run.length >= 32 && (run.includes(REDACTED) || looksRandom(run)) ? REDACTED : run,
-  );
+  return redactLongRunsProjected(text, IDENTITY_PROJECT);
 }
 
 /**

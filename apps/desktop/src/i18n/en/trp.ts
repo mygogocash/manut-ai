@@ -47,7 +47,7 @@ export const trp = {
   "trp.card.redacted": "Private details were removed from the text below.",
   "trp.card.loadingNames": "Checking workspace names to remove before sending...",
   "trp.card.namesFailed":
-    "Could not load all workspace names for automatic removal. Review the preview carefully before you press Send.",
+    "Could not load workspace names for automatic removal. Sending is paused until you try again.",
   "trp.card.namesRetry": "Try again",
   "trp.card.truncated": "Too many known names to check safely. Sending is paused for this report.",
   "trp.card.send": "Send",
