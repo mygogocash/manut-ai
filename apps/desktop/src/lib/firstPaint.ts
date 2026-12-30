@@ -42,6 +42,7 @@ interface ListState {
   tops: Map<string, number>;
   scope: string;
   width: number;
+  elWidth: number;
 }
 
 interface ActiveSlide {
@@ -158,6 +159,7 @@ export function flip(): void {
     const keys = items.map((c) => c.dataset.flip!).join("\u0000");
     const scope = el.dataset.flipScope ?? "";
     const was = lists.get(el);
+    const elWidth = Math.round(el.getBoundingClientRect().width);
 
     if (still) {
       // With reduced motion on, stop any running slide immediately and record the resting layout tops.
@@ -166,12 +168,12 @@ export function flip(): void {
       const base = el.getBoundingClientRect().top;
       const tops = new Map<string, number>();
       for (const c of items) tops.set(c.dataset.flip!, c.getBoundingClientRect().top - base);
-      lists.set(el, { keys, tops, scope, width: innerWidth });
+      lists.set(el, { keys, tops, scope, width: innerWidth, elWidth });
       continue;
     }
 
     // Unrelated DOM mutations outside this list must not cancel or re-measure slides already in flight.
-    if (was && was.keys === keys && was.scope === scope && was.width === innerWidth) continue;
+    if (was && was.keys === keys && was.scope === scope && was.width === innerWidth && was.elWidth === elWidth) continue;
 
     // Read each sliding row's painted top while its slide is still active, then stop its slide and read where it rests.
     // The difference is the exact in-flight offset, so a second remove or an undo starts smoothly from where each row is now.
@@ -210,9 +212,9 @@ export function flip(): void {
       if (visual !== undefined) inFlight.set(k, visual - restTop);
     }
 
-    lists.set(el, { keys, tops, scope, width: innerWidth });
-    // A new scope is another list; a different window width reflowed everything.
-    if (!was || was.scope !== scope || was.width !== innerWidth) continue;
+    lists.set(el, { keys, tops, scope, width: innerWidth, elWidth });
+    // A new scope is another list; a different window or container width reflowed everything.
+    if (!was || was.scope !== scope || was.width !== innerWidth || was.elWidth !== elWidth) continue;
 
     // Move tokens from motion.css (--move-move 360ms, --spring-move with no overshoot).
     const duration = ms(token("--move-move", "360ms"), 360);

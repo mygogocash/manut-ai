@@ -116,10 +116,17 @@ function areasOfPath(path) {
   if (path.startsWith(".claude/skills/lead-merge/scripts/")) return only("desktop");
   if (path.startsWith(".github/") || path.startsWith(".claude/") || path.startsWith(".vscode/") ||
       [".gitignore", ".gitattributes", ".editorconfig", "LICENSE", "NOTICE"].includes(path)) return flags(false);
-  // The one masker's package reaches the shell too: mask.rs reads its patterns and its table of cases with include_str!.
-  // So does approval-core's one case file: session_core/asks.rs reads it with include_str!. Its rules and tests reach
-  // the shell only through that file, which the package's own job fails on when it is not current (item 215).
-  if (path.startsWith("packages/mask-secrets/") || path === "packages/approval-core/test/cases.json") {
+  // Packages whose data or test tables are compiled into the desktop shell with include_str!:
+  // - packages/mask-secrets (src-tauri/src/mask.rs)
+  // - packages/step-risk (src-tauri/src/computer/risk.rs)
+  // - packages/connection-catalog (src-tauri/src/connections/catalog.rs)
+  // - packages/approval-core/test/cases.json (src-tauri/src/session_core/asks.rs)
+  if (
+    path.startsWith("packages/mask-secrets/") ||
+    path.startsWith("packages/step-risk/") ||
+    path.startsWith("packages/connection-catalog/") ||
+    path === "packages/approval-core/test/cases.json"
+  ) {
     return only("typecheck", "packages", "api", "web", "phones", "desktop", "e2e", "rust");
   }
   // The shared mobile views (item 335b) reach only the iPhone app and the web's `/app/`: the desktop never imports them

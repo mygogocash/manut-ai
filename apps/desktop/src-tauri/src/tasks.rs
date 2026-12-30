@@ -896,9 +896,26 @@ fn run_until_bytes(exe: &Path, argv: &[String], keep: bool, inherited: &[(&str, 
     Ok(RanBytes { code, out: to.join().unwrap_or_default(), err: te.join().unwrap_or_default() })
 }
 
-/// The last non-empty line of an error answer, short, with anything token-like masked.
+/// The primary error line (`fatal:` or `error:`) of an error answer, falling back to the last non-empty line,
+/// short, with anything token-like masked. Multi-line git stderr often appends trailing `hint:` advice after
+/// the `fatal:`/`error:` line, so preferring that line keeps the real failure intact.
 pub fn error_line(err: &str) -> String {
-    let line = err.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("");
+    let lines: Vec<&str> = err.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let line = lines
+        .iter()
+        .copied()
+        .find(|l| {
+            let lower = l.to_ascii_lowercase();
+            lower.starts_with("fatal:") || lower.starts_with("error:")
+        })
+        .or_else(|| {
+            lines.iter().copied().find(|l| {
+                let lower = l.to_ascii_lowercase();
+                lower.contains("fatal:") || lower.contains("error:")
+            })
+        })
+        .or_else(|| lines.last().copied())
+        .unwrap_or("");
     one_line(mask_secrets(line), 200)
 }
 
@@ -1280,6 +1297,31 @@ mod tests {
         assert_eq!(error_line(&format!("failure credential={fake}")), "failure credential=••••");
         assert_eq!(error_line(&format!("bad token ({fake}), retry")), "bad token (••••), retry");
         assert_eq!(error_line(""), "");
+    }
+
+    #[test]
+    fn error_line_prefers_fatal_or_error_over_trailing_git_hints() {
+        let git_lock = "\
+fatal: Unable to create '/tmp/repo/.git/refs/heads/kit/x.lock': File exists.
+
+Another git process seems to be running in this repository, e.g.
+an editor opened by 'git commit'. Please make sure all processes
+are terminated then try again. If it still fails, a git process
+may have crashed in this repository earlier:
+remove the file manually to continue.
+";
+        assert_eq!(
+            error_line(git_lock),
+            "fatal: Unable to create '/tmp/repo/.git/refs/heads/kit/x.lock': File exists."
+        );
+
+        let git_err = "error: failed to push some refs to 'origin'\nhint: Updates were rejected because the tip of your current branch is behind\nhint: its remote counterpart.\n";
+        assert_eq!(error_line(git_err), "error: failed to push some refs to 'origin'");
+
+        let masked = format!("fatal: authentication failed for https://user:ghp_{}@example.com/repo.git\nhint: check credentials\n", "Z".repeat(36));
+        assert_eq!(error_line(&masked), "fatal: authentication failed for https://user:••••@example.com/repo.git");
+
+        assert_eq!(error_line("line one\nline two\n\n"), "line two");
     }
 
     /// A gh stand-in over `rows` (newest first): honours `--limit` and `created:<=` in `--search`, as gh does.

@@ -12,6 +12,8 @@ const ROOT = "/home/you/code/northlight-portal";
 
 /** A Claude Code session in the project, running as a chat, started with `first`. */
 async function startIn(page: Page, first: string): Promise<string> {
+  // Non-English dictionaries load asynchronously before `startMain()` exposes `__manutSessions`.
+  await page.waitForFunction(() => Boolean((window as unknown as { __manutSessions?: unknown }).__manutSessions));
   return page.evaluate(
     async ([root, text]) => {
       const s = (window as any).__manutSessions;
@@ -100,9 +102,8 @@ test("a rewound lane offers Bring it back, which puts the files back and says th
   await expect(page.getByTestId("bubble-user").filter({ hasText: "pass" })).toHaveCount(0);
 });
 
-test("a file changed by hand since the rewind is listed and kept unless unticked", async ({ page }) => {
-  for (const untick of [false, true]) {
-    await page.goto("/");
+for (const untick of [false, true]) {
+  test(`a file changed by hand since the rewind is listed and ${untick ? "removed when unticked" : "kept when left ticked"}`, async ({ page }) => {
     const id = await rewound(page);
     const row = lane(page, id);
     await showDetails(page, id);
@@ -123,8 +124,8 @@ test("a file changed by hand since the rewind is listed and kept unless unticked
     await panel.getByTestId("bring-back-go").click();
     await expect(row.getByTestId("bring-back")).toHaveCount(0);
     expect(await files(page), untick ? "unticked: the file goes with the rest" : "ticked: it stays").toEqual(untick ? ["README.md", "notes/turn-1.md", "notes/turn-2.md", "src/checkout.tsx"] : ["README.md", "mine.txt", "notes/turn-1.md", "notes/turn-2.md", "src/checkout.tsx"]);
-  }
-});
+  });
+}
 
 test("Bring it back is in the row's menu too, and opens the same panel under the row (item 353)", async ({ page }) => {
   const id = await rewound(page);

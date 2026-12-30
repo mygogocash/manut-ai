@@ -226,8 +226,173 @@ function assertText(value: unknown, label: string, maxChars: number): string {
   return value;
 }
 
-function isSafeNonNegInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+function isSafeInt(value: unknown, ptr: string, floatPaths?: ReadonlySet<string>): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && !Object.is(value, -0) && !floatPaths?.has(ptr);
+}
+
+function isSafeNonNegInt(value: unknown, ptr: string, floatPaths?: ReadonlySet<string>): value is number {
+  return isSafeInt(value, ptr, floatPaths) && value >= 0;
+}
+
+function escapeJsonPointer(segment: string): string {
+  return segment.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+/**
+ * Walks a valid RFC 8259 JSON string and returns the set of JSON Pointer paths whose raw numeric token
+ * used floating-point / exponent syntax (`.`, `e`, `E`) or `-0`, matching `serde_json`'s integer checks.
+ */
+function collectFloatLiteralPaths(json: string): Set<string> {
+  const floats = new Set<string>();
+  const len = json.length;
+  let i = 0;
+
+  const skipWs = () => {
+    while (i < len) {
+      const c = json.charCodeAt(i);
+      if (c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d) i += 1;
+      else break;
+    }
+  };
+
+  const scanString = (): string => {
+    const start = i;
+    i += 1; // opening '"'
+    while (i < len) {
+      const c = json.charCodeAt(i);
+      if (c === 0x5c) {
+        i += 2;
+      } else if (c === 0x22) {
+        i += 1;
+        return JSON.parse(json.slice(start, i)) as string;
+      } else {
+        i += 1;
+      }
+    }
+    throw new Error("catalog: invalid JSON");
+  };
+
+  const scanValue = (ptr: string): void => {
+    skipWs();
+    if (i >= len) return;
+    const ch = json[i];
+    if (ch === "{") {
+      i += 1;
+      skipWs();
+      if (json[i] === "}") {
+        i += 1;
+        return;
+      }
+      while (i < len) {
+        skipWs();
+        const key = scanString();
+        skipWs();
+        i += 1; // ':'
+        scanValue(`${ptr}/${escapeJsonPointer(key)}`);
+        skipWs();
+        if (json[i] === ",") {
+          i += 1;
+          continue;
+        }
+        if (json[i] === "}") {
+          i += 1;
+          return;
+        }
+        return;
+      }
+    } else if (ch === "[") {
+      i += 1;
+      skipWs();
+      if (json[i] === "]") {
+        i += 1;
+        return;
+      }
+      let idx = 0;
+      while (i < len) {
+        scanValue(`${ptr}/${idx}`);
+        idx += 1;
+        skipWs();
+        if (json[i] === ",") {
+          i += 1;
+          continue;
+        }
+        if (json[i] === "]") {
+          i += 1;
+          return;
+        }
+        return;
+      }
+    } else if (ch === '"') {
+      scanString();
+    } else if (ch === "t") {
+      i += 4;
+    } else if (ch === "f") {
+      i += 5;
+    } else if (ch === "n") {
+      i += 4;
+    } else {
+      const start = i;
+      while (i < len) {
+        const c = json[i];
+        if (c && /[0-9eE.+-]/.test(c)) i += 1;
+        else break;
+      }
+      const token = json.slice(start, i);
+      if (token.includes(".") || token.includes("e") || token.includes("E") || token === "-0") {
+        floats.add(ptr);
+      } else {
+        floats.delete(ptr);
+      }
+    }
+  };
+
+  scanValue("");
+  return floats;
+}
+
+/**
+ * Checks that `pattern` stays inside the portable linear regex subset shared by JS `RegExp` and Rust `regex`:
+ * refuses lookarounds, inline flags, backreferences (`\1`-`\9`, `\k<...>`), and `\d` (whose digit set differs
+ * between ASCII in JS and Unicode in Rust; use `[0-9]`).
+ */
+export function checkPortableRegex(pattern: string): string | null {
+  let inClass = false;
+  let classStart = false;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === "\\") {
+      const next = pattern[i + 1];
+      if (next === undefined) return "trailing escape";
+      if (next === "d") return "\\d differs between JS and Rust; use [0-9]";
+      if (!inClass && ((next >= "1" && next <= "9") || next === "k")) {
+        return "backreferences are not permitted";
+      }
+      i += 1;
+      classStart = false;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]" && !classStart) {
+        inClass = false;
+      } else if (ch === "^" && classStart) {
+        // Leading `^` keeps the first member position open so `[^]a]` treats `]` as literal.
+      } else {
+        classStart = false;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+      classStart = true;
+      continue;
+    }
+    if (ch === "(" && pattern[i + 1] === "?") {
+      if (pattern[i + 2] !== ":") {
+        return "only non-capturing (?:...) groups are permitted";
+      }
+    }
+  }
+  return null;
 }
 
 /** Whether `issuer` is an explicit unverified placeholder (`UNVERIFIED:<slug>`), accepted only while state is not `on`. */
@@ -353,7 +518,13 @@ function parseNote(raw: unknown, label: string): Note {
   return Object.freeze({ text, source, readAt: raw.readAt });
 }
 
-function parsePropertySchema(raw: unknown, label: string, depth: number): PropertySchema {
+function parsePropertySchema(
+  raw: unknown,
+  label: string,
+  depth: number,
+  ptr: string,
+  floatPaths?: ReadonlySet<string>,
+): PropertySchema {
   if (depth > MAX_SCHEMA_DEPTH) throw new Error(`catalog: ${label} exceeds max schema depth`);
   if (!isRecord(raw)) throw new Error(`catalog: ${label} must be an object`);
   assertOnlyKeys(raw, PROPERTY_KEYS, label);
@@ -377,11 +548,12 @@ function parsePropertySchema(raw: unknown, label: string, depth: number): Proper
     }
     const seen = new Set<string>();
     const checked: EnumPrimitive[] = [];
-    for (const item of raw.enum) {
+    for (let idx = 0; idx < raw.enum.length; idx += 1) {
+      const item = raw.enum[idx];
       if (type === "string") {
         if (typeof item !== "string" || hasControlOrBom(item)) throw new Error(`catalog: ${label}.enum entry invalid`);
       } else if (type === "integer") {
-        if (typeof item !== "number" || !Number.isSafeInteger(item)) {
+        if (!isSafeInt(item, `${ptr}/enum/${idx}`, floatPaths)) {
           throw new Error(`catalog: ${label}.enum entry must be an integer`);
         }
       } else if (type === "number") {
@@ -391,7 +563,7 @@ function parsePropertySchema(raw: unknown, label: string, depth: number): Proper
       } else if (typeof item !== "boolean") {
         throw new Error(`catalog: ${label}.enum entry must be a boolean`);
       }
-      const key = `${typeof item}:${JSON.stringify(item)}`;
+      const key = `${typeof item}:${typeof item === "number" ? canonicalNumber(item) : JSON.stringify(item)}`;
       if (seen.has(key)) throw new Error(`catalog: ${label}.enum has duplicate value`);
       seen.add(key);
       checked.push(item);
@@ -405,6 +577,10 @@ function parsePropertySchema(raw: unknown, label: string, depth: number): Proper
     if (typeof raw.pattern !== "string" || raw.pattern.length === 0 || hasControlOrBom(raw.pattern)) {
       throw new Error(`catalog: ${label}.pattern is invalid`);
     }
+    const regexProblem = checkPortableRegex(raw.pattern);
+    if (regexProblem !== null) {
+      throw new Error(`catalog: ${label}.pattern is not portable (${regexProblem})`);
+    }
     try {
       new RegExp(raw.pattern);
     } catch {
@@ -415,7 +591,7 @@ function parsePropertySchema(raw: unknown, label: string, depth: number): Proper
 
   let minLength: number | undefined;
   if (raw.minLength !== undefined) {
-    if (type !== "string" || !isSafeNonNegInt(raw.minLength)) {
+    if (type !== "string" || !isSafeNonNegInt(raw.minLength, `${ptr}/minLength`, floatPaths)) {
       throw new Error(`catalog: ${label}.minLength is invalid`);
     }
     minLength = raw.minLength;
@@ -423,7 +599,7 @@ function parsePropertySchema(raw: unknown, label: string, depth: number): Proper
 
   let maxLength: number | undefined;
   if (raw.maxLength !== undefined) {
-    if (type !== "string" || !isSafeNonNegInt(raw.maxLength)) {
+    if (type !== "string" || !isSafeNonNegInt(raw.maxLength, `${ptr}/maxLength`, floatPaths)) {
       throw new Error(`catalog: ${label}.maxLength is invalid`);
     }
     maxLength = raw.maxLength;
@@ -435,7 +611,7 @@ function parsePropertySchema(raw: unknown, label: string, depth: number): Proper
   let minimum: number | undefined;
   if (raw.minimum !== undefined) {
     if (type === "integer") {
-      if (typeof raw.minimum !== "number" || !Number.isSafeInteger(raw.minimum)) {
+      if (!isSafeInt(raw.minimum, `${ptr}/minimum`, floatPaths)) {
         throw new Error(`catalog: ${label}.minimum must be an integer`);
       }
     } else if (type === "number") {
@@ -451,7 +627,7 @@ function parsePropertySchema(raw: unknown, label: string, depth: number): Proper
   let maximum: number | undefined;
   if (raw.maximum !== undefined) {
     if (type === "integer") {
-      if (typeof raw.maximum !== "number" || !Number.isSafeInteger(raw.maximum)) {
+      if (!isSafeInt(raw.maximum, `${ptr}/maximum`, floatPaths)) {
         throw new Error(`catalog: ${label}.maximum must be an integer`);
       }
     } else if (type === "number") {
@@ -472,13 +648,17 @@ function parsePropertySchema(raw: unknown, label: string, depth: number): Proper
   let maxItems: number | undefined;
   if (type === "array") {
     if (raw.items === undefined) throw new Error(`catalog: ${label}.items is required for array`);
-    items = parsePropertySchema(raw.items, `${label}.items`, depth + 1);
+    items = parsePropertySchema(raw.items, `${label}.items`, depth + 1, `${ptr}/items`, floatPaths);
     if (raw.minItems !== undefined) {
-      if (!isSafeNonNegInt(raw.minItems)) throw new Error(`catalog: ${label}.minItems is invalid`);
+      if (!isSafeNonNegInt(raw.minItems, `${ptr}/minItems`, floatPaths)) {
+        throw new Error(`catalog: ${label}.minItems is invalid`);
+      }
       minItems = raw.minItems;
     }
     if (raw.maxItems !== undefined) {
-      if (!isSafeNonNegInt(raw.maxItems)) throw new Error(`catalog: ${label}.maxItems is invalid`);
+      if (!isSafeNonNegInt(raw.maxItems, `${ptr}/maxItems`, floatPaths)) {
+        throw new Error(`catalog: ${label}.maxItems is invalid`);
+      }
       maxItems = raw.maxItems;
     }
     if (minItems !== undefined && maxItems !== undefined && minItems > maxItems) {
@@ -492,7 +672,7 @@ function parsePropertySchema(raw: unknown, label: string, depth: number): Proper
   let required: readonly string[] | undefined;
   let additionalProperties: false | undefined;
   if (type === "object") {
-    const nested = parseObjectSchemaFields(raw, label, depth);
+    const nested = parseObjectSchemaFields(raw, label, depth, ptr, floatPaths);
     properties = nested.properties;
     required = nested.required;
     additionalProperties = false;
@@ -522,6 +702,8 @@ function parseObjectSchemaFields(
   raw: Record<string, unknown>,
   label: string,
   depth: number,
+  ptr: string,
+  floatPaths?: ReadonlySet<string>,
 ): { properties: Readonly<Record<string, PropertySchema>>; required: readonly string[] } {
   if (raw.additionalProperties !== false) {
     throw new Error(`catalog: ${label}.additionalProperties must be false`);
@@ -533,7 +715,13 @@ function parseObjectSchemaFields(
   const propNames = new Set<string>();
   for (const key of Object.keys(raw.properties)) {
     assertValidArgName(key, `${label}.properties`);
-    properties[key] = parsePropertySchema(raw.properties[key], `${label}.properties.${key}`, depth + 1);
+    properties[key] = parsePropertySchema(
+      raw.properties[key],
+      `${label}.properties.${key}`,
+      depth + 1,
+      `${ptr}/properties/${escapeJsonPointer(key)}`,
+      floatPaths,
+    );
     propNames.add(key);
   }
   const required: string[] = [];
@@ -551,11 +739,11 @@ function parseObjectSchemaFields(
   return { properties: Object.freeze(properties), required: Object.freeze(required) };
 }
 
-function parseInputSchema(raw: unknown, label: string): InputSchema {
+function parseInputSchema(raw: unknown, label: string, ptr: string, floatPaths?: ReadonlySet<string>): InputSchema {
   if (!isRecord(raw)) throw new Error(`catalog: ${label} must be an object`);
   assertOnlyKeys(raw, INPUT_KEYS, label);
   if (raw.type !== "object") throw new Error(`catalog: ${label}.type must be object`);
-  const { properties, required } = parseObjectSchemaFields(raw, label, 0);
+  const { properties, required } = parseObjectSchemaFields(raw, label, 0, ptr, floatPaths);
   return Object.freeze({
     type: "object",
     properties,
@@ -721,7 +909,7 @@ export function serviceToolChars(service: Pick<Service, "tools">): number {
   return total;
 }
 
-function parseTool(raw: unknown, label: string): Tool {
+function parseTool(raw: unknown, label: string, ptr: string, floatPaths?: ReadonlySet<string>): Tool {
   if (!isRecord(raw)) throw new Error(`catalog: ${label} must be an object`);
   assertOnlyKeys(raw, TOOL_KEYS, label);
 
@@ -741,7 +929,7 @@ function parseTool(raw: unknown, label: string): Tool {
   const enabled = raw.enabled;
 
   const description = assertText(raw.description, `${label}.description`, MAX_DESCRIPTION_CHARS);
-  const input = parseInputSchema(raw.input, `${label}.input`);
+  const input = parseInputSchema(raw.input, `${label}.input`, `${ptr}/input`, floatPaths);
   const fixed = parseFixedObject(raw.fixed, input.properties, `${label}.fixed`);
 
   if (!Array.isArray(raw.resultFields)) {
@@ -790,8 +978,9 @@ function parseOptionalNote(raw: unknown, state: ServiceState, label: string): No
   return parseNote(raw, label);
 }
 
-function parseService(raw: unknown, index: number): Service {
+function parseService(raw: unknown, index: number, floatPaths?: ReadonlySet<string>): Service {
   const label = `services[${index}]`;
+  const ptr = `/services/${index}`;
   if (!isRecord(raw)) throw new Error(`catalog: ${label} must be an object`);
   assertOnlyKeys(raw, SERVICE_KEYS, label);
 
@@ -877,7 +1066,7 @@ function parseService(raw: unknown, index: number): Service {
   const seenTools = new Set<string>();
   const tools: Tool[] = [];
   for (let i = 0; i < raw.tools.length; i += 1) {
-    const tool = parseTool(raw.tools[i], `${slabel}.tools[${i}]`);
+    const tool = parseTool(raw.tools[i], `${slabel}.tools[${i}]`, `${ptr}/tools/${i}`, floatPaths);
     if (seenTools.has(tool.serverName)) {
       throw new Error(`catalog: ${slabel} defines tool ${tool.serverName} more than once`);
     }
@@ -907,11 +1096,12 @@ function parseService(raw: unknown, index: number): Service {
   return service;
 }
 
-/** Validates and freezes a parsed catalogue object, failing closed on any broken or unknown field. */
-export function parseCatalog(raw: unknown): Catalog {
+function parseCatalogWithPaths(raw: unknown, floatPaths?: ReadonlySet<string>): Catalog {
   if (!isRecord(raw)) throw new Error("catalog: root must be an object");
   assertOnlyKeys(raw, ROOT_KEYS, "root");
-  if (raw.version !== CATALOG_VERSION) throw new Error("catalog: unsupported version");
+  if (!isSafeInt(raw.version, "/version", floatPaths) || raw.version !== CATALOG_VERSION) {
+    throw new Error("catalog: unsupported version");
+  }
   if (!Array.isArray(raw.services) || raw.services.length === 0) {
     throw new Error("catalog: services must be a non-empty array");
   }
@@ -919,7 +1109,7 @@ export function parseCatalog(raw: unknown): Catalog {
   const seenIds = new Set<string>();
   const services: Service[] = [];
   for (let i = 0; i < raw.services.length; i += 1) {
-    const service = parseService(raw.services[i], i);
+    const service = parseService(raw.services[i], i, floatPaths);
     if (seenIds.has(service.id)) {
       throw new Error(`catalog: duplicate service id ${service.id}`);
     }
@@ -933,6 +1123,11 @@ export function parseCatalog(raw: unknown): Catalog {
   });
 }
 
+/** Validates and freezes a parsed catalogue object, failing closed on any broken or unknown field. */
+export function parseCatalog(raw: unknown): Catalog {
+  return parseCatalogWithPaths(raw);
+}
+
 /** Parses and validates a raw JSON catalogue string. */
 export function parseCatalogJson(json: string): Catalog {
   let parsed: unknown;
@@ -941,7 +1136,8 @@ export function parseCatalogJson(json: string): Catalog {
   } catch {
     throw new Error("catalog: invalid JSON");
   }
-  return parseCatalog(parsed);
+  const floatPaths = collectFloatLiteralPaths(json);
+  return parseCatalogWithPaths(parsed, floatPaths);
 }
 
 /** The built-in reviewed catalogue loaded from `src/catalog.json`. */

@@ -24,9 +24,18 @@ describe("regenerateTarget", () => {
   });
 
   it("is none when the message cannot be one plain turn to send again", () => {
-    for (const over of [{ error: "offline" }, { wait: "queued" }, { held: true }, { steered: true }, { steerUnknown: true }, { files: [{ name: "a.png" }] }]) {
+    for (const over of [
+      { error: "offline" },
+      { wait: "queued" },
+      { held: true },
+      { steered: true },
+      { steerUnknown: true },
+      { files: [{ name: "a.png" }] },
+      { kept: [{ name: "receipt.pdf", chars: 1200 }] },
+    ]) {
       expect(regenerateTarget([user("u1", "hi", over), bot("a1", "hello")]), JSON.stringify(over)).toBeNull();
     }
+    expect(regenerateTarget([user("u1", "hi", { kept: [] }), bot("a1", "hello")])).toEqual({ answer: "a1", text: "hi" });
     expect(regenerateTarget([user("u1", "  "), bot("a1", "hello")])).toBeNull();
   });
 

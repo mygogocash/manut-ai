@@ -342,4 +342,121 @@ describe("built-in catalog.json contents and safety checks", () => {
     expect(hasEnglishShopWord("Read shop orders.")).toBe(true);
     expect(hasEnglishShopWord("Read Shops summary.")).toBe(true);
   });
+
+  it("matches Rust on portable linear regex subset, float literals in integer fields, and extreme-float canonicalization", () => {
+    const baseService = {
+      id: "acme_parity",
+      name: "Acme Parity",
+      state: "trial" as const,
+      address: "https://mcp.acme.example/mcp",
+      allowedHosts: ["mcp.acme.example"],
+      issuer: "UNVERIFIED:acme_parity",
+      signIn: "register" as const,
+      scopes: ["read"],
+      planNote: { text: "Plan.", source: "https://acme.example/plan", readAt: "2026-12-27" },
+      termsNote: { text: "Terms.", source: "https://acme.example/terms", readAt: "2026-12-27" },
+      dataNote: { text: "Data.", source: "https://acme.example/data", readAt: "2026-12-27" },
+      tools: [
+        {
+          serverName: "probe",
+          class: "read" as const,
+          enabled: true,
+          description: "Probe tool.",
+          input: {
+            type: "object" as const,
+            properties: {
+              q: { type: "string" as const, pattern: "^(?:[0-9]{4})$" },
+              n: { type: "integer" as const, minimum: 1, maximum: 10 },
+            },
+            required: [] as const,
+            additionalProperties: false as const,
+          },
+          fixed: {},
+          resultFields: ["id"],
+          card: { en: "Read probe.", th: "อ่านค่า", ja: "読み取り", ko: "읽기", zh: "读取" },
+        },
+      ],
+    };
+
+    const withPattern = (pattern: string) =>
+      JSON.stringify({
+        version: 1,
+        services: [
+          {
+            ...baseService,
+            tools: [
+              {
+                ...baseService.tools[0]!,
+                input: {
+                  ...baseService.tools[0]!.input,
+                  properties: { q: { type: "string", pattern } },
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+    // Portable non-capturing group with [0-9] is accepted; lookarounds, backrefs, inline flags, and \d are rejected.
+    expect(() => parseCatalogJson(withPattern("^(?:[0-9]{4}|foo)$"))).not.toThrow();
+    for (const badPattern of [
+      "^(?=foo)foo$",
+      "^(?!bar)foo$",
+      "^(?<=a)b$",
+      "^(?<!a)b$",
+      "^(a)\\1$",
+      "^(?<x>a)\\k<x>$",
+      "(?i)abc",
+      "^\\d{4}$",
+      "^[\\d]+$",
+    ]) {
+      expect(() => parseCatalogJson(withPattern(badPattern)), badPattern).toThrow();
+    }
+
+    // Float literals (1.0, 1e0, -0) are rejected for integer fields in parseCatalogJson just like serde_json in Rust.
+    const validJson = JSON.stringify({ version: 1, services: [baseService] });
+    expect(() => parseCatalogJson(validJson)).not.toThrow();
+    expect(() => parseCatalogJson(validJson.replace('"minimum":1', '"minimum":1.0'))).toThrow();
+    expect(() => parseCatalogJson(validJson.replace('"maximum":10', '"maximum":1e1'))).toThrow();
+    expect(() => parseCatalogJson(validJson.replace('"version":1', '"version":1.0'))).toThrow();
+    expect(() =>
+      parseCatalogJson(
+        validJson.replace('"minimum":1,"maximum":10', '"enum":[1.0,2]'),
+      ),
+    ).toThrow();
+    expect(() =>
+      parseCatalogJson(
+        validJson.replace('"pattern":"^(?:[0-9]{4})$"', '"minLength":1.0'),
+      ),
+    ).toThrow();
+    // Float literals remain valid on type: "number" and canonicalize identically to Rust's ECMA-262 formatter.
+    const extremeFloats = [1e-7, 1e-6, 1.25e-7, 1e16, 1e20, 1e21, 1.5e21, -Number.MAX_VALUE, Number.MIN_VALUE];
+    const floatCat = parseCatalogJson(
+      JSON.stringify({
+        version: 1,
+        services: [
+          {
+            ...baseService,
+            tools: [
+              {
+                ...baseService.tools[0]!,
+                input: {
+                  type: "object",
+                  properties: {
+                    x: { type: "number", enum: extremeFloats },
+                  },
+                  required: [],
+                  additionalProperties: false,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const canonical = modelToolJson(floatCat.services[0]!.tools[0]!);
+    expect(canonical).toContain(
+      '"enum":[1e-7,0.000001,1.25e-7,10000000000000000,100000000000000000000,1e+21,1.5e+21,-1.7976931348623157e+308,5e-324]',
+    );
+  });
 });

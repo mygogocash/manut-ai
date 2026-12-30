@@ -80,14 +80,27 @@ async function laneOpen(page: Page) {
 
 /** Drag from the start of the text of `from` to the end of the text of `to`, as a person selects lines with the mouse: from the
  *  first line of the one to the last line of the other (a line wraps in the narrow cells of the split layout, and a press between
- *  two wrapped lines selects nothing). */
+ *  two wrapped lines selects nothing). Ending on `to`'s last rendered text rect avoids overshooting into the next row. */
 async function drag(page: Page, from: ReturnType<Page["locator"]>, to: ReturnType<Page["locator"]>) {
   await from.scrollIntoViewIfNeeded();
-  const a = (await from.boundingBox())!;
-  const b = (await to.boundingBox())!;
-  await page.mouse.move(a.x + 2, a.y + 9);
+  await to.scrollIntoViewIfNeeded();
+  const startPt = await from.evaluate((el) => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const rects = [...r.getClientRects()].filter((box) => box.width > 0 && box.height > 0);
+    const first = rects[0] ?? el.getBoundingClientRect();
+    return { x: first.left + Math.min(2, first.width / 2), y: first.top + first.height / 2 };
+  });
+  const endPt = await to.evaluate((el) => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const rects = [...r.getClientRects()].filter((box) => box.width > 0 && box.height > 0);
+    const last = rects[rects.length - 1] ?? el.getBoundingClientRect();
+    return { x: Math.max(last.left + 1, last.right - 1), y: last.top + last.height / 2 };
+  });
+  await page.mouse.move(startPt.x, startPt.y);
   await page.mouse.down();
-  await page.mouse.move(b.x + b.width - 2, b.y + b.height - 9, { steps: 6 });
+  await page.mouse.move(endPt.x, endPt.y, { steps: 6 });
   await page.mouse.up();
 }
 
@@ -292,6 +305,7 @@ test("lines of the removed side are named as deleted lines, numbered as before t
 
   // the same in the split layout, where the left side is the old file
   await radio(page, "lane-diff-layout", "Side by side").click();
+  await expect(pd(page)).toHaveAttribute("data-layout", "split");
   const left = checkout(page).locator('.dv-l.del[data-side="old"] .dv-t');
   await drag(page, left, left);
   await page.getByTestId("note-add").click();
@@ -302,6 +316,7 @@ test("lines of the removed side are named as deleted lines, numbered as before t
 test("in the split layout a drag that begins on the right side takes the right side's lines only, the removed line between them left out", async ({ page }) => {
   await laneOpen(page);
   await radio(page, "lane-diff-layout", "Side by side").click();
+  await expect(pd(page)).toHaveAttribute("data-layout", "split");
   // from the line of context on the right, across the change (whose removed line is on the left), to the second added line
   const start = checkout(page).locator('.dv-l.ctx[data-side="new"] .dv-t').first();
   const end = checkout(page).locator('.dv-l.add[data-side="new"] .dv-t').nth(1);

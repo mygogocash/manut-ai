@@ -497,8 +497,8 @@
 .mpage .hist-li .hist-more:focus-visible {
   opacity: 1;
 }
-.mpage .hist-li:hover .rowl,
-.mpage .hist-li:focus-within .rowl {
+/* Reserve room for the row's action button statically so hover/focus never wraps text or oscillates scroll height. */
+.mpage .hist-li:has(> .hist-more) .rowl {
   padding-right: 36px;
 }
 .mpage .hist-li[data-place="settled"] .rowl {
