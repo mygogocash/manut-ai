@@ -8,6 +8,7 @@ import type { Job } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
 import { threadKey } from "../threads/types";
 import { CanvasPane } from "./CanvasPane";
+import { markDeskDismissed } from "./deskAutoOpen";
 import { DESK_MANY_ENABLED, DeskMany, isDeskManyEnabled } from "./DeskMany";
 import { JobCanvas, type CanvasEscapeControl } from "./JobCanvas";
 import { u3Text } from "../chat/u3Copy";
@@ -239,7 +240,10 @@ export function CanvasHost({
   return (
     <CanvasPane
       label={t("canvas.region", { title: t(canvas.kind === "draft" ? "canvas.tag.draft" : "job.title") })}
-      onClose={() => s.closeCanvas()}
+      onClose={() => {
+        markDeskDismissed(shop, canvas.job);
+        s.closeCanvas();
+      }}
       inert={inert}
       shows={showMany ? `many:${refsKey}` : `${canvas.kind}:${canvas.job}`}
       onOver={report}
@@ -329,7 +333,10 @@ export function CanvasHost({
             s.openCanvas({ kind: tab.kind, job: tab.id });
           }}
           onViewOne={() => setManyOpen(false)}
-          onClose={() => s.closeCanvas()}
+          onClose={() => {
+            markDeskDismissed(shop, canvas.job);
+            s.closeCanvas();
+          }}
         />
       ) : (
         /* One wrapper in both cases, so tabs appearing or disappearing never remounts JobCanvas (an open Replay or correction form

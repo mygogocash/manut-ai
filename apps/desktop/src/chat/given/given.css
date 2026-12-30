@@ -158,3 +158,25 @@
 .gv-now[data-beside] :is(.gv-acts, .gv-note) {
   display: none;
 }
+
+/* Rule 9 (item 384a): once the job is over, the completed run folds cleanly into a compact summary line in the chat,
+   showing what was worked on and how long it took, ready to reopen the desk beside the chat. */
+.gv[data-ended="true"] {
+  gap: 6px;
+  padding: 10px 14px;
+}
+.gv-done-title {
+  color: var(--aui-muted);
+  font-size: var(--fs-13-5);
+  line-height: var(--lh-cut, 1.5);
+  overflow-wrap: anywhere;
+}
+.dk-chat-working {
+  flex: none;
+  padding: 6px 20px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--aui-surface);
+}
+.dk-chat-working .dk-typed {
+  margin: 0;
+}

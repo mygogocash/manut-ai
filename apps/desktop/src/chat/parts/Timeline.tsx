@@ -44,7 +44,9 @@ import { ShareAskCard } from "../../jobs/ShareCards";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { t } from "../../i18n";
 import { useBotReady } from "../connect/ready";
-import { can } from "../../runtime";
+import { can, runtimeKind } from "../../runtime";
+import { DeskWorkingNotice } from "../../canvas/DeskPage";
+import { chatWorkingNotice } from "../../canvas/deskState";
 import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
 import { useArrivals } from "./arrival";
@@ -226,7 +228,7 @@ export function Timeline({
     for (const end of next.say) setSaid(endWords(end, member));
   }, [bot.name, ends, member, loaded]);
   // the lines where a request was given to a member of the team: one read of the jobs for all of them, and what changes in them is said here
-  const given = useGiven(bot.name, items, setSaid);
+  const { viewOf: given, workingWho } = useGiven(bot.name, items, setSaid);
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
@@ -585,6 +587,16 @@ export function Timeline({
       {chat?.loaded && !chat.openError && after}
       <JumpPill nav={nav} />
     </div>
+    {/* True words above the box while a member works on a job in this chat (item 384d). */}
+    {workingWho && (
+      <div className="dk-chat-working">
+        <DeskWorkingNotice
+          text={chatWorkingNotice({ who: workingWho, liveService: runtimeKind() === "http" })}
+          testId="chat-working-notice"
+          role="note"
+        />
+      </div>
+    )}
     {/* ⌘F in this chat (src/chat/find): a bar at the column's top right while it is open. Looking at a match is the person's own
         move off the bottom, so the column stops following new messages until they scroll back down. */}
     <ChatFind chat={bot.name} scroller={ref} hold={() => void (pinned.current = false)} />

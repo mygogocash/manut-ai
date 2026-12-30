@@ -3,6 +3,8 @@
 // person is there. The rules of what is said, when the list is read again and what is heard are given.ts's.
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useConnection } from "../../app/connection";
+import { markDeskAutoOpened, shouldAutoOpenDesk } from "../../canvas/deskAutoOpen";
+import { deskDoneTitle } from "../../canvas/deskState";
 import { getStoppedFence, getStopStatus, isStopInFlight, isStopQueued, readBeforeStop, recordStoppedFence, useStopQueueVersion, type StoppedJobFence } from "../../canvas/stopQueue";
 import { onStopSettled } from "../../canvas/stopSender";
 import { t } from "../../i18n";
@@ -22,6 +24,14 @@ export interface GivenView {
   readonly stop: StopNow | null;
   /** last observed job timestamp and revision so a Stop settling away from this chat records a monotonic fence */
   readonly seen?: StoppedJobFence;
+  /** what was worked on, kept on the completed one-line chat summary once the job ends (item 384a, rule 9) */
+  readonly doneTitle?: string | null;
+}
+
+export interface GivenBundle {
+  readonly viewOf: (line: GivenItem) => GivenView;
+  /** display name of the member currently working on a job in this chat, or null when none is actively working */
+  readonly workingWho: string | null;
 }
 
 const NOTHING: GivenView = { now: null, stop: null };
@@ -45,7 +55,7 @@ export function stopWords(stop: StopNow): string {
 }
 
 /** The view of each line of the chat `chat`, whose rows are `items`. `say` puts words in the chat's polite region. */
-export function useGiven(chat: string, items: readonly TimelineItem[], say: (words: ReactNode) => void): (line: GivenItem) => GivenView {
+export function useGiven(chat: string, items: readonly TimelineItem[], say: (words: ReactNode) => void): GivenBundle {
   const s = useStore();
   const conn = useConnection();
   useStopQueueVersion();
@@ -58,6 +68,8 @@ export function useGiven(chat: string, items: readonly TimelineItem[], say: (wor
   const failed = read === "failed";
 
   const views = new Map<string, GivenView>();
+  let workingWho: string | null = null;
+  let autoOpenCandidate: string | null = null;
   for (const line of lines) {
     const job = line.job.id;
     const row = rows.get(job);
@@ -65,12 +77,33 @@ export function useGiven(chat: string, items: readonly TimelineItem[], say: (wor
     const fence = getStoppedFence(shop, job);
     // A Stop that was answered is believed over a list that still has the job from before it, and over nothing newer.
     const answered = status?.kind === "note" && row && fence && readBeforeStop(fence, row) ? status.note : null;
+    const nowView = givenNow({ line, row, unseen: away || failed, answered, nowMs });
+    const doneTitle = deskDoneTitle(row);
     views.set(line.id, {
-      now: givenNow({ line, row, unseen: away || failed, answered, nowMs }),
+      now: nowView,
       stop: stopNow({ kept: isStopQueued(shop, job), going: isStopInFlight(shop, job), status }),
       ...(row ? { seen: { at: row.at, rev: row.rev ?? null } } : {}),
+      ...(doneTitle ? { doneTitle } : {}),
     });
+    if (nowView?.mark === "goes") {
+      workingWho = givenName(s.bots, nowView.who);
+      // Rule 1 (item 384a): a job that just started from the person's request (`fresh`) opens its desk beside the chat once.
+      if (line.fresh === true && s.ui.view === "chat") {
+        autoOpenCandidate = job;
+      }
+    }
   }
+
+  // Auto-open the desk once when work begins in the active chat; once opened or dismissed by the person, it stays closed
+  // until Watch, See the steps, or Read the draft is explicitly pressed.
+  useEffect(() => {
+    if (!autoOpenCandidate) return;
+    if (!shouldAutoOpenDesk(shop, autoOpenCandidate)) return;
+    markDeskAutoOpened(shop, autoOpenCandidate);
+    if (s.ui.canvas?.job !== autoOpenCandidate) {
+      getStore().actions.openJob(autoOpenCandidate);
+    }
+  }, [autoOpenCandidate, shop, s.ui.canvas?.job]);
 
   // The next read waits for the answer to the last one (`trying`), so one that takes long is never overtaken, and starts nothing while the
   // app is out of reach: the runtime finds its own way back.
@@ -116,5 +149,5 @@ export function useGiven(chat: string, items: readonly TimelineItem[], say: (wor
     say(words.map((w, i) => <p key={`${n}-${i}`}>{w}</p>));
   });
 
-  return (line) => views.get(line.id) ?? NOTHING;
+  return { viewOf: (line) => views.get(line.id) ?? NOTHING, workingWho };
 }
