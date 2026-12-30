@@ -10,12 +10,12 @@
 //!    ("Let the agent look at TextEdit in this chat?"). Every action is a card that names the app, the window, the
 //!    control and the text or key exactly. A target computer use never touches is refused here, before any card.
 //! 2. **When it runs** ([`Room::run`], from the MCP server through the shell's socket, `hub.rs`). A look runs only for
-//!    an app with an active look grant in this chat (2 hours idle / 24 hours max, fail-closed on missing or skewed
-//!    timestamps). An action runs only with a yes the person gave on its card for exactly
-//!    that call ([`Room::answered`]), used once and gone, within [`GRANT_TTL`]; it is checked again against the Mac as
-//!    it is now (the same control, still not a password field, the app still allowed, the screen not locked) and acts
-//!    on the very control the card named. So a rule in the person's own Claude Code settings that would let a tool run
-//!    unasked does not let it act: with no yes here, it is refused.
+//!    an app with an active in-memory look grant in this chat (2 hours idle / 24 hours max on both wall and monotonic
+//!    clocks, fail-closed on zero or skewed clocks). An action runs only with a yes the person gave on its card for
+//!    exactly that call ([`Room::answered`]), used once and gone, within [`GRANT_TTL`]; it is checked again against the
+//!    Mac as it is now (the same control, still not a password field, the app still allowed, the screen not locked) and
+//!    acts on the very control the card named. So a rule in the person's own Claude Code settings that would let a tool
+//!    run unasked does not let it act: with no yes here, it is refused.
 //!
 //! What an app says about itself is the app's own words, and a web page in an allowed browser chooses its controls' names
 //! freely. So every name, title and value shown or compared is first stripped of invisible format characters
@@ -29,10 +29,7 @@
 //! locked or another person's session is in front.
 
 use std::any::Any;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -344,10 +341,7 @@ pub const LOOK_IDLE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
 pub const LOOK_MAX_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const LOOK_IDLE_TTL_MS: u64 = LOOK_IDLE_TTL.as_millis() as u64;
 const LOOK_MAX_TTL_MS: u64 = LOOK_MAX_TTL.as_millis() as u64;
-const LOOK_GRANT_STORE_VERSION: u64 = 1;
-const MAX_LOOK_GRANT_STORE_BYTES: usize = 64 * 1024;
 const MAX_LOOK_GRANTS: usize = 256;
-const MAX_LOOK_GRANT_KEY_BYTES: usize = 256;
 /// The longest text `set_value` types, a label or a value shown, and a menu item's name.
 pub const TEXT_CHARS: usize = 2_000;
 const SHOWN_CHARS: usize = 200;
@@ -905,7 +899,7 @@ impl Shown {
             });
         }
         if self.act == "look" {
-            l.push(format!("It may read the text and controls of {}'s windows and take their picture in this chat for up to 2 hours without use and at most 24 hours, or until this chat ends. Never what a password field holds.", self.app));
+            l.push(format!("It may read the text and controls of {}'s windows and take their picture until this chat ends, for 24 hours at most. After 2 hours without use it asks again. Never what a password field holds.", self.app));
         }
         l.join("\n")
     }
@@ -1005,46 +999,73 @@ struct Grant {
     run: u64,
 }
 
-/// One app's look permission in this chat, bound by both an idle window ([`LOOK_IDLE_TTL`]) and a hard maximum
-/// lifetime ([`LOOK_MAX_TTL`]) since the person granted it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// Simultaneous wall-clock time (Unix epoch ms; `0` means unreadable) and process-local monotonic milliseconds.
+/// Whichever clock says a look permission has ended wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockSample {
+    pub wall_ms: u64,
+    pub mono_ms: u64,
+}
+
+/// One app's in-memory look permission in this chat, bound by both an idle window ([`LOOK_IDLE_TTL`]) and a hard
+/// maximum lifetime ([`LOOK_MAX_TTL`]) since granted, checked against both wall-clock and monotonic clocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LookGrant {
     pub granted_at_ms: u64,
     pub last_used_at_ms: u64,
+    pub granted_mono_ms: u64,
+    pub last_used_mono_ms: u64,
 }
 
 impl LookGrant {
-    /// Records a newly approved look permission at `now_ms`. Returns `None` if the clock is invalid (`0`).
-    pub fn new(now_ms: u64) -> Option<Self> {
-        (now_ms > 0).then_some(LookGrant { granted_at_ms: now_ms, last_used_at_ms: now_ms })
+    /// Records a newly approved look permission at `now`. Returns `None` if the wall clock is unreadable (`0`).
+    pub fn new(now: ClockSample) -> Option<Self> {
+        (now.wall_ms > 0).then_some(LookGrant {
+            granted_at_ms: now.wall_ms,
+            last_used_at_ms: now.wall_ms,
+            granted_mono_ms: now.mono_ms,
+            last_used_mono_ms: now.mono_ms,
+        })
     }
 
-    /// True only when both timestamps and `now_ms` are positive, monotonic (`granted_at_ms <= last_used_at_ms <= now_ms`),
-    /// and strictly inside both the 2-hour idle window and the 24-hour hard cap. Any missing, zero, non-monotonic,
-    /// future, backwards-clock, or boundary-equal (`>= 2h` idle or `>= 24h` age) timestamp fails closed as ended.
-    pub fn is_active_at(&self, now_ms: u64) -> bool {
-        if now_ms == 0 || self.granted_at_ms == 0 || self.last_used_at_ms == 0 {
+    /// True only when the wall clock is readable (`> 0`), both wall and monotonic timestamps are internally monotonic
+    /// (`granted <= last_used <= now`), and BOTH clocks are strictly inside the 2-hour idle window and the 24-hour
+    /// hard cap. Whichever clock says the window has ended wins; any zero, non-monotonic, future, backwards-clock, or
+    /// boundary-equal (`>= 2h` idle or `>= 24h` age) sample fails closed as ended.
+    pub fn is_active_at(&self, now: ClockSample) -> bool {
+        if now.wall_ms == 0 || self.granted_at_ms == 0 || self.last_used_at_ms == 0 {
             return false;
         }
-        if self.last_used_at_ms < self.granted_at_ms {
+        if self.last_used_at_ms < self.granted_at_ms || self.last_used_mono_ms < self.granted_mono_ms {
             return false;
         }
-        let Some(idle_ms) = now_ms.checked_sub(self.last_used_at_ms) else {
+        let Some(wall_idle_ms) = now.wall_ms.checked_sub(self.last_used_at_ms) else {
             return false;
         };
-        let Some(age_ms) = now_ms.checked_sub(self.granted_at_ms) else {
+        let Some(wall_age_ms) = now.wall_ms.checked_sub(self.granted_at_ms) else {
             return false;
         };
-        idle_ms < LOOK_IDLE_TTL_MS && age_ms < LOOK_MAX_TTL_MS
+        let Some(mono_idle_ms) = now.mono_ms.checked_sub(self.last_used_mono_ms) else {
+            return false;
+        };
+        let Some(mono_age_ms) = now.mono_ms.checked_sub(self.granted_mono_ms) else {
+            return false;
+        };
+        wall_idle_ms < LOOK_IDLE_TTL_MS
+            && wall_age_ms < LOOK_MAX_TTL_MS
+            && mono_idle_ms < LOOK_IDLE_TTL_MS
+            && mono_age_ms < LOOK_MAX_TTL_MS
     }
 
-    /// Advances `last_used_at_ms` to `now_ms` when a look actually executes, leaving `granted_at_ms` untouched so
-    /// periodic looks can never extend past the 24-hour hard cap. Returns `false` if already expired or skewed.
-    pub fn touch(&mut self, now_ms: u64) -> bool {
-        if !self.is_active_at(now_ms) {
+    /// Advances `last_used_at_ms` and `last_used_mono_ms` to `now` when a look actually executes, leaving
+    /// `granted_at_ms` and `granted_mono_ms` untouched so periodic looks can never extend past the 24-hour hard cap.
+    /// Returns `false` if already expired or skewed on either clock.
+    pub fn touch(&mut self, now: ClockSample) -> bool {
+        if !self.is_active_at(now) {
             return false;
         }
-        self.last_used_at_ms = now_ms;
+        self.last_used_at_ms = now.wall_ms;
+        self.last_used_mono_ms = now.mono_ms;
         true
     }
 }
@@ -1058,167 +1079,12 @@ fn wall_now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-static LOOK_STORE_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
-
-fn valid_grant_key(raw: &str) -> Option<String> {
-    if raw.is_empty() || raw.len() > MAX_LOOK_GRANT_KEY_BYTES || raw.trim() != raw {
-        return None;
-    }
-    if raw.chars().any(|c| c.is_control() || format_char(c)) {
-        return None;
-    }
-    Some(raw.to_lowercase())
-}
-
 fn not_allowed_look_err(app_name: &str) -> String {
     format!("The person has not let this chat look at {app_name}, or that permission ended. Looking asks them first, on a card in the chat.")
 }
 
-/// Parses persisted look grants from JSON, failing closed on any legacy format (such as an untimestamped list of app
-/// keys), unknown schema version, missing/zero/non-integer/non-monotonic/future/skewed timestamp, unexpected field,
-/// duplicate case-variant key, oversized input, or expired grant.
-pub fn parse_look_grants_json(raw: &str, now_ms: u64) -> HashMap<String, LookGrant> {
-    if now_ms == 0 || raw.len() > MAX_LOOK_GRANT_STORE_BYTES {
-        return HashMap::new();
-    }
-    let Ok(doc) = serde_json::from_str::<Value>(raw) else {
-        return HashMap::new();
-    };
-    let Some(root) = doc.as_object() else {
-        return HashMap::new();
-    };
-    if root.len() != 2 || root.get("version").and_then(Value::as_u64) != Some(LOOK_GRANT_STORE_VERSION) {
-        return HashMap::new();
-    }
-    let Some(entries) = root.get("grants").and_then(Value::as_object) else {
-        return HashMap::new();
-    };
-    if entries.len() > MAX_LOOK_GRANTS {
-        return HashMap::new();
-    }
-    let mut out = HashMap::new();
-    let mut seen = HashSet::new();
-    for (raw_key, entry) in entries {
-        let Some(key) = valid_grant_key(raw_key) else {
-            continue;
-        };
-        if !seen.insert(key.clone()) {
-            // Ambiguous duplicate key differing only in case: fail closed for this app.
-            out.remove(&key);
-            continue;
-        }
-        let Some(obj) = entry.as_object() else {
-            continue;
-        };
-        if obj.len() != 2 {
-            continue;
-        }
-        let Some(granted_at_ms) = obj.get("granted_at_ms").and_then(Value::as_u64) else {
-            continue;
-        };
-        let Some(last_used_at_ms) = obj.get("last_used_at_ms").and_then(Value::as_u64) else {
-            continue;
-        };
-        let grant = LookGrant { granted_at_ms, last_used_at_ms };
-        if grant.is_active_at(now_ms) {
-            out.insert(key, grant);
-        }
-    }
-    out
-}
-
-/// Loads persisted look grants from `path`, failing closed (returning empty) on missing files, symlinks, non-regular
-/// files, oversized files, invalid UTF-8, or any legacy/corrupted/expired grant data.
-pub fn load_look_grants_from_path(path: &Path, now_ms: u64) -> HashMap<String, LookGrant> {
-    if now_ms == 0 {
-        return HashMap::new();
-    }
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return HashMap::new();
-    };
-    if meta.file_type().is_symlink() || !meta.file_type().is_file() || meta.len() > MAX_LOOK_GRANT_STORE_BYTES as u64 {
-        return HashMap::new();
-    }
-    let mut opts = std::fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
-    }
-    let Ok(file) = opts.open(path) else {
-        return HashMap::new();
-    };
-    let Ok(fd_meta) = file.metadata() else {
-        return HashMap::new();
-    };
-    if !fd_meta.is_file() || fd_meta.len() > MAX_LOOK_GRANT_STORE_BYTES as u64 {
-        return HashMap::new();
-    }
-    let mut buf = Vec::new();
-    let limit = (MAX_LOOK_GRANT_STORE_BYTES as u64).saturating_add(1);
-    if Read::take(file, limit).read_to_end(&mut buf).is_err() || buf.len() > MAX_LOOK_GRANT_STORE_BYTES {
-        return HashMap::new();
-    }
-    let Ok(text) = std::str::from_utf8(&buf) else {
-        return HashMap::new();
-    };
-    parse_look_grants_json(text, now_ms)
-}
-
-/// Atomically persists active look grants to `path` (0600 on Unix, refusing symlinks on target or parent).
-pub fn save_look_grants_to_path(path: &Path, allowed: &HashMap<String, LookGrant>, now_ms: u64) -> Result<(), String> {
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("look grant store path has no parent directory")?;
-    let name = path.file_name().and_then(|n| n.to_str()).filter(|n| !n.is_empty()).ok_or("look grant store path has no file name")?;
-    super::hub::private_dir(parent)?;
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-            return Err("look grant store path is not a regular file".into());
-        }
-    }
-    let mut active = BTreeMap::new();
-    for (k, g) in allowed {
-        if let Some(canon) = valid_grant_key(k) {
-            if g.is_active_at(now_ms) && active.len() < MAX_LOOK_GRANTS {
-                active.insert(canon, *g);
-            }
-        }
-    }
-    let payload = serde_json::to_vec(&json!({
-        "version": LOOK_GRANT_STORE_VERSION,
-        "grants": active,
-    }))
-    .map_err(|e| format!("could not serialize look grants: {e}"))?;
-    if payload.len() > MAX_LOOK_GRANT_STORE_BYTES {
-        return Err("serialized look grants exceed size limit".into());
-    }
-    let seq = LOOK_STORE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut file = opts.open(&tmp).map_err(|e| format!("could not create temporary look grant store: {e}"))?;
-    if let Err(e) = file.write_all(&payload).and_then(|_| file.sync_all()) {
-        drop(file);
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("could not write look grant store: {e}"));
-    }
-    drop(file);
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-            let _ = std::fs::remove_file(&tmp);
-            return Err("look grant store path is not a regular file".into());
-        }
-    }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("could not replace look grant store: {e}"));
-    }
-    Ok(())
+fn no_look_observation_note(app_name: &str) -> String {
+    format!("(no after-action observation because this chat has not been allowed to look at {app_name}, or that permission ended. Ask to look again to check the result.)")
 }
 
 #[derive(Default)]
@@ -1227,12 +1093,15 @@ struct State {
     allowed: HashMap<String, LookGrant>,
     looks: HashMap<i32, Look>,
     grants: Vec<Grant>,
+    /// Set when `answered` refused a look grant because the system clock returned `0`, so `stale_reason` reports a
+    /// clock error instead of blaming stop, pause or redirect.
+    last_clock_invalid: bool,
 }
 
 /// Drops expired or clock-skewed look grants and clears any cached look trees for expired apps.
-fn prune_expired_allowed(st: &mut State, now_ms: u64) -> bool {
+fn prune_expired_allowed(st: &mut State, now: ClockSample) -> bool {
     let before = st.allowed.len();
-    st.allowed.retain(|_, grant| grant.is_active_at(now_ms));
+    st.allowed.retain(|_, grant| grant.is_active_at(now));
     let removed = st.allowed.len() != before;
     if removed {
         st.looks.retain(|_, look| st.allowed.contains_key(&look.app_key));
@@ -1240,13 +1109,37 @@ fn prune_expired_allowed(st: &mut State, now_ms: u64) -> bool {
     removed
 }
 
+/// Checks whether `key` currently holds an unexpired look grant without refreshing last-use timestamps.
+/// Reads `clock` under `state.lock()` so concurrent grants/touches cannot appear as a backwards clock jump,
+/// and prunes expired or clock-skewed grants permanently.
+fn is_app_allowed_in(state: &Mutex<State>, clock: &(dyn Fn() -> ClockSample + Send + Sync), key: &str) -> bool {
+    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+    let now = clock();
+    prune_expired_allowed(&mut st, now);
+    st.allowed.get(key).is_some_and(|g| g.is_active_at(now))
+}
+
+/// Updates `last_used` timestamps for `key` when a look actually executes, leaving `granted` timestamps untouched so
+/// the 24-hour hard cap cannot be extended; prunes and fails closed if expired or skewed on either clock.
+fn touch_allowed_locked(st: &mut State, key: &str, now: ClockSample) -> bool {
+    prune_expired_allowed(st, now);
+    let Some(grant) = st.allowed.get_mut(key) else {
+        return false;
+    };
+    if !grant.touch(now) {
+        st.allowed.remove(key);
+        st.looks.retain(|_, look| st.allowed.contains_key(&look.app_key));
+        return false;
+    }
+    true
+}
+
 /// One chat's computer use: what it may look at, its latest looks and the yeses waiting for their action.
 pub struct Room {
     desk: Arc<dyn Desk>,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
     control: Arc<Control>,
-    clock: Arc<dyn Fn() -> u64 + Send + Sync>,
-    store: Option<PathBuf>,
+    clock: Arc<dyn Fn() -> ClockSample + Send + Sync>,
 }
 
 pub const NO_YES: &str = "Manut AI has no yes from the person for this action. Each action runs only right after the person allows it once on its card in the chat, and that yes is used once. If they said no, do not try again unless they ask.";
@@ -1350,71 +1243,28 @@ fn blocked_menu_item_on(desk: &dyn Desk, pid: i32, path: &[String]) -> Option<&'
 
 impl Room {
     pub fn new(desk: Arc<dyn Desk>) -> Room {
-        Room::with_clock(desk, Arc::new(wall_now_ms))
+        let origin = Instant::now();
+        Room::with_clock(
+            desk,
+            Arc::new(move || ClockSample {
+                wall_ms: wall_now_ms(),
+                mono_ms: u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX),
+            }),
+        )
     }
 
-    pub fn with_clock(desk: Arc<dyn Desk>, clock: Arc<dyn Fn() -> u64 + Send + Sync>) -> Room {
-        Room::with_clock_and_store(desk, clock, None)
-    }
-
-    pub fn with_clock_and_store(
-        desk: Arc<dyn Desk>,
-        clock: Arc<dyn Fn() -> u64 + Send + Sync>,
-        store: Option<PathBuf>,
-    ) -> Room {
-        let now = clock();
-        let allowed = match store.as_deref() {
-            Some(path) => load_look_grants_from_path(path, now),
-            None => HashMap::new(),
-        };
+    pub fn with_clock(desk: Arc<dyn Desk>, clock: Arc<dyn Fn() -> ClockSample + Send + Sync>) -> Room {
         Room {
             desk,
-            state: Mutex::new(State { allowed, looks: HashMap::new(), grants: Vec::new() }),
+            state: Arc::new(Mutex::new(State::default())),
             control: Control::new(),
             clock,
-            store,
         }
     }
 
-    fn now_ms(&self) -> u64 {
-        (self.clock)()
-    }
-
-    fn persist_allowed_locked(&self, st: &State, now_ms: u64) {
-        if let Some(ref path) = self.store {
-            let _ = save_look_grants_to_path(path, &st.allowed, now_ms);
-        }
-    }
-
-    /// Checks whether `key` currently holds an unexpired look grant without refreshing `last_used_at_ms`, pruning any
-    /// expired or clock-skewed grants so later clock recovery can never revive them.
+    /// Checks whether `key` currently holds an unexpired look grant without refreshing last-use timestamps.
     fn is_app_allowed_key(&self, key: &str) -> bool {
-        let now = self.now_ms();
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if prune_expired_allowed(&mut st, now) {
-            self.persist_allowed_locked(&st, now);
-        }
-        st.allowed.get(key).is_some_and(|g| g.is_active_at(now))
-    }
-
-    /// Updates `last_used_at_ms` for `key` when a look actually executes, leaving `granted_at_ms` untouched so the
-    /// 24-hour hard cap cannot be extended; prunes and fails closed if expired or clock-skewed.
-    fn touch_allowed_locked(&self, st: &mut State, key: &str, now_ms: u64) -> bool {
-        let pruned = prune_expired_allowed(st, now_ms);
-        let Some(grant) = st.allowed.get_mut(key) else {
-            if pruned {
-                self.persist_allowed_locked(st, now_ms);
-            }
-            return false;
-        };
-        if !grant.touch(now_ms) {
-            st.allowed.remove(key);
-            st.looks.retain(|_, look| st.allowed.contains_key(&look.app_key));
-            self.persist_allowed_locked(st, now_ms);
-            return false;
-        }
-        self.persist_allowed_locked(st, now_ms);
-        true
+        is_app_allowed_in(&self.state, self.clock.as_ref(), key)
     }
 
     /// Current run number of this room (raised on Stop, take over and redirect).
@@ -1535,8 +1385,10 @@ impl Room {
 
     /// The window a control is in now, its title and addresses without invisible format characters; an error when it
     /// cannot be told, it shows one of Manut AI's own windows or pages, or it shows a refused place (`places.rs`).
+    /// When the app does not currently hold active look permission, the refusal omits the site name (`UNALLOWED_WINDOW`).
     fn window_of(&self, app: &App, handle: &Handle) -> Result<Win, String> {
-        window_of_on(self.desk.as_ref(), app, handle)
+        let allowed = self.is_app_allowed_key(&app_key(app));
+        window_of_on(self.desk.as_ref(), app, handle, allowed)
     }
 
     /// An error when the window that has the app's keyboard cannot be told, or shows one of Manut AI's own windows or
@@ -1553,15 +1405,18 @@ impl Room {
     /// and the control is small enough to be a likeness rather than a window's content. Nothing when it cannot be had
     /// or masked safely: the card is whole without it.
     fn card_picture(&self, app: &App, window_number: Option<u32>, place: &Place) -> Option<String> {
+        if !self.is_app_allowed_key(&app_key(app)) {
+            return None;
+        }
         let [fx, fy, w, h] = place.frame?;
         if place.window.is_none() || w < 1 || h < 1 || w > CARD_PICTURE_POINTS.0 || h > CARD_PICTURE_POINTS.1 || !self.desk.screen() {
             return None;
         }
         let wid = window_number?;
         let win_idx = window_index_for_number(self.desk.as_ref(), app.pid, Some(wid))?;
-        verify_window_state_not_refused(self.desk.as_ref(), app, wid).ok()?;
+        verify_window_state_not_refused(self.desk.as_ref(), app, wid, true).ok()?;
         let (rgba, pic_nodes) = capture_masked_window_checked_on(self.desk.as_ref(), app.pid, win_idx, Some(wid), Some(app)).ok()?;
-        let after = verify_window_state_not_refused(self.desk.as_ref(), app, wid).ok()?;
+        let after = verify_window_state_not_refused(self.desk.as_ref(), app, wid, true).ok()?;
         let extra_addrs: Vec<String> = pic_nodes.iter().filter_map(|n| n.address.clone()).collect();
         let unaddressed = after.unaddressed_web_area || has_unaddressed_web_area(&pic_nodes);
         if places::refused_window_checked(app, &after.title, &extra_addrs, unaddressed).is_some() {
@@ -1677,11 +1532,9 @@ impl Room {
                 }
                 let i = index_arg(args, "element_index").ok_or("Name the control by its `element_index` from the latest `get_app_state`.")?;
                 let (handle, title) = {
-                    let now = self.now_ms();
                     let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    if prune_expired_allowed(&mut st, now) {
-                        self.persist_allowed_locked(&st, now);
-                    }
+                    let now = (self.clock)();
+                    prune_expired_allowed(&mut st, now);
                     let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first, then name a control from it.", app.name))?;
                     let n = look.nodes.get(i - 1).ok_or_else(|| format!("There is no element [{i}] in the latest look at {}.", app.name))?;
                     if n.secure() {
@@ -1915,11 +1768,9 @@ impl Room {
                 let (shown_title, bound_title, window_number, root_handle, target_handle, control_id, place, x, y, desc) = if args.get("element_index").is_some() && !args["element_index"].is_null() {
                     let i = index_arg(args, "element_index").ok_or("`element_index` must be an integer from 1.")?;
                     let (handle, root, title) = {
-                        let now = self.now_ms();
                         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if prune_expired_allowed(&mut st, now) {
-                            self.persist_allowed_locked(&st, now);
-                        }
+                        let now = (self.clock)();
+                        prune_expired_allowed(&mut st, now);
                         let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first, then name a control from it.", app.name))?;
                         let n = look.nodes.get(i - 1).ok_or_else(|| format!("There is no element [{i}] in the latest look at {}.", app.name))?;
                         if n.secure() {
@@ -1939,11 +1790,9 @@ impl Room {
                     (title, win.title, wnum, root, Some(handle), Some((n.role.clone(), n.label.clone())), place, fx as f64 + fw as f64 / 2.0, fy as f64 + fh as f64 / 2.0, format!("{dir} ({amount} lines) on {}", control_name(&n)))
                 } else {
                     let (root, title) = {
-                        let now = self.now_ms();
                         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if prune_expired_allowed(&mut st, now) {
-                            self.persist_allowed_locked(&st, now);
-                        }
+                        let now = (self.clock)();
+                        prune_expired_allowed(&mut st, now);
                         let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first so computer use knows which window to scroll.", app.name))?;
                         let root = look.nodes.first().map(|r| r.handle.clone()).ok_or("Look again before scrolling.")?;
                         (root, look.title.clone())
@@ -1962,11 +1811,9 @@ impl Room {
                 let x = args.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or("Give finite coordinates `x` and `y` in screen points.")?;
                 let y = args.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or("Give finite coordinates `x` and `y` in screen points.")?;
                 let (root_handle, title) = {
-                    let now = self.now_ms();
                     let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    if prune_expired_allowed(&mut st, now) {
-                        self.persist_allowed_locked(&st, now);
-                    }
+                    let now = (self.clock)();
+                    prune_expired_allowed(&mut st, now);
                     let look = st.looks.get(&app.pid).ok_or_else(|| format!("Call `get_app_state` for {} first before using `click_at`.", app.name))?;
                     let root = look.nodes.first().map(|r| r.handle.clone()).ok_or("Look again before using `click_at`.")?;
                     (root, look.title.clone())
@@ -2000,11 +1847,12 @@ impl Room {
                     }
                 }
                 let live_unaddressed = win.unaddressed_web_area || has_unaddressed_web_area(&live_nodes);
+                let live_allowed = self.is_app_allowed_key(&app_key(&app));
                 if own_window(&win.title, &live_addrs) {
-                    return Err(OWN_PAGE.into());
+                    return Err(if live_allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
                 }
                 if let Some(why) = places::refused_window_checked(&app, &win.title, &live_addrs, live_unaddressed) {
-                    return Err(why);
+                    return Err(if live_allowed { why } else { UNALLOWED_WINDOW.into() });
                 }
                 for (idx, n) in live_nodes.iter().enumerate() {
                     let valid = self.desk.place(&n.handle).and_then(|p| p.frame).filter(|r| r[2] > 0 && r[3] > 0);
@@ -2053,13 +1901,21 @@ impl Room {
 
     /// Explains why an ask/grant from `expected_run` can no longer be accepted.
     pub fn stale_reason(&self, expected_run: u64) -> String {
+        if expected_run == self.control.run_number() {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let clock_invalid = st.last_clock_invalid || (self.clock)().wall_ms == 0;
+            st.last_clock_invalid = false;
+            if clock_invalid {
+                return "Manut AI could not read a valid system clock to time this permission, so nothing was allowed. Check the Mac's clock and try again.".into();
+            }
+        }
         self.control.stale_reason(expected_run)
     }
 
     /// The person allowed `ask` once, on its card: a look lets this chat look at that app for up to [`LOOK_IDLE_TTL`]
     /// without use and at most [`LOOK_MAX_TTL`] since granted (or until this chat ends); an action gets one yes, for
     /// exactly this call, bound to the run number the ask was made under. Returns false (recording nothing) if Stop,
-    /// take over or redirect already raised the room's run number or if the clock is invalid (`0`).
+    /// take over or redirect already raised the room's run number or if the wall clock is unreadable (`0`).
     pub fn answered(&self, tool: &str, args: &Value, ask: &Ask) -> bool {
         if ask.run != self.control.run_number() {
             return false;
@@ -2072,18 +1928,20 @@ impl Room {
         }
         match &ask.target {
             Target::App { key } => {
-                let now = self.now_ms();
+                let now = (self.clock)();
                 let Some(grant) = LookGrant::new(now) else {
+                    st.last_clock_invalid = true;
                     return false;
                 };
+                st.last_clock_invalid = false;
                 prune_expired_allowed(st, now);
                 if !st.allowed.contains_key(key) && st.allowed.len() >= MAX_LOOK_GRANTS {
                     if let Some(oldest_key) = st
                         .allowed
                         .iter()
                         .min_by(|(ka, ga), (kb, gb)| {
-                            (ga.last_used_at_ms, ga.granted_at_ms, ka.as_str())
-                                .cmp(&(gb.last_used_at_ms, gb.granted_at_ms, kb.as_str()))
+                            (ga.last_used_mono_ms, ga.last_used_at_ms, ga.granted_mono_ms, ga.granted_at_ms, ka.as_str())
+                                .cmp(&(gb.last_used_mono_ms, gb.last_used_at_ms, gb.granted_mono_ms, gb.granted_at_ms, kb.as_str()))
                         })
                         .map(|(k, _)| k.clone())
                     {
@@ -2092,9 +1950,11 @@ impl Room {
                     }
                 }
                 st.allowed.insert(key.clone(), grant);
-                self.persist_allowed_locked(st, now);
             }
-            target => st.grants.push(Grant { tool: tool.to_string(), args: args.clone(), target: target.clone(), at: Instant::now(), run: ask.run }),
+            target => {
+                st.last_clock_invalid = false;
+                st.grants.push(Grant { tool: tool.to_string(), args: args.clone(), target: target.clone(), at: Instant::now(), run: ask.run });
+            }
         }
         true
     }
@@ -2155,21 +2015,23 @@ impl Room {
 
     fn list(&self) -> Reply {
         let own = self.desk.own_pid();
-        let allowed: HashSet<String> = {
-            let now = self.now_ms();
+        {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if prune_expired_allowed(&mut st, now) {
-                self.persist_allowed_locked(&st, now);
-            }
-            st.allowed.iter().filter(|(_, g)| g.is_active_at(now)).map(|(k, _)| k.clone()).collect()
-        };
-        let mut out = vec!["Apps with windows on this Mac. You may look at an app with `get_app_state`; the first look at each app in this chat asks the person.".to_string()];
+            let now = (self.clock)();
+            prune_expired_allowed(&mut st, now);
+        }
+        let mut out = vec!["Apps with windows on this Mac. You may look at an app with `get_app_state`; the first look at each app in this chat asks the person, and that permission lasts for up to 2 hours without use and 24 hours at most before asking again.".to_string()];
         for app in self.apps().iter().filter(|a| refused(a, own).is_none() && places::refused_app(a).is_none()) {
             let id = if app.bundle.is_empty() { String::new() } else { format!(" ({})", app.bundle) };
-            if allowed.contains(&app_key(app)) {
+            let key = app_key(app);
+            if self.is_app_allowed_key(&key) {
                 let count = self.windows(app.pid).map_or(0, |v| v.len());
                 out.push(format!("- {}{id}, allowed in this chat, {} window(s):", app.name, count));
                 for i in 0..count {
+                    if !self.is_app_allowed_key(&key) {
+                        out.push(format!("  {}. (not shown)", i + 1));
+                        continue;
+                    }
                     // Validate and print the title from ONE consistent `window_state` snapshot so a window closing or
                     // reordering after `windows()` can never pair a stale refused title with a swapped window's URL.
                     let shown = match self.desk.window_state(app.pid, i) {
@@ -2207,14 +2069,17 @@ impl Room {
         x: f64,
         y: f64,
     ) -> Option<(String, [f64; 4], Vec<u8>, (i32, i32))> {
+        if !self.is_app_allowed_key(&app_key(app)) {
+            return None;
+        }
         if !self.desk.screen() {
             return None;
         }
         let wid = window_number?;
         let win_idx = window_index_for_number(self.desk.as_ref(), app.pid, Some(wid))?;
-        verify_window_state_not_refused(self.desk.as_ref(), app, wid).ok()?;
+        verify_window_state_not_refused(self.desk.as_ref(), app, wid, true).ok()?;
         let (rgba, pic_nodes) = capture_masked_window_checked_on(self.desk.as_ref(), app.pid, win_idx, Some(wid), Some(app)).ok()?;
-        let after = verify_window_state_not_refused(self.desk.as_ref(), app, wid).ok()?;
+        let after = verify_window_state_not_refused(self.desk.as_ref(), app, wid, true).ok()?;
         let extra_addrs: Vec<String> = pic_nodes.iter().filter_map(|n| n.address.clone()).collect();
         let unaddressed = after.unaddressed_web_area || has_unaddressed_web_area(&pic_nodes);
         if places::refused_window_checked(app, &after.title, &extra_addrs, unaddressed).is_some() {
@@ -2316,12 +2181,15 @@ impl Room {
                 SettleOutcome::Unavailable => {}
             }
         }
-        // Re-check Accessibility and screen lock after settling so a mid-look lock or revocation stops immediately.
+        // Re-check Accessibility, screen lock, and look permission after settling so a mid-look expiry stops immediately.
         if !self.desk.accessibility() {
             return Err(NO_ACCESSIBILITY.into());
         }
         if self.desk.locked() {
             return Err(LOCKED.into());
+        }
+        if !self.is_app_allowed_key(&key) {
+            return Err(not_allowed_look_err(&app.name));
         }
         if needs_refresh {
             // Re-resolve the bound window and re-read its state + tree after settling (including StillMoving!) so any
@@ -2376,7 +2244,7 @@ impl Room {
             // re-verify that the bound window did not navigate to a refused place or close during settling.
             match win_num {
                 Some(num) => {
-                    let _ = verify_window_state_not_refused(self.desk.as_ref(), &app, num)?;
+                    let _ = verify_window_state_not_refused(self.desk.as_ref(), &app, num, self.is_app_allowed_key(&key))?;
                 }
                 None => {
                     let state_now = self.desk.window_state(app.pid, cur_idx)?;
@@ -2408,6 +2276,9 @@ impl Room {
         // live aligned frames bound by stable window ID and re-check `window_state_by_id` afterwards so a closed,
         // reordered or newly navigated refused window can never return an unverified PNG.
         if args.get("picture").and_then(Value::as_bool) == Some(true) {
+            if !self.is_app_allowed_key(&key) {
+                return Err(not_allowed_look_err(&app.name));
+            }
             if !self.desk.screen() {
                 reply.text.push_str("\n\nNo picture: macOS has not given Manut AI Screen capture. The person can turn it on in Settings › Computer.");
             } else if blanked_tab {
@@ -2478,12 +2349,12 @@ impl Room {
     ) -> Result<Reply, String> {
         let key = app_key(app);
         {
-            let now = self.now_ms();
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if self.control.run_number() != run {
                 return Err(self.control.stale_reason(run));
             }
-            if !self.touch_allowed_locked(&mut st, &key, now) {
+            let now = (self.clock)();
+            if !touch_allowed_locked(&mut st, &key, now) {
                 return Err(not_allowed_look_err(&app.name));
             }
             st.looks.insert(app.pid, Look { app_key: key, title, nodes });
@@ -2507,7 +2378,6 @@ impl Room {
         let start = Instant::now();
         let fast = self.desk.fast_clock();
         let max_iters = if fast { 25 } else { (timeout_ms / 80).max(1) as usize + 2 };
-        let mut read_valid_window = false;
 
         for iter in 0..max_iters {
             if !self.desk.accessibility() {
@@ -2564,7 +2434,6 @@ impl Room {
             if places::is_browser(&app) {
                 let _ = blank_hidden_browser_tabs(&mut nodes);
             }
-            read_valid_window = true;
             // Mask sensitive values AND hide approval-link tokens BEFORE matching so `wait_until` can never oracle-probe
             // passwords, cards, IDs, accounts, phones, background tabs, or approval links.
             let _ = privacy::mask_nodes(&mut nodes);
@@ -2595,12 +2464,12 @@ impl Room {
                 let win_num = nodes.first().and_then(|n| self.desk.window_of(&n.handle)).and_then(|win| win.number);
                 let rendered = render(&app, w, titles.len(), &title, &nodes);
                 {
-                    let now = self.now_ms();
                     let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if self.control.run_number() != run {
                         return Err(self.control.stale_reason(run));
                     }
-                    if !self.touch_allowed_locked(&mut st, &key, now) {
+                    let now = (self.clock)();
+                    if !touch_allowed_locked(&mut st, &key, now) {
                         return Err(not_allowed_look_err(&app.name));
                     }
                     st.looks.insert(app.pid, Look { app_key: key, title, nodes });
@@ -2617,13 +2486,6 @@ impl Room {
                 } else {
                     std::thread::sleep(Duration::from_millis(80));
                 }
-            }
-        }
-        if read_valid_window {
-            let now = self.now_ms();
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if !self.touch_allowed_locked(&mut st, &key, now) {
-                return Err(not_allowed_look_err(&app.name));
             }
         }
         Err(format!("Timed out after {timeout_ms} ms waiting for the condition in {}.", app.name))
@@ -2645,7 +2507,10 @@ impl Room {
                 };
                 let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, place.window))?;
                 let desk = self.desk.clone();
-                // Re-check every bound inside the cancellable worker so even a slow AX re-check wakes within 1s on Stop.
+                let state = Arc::clone(&self.state);
+                let clock = Arc::clone(&self.clock);
+                // Re-check every bound inside the cancellable worker (after the queue wait) so even a slow AX
+                // re-check wakes within 1s on Stop and expired look grants never leak window data or site names.
                 let text = self
                     .control
                     .run_desk_checked(ticket, move |gate| {
@@ -2662,7 +2527,8 @@ impl Room {
                         if desk.place(&handle).as_ref() != Some(&place) {
                             return Err("The control moved or changed its place in the window after this card was shown, so nothing was done. Look again and ask again.".into());
                         }
-                        window_of_on(desk.as_ref(), &app, &handle)?;
+                        let allowed_win = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        window_of_on(desk.as_ref(), &app, &handle, allowed_win)?;
                         let name = sanitize_reply_text(&control_name(&now));
                         match value {
                             None => {
@@ -2693,7 +2559,8 @@ impl Room {
                                     }
                                 }
                                 let pt = place.frame.map(|f| [f[0] as f64 + f[2] as f64 / 2.0, f[1] as f64 + f[3] as f64 / 2.0]);
-                                let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
+                                let click_allowed_before = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                                let obs_before = click_allowed_before.then(|| window_index_for_number(desk.as_ref(), pid, window_number)).flatten();
                                 let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, window_number, desk.screen())).unwrap_or_default();
                                 // Repeat the full target check (existence, password field, role/label, place, window,
                                 // Accessibility, and screen lock) immediately before `begin_mutation` so a label or
@@ -2710,7 +2577,8 @@ impl Room {
                                 if desk.place(&handle).as_ref() != Some(&place) {
                                     return Err("The control moved or changed its place in the window after this card was shown, so nothing was clicked. Look again and ask again.".into());
                                 }
-                                window_of_on(desk.as_ref(), &app, &handle)?;
+                                let allowed_now = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                                window_of_on(desk.as_ref(), &app, &handle, allowed_now)?;
                                 if !desk.accessibility() {
                                     return Err(NO_ACCESSIBILITY.into());
                                 }
@@ -2719,8 +2587,17 @@ impl Room {
                                 }
                                 gate.begin_mutation()?;
                                 desk.press(&handle)?;
+                                let click_can_observe = click_allowed_before && is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                                if !click_can_observe {
+                                    return Ok(format!("Clicked {name} in {} {}", app.name, no_look_observation_note(&app.name)));
+                                }
                                 // Watch up to 1 second (including observation work) for the clicked control's toggle state or window tree/pixels to update.
+                                let mut expired_during_poll = false;
                                 let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                                    if !is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)) {
+                                        expired_during_poll = true;
+                                        return outcome::Outcome { changed: true, summary: String::new() };
+                                    }
                                     let after_value = desk.again(&handle).map(Room::tidy).filter(|n| !n.secure()).and_then(|n| n.value);
                                     let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
                                     let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, window_number, desk.screen(), budget)).unwrap_or_default();
@@ -2735,6 +2612,9 @@ impl Room {
                                         &after,
                                     )
                                 });
+                                if expired_during_poll {
+                                    return Ok(format!("Clicked {name} in {} {}", app.name, no_look_observation_note(&app.name)));
+                                }
                                 Ok(format!("Clicked {name} in {}. {}", app.name, outcome.summary))
                             }
                             Some(text) => {
@@ -2746,7 +2626,8 @@ impl Room {
                                 if raw.value != held {
                                     return Err(HELD_CHANGED.into());
                                 }
-                                let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
+                                let set_allowed_before = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                                let obs_before = set_allowed_before.then(|| window_index_for_number(desk.as_ref(), pid, window_number)).flatten();
                                 let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, window_number, false)).unwrap_or_default();
                                 // Re-check full control identity, place, field contents, Accessibility, and screen lock
                                 // immediately before mutating.
@@ -2762,7 +2643,8 @@ impl Room {
                                 if latest_tidy.role != role || latest_tidy.label != label || desk.place(&handle).as_ref() != Some(&place) {
                                     return Err("The control changed after this card was shown, so nothing was typed. Look again and ask again.".into());
                                 }
-                                window_of_on(desk.as_ref(), &app, &handle)?;
+                                let allowed_now = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                                window_of_on(desk.as_ref(), &app, &handle, allowed_now)?;
                                 if latest.value != held {
                                     return Err(HELD_CHANGED.into());
                                 }
@@ -2774,14 +2656,26 @@ impl Room {
                                 }
                                 gate.begin_mutation()?;
                                 desk.set_value(&handle, &text)?;
+                                let did = if held.as_deref().is_some_and(|h| !h.is_empty()) { "Replaced everything in" } else { "Typed into" };
+                                let set_can_observe = set_allowed_before && is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                                if !set_can_observe {
+                                    return Ok(format!("{did} {name} in {} {}", app.name, no_look_observation_note(&app.name)));
+                                }
                                 // Read back (watching up to 1s for slow apps): an app can take the text, change it or ignore it; never repeat by itself.
+                                let mut expired_during_poll = false;
                                 let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                                    if !is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)) {
+                                        expired_during_poll = true;
+                                        return outcome::Outcome { changed: true, summary: String::new() };
+                                    }
                                     let back = desk.again(&handle).map(Room::tidy).and_then(|n| n.value);
                                     let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
                                     let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, window_number, false, budget)).unwrap_or_default();
                                     outcome::evaluate_outcome(&ActionKind::SetValue { expected: text.clone(), readback: back }, &before, &after)
                                 });
-                                let did = if held.as_deref().is_some_and(|h| !h.is_empty()) { "Replaced everything in" } else { "Typed into" };
+                                if expired_during_poll {
+                                    return Ok(format!("{did} {name} in {} {}", app.name, no_look_observation_note(&app.name)));
+                                }
                                 Ok(format!("{did} {name} in {}: {}", app.name, outcome.summary))
                             }
                         }
@@ -2794,6 +2688,8 @@ impl Room {
                 let doing = format!("Appending text in {}", app.name);
                 let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, place.window))?;
                 let desk = self.desk.clone();
+                let state = Arc::clone(&self.state);
+                let clock = Arc::clone(&self.clock);
                 let reply = self
                     .control
                     .run_desk_checked(ticket, move |gate| {
@@ -2812,12 +2708,14 @@ impl Room {
                         if desk.place(&handle).as_ref() != Some(&place) {
                             return Err("The control moved or changed its place in the window after this card was shown, so nothing was typed. Look again and ask again.".into());
                         }
-                        window_of_on(desk.as_ref(), &app, &handle)?;
+                        let allowed_win = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        window_of_on(desk.as_ref(), &app, &handle, allowed_win)?;
                         if raw.value.as_deref() != Some(held.as_str()) {
                             return Err(APPEND_HELD_CHANGED.into());
                         }
                         let name = sanitize_reply_text(&control_name(&now));
-                        let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
+                        let type_allowed_before = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        let obs_before = type_allowed_before.then(|| window_index_for_number(desk.as_ref(), pid, window_number)).flatten();
                         let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, window_number, false)).unwrap_or_default();
                         // Re-check app, terminal refusal, refused place, field contents, Accessibility, and screen lock immediately before mutating.
                         let app = still_app_on(desk.as_ref(), pid)?;
@@ -2832,7 +2730,8 @@ impl Room {
                         if latest_tidy.role != role || latest_tidy.label != label || desk.place(&handle).as_ref() != Some(&place) {
                             return Err("The control changed after this card was shown, so nothing was typed. Look again and ask again.".into());
                         }
-                        window_of_on(desk.as_ref(), &app, &handle)?;
+                        let allowed_now = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        window_of_on(desk.as_ref(), &app, &handle, allowed_now)?;
                         if latest.value.as_deref() != Some(held.as_str()) {
                             return Err(APPEND_HELD_CHANGED.into());
                         }
@@ -2847,7 +2746,16 @@ impl Room {
                         }
                         gate.begin_mutation()?;
                         desk.type_text(&handle, pid, &held, &text)?;
+                        let type_can_observe = type_allowed_before && is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        if !type_can_observe {
+                            return Ok(format!("Added to the end of {name} in {} {}", app.name, no_look_observation_note(&app.name)));
+                        }
+                        let mut expired_during_poll = false;
                         let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            if !is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)) {
+                                expired_during_poll = true;
+                                return outcome::Outcome { changed: true, summary: String::new() };
+                            }
                             let back = desk.again(&handle).filter(|n| !n.secure()).and_then(|n| n.value);
                             let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
                             let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, window_number, false, budget)).unwrap_or_default();
@@ -2857,6 +2765,9 @@ impl Room {
                                 &after,
                             )
                         });
+                        if expired_during_poll {
+                            return Ok(format!("Added to the end of {name} in {} {}", app.name, no_look_observation_note(&app.name)));
+                        }
                         Ok(format!("Added to the end of {name} in {}: {}", app.name, outcome.summary))
                     })
                     .map_err(unclear_if_ambiguous)?;
@@ -2864,10 +2775,11 @@ impl Room {
             }
             Target::Key { pid, aim, chord, code } => {
                 let app = self.still_app(pid)?;
-                let can_observe = self.is_app_allowed_key(&app_key(&app));
                 let doing = format!("Pressing {} in {}", chord.shown(), app.name);
                 let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, aim.window))?;
                 let desk = self.desk.clone();
+                let state = Arc::clone(&self.state);
+                let clock = Arc::clone(&self.clock);
                 let text = self
                     .control
                     .run_desk_checked(ticket, move |gate| {
@@ -2907,11 +2819,12 @@ impl Room {
                                 return Err("The keyboard layout changed after this card was shown, so the key was not pressed. Look again and ask again.".into());
                             }
                             let now = focus_on(desk, pid).ok_or(NO_FOCUS)?;
+                            let allowed = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
                             if own_window(&now.window.title, &now.window.addresses) {
-                                return Err(if can_observe { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
+                                return Err(if allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
                             }
                             if let Some(why) = places::refused_window_checked(&app, &now.window.title, &now.window.addresses, now.window.unaddressed_web_area) {
-                                return Err(if can_observe { why } else { UNALLOWED_WINDOW.into() });
+                                return Err(if allowed { why } else { UNALLOWED_WINDOW.into() });
                             }
                             if now.control.as_ref().is_some_and(|(n, _)| n.secure()) {
                                 return Err("The keyboard is in a password field, and computer use never types into one.".into());
@@ -2932,8 +2845,9 @@ impl Room {
                         // and the 1s watch), then re-verify every bound after activation.
                         ensure_target_active_for_key_on(desk.as_ref(), gate, pid, &app_before.name)?;
                         let _ = check_key_bounds(desk.as_ref())?;
-                        // Only read window trees/pictures if the person already let this chat look at this app.
-                        let obs_win = can_observe.then(|| window_index_for_number(desk.as_ref(), pid, aim.window)).flatten();
+                        // Only read window trees/pictures if this chat currently holds active look permission.
+                        let key_allowed_before = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app_before));
+                        let obs_win = key_allowed_before.then(|| window_index_for_number(desk.as_ref(), pid, aim.window)).flatten();
                         let before = obs_win.map(|w| observe_window_on(desk.as_ref(), pid, w, aim.window, desk.screen())).unwrap_or_default();
                         // Re-verify ALL bounds (app, terminal refusal, menu scan, Accessibility, screen lock, layout,
                         // focused window/control, password field, `Aim`, and active app) IMMEDIATELY before mutating so
@@ -2944,13 +2858,22 @@ impl Room {
                         }
                         gate.begin_mutation()?;
                         desk.key(pid, &chord, code)?;
-                        if !can_observe {
-                            return Ok(format!("Sent {} in {} (no after-action observation because this chat has not been allowed to look at {}). Treat it as not done until checked.", chord.shown(), app.name, app.name));
+                        let key_can_observe = key_allowed_before && is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        if !key_can_observe {
+                            return Ok(format!("Sent {} in {} {} Treat it as not done until checked.", chord.shown(), app.name, no_look_observation_note(&app.name)));
                         }
+                        let mut expired_during_poll = false;
                         let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            if !is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)) {
+                                expired_during_poll = true;
+                                return outcome::Outcome { changed: true, summary: String::new() };
+                            }
                             let after = observe_after_window_on(desk.as_ref(), pid, aim.window, obs_win.is_some(), desk.screen(), budget);
                             outcome::evaluate_outcome(&ActionKind::Key, &before, &after)
                         });
+                        if expired_during_poll {
+                            return Ok(format!("Sent {} in {} {} Treat it as not done until checked.", chord.shown(), app.name, no_look_observation_note(&app.name)));
+                        }
                         if outcome.changed {
                             Ok(format!("Pressed {} in {}. {}", chord.shown(), app.name, outcome.summary))
                         } else {
@@ -2962,7 +2885,6 @@ impl Room {
             }
             Target::Menu { pid, path, expected_chord, aim } => {
                 let app = self.still_app(pid)?;
-                let can_observe = self.is_app_allowed_key(&app_key(&app));
                 let doing = format!("Choosing {} in {}", path.join(" › "), app.name);
                 let win = aim
                     .as_ref()
@@ -2970,6 +2892,8 @@ impl Room {
                     .or_else(|| self.control.worked_target().filter(|w| w.pid == pid).and_then(|w| w.window));
                 let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::background(pid, win))?;
                 let desk = self.desk.clone();
+                let state = Arc::clone(&self.state);
+                let clock = Arc::clone(&self.clock);
                 let text = self
                     .control
                     .run_desk_checked(ticket, move |gate| {
@@ -3002,11 +2926,12 @@ impl Room {
                             }
                             let raw_focus = desk.focus(pid).ok_or(NO_FOCUS)?;
                             let now = tidy_focus_raw(raw_focus);
+                            let allowed = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
                             if own_window(&now.window.title, &now.window.addresses) {
-                                return Err(if can_observe { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
+                                return Err(if allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
                             }
                             if let Some(why) = places::refused_window_checked(&app, &now.window.title, &now.window.addresses, now.window.unaddressed_web_area) {
-                                return Err(if can_observe { why } else { UNALLOWED_WINDOW.into() });
+                                return Err(if allowed { why } else { UNALLOWED_WINDOW.into() });
                             }
                             if now.control.as_ref().is_some_and(|(n, _)| n.secure()) {
                                 return Err("The keyboard is in a password field, and computer use never touches one.".into());
@@ -3027,9 +2952,10 @@ impl Room {
                             }
                             Ok(app)
                         };
-                        let _ = check_menu_bounds(desk.as_ref())?;
-                        // Only read window trees/pictures if the person already let this chat look at this app.
-                        let focused_num = can_observe
+                        let app_before = check_menu_bounds(desk.as_ref())?;
+                        // Only read window trees/pictures if this chat currently holds active look permission.
+                        let menu_allowed_before = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app_before));
+                        let focused_num = menu_allowed_before
                             .then(|| aim.as_ref().and_then(|a| a.window).or_else(|| focus_on(desk.as_ref(), pid).and_then(|f| f.window.number)))
                             .flatten();
                         let obs_win = focused_num.and_then(|num| window_index_for_number(desk.as_ref(), pid, Some(num)));
@@ -3039,13 +2965,22 @@ impl Room {
                         let app = check_menu_bounds(desk.as_ref())?;
                         gate.begin_mutation()?;
                         desk.menu(pid, &path)?;
-                        if !can_observe {
-                            return Ok(format!("Chose {} in {}. (No after-action observation because this chat has not been allowed to look at {}.)", path.join(" › "), app.name, app.name));
+                        let menu_can_observe = menu_allowed_before && is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        if !menu_can_observe {
+                            return Ok(format!("Chose {} in {} {}", path.join(" › "), app.name, no_look_observation_note(&app.name)));
                         }
+                        let mut expired_during_poll = false;
                         let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            if !is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)) {
+                                expired_during_poll = true;
+                                return outcome::Outcome { changed: true, summary: String::new() };
+                            }
                             let after = observe_after_window_on(desk.as_ref(), pid, focused_num, obs_win.is_some(), desk.screen(), budget);
                             outcome::evaluate_outcome(&ActionKind::Menu, &before, &after)
                         });
+                        if expired_during_poll {
+                            return Ok(format!("Chose {} in {} {}", path.join(" › "), app.name, no_look_observation_note(&app.name)));
+                        }
                         Ok(format!("Chose {} in {}. {}", path.join(" › "), app.name, outcome.summary))
                     })
                     .map_err(unclear_if_ambiguous)?;
@@ -3056,13 +2991,17 @@ impl Room {
                 let doing = format!("Scrolling {direction} in {}", app.name);
                 let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::pointer(pid, window_number))?;
                 let desk = self.desk.clone();
+                let state = Arc::clone(&self.state);
+                let clock = Arc::clone(&self.clock);
                 let text = self
                     .control
                     .run_desk_checked(ticket, move |gate| {
                         let app = still_app_on(desk.as_ref(), pid)?;
-                        front_not_own_on(desk.as_ref(), &app, true)?;
+                        let allowed_first = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        front_not_own_on(desk.as_ref(), &app, allowed_first)?;
                         let bound = handle.as_ref().or(root_handle.as_ref()).ok_or(NO_WINDOW)?;
-                        let win = window_of_on(desk.as_ref(), &app, bound)?;
+                        let allowed_win = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        let win = window_of_on(desk.as_ref(), &app, bound, allowed_win)?;
                         if win.title != title {
                             return Err("The window changed after this card was shown, so nothing was scrolled. Look again and ask again.".into());
                         }
@@ -3080,13 +3019,15 @@ impl Room {
                         if desk.place(bound).as_ref() != Some(&place) {
                             return Err("The target moved or changed after this card was shown, so nothing was scrolled. Look again and ask again.".into());
                         }
-                        let obs_before = window_index_for_number(desk.as_ref(), pid, window_number);
+                        let scroll_allowed_before = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        let obs_before = scroll_allowed_before.then(|| window_index_for_number(desk.as_ref(), pid, window_number)).flatten();
                         let before = obs_before.map(|w| observe_window_on(desk.as_ref(), pid, w, window_number, desk.screen())).unwrap_or_default();
                         // Re-check app, refused places, Accessibility, screen lock, and occlusion immediately before
                         // mutating (after any multi-second observation) so a pop-up modal or navigation never scrolls.
                         let app = still_app_on(desk.as_ref(), pid)?;
-                        front_not_own_on(desk.as_ref(), &app, true)?;
-                        let win_now = window_of_on(desk.as_ref(), &app, bound)?;
+                        let allowed_now = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        front_not_own_on(desk.as_ref(), &app, allowed_now)?;
+                        let win_now = window_of_on(desk.as_ref(), &app, bound, is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         if win_now.title != title || desk.place(bound).as_ref() != Some(&place) {
                             return Err("The target moved or changed after this card was shown, so nothing was scrolled. Look again and ask again.".into());
                         }
@@ -3099,11 +3040,23 @@ impl Room {
                         ensure_point_not_occluded(desk.as_ref(), pid, window_number, x, y)?;
                         gate.begin_mutation()?;
                         desk.scroll(pid, x, y, dx, dy)?;
+                        let scroll_can_observe = scroll_allowed_before && is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        if !scroll_can_observe {
+                            return Ok(format!("Scrolled {direction} in {} {}", app.name, no_look_observation_note(&app.name)));
+                        }
+                        let mut expired_during_poll = false;
                         let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            if !is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)) {
+                                expired_during_poll = true;
+                                return outcome::Outcome { changed: true, summary: String::new() };
+                            }
                             let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
                             let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, window_number, desk.screen(), budget)).unwrap_or_default();
                             outcome::evaluate_outcome(&ActionKind::Scroll { dx, dy, point_pt: [x, y] }, &before, &after)
                         });
+                        if expired_during_poll {
+                            return Ok(format!("Scrolled {direction} in {} {}", app.name, no_look_observation_note(&app.name)));
+                        }
                         Ok(format!("Scrolled {direction} in {}. {}", app.name, outcome.summary))
                     })
                     .map_err(unclear_if_ambiguous)?;
@@ -3114,15 +3067,18 @@ impl Room {
                 let doing = format!("Clicking spot in {}", app.name);
                 let ticket = self.control.enter_action(grant_run, doing, app.name.clone(), WorkedTarget::pointer(pid, window_number))?;
                 let desk = self.desk.clone();
+                let state = Arc::clone(&self.state);
+                let clock = Arc::clone(&self.clock);
                 let text = self
                     .control
                     .run_desk_checked(ticket, move |gate| {
                         let app = still_app_on(desk.as_ref(), pid)?;
-                        let win = window_of_on(desk.as_ref(), &app, &root_handle)?;
+                        let allowed_first = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        let win = window_of_on(desk.as_ref(), &app, &root_handle, allowed_first)?;
                         if win.title != title {
                             return Err("The window changed after this card was shown, so nothing was clicked. Look again and ask again.".into());
                         }
-                        front_not_own_on(desk.as_ref(), &app, true)?;
+                        front_not_own_on(desk.as_ref(), &app, is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         // Never click if the window moved or resized after this card was shown.
                         let cur_frame = desk.place(&root_handle).and_then(|p| p.frame);
                         if cur_frame != Some(window_frame) {
@@ -3149,20 +3105,26 @@ impl Room {
                             SettleOutcome::Calm { .. } => {}
                         }
                         let app = still_app_on(desk.as_ref(), pid)?;
-                        let win_after_settle = window_of_on(desk.as_ref(), &app, &root_handle)?;
+                        let win_after_settle = window_of_on(desk.as_ref(), &app, &root_handle, is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         if win_after_settle.title != title || desk.place(&root_handle).and_then(|p| p.frame) != Some(window_frame) {
                             return Err("The window changed or moved while settling, so nothing was clicked. Look again and ask again.".into());
                         }
                         let win_idx = window_index_for_number(desk.as_ref(), pid, window_number).ok_or(NO_WINDOW)?;
-                        // Read pre-action observation FIRST so the final tree, password, spot-pixel, frame, and
-                        // occlusion checks run immediately before `begin_mutation`.
-                        let before = observe_window_on(desk.as_ref(), pid, win_idx, window_number, desk.screen());
+                        // Read pre-action observation FIRST (only if look permission is active) so the final tree,
+                        // password, spot-pixel, frame, and occlusion checks run immediately before `begin_mutation`.
+                        let click_at_allowed_before = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        let before = if click_at_allowed_before {
+                            observe_window_on(desk.as_ref(), pid, win_idx, window_number, desk.screen())
+                        } else {
+                            Observation::default()
+                        };
                         let app = still_app_on(desk.as_ref(), pid)?;
-                        let win_before_spot = window_of_on(desk.as_ref(), &app, &root_handle)?;
+                        let allowed_spot = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        let win_before_spot = window_of_on(desk.as_ref(), &app, &root_handle, allowed_spot)?;
                         if win_before_spot.title != title || desk.place(&root_handle).and_then(|p| p.frame) != Some(window_frame) {
                             return Err("The window changed or moved after this card was shown, so nothing was clicked. Look again and ask again.".into());
                         }
-                        front_not_own_on(desk.as_ref(), &app, true)?;
+                        front_not_own_on(desk.as_ref(), &app, is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)))?;
                         let win_idx = window_index_for_number(desk.as_ref(), pid, window_number).ok_or(NO_WINDOW)?;
                         // Fail closed: require a fresh complete ID-bound tree read on the resolved window, verify no
                         // refused embedded iframe, password field under (x, y) (or lacking bounds), or tree-clickable
@@ -3183,11 +3145,12 @@ impl Room {
                             }
                         }
                         let fresh_unaddressed = win_before_spot.unaddressed_web_area || has_unaddressed_web_area(&fresh_nodes);
+                        let allowed_fresh = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
                         if own_window(&win_before_spot.title, &fresh_addrs) {
-                            return Err(OWN_PAGE.into());
+                            return Err(if allowed_fresh { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
                         }
                         if let Some(why) = places::refused_window_checked(&app, &win_before_spot.title, &fresh_addrs, fresh_unaddressed) {
-                            return Err(why);
+                            return Err(if allowed_fresh { why } else { UNALLOWED_WINDOW.into() });
                         }
                         for (idx, n) in fresh_nodes.iter().enumerate() {
                             let valid = desk.place(&n.handle).and_then(|p| p.frame).filter(|r| r[2] > 0 && r[3] > 0);
@@ -3210,8 +3173,9 @@ impl Room {
                         // thin blinking carets <= CARET_PX) immediately before `begin_mutation`.
                         let (cur_rgba, pic_nodes) = capture_masked_window_checked_on(desk.as_ref(), pid, win_idx, window_number, Some(&app))
                             .map_err(|_| "Could not verify the spot picture before clicking, so nothing was clicked. Look again.")?;
+                        let allowed_after_cap = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
                         let after_state = match window_number {
-                            Some(wid) => verify_window_state_not_refused(desk.as_ref(), &app, wid)?,
+                            Some(wid) => verify_window_state_not_refused(desk.as_ref(), &app, wid, allowed_after_cap)?,
                             None => win_before_spot.clone(),
                         };
                         let mut pic_addrs = after_state.addresses.clone();
@@ -3222,10 +3186,10 @@ impl Room {
                         }
                         let pic_unaddressed = after_state.unaddressed_web_area || has_unaddressed_web_area(&pic_nodes);
                         if own_window(&after_state.title, &pic_addrs) {
-                            return Err(OWN_PAGE.into());
+                            return Err(if allowed_after_cap { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
                         }
                         if let Some(why) = places::refused_window_checked(&app, &after_state.title, &pic_addrs, pic_unaddressed) {
-                            return Err(why);
+                            return Err(if allowed_after_cap { why } else { UNALLOWED_WINDOW.into() });
                         }
                         let cur_spot = cur_rgba
                             .crop(spot_crop)
@@ -3239,8 +3203,9 @@ impl Room {
                             return Err("The spot changed after this card was shown, so nothing was clicked. Look again and ask again.".into());
                         }
                         // Re-check refused places, Accessibility, screen lock, and occlusion immediately before mutating.
-                        window_of_on(desk.as_ref(), &app, &root_handle)?;
-                        front_not_own_on(desk.as_ref(), &app, true)?;
+                        let allowed_pre_mut = is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        window_of_on(desk.as_ref(), &app, &root_handle, allowed_pre_mut)?;
+                        front_not_own_on(desk.as_ref(), &app, allowed_pre_mut)?;
                         if !desk.accessibility() {
                             return Err(NO_ACCESSIBILITY.into());
                         }
@@ -3250,11 +3215,23 @@ impl Room {
                         ensure_point_not_occluded(desk.as_ref(), pid, window_number, x, y)?;
                         gate.begin_mutation()?;
                         desk.click_at(pid, x, y)?;
+                        let click_at_can_observe = click_at_allowed_before && is_app_allowed_in(&state, clock.as_ref(), &app_key(&app));
+                        if !click_at_can_observe {
+                            return Ok(format!("Clicked spot ({}, {}) in {} {}", x.round() as i64, y.round() as i64, app.name, no_look_observation_note(&app.name)));
+                        }
+                        let mut expired_during_poll = false;
                         let outcome = poll_outcome_after_action_on(desk.as_ref(), gate, |budget| {
+                            if !is_app_allowed_in(&state, clock.as_ref(), &app_key(&app)) {
+                                expired_during_poll = true;
+                                return outcome::Outcome { changed: true, summary: String::new() };
+                            }
                             let obs_after = window_index_for_number(desk.as_ref(), pid, window_number);
                             let after = obs_after.map(|w| observe_window_on_within(desk.as_ref(), pid, w, window_number, desk.screen(), budget)).unwrap_or_default();
                             outcome::evaluate_outcome(&ActionKind::ClickAt { point_pt: [x, y] }, &before, &after)
                         });
+                        if expired_during_poll {
+                            return Ok(format!("Clicked spot ({}, {}) in {} {}", x.round() as i64, y.round() as i64, app.name, no_look_observation_note(&app.name)));
+                        }
                         Ok(format!("Clicked spot ({}, {}) in {}. {}", x.round() as i64, y.round() as i64, app.name, outcome.summary))
                     })
                     .map_err(unclear_if_ambiguous)?;
@@ -3600,12 +3577,12 @@ fn settle_window_on<A: Fn() -> bool>(
     let capture_frame = |budget: Duration| -> Option<RgbaFrame> {
         match window_number {
             Some(wid) => {
-                verify_window_state_not_refused(desk, app, wid).ok()?;
+                verify_window_state_not_refused(desk, app, wid, true).ok()?;
                 let (frame, captured_wid) = desk.capture_rgba_by_number_within(app.pid, wid, budget).ok().flatten()?;
                 if captured_wid != wid {
                     return None;
                 }
-                verify_window_state_not_refused(desk, app, wid).ok()?;
+                verify_window_state_not_refused(desk, app, wid, true).ok()?;
                 Some(frame)
             }
             None => {
@@ -3892,16 +3869,16 @@ fn blank_hidden_browser_tabs(nodes: &mut [Node]) -> bool {
 }
 
 /// Verifies window `wid` of `app` by stable ID via `Desk::window_state_by_id`, refusing if closed, incomplete,
-/// Manut AI's own page, or a refused place.
-fn verify_window_state_not_refused(desk: &dyn Desk, app: &App, wid: u32) -> Result<Win, String> {
+/// Manut AI's own page, or a refused place. When `allowed` is false, returns `UNALLOWED_WINDOW` without naming the site.
+fn verify_window_state_not_refused(desk: &dyn Desk, app: &App, wid: u32, allowed: bool) -> Result<Win, String> {
     let win = desk.window_state_by_id(app.pid, wid)?;
     let title = clean(&win.title);
     let addresses: Vec<String> = win.addresses.iter().map(|a| clean(a)).collect();
     if own_window(&title, &addresses) {
-        return Err(OWN_PAGE.into());
+        return Err(if allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
     }
     if let Some(why) = places::refused_window_checked(app, &title, &addresses, win.unaddressed_web_area) {
-        return Err(why);
+        return Err(if allowed { why } else { UNALLOWED_WINDOW.into() });
     }
     Ok(Win { number: win.number, title, addresses, unaddressed_web_area: win.unaddressed_web_area })
 }
@@ -3989,7 +3966,7 @@ fn observe_window_on_within(
                     .flatten()
                     .filter(|(_, captured_wid)| *captured_wid == wid)
                     .map(|(f, _)| f);
-                if captured.is_some() && verify_window_state_not_refused(desk, &app, wid).is_err() {
+                if captured.is_some() && verify_window_state_not_refused(desk, &app, wid, true).is_err() {
                     return Observation::default();
                 }
                 captured
@@ -4018,14 +3995,14 @@ fn still_app_on(desk: &dyn Desk, pid: i32) -> Result<App, String> {
     Ok(app)
 }
 
-fn window_of_on(desk: &dyn Desk, app: &App, handle: &Handle) -> Result<Win, String> {
+fn window_of_on(desk: &dyn Desk, app: &App, handle: &Handle, allowed: bool) -> Result<Win, String> {
     let w = desk.window_of(handle).ok_or(NO_WINDOW)?;
     let w = Win { title: clean(&w.title), addresses: w.addresses.iter().map(|a| clean(a)).collect(), ..w };
     if own_window(&w.title, &w.addresses) {
-        return Err(OWN_PAGE.into());
+        return Err(if allowed { OWN_PAGE.into() } else { UNALLOWED_WINDOW.into() });
     }
     if let Some(why) = places::refused_window_checked(app, &w.title, &w.addresses, w.unaddressed_web_area) {
-        return Err(why);
+        return Err(if allowed { why } else { UNALLOWED_WINDOW.into() });
     }
     Ok(w)
 }
@@ -4097,10 +4074,10 @@ pub fn tools() -> Value {
     json!([
         {"name": LIST, "title": "List apps and windows", "description": "Lists the apps with windows on this Mac. Window titles show only for apps the person let this chat look at.",
          "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": true}},
-        {"name": LOOK, "title": "Look at an app's window", "description": "Reads one window of an app as an accessibility tree of numbered elements (tree first; waits up to 2s for calm). Only returns a picture when picture is true, with password fields, card/bank/ID/phone numbers and approval links painted over. The first look at each app in a chat asks the person.",
+        {"name": LOOK, "title": "Look at an app's window", "description": "Reads one window of an app as an accessibility tree of numbered elements (tree first; waits up to 2s for calm). Only returns a picture when picture is true, with password fields, card/bank/ID/phone numbers and approval links painted over. The first look at each app in a chat asks the person, and that permission lasts for up to 2 hours without use and 24 hours at most before asking again.",
          "inputSchema": {"type": "object", "properties": {"app": app, "window": {"type": "integer", "minimum": 1, "description": "The window's number from list_windows; the frontmost when left out."}, "picture": {"type": "boolean", "description": "Also return a masked picture of the window. Leave false unless the tree is not enough."}}, "required": ["app"]},
          "annotations": {"readOnlyHint": true}},
-        {"name": WAIT_UNTIL, "title": "Wait for a control or text", "description": "Polls an allowed app's accessibility tree until a matching element or text appears (up to 10 seconds), matching only on masked text. The first look at each app in a chat asks the person.",
+        {"name": WAIT_UNTIL, "title": "Wait for a control or text", "description": "Polls an allowed app's accessibility tree until a matching element or text appears (up to 10 seconds), matching only on masked text. The first look at each app in a chat asks the person, and that permission lasts for up to 2 hours without use and 24 hours at most before asking again.",
          "inputSchema": {"type": "object", "properties": {"app": app, "element": {"type": "string", "maxLength": SHOWN_CHARS, "description": "Control role or label text to wait for."}, "text": {"type": "string", "maxLength": SHOWN_CHARS, "description": "Visible window or control text to wait for."}, "window": {"type": "integer", "minimum": 1}, "timeout_ms": {"type": "integer", "minimum": 100, "maximum": MAX_WAIT_UNTIL_MS}}, "required": ["app"]},
          "annotations": {"readOnlyHint": true}},
         {"name": CLICK, "title": "Click a control", "description": "Presses one element from the latest get_app_state after the window is calm, then reports what changed. Asks the person first, every time.",
@@ -4129,6 +4106,8 @@ pub fn tools() -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
     use crate::computer::stand::{Stand, KEYCHAIN, NOTES, OWN, SETTINGS, TEXTEDIT};
 
@@ -5803,22 +5782,40 @@ mod tests {
         assert_eq!(card(&r, KEY, &json!({"app": "TextEdit", "key": "Return"})).shown.risk.as_deref(), Some("delete"));
     }
 
-    fn fake_clock(start_ms: u64) -> (Arc<AtomicU64>, Arc<dyn Fn() -> u64 + Send + Sync>) {
-        let now = Arc::new(AtomicU64::new(start_ms));
-        let cloned = Arc::clone(&now);
-        (now, Arc::new(move || cloned.load(Ordering::SeqCst)))
+    #[derive(Clone)]
+    struct FakeClock {
+        wall_ms: Arc<AtomicU64>,
+        mono_ms: Arc<AtomicU64>,
     }
 
-    fn temp_store_dir(name: &str) -> PathBuf {
-        static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
-        let dir = std::env::temp_dir().join(format!(
-            "manut-look-expiry-{name}-{}-{}",
-            std::process::id(),
-            TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    impl FakeClock {
+        fn set_both(&self, wall: u64, mono: u64) {
+            self.wall_ms.store(wall, Ordering::SeqCst);
+            self.mono_ms.store(mono, Ordering::SeqCst);
+        }
+
+        fn advance(&self, delta_ms: u64) {
+            self.wall_ms.fetch_add(delta_ms, Ordering::SeqCst);
+            self.mono_ms.fetch_add(delta_ms, Ordering::SeqCst);
+        }
+
+        fn set_wall(&self, wall: u64) {
+            self.wall_ms.store(wall, Ordering::SeqCst);
+        }
+
+        fn set_mono(&self, mono: u64) {
+            self.mono_ms.store(mono, Ordering::SeqCst);
+        }
+    }
+
+    fn fake_clock(start_wall_ms: u64) -> (FakeClock, Arc<dyn Fn() -> ClockSample + Send + Sync>) {
+        let ctl = FakeClock {
+            wall_ms: Arc::new(AtomicU64::new(start_wall_ms)),
+            mono_ms: Arc::new(AtomicU64::new(0)),
+        };
+        let w = Arc::clone(&ctl.wall_ms);
+        let m = Arc::clone(&ctl.mono_ms);
+        (ctl, Arc::new(move || ClockSample { wall_ms: w.load(Ordering::SeqCst), mono_ms: m.load(Ordering::SeqCst) }))
     }
 
     /// Permission to look at an app stays valid within 2 hours without use, does NOT refresh on list/ask,
@@ -5827,17 +5824,20 @@ mod tests {
     fn look_permission_valid_within_2h_and_expires_at_exact_2h_idle() {
         const T0: u64 = 1_700_000_000_000;
         const TWO_HOURS_MS: u64 = 2 * 60 * 60 * 1_000;
-        let (clock_ms, clock) = fake_clock(T0);
+        let (clk, clock) = fake_clock(T0);
         let s = Arc::new(Stand::new());
         let r = Room::with_clock(s.clone(), clock);
 
         let args = json!({"app": "TextEdit"});
         let ask = card(&r, LOOK, &args);
-        assert!(ask.shown.lines().contains("2 hours"), "look card should note expiry: {}", ask.shown.lines());
+        assert_eq!(
+            ask.shown.lines(),
+            "App: TextEdit\nIt may read the text and controls of TextEdit's windows and take their picture until this chat ends, for 24 hours at most. After 2 hours without use it asks again. Never what a password field holds."
+        );
         assert!(r.answered(LOOK, &args, &ask));
 
         // 1 ms before 2h idle: still valid without any look in between.
-        clock_ms.store(T0 + TWO_HOURS_MS - 1, Ordering::SeqCst);
+        clk.set_both(T0 + TWO_HOURS_MS - 1, TWO_HOURS_MS - 1);
         assert!(matches!(r.ask(LOOK, &args), Decision::Free));
         assert!(matches!(r.ask(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Save"})), Decision::Free));
         let list_before = r.run(LIST, &json!({})).text;
@@ -5845,7 +5845,7 @@ mod tests {
         assert!(list_before.contains("Letter to the bank.rtf"), "{list_before}");
 
         // Neither `ask` nor `list_windows` refreshed `last_used_at`: 1 ms later (exact 2h boundary), grant expires.
-        clock_ms.store(T0 + TWO_HOURS_MS, Ordering::SeqCst);
+        clk.advance(1);
         assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "must ask again at exact 2h idle");
         assert!(matches!(r.ask(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Save"})), Decision::Card(_)));
         let calls_before = s.calls().len();
@@ -5865,20 +5865,20 @@ mod tests {
         assert!(!r.run(LOOK, &args).error);
         assert!(matches!(r.ask(CLICK, &json!({"app": "TextEdit", "element_index": 2})), Decision::Card(_)));
 
-        clock_ms.store(T0 + TWO_HOURS_MS + TWO_HOURS_MS, Ordering::SeqCst);
+        clk.advance(TWO_HOURS_MS);
         let stale_click = refused(&r, CLICK, &json!({"app": "TextEdit", "element_index": 2}));
         assert!(stale_click.contains("Call `get_app_state` for TextEdit first"), "{stale_click}");
     }
 
-    /// Executing looks refreshes `last_used_at` (extending past 2h), failed/refused looks do not refresh `last_used_at`,
-    /// and repeated looks can NEVER stretch past the 24-hour hard cap (`granted_at` never moves).
+    /// Executing looks refreshes `last_used_at` (extending past 2h), failed/refused looks and timed-out `wait_until`
+    /// do NOT refresh `last_used_at`, and repeated looks can NEVER stretch past the 24-hour hard cap.
     #[test]
     fn look_permission_active_use_refreshes_idle_but_cannot_bypass_24h_hard_cap() {
         const T0: u64 = 1_700_000_000_000;
         const ONE_HOUR_MS: u64 = 60 * 60 * 1_000;
         const TWO_HOURS_MS: u64 = 2 * ONE_HOUR_MS;
         const DAY_MS: u64 = 24 * ONE_HOUR_MS;
-        let (clock_ms, clock) = fake_clock(T0);
+        let (clk, clock) = fake_clock(T0);
         let s = Arc::new(Stand::new());
         let r = Room::with_clock(s.clone(), clock);
 
@@ -5886,86 +5886,179 @@ mod tests {
         let ask = card(&r, LOOK, &args);
         assert!(r.answered(LOOK, &args, &ask));
 
-        // A failed look (invalid window number) at +1h must NOT refresh `last_used_at`.
-        clock_ms.store(T0 + ONE_HOUR_MS, Ordering::SeqCst);
+        // A failed look (invalid window number) OR a timed-out `wait_until` at +1h must NOT refresh `last_used_at`.
+        clk.advance(ONE_HOUR_MS);
         assert!(r.run(LOOK, &json!({"app": "TextEdit", "window": 99})).error);
-        // At +2h from T0, the grant must still expire because the failed look did not refresh idle time.
-        clock_ms.store(T0 + TWO_HOURS_MS, Ordering::SeqCst);
-        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "failed look must not refresh idle TTL");
+        assert!(r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "NeverAppearsTextXYZ", "timeout_ms": 100})).error);
+        // At +2h from T0, the grant must still expire because neither failed call refreshed idle time.
+        clk.advance(ONE_HOUR_MS);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "failed look / timed-out wait_until must not refresh idle TTL");
 
-        // Fresh grant at T1 = T0 + 2h; look every 1h for 23 hours, then again at 23h 30m and 24h - 1ms.
-        let t1 = T0 + TWO_HOURS_MS;
+        // Fresh grant at +2h; look every 1h for 23 hours, then again at 24h - 1ms.
         let ask1 = card(&r, LOOK, &args);
         assert!(r.answered(LOOK, &args, &ask1));
         for h in 1..=23u64 {
-            clock_ms.store(t1 + h * ONE_HOUR_MS, Ordering::SeqCst);
+            clk.advance(ONE_HOUR_MS);
             assert!(matches!(r.ask(LOOK, &args), Decision::Free), "hour {h} should stay free");
             let res = r.run(LOOK, &args);
             assert!(!res.error, "hour {h} look failed: {}", res.text);
         }
-        clock_ms.store(t1 + DAY_MS - 1, Ordering::SeqCst);
+        clk.advance(ONE_HOUR_MS - 1);
         assert!(matches!(r.ask(LOOK, &args), Decision::Free), "24h - 1ms should still be free");
         assert!(!r.run(LOOK, &args).error, "24h - 1ms look should succeed");
 
         // Exactly 24h since granted (only 1ms after last look!): hard cap MUST win.
-        clock_ms.store(t1 + DAY_MS, Ordering::SeqCst);
+        clk.advance(1);
         assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "exact 24h cap must require fresh card");
         let calls_before = s.calls().len();
         let capped = r.run(LOOK, &args);
         assert!(capped.error, "exact 24h cap must refuse look");
         assert_eq!(s.calls().len(), calls_before, "24h expired look must not read desk");
         assert!(!r.run(LIST, &json!({})).text.contains("allowed in this chat"));
+        assert_eq!(DAY_MS, LOOK_MAX_TTL_MS);
 
         // Re-granting through the normal approval card works after expiry.
         let ask_renew = card(&r, LOOK, &args);
         assert!(r.answered(LOOK, &args, &ask_renew));
         assert!(!r.run(LOOK, &args).error);
+        let _ = TWO_HOURS_MS;
     }
 
-    /// Clock jumps backwards (`now < last_used_at` or `now < granted_at`) and zero clocks fail closed permanently
-    /// (pruning the grant so later clock recovery never revives it), and expired apps hide refused site names.
+    /// Dual-clock enforcement: a monotonic clock catches mid-window wall-clock rollbacks while awake (e.g. 09:00 ->
+    /// 10:50 set back to 09:10), while the wall clock catches elapsed time across Mac sleep when monotonic pauses;
+    /// whichever clock says the 2h idle or 24h max window has ended wins.
+    #[test]
+    fn look_permission_dual_clock_catches_mid_window_wall_rollback_and_sleep() {
+        const T0: u64 = 1_700_000_000_000;
+        const MIN_MS: u64 = 60 * 1_000;
+        const HOUR_MS: u64 = 60 * MIN_MS;
+        let args = json!({"app": "TextEdit"});
+
+        // Case A: Mid-window wall rollback after last look (09:00 look -> 10:50 rolled back to 09:10 -> 10m later).
+        // Wall clock thinks only 20m passed, but monotonic clock hits exact 2h idle and expires it.
+        {
+            let (clk, clock) = fake_clock(T0);
+            let s = Arc::new(Stand::new());
+            let r = Room::with_clock(s, clock);
+            let ask = card(&r, LOOK, &args);
+            assert!(r.answered(LOOK, &args, &ask));
+            assert!(!r.run(LOOK, &args).error);
+
+            // Real 1h 50m elapses, then wall clock is set back to T0 + 10m (after last_used_at = T0).
+            clk.set_both(T0 + 10 * MIN_MS, HOUR_MS + 50 * MIN_MS);
+            assert!(matches!(r.ask(LOOK, &args), Decision::Free), "1h50m real idle should still be active");
+
+            // 10 more real minutes pass: wall is only T0 + 20m, but mono hits exact 2h -> MUST EXPIRE.
+            clk.advance(10 * MIN_MS);
+            assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "monotonic 2h idle must expire despite wall rollback");
+            assert!(r.run(LOOK, &args).error);
+        }
+
+        // Case B: Monotonic 24h hard cap expires even if wall clock moves slower than real time.
+        {
+            let (clk, clock) = fake_clock(T0);
+            let s = Arc::new(Stand::new());
+            let r = Room::with_clock(s, clock);
+            let ask = card(&r, LOOK, &args);
+            assert!(r.answered(LOOK, &args, &ask));
+            for h in 1..=23u64 {
+                clk.set_both(T0 + h * 30 * MIN_MS, h * HOUR_MS);
+                assert!(!r.run(LOOK, &args).error, "hour {h}");
+            }
+            // At mono == 24h (wall age is only 12h): monotonic 24h hard cap MUST win.
+            clk.set_both(T0 + 12 * HOUR_MS, 24 * HOUR_MS);
+            assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "monotonic 24h cap must expire even when wall age < 24h");
+            assert!(r.run(LOOK, &args).error);
+        }
+
+        // Case C: Sleep where monotonic advances only 10m while wall advances 2h -> wall idle wins.
+        {
+            let (clk, clock) = fake_clock(T0);
+            let s = Arc::new(Stand::new());
+            let r = Room::with_clock(s, clock);
+            let ask = card(&r, LOOK, &args);
+            assert!(r.answered(LOOK, &args, &ask));
+            clk.set_both(T0 + 2 * HOUR_MS, 10 * MIN_MS);
+            assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "wall 2h idle across sleep must expire");
+            assert!(r.run(LOOK, &args).error);
+        }
+
+        // Case D: Sleep across the 24h hard cap (last look at +23h, then wall +1h while mono +5m) -> wall cap wins.
+        {
+            let (clk, clock) = fake_clock(T0);
+            let s = Arc::new(Stand::new());
+            let r = Room::with_clock(s, clock);
+            let ask = card(&r, LOOK, &args);
+            assert!(r.answered(LOOK, &args, &ask));
+            for h in 1..=23u64 {
+                clk.set_both(T0 + h * HOUR_MS, h * HOUR_MS);
+                assert!(!r.run(LOOK, &args).error);
+            }
+            clk.set_both(T0 + 24 * HOUR_MS, 23 * HOUR_MS + 5 * MIN_MS);
+            assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "wall 24h cap across sleep must expire");
+            assert!(r.run(LOOK, &args).error);
+        }
+    }
+
+    /// Clock jumps backwards (`now < last_used_at` or `now < granted_at` on either clock) and zero clocks fail closed
+    /// permanently (pruning the grant so later clock recovery never revives it), zero-clock refusal reports a truthful
+    /// clock reason, and expired apps hide refused site names and reflect expiry in tool descriptions.
     #[test]
     fn look_permission_backwards_clock_and_zero_clock_fail_closed() {
         use crate::computer::stand::{f, SAFARI, SAFARI_PATH};
         const T0: u64 = 1_700_000_000_000;
         const TEN_MIN_MS: u64 = 10 * 60 * 1_000;
-        let (clock_ms, clock) = fake_clock(T0);
+        let (clk, clock) = fake_clock(T0);
         let s = Arc::new(Stand::new());
         let r = Room::with_clock(s.clone(), clock);
 
         let args = json!({"app": "TextEdit"});
         let ask = card(&r, LOOK, &args);
         assert!(r.answered(LOOK, &args, &ask));
-        clock_ms.store(T0 + TEN_MIN_MS, Ordering::SeqCst);
+        clk.advance(TEN_MIN_MS);
         assert!(!r.run(LOOK, &args).error);
 
-        // Case A: clock jumps backwards between `granted_at` and `last_used_at` (`granted_at <= now < last_used_at`).
-        clock_ms.store(T0 + TEN_MIN_MS / 2, Ordering::SeqCst);
-        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "now < last_used_at must fail closed");
+        // Case A: wall clock jumps backwards between `granted_at` and `last_used_at` (`granted_at <= now < last_used_at`).
+        clk.set_wall(T0 + TEN_MIN_MS / 2);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "wall < last_used_at must fail closed");
         assert!(r.run(LOOK, &args).error);
         // Even if the clock later moves forward again, the pruned grant MUST NOT revive.
-        clock_ms.store(T0 + TEN_MIN_MS + 1_000, Ordering::SeqCst);
+        clk.set_wall(T0 + TEN_MIN_MS + 1_000);
         assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "pruned grant must not revive after clock recovery");
 
-        // Case B: clock jumps backwards before `granted_at` by 1 ms.
+        // Case B: wall clock jumps backwards before `granted_at` by 1 ms.
         let t_b = T0 + TEN_MIN_MS + 1_000;
         let ask_b = card(&r, LOOK, &args);
         assert!(r.answered(LOOK, &args, &ask_b));
-        clock_ms.store(t_b - 1, Ordering::SeqCst);
-        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "now < granted_at must fail closed");
+        clk.set_wall(t_b - 1);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "wall < granted_at must fail closed");
         assert!(r.run(LOOK, &args).error);
-        clock_ms.store(t_b + 5_000, Ordering::SeqCst);
+        clk.set_wall(t_b + 5_000);
         assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)));
 
-        // Case C: broken zero clock refuses granting and looking.
-        clock_ms.store(0, Ordering::SeqCst);
+        // Case C: monotonic rollback fails closed permanently too.
+        clk.set_both(T0 + 2 * TEN_MIN_MS, 2 * TEN_MIN_MS);
+        let ask_m = card(&r, LOOK, &args);
+        assert!(r.answered(LOOK, &args, &ask_m));
+        clk.set_mono(2 * TEN_MIN_MS - 1);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "mono < granted_mono must fail closed");
+        clk.set_mono(2 * TEN_MIN_MS + 1_000);
+        assert!(matches!(r.ask(LOOK, &args), Decision::Card(_)), "pruned mono-skew grant must not revive");
+
+        // Case D: broken zero wall clock refuses granting and looking, and reports a truthful clock reason (even if
+        // the clock recovers before `stale_reason` is read).
+        clk.set_wall(0);
         let ask_z = card(&r, LOOK, &args);
         assert!(!r.answered(LOOK, &args, &ask_z), "zero clock must fail closed on grant");
+        clk.set_wall(T0 + 3 * TEN_MIN_MS);
+        let zero_reason = r.stale_reason(ask_z.run);
+        assert!(zero_reason.contains("clock"), "zero clock reason must mention clock: {zero_reason}");
+        assert!(!zero_reason.contains("earlier run"), "zero clock must not blame earlier run: {zero_reason}");
         assert!(r.run(LOOK, &args).error);
 
-        // Case D: after expiry, KEY/MENU refusals on a refused browser window hide the bank name (`UNALLOWED_WINDOW`),
-        // a refused look never refreshes `last_used_at`, and KEY/MENU actions on an expired app do not observe windows.
-        clock_ms.store(T0, Ordering::SeqCst);
+        // Case E: after expiry, KEY/MENU refusals on a refused browser window hide the bank name (`UNALLOWED_WINDOW`),
+        // a refused look never refreshes `last_used_at`, and `wait_until` match refreshes idle TTL.
+        clk.set_both(T0, 0);
         s.add_app(App { pid: SAFARI, name: "Safari".into(), bundle: "com.apple.Safari".into(), path: SAFARI_PATH.into(), mine: true });
         let mut docs_web = f("AXWebArea", "Docs");
         docs_web.address = Some("https://docs.example.test/".into());
@@ -5977,245 +6070,489 @@ mod tests {
         let saf_ask = card(&r, LOOK, &json!({"app": "Safari"}));
         assert!(r.answered(LOOK, &json!({"app": "Safari"}), &saf_ask));
         // Refused look on bank window at +1h must NOT refresh `last_used_at`.
-        clock_ms.store(T0 + 60 * 60 * 1_000, Ordering::SeqCst);
+        clk.advance(60 * 60 * 1_000);
         assert!(r.run(LOOK, &json!({"app": "Safari", "window": 2})).error);
         // While allowed, refusal names the group ("bank"); after 2h idle expiry, it falls back to UNALLOWED_WINDOW.
         assert!(refused(&r, KEY, &json!({"app": "Safari", "key": "Return"})).contains("bank"));
-        clock_ms.store(T0 + 2 * 60 * 60 * 1_000, Ordering::SeqCst);
+        clk.advance(60 * 60 * 1_000);
         assert_eq!(refused(&r, KEY, &json!({"app": "Safari", "key": "Return"})), UNALLOWED_WINDOW);
         assert_eq!(refused(&r, MENU, &json!({"app": "Safari", "menu": ["File", "Save…"]})), UNALLOWED_WINDOW);
 
-        // `wait_until` refreshes `last_used_at` on a valid look, cannot bypass the 24h hard cap, and post-expiry
-        // `KEY` / `MENU` runs report no after-action observation instead of reading the app.
-        let t_w = T0 + 3 * 60 * 60 * 1_000;
-        clock_ms.store(t_w, Ordering::SeqCst);
+        // Matched `wait_until` refreshes `last_used_at` on a valid look.
+        clk.set_both(T0 + 3 * 60 * 60 * 1_000, 3 * 60 * 60 * 1_000);
         let te_ask = card(&r, LOOK, &args);
         assert!(r.answered(LOOK, &args, &te_ask));
-        clock_ms.store(t_w + 60 * 60 * 1_000, Ordering::SeqCst);
+        clk.advance(60 * 60 * 1_000);
         assert!(!r.run(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Save", "timeout_ms": 100})).error);
-        // Still valid at t_w + 2h 30m because `wait_until` refreshed `last_used_at` at +1h.
-        clock_ms.store(t_w + 2 * 60 * 60 * 1_000 + 30 * 60 * 1_000, Ordering::SeqCst);
+        // Still valid 1h 30m after matched `wait_until` (2h 30m since grant).
+        clk.advance(90 * 60 * 1_000);
         assert!(matches!(r.ask(WAIT_UNTIL, &json!({"app": "TextEdit", "text": "Save"})), Decision::Free));
-        // Advance past idle expiry (+2h from +1h = +3h): KEY runs without post-action observation.
-        clock_ms.store(t_w + 3 * 60 * 60 * 1_000, Ordering::SeqCst);
-        s.front_app(Some(TEXTEDIT));
-        s.focus_window(TEXTEDIT, Some(0));
-        let key_args = json!({"app": "TextEdit", "key": "Return"});
-        let key_ask = card(&r, KEY, &key_args);
-        assert!(r.answered(KEY, &key_args, &key_ask));
-        let key_reply = r.run(KEY, &key_args);
-        assert!(!key_reply.error && key_reply.text.contains("no after-action observation"), "{}", key_reply.text);
+
+        // Tool descriptions and `list_windows` header mention the 2h idle / 24h max limits.
+        let list_txt = r.run(LIST, &json!({})).text;
+        assert!(list_txt.contains("2 hours") && list_txt.contains("24 hours"), "{list_txt}");
+        let defs = tools();
+        for name in [LOOK, WAIT_UNTIL] {
+            let desc = defs.as_array().unwrap().iter().find(|d| d["name"] == name).unwrap()["description"].as_str().unwrap();
+            assert!(desc.contains("2 hours") && desc.contains("24 hours"), "{name}: {desc}");
+        }
     }
 
-    /// Legacy grants without timestamps, malformed/corrupted/zero/non-monotonic/future/duplicate/oversized/symlinked
-    /// stores all fail closed as ended/expired, while valid sibling entries in a well-formed store still load.
+    /// Invalid/missing/zero/non-monotonic/future `LookGrant` timestamps fail closed on both clocks without overflow,
+    /// and granting `MAX_LOOK_GRANTS + 1` (257) distinct apps evicts the least-recently-used grant and its cached look.
     #[test]
-    fn look_permission_legacy_corrupted_and_future_grants_fail_closed() {
-        const NOW: u64 = 1_700_000_000_000;
-        let bad_payloads = [
-            // Legacy array of app keys without timestamps (old Vec<String> format)
-            r#"["com.apple.textedit","notes"]"#.to_string(),
-            // Legacy object with untimestamped allowed list
-            r#"{"allowed":["com.apple.textedit"]}"#.to_string(),
-            // Missing or unsupported schema version or extra top-level keys
-            format!(r#"{{"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#),
-            format!(r#"{{"version":0,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#),
-            format!(r#"{{"version":2,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#),
-            format!(r#"{{"version":"1","grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#),
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}},"extra":true}}"#),
-            // Missing timestamp fields or non-object grant entries
-            r#"{"version":1,"grants":{"com.apple.textedit":{}}}"#.to_string(),
-            r#"{"version":1,"grants":{"com.apple.textedit":null}}"#.to_string(),
-            r#"{"version":1,"grants":{"com.apple.textedit":true}}"#.to_string(),
-            r#"{"version":1,"grants":{"com.apple.textedit":"com.apple.textedit"}}"#.to_string(),
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW}}}}}}}"#),
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"last_used_at_ms":{NOW}}}}}}}"#),
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":null,"last_used_at_ms":{NOW}}}}}}}"#),
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":null}}}}}}"#),
-            // Zero, negative, float, string, unparseable timestamps
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":0,"last_used_at_ms":{NOW}}}}}}}"#),
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":0}}}}}}"#),
-            r#"{"version":1,"grants":{"com.apple.textedit":{"granted_at_ms":-1,"last_used_at_ms":1700000000000}}}"#.to_string(),
-            r#"{"version":1,"grants":{"com.apple.textedit":{"granted_at_ms":1700000000000.5,"last_used_at_ms":1700000000000}}}"#.to_string(),
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":"{NOW}","last_used_at_ms":{NOW}}}}}}}"#),
-            r#"{"version":1,"grants":{"com.apple.textedit":{"granted_at_ms":"not-a-time","last_used_at_ms":"not-a-time"}}}"#.to_string(),
-            // Non-monotonic (last_used < granted)
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{},"last_used_at_ms":{}}}}}}}"#, NOW - 1_000, NOW - 2_000),
-            // Future / skewed timestamps
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{},"last_used_at_ms":{}}}}}}}"#, NOW + 1, NOW + 1),
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{},"last_used_at_ms":{}}}}}}}"#, NOW - 1_000, NOW + 60_000),
-            // Unexpected extra field inside grant object
-            format!(r#"{{"version":1,"grants":{{"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW},"never_expire":true}}}}}}"#),
-            // Duplicate case-variant keys fail closed
-            format!(r#"{{"version":1,"grants":{{"com.apple.TextEdit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}},"com.apple.textedit":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#),
-            // Truncated / malformed JSON
-            "{not valid json".to_string(),
-        ];
-
-        for raw in &bad_payloads {
-            assert!(
-                parse_look_grants_json(raw, NOW).is_empty(),
-                "legacy/corrupted/future payload must fail closed: {raw}"
-            );
-        }
-
-        // Oversized store (> 64 KiB) fails closed.
-        let huge = format!(r#"{{"version":1,"grants":{{"{}":{{"granted_at_ms":{NOW},"last_used_at_ms":{NOW}}}}}}}"#, "a".repeat(MAX_LOOK_GRANT_STORE_BYTES));
-        assert!(parse_look_grants_json(&huge, NOW).is_empty());
-
-        // Mixed valid store: legacy/corrupted TextEdit entry fails closed while fresh Notes entry loads.
-        let dir = temp_store_dir("mixed");
-        let path = dir.join("look-grants.json");
-        let mixed = json!({
-            "version": 1,
-            "grants": {
-                "com.apple.textedit": {},
-                "com.apple.notes": {"granted_at_ms": NOW - 60_000, "last_used_at_ms": NOW - 30_000}
-            }
-        });
-        std::fs::write(&path, mixed.to_string()).unwrap();
-        let (_, clock) = fake_clock(NOW);
-        let s = Arc::new(Stand::new());
-        let r = Room::with_clock_and_store(s, clock, Some(path.clone()));
-        assert!(matches!(r.ask(LOOK, &json!({"app": "TextEdit"})), Decision::Card(_)), "missing-timestamp entry must ask again");
-        assert!(r.run(LOOK, &json!({"app": "TextEdit"})).error);
-        assert!(matches!(r.ask(LOOK, &json!({"app": "Notes"})), Decision::Free), "valid sibling entry should load");
-        assert!(!r.run(LOOK, &json!({"app": "Notes"})).error);
-
-        // Symlink store fails closed on load and refuses to overwrite target on save.
-        #[cfg(unix)]
-        {
-            let target = dir.join("real-target.json");
-            let valid = json!({
-                "version": 1,
-                "grants": {"com.apple.textedit": {"granted_at_ms": NOW, "last_used_at_ms": NOW}}
-            })
-            .to_string();
-            std::fs::write(&target, &valid).unwrap();
-            let link = dir.join("symlink-grants.json");
-            std::os::unix::fs::symlink(&target, &link).unwrap();
-            assert!(load_look_grants_from_path(&link, NOW).is_empty(), "symlink store must fail closed on load");
-            let mut m = HashMap::new();
-            m.insert("com.apple.textedit".into(), LookGrant { granted_at_ms: NOW, last_used_at_ms: NOW });
-            assert!(save_look_grants_to_path(&link, &m, NOW).is_err(), "symlink store must refuse save");
-            assert_eq!(std::fs::read_to_string(&target).unwrap(), valid);
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Persisting and reloading look grants from disk preserves `granted_at_ms` and `last_used_at_ms`, respects both
-    /// the 2h idle and 24h max caps across reloads, writes private 0600 files, and keeps `Room::new` isolated per chat.
-    #[test]
-    fn look_permission_disk_persistence_and_reload_round_trip() {
+    fn look_permission_invalid_grants_and_cap_eviction() {
+        use crate::computer::stand::f;
         const T0: u64 = 1_700_000_000_000;
-        const HOUR_MS: u64 = 60 * 60 * 1_000;
-        let dir = temp_store_dir("roundtrip");
-        let path = dir.join("grants.json");
+
+        // `LookGrant::new` fails closed on zero wall clock; `mono_ms == 0` is valid at room start.
+        assert!(LookGrant::new(ClockSample { wall_ms: 0, mono_ms: 0 }).is_none());
+        assert!(LookGrant::new(ClockSample { wall_ms: 0, mono_ms: 500 }).is_none());
+        assert!(LookGrant::new(ClockSample { wall_ms: T0, mono_ms: 0 }).is_some());
+
+        // Extreme, zero, non-monotonic, future, and boundary values across both clocks never panic or fail open.
+        for (grant, now, want) in [
+            (LookGrant { granted_at_ms: 0, last_used_at_ms: 0, granted_mono_ms: 0, last_used_mono_ms: 0 }, ClockSample { wall_ms: 0, mono_ms: 0 }, false),
+            (LookGrant { granted_at_ms: 0, last_used_at_ms: 1, granted_mono_ms: 0, last_used_mono_ms: 0 }, ClockSample { wall_ms: 1, mono_ms: 0 }, false),
+            (LookGrant { granted_at_ms: 1, last_used_at_ms: 0, granted_mono_ms: 0, last_used_mono_ms: 0 }, ClockSample { wall_ms: 1, mono_ms: 0 }, false),
+            (LookGrant { granted_at_ms: 1, last_used_at_ms: 1, granted_mono_ms: 0, last_used_mono_ms: 0 }, ClockSample { wall_ms: 0, mono_ms: 0 }, false),
+            (LookGrant { granted_at_ms: 10, last_used_at_ms: 5, granted_mono_ms: 0, last_used_mono_ms: 0 }, ClockSample { wall_ms: 15, mono_ms: 10 }, false),
+            (LookGrant { granted_at_ms: 10, last_used_at_ms: 10, granted_mono_ms: 20, last_used_mono_ms: 10 }, ClockSample { wall_ms: 15, mono_ms: 30 }, false),
+            (LookGrant { granted_at_ms: u64::MAX, last_used_at_ms: u64::MAX, granted_mono_ms: u64::MAX, last_used_mono_ms: u64::MAX }, ClockSample { wall_ms: u64::MAX, mono_ms: u64::MAX }, true),
+            (LookGrant { granted_at_ms: u64::MAX, last_used_at_ms: u64::MAX, granted_mono_ms: 0, last_used_mono_ms: 0 }, ClockSample { wall_ms: u64::MAX - 1, mono_ms: 0 }, false),
+            (LookGrant { granted_at_ms: 1, last_used_at_ms: 1, granted_mono_ms: 0, last_used_mono_ms: 0 }, ClockSample { wall_ms: 1 + LOOK_IDLE_TTL_MS - 1, mono_ms: LOOK_IDLE_TTL_MS - 1 }, true),
+            (LookGrant { granted_at_ms: 1, last_used_at_ms: 1, granted_mono_ms: 0, last_used_mono_ms: 0 }, ClockSample { wall_ms: 1 + LOOK_IDLE_TTL_MS, mono_ms: 0 }, false),
+            (LookGrant { granted_at_ms: 1, last_used_at_ms: 1, granted_mono_ms: 0, last_used_mono_ms: 0 }, ClockSample { wall_ms: 1, mono_ms: LOOK_IDLE_TTL_MS }, false),
+            (LookGrant { granted_at_ms: 1, last_used_at_ms: 1 + LOOK_MAX_TTL_MS - 1_000, granted_mono_ms: 0, last_used_mono_ms: LOOK_MAX_TTL_MS - 1_000 }, ClockSample { wall_ms: 1 + LOOK_MAX_TTL_MS - 1, mono_ms: LOOK_MAX_TTL_MS - 1 }, true),
+            (LookGrant { granted_at_ms: 1, last_used_at_ms: 1 + LOOK_MAX_TTL_MS - 1_000, granted_mono_ms: 0, last_used_mono_ms: 0 }, ClockSample { wall_ms: 1 + LOOK_MAX_TTL_MS, mono_ms: 0 }, false),
+            (LookGrant { granted_at_ms: 1, last_used_at_ms: 1, granted_mono_ms: 0, last_used_mono_ms: LOOK_MAX_TTL_MS - 1_000 }, ClockSample { wall_ms: 1, mono_ms: LOOK_MAX_TTL_MS }, false),
+        ] {
+            assert_eq!(grant.is_active_at(now), want, "grant={grant:?} now={now:?}");
+        }
+
+        // MAX_LOOK_GRANTS + 1 (257) eviction cap test: evicts least-recently-used app and prunes its cached look.
+        let (clk, clock) = fake_clock(T0);
         let s = Arc::new(Stand::new());
-        let args = json!({"app": "TextEdit"});
-
-        // Room 1 grants at T0 and executes a look at T0 + 1h.
-        {
-            let (clock_ms, clock) = fake_clock(T0);
-            let r1 = Room::with_clock_and_store(s.clone(), clock, Some(path.clone()));
-            let ask = card(&r1, LOOK, &args);
-            assert!(r1.answered(LOOK, &args, &ask));
-            clock_ms.store(T0 + HOUR_MS, Ordering::SeqCst);
-            assert!(!r1.run(LOOK, &args).error);
+        let total = MAX_LOOK_GRANTS + 1;
+        for i in 0..total {
+            let pid = 10_000 + i as i32;
+            s.add_app(App {
+                pid,
+                name: format!("CapApp{i}"),
+                bundle: format!("test.cap.app{i}"),
+                path: format!("/Applications/CapApp{i}.app/Contents/MacOS/CapApp{i}"),
+                mine: true,
+            });
+            s.add_window(pid, &format!("Win{i}"), vec![f("AXWindow", &format!("Win{i}")), f("AXButton", "Go")]);
         }
+        let r = Room::with_clock(s, clock);
 
-        // Verify persisted timestamps and file permissions.
-        let disk_json: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(disk_json["version"], 1);
-        assert_eq!(disk_json["grants"]["com.apple.textedit"]["granted_at_ms"], T0);
-        assert_eq!(disk_json["grants"]["com.apple.textedit"]["last_used_at_ms"], T0 + HOUR_MS);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600, "persisted grant store must be 0600, got {:o}", mode);
-        }
-
-        // Room 2 reloads at T0 + 2h 30m (1h 30m idle since T0 + 1h): still active, and looking updates last_used only.
-        {
-            let (_, clock) = fake_clock(T0 + 2 * HOUR_MS + HOUR_MS / 2);
-            let r2 = Room::with_clock_and_store(s.clone(), clock, Some(path.clone()));
-            assert!(matches!(r2.ask(LOOK, &args), Decision::Free));
-            assert!(!r2.run(LOOK, &args).error);
-        }
-        let disk_after_r2: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(disk_after_r2["grants"]["com.apple.textedit"]["granted_at_ms"], T0, "granted_at must never move");
-        assert_eq!(disk_after_r2["grants"]["com.apple.textedit"]["last_used_at_ms"], T0 + 2 * HOUR_MS + HOUR_MS / 2);
-
-        // Room 3 reloads at T0 + 4h 30m (exact 2h idle since T0 + 2h 30m): expired!
-        {
-            let (_, clock) = fake_clock(T0 + 4 * HOUR_MS + HOUR_MS / 2);
-            let r3 = Room::with_clock_and_store(s.clone(), clock, Some(path.clone()));
-            assert!(matches!(r3.ask(LOOK, &args), Decision::Card(_)), "reloaded grant must expire at 2h idle");
-            assert!(r3.run(LOOK, &args).error);
-        }
-
-        // Reload 24h hard cap check: grant at T0, look at T0 + 23h, reload at T0 + 24h -> expired despite 1h idle!
-        let path24 = dir.join("grants-24h.json");
-        {
-            let (clock_ms, clock) = fake_clock(T0);
-            let r_a = Room::with_clock_and_store(s.clone(), clock, Some(path24.clone()));
-            let ask = card(&r_a, LOOK, &args);
-            assert!(r_a.answered(LOOK, &args, &ask));
-            for h in 1..=23u64 {
-                clock_ms.store(T0 + h * HOUR_MS, Ordering::SeqCst);
-                assert!(!r_a.run(LOOK, &args).error);
+        for i in 0..MAX_LOOK_GRANTS {
+            clk.advance(10);
+            let args = json!({"app": format!("test.cap.app{i}")});
+            let ask = card(&r, LOOK, &args);
+            assert!(r.answered(LOOK, &args, &ask));
+            if i == 0 {
+                // Populate a cached look for app 0 while it stays the oldest-used grant.
+                assert!(!r.run(LOOK, &args).error);
             }
         }
-        {
-            let (_, clock) = fake_clock(T0 + 24 * HOUR_MS);
-            let r_b = Room::with_clock_and_store(s.clone(), clock, Some(path24.clone()));
-            assert!(matches!(r_b.ask(LOOK, &args), Decision::Card(_)), "reloaded grant must expire at 24h cap");
-            assert!(r_b.run(LOOK, &args).error);
-        }
-
-        let _ = std::fs::remove_dir_all(&dir);
+        // Touch app 1 so it stays newer than app 0; app 0 remains strictly least-recently-used.
+        clk.advance(10);
+        assert!(!r.run(LOOK, &json!({"app": "test.cap.app1"})).error);
+        clk.advance(10);
+        let args_256 = json!({"app": format!("test.cap.app{}", MAX_LOOK_GRANTS)});
+        let ask_256 = card(&r, LOOK, &args_256);
+        assert!(r.answered(LOOK, &args_256, &ask_256));
+        assert_eq!(r.state.lock().unwrap().allowed.len(), MAX_LOOK_GRANTS);
+        assert!(r.state.lock().unwrap().looks.get(&10_000).is_none(), "evicted app0 cached look must be pruned");
+        assert!(matches!(r.ask(LOOK, &json!({"app": "test.cap.app0"})), Decision::Card(_)), "oldest grant (app0) must be evicted at MAX_LOOK_GRANTS + 1");
+        assert!(matches!(r.ask(LOOK, &json!({"app": "test.cap.app1"})), Decision::Free), "recently looked app1 must survive eviction");
+        assert!(matches!(r.ask(LOOK, &args_256), Decision::Free), "newly granted 257th app must survive");
     }
 
-    /// Source audit & no-panic compliance: verifies TTL constants, boundary overflow safety across extreme u64
-    /// values, `checked_sub` enforcement (never `saturating_sub`) in `LookGrant::is_active_at`, and zero panic calls
-    /// in the look-grant enforcement/store production code.
+    /// Source audit & no-panic compliance: verifies TTL constants, zero disk-store helpers, `checked_sub` enforcement
+    /// (never `saturating_sub`) in `LookGrant::is_active_at`, and zero panic calls across look-grant enforcement,
+    /// pruning, touch, `Room::new`/`with_clock`, `stale_reason`, and `answered`.
     #[test]
     fn look_permission_source_audit_and_no_panic_compliance() {
         assert_eq!(LOOK_IDLE_TTL, Duration::from_secs(2 * 60 * 60));
         assert_eq!(LOOK_MAX_TTL, Duration::from_secs(24 * 60 * 60));
 
-        // Extreme u64 values never panic or overflow.
-        for (g, u, now, want) in [
-            (0u64, 0u64, 0u64, false),
-            (0, 1, 1, false),
-            (1, 0, 1, false),
-            (1, 1, 0, false),
-            (u64::MAX, u64::MAX, u64::MAX, true),
-            (u64::MAX, u64::MAX, u64::MAX - 1, false),
-            (10, 5, 15, false),
-            (1, 1, 1 + LOOK_IDLE_TTL_MS - 1, true),
-            (1, 1, 1 + LOOK_IDLE_TTL_MS, false),
-            (1, 1 + LOOK_MAX_TTL_MS - 1_000, 1 + LOOK_MAX_TTL_MS - 1, true),
-            (1, 1 + LOOK_MAX_TTL_MS - 1_000, 1 + LOOK_MAX_TTL_MS, false),
-        ] {
-            let grant = LookGrant { granted_at_ms: g, last_used_at_ms: u };
-            assert_eq!(grant.is_active_at(now), want, "g={g} u={u} now={now}");
-        }
-
         let src = include_str!("room.rs");
         let prod = src.split("#[cfg(test)]\nmod tests").next().unwrap();
-        let start = prod.find("pub struct LookGrant").expect("LookGrant in production section");
-        let end = prod[start..].find("#[derive(Default)]\nstruct State").expect("State after LookGrant") + start;
-        let block = &prod[start..end];
-        let code: String = block.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-        for banned in [".unwrap()", ".expect(", "panic!(", "todo!(", "unimplemented!("] {
-            assert!(!code.contains(banned), "look-grant production code must not contain {banned}");
+
+        // Confirm unused disk store stays removed (permissions live strictly in memory).
+        for removed in ["parse_look_grants_json", "load_look_grants_from_path", "save_look_grants_to_path", "with_clock_and_store"] {
+            assert!(!prod.contains(removed), "disk store helper {removed} must stay removed");
         }
-        let active_fn_start = code.find("pub fn is_active_at").expect("is_active_at");
-        let active_fn_end = code[active_fn_start..].find("pub fn touch").expect("touch after is_active_at") + active_fn_start;
-        let active_fn = &code[active_fn_start..active_fn_end];
+
+        // Scan ALL three look-permission production regions (including pruning, touch, `Room::new`, `stale_reason`, `answered`).
+        let regions = [
+            ("ClockSample..Room", "pub struct ClockSample", "pub struct Room"),
+            ("Room::new..run_number", "pub fn new(desk: Arc<dyn Desk>)", "pub fn run_number(&self)"),
+            ("stale_reason..forget", "pub fn stale_reason(&self", "pub fn forget(&self"),
+        ];
+        for (label, start_pat, end_pat) in regions {
+            let start = prod.find(start_pat).unwrap_or_else(|| panic!("missing {start_pat} in {label}"));
+            let end = prod[start..].find(end_pat).unwrap_or_else(|| panic!("missing {end_pat} in {label}")) + start;
+            let code: String = prod[start..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+            for banned in [".unwrap()", ".expect(", "panic!(", "todo!(", "unimplemented!("] {
+                assert!(!code.contains(banned), "{label} production code must not contain {banned}");
+            }
+        }
+
+        let grant_start = prod.find("pub fn is_active_at").expect("is_active_at");
+        let grant_end = prod[grant_start..].find("pub fn touch").expect("touch after is_active_at") + grant_start;
+        let active_fn: String = prod[grant_start..grant_end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
         assert!(active_fn.contains("checked_sub"), "is_active_at must use checked_sub");
         assert!(!active_fn.contains("saturating_sub"), "is_active_at must never use saturating_sub");
+    }
+
+    /// All seven write tools (`click`, `set_value`, `type_text`, `press_key`, `choose_menu_item`, `scroll`, `click_at`)
+    /// check look permission right before every read (after the queue wait): when a card is answered 3 hours later after
+    /// look permission ended (or expires during the queue wait or mid-action), the allowed action still runs, nothing
+    /// about the window comes back (no title, focused control, changed labels or field readback), and any refusal on a
+    /// blocked site uses `UNALLOWED_WINDOW` without naming the site.
+    #[test]
+    fn look_permission_expired_write_tools_hide_window_observations_and_site_names() {
+        use crate::computer::stand::{f, SAFARI, SAFARI_PATH};
+        const T0: u64 = 1_700_000_000_000;
+        const THREE_HOURS_MS: u64 = 3 * 60 * 60 * 1_000;
+
+        // Helper for one fresh room with TextEdit allowed and looked at at T0.
+        let setup_textedit = || {
+            let (clk, clock) = fake_clock(T0);
+            let s = Arc::new(Stand::new());
+            s.front_app(Some(TEXTEDIT));
+            s.focus_window(TEXTEDIT, Some(0));
+            let r = Room::with_clock(s.clone(), clock);
+            let look_args = json!({"app": "TextEdit"});
+            let ask_look = card(&r, LOOK, &look_args);
+            assert!(r.answered(LOOK, &look_args, &ask_look));
+            assert!(!r.run(LOOK, &look_args).error);
+            (clk, s, r)
+        };
+
+        // Helper for one fresh room with Safari ("Docs" at https://docs.example.test/) allowed and looked at at T0,
+        // ready to navigate window 0 to a listed bank after card creation + 3h expiry.
+        let setup_safari = || {
+            let (clk, clock) = fake_clock(T0);
+            let s = Arc::new(Stand::new());
+            s.add_app(App { pid: SAFARI, name: "Safari".into(), bundle: "com.apple.Safari".into(), path: SAFARI_PATH.into(), mine: true });
+            let mut web = f("AXWebArea", "Docs");
+            web.address = Some("https://docs.example.test/".into());
+            let mut btn = f("AXButton", "Save");
+            btn.frame = [120, 120, 80, 28];
+            let mut empty_field = f("AXTextField", "Name");
+            empty_field.value = Some(String::new());
+            empty_field.frame = [120, 160, 140, 24];
+            let mut body_field = f("AXTextArea", "Body");
+            body_field.value = Some("Hello".into());
+            body_field.insert_settable = true;
+            body_field.frame = [120, 200, 160, 40];
+            s.add_window(SAFARI, "Docs", vec![f("AXWindow", "Docs"), web, btn, empty_field, body_field]);
+            s.front_app(Some(SAFARI));
+            s.focus_window(SAFARI, Some(0));
+            let r = Room::with_clock(s.clone(), clock);
+            let look_args = json!({"app": "Safari"});
+            let ask_look = card(&r, LOOK, &look_args);
+            assert!(r.answered(LOOK, &look_args, &ask_look));
+            assert!(!r.run(LOOK, &look_args).error);
+            (clk, s, r)
+        };
+        let navigate_to_bank = |s: &Arc<Stand>| {
+            s.set_title(SAFARI, 0, "K BIZ - Kasikornbank");
+            s.change(SAFARI, 0, 1, |x| x.address = Some("https://kbiz.kasikornbank.com/".into()));
+        };
+
+        // 1. click (3h expiry before run, mid-action expiry right before post-action read, and bank refusal)
+        {
+            let (clk, s, r) = setup_textedit();
+            let args = json!({"app": "TextEdit", "element_index": 2});
+            let ask = card(&r, CLICK, &args);
+            let s_hook = s.clone();
+            s.on_press(Some(Arc::new(move || {
+                s_hook.set_title(TEXTEDIT, 0, "SecretClickTitle");
+                s_hook.push_node(TEXTEDIT, 0, f("AXStaticText", "SecretClickLabel"));
+                Ok(())
+            })));
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(CLICK, &args, &ask));
+            let rep = r.run(CLICK, &args);
+            assert!(!rep.error, "{}", rep.text);
+            assert!(rep.text.contains("no after-action observation"), "click leaked observation: {}", rep.text);
+            assert!(!rep.text.contains("SecretClickTitle") && !rep.text.contains("SecretClickLabel"), "{}", rep.text);
+            assert!(s.acts().iter().any(|a| a.starts_with("press ")));
+
+            // Mid-action expiry: active before press, expires inside press -> no post-action observation.
+            let (clk, s, r) = setup_textedit();
+            let args = json!({"app": "TextEdit", "element_index": 2});
+            let ask = card(&r, CLICK, &args);
+            assert!(r.answered(CLICK, &args, &ask));
+            let clk_hook = clk.clone();
+            let s_hook = s.clone();
+            s.on_press(Some(Arc::new(move || {
+                clk_hook.advance(THREE_HOURS_MS);
+                s_hook.set_title(TEXTEDIT, 0, "MidActionClickTitle");
+                s_hook.push_node(TEXTEDIT, 0, f("AXStaticText", "MidActionClickLabel"));
+                Ok(())
+            })));
+            let rep = r.run(CLICK, &args);
+            assert!(!rep.error, "{}", rep.text);
+            assert!(rep.text.contains("no after-action observation"), "mid-action click leaked observation: {}", rep.text);
+            assert!(!rep.text.contains("MidActionClickTitle") && !rep.text.contains("MidActionClickLabel"), "{}", rep.text);
+
+            let (clk, s, r) = setup_safari();
+            let args = json!({"app": "Safari", "element_index": 3});
+            let ask = card(&r, CLICK, &args);
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(CLICK, &args, &ask));
+            navigate_to_bank(&s);
+            let rep = r.run(CLICK, &args);
+            assert!(rep.error && rep.text == UNALLOWED_WINDOW, "click bank refusal leaked site: {}", rep.text);
+        }
+
+        // 2. set_value
+        {
+            let (clk, s, r) = setup_textedit();
+            let args = json!({"app": "TextEdit", "element_index": 6, "value": "Mint"});
+            let ask = card(&r, SET, &args);
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(SET, &args, &ask));
+            let rep = r.run(SET, &args);
+            assert!(!rep.error, "{}", rep.text);
+            assert!(rep.text.contains("no after-action observation"), "set_value leaked observation: {}", rep.text);
+            assert!(!rep.text.contains("now holds") && !rep.text.contains("Untitled"), "{}", rep.text);
+            assert!(s.acts().iter().any(|a| a.starts_with("set ")));
+
+            let (clk, s, r) = setup_safari();
+            let args = json!({"app": "Safari", "element_index": 4, "value": "Mint"});
+            let ask = card(&r, SET, &args);
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(SET, &args, &ask));
+            navigate_to_bank(&s);
+            let rep = r.run(SET, &args);
+            assert!(rep.error && rep.text == UNALLOWED_WINDOW, "set_value bank refusal leaked site: {}", rep.text);
+        }
+
+        // 3. type_text
+        {
+            let (clk, s, r) = setup_textedit();
+            let args = json!({"app": "TextEdit", "element_index": 3, "value": " more"});
+            let ask = card(&r, TYPE_TEXT, &args);
+            let s_hook = s.clone();
+            s.on_type_text(Some(Arc::new(move |_, _, _, _| {
+                s_hook.set_title(TEXTEDIT, 0, "SecretTypeTitle");
+                s_hook.push_node(TEXTEDIT, 0, f("AXStaticText", "SecretTypeLabel"));
+                Ok(())
+            })));
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(TYPE_TEXT, &args, &ask));
+            let rep = r.run(TYPE_TEXT, &args);
+            assert!(!rep.error, "{}", rep.text);
+            assert!(rep.text.contains("no after-action observation"), "type_text leaked observation: {}", rep.text);
+            assert!(!rep.text.contains("SecretTypeTitle") && !rep.text.contains("SecretTypeLabel") && !rep.text.contains("now holds"), "{}", rep.text);
+            assert!(s.acts().iter().any(|a| a.starts_with("type_text ")));
+
+            let (clk, s, r) = setup_safari();
+            let args = json!({"app": "Safari", "element_index": 5, "value": " more"});
+            let ask = card(&r, TYPE_TEXT, &args);
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(TYPE_TEXT, &args, &ask));
+            navigate_to_bank(&s);
+            let rep = r.run(TYPE_TEXT, &args);
+            assert!(rep.error && rep.text == UNALLOWED_WINDOW, "type_text bank refusal leaked site: {}", rep.text);
+        }
+
+        // 4. press_key (3h expiry + queue-wait expiry + bank refusal)
+        {
+            let (clk, s, r) = setup_textedit();
+            let args = json!({"app": "TextEdit", "key": "Return"});
+            let ask = card(&r, KEY, &args);
+            let s_hook = s.clone();
+            s.on_key(Some(Arc::new(move |_, _, _| {
+                s_hook.set_title(TEXTEDIT, 0, "SecretKeyTitle");
+                s_hook.push_node(TEXTEDIT, 0, f("AXStaticText", "SecretKeyLabel"));
+                Ok(())
+            })));
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(KEY, &args, &ask));
+            let rep = r.run(KEY, &args);
+            assert!(!rep.error, "{}", rep.text);
+            assert!(rep.text.contains("no after-action observation"), "press_key leaked observation: {}", rep.text);
+            assert!(!rep.text.contains("SecretKeyTitle") && !rep.text.contains("SecretKeyLabel"), "{}", rep.text);
+
+            // Queue-wait expiry: `press_key` enters `run` while look is STILL active, waits behind `click`, clock
+            // advances 3h while queued, then `press_key` runs and MUST NOT observe the window.
+            let (clk, s, r) = setup_textedit();
+            let r = Arc::new(r);
+            let click_args = json!({"app": "TextEdit", "element_index": 2});
+            let key_args = json!({"app": "TextEdit", "key": "Return"});
+            let click_ask = card(&r, CLICK, &click_args);
+            let key_ask = card(&r, KEY, &key_args);
+            assert!(r.answered(CLICK, &click_args, &click_ask));
+            assert!(r.answered(KEY, &key_args, &key_ask));
+            let in_press = Arc::new(std::sync::Barrier::new(2));
+            let queued = Arc::new(std::sync::Barrier::new(2));
+            let in_press_hook = Arc::clone(&in_press);
+            let queued_hook = Arc::clone(&queued);
+            let clk_hook = clk.clone();
+            s.on_press(Some(Arc::new(move || {
+                in_press_hook.wait();
+                queued_hook.wait();
+                std::thread::sleep(Duration::from_millis(50));
+                clk_hook.advance(THREE_HOURS_MS);
+                Ok(())
+            })));
+            let s_hook = s.clone();
+            s.on_key(Some(Arc::new(move |_, _, _| {
+                s_hook.set_title(TEXTEDIT, 0, "QueuedKeyTitle");
+                s_hook.push_node(TEXTEDIT, 0, f("AXStaticText", "QueuedKeyLabel"));
+                Ok(())
+            })));
+            let r1 = Arc::clone(&r);
+            let t1 = std::thread::spawn(move || r1.run(CLICK, &click_args));
+            in_press.wait();
+            let r2 = Arc::clone(&r);
+            let t2 = std::thread::spawn(move || {
+                queued.wait();
+                r2.run(KEY, &key_args)
+            });
+            assert!(!t1.join().unwrap().error);
+            let key_rep = t2.join().unwrap();
+            assert!(!key_rep.error, "{}", key_rep.text);
+            assert!(key_rep.text.contains("no after-action observation"), "queued press_key leaked observation: {}", key_rep.text);
+            assert!(!key_rep.text.contains("QueuedKeyTitle") && !key_rep.text.contains("QueuedKeyLabel"), "{}", key_rep.text);
+
+            let (clk, s, r) = setup_safari();
+            let args = json!({"app": "Safari", "key": "Return"});
+            let ask = card(&r, KEY, &args);
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(KEY, &args, &ask));
+            navigate_to_bank(&s);
+            let rep = r.run(KEY, &args);
+            assert!(rep.error && rep.text == UNALLOWED_WINDOW, "press_key bank refusal leaked site: {}", rep.text);
+        }
+
+        // 5. choose_menu_item (3h expiry + queue-wait expiry + bank refusal)
+        {
+            let (clk, s, r) = setup_textedit();
+            let args = json!({"app": "TextEdit", "menu": ["File", "Save…"]});
+            let ask = card(&r, MENU, &args);
+            let s_hook = s.clone();
+            s.on_menu(Some(Arc::new(move |_, _| {
+                s_hook.set_title(TEXTEDIT, 0, "SecretMenuTitle");
+                s_hook.push_node(TEXTEDIT, 0, f("AXStaticText", "SecretMenuLabel"));
+                Ok(())
+            })));
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(MENU, &args, &ask));
+            let rep = r.run(MENU, &args);
+            assert!(!rep.error, "{}", rep.text);
+            assert!(rep.text.contains("no after-action observation"), "choose_menu_item leaked observation: {}", rep.text);
+            assert!(!rep.text.contains("SecretMenuTitle") && !rep.text.contains("SecretMenuLabel"), "{}", rep.text);
+
+            // Queue-wait expiry for `choose_menu_item`.
+            let (clk, s, r) = setup_textedit();
+            let r = Arc::new(r);
+            let click_args = json!({"app": "TextEdit", "element_index": 2});
+            let menu_args = json!({"app": "TextEdit", "menu": ["File", "Save…"]});
+            let click_ask = card(&r, CLICK, &click_args);
+            let menu_ask = card(&r, MENU, &menu_args);
+            assert!(r.answered(CLICK, &click_args, &click_ask));
+            assert!(r.answered(MENU, &menu_args, &menu_ask));
+            let in_press = Arc::new(std::sync::Barrier::new(2));
+            let queued = Arc::new(std::sync::Barrier::new(2));
+            let in_press_hook = Arc::clone(&in_press);
+            let queued_hook = Arc::clone(&queued);
+            let clk_hook = clk.clone();
+            s.on_press(Some(Arc::new(move || {
+                in_press_hook.wait();
+                queued_hook.wait();
+                std::thread::sleep(Duration::from_millis(50));
+                clk_hook.advance(THREE_HOURS_MS);
+                Ok(())
+            })));
+            let s_hook = s.clone();
+            s.on_menu(Some(Arc::new(move |_, _| {
+                s_hook.set_title(TEXTEDIT, 0, "QueuedMenuTitle");
+                s_hook.push_node(TEXTEDIT, 0, f("AXStaticText", "QueuedMenuLabel"));
+                Ok(())
+            })));
+            let r1 = Arc::clone(&r);
+            let t1 = std::thread::spawn(move || r1.run(CLICK, &click_args));
+            in_press.wait();
+            let r2 = Arc::clone(&r);
+            let t2 = std::thread::spawn(move || {
+                queued.wait();
+                r2.run(MENU, &menu_args)
+            });
+            assert!(!t1.join().unwrap().error);
+            let menu_rep = t2.join().unwrap();
+            assert!(!menu_rep.error, "{}", menu_rep.text);
+            assert!(menu_rep.text.contains("no after-action observation"), "queued choose_menu_item leaked observation: {}", menu_rep.text);
+            assert!(!menu_rep.text.contains("QueuedMenuTitle") && !menu_rep.text.contains("QueuedMenuLabel"), "{}", menu_rep.text);
+
+            let (clk, s, r) = setup_safari();
+            let args = json!({"app": "Safari", "menu": ["File", "Save…"]});
+            let ask = card(&r, MENU, &args);
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(MENU, &args, &ask));
+            navigate_to_bank(&s);
+            let rep = r.run(MENU, &args);
+            assert!(rep.error && rep.text == UNALLOWED_WINDOW, "choose_menu_item bank refusal leaked site: {}", rep.text);
+        }
+
+        // 6. scroll
+        {
+            let (clk, s, r) = setup_textedit();
+            let args = json!({"app": "TextEdit", "direction": "down", "amount": 3});
+            let ask = card(&r, SCROLL, &args);
+            let s_hook = s.clone();
+            s.on_scroll(Some(Arc::new(move |_, _, _, _, _| {
+                s_hook.set_title(TEXTEDIT, 0, "SecretScrollTitle");
+                s_hook.push_node(TEXTEDIT, 0, f("AXStaticText", "SecretScrollLabel"));
+                Ok(())
+            })));
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(SCROLL, &args, &ask));
+            let rep = r.run(SCROLL, &args);
+            assert!(!rep.error, "{}", rep.text);
+            assert!(rep.text.contains("no after-action observation"), "scroll leaked observation: {}", rep.text);
+            assert!(!rep.text.contains("SecretScrollTitle") && !rep.text.contains("SecretScrollLabel"), "{}", rep.text);
+
+            let (clk, s, r) = setup_safari();
+            let args = json!({"app": "Safari", "direction": "down", "amount": 3});
+            let ask = card(&r, SCROLL, &args);
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(SCROLL, &args, &ask));
+            navigate_to_bank(&s);
+            let rep = r.run(SCROLL, &args);
+            assert!(rep.error && rep.text == UNALLOWED_WINDOW, "scroll bank refusal leaked site: {}", rep.text);
+        }
+
+        // 7. click_at
+        {
+            let (clk, s, r) = setup_textedit();
+            let args = json!({"app": "TextEdit", "x": 300, "y": 300});
+            let ask = card(&r, CLICK_AT, &args);
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(CLICK_AT, &args, &ask));
+            let rep = r.run(CLICK_AT, &args);
+            assert!(!rep.error, "{}", rep.text);
+            assert!(rep.text.contains("no after-action observation"), "click_at leaked observation: {}", rep.text);
+            assert!(!rep.text.contains("Untitled") && !rep.text.contains("No visible change"), "{}", rep.text);
+            assert!(s.acts().iter().any(|a| a.starts_with("click_at ")));
+
+            let (clk, s, r) = setup_safari();
+            let args = json!({"app": "Safari", "x": 300, "y": 300});
+            let ask = card(&r, CLICK_AT, &args);
+            clk.advance(THREE_HOURS_MS);
+            assert!(r.answered(CLICK_AT, &args, &ask));
+            navigate_to_bank(&s);
+            let rep = r.run(CLICK_AT, &args);
+            assert!(rep.error && rep.text == UNALLOWED_WINDOW, "click_at bank refusal leaked site: {}", rep.text);
+        }
     }
 }

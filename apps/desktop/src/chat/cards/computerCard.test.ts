@@ -1,7 +1,7 @@
 // A computer use card in the person's language (item 82): the act in the title, and every line whole, the text to type
 // exactly as it will be typed.
 import { afterEach, describe, expect, it } from "vitest";
-import { LANGS, setLang } from "../../i18n";
+import { LANGS, setLang, t } from "../../i18n";
 import { computerWords } from "./computerCard";
 
 afterEach(() => setLang("en"));
@@ -11,8 +11,18 @@ describe("a computer use card", () => {
     setLang("en");
     expect(computerWords({ act: "look", app: "TextEdit" })).toEqual({
       title: "Let your agent look at TextEdit in this chat?",
-      lines: "App: TextEdit\nIt may read the text and controls of TextEdit's windows and take their picture until this chat ends. Never what a password field holds.",
+      lines: "App: TextEdit\nIt may read the text and controls of TextEdit's windows and take their picture until this chat ends, for 24 hours at most. After 2 hours without use it asks again. Never what a password field holds.",
     });
+    for (const l of LANGS) {
+      setLang(l);
+      const lookCard = computerWords({ act: "look", app: "TextEdit" });
+      expect(lookCard.lines, l).toContain("24");
+      expect(lookCard.lines, l).toContain("2");
+      const settingsLooks = t("computer.looks");
+      expect(settingsLooks, l).toContain("24");
+      expect(settingsLooks, l).toContain("2");
+    }
+    setLang("en");
     // a control's name is the app's own words, and the card says so (a web page names its controls as it likes)
     expect(computerWords({ act: "click", app: "TextEdit", window: "Untitled", control: "button “Save”" })).toEqual({
       title: "Click button “Save” in TextEdit?",
