@@ -411,7 +411,7 @@ describe("Composer upfront attachment gates, long-paste collapse, and paste race
       const prevented3 = await pasteClipboard({ text: "c".repeat(20_001) });
       expect(prevented3).toBe(false);
       expect(chipNames()).toEqual([]);
-      expect(errEl()?.textContent).toContain("20000");
+      expect(errEl()?.textContent).toContain("20,000");
     });
 
     it("still triggers API-key paste guard before auto-collapsing a long paste containing a secret key", async () => {
@@ -568,6 +568,231 @@ describe("Composer upfront attachment gates, long-paste collapse, and paste race
         await vi.waitFor(() => expect(sendBtn().disabled).toBe(false));
         expect(onSend).not.toHaveBeenCalled();
         expect(onSendFiles).not.toHaveBeenCalled();
+      } finally {
+        abSpy.mockRestore();
+      }
+    });
+  });
+
+  describe("Coding chat lifecycle, accessibility, cancellation, and alert unity regressions", () => {
+    it("never locks Send in a coding chat when the workspace switches while an auto-collapsed paste is in flight", async () => {
+      runtimeState.kind = "http";
+      const onSendFiles = vi.fn(async () => true);
+      await inShop("shop-a");
+      await renderBox({ bot: bot("agent:s1"), boxKind: "code", onSendFiles });
+
+      let releaseRead!: (buf: ArrayBuffer) => void;
+      const origArrayBuffer = File.prototype.arrayBuffer;
+      const longText = "coding output line\n".repeat(250);
+      const abSpy = vi.spyOn(File.prototype, "arrayBuffer").mockImplementation(function (this: File) {
+        if (this.name === "pasted text") {
+          return new Promise<ArrayBuffer>((resolve) => (releaseRead = resolve));
+        }
+        return origArrayBuffer.call(this);
+      });
+
+      try {
+        await pasteClipboard({ text: longText });
+        expect(sendBtn().disabled).toBe(true);
+
+        // Switch workspace while the coding chat's paste read is still in flight (coding chats stay mounted!).
+        await act(async () => {
+          setDraftShop("shop-b");
+        });
+        await inShop("shop-b");
+
+        await act(async () => {
+          releaseRead(toArrayBuffer(new TextEncoder().encode(longText)));
+        });
+        await vi.waitFor(() => expect(sendBtn().disabled).toBe(false));
+        expect(host.querySelector('[data-testid="attach-checking"]')).toBeNull();
+      } finally {
+        abSpy.mockRestore();
+      }
+    });
+
+    it("keeps local attachment limits for coding chats even when the app runs in Connected HTTP mode", async () => {
+      runtimeState.kind = "http";
+      const onSendFiles = vi.fn(async () => true);
+      await renderBox({ bot: bot("agent:s2"), boxKind: "code", onSendFiles });
+
+      const bigBin = new File(["x"], "archive.zip", { type: "application/zip" });
+      Object.defineProperty(bigBin, "size", { value: 10 * 1024 * 1024 });
+      const svg = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], "diagram.svg", { type: "image/svg+xml" });
+      const longLog = new File(["a".repeat(25_000)], "build.log", { type: "text/plain" });
+
+      await pasteFiles(bigBin, svg, longLog);
+      expect(chipNames()).toEqual(["archive.zip", "diagram.svg", "build.log"]);
+      expect(chipEls().every((el) => !el.classList.contains("bad"))).toBe(true);
+      expect(errEl()).toBeNull();
+      expect(host.querySelector('[data-testid="attach-note"]')).toBeNull();
+      expect(sendBtn().disabled).toBe(false);
+    });
+
+    it("blocks same-tick Send when a rejected chip is added right before Enter without waiting for React re-render", async () => {
+      runtimeState.kind = "http";
+      const onSend = vi.fn();
+      const onSendFiles = vi.fn(async () => true);
+      await renderBox({ onSend, onSendFiles });
+      await type("Ready to send");
+      expect(sendBtn().disabled).toBe(false);
+
+      // Dispatch an invalid SVG paste AND Enter in the exact same synchronous tick before React re-renders.
+      await act(async () => {
+        const pasteEvt = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(pasteEvt, "clipboardData", {
+          value: {
+            files: [new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" })],
+            getData: () => "",
+          },
+        });
+        box().dispatchEvent(pasteEvt);
+        box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+      expect(onSend).not.toHaveBeenCalled();
+      expect(onSendFiles).not.toHaveBeenCalled();
+      expect(sendBtn().disabled).toBe(true);
+    });
+
+    it("links the disabled Send button to active blocking reasons via aria-describedby and dynamic title", async () => {
+      runtimeState.kind = "http";
+      const onSendFiles = vi.fn(async () => true);
+      await renderBox({ onSendFiles, maxChars: 8_000 });
+
+      // 1. Blocked by invalid attachment -> aria-describedby points to attach-error, title carries error text.
+      await pasteFiles(new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" }));
+      const errId = errEl()?.getAttribute("id");
+      expect(errId).toBeTruthy();
+      expect(sendBtn().disabled).toBe(true);
+      expect(sendBtn().getAttribute("aria-describedby")).toContain(errId!);
+      expect(sendBtn().title).toContain("logo.svg");
+
+      await act(async () => {
+        chipEls()[0].querySelector<HTMLButtonElement>('[data-testid="attach-remove"]')!.click();
+      });
+
+      // 2. Blocked by in-flight inspection -> aria-describedby points to attach-checking, title says checking.
+      let releaseRead!: (buf: ArrayBuffer) => void;
+      const slow = new File(["ok"], "slow.txt", { type: "text/plain" });
+      Object.defineProperty(slow, "arrayBuffer", {
+        value: () => new Promise<ArrayBuffer>((resolve) => (releaseRead = resolve)),
+      });
+      await pasteFiles(slow);
+      const checkingId = host.querySelector('[data-testid="attach-checking"]')?.getAttribute("id");
+      expect(checkingId).toBeTruthy();
+      expect(sendBtn().disabled).toBe(true);
+      expect(sendBtn().getAttribute("aria-describedby")).toContain(checkingId!);
+      expect(sendBtn().title).toBe(t("att.checking"));
+
+      await act(async () => {
+        releaseRead(toArrayBuffer(new TextEncoder().encode("ok")));
+      });
+      await vi.waitFor(() => expect(sendBtn().disabled).toBe(false));
+      expect(sendBtn().getAttribute("aria-describedby")).toBeNull();
+    });
+
+    it("cancels queued Enter on file add, second auto-collapsed paste, and ArrowUp prompt recall", async () => {
+      const onSend = vi.fn();
+      const onSendFiles = vi.fn(async () => true);
+      await renderBox({ onSend, onSendFiles, history: ["previous prompt"] });
+
+      const pendingResolvers: Array<(buf: ArrayBuffer) => void> = [];
+      const origArrayBuffer = File.prototype.arrayBuffer;
+      const longText = "log line\n".repeat(300);
+      const abSpy = vi.spyOn(File.prototype, "arrayBuffer").mockImplementation(function (this: File) {
+        if (this.name.startsWith("pasted text")) {
+          return new Promise<ArrayBuffer>((resolve) => pendingResolvers.push(resolve));
+        }
+        return origArrayBuffer.call(this);
+      });
+
+      try {
+        // Case A: new file added cancels queued Enter.
+        await pasteClipboard({ text: longText });
+        await pressKey("Enter");
+        await pasteFiles(new File(["extra"], "extra.txt", { type: "text/plain" }));
+        await act(async () => {
+          pendingResolvers.shift()?.(toArrayBuffer(new TextEncoder().encode(longText)));
+        });
+        await vi.waitFor(() => expect(sendBtn().disabled).toBe(false));
+        expect(onSendFiles).not.toHaveBeenCalled();
+
+        // Case B: second auto-collapsed paste (collapsed caret, start === end) cancels queued Enter.
+        await pasteClipboard({ text: longText });
+        await pressKey("Enter");
+        await pasteClipboard({ text: longText });
+        await act(async () => {
+          while (pendingResolvers.length) pendingResolvers.shift()?.(toArrayBuffer(new TextEncoder().encode(longText)));
+        });
+        await vi.waitFor(() => expect(sendBtn().disabled).toBe(false));
+        expect(onSendFiles).not.toHaveBeenCalled();
+
+        // Case C: ArrowUp prompt recall cancels queued Enter.
+        await pasteClipboard({ text: longText });
+        await pressKey("Enter");
+        await pressKey("ArrowUp");
+        expect(box().value).toBe("previous prompt");
+        await act(async () => {
+          while (pendingResolvers.length) pendingResolvers.shift()?.(toArrayBuffer(new TextEncoder().encode(longText)));
+        });
+        await vi.waitFor(() => expect(sendBtn().disabled).toBe(false));
+        expect(onSendFiles).not.toHaveBeenCalled();
+      } finally {
+        abSpy.mockRestore();
+      }
+    });
+
+    it("shows one unified alert without an impossible Attach-as-file button when pasting >20,000 chars on Connected", async () => {
+      runtimeState.kind = "http";
+      const onSendFiles = vi.fn(async () => true);
+      await renderBox({ onSendFiles, maxChars: 8_000 });
+
+      const hugeText = "c".repeat(20_001);
+      const prevented = await pasteClipboard({ text: hugeText });
+      expect(prevented).toBe(false);
+      // Simulate the browser inserting the non-prevented paste into the textarea.
+      await type(hugeText);
+
+      const alerts = [...host.querySelectorAll('[role="alert"]')];
+      expect(alerts).toHaveLength(1);
+      expect(errEl()?.textContent).toContain("20,000");
+      expect(host.querySelector('[data-testid="composer-too-long"]')).toBeNull();
+      expect(host.querySelector('[data-testid="composer-as-file"]')).toBeNull();
+      expect(sendBtn().disabled).toBe(true);
+    });
+
+    it("clears filesBusy immediately if a pasting chip is removed mid-conversion and disables composer-as-file while filesBusy", async () => {
+      const onSendFiles = vi.fn(async () => true);
+      await renderBox({ onSendFiles, maxChars: 50 });
+
+      let releaseRead!: (buf: ArrayBuffer) => void;
+      const origArrayBuffer = File.prototype.arrayBuffer;
+      const longText = "slow paste line\n".repeat(250);
+      const abSpy = vi.spyOn(File.prototype, "arrayBuffer").mockImplementation(function (this: File) {
+        if (this.name === "pasted text") {
+          return new Promise<ArrayBuffer>((resolve) => (releaseRead = resolve));
+        }
+        return origArrayBuffer.call(this);
+      });
+
+      try {
+        await pasteClipboard({ text: longText });
+        await type("x".repeat(60));
+        expect(host.querySelector('[data-testid="attach-checking"]')).not.toBeNull();
+        expect(host.querySelector<HTMLButtonElement>('[data-testid="composer-as-file"]')?.disabled).toBe(true);
+
+        // Removing the in-flight pasted chip immediately clears filesBusy and re-enables composer-as-file!
+        await act(async () => {
+          chipEls()[0].querySelector<HTMLButtonElement>('[data-testid="attach-remove"]')!.click();
+        });
+        expect(host.querySelector('[data-testid="attach-checking"]')).toBeNull();
+        expect(host.querySelector<HTMLButtonElement>('[data-testid="composer-as-file"]')?.disabled).toBe(false);
+
+        // Settling the removed chip's read later must be a clean no-op.
+        await act(async () => {
+          releaseRead(toArrayBuffer(new TextEncoder().encode(longText)));
+        });
+        expect(host.querySelector('[data-testid="attach-checking"]')).toBeNull();
       } finally {
         abSpy.mockRestore();
       }
