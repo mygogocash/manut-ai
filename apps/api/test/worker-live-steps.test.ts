@@ -313,16 +313,44 @@ describe("live worker steps (item 384b)", () => {
             status: "completed",
             output: "RAW_UPDATE_OUTPUT",
           },
-          liveStep: {
-            v: 1,
-            stepId: "step:ok",
-            kind: "read_facts",
-            status: "done",
-            secretExtra: "SHOULD_BE_STRIPPED",
+            liveStep: {
+              v: 1,
+              stepId: "step:ok",
+              kind: "read_facts",
+              status: "done",
+              sources: [
+                {
+                  kind: "facts",
+                  refId: "doc-1",
+                  lineIds: ["fact-1", "bad id!"],
+                  masked: false,
+                  rawCustomerQuote: "SECRET_SOURCE_FIELD",
+                },
+                {
+                  kind: "unknown_page",
+                  rawCustomerQuote: "DROP_ME",
+                },
+              ],
+              secretExtra: "SHOULD_BE_STRIPPED",
+            },
           },
         },
-      },
-    ];
+        // Invalid stepId (fails SAFE_STEP_ID) MUST be dropped!
+        {
+          seq: 5,
+          rev: 1,
+          kind: "agent",
+          at: "2026-12-30T05:00:04.000Z",
+          attemptId: "att-1",
+          via: "attempt:events:att-1",
+          event: {
+            type: "toolStarted",
+            id: "bad step id!",
+            call: { title: "Bad id" },
+            liveStep: { v: 1, stepId: "bad step id!", kind: "read_facts" },
+          },
+        },
+      ];
 
     const listed = listingOf({ task: baseTask, events: rawEvents, actions: [], attempts: [], drafts: [] });
     expect(listed.events).toHaveLength(2);
@@ -334,6 +362,12 @@ describe("live worker steps (item 384b)", () => {
     expect(serialized).not.toContain("RAW_UPDATE_OUTPUT");
     expect(serialized).not.toContain("LEAKED_INTERNAL_DATA");
     expect(serialized).not.toContain("SHOULD_BE_STRIPPED");
+    expect(serialized).not.toContain("SECRET_SOURCE_FIELD");
+    expect(serialized).not.toContain("DROP_ME");
+    expect(serialized).not.toContain("bad id!");
+    expect(serialized).not.toContain("bad step id!");
     expect(serialized).not.toContain("/secret");
+    const endMeta = (listed.events[1]?.event as { liveStep?: { sources?: unknown } })?.liveStep;
+    expect(endMeta?.sources).toEqual([{ kind: "facts", refId: "doc-1", lineIds: ["fact-1"], masked: true }]);
   });
 });

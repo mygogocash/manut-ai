@@ -423,90 +423,108 @@ export async function askColleague(
   }
 
   const talkId = claimed.data.delivery.talkId;
+  let deliverySettled = false;
+  const settleDelivery = async (
+    end: TurnEnd,
+    stepStatus: "done" | "failed" | "waiting",
+    stepReason?: string,
+  ) => {
+    if (deliverySettled) return;
+    deliverySettled = true;
+    await finishDelivery(toTurnId, end);
+    await closeAskingStep(stepStatus, stepReason);
+  };
 
-  // Strict power check: the asked member answers ONLY under its own powers.
-  if (!memberOwnsJob(input.toMember, input.job)) {
-    await finishDelivery(toTurnId, { status: "failed", reason: "not_allowed_for_member" });
-    await closeAskingStep("failed", "not_allowed_for_member");
-    await appendAudit(env, input.tenant, {
-      actor: { kind: "system" },
-      action: "attempt.ended",
-      subject: {},
-      outcome: "refused",
-      reason: "not_allowed_for_member",
-    });
-    return { ok: false, status: 403, error: "not_allowed_for_member" };
-  }
+  try {
+    // Strict power check: the asked member answers ONLY under its own powers.
+    if (!memberOwnsJob(input.toMember, input.job)) {
+      await settleDelivery({ status: "failed", reason: "not_allowed_for_member" }, "failed", "not_allowed_for_member");
+      await appendAudit(env, input.tenant, {
+        actor: { kind: "system" },
+        action: "attempt.ended",
+        subject: {},
+        outcome: "refused",
+        reason: "not_allowed_for_member",
+      });
+      return { ok: false, status: 403, error: "not_allowed_for_member" };
+    }
 
-  // Pass colleague text through the dedicated untrusted user-role collaboratorNote channel — NEVER
-  // via `asked` / `ownerAsk` (system prompt) and NEVER with `x-asked: 1` (B1 / H1).
-  const workerResult: WorkerRun = await runWorker(
-    env,
-    {
-      tenant: input.tenant,
-      member: input.toMember,
-      job: input.job,
-      startedBy: input.startedBy,
-      collaboratorNote: {
-        fromMember: input.fromMember,
-        text: claimed.data.delivery.text,
-        mailTurnId: toTurnId,
-        talkId,
-        chain: claimed.data.chain,
+    // Pass colleague text through the dedicated untrusted user-role collaboratorNote channel — NEVER
+    // via `asked` / `ownerAsk` (system prompt) and NEVER with `x-asked: 1`.
+    const workerResult: WorkerRun = await runWorker(
+      env,
+      {
+        tenant: input.tenant,
+        member: input.toMember,
+        job: input.job,
+        startedBy: input.startedBy,
+        collaboratorNote: {
+          fromMember: input.fromMember,
+          text: claimed.data.delivery.text,
+          mailTurnId: toTurnId,
+          talkId,
+          chain: claimed.data.chain,
+        },
+        quiet: true,
       },
-      quiet: true,
-    },
-    options,
-  );
+      options,
+    );
 
-  if (!workerResult.ok) {
-    await finishDelivery(toTurnId, { status: "failed", reason: workerResult.error });
-    await closeAskingStep("failed", workerResult.error);
-    return workerResult;
+    if (!workerResult.ok) {
+      await settleDelivery({ status: "failed", reason: workerResult.error }, "failed", workerResult.error);
+      return workerResult;
+    }
+
+    if (workerResult.outcome === "done") {
+      const answerText = maskSecrets(workerResult.draft.text);
+      await settleDelivery({ status: "completed", text: answerText }, "done");
+      return {
+        ok: true,
+        outcome: "answered",
+        mailMessageId,
+        talkId,
+        deliveryId,
+        toTurnId,
+        taskId: workerResult.taskId,
+        answer: answerText,
+        chain: claimed.data.chain,
+      };
+    }
+
+    if (workerResult.outcome === "asked") {
+      // External write still needs the owner's approval: never approved by the asking member!
+      await settleDelivery(
+        {
+          status: "completed",
+          text: `Waiting for owner approval (${workerResult.requestId}).`,
+        },
+        "waiting",
+      );
+      return {
+        ok: true,
+        outcome: "asked",
+        mailMessageId,
+        talkId,
+        deliveryId,
+        toTurnId,
+        taskId: workerResult.taskId,
+        requestId: workerResult.requestId,
+        kind: workerResult.kind,
+        chain: claimed.data.chain,
+      };
+    }
+
+    const reason = workerResult.reason;
+    await settleDelivery({ status: "failed", reason }, "failed", reason);
+    return { ok: false, status: workerResult.outcome === "cancelled" ? 409 : 500, error: reason };
+  } finally {
+    // Never leave `toMember`'s mail queue wedged in `running` if an unexpected error throws mid-turn.
+    if (!deliverySettled) {
+      await settleDelivery({ status: "failed", reason: "worker_exception" }, "failed", "worker_exception").catch(
+        () => undefined,
+      );
+    }
   }
-
-  if (workerResult.outcome === "done") {
-    const answerText = maskSecrets(workerResult.draft.text);
-    await finishDelivery(toTurnId, { status: "completed", text: answerText });
-    await closeAskingStep("done");
-    return {
-      ok: true,
-      outcome: "answered",
-      mailMessageId,
-      talkId,
-      deliveryId,
-      toTurnId,
-      taskId: workerResult.taskId,
-      answer: answerText,
-      chain: claimed.data.chain,
-    };
-  }
-
-  if (workerResult.outcome === "asked") {
-    // External write still needs the owner's approval: never approved by the asking member!
-    await finishDelivery(toTurnId, {
-      status: "completed",
-      text: `Waiting for owner approval (${workerResult.requestId}).`,
-    });
-    await closeAskingStep("waiting");
-    return {
-      ok: true,
-      outcome: "asked",
-      mailMessageId,
-      talkId,
-      deliveryId,
-      toTurnId,
-      taskId: workerResult.taskId,
-      requestId: workerResult.requestId,
-      kind: workerResult.kind,
-      chain: claimed.data.chain,
-    };
-  }
-
-  const reason = workerResult.reason;
-  await finishDelivery(toTurnId, { status: "failed", reason });
-  await closeAskingStep("failed", reason);
-  return { ok: false, status: workerResult.outcome === "cancelled" ? 409 : 500, error: reason };
 }
 
 /// Reads a member's team-mail exchanges and queue from `TenantObject` (used by tests and item 385c).

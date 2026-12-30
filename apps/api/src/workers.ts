@@ -282,7 +282,15 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: WorkerRun
     // Dekker post-claim fence (item 385d): if Stop committed to TenantObject while startAttempt was
     // in flight, cancel this freshly claimed attempt immediately before calling any model or write.
     if (stopCheck && (await stopCheck())) {
-      await cancelAttempt(env, tenant, taskId, started.job.attemptId, { kind: "system" });
+      let cancelled: Awaited<ReturnType<typeof cancelAttempt>>;
+      try {
+        cancelled = await cancelAttempt(env, tenant, taskId, started.job.attemptId, { kind: "system" });
+      } catch {
+        return { ok: false, status: 503, error: "task_unavailable" };
+      }
+      if (!cancelled.ok) {
+        return { ok: false, status: 503, error: "task_unavailable" };
+      }
       return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: "owner_stopped" };
     }
     if (passedFrom === undefined) options.started?.();

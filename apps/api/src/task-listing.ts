@@ -6,10 +6,18 @@
 ///
 /// This module imports only types from task-object.ts, which imports it, so neither loads the other.
 
-import { LIVE_STEP_KINDS, LIVE_STEP_VERSION } from "../../../packages/agent-events/src/liveSteps";
+import {
+  LIVE_STEP_KINDS,
+  LIVE_STEP_PAGE_KINDS,
+  LIVE_STEP_VERSION,
+  MAX_LIVE_STEP_LINE_IDS,
+  MAX_LIVE_STEP_SOURCES,
+} from "../../../packages/agent-events/src/liveSteps";
 import type { ActionProposalJSON, AttemptJSON, DraftJSON, TaskDocJSON, TaskEventJSON } from "./task-object";
 
 const LIVE_STEP_KIND_SET: ReadonlySet<string> = new Set(LIVE_STEP_KINDS);
+const LIVE_STEP_PAGE_SET: ReadonlySet<string> = new Set(LIVE_STEP_PAGE_KINDS);
+const SAFE_STEP_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 const LIVE_STEP_ALLOWED_META_KEYS = [
   "v",
   "stepId",
@@ -18,7 +26,6 @@ const LIVE_STEP_ALLOWED_META_KEYS = [
   "member",
   "page",
   "refId",
-  "sources",
   "customerMasked",
   "reason",
   "costSatang",
@@ -64,13 +71,37 @@ function isValidListedLiveStep(event: TaskEventJSON): boolean {
   const liveStep = event.event.liveStep;
   if (!isRecord(liveStep)) return false;
   if (liveStep.v !== LIVE_STEP_VERSION) return false;
-  if (typeof liveStep.stepId !== "string" || liveStep.stepId.length === 0) return false;
+  if (typeof liveStep.stepId !== "string" || !SAFE_STEP_ID.test(liveStep.stepId)) return false;
   if (typeof liveStep.kind !== "string" || !LIVE_STEP_KIND_SET.has(liveStep.kind)) return false;
   return true;
 }
 
+/// Projects each `liveStep.sources` element onto `{ kind, refId?, lineIds?, masked: true }` so no
+/// raw customer text or unrecognized fields inside `sources` ever leave `/listing`.
+function sanitizeSources(raw: unknown): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: Record<string, unknown>[] = [];
+  for (const entry of raw.slice(0, MAX_LIVE_STEP_SOURCES)) {
+    if (!isRecord(entry)) continue;
+    if (typeof entry.kind !== "string" || !LIVE_STEP_PAGE_SET.has(entry.kind)) continue;
+    const refId = typeof entry.refId === "string" && SAFE_STEP_ID.test(entry.refId) ? entry.refId : undefined;
+    const lineIds = Array.isArray(entry.lineIds)
+      ? entry.lineIds
+          .filter((id): id is string => typeof id === "string" && SAFE_STEP_ID.test(id))
+          .slice(0, MAX_LIVE_STEP_LINE_IDS)
+      : undefined;
+    out.push({
+      kind: entry.kind,
+      ...(refId !== undefined ? { refId } : {}),
+      ...(lineIds && lineIds.length > 0 ? { lineIds } : {}),
+      masked: true,
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 /// Projects a live-step event onto an explicit allowlist before it leaves `/listing` (`GET /v1/tasks`),
-/// stripping raw `call.output`, `call.edits`, `update.output`, and any unrecognized `liveStep` fields.
+/// stripping raw `call.output`, `call.edits`, `update.output`, and any unrecognized `liveStep` or `sources` fields.
 function sanitizeListedEvent(event: TaskEventJSON): TaskEventJSON {
   if (!isValidListedLiveStep(event) || !isRecord(event.event)) return event;
   const rawEvent = event.event;
@@ -79,6 +110,8 @@ function sanitizeListedEvent(event: TaskEventJSON): TaskEventJSON {
   for (const key of LIVE_STEP_ALLOWED_META_KEYS) {
     if (rawMeta[key] !== undefined) safeMeta[key] = rawMeta[key];
   }
+  const safeSources = sanitizeSources(rawMeta.sources);
+  if (safeSources !== undefined) safeMeta.sources = safeSources;
   const safeEvent: Record<string, unknown> = {
     type: rawEvent.type,
     ...(typeof rawEvent.id === "string" ? { id: rawEvent.id } : {}),

@@ -14,7 +14,7 @@
 ///    `pending`, `waiting`, and `running` part in one atomic transition, returning every active
 ///    `taskId` so the control plane cancels every running attempt.
 
-export const MULTI_JOB_VERSION = 1 as const;
+export const MULTI_JOB_VERSION = 1;
 export const MAX_MULTI_JOB_PARTS = 10;
 export const MAX_MULTI_JOB_ID_CHARS = 128;
 export const MAX_MULTI_JOB_TITLE_CHARS = 200;

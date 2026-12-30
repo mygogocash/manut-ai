@@ -599,4 +599,51 @@ describe("member-to-member asks on the live service (item 385b)", () => {
     );
     expect(cycle3).toEqual({ ok: false, status: 409, error: "cycle_detected" });
   });
+
+  it("finishes the running mail delivery in finally if runWorker throws unexpectedly so toMember's queue never wedges", async () => {
+    const s = await setupShop();
+    let flagCalls = 0;
+    const throwingFlags: JobFlags = async () => {
+      flagCalls += 1;
+      // 1st call is askColleague's own workGate; 2nd call is inside runWorker after /team-mail/running succeeded!
+      if (flagCalls === 2) throw new Error("unexpected_flags_boom");
+      return { officeCloud: true, officeExternalWrites: true };
+    };
+
+    await expect(
+      askColleague(
+        flowEnv,
+        {
+          tenant: s.tenant,
+          key: "throw-cleanup-1",
+          fromMember: "nam",
+          fromTurnId: "turn-nam-throw",
+          toMember: "pim",
+          question: "Draft a mango post",
+          job: { kind: "post", topic: "mango" },
+          startedBy: OPS,
+        },
+        { flags: throwingFlags },
+      ),
+    ).rejects.toThrow("unexpected_flags_boom");
+
+    // Pim's queue MUST NOT remain wedged in `running`, and a follow-up ask must succeed cleanly!
+    const after = await readMemberExchanges(flowEnv, s.tenant, "pim");
+    expect(after?.queue.total).toBe(0);
+    const followUp = await askColleague(
+      flowEnv,
+      {
+        tenant: s.tenant,
+        key: "throw-cleanup-2",
+        fromMember: "nam",
+        fromTurnId: "turn-nam-after-throw",
+        toMember: "pim",
+        question: "Draft a coconut post",
+        job: { kind: "post", topic: "coconut" },
+        startedBy: OPS,
+      },
+      { flags: on },
+    );
+    expect(followUp).toMatchObject({ ok: true, outcome: "answered" });
+  });
 });

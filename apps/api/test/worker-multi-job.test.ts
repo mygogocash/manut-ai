@@ -449,4 +449,81 @@ describe("several members on one job (item 385d)", () => {
     });
     expect(postWipe.status).toBe(404);
   });
+
+  it("fails closed when post-startAttempt cancelAttempt fails or /multi-job/start returns 5xx", async () => {
+    const shop = await setupLinkedShop();
+    await shopConsents(shop.tenant);
+
+    // 1. If post-startAttempt cancelAttempt fails (TASK /attempts/:id/end returns 503), runWorker MUST return
+    //    { ok: false, status: 503, error: "task_unavailable" } rather than falsely reporting cancelled.
+    const failingEndEnv = {
+      ...flowEnv,
+      TASK: {
+        idFromName: (name: string) => bindings.TASK.idFromName(name),
+        get: (id: DurableObjectId) => {
+          const real = bindings.TASK.get(id);
+          return {
+            fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+              const reqUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+              if (reqUrl.includes("/attempts/") && reqUrl.endsWith("/end")) {
+                return Promise.resolve(Response.json({ error: "boom" }, { status: 503 }));
+              }
+              return real.fetch(input, init);
+            },
+          };
+        },
+      },
+    } as unknown as typeof flowEnv;
+
+    let checks = 0;
+    const cancelFailed = await runWorker(
+      failingEndEnv,
+      {
+        tenant: shop.tenant,
+        member: "pim",
+        job: { kind: "post", topic: "cancel error check" },
+        startedBy: OPS,
+        partId: "part-cancel-err",
+        stopCheck: async () => {
+          checks += 1;
+          return checks >= 3;
+        },
+      },
+      { flags: on },
+    );
+    expect(cancelFailed).toEqual({ ok: false, status: 503, error: "task_unavailable" });
+
+    // 2. If /multi-job/start returns 503, runMultiMemberJob MUST fail closed (503 multi_job_unavailable)
+    //    rather than treating it as a benign skip and returning { ok: true }.
+    const failingStartEnv = {
+      ...flowEnv,
+      TENANT: {
+        idFromName: (name: string) => bindings.TENANT.idFromName(name),
+        get: (id: DurableObjectId) => {
+          const real = bindings.TENANT.get(id);
+          return {
+            fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+              const reqUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+              if (reqUrl.includes("/multi-job/start")) {
+                return Promise.resolve(Response.json({ error: "storage_down" }, { status: 503 }));
+              }
+              return real.fetch(input, init);
+            },
+          };
+        },
+      },
+    } as unknown as typeof flowEnv;
+
+    const startFailed = await runMultiMemberJob(
+      failingStartEnv,
+      {
+        tenant: shop.tenant,
+        groupId: "grp-start-503",
+        startedBy: OPS,
+        parts: [{ partId: "p1", member: "pim", title: "Post", job: { kind: "post", topic: "tea" } }],
+      },
+      { flags: on },
+    );
+    expect(startFailed).toEqual({ ok: false, status: 503, error: "multi_job_unavailable" });
+  });
 });

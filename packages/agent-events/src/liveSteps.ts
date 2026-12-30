@@ -21,6 +21,8 @@ import { type ISODate, compact, isObject, readBool, readDate, readInt, readStrin
 import { type ToolUpdate, decodeToolUpdate } from "./events";
 import { type ToolCall, type ToolCallKind, decodeToolCall } from "./timeline";
 
+// `as const` produces a non-fresh literal `1` required by `compact({ v: LIVE_STEP_VERSION, ... })`
+// and preferred by oxlint's `typescript/prefer-as-const` over a `: 1` annotation.
 export const LIVE_STEP_VERSION = 1 as const;
 export const LIVE_STEP_MASK = "••••";
 export const MAX_LIVE_STEP_ID_CHARS = 128;

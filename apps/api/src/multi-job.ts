@@ -586,7 +586,9 @@ export async function runMultiMemberJob(
         "/multi-job/start",
         { tenant, groupId, partId: part.partId, taskId, nowMs: Date.now() },
       );
-      if (!started) return failClosedGroup();
+      if (!started || started.status >= 500 || (started.status !== 200 && started.status !== 409)) {
+        return failClosedGroup();
+      }
       if (!started.data.ok) {
         if (started.data.plan) plan = started.data.plan;
         if (started.data.error === "stopped") break;
@@ -636,7 +638,8 @@ export async function runMultiMemberJob(
             return;
           }
           for (const cancelId of propagated.data.cancelledTaskIds) {
-            await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
+            const res = await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
+            if (res.state === "failed") transitionFailed = true;
           }
           return;
         }
@@ -654,7 +657,8 @@ export async function runMultiMemberJob(
             return;
           }
           for (const cancelId of propagated.data.cancelledTaskIds) {
-            await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
+            const res = await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
+            if (res.state === "failed") transitionFailed = true;
           }
           return;
         }
@@ -698,7 +702,8 @@ export async function runMultiMemberJob(
           return;
         }
         for (const cancelId of propagated.data.cancelledTaskIds) {
-          await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
+          const res = await cancelTaskIfRunning(env, tenant, cancelId, { kind: "system" });
+          if (res.state === "failed") transitionFailed = true;
         }
       }),
     );
