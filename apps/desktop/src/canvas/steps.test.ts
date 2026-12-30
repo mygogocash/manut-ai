@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { JobStage, TraceStep } from "../runtime/mission";
-import { canvasSteps, canvasTag, foldSteps, FOLD_OVER, isExternalStepTool, jobEnded, liveStep, PLANNED_STEPS_MAX, PLANNED_STEP_CHARS_MAX, preservedStepEvidence, replaySteps, SLOW_MS, stepSaid, type CanvasStep } from "./steps";
+import { canvasSteps, canvasTag, foldSteps, FOLD_OVER, isExternalStepTool, jobEnded, liveStep, multiJobPartSteps, PLANNED_STEPS_MAX, PLANNED_STEP_CHARS_MAX, preservedStepEvidence, replaySteps, SLOW_MS, stepSaid, type CanvasStep } from "./steps";
 
 const step = (found: string, more: Partial<TraceStep> = {}): TraceStep => ({ tool: "tool", found, ms: 1_000, costSatang: null, tokens: null, result: null, ...more });
 
@@ -192,6 +192,144 @@ describe("planned upcoming steps and replay steps (item 325b)", () => {
     });
     expect(kept).toEqual([
       { index: 0, tool: "invoices.list", words: "Found 3 invoices", saw: "Ploy, Mint, Tee", time: "1.0 s", cost: "฿0.10" },
+    ]);
+  });
+
+  it("enforces fail-closed completion and stepId deduplication on live steps (item 384b)", () => {
+    // Live step with confirmedDone=false NEVER renders done even on a finished job stage.
+    const unconfirmedOnFinished = canvasSteps({
+      stage: "checked",
+      trace: [
+        step("Preparing the draft", {
+          stepId: "a1:step:call_model",
+          result: "running",
+          confirmedDone: false,
+          live: { kind: "call_model", status: "running", customerMasked: false },
+        }),
+      ],
+    });
+    expect(unconfirmedOnFinished).toHaveLength(1);
+    expect(unconfirmedOnFinished[0].state).toBe("stopped");
+
+    // Duplicate stepId rows collapse into one canvas step, keeping confirmed terminal state.
+    const deduped = canvasSteps({
+      stage: "working",
+      trace: [
+        step("Reading confirmed facts", {
+          stepId: "a1:step:read_facts",
+          result: "running",
+          confirmedDone: false,
+          live: { kind: "read_facts", status: "running", customerMasked: false },
+        }),
+        step("3 confirmed facts", {
+          stepId: "a1:step:read_facts",
+          result: "pass",
+          confirmedDone: true,
+          live: { kind: "read_facts", status: "done", customerMasked: false },
+        }),
+        step("Reading confirmed facts", {
+          stepId: "a1:step:read_facts",
+          result: "running",
+          confirmedDone: false,
+          live: { kind: "read_facts", status: "running", customerMasked: false },
+        }),
+      ],
+    });
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]).toMatchObject({ words: "3 confirmed facts", state: "done" });
+
+    // Terminal failure takes precedence over live.status="waiting", and non-terminal running never overwrites waiting (M3).
+    const failedOverWaiting = canvasSteps({
+      stage: "working",
+      trace: [
+        step("Waiting on approval", {
+          stepId: "a1:step:ask",
+          result: "fail",
+          confirmedDone: false,
+          live: { kind: "ask_approval", status: "waiting", customerMasked: false },
+        }),
+      ],
+    });
+    expect(failedOverWaiting[0]?.state).toBe("failed");
+
+    const waitingPreserved = canvasSteps({
+      stage: "working",
+      trace: [
+        step("Waiting on approval", {
+          stepId: "a1:step:wait",
+          result: "running",
+          confirmedDone: false,
+          ms: -1,
+          live: { kind: "ask_approval", status: "waiting", customerMasked: false },
+        }),
+        step("Still running", {
+          stepId: "a1:step:wait",
+          result: "running",
+          confirmedDone: false,
+          ms: 500,
+          live: { kind: "ask_approval", status: "running", customerMasked: false },
+        }),
+      ],
+    });
+    expect(waitingPreserved).toHaveLength(1);
+    expect(waitingPreserved[0]?.state).toBe("waiting");
+  });
+
+  it("masks secrets and PII in multiJobPartSteps titles and blocked notes (M3)", () => {
+    const masked = multiJobPartSteps([
+      { partId: "p1", member: "ton", title: "Check 081-234-5678 token=secret1234", dependsOn: [], status: "failed" },
+      { partId: "p2", member: "pim", title: "Post for ploy@shop.example", dependsOn: ["p1"], status: "blocked", blockedBy: "p1" },
+    ]);
+    expect(masked[0]?.title).not.toContain("081-234-5678");
+    expect(masked[0]?.title).not.toContain("secret1234");
+    expect(masked[1]?.title).not.toContain("ploy@shop.example");
+    expect(masked[1]?.note).not.toContain("081-234-5678");
+    expect(masked[1]?.note).not.toContain("secret1234");
+  });
+
+  it("projects multi-member job parts with waiting, blocked-by-failure, and stopped copy (item 385d)", () => {
+    const waitingRows = multiJobPartSteps(
+      [
+        { partId: "prices", member: "ton", title: "the prices", dependsOn: [], status: "running" },
+        { partId: "post", member: "pim", title: "Promo post", dependsOn: ["prices"], status: "waiting" },
+      ],
+      (id) => (id === "ton" ? "Ton" : "Pim"),
+    );
+    expect(waitingRows).toEqual([
+      { partId: "prices", member: "ton", title: "the prices", state: "current", note: null },
+      { partId: "post", member: "pim", title: "Promo post", state: "planned", note: "Starts when Ton finishes the prices" },
+    ]);
+
+    const blockedRows = multiJobPartSteps([
+      { partId: "prices", member: "ton", title: "the prices", dependsOn: [], status: "failed", reason: "budget" },
+      {
+        partId: "post",
+        member: "pim",
+        title: "Promo post",
+        dependsOn: ["prices"],
+        status: "blocked",
+        blockedBy: "prices",
+        reason: "dependency_failed",
+      },
+      { partId: "stopped", member: "nam", title: "Customer reply", dependsOn: [], status: "cancelled", reason: "owner_stopped" },
+    ]);
+    expect(blockedRows).toEqual([
+      { partId: "prices", member: "ton", title: "the prices", state: "failed", note: null },
+      {
+        partId: "post",
+        member: "pim",
+        title: "Promo post",
+        state: "stopped",
+        note: "Stopped because the prices could not finish",
+        blockedBy: "prices",
+      },
+      {
+        partId: "stopped",
+        member: "nam",
+        title: "Customer reply",
+        state: "stopped",
+        note: "Stopped with the rest of the job",
+      },
     ]);
   });
 });

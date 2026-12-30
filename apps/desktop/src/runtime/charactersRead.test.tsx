@@ -5,7 +5,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mergeCharacterPowersToNever } from "@manut/member-grants";
+import { capabilitiesForJobKind } from "@manut/shop-jobs";
 import { announceDraftGen, raiseDraftGen } from "../app/draftScope";
+import { customMemberPowerRows } from "../pages/memberPowers";
 import type { CharacterProfile } from "./characters";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -27,8 +30,17 @@ vi.mock("@tauri-apps/api/core", () => ({
     }),
 }));
 
-const { clearCharactersCache, deleteCharacter, draftFromPreset, getCharactersSnapshot, saveCharacter, useCharacterList, validateCharacter } =
-  await import("./characters");
+const {
+  clearCharactersCache,
+  deleteCharacter,
+  draftFromPreset,
+  getCharactersSnapshot,
+  listCharacters,
+  sanitizeCharacter,
+  saveCharacter,
+  useCharacterList,
+  validateCharacter,
+} = await import("./characters");
 
 const asked = () => shell.asked as Asked[];
 /** A character as the shell keeps it. */
@@ -156,5 +168,63 @@ describe("the characters of the workspace shown", () => {
     await act(async () => host.querySelector("button")!.click());
     await asked()[4].answer([kept("Fah"), kept("Mook")]);
     expect(said()).toBe("Fah,Mook");
+  });
+
+  it("reconciles externalWrites=never with missing/empty neverPowers and drops unregistered snake_case jobKind records on native load", async () => {
+    const base = kept("Mali");
+    const rawMissingNever = {
+      ...base,
+      id: "ch-never-missing",
+      name: "NoNeverField",
+      jobKind: "reply",
+      powers: { externalWrites: "never", shellCommands: "never", spendMoney: "never" },
+    };
+    const rawEmptyNever = {
+      ...base,
+      id: "ch-never-empty",
+      name: "EmptyNeverField",
+      jobKind: "post",
+      powers: { externalWrites: "never", shellCommands: "never", spendMoney: "never" },
+      neverPowers: [],
+    };
+    const rawBooksSheet = {
+      ...base,
+      id: "ch-books-sheet",
+      name: "BooksBlocked",
+      jobKind: "books_sheet",
+      powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
+    };
+    const rawUnknownJob = {
+      ...base,
+      id: "ch-unknown-job",
+      name: "UnknownBlocked",
+      jobKind: "unknown_job",
+      powers: { externalWrites: "ask", shellCommands: "never", spendMoney: "never" },
+    };
+
+    expect(sanitizeCharacter(rawBooksSheet)).toBeNull();
+    expect(sanitizeCharacter(rawUnknownJob)).toBeNull();
+
+    const loading = listCharacters("shop-load");
+    await asked()[0].answer([rawMissingNever, rawEmptyNever, rawBooksSheet, rawUnknownJob]);
+    const loaded = await loading;
+
+    expect(loaded.map((c) => c.id)).toEqual(["ch-never-missing", "ch-never-empty"]);
+
+    const missingRec = loaded[0];
+    expect(missingRec.neverPowers).toEqual(["reply_customers"]);
+    expect(
+      mergeCharacterPowersToNever(capabilitiesForJobKind("reply"), missingRec.powers, missingRec.neverPowers),
+    ).toEqual(["reply_customers"]);
+    const missingRows = customMemberPowerRows(missingRec.id, missingRec.name, missingRec.jobKind, missingRec.powers, missingRec.neverPowers);
+    expect(missingRows.find((r) => r.id === "reply_customers")?.answer).toBe("never");
+
+    const emptyRec = loaded[1];
+    expect(emptyRec.neverPowers).toEqual(["publish_posts"]);
+    expect(
+      mergeCharacterPowersToNever(capabilitiesForJobKind("post"), emptyRec.powers, emptyRec.neverPowers),
+    ).toEqual(["publish_posts"]);
+    const emptyRows = customMemberPowerRows(emptyRec.id, emptyRec.name, emptyRec.jobKind, emptyRec.powers, emptyRec.neverPowers);
+    expect(emptyRows.find((r) => r.id === "publish_posts")?.answer).toBe("never");
   });
 });

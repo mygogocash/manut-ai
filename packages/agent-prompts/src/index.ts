@@ -27,6 +27,16 @@ import { answerStylePromptLines, isAnswerLength, weakensApprovals, type AnswerSt
 import { characterPromptLines, type CharacterPromptInput } from "./characterPrompt";
 
 export {
+  CUSTOM_MEMBER_JOB_KINDS,
+  customJobMatchOrder,
+  customJobSeedFor,
+  isCustomMemberJobKind,
+  writeCapabilityIdsForJobKind,
+  type CustomJobSeed,
+  type CustomMemberJobKind,
+} from "@manut/shop-jobs";
+
+export {
   ANSWER_INSTRUCTIONS_CLOSE,
   ANSWER_INSTRUCTIONS_OPEN,
   ANSWER_LENGTHS,
@@ -116,6 +126,9 @@ export interface PromptInput {
   /// How Manut and the team write for this workspace (item 237x, Settings › How Manut answers): tone, length and bounded
   /// style instructions subordinated to the immutable approval and safety rules above.
   readonly answerStyle?: AnswerStyle;
+  /// Optional custom team member persona (item 386b): untrusted persona data strictly fenced AFTER immutable approval
+  /// and safety rules. Requires `mask` so secrets in user-authored fields never reach the model unmasked.
+  readonly character?: CharacterPromptInput;
 }
 
 /// The model gateway's `ChatRequest` and `ChatMessage`, copied rather than imported so this package depends on
@@ -224,6 +237,7 @@ function systemPrompt(input: PromptInput, facts: readonly Fact[]): string {
   }
   if (input.shop.tone) lines.push(`Reply tone: ${input.shop.tone}.`);
   lines.push(...answerStylePromptLines(input.answerStyle, input.mask));
+  if (input.character && input.mask) lines.push(...characterPromptLines(input.character, input.mask));
   lines.push("What the team knows about the owner's work:");
   if (facts.length === 0) lines.push("Nothing yet.");
   for (const fact of facts) lines.push(`- ${fact.text} (${describeSource(fact.source, timeZone)})`);
@@ -259,6 +273,63 @@ function jobMessages(job: Job, turns: readonly Turn[]): ChatMessage[] {
   }
 }
 
+function isAskOrNever(value: unknown): value is "ask" | "never" {
+  return value === "ask" || value === "never";
+}
+
+function usableCharacterInput(c: CharacterPromptInput, mask: (text: string) => string): boolean {
+  if (
+    !c ||
+    typeof c !== "object" ||
+    typeof c.name !== "string" ||
+    typeof c.role !== "string" ||
+    (c.sentence !== undefined && typeof c.sentence !== "string") ||
+    !c.soul ||
+    typeof c.soul !== "object" ||
+    typeof c.soul.persona !== "string" ||
+    typeof c.soul.boundaries !== "string" ||
+    !c.powers ||
+    typeof c.powers !== "object" ||
+    !Array.isArray(c.skills) ||
+    !Array.isArray(c.connectors)
+  ) {
+    return false;
+  }
+  if (
+    !c.skills.every((s) => typeof s === "string") ||
+    !c.connectors.every(
+      (conn) =>
+        conn !== null &&
+        typeof conn === "object" &&
+        typeof conn.id === "string" &&
+        typeof conn.kind === "string" &&
+        typeof conn.label === "string",
+    )
+  ) {
+    return false;
+  }
+  if (
+    !isAskOrNever(c.powers.externalWrites) ||
+    !isAskOrNever(c.powers.shellCommands) ||
+    !isAskOrNever(c.powers.spendMoney)
+  ) {
+    return false;
+  }
+  if (oneMaskedLine(c.name, mask) === "" || oneMaskedLine(c.role, mask) === "") return false;
+  if (
+    weakensApprovals(c.name) ||
+    weakensApprovals(c.role) ||
+    (c.sentence !== undefined && weakensApprovals(c.sentence)) ||
+    weakensApprovals(c.soul.persona) ||
+    weakensApprovals(c.soul.boundaries) ||
+    c.skills.some((s) => weakensApprovals(s)) ||
+    c.connectors.some((conn) => weakensApprovals(conn.label))
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function usableInput(input: PromptInput): boolean {
   if (typeof input.model !== "string" || input.model.trim() === "") return false;
   if (!Number.isSafeInteger(input.maxOutputTokens) || input.maxOutputTokens < 1 || input.maxOutputTokens > MAX_OUTPUT_TOKENS) {
@@ -278,6 +349,10 @@ function usableInput(input: PromptInput): boolean {
   // Free-text workspace instructions must travel with the caller's secret masker so pasted keys never reach the model.
   if (input.answerStyle?.instructions && input.answerStyle.instructions.trim() !== "" && typeof input.mask !== "function") {
     return false;
+  }
+  // Custom member persona data is untrusted: require the masker, valid ask/never powers, and zero approval-weakening text.
+  if (input.character !== undefined) {
+    if (typeof input.mask !== "function" || !usableCharacterInput(input.character, input.mask)) return false;
   }
   if (job.member === "nam") return typeof job.newest === "string" && job.newest.trim() !== "";
   if (job.member === "pim" && "page" in job) return typeof job.page === "string" && job.page.trim() !== "";
@@ -718,19 +793,8 @@ export function buildBuddyChat(input: BuddyChatInput): BuildResult {
     return { ok: false, reason: "invalid_input" };
   }
   if (input.file !== undefined && !usableFile(input.file, input.mask)) return { ok: false, reason: "invalid_input" };
-  if (input.character !== undefined) {
-    const c = input.character;
-    if (
-      oneMaskedLine(c.name, input.mask) === "" ||
-      oneMaskedLine(c.role, input.mask) === "" ||
-      weakensApprovals(c.name) ||
-      weakensApprovals(c.role) ||
-      weakensApprovals(c.soul.persona) ||
-      weakensApprovals(c.soul.boundaries) ||
-      c.skills.some((s) => weakensApprovals(s))
-    ) {
-      return { ok: false, reason: "invalid_input" };
-    }
+  if (input.character !== undefined && !usableCharacterInput(input.character, input.mask)) {
+    return { ok: false, reason: "invalid_input" };
   }
   // A file of 20,000 Thai characters is 60,000 bytes, more than the whole default budget: the newest file's own fenced bytes are
   // added to it, so the file never crowds out the owner's words or the thread's latest turns, and the newest message always fits.

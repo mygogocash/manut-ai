@@ -45,7 +45,7 @@
 /// anything is asked, and the owner has not said whether Manut may (docs/design/team-first/README.md, section 4).
 
 import { maskSecrets } from "@manut/mask-secrets";
-import { CHAT_JOB_KINDS, chatJobFromWords, type ChatJobKind as ShopChatJobKind } from "@manut/shop-jobs";
+import { CHAT_JOB_KINDS, chatJobFromWords, SHOP_JOBS, type ChatJobKind as ShopChatJobKind } from "@manut/shop-jobs";
 import type { AuditActor } from "./audit-log";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
@@ -68,7 +68,7 @@ import { isRequestKey } from "./model-meter";
 import { callerOf, hasExactly, ownerActor } from "./people";
 import type { InboundMessage } from "./pilot-store";
 import { readRoutines } from "./routine-setup";
-import { heldFor } from "./routine-store";
+import { heldFor, resolveMemberPowerState } from "./routine-store";
 import { foldQuery } from "./search-match";
 import { readListing } from "./task-list";
 import { neverStarted } from "./task-listing";
@@ -482,6 +482,11 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   const member = memberFor(kind);
   const held = heldFor(routines.team, member);
   if (held) return noJob({ error: held, status: 409, kind });
+  const powerState = resolveMemberPowerState(routines.team, member);
+  if (!powerState.ok) return noJob({ error: powerState.reason, status: 503, kind });
+  if (powerState.choices.never.includes(SHOP_JOBS[kind].capability)) {
+    return noJob({ error: "never", status: 409, kind });
+  }
 
   let job: WorkerJob;
   let customer: { customer?: { name: string | null; messageId: string } } = {};

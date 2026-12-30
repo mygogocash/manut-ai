@@ -64,8 +64,9 @@ export function normalizeAnswerInstructions(text: string): string {
     .replace(/\r\n?/g, "\n")
     .replace(/[\u2028\u2029]/g, "\n")
     .replace(/\t/g, " ")
-    // Strip C0/C1 controls (except LF), soft hyphen, zero-width and bidi override marks so hidden text cannot smuggle past checks.
-    .replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "")
+    // Strip C0/C1 controls (except LF), soft hyphen, CGJ/ALM, zero-width, bidi overrides, and Unicode Tags so hidden text cannot smuggle past checks.
+    .replace(/\u034F/g, "")
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/gu, "")
     .trim();
 }
 

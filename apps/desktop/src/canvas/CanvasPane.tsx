@@ -30,6 +30,8 @@ export interface CanvasPaneProps {
   onEscape?: (e: KeyboardEvent<HTMLElement>) => boolean;
   /** Called on any non-Escape key pressed inside the canvas so a pending Esc-twice window disarms cleanly. */
   onOtherKey?: () => void;
+  /** Whether opening the pane moves keyboard focus into it immediately (true for explicit clicks, false for automatic desk opens beside chat). */
+  autoFocus?: boolean;
   children: ReactNode;
 }
 
@@ -40,7 +42,7 @@ function giveBack(to: Element | null) {
   back?.focus();
 }
 
-export function CanvasPane({ label, onClose, inert, shows, onOver, onEscape, onOtherKey, children }: CanvasPaneProps) {
+export function CanvasPane({ label, onClose, inert, shows, onOver, onEscape, onOtherKey, autoFocus = true, children }: CanvasPaneProps) {
   const pane = useRef<HTMLElement>(null);
   const [width, setWidth] = useState<number | null>(readCanvasWidth);
   const [roomW, setRoomW] = useState<number | null>(null);
@@ -50,20 +52,28 @@ export function CanvasPane({ label, onClose, inert, shows, onOver, onEscape, onO
   const opener = useRef<Element | null>(typeof document !== "undefined" ? document.activeElement : null);
 
   useEffect(() => {
-    pane.current?.focus({ preventScroll: true });
+    if (autoFocus) pane.current?.focus({ preventScroll: true });
     const from = opener.current;
     return () => giveBack(from);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Another job shown in the same canvas replaces what had the focus (Replay's Open drops its own button), which would leave the
   // focus on the page's body, out of reach of Esc: it comes back to the canvas. The first showing is the mount's, above, and a
-  // focus still inside the canvas stays where it is.
+  // focus still inside the canvas stays where it is. When a fresh job auto-opens (`autoFocus === false`) while focus sits in
+  // the chat composer, keep keyboard focus in the composer rather than stealing it.
   const firstShows = useRef(shows);
+  const autoFocusRef = useRef(autoFocus);
+  autoFocusRef.current = autoFocus;
   useEffect(() => {
     if (shows === firstShows.current) return;
     firstShows.current = shows;
     const el = pane.current;
-    if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+    const active = document.activeElement;
+    if (!el || el.contains(active)) return;
+    if (autoFocusRef.current || !active || active === document.body) {
+      el.focus({ preventScroll: true });
+    }
   }, [shows]);
 
   // The room the chat and the canvas share is the stage around them: its width says how wide the canvas may be, and whether

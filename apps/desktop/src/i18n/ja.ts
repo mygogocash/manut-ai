@@ -87,6 +87,7 @@ import { lchat } from "./ja/lchat";
 import { linkcode } from "./ja/linkcode";
 import { list } from "./ja/list";
 import { live } from "./ja/live";
+import { livestep } from "./ja/livestep";
 import { lk } from "./ja/lk";
 import { local } from "./ja/local";
 import { look } from "./ja/look";
@@ -106,6 +107,8 @@ import { move } from "./ja/move";
 import { mfeed } from "./ja/mfeed";
 import { alwoffer } from "./ja/alwoffer";
 import { mp } from "./ja/mp";
+import { mpow } from "./ja/mpow";
+import { msent } from "./ja/msent";
 import { nav } from "./ja/nav";
 import { nc } from "./ja/nc";
 import { needs } from "./ja/needs";
@@ -304,6 +307,7 @@ export const ja: Record<Key, string> = {
   ...linkcode,
   ...list,
   ...live,
+  ...livestep,
   ...lk,
   ...local,
   ...look,
@@ -323,6 +327,8 @@ export const ja: Record<Key, string> = {
   ...mfeed,
   ...alwoffer,
   ...mp,
+  ...mpow,
+  ...msent,
   ...nav,
   ...nc,
   ...needs,

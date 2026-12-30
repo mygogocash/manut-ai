@@ -251,11 +251,19 @@ export function CharacterStudioCard({
         ...(initial ? { id: initial.id } : {}),
         name,
         role,
-        look: { colour, accessory },
+        look: {
+          colour,
+          accessory,
+          ...(initial?.look.head ? { head: initial.look.head } : {}),
+          ...(initial?.look.plain !== undefined ? { plain: initial.look.plain } : {}),
+        },
         soul: { persona, tone, length, boundaries, starterPrompts },
         skills,
         connectors,
         powers,
+        ...(initial?.jobKind ? { jobKind: initial.jobKind } : {}),
+        ...(initial?.sentence ? { sentence: initial.sentence } : {}),
+        ...(initial?.neverPowers ? { neverPowers: initial.neverPowers } : {}),
         ...(presetId ? { presetId } : {}),
       });
       if (!res.ok) {

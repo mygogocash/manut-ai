@@ -82,6 +82,9 @@ export type TaskDocJSON = TaskRecordJSON & {
 export type AttemptJSON = {
   id: string;
   executorId: string;
+  /// Optional custom team member (`ch-...`, item 386b) that owns this attempt. Persisted authoritatively on the task
+  /// object so `WorkerPort` control-plane gates and `redo`/`next` retries never escalate back to a built-in member.
+  characterId?: string;
   /// New attempts use a random 128-bit token. Numeric prototype-era records
   /// remain exportable but cannot authorize another mutation; claim anew.
   fence: string | number;

@@ -87,6 +87,7 @@ import { lchat } from "./zh/lchat";
 import { linkcode } from "./zh/linkcode";
 import { list } from "./zh/list";
 import { live } from "./zh/live";
+import { livestep } from "./zh/livestep";
 import { lk } from "./zh/lk";
 import { local } from "./zh/local";
 import { look } from "./zh/look";
@@ -106,6 +107,8 @@ import { move } from "./zh/move";
 import { mfeed } from "./zh/mfeed";
 import { alwoffer } from "./zh/alwoffer";
 import { mp } from "./zh/mp";
+import { mpow } from "./zh/mpow";
+import { msent } from "./zh/msent";
 import { nav } from "./zh/nav";
 import { nc } from "./zh/nc";
 import { needs } from "./zh/needs";
@@ -304,6 +307,7 @@ export const zh: Record<Key, string> = {
   ...linkcode,
   ...list,
   ...live,
+  ...livestep,
   ...lk,
   ...local,
   ...look,
@@ -323,6 +327,8 @@ export const zh: Record<Key, string> = {
   ...mfeed,
   ...alwoffer,
   ...mp,
+  ...mpow,
+  ...msent,
   ...nav,
   ...nc,
   ...needs,

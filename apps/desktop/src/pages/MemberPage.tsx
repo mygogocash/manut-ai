@@ -1,20 +1,29 @@
-// A team member's own page (item 237l, aligned with U5 Member / MemberStyle / MemberPowers / MemberCost): tinted hero
-// header with face, name, role, status, live line and actions (Message, Edit look); four accessible section tabs (Work,
-// Style & habits, What they can do, Setup & spend); read-only powers and live job list.
+// A team member's own page (items 237l, U5, and 386a): tinted hero header with face, name, role, status, live line and
+// actions (Message, Edit look); four accessible section tabs (Work, Style & habits, What they can do, Setup & spend);
+// plain-sentence powers and live job list.
 //
-// Nothing here grants or changes a power: a power is chosen where the member is added, through its own rules, and the page
-// says so. The jobs are the runtime's own list for this member; a read that failed says it could not be read, which is not
-// "no jobs". For a member that needs a look the page also reads its newest job, when that failed, for the reason its steps
-// give (memberWhy.ts).
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { isHexColor } from "@manut/faces";
+// Read powers are shown as plain read-only sentences with zero controls. Write powers (send, post, pay, delete, command)
+// offer ONLY Asks first and Never where the runtime keeps per-member overrides (`team.powers` / `team.setPower`), falling
+// back to read-only plain sentences otherwise. Helper views hide powers fail-closed. The jobs are the runtime's own list
+// for this member; a read that failed says it could not be read, which is not "no jobs". For a member that needs a look
+// the page also reads its newest job, when that failed, for the reason its steps give (memberWhy.ts).
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
+import { isHexColor, lookOf } from "@manut/faces";
+import {
+  mergeCharacterPowersToNever,
+  parseWriteChoice,
+  type WriteChoice,
+} from "@manut/member-grants";
+import { canCustomMemberWork, capabilitiesForJobKind } from "@manut/shop-jobs";
 import { Button, Tag } from "@manut/ui-kit";
 import { t, type Key } from "../i18n";
+import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
+import type { CharacterProfile } from "../runtime/characters";
 import type { JobRow } from "../runtime/mission";
 import { focusIfLost } from "../lib/focusLost";
 import { AskLine } from "../sidebar/Needs";
 import { getStore } from "../state/store";
-import { ArrowLeft, Avatar, IconButton } from "../ui";
+import { ArrowLeft, Avatar, DrawnFace, IconButton } from "../ui";
 import { faceState, memberLook } from "../ui/face";
 import { Icon } from "../ui/icons";
 import { stageTag, whenText } from "./job";
@@ -30,12 +39,23 @@ import {
   type UnansweredQuestionInfo,
 } from "./specialistPath";
 import { powerRows, type PowerRow } from "./addMemberRules";
+import { jobKindLabel } from "./AddFromSentence";
 import { readMemberJobs } from "./memberJobs";
+import {
+  changeMemberPower,
+  choosesMemberPowers,
+  customMemberPowerRows,
+  memberPowerRowsFromBase,
+  readMemberPowers,
+  type MemberPowersRead,
+} from "./memberPowers";
 import { failedJobOf, readMemberWhy } from "./memberWhy";
 import type { MemberStatus } from "./team";
 import type { TeamLine } from "./teamLine";
 import { TILE_TONE, tileDetail, tileWord } from "./teamTiles";
 import "./teamU5.css";
+import "./memberPowers.css";
+import "./addFromSentence.css";
 
 export type MemberTab = "work" | "style" | "powers" | "cost";
 
@@ -101,9 +121,57 @@ export interface MemberPageProps {
   tint?: string | null;
   /** Initial active tab (defaults to "work", which also keeps the standing powers summary immediately readable). */
   initialTab?: MemberTab;
+  /** Live read state of editable member powers (item 386a); defaults to static plain sentences when omitted. */
+  powersRead?: MemberPowersRead;
+  /** Power id currently being saved, holding controls with aria-disabled without dropping keyboard focus. */
+  busyPower?: string | null;
+  /** Error message from a refused power change or failed read. */
+  powerProblem?: { readonly power: string; readonly text: string } | null;
+  /** Announcement spoken once in the powers polite live region. */
+  powerStatus?: string;
+  /** Callback invoked when the owner switches a write power between Asks first and Never. */
+  onChoosePower?: (power: string, answer: WriteChoice, viaKeyboard?: boolean) => void;
+  /** Retries reading editable powers after a failure without resending a lost change. */
+  onRetryPowers?: () => void;
+  powersGroupRef?: RefObject<HTMLDivElement | null>;
+  powersRetryRef?: RefObject<HTMLButtonElement | null>;
+  /** Custom workspace member profile (item 386b): working custom members show their job & editable ask/never powers;
+   *  talk-only legacy characters honestly state they can talk but not work yet. */
+  customMember?: CharacterProfile | null;
 }
 
-const standingWord = (p: PowerRow) => t(p.standing === "allowed" ? "addm.allowed" : "addm.ask");
+const STATIC_POWERS: MemberPowersRead = { kind: "static" };
+
+function onPowerRadioKeyDown(
+  e: KeyboardEvent<HTMLDivElement>,
+  powerId: string,
+  current: WriteChoice,
+  busy: boolean,
+  onChoose: (power: string, answer: WriteChoice, viaKeyboard?: boolean) => void,
+) {
+  const focusedEl = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-choice]");
+  const focusedChoice: WriteChoice = focusedEl?.dataset.choice === "never" ? "never" : focusedEl?.dataset.choice === "ask" ? "ask" : current;
+  let next: WriteChoice | null = null;
+  if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+    next = focusedChoice === "ask" ? "never" : "ask";
+  } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+    next = focusedChoice === "never" ? "ask" : "never";
+  } else if (e.key === "Home") {
+    next = "ask";
+  } else if (e.key === "End") {
+    next = "never";
+  }
+  if (!next) return;
+  e.preventDefault();
+  if (next === current) {
+    // Already the active checked choice: restore focus onto it if focus drifted, without resending.
+    e.currentTarget.querySelector<HTMLButtonElement>(`[data-choice="${current}"]`)?.focus();
+    return;
+  }
+  if (busy) return;
+  // Do NOT move focus onto the unchecked option before the runtime confirms, so a refusal never strands focus on tabIndex=-1.
+  onChoose(powerId, next, true);
+}
 
 export function MemberPageView({
   member,
@@ -122,6 +190,15 @@ export function MemberPageView({
   onEditLook,
   tint = null,
   initialTab = "work",
+  powersRead = STATIC_POWERS,
+  busyPower = null,
+  powerProblem = null,
+  powerStatus = "",
+  onChoosePower,
+  onRetryPowers,
+  powersGroupRef,
+  powersRetryRef,
+  customMember = null,
 }: MemberPageProps) {
   const name = member.displayName;
   const tabPrefix = useId();
@@ -144,7 +221,28 @@ export function MemberPageView({
   const history = specialist?.history ?? null;
   const origin = specialist?.origin ?? null;
   const questions = specialist?.questions ?? [];
-  const showPowers = controls ? controls.showPowers : true;
+  const showPowers = (controls ? controls.showPowers : true) && powersRead.kind !== "hidden";
+  const isCustomWorking = customMember !== null && canCustomMemberWork(customMember);
+  const isTalkOnlyCustom = customMember !== null && !isCustomWorking;
+  const canEditPowers = !isTalkOnlyCustom && powersRead.kind === "ready" && Boolean(onChoosePower);
+  const neverList = powersRead.kind === "ready" ? powersRead.never : [];
+  const powerSentenceRows = isCustomWorking
+    ? customMemberPowerRows(
+        customMember.id,
+        name,
+        customMember.jobKind,
+        customMember.powers,
+        powersRead.kind === "ready" ? neverList : undefined,
+      )
+    : isTalkOnlyCustom
+      ? []
+      : memberPowerRowsFromBase(member.name, name, powers, neverList);
+  const hasReads = powerSentenceRows.some((p) => p.access === "read");
+  const hasWrites = powerSentenceRows.some((p) => p.access === "write");
+  const livePowersText =
+    powerStatus ||
+    powerProblem?.text ||
+    (powersRead.kind === "failed" ? t("powers.readFailed", { name }) : "");
   const canOpenJobs = controls ? controls.canOpenJobs : true;
   const canMessageMember = controls ? controls.canMessageMember : true;
   const canMessageLead = controls ? controls.canMessageLead : false;
@@ -188,37 +286,143 @@ export function MemberPageView({
       <h2 id={`${tabPrefix}-powers-h`} className="mem-h">
         {t("member.powers", { name })}
       </h2>
-      {powers.length === 0 ? (
-        <p className="mem-note" data-testid="member-powers-none">
-          {t("member.powersNone", { name })}
-        </p>
-      ) : (
-        <>
-          <ul className="mem-list" data-testid="member-powers">
-            {powers.map((p) => (
-              <li key={p.id} data-testid={`member-power-${p.id}`}>
-                <span className="grow">{p.label}</span>
-                {activeTab === "powers" ? (
-                  <span className="u5-power-seg" aria-label={standingWord(p)}>
-                    {p.choices.some((c) => c.answer === "allowed" && c.may) && (
-                      <span className={`u5-power-opt${p.standing === "allowed" ? " u5-on" : ""}`}>
-                        {t("team.member.powers.direct")}
+      <div
+        ref={powersGroupRef}
+        tabIndex={-1}
+        aria-busy={powersRead.kind === "loading" || busyPower !== null}
+      >
+        {isTalkOnlyCustom ? (
+          <div className="afs-talk-notice" data-testid="member-talk-only-notice">
+            <span>{t("msent.talkOnlyMemberLine", { name })}</span>
+          </div>
+        ) : powersRead.kind === "loading" ? (
+          <p className="mem-note" data-testid="member-powers-loading">
+            {t("powers.reading")}
+          </p>
+        ) : powersRead.kind === "failed" ? (
+          <div className="mpow-failed" data-testid="member-powers-failed">
+            <p className="mem-note">{powerProblem?.text ?? t("powers.readFailed", { name })}</p>
+            {onRetryPowers && (
+              <button
+                type="button"
+                className="mpow-retry"
+                ref={powersRetryRef}
+                onClick={onRetryPowers}
+                data-testid="member-powers-retry"
+              >
+                {t("powers.readAgain")}
+              </button>
+            )}
+          </div>
+        ) : powerSentenceRows.length === 0 ? (
+          <p className="mem-note" data-testid="member-powers-none">
+            {t("member.powersNone", { name })}
+          </p>
+        ) : (
+          <>
+            <ul className="mem-list mpow-list" data-testid="member-powers">
+              {powerSentenceRows.map((p) => {
+                const hasError = powerProblem?.power === p.id;
+                const sentenceId = `${tabPrefix}-p-${p.id}-s`;
+                const errorId = `${tabPrefix}-p-${p.id}-e`;
+                return (
+                  <li
+                    key={p.id}
+                    className="mpow-row"
+                    data-testid={`member-power-${p.id}`}
+                    data-access={p.access}
+                    data-answer={p.answer}
+                  >
+                    <div className="grow mpow-copy">
+                      <span id={sentenceId} className="mpow-sentence" data-testid={`member-power-${p.id}-sentence`}>
+                        {p.sentence}
                       </span>
+                      {hasError && (
+                        <span id={errorId} className="mpow-err" data-testid={`member-power-${p.id}-error`}>
+                          {powerProblem.text}
+                        </span>
+                      )}
+                    </div>
+                    {!p.hasControl ? (
+                      <Tag tone="ok">{t("addm.allowed")}</Tag>
+                    ) : canEditPowers && onChoosePower ? (
+                      <div
+                        className="mpow-seg"
+                        role="radiogroup"
+                        aria-label={t("mpow.groupLabel", { power: p.label, name })}
+                        aria-describedby={hasError ? `${sentenceId} ${errorId}` : sentenceId}
+                        aria-invalid={hasError || undefined}
+                        data-testid={`member-power-${p.id}-control`}
+                        onKeyDown={(e) =>
+                          onPowerRadioKeyDown(
+                            e,
+                            p.id,
+                            p.answer === "never" ? "never" : "ask",
+                            busyPower !== null,
+                            onChoosePower,
+                          )
+                        }
+                      >
+                        {p.choices.map((choice) => {
+                          const checked = p.answer === choice;
+                          return (
+                            <button
+                              key={choice}
+                              type="button"
+                              role="radio"
+                              className={`mpow-opt${checked ? " mpow-on" : ""}`}
+                              aria-checked={checked}
+                              aria-disabled={busyPower !== null}
+                              tabIndex={checked ? 0 : -1}
+                              data-choice={choice}
+                              data-testid={`member-power-${p.id}-${choice}`}
+                              onClick={() => {
+                                if (busyPower !== null || checked) return;
+                                onChoosePower(p.id, choice, false);
+                              }}
+                            >
+                              {t(choice === "ask" ? "addm.ask" : "powers.never")}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <Tag tone={p.answer === "never" ? "bad" : "wait"}>
+                        {t(p.answer === "never" ? "powers.never" : "addm.ask")}
+                      </Tag>
                     )}
-                    <span className={`u5-power-opt${p.standing === "ask" ? " u5-on" : ""}`}>
-                      {t("team.member.powers.asks")}
-                    </span>
-                    <span className="u5-power-opt">{t("team.member.powers.never")}</span>
-                  </span>
-                ) : (
-                  <Tag tone={p.standing === "allowed" ? "ok" : "wait"}>{standingWord(p)}</Tag>
-                )}
-              </li>
-            ))}
-          </ul>
-          <p className="mem-note">{t("member.powersNote", { name })}</p>
-        </>
-      )}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mpow-notes">
+              {canEditPowers && hasWrites ? (
+                <>
+                  <p className="mem-note" data-testid="member-powers-note">
+                    {t("mpow.writesNote", { name })}
+                  </p>
+                  {hasReads && (
+                    <p className="mem-note" data-testid="member-powers-reads-note">
+                      {t("mpow.readsNote")}
+                    </p>
+                  )}
+                </>
+              ) : canEditPowers && hasReads ? (
+                <p className="mem-note" data-testid="member-powers-reads-note">
+                  {t("mpow.readsNote")}
+                </p>
+              ) : (
+                <p className="mem-note" data-testid="member-powers-note">
+                  {t("member.powersNote", { name })}
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+      <span className="vh" role="status" aria-live="polite" data-testid="member-powers-status">
+        {livePowersText}
+      </span>
     </section>
   );
 
@@ -240,7 +444,11 @@ export function MemberPageView({
           )}
 
           <div className="mem-head u5-mem-hero" style={heroStyle} data-testid="member-hero">
-            <Avatar bot={member.name} size={72} state={faceState(member.status) ?? undefined} />
+            {customMember ? (
+              <DrawnFace look={lookOf(customMember.look)} size={72} label={name} />
+            ) : (
+              <Avatar bot={member.name} size={72} state={faceState(member.status) ?? undefined} />
+            )}
             <div className="mem-id">
               <p className="u5-mem-name">{name}</p>
               {member.role && (
@@ -248,9 +456,19 @@ export function MemberPageView({
                   {member.role}
                 </span>
               )}
-              <span data-testid="member-status">
-                <Tag tone={statusTag.tone}>{statusTag.word}</Tag>
-              </span>
+              {isCustomWorking ? (
+                <span data-testid="member-custom-job">
+                  <Tag tone="ok">{t("msent.canRunJob", { job: jobKindLabel(customMember.jobKind) })}</Tag>
+                </span>
+              ) : isTalkOnlyCustom ? (
+                <span data-testid="member-talk-only-tag">
+                  <Tag tone="wait">{t("msent.talkOnlyTag")}</Tag>
+                </span>
+              ) : (
+                <span data-testid="member-status">
+                  <Tag tone={statusTag.tone}>{statusTag.word}</Tag>
+                </span>
+              )}
             </div>
             <div className="u5-mem-acts">
               {canMessageMember ? (
@@ -424,44 +642,52 @@ export function MemberPageView({
                 </h2>
                 {/* One polite region for the read's whole life, loading, failed or empty, so a change is said once and never as an interruption;
                     Try again is outside it, a control and not a status (CodeRabbit on #849) */}
-                <div className="mem-note" role="status" aria-live="polite" data-testid="member-jobs-status">
-                  {jobs.kind === "loading" && <span data-testid="member-jobs-loading">{t("member.jobsLoading")}</span>}
-                  {jobs.kind === "unavailable" && <span data-testid="member-jobs-failed">{t("member.jobsFailed", { name })}</span>}
-                  {jobs.kind === "ready" && jobs.value.length === 0 && !more && <span data-testid="member-jobs-none">{t("member.jobsNone", { name })}</span>}
-                  {jobs.kind === "ready" && more && <span data-testid="member-jobs-older">{t("member.jobsOlder", { name })}</span>}
-                </div>
-                {jobs.kind === "unavailable" && (
-                  <Button kind="quiet" className="mem-retry" onClick={onRetry} testId="member-jobs-retry">
-                    {t("member.retry")}
-                  </Button>
-                )}
-                {jobs.kind === "ready" && jobs.value.length > 0 && (
-                  <ul className="rows" data-testid="member-jobs">
-                    {jobs.value.map((j) => {
-                      const tag = stageTag(j.stage);
-                      return (
-                        <li key={j.id}>
-                          {canOpenJobs ? (
-                            <button type="button" className="rowl" onClick={() => onOpenJob(j.id)} data-testid="member-job">
-                              <span className="grow">
-                                <span className="l1">{j.title}</span>
-                              </span>
-                              <span className={tag.cls}>{t(tag.word)}</span>
-                              <span className="when">{whenText(j.at, nowMs)}</span>
-                            </button>
-                          ) : (
-                            <div className="rowl" data-testid="member-job-readonly">
-                              <span className="grow">
-                                <span className="l1">{j.title}</span>
-                              </span>
-                              <span className={tag.cls}>{t(tag.word)}</span>
-                              <span className="when">{whenText(j.at, nowMs)}</span>
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                {isTalkOnlyCustom ? (
+                  <p className="mem-note" data-testid="member-talk-only-jobs">
+                    {t("msent.talkOnlyJobsNone", { name })}
+                  </p>
+                ) : (
+                  <>
+                    <div className="mem-note" role="status" aria-live="polite" data-testid="member-jobs-status">
+                      {jobs.kind === "loading" && <span data-testid="member-jobs-loading">{t("member.jobsLoading")}</span>}
+                      {jobs.kind === "unavailable" && <span data-testid="member-jobs-failed">{t("member.jobsFailed", { name })}</span>}
+                      {jobs.kind === "ready" && jobs.value.length === 0 && !more && <span data-testid="member-jobs-none">{t("member.jobsNone", { name })}</span>}
+                      {jobs.kind === "ready" && more && <span data-testid="member-jobs-older">{t("member.jobsOlder", { name })}</span>}
+                    </div>
+                    {jobs.kind === "unavailable" && (
+                      <Button kind="quiet" className="mem-retry" onClick={onRetry} testId="member-jobs-retry">
+                        {t("member.retry")}
+                      </Button>
+                    )}
+                    {jobs.kind === "ready" && jobs.value.length > 0 && (
+                      <ul className="rows" data-testid="member-jobs">
+                        {jobs.value.map((j) => {
+                          const tag = stageTag(j.stage);
+                          return (
+                            <li key={j.id}>
+                              {canOpenJobs ? (
+                                <button type="button" className="rowl" onClick={() => onOpenJob(j.id)} data-testid="member-job">
+                                  <span className="grow">
+                                    <span className="l1">{j.title}</span>
+                                  </span>
+                                  <span className={tag.cls}>{t(tag.word)}</span>
+                                  <span className="when">{whenText(j.at, nowMs)}</span>
+                                </button>
+                              ) : (
+                                <div className="rowl" data-testid="member-job-readonly">
+                                  <span className="grow">
+                                    <span className="l1">{j.title}</span>
+                                  </span>
+                                  <span className={tag.cls}>{t(tag.word)}</span>
+                                  <span className="when">{whenText(j.at, nowMs)}</span>
+                                </div>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </>
                 )}
               </section>
             </div>
@@ -485,6 +711,12 @@ export function MemberPageView({
                   )}
                 </div>
                 <p className="u5-card-sub">{member.role || t("team.member.style.none", { name })}</p>
+                {customMember?.sentence && (
+                  <div data-testid="member-custom-sentence">
+                    <h3 className="mem-h">{t("msent.originalSentence")}</h3>
+                    <p className="u5-card-sub">{customMember.sentence}</p>
+                  </div>
+                )}
                 <p className="u5-card-note">{t("team.member.style.note")}</p>
               </section>
             </div>
@@ -556,6 +788,9 @@ export function MemberPage({
   onEditCharacter,
   onEditLook,
   tint = null,
+  powersClient,
+  customMember = null,
+  onUpdateCustomPower,
 }: {
   shop: string | null;
   switching: boolean;
@@ -568,8 +803,337 @@ export function MemberPage({
   onEditCharacter?: () => void;
   onEditLook?: () => void;
   tint?: string | null;
+  /** Optional runtime client stand-in for reading and changing powers (item 386a). */
+  powersClient?: Pick<RuntimeAdapter, "request">;
+  /** Optional custom member profile (item 386b). */
+  customMember?: CharacterProfile | null;
+  /** Persists a write power toggle for a local/Practice custom working member (strictly `"ask"` | `"never"`). */
+  onUpdateCustomPower?: (power: string, answer: WriteChoice) => Promise<{ ok: boolean; never?: readonly string[]; error?: string }>;
 }) {
   const key = `${shop ?? ""}\u0000${row.name}`;
+  const shopsState = getStore().getState().shops;
+  const shopRole = shopsState?.list?.find((r) => r.id === shop)?.role ?? null;
+  // Fail closed when the current workspace is a helper workspace, specialist controls hide powers, or the populated
+  // shop list shows the current workspace is not owned by the caller.
+  const isHelper =
+    shopRole === "helper" ||
+    specialist?.controls?.showPowers === false ||
+    (shop !== null && Array.isArray(shopsState?.list) && shopsState.list.length > 0 && shopRole !== "owner");
+  const isCustomWorking = customMember !== null && canCustomMemberWork(customMember);
+  const customLocalNever: readonly string[] = isCustomWorking
+    ? mergeCharacterPowersToNever(
+        capabilitiesForJobKind(customMember.jobKind),
+        customMember.powers,
+        customMember.neverPowers,
+      )
+    : [];
+  const customLocalNeverKey = customLocalNever.join("\u0000");
+  const memberEditable = choosesMemberPowers(row.name) || isCustomWorking;
+  // In Connected mode (`runtimeKind() === "http"`) or when a `powersClient` is injected, custom working member
+  // powers ALWAYS query and persist through `team.powers` / `team.setPower` (`GET/POST /v1/team/powers`) so server
+  // workers never drift from desktop UI. Local-only `onUpdateCustomPower` runs when offline/local or when the runtime
+  // returns `static` (`unknown_op` / `not_found`).
+  const prefersRuntimePowers = !isCustomWorking || Boolean(powersClient) || runtimeKind() === "http";
+  const hasLocalCustomUpdater = Boolean(onUpdateCustomPower);
+  const canQueryPowers = !switching && !isHelper && memberEditable && prefersRuntimePowers;
+
+  // All mutable power state is keyed by `key` (`shop` + `member`) so switching members, switching workspaces,
+  // or transitioning owner -> helper synchronously drops stale controls on the very first render frame.
+  const [powersStored, setPowersStored] = useState<{ key: string; read: MemberPowersRead } | null>(null);
+  const [busyPowerStored, setBusyPowerStored] = useState<{ key: string; power: string } | null>(null);
+  const [powerProblemStored, setPowerProblemStored] = useState<{ key: string; power: string; text: string } | null>(null);
+  const [powerStatusStored, setPowerStatusStored] = useState<{ key: string; text: string } | null>(null);
+  const [powersAgain, setPowersAgain] = useState(0);
+
+  const onUpdateCustomPowerRef = useRef(onUpdateCustomPower);
+  onUpdateCustomPowerRef.current = onUpdateCustomPower;
+  const customMemberRef = useRef(customMember);
+  customMemberRef.current = customMember;
+  const customLocalNeverRef = useRef(customLocalNever);
+  customLocalNeverRef.current = customLocalNever;
+
+  const powersGen = useRef(0);
+  const powersTouch = useRef(0);
+  const powerChangeSeq = useRef(0);
+  const activePowerChange = useRef<number | null>(null);
+  const ownPowersClient = useRef<Pick<RuntimeAdapter, "request"> | null>(powersClient ?? null);
+  const powersGroupRef = useRef<HTMLDivElement | null>(null);
+  const powersRetryRef = useRef<HTMLButtonElement | null>(null);
+  const focusPowersRetry = useRef(false);
+  const pendingRadioFocus = useRef<{ key: string; power: string; choice: WriteChoice } | null>(null);
+
+  const effectivePowersRead: MemberPowersRead = isHelper
+    ? { kind: "hidden" }
+    : !memberEditable
+      ? STATIC_POWERS
+      : switching
+        ? { kind: "loading" }
+        : isCustomWorking && !prefersRuntimePowers && hasLocalCustomUpdater
+          ? { kind: "ready", never: powersStored?.key === key && powersStored.read.kind === "ready" ? powersStored.read.never : customLocalNever }
+          : powersStored?.key === key
+            ? powersStored.read
+            : { kind: "loading" };
+  const effectiveBusyPower =
+    !isHelper && !switching && busyPowerStored?.key === key ? busyPowerStored.power : null;
+  const effectivePowerProblem =
+    !isHelper && !switching && powerProblemStored?.key === key
+      ? { power: powerProblemStored.power, text: powerProblemStored.text }
+      : null;
+  const effectivePowerStatus =
+    !isHelper && !switching && powerStatusStored?.key === key ? powerStatusStored.text : "";
+
+  // Client lifecycle stays independent of transient `switching` toggles or unstable parent callbacks.
+  useEffect(() => {
+    if (powersClient) {
+      ownPowersClient.current = powersClient;
+      return;
+    }
+    if (isHelper || !memberEditable || !prefersRuntimePowers) {
+      ownPowersClient.current = null;
+      return;
+    }
+    const made = createRuntime();
+    ownPowersClient.current = made;
+    return () => {
+      ownPowersClient.current = null;
+      made.close();
+    };
+  }, [powersClient, isHelper, memberEditable, prefersRuntimePowers]);
+
+  // Reset and (when backed by runtime) read powers ONLY when workspace, member identity, role, switching,
+  // retry counter, or client changes — NEVER on parent re-renders or 5-second clock ticks.
+  useEffect(() => {
+    const mine = ++powersGen.current;
+    activePowerChange.current = null;
+    focusPowersRetry.current = false;
+    pendingRadioFocus.current = null;
+    setBusyPowerStored((was) => (was?.key === key ? null : was));
+    setPowerProblemStored((was) => (was?.key === key ? null : was));
+    setPowerStatusStored((was) => (was?.key === key ? null : was));
+    if (isHelper) {
+      setPowersStored({ key, read: { kind: "hidden" } });
+      return;
+    }
+    if (!memberEditable) {
+      setPowersStored({ key, read: STATIC_POWERS });
+      return;
+    }
+    if (isCustomWorking && !prefersRuntimePowers && hasLocalCustomUpdater) {
+      setPowersStored({ key, read: { kind: "ready", never: customLocalNeverRef.current } });
+      return;
+    }
+    if (switching) {
+      setPowersStored({ key, read: { kind: "loading" } });
+      return;
+    }
+    const c = ownPowersClient.current;
+    if (!c) {
+      setPowersStored({ key, read: STATIC_POWERS });
+      return;
+    }
+    setPowersStored({ key, read: { kind: "loading" } });
+    void (async () => {
+      const opened = c as Partial<RuntimeAdapter>;
+      if (opened.status && opened.status !== "open") await opened.connect?.().catch(() => undefined);
+      if (mine !== powersGen.current) return;
+      const got = await readMemberPowers(c, row.name, shop);
+      const currentShops = getStore().getState().shops;
+      if (mine !== powersGen.current || currentShops?.current !== shop || currentShops?.switching !== null) return;
+      setPowersStored({ key, read: got });
+    })();
+    return () => {
+      powersGen.current += 1;
+      activePowerChange.current = null;
+      focusPowersRetry.current = false;
+      pendingRadioFocus.current = null;
+    };
+  }, [key, shop, row.name, isHelper, memberEditable, isCustomWorking, prefersRuntimePowers, hasLocalCustomUpdater, switching, powersAgain, powersClient]);
+
+  // Reflect local custom-member neverPowers updates cleanly without touching powersGen, activePowerChange,
+  // polite live-region announcements, inline errors, or pending keyboard focus restoration.
+  useEffect(() => {
+    if (isHelper || switching || !isCustomWorking || prefersRuntimePowers || !hasLocalCustomUpdater) return;
+    if (activePowerChange.current !== null) return;
+    setPowersStored({ key, read: { kind: "ready", never: customLocalNeverRef.current } });
+  }, [key, isHelper, switching, isCustomWorking, prefersRuntimePowers, hasLocalCustomUpdater, customLocalNeverKey]);
+
+  // Refresh quietly when focus returns or shared storage updates, so a change or mid-session demotion (`not_owner`)
+  // made in Settings or another window applies immediately here.
+  useEffect(() => {
+    if (!canQueryPowers) return;
+    const refresh = async () => {
+      const c = ownPowersClient.current;
+      if (!c || activePowerChange.current !== null) return;
+      const mine = powersGen.current;
+      const sent = ++powersTouch.current;
+      const got = await readMemberPowers(c, row.name, shop);
+      const currentShops = getStore().getState().shops;
+      if (
+        mine !== powersGen.current ||
+        sent !== powersTouch.current ||
+        activePowerChange.current !== null ||
+        currentShops?.current !== shop ||
+        currentShops?.switching !== null
+      ) {
+        return;
+      }
+      if (got.kind === "hidden" || got.kind === "static") {
+        setPowersStored({ key, read: got });
+      } else if (got.kind === "ready") {
+        setPowersStored((was) => (was?.key === key && was.read.kind === "ready" ? { key, read: got } : was));
+      }
+    };
+    const onChange = () => void refresh();
+    window.addEventListener("focus", onChange);
+    window.addEventListener("storage", onChange);
+    return () => {
+      window.removeEventListener("focus", onChange);
+      window.removeEventListener("storage", onChange);
+    };
+  }, [key, row.name, shop, canQueryPowers]);
+
+  useEffect(() => {
+    if (focusPowersRetry.current && powersRetryRef.current) {
+      focusPowersRetry.current = false;
+      powersRetryRef.current.focus();
+    }
+    const move = pendingRadioFocus.current;
+    if (move && move.key === key && effectivePowersRead.kind === "ready") {
+      const target = powersGroupRef.current?.querySelector<HTMLButtonElement>(
+        `[data-testid="member-power-${move.power}-${move.choice}"]`,
+      );
+      pendingRadioFocus.current = null;
+      if (target && target.getAttribute("aria-checked") === "true") {
+        const group = target.closest('[role="radiogroup"]');
+        if (group && group.contains(document.activeElement)) {
+          target.focus();
+        }
+      }
+    }
+  });
+
+  const focusInsidePowers = () =>
+    !!powersGroupRef.current && powersGroupRef.current.contains(document.activeElement);
+
+  const onChoosePower = async (power: string, answer: WriteChoice, viaKeyboard = false) => {
+    const choice = parseWriteChoice(answer);
+    if (choice === null) return;
+    const c = ownPowersClient.current;
+    const localUpdater = onUpdateCustomPowerRef.current;
+    const activeCustom = customMemberRef.current;
+    const useLocalCustom = isCustomWorking && !prefersRuntimePowers && !c && Boolean(localUpdater);
+    if (isHelper || switching || (!c && !useLocalCustom) || effectivePowersRead.kind !== "ready" || activePowerChange.current !== null) return;
+    const currentShops = getStore().getState().shops;
+    const liveRole = currentShops?.list?.find((r) => r.id === shop)?.role ?? null;
+    if (
+      currentShops?.current !== shop ||
+      currentShops?.switching !== null ||
+      liveRole === "helper" ||
+      (shop !== null && Array.isArray(currentShops?.list) && currentShops.list.length > 0 && liveRole !== "owner")
+    ) {
+      return;
+    }
+    const mine = powersGen.current;
+    const token = ++powerChangeSeq.current;
+    powersTouch.current += 1;
+    activePowerChange.current = token;
+    pendingRadioFocus.current = null;
+    setBusyPowerStored({ key, power });
+    setPowerProblemStored((was) => (was?.key === key ? null : was));
+    setPowerStatusStored((was) => (was?.key === key ? null : was));
+    try {
+      if (useLocalCustom && localUpdater && activeCustom && canCustomMemberWork(activeCustom)) {
+        let saved: { ok: boolean; never?: readonly string[]; error?: string };
+        try {
+          saved = await localUpdater(power, choice);
+        } catch {
+          saved = { ok: false, error: t("powers.notChanged") };
+        }
+        const afterShops = getStore().getState().shops;
+        const afterRole = afterShops?.list?.find((r) => r.id === shop)?.role ?? null;
+        if (mine !== powersGen.current || afterShops?.current !== shop || afterShops?.switching !== null) return;
+        if (afterRole === "helper" || (shop !== null && Array.isArray(afterShops?.list) && afterShops.list.length > 0 && afterRole !== "owner")) {
+          setPowersStored({ key, read: { kind: "hidden" } });
+          return;
+        }
+        if (saved.ok && saved.never) {
+          pendingRadioFocus.current = viaKeyboard ? { key, power, choice } : null;
+          setPowersStored({ key, read: { kind: "ready", never: saved.never } });
+          const label = customMemberPowerRows(activeCustom.id, row.displayName, activeCustom.jobKind, activeCustom.powers, saved.never)
+            .find((item) => item.id === power)?.label;
+          if (label) {
+            setPowerStatusStored({
+              key,
+              text: t(choice === "never" ? "mpow.changedNever" : "mpow.changedAsk", {
+                name: row.displayName,
+                power: label,
+              }),
+            });
+          }
+        } else {
+          pendingRadioFocus.current = null;
+          setPowerProblemStored({ key, power, text: saved.error ?? t("powers.notChanged") });
+        }
+        return;
+      }
+      const out = await changeMemberPower(c!, row.name, shop, power, choice);
+      const afterShops = getStore().getState().shops;
+      const afterRole = afterShops?.list?.find((r) => r.id === shop)?.role ?? null;
+      if (mine !== powersGen.current || afterShops?.current !== shop || afterShops?.switching !== null) return;
+      if (afterRole === "helper") {
+        setPowersStored({ key, read: { kind: "hidden" } });
+        return;
+      }
+      if (out.kind === "done") {
+        pendingRadioFocus.current = viaKeyboard ? { key, power, choice } : null;
+        setPowersStored({ key, read: { kind: "ready", never: out.never } });
+        // Mirror confirmed server-side custom-member power change to local cache quietly so local & server stay in sync.
+        if (activeCustom && canCustomMemberWork(activeCustom) && localUpdater) {
+          void localUpdater(power, choice).catch(() => undefined);
+        }
+        const powerLabel = (activeCustom && canCustomMemberWork(activeCustom)
+          ? customMemberPowerRows(activeCustom.id, row.displayName, activeCustom.jobKind, activeCustom.powers, out.never)
+          : powerRows(row.name)
+        ).find((item) => item.id === power)?.label;
+        if (powerLabel) {
+          setPowerStatusStored({
+            key,
+            text: t(choice === "never" ? "mpow.changedNever" : "mpow.changedAsk", {
+              name: row.displayName,
+              power: powerLabel,
+            }),
+          });
+        }
+      } else if (out.kind === "refused") {
+        pendingRadioFocus.current = null;
+        if (out.code === "not_owner") {
+          setPowersStored({ key, read: { kind: "hidden" } });
+          setPowerProblemStored(null);
+          setPowerStatusStored({ key, text: out.message });
+          return;
+        }
+        if (out.code === "shop_moved") {
+          setPowersAgain((n) => n + 1);
+          return;
+        }
+        if (out.never) setPowersStored({ key, read: { kind: "ready", never: out.never } });
+        setPowerProblemStored({ key, power, text: out.message });
+      } else {
+        pendingRadioFocus.current = null;
+        focusPowersRetry.current = focusInsidePowers();
+        setPowersStored({ key, read: { kind: "failed" } });
+        setPowerProblemStored({ key, power, text: t("powers.unsure") });
+      }
+    } finally {
+      if (activePowerChange.current === token) activePowerChange.current = null;
+      if (mine === powersGen.current) setBusyPowerStored((was) => (was?.key === key ? null : was));
+    }
+  };
+
+  const onRetryPowers = () => {
+    if (focusInsidePowers()) powersGroupRef.current?.focus();
+    setPowersAgain((n) => n + 1);
+  };
   // `status` is the member's when the read began: a list read before the member stopped is not asked why it stopped
   const [done, setDone] = useState<{ key: string; status: MemberStatus; jobs: Load<JobRow[]>; more: boolean } | null>(null);
   const [reads, setReads] = useState(0);
@@ -649,6 +1213,15 @@ export function MemberPage({
       onEditCharacter={onEditCharacter}
       onEditLook={onEditLook}
       tint={tint}
+      powersRead={effectivePowersRead}
+      busyPower={effectiveBusyPower}
+      powerProblem={effectivePowerProblem}
+      powerStatus={effectivePowerStatus}
+      onChoosePower={(power, answer, viaKeyboard) => void onChoosePower(power, answer, viaKeyboard)}
+      onRetryPowers={onRetryPowers}
+      powersGroupRef={powersGroupRef}
+      powersRetryRef={powersRetryRef}
+      customMember={customMember}
     />
   );
 }

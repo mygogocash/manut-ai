@@ -31,19 +31,41 @@ const MAX_SKILL_CHARS: usize = 80;
 const MAX_CONNECTORS: usize = 16;
 const MAX_CONNECTOR_LABEL_CHARS: usize = 64;
 const MAX_MODEL_CHARS: usize = 80;
+const MAX_SENTENCE_CHARS: usize = 240;
+const MAX_NEVER_POWERS: usize = 32;
+const MAX_JOB_KIND_CHARS: usize = 32;
 
 const ALLOWED_SWATCHES: &[&str] = &["peach", "sky", "mint", "lilac", "butter", "rose", "aqua"];
 const ALLOWED_ACCESSORIES: &[&str] = &["none", "headset", "cap", "glasses", "beret", "coin", "flower", "bowtie"];
+const ALLOWED_HEADS: &[&str] = &["manut", "mali", "ploy", "arm", "nok", "kit", "guest"];
 const ALLOWED_TONES: &[&str] = &["friendly", "plain", "formal"];
 const ALLOWED_LENGTHS: &[&str] = &["short", "normal", "detailed"];
 const ALLOWED_CONNECTOR_KINDS: &[&str] = &["mcp", "vault", "channel", "folder"];
 const ALLOWED_POWERS: &[&str] = &["ask", "never"];
+const ALLOWED_WRITE_CAPABILITIES: &[&str] = &["reply_customers", "publish_posts", "send_books"];
+
+fn valid_job_kind(kind: &str) -> bool {
+    let bytes = kind.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_JOB_KIND_CHARS {
+        return false;
+    }
+    if !bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CharacterLook {
     pub colour: String,
     pub accessory: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plain: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +110,12 @@ pub struct CharacterProfile {
     #[serde(default)]
     pub connectors: Vec<CharacterConnectorRef>,
     pub powers: CharacterPowers,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sentence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub never_powers: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,7 +187,7 @@ fn clean_text(raw: &str, single_line: bool) -> String {
         .replace('\r', "\n")
         .replace('\t', " ")
         .chars()
-        .filter(|c| !matches!(*c, '\u{0000}'..='\u{0009}' | '\u{000B}'..='\u{001F}' | '\u{007F}'..='\u{009F}' | '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}'))
+        .filter(|c| !matches!(*c, '\u{0000}'..='\u{0009}' | '\u{000B}'..='\u{001F}' | '\u{007F}'..='\u{009F}' | '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}'))
         .collect();
     // Re-mask after stripping zero-width/control characters so a separator inside a key cannot reconstruct it unmasked.
     let normalized = if single_line {
@@ -186,6 +214,11 @@ fn sanitize_profile(mut input: CharacterProfile) -> Result<CharacterProfile, Str
         || !ALLOWED_ACCESSORIES.contains(&input.look.accessory.as_str())
     {
         return Err("invalid_look".into());
+    }
+    if let Some(ref head) = input.look.head {
+        if !ALLOWED_HEADS.contains(&head.as_str()) {
+            return Err("invalid_look".into());
+        }
     }
     if !ALLOWED_TONES.contains(&input.soul.tone.as_str())
         || !ALLOWED_LENGTHS.contains(&input.soul.length.as_str())
@@ -255,6 +288,51 @@ fn sanitize_profile(mut input: CharacterProfile) -> Result<CharacterProfile, Str
         || !ALLOWED_POWERS.contains(&input.powers.spend_money.as_str())
     {
         return Err("invalid_power".into());
+    }
+
+    if let Some(kind) = input.job_kind.take() {
+        if !kind.is_empty() {
+            if !valid_job_kind(&kind) {
+                return Err("invalid_job_kind".into());
+            }
+            input.job_kind = Some(kind);
+        }
+    }
+
+    if let Some(sentence) = input.sentence.take() {
+        let cleaned = clean_text(&sentence, true);
+        if cleaned.chars().count() > MAX_SENTENCE_CHARS {
+            return Err("too_long".into());
+        }
+        if !cleaned.is_empty() {
+            input.sentence = Some(cleaned);
+        }
+    }
+
+    if let Some(raw_never) = input.never_powers.take() {
+        if raw_never.len() > MAX_NEVER_POWERS {
+            return Err("invalid_power".into());
+        }
+        if input.job_kind.is_none() {
+            if !raw_never.is_empty() {
+                return Err("invalid_power".into());
+            }
+            input.never_powers = Some(Vec::new());
+        } else {
+            let mut seen = HashSet::new();
+            for cap in raw_never {
+                if !ALLOWED_WRITE_CAPABILITIES.contains(&cap.as_str()) {
+                    return Err("invalid_power".into());
+                }
+                seen.insert(cap);
+            }
+            let canonical: Vec<String> = ALLOWED_WRITE_CAPABILITIES
+                .iter()
+                .filter(|cap| seen.contains(**cap))
+                .map(|cap| (*cap).to_string())
+                .collect();
+            input.never_powers = Some(canonical);
+        }
     }
 
     if let Some(model) = input.model.take() {
@@ -405,7 +483,12 @@ mod tests {
             id: id.into(),
             name: "Mali".into(),
             role: "Sales closer".into(),
-            look: CharacterLook { colour: "peach".into(), accessory: "headset".into() },
+            look: CharacterLook {
+                colour: "peach".into(),
+                accessory: "headset".into(),
+                head: Some("mali".into()),
+                plain: None,
+            },
             soul: CharacterSoul {
                 persona: "Helpful and crisp.".into(),
                 tone: "friendly".into(),
@@ -425,6 +508,9 @@ mod tests {
                 shell_commands: "never".into(),
                 spend_money: "never".into(),
             },
+            job_kind: None,
+            sentence: None,
+            never_powers: None,
             model: None,
             preset_id: Some("sales_closer".into()),
             updated_at: 1_700_000_000_000,
@@ -435,7 +521,8 @@ mod tests {
     fn saves_lists_masks_and_deletes_character() {
         let home = temp_home("roundtrip");
         let mut p = sample("ch-mali-1234");
-        p.soul.persona = "Use key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789".into();
+        let fake_key = ["sk", "ant", "api03", "abcdefghijklmnopqrstuvwxyz0123456789"].join("-");
+        p.soul.persona = format!("Use key {fake_key}");
 
         let saved = save(&home, "shop-a", p).unwrap();
         assert_eq!(saved.len(), 1);
@@ -478,11 +565,12 @@ mod tests {
 
     #[test]
     fn rejects_unknown_connector_fields_over_ipc() {
+        let fake_pat = format!("{}{}", "ghp_", "secret");
         let json = serde_json::json!({
             "id": "github",
             "kind": "mcp",
             "label": "GitHub",
-            "token": "ghp_secret"
+            "token": fake_pat
         });
         assert!(serde_json::from_value::<CharacterConnectorRef>(json).is_err());
     }
@@ -508,7 +596,7 @@ mod tests {
     fn masks_secret_split_with_zero_width_space() {
         let home = temp_home("zwsp");
         let mut p = sample("ch-zwsp-1");
-        let split_key = "sk-ant-api03-abcdef\u{200b}ghijklmnopqrstuvwxyz0123456789";
+        let split_key = ["sk", "ant", "api03", "abcdef\u{200b}ghijklmnopqrstuvwxyz0123456789"].join("-");
         p.soul.persona = format!("Key {split_key}");
         let saved = save(&home, "shop-zwsp", p).unwrap();
         assert!(!saved[0].soul.persona.contains("abcdefghijklmnopqrstuvwxyz0123456789"));
@@ -533,6 +621,75 @@ mod tests {
         std::fs::write(&bad_path, &bad_json).unwrap();
         assert_eq!(list(&home, "shop-bad").unwrap_err(), "invalid_power");
         assert_eq!(std::fs::read_to_string(&bad_path).unwrap(), bad_json);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn preserves_working_member_fields_and_rejects_invalid_job_kind_or_never_powers() {
+        let home = temp_home("working-member-386b");
+        let mut p = sample("ch-mali-work");
+        p.job_kind = Some("reply".into());
+        let fake_key = ["sk", "ant", "api03", "abcdefghijklmnopqrstuvwxyz0123456789"].join("-");
+        p.sentence = Some(format!("Draft LINE replies with key {fake_key}"));
+        p.never_powers = Some(vec!["reply_customers".into()]);
+        p.look.head = Some("mali".into());
+
+        let saved = save(&home, "shop-work", p).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].job_kind.as_deref(), Some("reply"));
+        assert_eq!(saved[0].never_powers.as_deref(), Some(&["reply_customers".to_string()][..]));
+        assert_eq!(saved[0].look.head.as_deref(), Some("mali"));
+        assert!(saved[0].sentence.as_deref().unwrap().starts_with("Draft LINE replies"));
+        assert!(!saved[0].sentence.as_deref().unwrap().contains("abcdefghijklmnopqrstuvwxyz0123456789"));
+
+        let listed = list(&home, "shop-work").unwrap();
+        assert_eq!(listed[0], saved[0]);
+
+        let mut bad_job = sample("ch-bad-job");
+        bad_job.job_kind = Some("Invalid Kind!".into());
+        assert_eq!(save(&home, "shop-work", bad_job).unwrap_err(), "invalid_job_kind");
+
+        let mut long_job = sample("ch-long-job");
+        long_job.job_kind = Some("a".repeat(MAX_JOB_KIND_CHARS + 1));
+        assert_eq!(save(&home, "shop-work", long_job).unwrap_err(), "invalid_job_kind");
+
+        let mut bad_never = sample("ch-bad-never");
+        bad_never.job_kind = Some("reply".into());
+        bad_never.never_powers = Some(vec!["send_money".into()]);
+        assert_eq!(save(&home, "shop-work", bad_never).unwrap_err(), "invalid_power");
+
+        let mut talk_only_never = sample("ch-talk-never");
+        talk_only_never.job_kind = None;
+        talk_only_never.never_powers = Some(vec!["reply_customers".into()]);
+        assert_eq!(save(&home, "shop-work", talk_only_never).unwrap_err(), "invalid_power");
+
+        let mut too_many_never = sample("ch-too-many-never");
+        too_many_never.job_kind = Some("reply".into());
+        too_many_never.never_powers = Some(vec!["reply_customers".into(); MAX_NEVER_POWERS + 1]);
+        assert_eq!(save(&home, "shop-work", too_many_never).unwrap_err(), "invalid_power");
+
+        let mut dup_never = sample("ch-dup-never");
+        dup_never.job_kind = Some("reply".into());
+        dup_never.never_powers = Some(vec![
+            "publish_posts".into(),
+            "reply_customers".into(),
+            "publish_posts".into(),
+        ]);
+        let saved_dup = save(&home, "shop-work", dup_never).unwrap();
+        let deduped = saved_dup.iter().find(|c| c.id == "ch-dup-never").unwrap();
+        assert_eq!(
+            deduped.never_powers.as_deref(),
+            Some(&["reply_customers".to_string(), "publish_posts".to_string()][..])
+        );
+
+        let mut bad_head = sample("ch-bad-head");
+        bad_head.look.head = Some("evil".into());
+        assert_eq!(save(&home, "shop-work", bad_head).unwrap_err(), "invalid_look");
+
+        let mut long_sent = sample("ch-long-sent");
+        long_sent.sentence = Some("a".repeat(MAX_SENTENCE_CHARS + 1));
+        assert_eq!(save(&home, "shop-work", long_sent).unwrap_err(), "too_long");
 
         let _ = std::fs::remove_dir_all(&home);
     }
