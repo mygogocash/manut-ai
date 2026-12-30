@@ -15,6 +15,7 @@
 //
 // On the key's road and the allowance's, Buddy answers in words only: the shell offers the model no tool, so nothing it says
 // acts, and nothing here opens an ask. Anything that acts stays on the roads that go through approval-core, as today.
+import { isCharacterId } from "@manut/character-agents";
 import {
   CATALOG,
   defaultModelOf,
@@ -1105,19 +1106,70 @@ export type MeterFeature = (typeof METER_FEATURES)[number];
 /** One feature's part of this month's spend, in whole satang rounded up. */
 export type FeatureSpend = { feature: MeterFeature; spentSatang: number };
 
-/** The allowance's state: off, or on with this month's allowance and spend in whole satang, and the spend by feature, or
- *  "unknown" when the answer's breakdown could not be read (missing, from an older API, or with a feature this app does
- *  not know). */
-export type HostedStatus = { on: false } | { on: true; allowanceSatang: number; spentSatang: number; byFeature: FeatureSpend[] | "unknown" };
+/** Built-in team member ids in display order, matching `apps/api/src/model-members.ts` (item 412). */
+export const METER_ROSTER_MEMBERS = ["manut", "nam", "pim", "ton", "kit"] as const;
+export type MeterRosterMember = (typeof METER_ROSTER_MEMBERS)[number];
+export type MeterCharacterMember = `ch-${string}`;
+/** Explicit bucket for a call that no team member made (a chat's title, reading routine words). */
+export const METER_NO_MEMBER = "no_member";
+/** Reading-only bucket for spend kept before item 412 counted spend by member. */
+export const METER_BEFORE_MEMBERS = "before_members";
+export type MeterMember = MeterRosterMember | MeterCharacterMember | typeof METER_NO_MEMBER | typeof METER_BEFORE_MEMBERS;
+/** Maximum decoded entries in `byMember` so an untrusted payload cannot grow unboundedly. */
+export const MAX_BY_MEMBER_ROWS = 256;
+/** One team member's part of this month's spend, in whole satang rounded up. */
+export type MemberSpend = { member: MeterMember; spentSatang: number };
+
+/** Whether `value` is a valid member key a month's spend breakdown can carry. */
+export function isMeterMember(value: unknown): value is MeterMember {
+  if (typeof value !== "string") return false;
+  return (
+    (METER_ROSTER_MEMBERS as readonly string[]).includes(value) ||
+    value === METER_NO_MEMBER ||
+    value === METER_BEFORE_MEMBERS ||
+    isCharacterId(value)
+  );
+}
+
+/** Deterministic display order for per-member spend: roster order, custom characters alphabetically, `no_member`, then `before_members` last. */
+export function compareMeterMembers(a: MeterMember, b: MeterMember): number {
+  const rank = (m: MeterMember): number => {
+    const rosterIdx = (METER_ROSTER_MEMBERS as readonly string[]).indexOf(m);
+    if (rosterIdx >= 0) return rosterIdx;
+    if (m === METER_NO_MEMBER) return METER_ROSTER_MEMBERS.length + 1;
+    if (m === METER_BEFORE_MEMBERS) return METER_ROSTER_MEMBERS.length + 2;
+    return METER_ROSTER_MEMBERS.length;
+  };
+  return rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+/** The allowance's state: off, or on with this month's allowance and spend in whole satang, and the spend by feature and
+ *  by team member, or "unknown" when a breakdown could not be read (missing, from an older API, or with an entry this
+ *  app does not know). */
+export type HostedStatus =
+  | { on: false }
+  | {
+      on: true;
+      allowanceSatang: number;
+      spentSatang: number;
+      byFeature: FeatureSpend[] | "unknown";
+      byMember: MemberSpend[] | "unknown";
+    };
 const isSatang = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 /** `GET /v1/buddy/hosted`'s answer read strictly: on only with both amounts as whole, non-negative satang; null for anything
  *  that is not one of the two shapes, which the reader says it could not tell. */
 export function decodeHostedStatus(json: unknown): HostedStatus | null {
   if (!json || typeof json !== "object") return null;
-  const v = json as { on?: unknown; allowanceSatang?: unknown; spentSatang?: unknown; byFeature?: unknown };
+  const v = json as { on?: unknown; allowanceSatang?: unknown; spentSatang?: unknown; byFeature?: unknown; byMember?: unknown };
   if (v.on === false) return { on: false };
   if (v.on === true && isSatang(v.allowanceSatang) && isSatang(v.spentSatang)) {
-    return { on: true, allowanceSatang: v.allowanceSatang, spentSatang: v.spentSatang, byFeature: decodeByFeature(v.byFeature) };
+    return {
+      on: true,
+      allowanceSatang: v.allowanceSatang,
+      spentSatang: v.spentSatang,
+      byFeature: decodeByFeature(v.byFeature),
+      byMember: decodeByMember(v.byMember),
+    };
   }
   return null;
 }
@@ -1137,6 +1189,24 @@ export function decodeByFeature(json: unknown): FeatureSpend[] | "unknown" {
     }
     seen.add(feature);
     out.push({ feature: feature as MeterFeature, spentSatang });
+  }
+  return out;
+}
+
+/** `byMember` read strictly: an array of at most `MAX_BY_MEMBER_ROWS` entries, each exactly `{ member, spentSatang }` with
+ *  a valid member id, once, and whole non-negative satang. Anything else is "unknown", never a guess and never zero. */
+export function decodeByMember(json: unknown): MemberSpend[] | "unknown" {
+  if (!Array.isArray(json) || json.length > MAX_BY_MEMBER_ROWS) return "unknown";
+  const seen = new Set<string>();
+  const out: MemberSpend[] = [];
+  for (const one of json) {
+    if (!one || typeof one !== "object" || Array.isArray(one) || Object.keys(one).length !== 2) return "unknown";
+    const { member, spentSatang } = one as { member?: unknown; spentSatang?: unknown };
+    if (!isMeterMember(member) || seen.has(member) || !isSatang(spentSatang)) {
+      return "unknown";
+    }
+    seen.add(member);
+    out.push({ member, spentSatang });
   }
   return out;
 }

@@ -263,7 +263,7 @@ describe("the gateway's stream, stopped before a single read", () => {
       await aborted(signal);
     });
     const opened = await streamModel(bindings, shop.tenant,
-      "buddy_stream", { model: BUDDY_HOSTED_MODEL, system: "You are Buddy.", messages: [{ role: "user", content: "hello" }], maxOutputTokens: 64 },
+      "buddy_stream", "manut", { model: BUDDY_HOSTED_MODEL, system: "You are Buddy.", messages: [{ role: "user", content: "hello" }], maxOutputTokens: 64 },
       { provider });
     expect(opened.ok).toBe(true);
     if (!opened.ok) return;
@@ -316,7 +316,7 @@ describe("CodeRabbit's findings on merged #883", () => {
       yield { type: "text", text: "never read" };
     });
     const opened = await streamModel(bindings, shop.tenant,
-      "buddy_stream", { model: BUDDY_HOSTED_MODEL, system: "You are Buddy.", messages: [{ role: "user", content: "hello" }], maxOutputTokens: 64 },
+      "buddy_stream", "manut", { model: BUDDY_HOSTED_MODEL, system: "You are Buddy.", messages: [{ role: "user", content: "hello" }], maxOutputTokens: 64 },
       { provider });
     expect(opened.ok).toBe(true);
     if (!opened.ok) return;

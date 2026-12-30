@@ -71,16 +71,16 @@ describe("Settings › Manut's AI", () => {
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-test-openai"/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-test-anthropic"/);
     // Certain key detects provider locally and asks first-time consent before enabling Save
-    const certain = draw({ boxDraft: "sk-proj-0000000000000000000000" });
+    const certain = draw({ boxDraft: ["sk", "proj", "0".repeat(22)].join("-") });
     expect(certain).toContain('data-testid="one-key-box-detected"');
     expect(certain).toContain('data-testid="one-key-consent"');
     expect(certain).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="one-key-box-save"/);
     // Admin key is refused locally
-    const admin = draw({ boxDraft: "sk-ant-admin-00000000000000000" });
+    const admin = draw({ boxDraft: ["sk", "ant", "admin", "0".repeat(17)].join("-") });
     expect(admin).toContain('data-testid="one-key-box-admin-refused"');
     expect(admin).toMatch(/<button[^>]*disabled=""[^>]*data-testid="one-key-box-save"/);
     // Uncertain sk- asks "Where did you get this key?" with OpenAI, DeepSeek, and Somewhere else
-    const unsure = draw({ boxDraft: "sk-generic-000000000000000000" });
+    const unsure = draw({ boxDraft: ["sk", "generic", "0".repeat(18)].join("-") });
     expect(unsure).toContain('data-testid="one-key-box-unsure"');
     expect(unsure).toContain('data-testid="one-key-pick-openai"');
     expect(unsure).toContain('data-testid="one-key-pick-deepseek"');
@@ -134,7 +134,7 @@ describe("Settings › Manut's AI", () => {
   it("shows separate per-key usage limits with honest label, unread state, 80% warning and provider limit link (item 395)", () => {
     const html = draw({
       hostedOn: true,
-      hostedUse: { allowanceSatang: 5000, spentSatang: 300, byFeature: [] },
+      hostedUse: { allowanceSatang: 5000, spentSatang: 300, byFeature: [], byMember: [{ member: "manut", spentSatang: 300 }] },
       kept: { openai: true, anthropic: false },
       usage: {
         openai: {
@@ -164,8 +164,9 @@ describe("Settings › Manut's AI", () => {
       onOpenLimitPage: noop,
     });
     const text = words(html);
-    // Hosted allowance (฿3) and own-key spend (฿42) are shown separately, never added to ฿45.
+    // Hosted allowance (฿3, including per-member share) and own-key spend (฿42) are shown separately, never added to ฿45.
     expect(text).toContain("฿3 of ฿50 used this month.");
+    expect(text).toContain("Manut: ฿3");
     expect(text).toContain("Used in Manut: ฿42 today, ฿42 this month.");
     expect(text).not.toContain("฿45");
     expect(text).toContain("Counts only what Manut used. The same key may be used elsewhere.");

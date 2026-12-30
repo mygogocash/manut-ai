@@ -52,7 +52,7 @@ async function meter<T = Record<string, unknown>>(tenant: string, path: string, 
 
 async function reserve(tenant: string, feature: unknown, worstMillisatang: number, nowMs = NOW) {
   return meter<{ callId: string; error?: string }>(tenant, "/model/reserve",
-    { model: "claude-sonnet-5-5", feature, worstMillisatang, defaultCapSatang: 20_000, nowMs });
+    { model: "claude-sonnet-5-5", feature, member: "manut", worstMillisatang, defaultCapSatang: 20_000, nowMs });
 }
 
 type Totals = { spentMillisatang: number; ok: number; failed: number; unreadable: number; abandoned: number; features: FeatureShares };
@@ -107,11 +107,11 @@ describe("a caller without a feature", () => {
       .toEqual({ ok: false, status: 400, error: "invalid_request" });
     for (const feature of [undefined, "other", BEFORE_FEATURES, ""]) {
       const named = feature as unknown as ModelFeature;
-      expect(await callModel(bindings, tenant, named, request, { provider, now: () => NOW }), String(feature))
+      expect(await callModel(bindings, tenant, named, "manut", request, { provider, now: () => NOW }), String(feature))
         .toEqual({ ok: false, status: 400, error: "invalid_request" });
-      expect(await callModelNamed(bindings, tenant, named, request, { provider, now: () => NOW, requestKey: "no-feature-key-000001" }))
+      expect(await callModelNamed(bindings, tenant, named, "manut", request, { provider, now: () => NOW, requestKey: "no-feature-key-000001" }))
         .toEqual({ ok: false, status: 400, error: "invalid_request" });
-      expect(await streamModel(bindings, tenant, named, request, { provider, now: () => NOW }))
+      expect(await streamModel(bindings, tenant, named, "manut", request, { provider, now: () => NOW }))
         .toEqual({ ok: false, status: 400, error: "invalid_request" });
     }
     expect(provider.calls).toBe(0);
@@ -174,7 +174,7 @@ describe("a month's total by feature", () => {
   it("counts a call through the gateway in the feature its caller named", async () => {
     const tenant = fresh("gateway");
     for (const feature of ["manut_chat", "buddy_routine", "manut_chat"] as const) {
-      expect((await callModel(bindings, tenant, feature, request, { provider: scripted(), now: () => NOW })).ok).toBe(true);
+      expect((await callModel(bindings, tenant, feature, "manut", request, { provider: scripted(), now: () => NOW })).ok).toBe(true);
     }
     const totals = await addsUp(tenant);
     expect(Object.keys(totals.features).sort()).toEqual(["buddy_routine", "manut_chat"]);
@@ -255,7 +255,7 @@ describe("a month and its records from before features", () => {
 describe("the wipe", () => {
   it("takes the shares with the month and the records, and leaves no feature behind", async () => {
     const tenant = fresh("wipe");
-    expect((await callModel(bindings, tenant, "buddy_chat", request, { provider: scripted(), now: () => NOW })).ok).toBe(true);
+    expect((await callModel(bindings, tenant, "buddy_chat", "manut", request, { provider: scripted(), now: () => NOW })).ok).toBe(true);
     await reserve(tenant, "team_work", 1_000);
     expect(Object.keys((await usage(tenant)).totals.features)).toEqual(["buddy_chat"]);
 
