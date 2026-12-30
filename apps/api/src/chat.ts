@@ -75,6 +75,8 @@ import {
   MESSAGE_ID,
   PAGE_MAX,
   THREAD_ID,
+  THREAD_LIST_CURSOR,
+  THREADS_PAGE_MAX,
   TITLE_REFUSED,
   type KeptFile,
   type KeptMediaFile,
@@ -546,18 +548,39 @@ export function gatewayRefusal(result: Exclude<ModelCallResult, { ok: true }>): 
   return json(answer, status);
 }
 
-/// `GET /v1/chat/threads`: the shop's threads, newest first, each companion segment marked `companion: true`. There are at
-/// most 500 task threads and 10 segments, a few hundred bytes each, so there is no page. `GET /v1/chat/companion` (item
-/// 342a): the companion's live segment (`current`, null before the first message) and its earlier ones (`earlier`, newest
-/// first); it makes nothing.
+/// `GET /v1/chat/threads[?before=&limit=&includeCompanion=]`: the shop's threads, newest first, paged by recency cursor
+/// (`next`) with `orderRev` for cross-page move detection (item 383f). Page 1 includes all pinned task chats and companion
+/// segments (marked `companion: true`) unless `includeCompanion` is `"false"` or `"0"`. Omitting both `before` and `limit`
+/// returns up to 500 task chats in Phase 1 for non-paging clients. `GET /v1/chat/companion` (item 342a): the companion's
+/// live segment (`current`, null before the first message) and its earlier ones (`earlier`, newest first); it makes nothing.
 async function listThreads(request: Request, url: URL, env: ChatEnv, flags: ChatFlags, tenant: string, which: "threads" | "companion"):
   Promise<Response> {
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-  if (url.search !== "") return json({ error: "invalid_request" }, 400);
+  const query = new URLSearchParams({ tenant });
+  if (which === "companion") {
+    if (url.search !== "") return json({ error: "invalid_request" }, 400);
+  } else {
+    const names = [...url.searchParams.keys()];
+    const before = url.searchParams.get("before");
+    const limit = url.searchParams.get("limit");
+    const includeCompanion = url.searchParams.get("includeCompanion");
+    if (queryNamesSession(url) ||
+        names.some((name) => name !== "before" && name !== "limit" && name !== "includeCompanion") ||
+        new Set(names).size !== names.length ||
+        (before !== null && !THREAD_LIST_CURSOR.test(before)) ||
+        (limit !== null && (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > THREADS_PAGE_MAX)) ||
+        (includeCompanion !== null && includeCompanion !== "true" && includeCompanion !== "false" &&
+          includeCompanion !== "1" && includeCompanion !== "0")) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    if (before !== null) query.set("before", before);
+    if (limit !== null) query.set("limit", limit);
+    if (includeCompanion !== null) query.set("includeCompanion", includeCompanion);
+  }
   const shop = await shopOf(env, tenant);
   if (shop instanceof Response) return shop;
   if (!shop) return json({ error: "not_found" }, 404);
-  const response = await tenantCall(env, tenant, `/chat/${which}?tenant=${encodeURIComponent(tenant)}`).catch(() => null);
+  const response = await tenantCall(env, tenant, `/chat/${which}?${query.toString()}`).catch(() => null);
   if (!response?.ok) {
     await response?.body?.cancel();
     return json({ error: "chat_unavailable" }, 503);

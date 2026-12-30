@@ -465,7 +465,7 @@ describe("a request that goes on over more than one message", () => {
     expect(readAs).toEqual(readWith(["Write a midnight post, my key is ••••"], "The rainy day sale"));
     expect(goal).toBe("Write a midnight post, my key is ••••\nThe rainy day sale");
     expect(given).not.toContain(KEY);
-    const elsewhere = (await kept(one.shop.tenant)).filter(([key]) => !key.startsWith("chat-msg:") && !key.startsWith("chat-threads:"));
+    const elsewhere = (await kept(one.shop.tenant)).filter(([key]) => !key.startsWith("chat-msg:") && !key.startsWith("chat-threads:") && !key.startsWith("chat-thread:"));
     expect(JSON.stringify([elsewhere, await auditEntries(one.shop.tenant)])).not.toContain("midnight");
   });
 

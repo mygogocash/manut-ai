@@ -599,7 +599,7 @@ describe("the owner's words", () => {
       expect([...(await state.storage.list()).entries()]).toEqual([]);
       expect(await state.storage.getAlarm()).toBeNull();
     });
-    const chat = (key: string) => key.startsWith("chat-threads:") || key.startsWith("chat-msg:");
+    const chat = (key: string) => key.startsWith("chat-threads:") || key.startsWith("chat-thread:") || key.startsWith("chat-msg:");
     const records = await kept(one.shop.tenant);
     expect(JSON.stringify(records)).not.toContain(KEY);
     expect(records.filter(([key, value]) => chat(key) && JSON.stringify(value).includes("midnight"))).toHaveLength(2);
