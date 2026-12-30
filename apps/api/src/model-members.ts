@@ -1,8 +1,9 @@
 /// Who on the AI team made a model call (item 412; docs/model-gateway.md, "Spend by member"): either a member on the
 /// roster, a workspace character's id (`ch-...`), or `no_member` for a utility call no team member made (such as
 /// generating a chat's title or reading a routine's words). Routes determine the member in server code (in chat, from
-/// the verified active workspace character bound to the thread, or `manut`; in jobs, from the server-side task's
-/// `executorId`), never from a client-supplied `member` field, so a caller cannot shift a call's cost arbitrarily.
+/// the per-message `body.characterId` validated fail-closed against `/routines/team/characters`, or `manut`; in jobs,
+/// from the server-side task's `executorId`), never from a client-supplied `member` field, so a caller cannot shift
+/// a call's cost arbitrarily.
 ///
 /// The meter refuses a reservation whose member is not known (including `before_members` and any character id not on
 /// the workspace's team) before anything is held.
