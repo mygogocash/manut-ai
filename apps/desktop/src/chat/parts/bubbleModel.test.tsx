@@ -33,6 +33,8 @@ describe("safeModelName", () => {
     expect(safeModelName("anthropic/claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
     expect(safeModelName("openrouter/anthropic/claude-opus-5-5")).toBe("claude-opus-5-5");
     expect(safeModelName("ollama/llama3.2:8b")).toBe("llama3.2:8b");
+    expect(safeModelName("ollama/qwen2.5:1.5b")).toBe("qwen2.5:1.5b");
+    expect(safeModelName("ollama/qwen2.5:0.5b")).toBe("qwen2.5:0.5b");
   });
 
   it("fails closed on keys, accounts, org/user IDs, domains, host:port, IPs, prices, plans, prose, and localized labels", () => {
@@ -68,6 +70,8 @@ describe("safeModelName", () => {
       "api.internal.corp",
       "localhost:11434",
       "10.0.0.5:8080",
+      "host:8080",
+      "api.internal:8080/v1",
       "127.0.0.1",
       "gpt-5.4 $0.03",
       "0.03 EUR",
@@ -257,6 +261,21 @@ describe("resolveAnswerModel", () => {
     expect(
       resolveAnswerModel({ messageId: "a2", items: versions, last: true, cost: true, chatModel: "gpt-5.4", hasLiveTurn: true }),
     ).toBe("gpt-5.4");
+    // Fail closed when a newer turn's activity item already started after items[idx]
+    const withNewerActivity: ChatItem[] = [
+      { kind: "user", id: "u1", ts: 1, text: "Earlier" },
+      { kind: "assistant", id: "a1", ts: 2, text: "Earlier answer" },
+      { kind: "user", id: "u2", ts: 3, text: "Follow-up" },
+      {
+        kind: "activity",
+        id: "act2",
+        ts: 4,
+        turn: { id: "t2", startedAt: 4000, status: "", steps: [], skills: [], streaming: "" },
+      },
+    ];
+    expect(
+      resolveAnswerModel({ messageId: "a1", items: withNewerActivity, last: true, cost: true, chatModel: "gpt-5.4", hasLiveTurn: true }),
+    ).toBeNull();
   });
 
   it("rejects unsafe model values even when passed via prop or turn call", () => {
@@ -379,6 +398,77 @@ describe("Bubble live store subscription for model attribution", () => {
         current: { model: "claude-opus-5-5", provider: "anthropic", reasoning: "" },
         change: { model: "claude-opus-5-5" },
       });
+    });
+    expect(host.querySelector('[data-testid="answer-model"]')).toBeNull();
+  });
+
+  it("never leaks current chat.model onto a history-loaded answer when a follow-up turn starts, interrupts, or errors without replying", () => {
+    const store = getStore();
+    const now = Date.now();
+    const histItem = { kind: "assistant" as const, id: "hist-a1", text: "Yesterday's reply." };
+
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+
+    for (const outcome of ["interrupted", "error"] as const) {
+      const bot = `history-leak-${outcome}-test`;
+      store.dispatch({
+        type: "chat.opened",
+        bot,
+        now,
+        res: {
+          messages: [
+            { id: "hist-u1", role: "user", text: "Yesterday", ts: now / 1000 - 3600 },
+            { id: "hist-a1", role: "assistant", text: "Yesterday's reply.", ts: now / 1000 - 3500 },
+          ],
+          model: "gpt-5.4",
+          provider: "openai",
+          reasoning: "",
+          session_id: `s-${outcome}`,
+          running: false,
+        },
+      });
+
+      act(() => {
+        root.render(<Bubble item={histItem} bot={bot} last cost />);
+      });
+      // Reopened history with no live turn -> no badge
+      expect(host.querySelector('[data-testid="answer-model"]')).toBeNull();
+
+      // User starts a follow-up turn (active turn with activity appended after hist-a1) -> hist-a1 MUST stay unbadged
+      act(() => {
+        store.dispatch({ type: "event", ev: { event: "turn.start", bot, turn_id: `turn-follow-${outcome}` }, now: now + 10 });
+      });
+      expect(host.querySelector('[data-testid="answer-model"]')).toBeNull();
+
+      // Follow-up turn stops or errors without an assistant reply -> hist-a1 MUST STILL stay unbadged
+      act(() => {
+        store.dispatch({ type: "event", ev: { event: "turn.end", bot, outcome }, now: now + 20 });
+      });
+      expect(host.querySelector('[data-testid="answer-model"]')).toBeNull();
+    }
+
+    // Reopened history while a turn is already running (running: true) -> hist-a1 MUST stay unbadged
+    const runningBot = "history-leak-running-open-test";
+    store.dispatch({
+      type: "chat.opened",
+      bot: runningBot,
+      now,
+      res: {
+        messages: [
+          { id: "hist-u1", role: "user", text: "Yesterday", ts: now / 1000 - 3600 },
+          { id: "hist-a1", role: "assistant", text: "Yesterday's reply.", ts: now / 1000 - 3500 },
+        ],
+        model: "gpt-5.4",
+        provider: "openai",
+        reasoning: "",
+        session_id: "s-running",
+        running: true,
+      },
+    });
+    act(() => {
+      root.render(<Bubble item={histItem} bot={runningBot} last cost />);
     });
     expect(host.querySelector('[data-testid="answer-model"]')).toBeNull();
   });
