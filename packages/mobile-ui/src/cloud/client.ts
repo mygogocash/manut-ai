@@ -213,8 +213,8 @@ export interface CloudClient {
   decide(input: { workspace: string; requestId: string; optionId: string; seenRevision: number }): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/approvals/{requestId}/pass-on` with exactly `{ shop, note }`: a helper hands an owner-only request on with a note, deciding nothing. */
   passOn(input: { workspace: string; requestId: string; note: string }): Promise<CloudResult<CloudAnswer>>;
-  /** `GET /v1/web/chat/threads?shop=` (owner only): the workspace's conversations, as `approvals`. Item 341e. */
-  threads(workspace: string): Promise<CloudResult<CloudAnswer>>;
+  /** `GET /v1/web/chat/threads?shop=[&before=&limit=]` (owner only): the workspace's conversations, as `approvals`. Item 341e / 383f. */
+  threads(workspace: string, page?: { before?: string; limit?: number }): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/chat/threads/{id}?shop=[&before=&limit=]` (owner only): a page of one conversation, as `approvals`. */
   thread(workspace: string, id: string, page?: { before?: string; limit?: number }): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/chat/companion?shop=` (owner only): the lifelong conversation's segments, as `approvals`. */
@@ -581,7 +581,16 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         body: { shop: input.workspace, note: input.note },
       }),
 
-    threads: (workspace) => answer({ method: "GET", path: "/v1/web/chat/threads", query: { shop: workspace } }),
+    threads: (workspace, page) =>
+      answer({
+        method: "GET",
+        path: "/v1/web/chat/threads",
+        query: {
+          shop: workspace,
+          ...(page?.before === undefined ? {} : { before: page.before }),
+          ...(page?.limit === undefined ? {} : { limit: String(page.limit) }),
+        },
+      }),
 
     thread: (workspace, id, page) =>
       answer({

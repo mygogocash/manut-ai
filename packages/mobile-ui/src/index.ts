@@ -62,8 +62,8 @@ export {
 export { scopedAskKey, useCloudNeeds, type CloudAnswered, type CloudNeedsInput, type CloudNeedsState } from "./cloud/useCloudNeeds";
 export { appStringsFrom, PhoneManutThread, type PhoneManutThreadProps } from "./cloud/PhoneManutThread";
 export {
-  companionApi, endsSession, FEED_KINDS, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPageOf, threadPresenceOf,
-  type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage, type ThreadPresence,
+  companionApi, endsSession, FEED_KINDS, feedOf, feedSentence, fetchNextCloudThreadsPage, MAX_HEAD_RECONCILE_PAGES, MAX_HEAD_RECONCILE_RETRIES, mergeCloudThreads, readAnswer, taskThreadsOf, taskThreadsPageOf, THREAD_LIST_CURSOR, THREADS_PAGE_SIZE, threadPageOf, threadPresenceOf,
+  type CloudMessage, type CloudThread, type CloudThreadsPage, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage, type ThreadPresence,
 } from "./cloud/reads";
 export {
   CLOUD_SEARCH_MAX_HITS, CLOUD_SEARCH_MAX_SNIPPET, CLOUD_SEARCH_SCOPES, cloudSearchOf, readCloudSearch, readCloudSearchAnswer,

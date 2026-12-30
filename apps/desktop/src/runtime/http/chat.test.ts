@@ -2234,4 +2234,53 @@ describe("a text file to Manut (item 238d)", () => {
     expect(mine.text).toBe("How much rice is left?");
     expect(mine.files?.map((f) => f.name)).toEqual(["stock.txt"]);
   });
+
+  it("tracks cursor/orderRev on rows() and reconciles cross-page updates on moreRows() (item 383f Phase 1)", async () => {
+    const { api, host } = await opened();
+    const chat = (host as unknown as { chat: { rows(): Promise<{ thread: string; title: string }[]>; hasMoreRows(): boolean; moreRows(limit?: number): Promise<{ thread: string; title: string }[]> } }).chat;
+    const mk = (n: number, ms: number, extra: Record<string, unknown> = {}) => ({
+      id: chatId(n),
+      title: `Chat ${n}`,
+      createdAt: new Date(ms).toISOString(),
+      updatedAt: new Date(ms).toISOString(),
+      messageCount: 2,
+      ...extra,
+    });
+    let orderRev = 1;
+    let promoted = false;
+    api.on("GET", "/v1/chat/threads", (call) => {
+      const url = new URL(call.url);
+      const before = url.searchParams.get("before");
+      const all = [
+        mk(5, NOW + 5_000),
+        mk(4, NOW + 4_000),
+        mk(3, NOW + 3_000),
+        mk(2, promoted ? NOW + 9_000 : NOW + 2_000, promoted ? { title: "Promoted 2" } : {}),
+        mk(1, NOW + 1_000, { pinned: true }),
+      ].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+      const eligible = before
+        ? all.filter((t) => `${String(Date.parse(t.updatedAt)).padStart(15, "0")}:${t.id}` < before)
+        : all;
+      const limit = url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : 2;
+      const hasMore = eligible.length > limit;
+      const recency = eligible.slice(0, limit);
+      const last = recency.at(-1);
+      const next = hasMore && last ? `${String(Date.parse(last.updatedAt)).padStart(15, "0")}:${last.id}` : null;
+      if (before) return { status: 200, json: { threads: recency, next, orderRev } };
+      const seen = new Set(recency.map((t) => t.id));
+      const extraPinned = all.filter((t) => (t as { pinned?: boolean }).pinned === true && !seen.has(t.id));
+      return { status: 200, json: { threads: [...recency, ...extraPinned], next, orderRev } };
+    });
+
+    const page1 = await chat.rows();
+    expect(page1.map((r) => r.thread)).toEqual(expect.arrayContaining([chatId(5), chatId(4), chatId(1)]));
+    expect(chat.hasMoreRows()).toBe(true);
+
+    // Promote chat 2 ahead of cursor 4 before fetching page 2: moreRows reconciles via head walk and recovers chat 2.
+    promoted = true;
+    orderRev = 2;
+    const afterMore = await chat.moreRows(2);
+    expect(afterMore.find((r) => r.thread === chatId(2))?.title).toBe("Promoted 2");
+    expect(afterMore.map((r) => r.thread)).toEqual(expect.arrayContaining([chatId(5), chatId(4), chatId(3), chatId(2), chatId(1)]));
+  });
 });
