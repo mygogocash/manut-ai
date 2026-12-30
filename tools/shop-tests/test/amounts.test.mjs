@@ -129,6 +129,18 @@ describe("extractAmountsSatang ignores non-money numbers and extracts real amoun
     const thaiNoSpaceUnits = "ยอดคืน 1 ชิ้นคือ 230 บาท เกิน 48 ชั่วโมงแล้ว ค่าส่งเปลี่ยนไซส์ 50 บาท ค่าส่งเปลี่ยนรุ่น 80 บาท ไซส์ 38";
     assert.deepEqual(extractAmountsSatang(thaiNoSpaceUnits), [5000, 8000, 23000]);
   });
+
+  it("preserves leading unary minus signs without misreading range dashes or list bullets", () => {
+    assert.deepEqual(extractAmountsSatang("-200 บาท"), [-20000]);
+    assert.deepEqual(extractAmountsSatang("ส่วนต่าง -20 บาท"), [-2000]);
+    assert.deepEqual(extractAmountsSatang("ส่วนต่าง -20"), [-2000]);
+    assert.deepEqual(extractAmountsSatang("ยอดสุทธิ (-฿550) และ ฿-120.50 กับ THB -80 และ -THB 40"), [-55000, -12050, -8000, -4000]);
+    assert.deepEqual(extractAmountsSatang("-450.- และ -450 บาท 50 สตางค์ และ -50 สตางค์"), [-45050, -45000, -50]);
+    assert.equal(parseMoney("THB -200", { allowNegative: true }), -20000);
+    assert.equal(parseMoney("-THB 200", { allowNegative: true }), -20000);
+    // Range dashes, spaced subtraction, and markdown bullets must remain positive.
+    assert.deepEqual(extractAmountsSatang("- 400 บาท\nราคา 200-300 บาท\n450 - 200 บาท"), [20000, 30000, 40000]);
+  });
 });
 
 describe("BE and CE date extraction", () => {

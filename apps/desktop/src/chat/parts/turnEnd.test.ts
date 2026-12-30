@@ -157,9 +157,10 @@ describe("turnEnds", () => {
     });
 
     it("is not offered for a message that cannot be one plain turn again", () => {
-      for (const over of [{ error: "offline" }, { wait: "queued" }, { held: true }, { steered: true }, { steerUnknown: true }, { files: [{ name: "a.png" }] }]) {
+      for (const over of [{ error: "offline" }, { wait: "queued" }, { held: true }, { steered: true }, { steerUnknown: true }, { files: [{ name: "a.png" }] }, { kept: [{ name: "a.png" }] }]) {
         expect(turnEnds([user("u1", "hi", over), run("t1", "error")]).get("act-t1"), JSON.stringify(over)).not.toHaveProperty("retry");
       }
+      expect(turnEnds([user("u1", "hi", { kept: [] }), run("t1", "error")]).get("act-t1")?.retry).toBe("hi");
       expect(turnEnds([user("u1", "  "), run("t1", "error")]).get("act-t1")).not.toHaveProperty("retry");
     });
   });

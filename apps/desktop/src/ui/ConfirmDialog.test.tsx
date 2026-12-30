@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // ConfirmDialog leave behavior and immediate focus/keyboard release (M1: Things that leave).
 import { act } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -149,6 +150,42 @@ describe("ConfirmDialog leaving and focus release", () => {
       q("demo-confirm")!.click();
     });
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles Escape synchronously as soon as a fading dialog reopens without waiting for passive effects", () => {
+    const onCancel = vi.fn();
+    const onConfirm = vi.fn();
+    opener.focus();
+    renderDialog(true, onCancel, onConfirm);
+    renderDialog(false, onCancel, onConfirm);
+    expect(q("demo-dlg-leaving")).not.toBeNull();
+
+    // Commit reopen synchronously via flushSync (before passive useEffect flushes) and press Escape immediately.
+    flushSync(() => {
+      root.render(
+        <ConfirmDialog
+          open={true}
+          title="Delete item?"
+          testId="demo-dlg"
+          onCancel={onCancel}
+          buttons={(primary) => (
+            <>
+              <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={onCancel} data-testid="demo-cancel">
+                Cancel
+              </button>
+              <button type="button" className="upd-dlg-btn" onClick={onConfirm} data-testid="demo-confirm">
+                Confirm
+              </button>
+            </>
+          )}
+        >
+          <p>Cannot be undone.</p>
+        </ConfirmDialog>,
+      );
+    });
+    expect(q("demo-dlg")).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it("unmounts immediately with no leaving state under prefers-reduced-motion: reduce", () => {

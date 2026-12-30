@@ -16,6 +16,7 @@ import {
   DEFAULT_ROOT,
   checkBorders,
   extractImportSpecifiers,
+  findModelApiHosts,
   formatReport,
   isTestOrFixture,
   loadExceptions,
@@ -60,8 +61,9 @@ describe("borders helpers", () => {
     ].join("\n");
     const strippedJs = stripComments(js, ".ts");
     assert.doesNotMatch(strippedJs, /line comment|daily_summary|block comment/);
-    assert.match(strippedJs, /https:\/\/api\.openai\.com\/v1\/chat\/completions/);
-    assert.match(strippedJs, /https:\/\/api\.anthropic\.com\/v1\/messages/);
+    assert.deepEqual(findModelApiHosts(strippedJs), ["api.anthropic.com", "api.openai.com"]);
+    assert.match(strippedJs, /^const u = "[^"]+\/v1\/chat\/completions";$/m);
+    assert.match(strippedJs, /^const afterRegex = "[^"]+\/v1\/messages";$/m);
     assert.match(strippedJs, /not comment/);
 
     const rs = [
@@ -74,9 +76,7 @@ describe("borders helpers", () => {
     ].join("\n");
     const strippedRs = stripComments(rs, ".rs");
     assert.doesNotMatch(strippedRs, /rust comment|nested/);
-    assert.match(strippedRs, /api\.anthropic\.com\/v1\/messages/);
-    assert.match(strippedRs, /api\.deepseek\.com\/v1/);
-    assert.match(strippedRs, /api\.openai\.com\/v1\/models/);
+    assert.deepEqual(findModelApiHosts(strippedRs), ["api.anthropic.com", "api.deepseek.com", "api.openai.com"]);
 
     const swift = [
       'let raw = #"/*"#',
@@ -85,19 +85,15 @@ describe("borders helpers", () => {
       "/* strip https://api.deepseek.com/v1 */",
     ].join("\n");
     const strippedSwift = stripComments(swift, ".swift");
-    assert.match(strippedSwift, /api\.openai\.com\/v1\/models/);
-    assert.match(strippedSwift, /api\.anthropic\.com\/v1/);
-    assert.doesNotMatch(strippedSwift, /api\.deepseek\.com/);
+    assert.deepEqual(findModelApiHosts(strippedSwift), ["api.anthropic.com", "api.openai.com"]);
 
     const py = 'doc = """# https://api.openai.com/v1"""\n# strip api.anthropic.com\n';
     const strippedPy = stripComments(py, ".py");
-    assert.match(strippedPy, /api\.openai\.com\/v1/);
-    assert.doesNotMatch(strippedPy, /api\.anthropic\.com/);
+    assert.deepEqual(findModelApiHosts(strippedPy), ["api.openai.com"]);
 
     const yaml = "note: don't touch this\nhost: api.openai.com # strip api.anthropic.com\n";
     const strippedYaml = stripComments(yaml, ".yaml");
-    assert.match(strippedYaml, /api\.openai\.com/);
-    assert.doesNotMatch(strippedYaml, /api\.anthropic\.com/);
+    assert.deepEqual(findModelApiHosts(strippedYaml), ["api.openai.com"]);
   });
 
   it("extracts static, side-effect, re-export, dynamic import/require (incl. backticks & options), URL, and glob specifiers", () => {
@@ -380,6 +376,12 @@ describe("stale exceptions and fail-closed validation", () => {
       symlinkSync(join(dir, "apps/api/src/a.ts"), join(dir, "apps/api/src/link.ts"));
       assert.throws(() => checkBorders(dir, EMPTY_EXCEPTIONS), /symlink/);
     });
+
+    withFixture({ "real-exc.json": JSON.stringify(EMPTY_EXCEPTIONS) }, (dir) => {
+      const link = join(dir, "link-exc.json");
+      symlinkSync(join(dir, "real-exc.json"), link);
+      assert.throws(() => loadExceptions(link), /symlink/);
+    });
   });
 });
 
@@ -387,7 +389,8 @@ describe("this repository (alpha)", () => {
   it("keeps fixed model API homes and the shop-jobs register live so the patterns stay grounded", () => {
     for (const file of ALLOWED_MODEL_API_FILES) {
       const text = readFileSync(join(DEFAULT_ROOT, file), "utf8");
-      assert.match(text, /api\.(?:anthropic|openai)\.com/, `${file} must still match the model API host pattern`);
+      const hosts = new Set(findModelApiHosts(text));
+      assert.ok(hosts.has("api.anthropic.com") || hosts.has("api.openai.com"), `${file} must still match the model API host pattern`);
     }
     for (const file of ALLOWED_SHOP_JOB_REGISTER_FILES) {
       const text = readFileSync(join(DEFAULT_ROOT, file), "utf8");

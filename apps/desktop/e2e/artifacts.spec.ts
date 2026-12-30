@@ -90,7 +90,9 @@ test("lists what the team made, filters it, opens one beside the list, copies it
   await page.getByTestId("made-copy").click();
   await expect(page.getByTestId("made-copy")).toHaveText("Copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Package\tWhat it has\tPrice (฿)\nLogo\t3 ideas, 2 rounds of changes\t18,500");
-  // Esc closes the canvas and gives focus back to the item's row
+  // First Esc steps out to the panel root while keeping it open; second Esc closes the canvas and restores focus to the row
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("made-canvas")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("made-canvas")).toHaveCount(0);
   await expect(page.getByTestId("made-item")).toBeFocused();

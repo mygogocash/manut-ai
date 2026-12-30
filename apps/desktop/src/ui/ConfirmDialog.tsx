@@ -3,10 +3,12 @@
 // in place over Leave (`--move-fade-out`, 150 ms) while inert and click-through, and focus plus Tab/Escape release immediately as
 // the fade begins. The Update button's own confirm (sidebar/UpdateConfirm.tsx) draws the same classes; this one is for a card
 // whose words and buttons are its caller's (the terminal helper's quit card and its Stop everything, item 153f).
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { composing } from "../lib/ime";
 import { useLeaving } from "./leave";
+
+const useIsoLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
 // A radio group is one stop for Tab, at its chosen radio, so only that one counts among the dialog's first and last.
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]):not([type='radio']), input[type='radio']:checked:not([disabled]), [tabindex]:not([tabindex='-1'])";
@@ -30,7 +32,8 @@ export function useDialogFocus(
   useEffect(() => {
     if (!active) return;
     // What held focus is read once as the dialog opens, and given focus back as soon as `active` turns false or the dialog
-    // unmounts so a keyboard user is never trapped for the duration of a fade-out.
+    // unmounts so a keyboard user is never trapped for the duration of a fade-out. Runs in a passive effect so cleanup
+    // restores focus after React's commit-time selection restoration, even when the dialog stays mounted to fade out.
     const boxEl = box.current;
     const held = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const before = held === document.body ? null : held;
@@ -55,11 +58,21 @@ export function useDialogFocus(
 
   useEffect(() => {
     if (!active) return;
-    // keep the focus inside while it is open, and take Esc and Tab at the document so they work after a click on the text
+    // keep the focus inside while it is open
     const onFocus = (e: FocusEvent) => {
       if (!activeRef.current) return;
       if (box.current && !box.current.contains(e.target as Node)) first.current?.focus();
     };
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("focusin", onFocus);
+    };
+  }, [active, box, first]);
+
+  useIsoLayoutEffect(() => {
+    if (!active) return;
+    // Take Esc and Tab synchronously before paint so reopening a dialog while its previous fade is still mounted never
+    // leaves a frame where Escape passes through unheard.
     const onKey = (e: KeyboardEvent) => {
       if (!activeRef.current) return;
       if (e.key === "Escape") {
@@ -86,13 +99,11 @@ export function useDialogFocus(
         head.focus();
       }
     };
-    document.addEventListener("focusin", onFocus);
     document.addEventListener("keydown", onKey, true);
     return () => {
-      document.removeEventListener("focusin", onFocus);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [active, box, first]);
+  }, [active, box]);
 }
 
 export interface ConfirmDialogProps {

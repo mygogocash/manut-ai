@@ -22,7 +22,7 @@ export const computer = {
   "computer.how": "Open shows the pane of System Settings › Privacy & Security where you turn Manut AI on: Accessibility (Device Control and Data Access on macOS 27) and Screen & System Audio Recording. Nothing is turned on from here. When you come back, this page reads again.",
   "computer.newChats": "Chats with Manut or Kit through Claude Code that start after Accessibility is on can use the computer.",
   "computer.bounds": "What your agent may do",
-  "computer.looks": "Look: only at the apps you allow, chat by chat. The first look at an app asks you on a card, and that yes lasts until the chat ends. Other apps' window titles are not shown.",
+  "computer.looks": "Look: only at the apps you allow, chat by chat. The first look at an app asks you on a card, and that yes lasts until the chat ends, for 24 hours at most; after 2 hours without use it asks again. Other apps' window titles are not shown.",
   "computer.acts": "Act: every click, typing, key press or menu choice asks you first on a card that says what and where, with the exact text, and runs once. Never several under one yes, and nothing while the screen is locked.",
   "computer.never": "Never: Manut AI's own windows and its pages in any browser, System Settings, Keychain Access and Passwords, the parts of macOS that are not apps you open (its password, Touch ID and permission prompts, alerts and helpers), and what a password field holds.",
   "computer.unsigned": "This copy of Manut AI is not signed with a Developer ID, so macOS forgets both permissions after each update. After updating, turn Manut AI off and on again in each pane.",
@@ -50,7 +50,7 @@ export const computer = {
   "computer.ask.appendText": "Add: {text}",
   "computer.ask.replaceText": "Replace with: {text}",
   "computer.ask.replaceRichNote": "Bold, colours and links in it are lost.",
-  "computer.ask.lookNote": "It may read the text and controls of {app}'s windows and take their picture until this chat ends. Never what a password field holds.",
+  "computer.ask.lookNote": "It may read the text and controls of {app}'s windows and take their picture until this chat ends, for 24 hours at most. After 2 hours without use it asks again. Never what a password field holds.",
   // running bar for stop, take over and redirect (item 407, src/computer/ComputerRunBar.tsx)
   "computer.bar.region": "Computer use status",
   "computer.bar.working": "Working on this Mac",

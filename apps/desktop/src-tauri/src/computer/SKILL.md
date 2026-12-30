@@ -17,7 +17,8 @@ files, git, HTTP, an existing CLI) whenever it can complete the task.
 ## The person decides
 
 - Looking at an app asks the person the first time in each chat ("Let the agent look at TextEdit in this chat?").
-  After their yes you may look at that app again in this chat without asking.
+  After their yes you may look at that app again in this chat until the chat ends, for 24 hours at most; after 2 hours
+  without use it asks again.
 - Every action (`click`, `click_at`, `set_value`, `type_text`, `press_key`, `scroll`, `choose_menu_item`) shows the
   person a card that says exactly what will happen and where, and runs only after their Allow once, once. One call is
   one action: there is no way to send several under one yes, so do not try to combine them.
@@ -133,7 +134,9 @@ went to the address bar. Web pages' text fields may not take the text the way na
 ## When something fails
 
 - "No running app with a window is called ...": call `list_windows` and use the bundle identifier it gives.
-- "has not let this chat look at": the person said no, or a rule in their settings skipped the card. Ask them.
+- "has not let this chat look at": the person said no, their look permission ended (after 2 hours without use or 24
+  hours total), or a rule in their settings skipped the card. Call `get_app_state` again if the permission ended, or ask
+  the person if they said no.
 - "Manut AI has no yes from the person for this action": the action did not run. Ask for it again only if the person
   wants it.
 - "stopped by the person": the person pressed Esc twice, Stop on the running bar, or the chat's Stop. Stop immediately

@@ -28,7 +28,7 @@ import {
   type ModelSpec,
 } from "@manut/model-catalog";
 import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
-import { t } from "../i18n";
+import { DICT, LANGS, t } from "../i18n";
 import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice } from "./mock/buddy";
 import type { AgentCommand } from "../chat/parts/commands";
 import { clearKeyLimitNotice, reportKeyLimitStop, reportKeyLimitWarning } from "../chat/keyLimit/keyLimitState";
@@ -453,6 +453,9 @@ export function failureSaid(
 /** The most of a conversation sent with each message, counted in bytes as JSON writes them, newest kept. The shell refuses a
  *  request over 200 KB, and 150 KB leaves room for the system prompt and the JSON around the lines. */
 export const SEND_BYTES = 150_000;
+/** Maximum number of prior context messages included in each own-key turn, matching `MAX_CONTEXT_MESSAGES` in
+ *  `localChatLog.ts`. */
+export const SEND_MAX_MESSAGES = 100;
 const encoder = new TextEncoder();
 /** The bytes `text` takes inside a JSON string: a control character is six of them, so counting characters is not enough. */
 function jsonBytes(text: string): number {
@@ -473,25 +476,155 @@ function trimUtf8Bytes(text: string, maxBytes: number): string {
   return out;
 }
 
-/** The conversation to send: what was said before, newest kept within `SEND_BYTES`, then the new message. It starts with the
- *  person, as providers expect. */
-export function linesFor(before: readonly BuddyLine[], text: string): BuddyLine[] {
-  const kept: BuddyLine[] = [];
-  let size = jsonBytes(text);
-  for (const l of [...before].reverse()) {
+/** Selects the newest non-empty lines from `before` that fit within both `maxMessages` (`SEND_MAX_MESSAGES`) and
+ *  `SEND_BYTES` alongside `nextBytes`, aligned so the kept window begins with a `"user"` line (as providers expect).
+ *  Shared by `linesFor` and `ownKeyWindowCutoffId` so the timeline boundary divider and actual own-key send budget
+ *  enforce the same message-count and byte caps. */
+function selectKeptWindow<T extends BuddyLine>(
+  before: readonly T[],
+  nextBytes: number,
+  maxMessages: number = SEND_MAX_MESSAGES,
+): { kept: T[]; droppedByBudget: boolean } {
+  const kept: T[] = [];
+  let size = nextBytes;
+  let droppedByBudget = false;
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    const l = before[i];
     if (!l.text.trim()) continue;
+    if (kept.length >= maxMessages) {
+      droppedByBudget = true;
+      break;
+    }
     const bytes = jsonBytes(l.text);
-    if (size + bytes > SEND_BYTES) break;
-    kept.unshift({ role: l.role, text: l.text });
+    if (size + bytes > SEND_BYTES) {
+      droppedByBudget = true;
+      break;
+    }
+    kept.unshift(l);
     size += bytes;
   }
   while (kept.length && kept[0].role !== "user") kept.shift();
+  return { kept, droppedByBudget };
+}
+
+/** True when an assistant line matches one of the built-in own-key privacy-cancellation or refusal notices that
+ *  `KeyBuddy.send` emits with `omitFromHistory: true`, causing `localChatLog.beforeLines()` to omit the turn. */
+export function isOmittedOwnKeyReply(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  for (const l of LANGS) {
+    const dict = DICT[l];
+    if (!dict) continue;
+    if (trimmed === dict["bai.pii.cancelled"]) return true;
+    const declined = dict["bai.err.declined"];
+    const slot = declined.indexOf("{provider}");
+    if (slot >= 0) {
+      const prefix = declined.slice(0, slot);
+      const suffix = declined.slice(slot + "{provider}".length);
+      if (trimmed.startsWith(prefix) && trimmed.endsWith(suffix)) {
+        const mid = trimmed.slice(prefix.length, trimmed.length - suffix.length);
+        if (mid.length > 0 && !mid.includes("\n")) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** One identifiable conversation line for computing where the own-key send window begins. */
+export interface OwnKeyWindowLine extends BuddyLine {
+  id: string;
+  /** True when this row belongs to a failed or omitted turn excluded from `localChatLog.beforeLines()`. */
+  excluded?: boolean;
+}
+
+/** Filters chronological timeline lines to the completed turns `localChatLog.beforeLines()` sends as model context:
+ *  skips `seed-*` greetings and leading non-user rows, groups consecutive assistant answers after each user row,
+ *  and excludes an entire turn when it has no non-empty assistant answer, any row is flagged `excluded`, or any
+ *  assistant reply is an omitted own-key notice (declined / PII-cancelled). */
+function buildOwnKeyContextLines<T extends OwnKeyWindowLine>(rows: readonly T[]): T[] {
+  const out: T[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const row = rows[i];
+    if (row.id.startsWith("seed-") || row.role !== "user") {
+      i += 1;
+      continue;
+    }
+    const answers: T[] = [];
+    let j = i + 1;
+    while (j < rows.length && rows[j].role === "assistant") {
+      if (!rows[j].id.startsWith("seed-")) answers.push(rows[j]);
+      j += 1;
+    }
+    const nonBlankAnswers = answers.filter((a) => a.text.trim().length > 0);
+    const turnExcluded =
+      Boolean(row.excluded) ||
+      !row.text.trim() ||
+      answers.some((a) => Boolean(a.excluded) || isOmittedOwnKeyReply(a.text));
+    if (!turnExcluded && nonBlankAnswers.length > 0) {
+      out.push(row);
+      for (const a of nonBlankAnswers) out.push(a);
+    }
+    i = j;
+  }
+  return out;
+}
+
+/** Returns the exact id of the first kept message when one or more earlier completed turns would be excluded by
+ *  `SEND_MAX_MESSAGES` or `SEND_BYTES` on the next own-key send, or `null` when nothing is dropped (or no kept
+ *  message remains after leading-user alignment). Mirrors `localChatLog.beforeLines()` turn filtering (`seed-*`,
+ *  unanswered, failed, and omitted declined/PII-cancelled turns). */
+export function ownKeyWindowCutoffId(lines: readonly OwnKeyWindowLine[], nextText = ""): string | null {
+  const eligible = buildOwnKeyContextLines(lines);
+  const { kept, droppedByBudget } = selectKeptWindow(eligible, jsonBytes(nextText));
+  if (!droppedByBudget || kept.length === 0) return null;
+  return kept[0].id;
+}
+
+const NON_OWN_KEY_PROVIDERS = new Set([
+  "claude",
+  "claude-code",
+  "codex",
+  "openai-codex",
+  "omo",
+  "pi",
+  "omp",
+  "grok",
+  "cursor",
+  "antigravity",
+  "dsh",
+  "sample",
+  "manut",
+  "practice",
+]);
+const CUSTOM_CONNECTION_ID_RE = /^[a-z][a-z0-9_-]{0,63}$/;
+const SEGMENTED_CONNECTION_ID_RE = /^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+$/;
+
+/** True when `provider` names an own-key / local-keyless KeyBuddy road (a catalog provider id, a valid custom
+ *  connection id such as `"work-ant"` or `"conn-work-openai"`, or an explicitly configured `knownConnectionId`),
+ *  and false for coding agents, hosted allowance, sample mode, single-word test stubs, or empty values. */
+export function isOwnKeyProvider(
+  provider: string | undefined,
+  catalog: Catalog = CATALOG,
+  knownConnectionId?: string,
+): boolean {
+  if (!provider || NON_OWN_KEY_PROVIDERS.has(provider)) return false;
+  if (findProvider(provider, catalog)) return true;
+  if (!CUSTOM_CONNECTION_ID_RE.test(provider)) return false;
+  if (knownConnectionId && provider === knownConnectionId) return true;
+  return SEGMENTED_CONNECTION_ID_RE.test(provider);
+}
+
+/** The conversation to send: what was said before, newest kept within `SEND_BYTES`, then the new message. It starts with the
+ *  person, as providers expect. */
+export function linesFor(before: readonly BuddyLine[], text: string): BuddyLine[] {
+  const { kept } = selectKeptWindow(before, jsonBytes(text));
   // two lines of the same role in a row are joined, since Anthropic refuses them
   const merged: BuddyLine[] = [];
   for (const l of [...kept, { role: "user" as const, text }]) {
     const last = merged[merged.length - 1];
     if (last && last.role === l.role) last.text = `${last.text}\n\n${l.text}`;
-    else merged.push({ ...l });
+    else merged.push({ role: l.role, text: l.text });
   }
   return merged;
 }

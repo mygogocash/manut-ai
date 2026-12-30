@@ -182,6 +182,77 @@ pub enum SchemaNumber {
     Float(f64),
 }
 
+/// Formats a finite `f64` identically to ECMAScript `Number::toString` / RFC 8785 (JCS) so
+/// `model_tool_json` and `service_tool_chars` match TypeScript's `JSON.stringify` for every finite float.
+fn canonical_f64(v: f64) -> String {
+    debug_assert!(v.is_finite());
+    if v == 0.0 {
+        return "0".to_owned();
+    }
+    let neg = v.is_sign_negative();
+    let raw = serde_json::to_string(&v.abs()).expect("finite f64 serializes");
+    let (mantissa, exp_part) = match raw.find(['e', 'E']) {
+        Some(idx) => (
+            &raw[..idx],
+            raw[idx + 1..].parse::<i32>().expect("valid exponent"),
+        ),
+        None => (raw.as_str(), 0i32),
+    };
+    let (int_part, frac_part) = match mantissa.find('.') {
+        Some(dot) => (&mantissa[..dot], &mantissa[dot + 1..]),
+        None => (mantissa, ""),
+    };
+    let mut digits = String::with_capacity(int_part.len() + frac_part.len());
+    digits.push_str(int_part);
+    digits.push_str(frac_part);
+    let trimmed_start = digits.trim_start_matches('0');
+    let s = trimmed_start.trim_end_matches('0');
+    let trailing_zeros = (trimmed_start.len() - s.len()) as i32;
+    let k = s.len() as i32;
+    let n = exp_part - (frac_part.len() as i32) + trailing_zeros + k;
+
+    let mut out = String::new();
+    if neg {
+        out.push('-');
+    }
+    if k <= n && n <= 21 {
+        out.push_str(s);
+        for _ in 0..(n - k) {
+            out.push('0');
+        }
+    } else if 0 < n && n <= 21 {
+        let split = n as usize;
+        out.push_str(&s[..split]);
+        out.push('.');
+        out.push_str(&s[split..]);
+    } else if -6 < n && n <= 0 {
+        out.push_str("0.");
+        for _ in 0..(-n) {
+            out.push('0');
+        }
+        out.push_str(s);
+    } else if k == 1 {
+        out.push_str(s);
+        out.push('e');
+        let e = n - 1;
+        if e >= 0 {
+            out.push('+');
+        }
+        out.push_str(&e.to_string());
+    } else {
+        out.push_str(&s[..1]);
+        out.push('.');
+        out.push_str(&s[1..]);
+        out.push('e');
+        let e = n - 1;
+        if e >= 0 {
+            out.push('+');
+        }
+        out.push_str(&e.to_string());
+    }
+    out
+}
+
 impl SchemaNumber {
     fn as_f64(&self) -> f64 {
         match *self {
@@ -193,15 +264,7 @@ impl SchemaNumber {
     fn canonical_json(&self) -> String {
         match *self {
             Self::Int(v) => v.to_string(),
-            Self::Float(v) => {
-                if v == 0.0 {
-                    "0".to_owned()
-                } else if v.fract() == 0.0 && v.abs() <= MAX_SAFE_INT as f64 {
-                    (v as i64).to_string()
-                } else {
-                    serde_json::to_string(&v).expect("finite f64 serializes")
-                }
-            }
+            Self::Float(v) => canonical_f64(v),
         }
     }
 }
@@ -716,6 +779,72 @@ fn parse_object_schema_fields(
     Ok((properties, required))
 }
 
+/// Checks that `pattern` stays inside the portable linear regex subset shared by Rust `regex` and JS `RegExp`:
+/// refuses lookarounds, inline flags, backreferences (`\1`-`\9`, `\k<...>`), Unicode-vs-ASCII divergent or
+/// Rust-only shorthand escapes (`\d`/`\D`/`\w`/`\W`/`\s`/`\S`/`\b`/`\B`/`\A`/`\z`/`\p`/`\P`), unescaped
+/// leading `]` or nested `[` / set operators (`&&`, `--`, `~~`) in character classes, and unclosed classes.
+fn check_portable_regex(pattern: &str) -> Result<(), &'static str> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut in_class = false;
+    let mut class_start = false;
+    let mut saw_caret = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\\' {
+            let Some(&next) = chars.get(i + 1) else {
+                return Err("trailing escape");
+            };
+            if matches!(
+                next,
+                'd' | 'D' | 'w' | 'W' | 's' | 'S' | 'b' | 'B' | 'A' | 'z' | 'p' | 'P'
+            ) {
+                return Err("non-portable shorthand escape is not permitted");
+            }
+            if !in_class && (next.is_ascii_digit() && next != '0' || next == 'k') {
+                return Err("backreferences are not permitted");
+            }
+            i += 2;
+            class_start = false;
+            continue;
+        }
+        if in_class {
+            if ch == ']' {
+                if class_start {
+                    return Err("unescaped ] at start of character class; use \\]");
+                }
+                in_class = false;
+                saw_caret = false;
+            } else if ch == '^' && class_start && !saw_caret {
+                saw_caret = true;
+            } else if ch == '[' {
+                return Err("unescaped [ inside character class; use \\[");
+            } else if matches!(ch, '&' | '-' | '~') && chars.get(i + 1) == Some(&ch) {
+                return Err("character-class set operators (&&, --, ~~) are not permitted");
+            } else {
+                class_start = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '[' {
+            in_class = true;
+            class_start = true;
+            saw_caret = false;
+            i += 1;
+            continue;
+        }
+        if ch == '(' && chars.get(i + 1) == Some(&'?') && chars.get(i + 2) != Some(&':') {
+            return Err("only non-capturing (?:...) groups are permitted");
+        }
+        i += 1;
+    }
+    if in_class {
+        return Err("unclosed character class");
+    }
+    Ok(())
+}
+
 fn parse_property_schema(
     value: &Value,
     label: &str,
@@ -813,6 +942,9 @@ fn parse_property_schema(
             };
             if p.is_empty() || has_control_or_bom(p) {
                 return Err(format!("catalog: {label}.pattern is invalid"));
+            }
+            if let Err(reason) = check_portable_regex(p) {
+                return Err(format!("catalog: {label}.pattern is not portable ({reason})"));
             }
             if Regex::new(p).is_err() {
                 return Err(format!("catalog: {label}.pattern is not a valid regex"));
@@ -1852,5 +1984,106 @@ mod tests {
         assert!(!has_english_shop_word("Read orders from Acme."));
         assert!(has_english_shop_word("Read shop orders."));
         assert!(has_english_shop_word("Read Shops summary."));
+    }
+
+    #[test]
+    fn portable_regex_integer_literals_and_extreme_float_canonicalization_match_typescript() {
+        let base_service = json!({
+            "id": "acme_parity",
+            "name": "Acme Parity",
+            "state": "trial",
+            "address": "https://mcp.acme.example/mcp",
+            "allowedHosts": ["mcp.acme.example"],
+            "issuer": "UNVERIFIED:acme_parity",
+            "signIn": "register",
+            "scopes": ["read"],
+            "planNote": { "text": "Plan.", "source": "https://acme.example/plan", "readAt": "2026-12-27" },
+            "termsNote": { "text": "Terms.", "source": "https://acme.example/terms", "readAt": "2026-12-27" },
+            "dataNote": { "text": "Data.", "source": "https://acme.example/data", "readAt": "2026-12-27" },
+            "tools": [{
+                "serverName": "probe",
+                "class": "read",
+                "enabled": true,
+                "description": "Probe tool.",
+                "input": {
+                    "type": "object",
+                    "properties": {
+                        "q": { "type": "string", "pattern": "^(?:[0-9]{4})$" },
+                        "n": { "type": "integer", "minimum": 1, "maximum": 10 }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                },
+                "fixed": {},
+                "resultFields": ["id"],
+                "card": { "en": "Read probe.", "th": "อ่านค่า", "ja": "読み取り", "ko": "읽기", "zh": "读取" }
+            }]
+        });
+
+        let with_pattern = |pat: &str| {
+            let mut svc = base_service.clone();
+            svc["tools"][0]["input"]["properties"]["q"]["pattern"] = json!(pat);
+            json!({ "version": 1, "services": [svc] }).to_string()
+        };
+
+        assert!(Catalog::from_json(&with_pattern("^(?:[0-9]{4}|foo|[\\]\\[]|[^^])$")).is_ok());
+        for bad in [
+            "^(?=foo)foo$",
+            "^(?!bar)foo$",
+            "^(?<=a)b$",
+            "^(?<!a)b$",
+            "^(a)\\1$",
+            "^(?<x>a)\\k<x>$",
+            "(?i)abc",
+            "^\\d{4}$",
+            "^[\\d]+$",
+            "[^](?=foo)foo",
+            "[](a)\\1",
+            "[^]",
+            "[]a]",
+            "[[a]]",
+            "[a&&b]",
+            "[a--b]",
+            "[a~~b]",
+            "[abc",
+            "^\\D+$",
+            "^\\w+$",
+            "^\\W+$",
+            "^\\s+$",
+            "^\\S+$",
+            "\\bfoo\\b",
+            "\\Bfoo",
+            "\\Afoo\\z",
+            "\\p{L}",
+            "\\P{L}",
+        ] {
+            assert!(
+                Catalog::from_json(&with_pattern(bad)).is_err(),
+                "pattern {bad} must be rejected"
+            );
+        }
+
+        let valid_json = json!({ "version": 1, "services": [base_service] }).to_string();
+        assert!(Catalog::from_json(&valid_json).is_ok());
+        assert!(Catalog::from_json(&valid_json.replace("\"minimum\":1", "\"minimum\":1.0")).is_err());
+        assert!(Catalog::from_json(&valid_json.replace("\"minimum\":1", "\"minimum\":1e0")).is_err());
+        assert!(Catalog::from_json(&valid_json.replace("\"minimum\":1", "\"minimum\":-0")).is_err());
+        assert!(
+            Catalog::from_json(&valid_json.replace("\"minimum\":1", "\"\\u006dinimum\":1.0"))
+                .is_err()
+        );
+        assert!(Catalog::from_json(&valid_json.replace("\"maximum\":10", "\"maximum\":1e1")).is_err());
+        assert!(Catalog::from_json(&valid_json.replace("\"version\":1", "\"version\":1.0")).is_err());
+
+        // Extreme-float canonical JSON must match JS JSON.stringify byte-for-byte.
+        let float_json = r#"{"version":1,"services":[{"id":"acme_parity","name":"Acme Parity","state":"trial","address":"https://mcp.acme.example/mcp","allowedHosts":["mcp.acme.example"],"issuer":"UNVERIFIED:acme_parity","signIn":"register","scopes":["read"],"planNote":{"text":"Plan.","source":"https://acme.example/plan","readAt":"2026-12-27"},"termsNote":{"text":"Terms.","source":"https://acme.example/terms","readAt":"2026-12-27"},"dataNote":{"text":"Data.","source":"https://acme.example/data","readAt":"2026-12-27"},"tools":[{"serverName":"probe","class":"read","enabled":true,"description":"Probe tool.","input":{"type":"object","properties":{"x":{"type":"number","enum":[1e-7,1e-6,1.25e-7,1e16,1e20,1e21,1.5e21,-1.7976931348623157e308,5e-324]}},"required":[],"additionalProperties":false},"fixed":{},"resultFields":["id"],"card":{"en":"Read probe.","th":"อ่านค่า","ja":"読み取り","ko":"읽기","zh":"读取"}}]}]}"#;
+        let cat = Catalog::from_json(float_json).expect("extreme floats parse");
+        let canonical = model_tool_json(&cat.services[0].tools[0]);
+        assert!(
+            canonical.contains(
+                "\"enum\":[1e-7,0.000001,1.25e-7,10000000000000000,100000000000000000000,1e+21,1.5e+21,-1.7976931348623157e+308,5e-324]"
+            ),
+            "canonical JSON drifted: {canonical}"
+        );
     }
 }
