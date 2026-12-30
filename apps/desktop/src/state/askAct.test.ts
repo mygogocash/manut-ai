@@ -69,6 +69,26 @@ describe("the same ask told again", () => {
     const settled = reduce(tell(opened(), BOTH), { type: "approval.resolved", bot: BOT, request_id: "r1", choice: "once" });
     expect(said(tell(settled, { amount_satang: 1 }))).toEqual({ how: "Bank transfer", amountSatang: 148_000 });
   });
+
+  it("rewords title, command, and how together while waiting, and keeps them once settled or expired (item 380e)", () => {
+    const s = tell(opened(), { title: "Untitled", command: 'Send on LINE: "Hello"', how: "Send on LINE" });
+    const reworded = tell(s, { title: "ไม่มีชื่อ", command: 'ส่งทาง LINE: "Hello"', how: "ส่งทาง LINE" });
+    expect(card(reworded)).toMatchObject({ title: "ไม่มีชื่อ", command: 'ส่งทาง LINE: "Hello"', how: "ส่งทาง LINE" });
+
+    const settled = reduce(s, { type: "approval.resolved", bot: BOT, request_id: "r1", choice: "once" });
+    expect(card(tell(settled, { title: "ไม่มีชื่อ", command: 'ส่งทาง LINE: "Hello"', how: "ส่งทาง LINE" }))).toMatchObject({
+      title: "Untitled",
+      command: 'Send on LINE: "Hello"',
+      how: "Send on LINE",
+    });
+
+    const expired = reduce(s, { type: "event", ev: { event: "prompt.expired", bot: BOT, request_id: "r1", reason: "timeout" }, now: 3000 });
+    expect(card(tell(expired, { title: "ไม่มีชื่อ", command: 'ส่งทาง LINE: "Hello"', how: "ส่งทาง LINE" }))).toMatchObject({
+      title: "Untitled",
+      command: 'Send on LINE: "Hello"',
+      how: "Send on LINE",
+    });
+  });
 });
 
 describe("an ask from one of several shops", () => {
@@ -79,5 +99,11 @@ describe("an ask from one of several shops", () => {
     expect(said(s)).toEqual({ how: "Bank transfer", amountSatang: 148_000 });
     expect(said(tell(s, { shop, how: "By hand", amount_satang: 90_000 }))).toEqual({ how: "By hand", amountSatang: 90_000 });
     expect(said(tell(s, { shop }))).toEqual(NOTHING);
+  });
+
+  it("rewords title, command, and how together while waiting (item 380e)", () => {
+    const s = tell(opened(), { shop, title: "Ton asks to add the books", command: "Add the books", how: "Send on LINE" });
+    const reworded = tell(s, { shop, title: "Ton ขอเพิ่มบัญชี", command: "เพิ่มบัญชี", how: "ส่งทาง LINE" });
+    expect(card(reworded)).toMatchObject({ title: "Ton ขอเพิ่มบัญชี", command: "เพิ่มบัญชี", how: "ส่งทาง LINE" });
   });
 });

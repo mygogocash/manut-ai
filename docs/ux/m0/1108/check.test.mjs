@@ -68,6 +68,19 @@ test("pathTokens finds cited paths and lines, and leaves URLs and a sentence's f
 
 test("wordCells reads each cell's text without markup", () => {
   assert.deepEqual([...wordCells("<tr><td>Sent · 14:02</td><td><b>ส่งแล้ว</b> · 14:02</td></tr>")], ["Sent · 14:02", "ส่งแล้ว · 14:02"]);
+  assert.deepEqual(
+    [...wordCells("<tr><td><<script>script>Hello</</script>script></td><td><scr<b>ipt>Hi</scr<b>ipt></td><td>&amp;lt;b&amp;gt;&nbsp;&lt;x&gt;</td></tr>")],
+    ["Hello", "Hi", "&lt;b&gt; <x>"],
+  );
+  assert.deepEqual([...wordCells("<tr><td>Safe <<script</td></tr>")], ["Safe"]);
+  assert.deepEqual(
+    [...wordCells('<tr><td><!-- a > b --><script>x</script>Hello</td><td><!--a>b<!--c>d-->hello</td><td><!-- a > alert(1)</td></tr>')],
+    ["xHello", "hello", ""],
+  );
+  assert.deepEqual(
+    [...wordCells('<tr><td><a title="1 < 2">ok</a></td><td><span title="a < b">keep</span></td><td><a title=\'1 < 2\' data-x=">">ok2</a></td><td>Price < 50</td></tr>')],
+    ["ok", "keep", "ok2", "Price < 50"],
+  );
 });
 
 /** A row that passes every rule, and files for it to cite. */
@@ -330,6 +343,8 @@ test("gitIo reads a file of its limit, refuses one byte more with the reason, an
     assert.throws(() => io.text("sub"), { message: `sub at ${head.slice(0, 9)} is a directory, not a file` });
     assert.equal(io.exists("sub"), true);
     assert.equal(io.text("docs/ux/m0/1108/own.md"), "own\n");
+    assert.equal(io.text("docs/ux/m0/1108/missing.md"), null);
+    assert.equal(io.text("docs/ux/m0/1108/own.md/nested"), null);
     assert.throws(() => io.text("docs/ux/m0/1108"), { message: "docs/ux/m0/1108 in this item is a directory, not a file" });
     assert.doesNotThrow(() => assertBase(dir, head));
     assert.throws(() => assertBase(dir), { message: `the inspected revision ${BASE} is not in this clone; fetch it first` });

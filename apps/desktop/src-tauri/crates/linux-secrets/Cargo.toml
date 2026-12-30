@@ -1,0 +1,21 @@
+# Standalone workspace so the desktop app crate (`apps/desktop/src-tauri`) does
+# not depend on, include, or change its Cargo.toml / Cargo.lock for this crate.
+[workspace]
+
+[package]
+name = "linux-secrets"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+description = "Per-user freedesktop.org Secret Service (D-Bus) secret store on Linux for Manut AI (item 190; not wired into the app yet)."
+
+# Only exact crates already locked in apps/desktop/src-tauri/Cargo.lock.
+# No other crates, dev-dependencies included.
+[dependencies]
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = { version = "=0.9.12", default-features = false }
+libc = { version = "=0.2.191", default-features = false }

@@ -132,10 +132,7 @@ pub fn checked(url: &str, bearer: &str, body: &str) -> Result<(), &'static str> 
 /// The request as curl reads it: `api_link`'s own config for a POST, and an empty `Expect`, so curl sends the body at once
 /// rather than waiting for a `100 Continue`.
 pub fn curl_config(url: &str, bearer: &str, body: &str) -> Zeroizing<String> {
-    let mut config = api_link::curl_config(url, "POST", Some(bearer), Some(body));
-    // `api_link::curl_config` sizes its buffer with room for this line, so it does not move and leave a copy behind.
-    api_link::config_line(&mut config, "header", "Expect:");
-    config
+    api_link::curl_config_with(url, "POST", Some(bearer), Some(body), &[("header", "Expect:")])
 }
 
 /// curl's command line: nothing secret. `--no-buffer` hands each piece on as it comes, `--include` puts the status
@@ -427,9 +424,13 @@ mod tests {
     }
 
     fn run(limits: Limits, url: &str) -> (Arc<Chats>, u32, Receiver<Event>) {
+        run_with(limits, url, BODY)
+    }
+
+    fn run_with(limits: Limits, url: &str, body: &str) -> (Arc<Chats>, u32, Receiver<Event>) {
         let streams = Chats::new();
         let (tx, rx) = mpsc::channel();
-        let id = start_with(&streams, &api_link::curl_program(), limits, url, TOKEN, BODY, move |e| {
+        let id = start_with(&streams, &api_link::curl_program(), limits, url, TOKEN, body, move |e| {
             let _ = tx.send(e);
         })
         .unwrap();
@@ -480,6 +481,28 @@ mod tests {
         assert!(curl_args().iter().all(|a| !a.contains(TOKEN)));
         // The token never reaches the page: no event says it.
         assert!(rest.iter().all(|e| !e.wire().to_string().contains(TOKEN)));
+    }
+
+    #[test]
+    fn a_long_conversation_goes_whole_with_every_header_before_it() {
+        let (url, server) = serve(|s| {
+            s.write_all(OK_HEAD.as_bytes()).unwrap();
+            s.write_all(b"{\"type\":\"end\",\"outcome\":\"done\"}\n").unwrap();
+        });
+        // as long as the shell lets one be
+        let mut body = String::from("{\"text\":\"");
+        body.extend("สวัสดี \\\"".chars().cycle().take(100_000));
+        body.push_str(&"x".repeat(256 * 1024 - body.len() - 2));
+        body.push_str("\"}");
+        assert_eq!(checked(&url, TOKEN, &body), Ok(()));
+        let (_streams, _id, rx) = run_with(LIMITS, &url, &body);
+        assert_eq!(until_end(&rx).last(), Some(&Event::End(End::Done)));
+        let seen = server.join().unwrap();
+        let (head, sent) = seen.split_once("\r\n\r\n").unwrap();
+        assert!(head.contains(&format!("\r\nAuthorization: Bearer {TOKEN}\r\n")), "{head}");
+        assert!(sent == body, "the body changed on its way: {} bytes sent, {} arrived", body.len(), sent.len());
+        // a curl that asks first whether it may send a body is told not to, whatever the body's length
+        assert!(curl_config(&url, TOKEN, &body).split_once("header = \"Expect:\"\n").is_some_and(|(_, after)| after.ends_with(&body)));
     }
 
     #[test]

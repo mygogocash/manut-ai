@@ -196,7 +196,12 @@ describe("what is refused before anything is held", () => {
     const id = requestId();
     // 80 four-byte code points are 320 bytes of words, the most a valid body carries, far within the limit.
     expect((await post(headers, { requestId: id, words: "🙂".repeat(80) }, provider)).status).toBe(200);
-    const padded = JSON.stringify({ requestId: requestId(), words: WORDS }).replace("{", `{${" ".repeat(2 * 1024)}`);
+    const paddedPayload = { requestId: requestId(), words: `${WORDS} {brace}` };
+    const serialized = JSON.stringify(paddedPayload);
+    expect(serialized.startsWith("{")).toBe(true);
+    const padded = `{${" ".repeat(2 * 1024)}${serialized.slice(1)}`;
+    expect(JSON.parse(padded)).toEqual(paddedPayload);
+    expect(new TextEncoder().encode(padded).byteLength).toBeGreaterThan(2 * 1024);
     const over = await post(headers, padded, provider);
     expect(over.status).toBeGreaterThanOrEqual(400);
     expect(over.status).toBeLessThan(500);

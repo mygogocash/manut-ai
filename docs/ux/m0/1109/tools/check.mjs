@@ -16,7 +16,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { drawn, isEntry } from "./build-tables.mjs";
+import { drawn, escapeCell, hasUnescapedPipe, isEntry } from "./build-tables.mjs";
 import { DECISIONS, parseCsv, readMatrix } from "./csv.mjs";
 import { BASE, REPOSITORY } from "./revision.mjs";
 
@@ -68,8 +68,12 @@ const EXTENSIONS = "tsx?|mjs|css|html|json|md|py|sh|yaml|yml|csv|rs";
 // A path counts only where a word starts: not after a slash, a dot, an at sign, an equals sign or a hyphen. That leaves
 // out the middle of a URL, a query such as path=packages/react, and a folder of another repository written as
 // repository/packages/react.
+export function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 const LEAD = "(?:^|[^\\w/.@=-])";
-const ROOTED = new RegExp(`${LEAD}((?:${ROOT_DIRS.map((d) => d.replace(".", "\\.")).join("|")})/[\\w@.\\-/\\[\\]]*[\\w\\]])`, "g");
+const ROOTED = new RegExp(`${LEAD}((?:${ROOT_DIRS.map(escapeRegExp).join("|")})/[\\w@.\\-/\\[\\]]*[\\w\\]])`, "g");
 const PARTIAL = new RegExp(`${LEAD}((?:[\\w.-]+/)+[\\w.-]+\\.(?:${EXTENSIONS}))(?![\\w-])`, "g");
 const BARE = new RegExp(`${LEAD}([A-Za-z][\\w.-]*\\.(?:${EXTENSIONS}))(?![\\w-])`, "g");
 
@@ -109,7 +113,7 @@ export function pathProblems(name, text, tree, existsHere, known = new Set()) {
   return problems;
 }
 
-const REPO_URL = new RegExp(`${REPOSITORY.replace(/\./g, "\\.")}/(blob|tree)/([0-9a-f]{7,40})(?:/([^\\s)\`'"<>#]*))?`, "g");
+const REPO_URL = new RegExp(`${escapeRegExp(REPOSITORY)}/(blob|tree)/([0-9a-f]{7,40})(?:/([^\\s)\`'"<>#]*))?`, "g");
 
 /** A link into this repository must name the inspected revision and a path that exists at it; other hosts are not checked (no network). */
 export function urlProblems(name, text, tree) {
@@ -130,7 +134,7 @@ function splitRow(line) {
   let cell = "";
   for (let at = 0; at < line.length; at += 1) {
     const ch = line[at];
-    if (ch === "\\" && line[at + 1] === "|") { cell += "\\|"; at += 1; }
+    if (ch === "\\" && (line[at + 1] === "\\" || line[at + 1] === "|")) { cell += ch + line[at + 1]; at += 1; }
     else if (ch === "|") { cells.push(cell); cell = ""; }
     else cell += ch;
   }
@@ -437,6 +441,19 @@ function selfTest() {
     ["a table row with too few cells is refused", () => tableProblems("t", "| a | b |\n| --- | --- |\n| 1 |\n").length > 0],
     ["an unescaped pipe that adds a cell is refused", () => tableProblems("t", "| a | b |\n| --- | --- |\n| 1 | x | y |\n").length > 0],
     ["an escaped pipe stays in its cell and is accepted", () => tableProblems("t", "| a | b |\n| --- | --- |\n| 1 | x \\| y |\n").length === 0],
+    ["a backslash before a pipe is escaped by escapeCell and an escaped backslash before a bare pipe is refused", () => {
+      const escaped = escapeCell("x\\|y");
+      return escaped === "x\\\\\\|y"
+        && !hasUnescapedPipe(escaped)
+        && hasUnescapedPipe("x\\\\|y")
+        && tableProblems("t", `| a | b |\n| --- | --- |\n| 1 | ${escaped} |\n`).length === 0
+        && tableProblems("t", "| a | b |\n| --- | --- |\n| 1 | x\\\\|y |\n").length > 0;
+    }],
+    ["escapeRegExp escapes backslashes and all regex metacharacters", () => {
+      const raw = "https://example.com/a\\b+(c)?[d]^$";
+      const re = new RegExp(`^${escapeRegExp(raw)}$`);
+      return re.test(raw) && !re.test("https://exampleXcom/ab");
+    }],
     ["a table without a separator row is refused", () => tableProblems("t", "| a | b |\n| 1 | 2 |\n").length > 0],
     ["a table inside a code fence is not read as a table", () => tableProblems("t", "```\n| a | b |\n| 1 |\n```\n").length === 0],
     ["a good table is accepted", () => tableProblems("t", good).length === 0],

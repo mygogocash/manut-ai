@@ -30,13 +30,15 @@ use core_foundation::url::CFURL;
 
 use super::capture::{macos as sck, RgbaFrame};
 use super::keys::{char_codes, Chord, Keyboard, Layout};
-use super::room::{clean, App, Desk, Focus, Handle, MenuShortcut, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE, MAX_DEPTH, MAX_NODES, MENU_DEPTH, NO_FOCUS, SECURE};
+use super::room::{clean, App, Desk, Focus, Handle, MenuShortcut, Node, Place, Win, APPEND_HELD_CHANGED, INSERT_NOT_SETTABLE, MAX_ADDRESS_SCAN, MAX_DEPTH, MAX_NODES, MENU_DEPTH, NO_FOCUS, SECURE};
 use super::stop::{UserEventKind, EVENT_TAG};
 use super::vision::macos as vision_mac;
 
 type AXUIElementRef = *const c_void;
 /// `AXError`: 0 is success (`AXError.h`).
 type AXError = i32;
+const AX_ERR_ATTR_UNSUPPORTED: AXError = -25205;
+const AX_ERR_NO_VALUE: AXError = -25212;
 type CGEventRef = *const c_void;
 
 #[repr(C)]
@@ -74,6 +76,14 @@ extern "C" {
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
     fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
     fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: *mut CFTypeRef) -> AXError;
+    fn AXUIElementGetAttributeValueCount(element: AXUIElementRef, attribute: CFStringRef, count: *mut isize) -> AXError;
+    fn AXUIElementCopyAttributeValues(
+        element: AXUIElementRef,
+        attribute: CFStringRef,
+        index: isize,
+        max_values: isize,
+        values: *mut CFArrayRef,
+    ) -> AXError;
     fn AXUIElementIsAttributeSettable(element: AXUIElementRef, attribute: CFStringRef, settable: *mut u8) -> AXError;
     fn AXUIElementSetAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: CFTypeRef) -> AXError;
     fn AXUIElementCopyParameterizedAttributeValue(
@@ -295,17 +305,28 @@ impl Ax {
     }
 
     fn attr(&self, name: &str) -> Option<CFType> {
+        self.attr_checked(name).ok().flatten()
+    }
+
+    /// Reads an accessibility attribute while distinguishing absent or unsupported optional attributes (`-25205`,
+    /// `-25212`) from genuine read failures (timeouts, invalid elements, disabled API).
+    fn attr_checked(&self, name: &str) -> Result<Option<CFType>, AXError> {
         let key = CFString::new(name);
         let mut v: CFTypeRef = std::ptr::null();
         let err = unsafe { AXUIElementCopyAttributeValue(self.ptr(), key.as_concrete_TypeRef(), &mut v) };
-        if err != 0 || v.is_null() {
-            return None;
+        match err {
+            0 => Ok((!v.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(v) })),
+            AX_ERR_ATTR_UNSUPPORTED | AX_ERR_NO_VALUE => Ok(None),
+            other => Err(other),
         }
-        Some(unsafe { CFType::wrap_under_create_rule(v) })
     }
 
     fn string(&self, name: &str) -> Option<String> {
         self.attr(name)?.downcast::<CFString>().map(|s| s.to_string())
+    }
+
+    fn string_checked(&self, name: &str) -> Result<Option<String>, AXError> {
+        Ok(self.attr_checked(name)?.and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string()))
     }
 
     fn boolean(&self, name: &str) -> Option<bool> {
@@ -319,23 +340,58 @@ impl Ax {
     /// Reads an array-valued AX attribute, distinguishing genuinely absent/empty attributes (`kAXErrorAttributeUnsupported`
     /// `-25205`, `kAXErrorNoValue` `-25212`) from real read errors (e.g. `kAXErrorCannotComplete` `-25204` timeout or
     /// busy app) so callers can fail closed instead of treating an unreadable subtree as empty.
-    fn elements_checked(&self, name: &str) -> Result<Vec<Ax>, i32> {
-        const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
-        const AX_ERROR_NO_VALUE: i32 = -25212;
-        let key = CFString::new(name);
-        let mut v: CFTypeRef = std::ptr::null();
-        let err = unsafe { AXUIElementCopyAttributeValue(self.ptr(), key.as_concrete_TypeRef(), &mut v) };
-        if err == AX_ERROR_ATTRIBUTE_UNSUPPORTED || err == AX_ERROR_NO_VALUE {
-            return Ok(Vec::new());
-        }
-        if err != 0 || v.is_null() {
-            return Err(if err != 0 { err } else { -1 });
-        }
-        let cf = unsafe { CFType::wrap_under_create_rule(v) };
-        let Some(arr) = cf.downcast::<CFArray>() else {
-            return Err(-1);
-        };
+    fn elements_checked(&self, name: &str) -> Result<Vec<Ax>, AXError> {
+        let Some(v) = self.attr_checked(name)? else { return Ok(Vec::new()) };
+        let Some(arr) = v.downcast::<CFArray>() else { return Err(-25200) };
         Ok(arr.iter().filter(|p| !p.is_null()).map(|p| Ax(unsafe { CFType::wrap_under_get_rule(*p) })).collect())
+    }
+
+    /// Reads child elements only when the array fits within `limit`; checks the count via
+    /// `AXUIElementGetAttributeValueCount` before calling `AXUIElementCopyAttributeValues` so an oversized
+    /// `AXChildren` array is never materialized.
+    fn elements_bounded(&self, name: &str, limit: usize) -> Result<(Vec<Ax>, bool), AXError> {
+        let key = CFString::new(name);
+        let mut count: isize = 0;
+        let err = unsafe { AXUIElementGetAttributeValueCount(self.ptr(), key.as_concrete_TypeRef(), &mut count) };
+        match err {
+            0 => {}
+            AX_ERR_ATTR_UNSUPPORTED | AX_ERR_NO_VALUE => return Ok((Vec::new(), false)),
+            other => return Err(other),
+        }
+        if count <= 0 {
+            return Ok((Vec::new(), false));
+        }
+        let len = usize::try_from(count).unwrap_or(usize::MAX);
+        if len > limit {
+            return Ok((Vec::new(), true));
+        }
+        // Request up to `limit + 1` elements so a concurrent child addition between count and copy still signals
+        // overflow without materializing an unbounded array.
+        let max_values = isize::try_from(limit.saturating_add(1)).unwrap_or(isize::MAX);
+        let mut raw_arr: CFArrayRef = std::ptr::null();
+        let copy_err = unsafe {
+            AXUIElementCopyAttributeValues(self.ptr(), key.as_concrete_TypeRef(), 0, max_values, &mut raw_arr)
+        };
+        match copy_err {
+            0 => {
+                if raw_arr.is_null() {
+                    return Ok((Vec::new(), false));
+                }
+                let arr: CFArray = unsafe { CFArray::wrap_under_create_rule(raw_arr) };
+                let got = usize::try_from(arr.len()).unwrap_or(usize::MAX);
+                if got > limit {
+                    return Ok((Vec::new(), true));
+                }
+                let items = arr
+                    .iter()
+                    .filter(|p| !p.is_null())
+                    .map(|p| Ax(unsafe { CFType::wrap_under_get_rule(*p) }))
+                    .collect();
+                Ok((items, false))
+            }
+            AX_ERR_ATTR_UNSUPPORTED | AX_ERR_NO_VALUE => Ok((Vec::new(), false)),
+            other => Err(other),
+        }
     }
 
     fn element(&self, name: &str) -> Option<Ax> {
@@ -346,19 +402,8 @@ impl Ax {
     /// Reads an element-valued AX attribute, distinguishing genuinely absent attributes (`kAXErrorAttributeUnsupported`
     /// `-25205`, `kAXErrorNoValue` `-25212`) from real AX read errors (e.g. `kAXErrorCannotComplete` `-25204` timeout or
     /// busy app) so callers can fail closed instead of treating an unreadable menu bar as empty.
-    fn element_checked(&self, name: &str) -> Result<Option<Ax>, i32> {
-        const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
-        const AX_ERROR_NO_VALUE: i32 = -25212;
-        let key = CFString::new(name);
-        let mut v: CFTypeRef = std::ptr::null();
-        let err = unsafe { AXUIElementCopyAttributeValue(self.ptr(), key.as_concrete_TypeRef(), &mut v) };
-        if err == AX_ERROR_ATTRIBUTE_UNSUPPORTED || err == AX_ERROR_NO_VALUE {
-            return Ok(None);
-        }
-        if err != 0 || v.is_null() {
-            return Err(if err != 0 { err } else { -1 });
-        }
-        Ok(Some(Ax(unsafe { CFType::wrap_under_create_rule(v) })))
+    fn element_checked(&self, name: &str) -> Result<Option<Ax>, AXError> {
+        Ok(self.attr_checked(name)?.map(Ax))
     }
 
     /// An `AXValue` attribute (`AXPosition`, `AXSize`, `AXSelectedTextRange`) as the structure it wraps.
@@ -445,66 +490,187 @@ impl Ax {
         Some([p.x.round() as i64, p.y.round() as i64, s.width.round() as i64, s.height.round() as i64])
     }
 
-    /// An address attribute (`AXURL`, `AXDocument`) as text, whether the app gives a URL or a string.
-    fn address(&self, name: &str) -> Option<String> {
-        let v = self.attr(name)?;
+    /// An address attribute (`AXURL`, `AXDocument`) as text, whether the app gives a URL or a string, distinguishing
+    /// absent/unsupported attributes from genuine AX read errors.
+    fn address_checked(&self, name: &str) -> Result<Option<String>, AXError> {
+        let Some(v) = self.attr_checked(name)? else { return Ok(None) };
         if let Some(u) = v.downcast::<CFURL>() {
-            return Some(u.get_string().to_string());
+            return Ok(Some(u.get_string().to_string()));
         }
-        v.downcast::<CFString>().map(|s| s.to_string())
+        Ok(v.downcast::<CFString>().map(|s| s.to_string()))
     }
 
-    /// The window this element is in, its title, and the addresses it shows there: the window's document and the page
-    /// of every web area the element is in, read up its parents to the window.
+    /// All document, top-level web-area, and bounded nested-iframe page addresses inside this window, together with
+    /// whether any top-level `AXWebArea` omitted `AXURL`. Window chrome outside `AXWebArea` is walked fail-closed up
+    /// to [`MAX_ADDRESS_SCAN`] elements and [`MAX_DEPTH`] levels; nested descendants inside each `AXWebArea` are
+    /// probed within a separate [`MAX_ADDRESS_SCAN`] / [`MAX_DEPTH`] budget so embedded iframes are discovered without
+    /// failing ordinary large web pages. Any genuine accessibility read error fails closed (`Err`).
+    fn web_addresses(&self) -> Result<(Vec<String>, bool), String> {
+        let mut addresses = Vec::new();
+        let mut unaddressed_web_area = false;
+        let mut push = |addr: Option<String>| -> bool {
+            if let Some(a) = addr.filter(|a| !clean(a).trim().is_empty()) {
+                if !addresses.contains(&a) {
+                    addresses.push(a);
+                }
+                true
+            } else {
+                false
+            }
+        };
+        let _ = push(self.address_checked("AXDocument").map_err(|e| ax_error(e, "reading the window's address"))?);
+        let mut queue = std::collections::VecDeque::new();
+        queue.push_back((Ax(self.0.clone()), 0usize, false));
+        let mut chrome_seen = 1usize;
+        let mut dom_seen = 0usize;
+        while let Some((el, depth, in_web_area)) = queue.pop_front() {
+            let role = el
+                .string_checked("AXRole")
+                .map_err(|e| ax_error(e, "reading the window's controls"))?
+                .unwrap_or_default();
+            let is_web_area = role == "AXWebArea";
+            if is_web_area {
+                let url = el.address_checked("AXURL").map_err(|e| ax_error(e, "reading the page's address"))?;
+                let verified = url.as_deref().is_some_and(super::places::is_verified_web_origin);
+                let _ = push(url);
+                if !verified && !in_web_area {
+                    unaddressed_web_area = true;
+                }
+            }
+            let next_in_web = in_web_area || is_web_area;
+            if depth >= MAX_DEPTH {
+                if !next_in_web {
+                    let (_, has_more) = el
+                        .elements_bounded("AXChildren", 0)
+                        .map_err(|e| ax_error(e, "reading the window's controls"))?;
+                    if has_more {
+                        return Err("That window's structure is too deep to verify every page address, so computer use will not touch it.".into());
+                    }
+                }
+                continue;
+            }
+            if !next_in_web {
+                let remaining = MAX_ADDRESS_SCAN.saturating_sub(chrome_seen);
+                let (children, truncated) = el
+                    .elements_bounded("AXChildren", remaining)
+                    .map_err(|e| ax_error(e, "reading the window's controls"))?;
+                if truncated {
+                    return Err("That window has too many controls to verify every page address, so computer use will not touch it.".into());
+                }
+                chrome_seen += children.len();
+                for child in children {
+                    queue.push_back((child, depth + 1, false));
+                }
+            } else {
+                let remaining = MAX_ADDRESS_SCAN.saturating_sub(dom_seen);
+                if remaining == 0 {
+                    continue;
+                }
+                let (children, truncated) = el
+                    .elements_bounded("AXChildren", remaining)
+                    .map_err(|e| ax_error(e, "reading the window's controls"))?;
+                if truncated {
+                    dom_seen = MAX_ADDRESS_SCAN;
+                    continue;
+                }
+                dom_seen += children.len();
+                for child in children {
+                    queue.push_back((child, depth + 1, true));
+                }
+            }
+        }
+        Ok((addresses, unaddressed_web_area))
+    }
+
+    /// Reads this window's stable number, title and verified page addresses from one `AXWindow` handle.
+    fn window_state_self(&self) -> Result<Win, String> {
+        let (addresses, unaddressed_web_area) = self.web_addresses()?;
+        let title = self
+            .string_checked("AXTitle")
+            .map_err(|e| ax_error(e, "reading the window's title"))?
+            .unwrap_or_default();
+        Ok(Win { number: window_number(self), title, addresses, unaddressed_web_area })
+    }
+
+    /// The window this element is in, its title, and every verified address it shows: the window's document, every
+    /// web area in window chrome / bounded nested iframes, and every web area ancestor containing the element. Returns
+    /// None if discovery is incomplete or any accessibility read fails.
     fn window_facts(&self) -> Option<Win> {
-        let win = if self.string("AXRole")? == "AXWindow" { Ax(self.0.clone()) } else { self.element("AXWindow")? };
-        let mut addresses: Vec<String> = win.address("AXDocument").into_iter().collect();
+        let role = self.string_checked("AXRole").ok()??;
+        let win = if role == "AXWindow" { Ax(self.0.clone()) } else { self.element_checked("AXWindow").ok()?? };
+        let (mut addresses, mut unaddressed_web_area) = win.web_addresses().ok()?;
         let mut here = Ax(self.0.clone());
+        let mut reached_win = false;
         for _ in 0..=MAX_DEPTH + 1 {
             if here.0 == win.0 {
+                reached_win = true;
                 break;
             }
-            if here.string("AXRole").as_deref() == Some("AXWebArea") {
-                addresses.extend(here.address("AXURL"));
+            if here.string_checked("AXRole").ok()?.as_deref() == Some("AXWebArea") {
+                let url = here.address_checked("AXURL").ok()?;
+                let verified = url.as_deref().is_some_and(super::places::is_verified_web_origin);
+                if let Some(a) = url.filter(|a| !clean(a).trim().is_empty()) {
+                    if !addresses.contains(&a) {
+                        addresses.push(a);
+                    }
+                }
+                if !verified {
+                    unaddressed_web_area = true;
+                }
             }
-            let Some(parent) = here.element("AXParent") else { break };
+            let parent = here.element_checked("AXParent").ok()??;
             here = parent;
         }
-        Some(Win { number: window_number(&win), title: win.string("AXTitle").unwrap_or_default(), addresses })
+        if !reached_win {
+            return None;
+        }
+        let title = win.string_checked("AXTitle").ok()?.unwrap_or_default();
+        Some(Win { number: window_number(&win), title, addresses, unaddressed_web_area })
     }
 
     /// What the element holds, as text, when it is text, a number or a check box's state. Never called for a
-    /// password field.
-    fn value_text(&self) -> Option<String> {
-        let v = self.attr("AXValue")?;
+    /// password field. Distinguishes absent/unsupported attributes from genuine AX read errors.
+    fn value_text_checked(&self) -> Result<Option<String>, AXError> {
+        let Some(v) = self.attr_checked("AXValue")? else { return Ok(None) };
         if let Some(s) = v.downcast::<CFString>() {
-            return Some(s.to_string());
+            return Ok(Some(s.to_string()));
         }
         if let Some(b) = v.downcast::<CFBoolean>() {
-            return Some(bool::from(b).to_string());
+            return Ok(Some(bool::from(b).to_string()));
         }
-        v.downcast::<CFNumber>().and_then(|n| n.to_f64()).map(|f| if f.fract() == 0.0 { format!("{}", f as i64) } else { f.to_string() })
+        Ok(v.downcast::<CFNumber>().and_then(|n| n.to_f64()).map(|f| if f.fract() == 0.0 { format!("{}", f as i64) } else { f.to_string() }))
+    }
+
+    /// The element as a node: its role first, so a password field's value is never asked for. Returns `Err` when
+    /// reading `AXRole`, `AXSubrole`, label attributes, a non-secure element's `AXValue`, or `AXURL`/`AXDocument`
+    /// fails with a genuine AX error so callers fail closed.
+    fn node_checked(self, depth: usize) -> Result<Option<Node>, AXError> {
+        let Some(role) = self.string_checked("AXRole")? else { return Ok(None) };
+        let subrole = self.string_checked("AXSubrole")?.unwrap_or_default();
+        let secure = role == SECURE || subrole == SECURE;
+        let mut label = String::new();
+        for k in ["AXTitle", "AXDescription", "AXPlaceholderValue"] {
+            if let Some(t) = self.string_checked(k)? {
+                if !t.trim().is_empty() {
+                    label = t;
+                    break;
+                }
+            }
+        }
+        let value = if secure { None } else { self.value_text_checked()? };
+        let enabled = self.boolean("AXEnabled").unwrap_or(true);
+        // the page a web area shows, and the document a window shows: what tells one of Manut AI's own pages
+        let address = match role.as_str() {
+            "AXWebArea" => self.address_checked("AXURL")?,
+            "AXWindow" => self.address_checked("AXDocument")?,
+            _ => None,
+        };
+        Ok(Some(Node { depth, role, subrole, label, value, enabled, address, handle: Arc::new(self) as Handle }))
     }
 
     /// The element as a node: its role first, so a password field's value is never asked for.
     fn node(self, depth: usize) -> Option<Node> {
-        let role = self.string("AXRole")?;
-        let subrole = self.string("AXSubrole").unwrap_or_default();
-        let secure = role == SECURE || subrole == SECURE;
-        let label = ["AXTitle", "AXDescription", "AXPlaceholderValue"]
-            .iter()
-            .filter_map(|k| self.string(k))
-            .find(|t| !t.trim().is_empty())
-            .unwrap_or_default();
-        let value = if secure { None } else { self.value_text() };
-        let enabled = self.boolean("AXEnabled").unwrap_or(true);
-        // the page a web area shows, and the document a window shows: what tells one of Manut AI's own pages
-        let address = match role.as_str() {
-            "AXWebArea" => self.address("AXURL"),
-            "AXWindow" => self.address("AXDocument"),
-            _ => None,
-        };
-        Some(Node { depth, role, subrole, label, value, enabled, address, handle: Arc::new(self) as Handle })
+        self.node_checked(depth).ok().flatten()
     }
 }
 
@@ -643,7 +809,51 @@ impl Mac {
 
     fn window(pid: i32, window: usize) -> Result<Ax, String> {
         let app = Mac::app(pid).ok_or("the app cannot be reached")?;
-        app.elements("AXWindows").into_iter().nth(window).ok_or_else(|| "that window is no longer open".to_string())
+        app.elements_checked("AXWindows")
+            .map_err(|e| ax_error(e, "reading the app's windows"))?
+            .into_iter()
+            .nth(window)
+            .ok_or_else(|| "that window is no longer open".to_string())
+    }
+
+    fn window_by_id(pid: i32, id: u32) -> Result<Ax, String> {
+        let app = Mac::app(pid).ok_or("the app cannot be reached")?;
+        app.elements_checked("AXWindows")
+            .map_err(|e| ax_error(e, "reading the app's windows"))?
+            .into_iter()
+            .find(|w| window_number(w) == Some(id))
+            .ok_or_else(|| "that window is no longer open".to_string())
+    }
+
+    fn walk_tree_checked(root: Ax) -> Result<(Vec<Node>, bool), String> {
+        let mut out = Vec::new();
+        let mut complete = true;
+        let mut stack = vec![(root, 0usize)];
+        while let Some((el, depth)) = stack.pop() {
+            if out.len() >= MAX_NODES {
+                complete = false;
+                break;
+            }
+            let children = match el.elements_checked("AXChildren") {
+                Ok(c) if depth < MAX_DEPTH => c,
+                Ok(c) => {
+                    if !c.is_empty() {
+                        complete = false;
+                    }
+                    Vec::new()
+                }
+                Err(e) => return Err(ax_error(e, "reading the window's controls")),
+            };
+            match el.node_checked(depth) {
+                Ok(Some(n)) => out.push(n),
+                Ok(None) => {}
+                Err(e) => return Err(ax_error(e, "reading the window's controls")),
+            }
+            for c in children.into_iter().rev() {
+                stack.push((c, depth + 1));
+            }
+        }
+        Ok((out, complete))
     }
 }
 
@@ -728,7 +938,16 @@ impl Desk for Mac {
 
     fn windows(&self, pid: i32) -> Result<Vec<String>, String> {
         let app = Mac::app(pid).ok_or("the app cannot be reached")?;
-        Ok(app.elements("AXWindows").iter().map(|w| w.string("AXTitle").unwrap_or_default()).collect())
+        let wins = app.elements_checked("AXWindows").map_err(|e| ax_error(e, "reading the app's windows"))?;
+        Ok(wins.iter().map(|w| w.string("AXTitle").unwrap_or_default()).collect())
+    }
+
+    fn window_state(&self, pid: i32, window: usize) -> Result<Win, String> {
+        Mac::window(pid, window)?.window_state_self()
+    }
+
+    fn window_state_by_id(&self, pid: i32, id: u32) -> Result<Win, String> {
+        Mac::window_by_id(pid, id)?.window_state_self()
     }
 
     fn window_numbers(&self, pid: i32) -> Result<Vec<Option<u32>>, String> {
@@ -749,36 +968,11 @@ impl Desk for Mac {
     }
 
     fn tree_checked(&self, pid: i32, window: usize) -> Result<(Vec<Node>, bool), String> {
-        let root = Mac::window(pid, window)?;
-        let mut out = Vec::new();
-        let mut complete = true;
-        let mut stack = vec![(root, 0usize)];
-        while let Some((el, depth)) = stack.pop() {
-            if out.len() >= MAX_NODES {
-                complete = false;
-                break;
-            }
-            let children = match el.elements_checked("AXChildren") {
-                Ok(c) if depth < MAX_DEPTH => c,
-                Ok(c) => {
-                    if !c.is_empty() {
-                        complete = false;
-                    }
-                    Vec::new()
-                }
-                Err(_) => {
-                    complete = false;
-                    Vec::new()
-                }
-            };
-            if let Some(n) = el.node(depth) {
-                out.push(n);
-            }
-            for c in children.into_iter().rev() {
-                stack.push((c, depth + 1));
-            }
-        }
-        Ok((out, complete))
+        Mac::walk_tree_checked(Mac::window(pid, window)?)
+    }
+
+    fn tree_checked_by_id(&self, pid: i32, id: u32) -> Result<(Vec<Node>, bool), String> {
+        Mac::walk_tree_checked(Mac::window_by_id(pid, id)?)
     }
 
     fn capture_rgba(&self, pid: i32, window: usize) -> Result<Option<RgbaFrame>, String> {
@@ -798,11 +992,35 @@ impl Desk for Mac {
     fn capture_rgba_by_number(&self, pid: i32, target_wid: u32) -> Result<Option<(RgbaFrame, u32)>, String> {
         get_window().ok_or("this macOS does not say which window it is")?;
         let app = Mac::app(pid).ok_or("the app cannot be reached")?;
-        let belongs = app.elements("AXWindows").iter().any(|w| window_number(w) == Some(target_wid));
+        let belongs = app
+            .elements_checked("AXWindows")
+            .map_err(|e| ax_error(e, "reading the app's windows"))?
+            .iter()
+            .any(|w| window_number(w) == Some(target_wid));
         if !belongs {
             return Err("that window is no longer open".into());
         }
         let frame = sck::capture_window_rgba(target_wid, None)?;
+        Ok(Some((frame, target_wid)))
+    }
+
+    fn capture_rgba_by_number_within(
+        &self,
+        pid: i32,
+        target_wid: u32,
+        budget: std::time::Duration,
+    ) -> Result<Option<(RgbaFrame, u32)>, String> {
+        get_window().ok_or("this macOS does not say which window it is")?;
+        let app = Mac::app(pid).ok_or("the app cannot be reached")?;
+        let belongs = app
+            .elements_checked("AXWindows")
+            .map_err(|e| ax_error(e, "reading the app's windows"))?
+            .iter()
+            .any(|w| window_number(w) == Some(target_wid));
+        if !belongs {
+            return Err("that window is no longer open".into());
+        }
+        let frame = sck::capture_window_rgba_within(target_wid, None, budget)?;
         Ok(Some((frame, target_wid)))
     }
 
@@ -896,9 +1114,18 @@ impl Desk for Mac {
 
     fn focus(&self, pid: i32) -> Option<Focus> {
         let app = Mac::app(pid)?;
-        let front = app.element("AXFocusedWindow");
-        // the control that has the keyboard, unless the window itself (or nothing in it) does
-        let el = app.element("AXFocusedUIElement").filter(|e| e.string("AXRole").is_some_and(|r| r != "AXWindow" && r != "AXApplication"));
+        let front = app.element_checked("AXFocusedWindow").ok()?;
+        // Fail closed (`None` -> `NO_FOCUS`) on any genuine AX error reading `AXFocusedUIElement` or its `AXRole`
+        // so an unreadable password field or cross-window focus mismatch can never downgrade to `control: None`.
+        let focused_el = app.element_checked("AXFocusedUIElement").ok()?;
+        let el = match focused_el {
+            None => None,
+            Some(e) => match e.string_checked("AXRole") {
+                Ok(Some(r)) if r == "AXWindow" || r == "AXApplication" => None,
+                Ok(Some(_)) => Some(e),
+                Ok(None) | Err(_) => return None,
+            },
+        };
         let Some(el) = el else {
             return Some(Focus { window: front?.window_facts()?, control: None });
         };
@@ -909,7 +1136,7 @@ impl Desk for Mac {
         if front.is_some_and(|f| window_number(&f) != number) {
             return None;
         }
-        let node = Ax(el.0.clone()).node(0)?;
+        let node = Ax(el.0.clone()).node_checked(0).ok()??;
         let place = self.place(&node.handle)?;
         Some(Focus { window, control: Some((node, place)) })
     }
@@ -1161,6 +1388,7 @@ impl Desk for Mac {
 
     fn menu_shortcuts(&self, pid: i32) -> (Vec<MenuShortcut>, bool) {
         const MAX_MENU_ITEMS: usize = 500;
+        const MAX_MENU_SCANNED: usize = 2_000;
         let Some(app) = Mac::app(pid) else { return (Vec::new(), true) };
         let bar = match app.element_checked("AXMenuBar") {
             Ok(Some(bar)) => bar,
@@ -1171,6 +1399,7 @@ impl Desk for Mac {
         };
         let mut out = Vec::new();
         let mut visited = 0usize;
+        let mut scanned = 0usize;
         let mut truncated = false;
 
         fn walk(
@@ -1179,6 +1408,7 @@ impl Desk for Mac {
             parent_enabled: bool,
             out: &mut Vec<MenuShortcut>,
             visited: &mut usize,
+            scanned: &mut usize,
             truncated: &mut bool,
         ) {
             let children = match menu.elements_checked("AXChildren") {
@@ -1189,8 +1419,20 @@ impl Desk for Mac {
                 }
             };
             for item in children {
-                let title = item.string("AXTitle").map(|t| clean(&t).trim().to_string()).unwrap_or_default();
-                // Do not count empty separator lines against the item cap.
+                if *scanned >= MAX_MENU_SCANNED {
+                    *truncated = true;
+                    return;
+                }
+                *scanned += 1;
+                let title = match item.string_checked("AXTitle") {
+                    Ok(Some(t)) => clean(&t).trim().to_string(),
+                    Ok(None) => String::new(),
+                    Err(_) => {
+                        *truncated = true;
+                        continue;
+                    }
+                };
+                // Do not count empty separator lines against the named-item cap (bounded by `MAX_MENU_SCANNED`).
                 if title.is_empty() {
                     continue;
                 }
@@ -1199,7 +1441,20 @@ impl Desk for Mac {
                     return;
                 }
                 *visited += 1;
-                let item_enabled = parent_enabled && item.boolean("AXEnabled") != Some(false);
+                let item_enabled = match item.attr_checked("AXEnabled") {
+                    Ok(None) => parent_enabled,
+                    Ok(Some(v)) => match v.downcast::<CFBoolean>() {
+                        Some(b) => parent_enabled && bool::from(b),
+                        None => {
+                            *truncated = true;
+                            parent_enabled
+                        }
+                    },
+                    Err(_) => {
+                        *truncated = true;
+                        parent_enabled
+                    }
+                };
                 let mut path = prefix.to_vec();
                 path.push(title);
                 let sub_children = match item.elements_checked("AXChildren") {
@@ -1211,24 +1466,55 @@ impl Desk for Mac {
                 };
                 if let Some(submenu) = sub_children.into_iter().next() {
                     if path.len() < MENU_DEPTH {
-                        walk(&submenu, &path, item_enabled, out, visited, truncated);
+                        walk(&submenu, &path, item_enabled, out, visited, scanned, truncated);
                     } else {
                         // A submenu exists deeper than `MENU_DEPTH`: mark truncated instead of treating it as a leaf.
                         *truncated = true;
                     }
                 } else {
-                    let cmd_char = item.string("AXMenuItemCmdChar").filter(|s| !s.is_empty());
-                    let virtual_key = item
-                        .attr("AXMenuItemCmdVirtualKey")
-                        .and_then(|v| v.downcast::<CFNumber>())
-                        .and_then(|n| n.to_i64())
-                        .and_then(|n| u16::try_from(n).ok());
-                    let modifiers = item
-                        .attr("AXMenuItemCmdModifiers")
-                        .and_then(|v| v.downcast::<CFNumber>())
-                        .and_then(|n| n.to_i64())
-                        .and_then(|n| u32::try_from(n).ok())
-                        .unwrap_or(0);
+                    let cmd_char = match item.string_checked("AXMenuItemCmdChar") {
+                        Ok(opt) => opt.filter(|s| !s.is_empty()),
+                        Err(_) => {
+                            *truncated = true;
+                            continue;
+                        }
+                    };
+                    let virtual_key = match item.attr_checked("AXMenuItemCmdVirtualKey") {
+                        Ok(None) => None,
+                        Ok(Some(v)) => {
+                            let parsed = v
+                                .downcast::<CFNumber>()
+                                .and_then(|n| n.to_i64())
+                                .and_then(|n| u16::try_from(n).ok());
+                            if parsed.is_none() {
+                                *truncated = true;
+                                continue;
+                            }
+                            parsed
+                        }
+                        Err(_) => {
+                            *truncated = true;
+                            continue;
+                        }
+                    };
+                    let modifiers = match item.attr_checked("AXMenuItemCmdModifiers") {
+                        Ok(None) => 0,
+                        Ok(Some(v)) => {
+                            let Some(parsed) = v
+                                .downcast::<CFNumber>()
+                                .and_then(|n| n.to_i64())
+                                .and_then(|n| u32::try_from(n).ok())
+                            else {
+                                *truncated = true;
+                                continue;
+                            };
+                            parsed
+                        }
+                        Err(_) => {
+                            *truncated = true;
+                            continue;
+                        }
+                    };
                     out.push(MenuShortcut { path, enabled: item_enabled, cmd_char, virtual_key, modifiers });
                 }
             }
@@ -1241,15 +1527,35 @@ impl Desk for Mac {
         for bar_item in bar_items {
             // Walk the Apple menu too so `room.rs` refuses any shortcut bound to an Apple menu item instead of
             // falling through to `Target::Key`.
-            let top_title = bar_item.string("AXTitle").map(|t| clean(&t).trim().to_string()).unwrap_or_default();
+            let top_title = match bar_item.string_checked("AXTitle") {
+                Ok(Some(t)) => clean(&t).trim().to_string(),
+                Ok(None) => String::new(),
+                Err(_) => {
+                    truncated = true;
+                    continue;
+                }
+            };
             if top_title.is_empty() {
                 continue;
             }
-            let top_enabled = bar_item.boolean("AXEnabled") != Some(false);
+            let top_enabled = match bar_item.attr_checked("AXEnabled") {
+                Ok(None) => true,
+                Ok(Some(v)) => match v.downcast::<CFBoolean>() {
+                    Some(b) => bool::from(b),
+                    None => {
+                        truncated = true;
+                        true
+                    }
+                },
+                Err(_) => {
+                    truncated = true;
+                    true
+                }
+            };
             match bar_item.elements_checked("AXChildren") {
                 Ok(children) => {
                     if let Some(menu) = children.into_iter().next() {
-                        walk(&menu, &[top_title], top_enabled, &mut out, &mut visited, &mut truncated);
+                        walk(&menu, &[top_title], top_enabled, &mut out, &mut visited, &mut scanned, &mut truncated);
                     }
                 }
                 Err(_) => {

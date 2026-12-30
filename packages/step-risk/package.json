@@ -1,0 +1,15 @@
+{
+  "name": "@manut/step-risk",
+  "private": true,
+  "type": "module",
+  "description": "The one list of risk words for computer use controls, shared by TypeScript and the desktop shell (computer/risk.rs).",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

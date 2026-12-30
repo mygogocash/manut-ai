@@ -10,7 +10,7 @@
 //
 // Usage, from anywhere in the repository: node docs/ux/m0/1108/check.mjs
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -265,12 +265,136 @@ export function githubLinks(text) {
   return [...text.matchAll(re)].map((m) => ({ rev: m[1], path: m[2] ?? null, at: m.index }));
 }
 
+const HTML_ENTITIES = {
+  "&nbsp;": " ",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&amp;": "&",
+};
+
+function isAsciiAlpha(code) {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+function isTagLeadByte(code) {
+  return isAsciiAlpha(code) || code === 0x21 /* ! */ || code === 0x3f /* ? */;
+}
+
+/** Removes HTML comments and tags in a single linear pass, ignoring `<` and `>` inside quoted attribute
+ *  values, handling `>` inside HTML comments, and re-checking buffered `<` and `</` prefixes so nested
+ *  payloads like `<<script>script>`, `<scr<b>ipt>`, or unclosed `<<script` cannot reassemble into a tag. */
+function stripHtmlTags(input) {
+  const out = [];
+  let i = 0;
+  const len = input.length;
+
+  const skipComment = (start) => {
+    const close = input.indexOf("-->", start);
+    return close === -1 ? len : close + 3;
+  };
+
+  const skipTag = (start) => {
+    let depth = 1;
+    let quote = "";
+    let j = start;
+    while (j < len) {
+      const ch = input[j];
+      if (quote !== "") {
+        if (ch === quote) quote = "";
+        j += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        j += 1;
+      } else if (input.startsWith("<!--", j)) {
+        j = skipComment(j + 4);
+      } else if (ch === "<") {
+        depth += 1;
+        j += 1;
+      } else if (ch === ">") {
+        depth -= 1;
+        j += 1;
+        if (depth === 0) return j;
+      } else {
+        j += 1;
+      }
+    }
+    return len;
+  };
+
+  while (i < len) {
+    if (input.startsWith("<!--", i)) {
+      i = skipComment(i + 4);
+    } else if (input.charCodeAt(i) === 0x3c /* < */ && i + 1 < len) {
+      const next = input.charCodeAt(i + 1);
+      if (isTagLeadByte(next)) {
+        i = skipTag(i + 2);
+      } else if (next === 0x2f /* / */ && i + 2 < len && isTagLeadByte(input.charCodeAt(i + 2))) {
+        i = skipTag(i + 3);
+      } else {
+        out.push("<");
+        i += 1;
+        continue;
+      }
+    } else {
+      out.push(input[i]);
+      i += 1;
+      continue;
+    }
+
+    // If an unclosed tag or comment reached EOF, also drop any immediately preceding buffered `<` or `</`.
+    if (i === len) {
+      while (out.length > 0 && out[out.length - 1] === "<") out.pop();
+      if (out.length >= 2 && out[out.length - 1] === "/" && out[out.length - 2] === "<") {
+        out.pop();
+        out.pop();
+        while (out.length > 0 && out[out.length - 1] === "<") out.pop();
+      }
+      break;
+    }
+
+    while (i < len && out.length > 0) {
+      const last = out[out.length - 1];
+      if (last === "<") {
+        if (input.startsWith("!--", i)) {
+          out.pop();
+          i = skipComment(i + 3);
+        } else if (isTagLeadByte(input.charCodeAt(i))) {
+          out.pop();
+          i = skipTag(i + 1);
+        } else if (input.charCodeAt(i) === 0x2f /* / */ && i + 1 < len && isTagLeadByte(input.charCodeAt(i + 1))) {
+          out.pop();
+          i = skipTag(i + 2);
+        } else {
+          break;
+        }
+      } else if (last === "/" && out.length >= 2 && out[out.length - 2] === "<" && isTagLeadByte(input.charCodeAt(i))) {
+        out.pop();
+        out.pop();
+        i = skipTag(i + 1);
+      } else {
+        break;
+      }
+      if (i === len) {
+        while (out.length > 0 && out[out.length - 1] === "<") out.pop();
+        break;
+      }
+    }
+  }
+
+  return out.join("");
+}
+
 /** The text of every cell of words.html, the term list of record, without its markup. */
 export function wordCells(html) {
   const cells = new Set();
   for (const m of html.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)) {
-    const text = m[1].replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
+    const text = stripHtmlTags(m[1])
+      .replace(/&(?:nbsp|lt|gt|quot|#39|amp);/g, (entity) => HTML_ENTITIES[entity])
+      .trim();
     cells.add(text);
   }
   return cells;
@@ -331,9 +455,13 @@ export function gitIo(root, { base = BASE, maxBytes = MAX_FILE_BYTES } = {}) {
   };
   const own = (path) => {
     const at = join(root, path);
-    if (!existsSync(at)) return null;
-    if (statSync(at).isDirectory()) throw new Error(`${path} in this item is a directory, not a file`);
-    return readFileSync(at, "utf8");
+    try {
+      return readFileSync(at, "utf8");
+    } catch (error) {
+      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null;
+      if (error?.code === "EISDIR") throw new Error(`${path} in this item is a directory, not a file`, { cause: error });
+      throw error;
+    }
   };
   return {
     text: (path) => (isOwn(path) ? own(path) : show(path)),

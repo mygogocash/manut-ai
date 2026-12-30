@@ -38,6 +38,8 @@
 //!   (`"unavailable"`).
 
 mod account;
+#[cfg(any(windows, test))]
+mod ace;
 mod format;
 #[cfg(any(windows, test))]
 mod sha256;

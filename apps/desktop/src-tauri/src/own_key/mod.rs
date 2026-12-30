@@ -227,7 +227,7 @@ fn escape_curl_into(out: &mut String, value: &str) {
 pub fn curl_config_for(provider: &ProviderSpec, url: &str, key: Option<&str>, body: Option<&str>) -> Zeroizing<String> {
     let key_len = key.map_or(0, |k| k.len() * 2);
     let extra_len: usize = provider.auth.extra_headers.iter().map(|(k, v)| k.len() + v.len() * 2 + 32).sum();
-    let room = 512 + url.len() * 2 + key_len + extra_len + body.map_or(0, |b| b.len() * 2);
+    let room = 512 + url.len() * 2 + key_len + extra_len + body.map_or(0, crate::api_link::config_body_room);
     let mut config = Zeroizing::new(String::with_capacity(room));
     crate::api_link::config_line(&mut config, "url", url);
     if provider.auth.kind == "header" {
@@ -247,7 +247,7 @@ pub fn curl_config_for(provider: &ProviderSpec, url: &str, key: Option<&str>, bo
     if let Some(body) = body {
         crate::api_link::config_line(&mut config, "request", "POST");
         crate::api_link::config_line(&mut config, "header", "Content-Type: application/json");
-        crate::api_link::config_line(&mut config, "data-raw", body);
+        crate::api_link::config_body(&mut config, body);
     }
     config
 }
@@ -1498,6 +1498,9 @@ mod tests;
 
 #[cfg(test)]
 mod tier_tests;
+
+#[cfg(test)]
+mod long_body_tests;
 
 #[cfg(test)]
 mod save_cancel_tests {

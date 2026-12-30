@@ -61,7 +61,7 @@
 // is the minute's read, with each shop's own session. A feed that is off, closed or failing leaves the minute's read as it
 // was. Signing out, the person's place in a shop ending, and the host stopping close the sockets.
 import { mayDecide } from "@manut/approval-core";
-import { t, type Key } from "../../i18n";
+import { onLangChange, t, type Key } from "../../i18n";
 import type { ApprovalChoice, BridgeEvent, ModelCurrent, ModelOptions, OpMap, PassedOnNote, ShopLeft, ShopRow } from "../../lib/protocol";
 import { leftWords, onlyOwnerWords } from "../../lib/shops";
 import type { NodeSessionResult } from "../../harness/session";
@@ -247,8 +247,8 @@ const APPROVED_ACTIONS_MAX = 128;
 
 /** What an ask from one of several shops shows beyond its id, so a read that changed it (a note passed on since, a role
  *  that moved, a renamed member, or one who left the team) sends the ask again and its card follows. */
-const askSig = (a: { choices: unknown; pass_on?: unknown; passed_on?: unknown; shop?: unknown; outdated?: unknown; member?: unknown; member_id?: unknown; recipient?: unknown }) =>
-  JSON.stringify([a.choices, a.pass_on ?? null, a.passed_on ?? null, a.shop ?? null, a.outdated ?? null, a.member ?? null, a.member_id ?? null, a.recipient ?? null]);
+const askSig = (a: { title: unknown; command: unknown; how?: unknown; brief?: unknown; choices: unknown; pass_on?: unknown; passed_on?: unknown; shop?: unknown; outdated?: unknown; member?: unknown; member_id?: unknown; recipient?: unknown }) =>
+  JSON.stringify([a.title, a.command, a.how ?? null, a.brief ?? null, a.choices, a.pass_on ?? null, a.passed_on ?? null, a.shop ?? null, a.outdated ?? null, a.member ?? null, a.member_id ?? null, a.recipient ?? null]);
 
 /** What the two reads alone say of an ask that left the open approvals: how its card closes, and, when the request itself is no longer
  *  asked, which shop's recent requests may say more of how, with the request and the revision the card showed. A request asked again
@@ -399,6 +399,7 @@ export class HttpHost {
   private attempt = 0;
   private reading: Promise<ShopRead> | null = null;
   private offSession: (() => void) | null = null;
+  private offLang: (() => void) | null = null;
   /** The shop and task of each redo sent and not yet answered, so a second for the same task is refused, not sent. */
   private redoing = new Set<string>();
   /** Each `jobs.next` press this host sent and has no answer for, by shop and job, with exactly what it sent (item 237o2). A press the
@@ -490,6 +491,7 @@ export class HttpHost {
     // by now the person may have signed out and deleted what it found, so a start never trusts an earlier look.
     this.onDisk = null;
     this.offSession = this.session.subscribe((s) => this.onSession(s));
+    this.offLang = onLangChange(() => this.onLangChange());
     void this.cycle();
   }
 
@@ -500,6 +502,8 @@ export class HttpHost {
     this.clearTimer();
     this.offSession?.();
     this.offSession = null;
+    this.offLang?.();
+    this.offLang = null;
     this.snapshot = null;
     this.onDisk = null;
     this.closings.clear();
@@ -512,6 +516,14 @@ export class HttpHost {
     this.firstAsked = false;
     this.attempt = 0;
     this.show("connecting", NO_CACHE);
+  }
+
+  /** When the app's language changes, reword every waiting ask and question from the current snapshot, all of its lines together
+   *  (item 380e): `title`, `command` and `how` on each approval card, and a multi-shop question's shop prefix. */
+  private onLangChange(): void {
+    if (!this.running || !this.snapshot) return;
+    for (const ask of pendingAsks(this.snapshot)) this.emit(ask);
+    for (const question of pendingQuestions(this.snapshot)) this.emit(question);
   }
 
   /** Signing in starts the reading; signing out, or the API ending the session, stops it and forgets the shop. */

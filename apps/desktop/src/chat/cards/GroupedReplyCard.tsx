@@ -13,7 +13,7 @@ import "./cards.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Menu, type MenuItem } from "@manut/ui-kit";
 import { dayTime } from "../../app/time";
-import { t } from "../../i18n";
+import { lang, t, type Lang } from "../../i18n";
 import { focusIfLost, focusLost } from "../../lib/focusLost";
 import { maskCommand, maskSecrets, revealHidden } from "../../lib/secrets";
 import { useShowingCache } from "../../runtime/link";
@@ -88,14 +88,16 @@ interface SeenStamp {
   readonly recipient: string;
   readonly command: string;
   readonly shopId: string | null;
+  readonly lang: Lang;
 }
 
-const stampOf = (item: ApprovalItem): SeenStamp => ({
+const stampOf = (item: ApprovalItem, currentLang: Lang): SeenStamp => ({
   revision: item.revision ?? 1,
   words: messageOf(item) ?? "",
   recipient: item.recipient ?? "",
   command: item.command,
   shopId: item.shop?.id ?? null,
+  lang: currentLang,
 });
 
 const stampChanged = (seen: SeenStamp, live: ApprovalItem): boolean =>
@@ -105,6 +107,18 @@ const stampChanged = (seen: SeenStamp, live: ApprovalItem): boolean =>
   (live.recipient ?? "") !== seen.recipient ||
   live.command !== seen.command ||
   (live.shop?.id ?? null) !== seen.shopId;
+
+/** True when a command change is solely the localized `rt.op.linePush` wrapper around the exact same reply (item 380e). */
+const isOnlyLineLangChange = (seen: SeenStamp, live: ApprovalItem, currentLang: Lang): boolean =>
+  seen.lang !== currentLang &&
+  live.approvalKind === "reply" &&
+  seen.words !== "" &&
+  (live.revision ?? 1) === seen.revision &&
+  (messageOf(live) ?? "") === seen.words &&
+  (live.recipient ?? "") === seen.recipient &&
+  (live.shop?.id ?? null) === seen.shopId &&
+  seen.command === t("rt.op.linePush", { text: seen.words }, seen.lang) &&
+  live.command === t("rt.op.linePush", { text: seen.words }, currentLang);
 
 function CopyRowButton({ item }: { item: ApprovalItem }) {
   const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
@@ -370,13 +384,18 @@ export function GroupedReplyCard({
   const editedHereRef = useRef<Set<string>>(new Set());
   const seenOpenIdsRef = useRef<Set<string> | null>(null);
 
+  const activeLang = lang();
   for (const it of capped) {
     const existing = seenMapRef.current.get(it.id);
     if (!existing) {
-      seenMapRef.current.set(it.id, stampOf(it));
+      seenMapRef.current.set(it.id, stampOf(it, activeLang));
     } else if (!it.resolved && !it.expired && stampChanged(existing, it)) {
-      changedExternalRef.current.add(it.id);
-      if (askOpen(chatItems, it)) shownFollowupRef.current.add(it.id);
+      if (busy === null && batchRun === null && !changedExternalRef.current.has(it.id) && isOnlyLineLangChange(existing, it, activeLang)) {
+        seenMapRef.current.set(it.id, { ...existing, command: it.command, lang: activeLang });
+      } else {
+        changedExternalRef.current.add(it.id);
+        if (askOpen(chatItems, it)) shownFollowupRef.current.add(it.id);
+      }
     }
   }
 
@@ -480,7 +499,7 @@ export function GroupedReplyCard({
     for (const it of capped) {
       if (it.resolved || it.expired || !askOpen(chatItems, it)) continue;
       const local = batchRun.local.get(it.id);
-      if (!local || local.kind === "refused" || (local.kind === "changed" && stampChanged(seenMapRef.current.get(it.id) ?? stampOf(it), it))) {
+      if (!local || local.kind === "refused" || (local.kind === "changed" && stampChanged(seenMapRef.current.get(it.id) ?? stampOf(it, activeLang), it))) {
         shownFollowupRef.current.add(it.id);
       }
     }
@@ -597,7 +616,7 @@ export function GroupedReplyCard({
     const expectedShop = getStore().getState().shops?.current;
     const snapshots = capped.map((it) => ({
       item: it,
-      stamp: seenMapRef.current.get(it.id) ?? stampOf(it),
+      stamp: seenMapRef.current.get(it.id) ?? stampOf(it, activeLang),
       wasOpen: openSet.has(it.id),
       wasChangedExternal: changedExternalRef.current.has(it.id),
       settledHere: editedHereRef.current.has(it.id),

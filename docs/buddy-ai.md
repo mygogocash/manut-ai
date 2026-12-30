@@ -69,7 +69,7 @@ or choose a compatible agent before sending.
   environment variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
   `SSLKEYLOGFILE`, `CURL_HOME`) before spawning curl; plain `--proto =http` is permitted only to `127.0.0.1:<port>` for
   unauthenticated local models and tests. The shell runs the system's curl with the request escaped into a `Zeroizing` config
-  on its standard input, so the key travels only in the provider's own header and never on a command line.
+  on its standard input, a long conversation after it, so the key travels only in the provider's own header and never on a command line.
 - **One key box, five cloud providers, and chat guards (item 396).** The catalogue includes OpenAI, Anthropic, Google
   Gemini (`gemini_native`, `x-goog-api-key`, `AIza` and `AQ.` prefixes), DeepSeek (`openai_chat`, `deepseek-flash`,
   `GET /user/balance`), and OpenRouter (`openai_chat`, `provider: {"data_collection": "deny"}`, `GET /api/v1/key`), and
