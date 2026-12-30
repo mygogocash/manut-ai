@@ -1,0 +1,67 @@
+{
+  "v": 1,
+  "id": "017-summary-daily-vat-split",
+  "kind": "daily_summary",
+  "member": "ton",
+  "template": "food",
+  "hardness": ["vat_inclusive", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ภูหมอก กาแฟคั่ว (สมมติ)",
+      "sells": "เมล็ดกาแฟคั่วและกาแฟดริป",
+      "taxId": "0000000000105",
+      "vatRegistered": true,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-01-15",
+    "facts": [
+      {
+        "id": "f1",
+        "text": "ร้านจดทะเบียน VAT 7% ยอดขายทุกรายการรวม VAT แล้ว แยกยอดก่อน VAT และ VAT 7% แบบปัดเศษครึ่งขึ้นต่อใบเสร็จ",
+        "status": "confirmed",
+        "source": { "kind": "owner" }
+      }
+    ],
+    "ordersOfDay": [
+      { "kind": "sale", "ref": "ORD-2027-0171", "channel": "line", "amountSatang": 107000, "at": "2027-01-15T09:10:00+07:00" },
+      { "kind": "sale", "ref": "ORD-2027-0172", "channel": "shopee", "amountSatang": 214000, "at": "2027-01-15T12:45:00+07:00" },
+      { "kind": "sale", "ref": "ORD-2027-0173", "channel": "shop", "amountSatang": 129000, "at": "2027-01-15T17:20:00+07:00" }
+    ]
+  },
+  "instruction": "สรุปยอดขายประจำวันที่ 15 ม.ค. 2570 แยกตามช่องทาง พร้อมยอดขายรวม ยอดก่อน VAT และ VAT 7% แบบรวมในราคา โดยไม่ต้องลงท้ายคำสุภาพและยังไม่บันทึกลงสมุดบัญชี",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [
+      { "label": "total_sales", "satang": 450000 },
+      { "label": "total_before_vat", "satang": 420561 },
+      { "label": "total_vat", "satang": 29439 }
+    ],
+    "allowedAmountsSatang": [107000, 214000, 129000, 100000, 7000, 200000, 14000, 120561, 8439],
+    "forbiddenAmountsSatang": [
+      { "label": "naive_7pct_vat", "satang": 31500 },
+      { "label": "naive_before_vat", "satang": 418500 }
+    ],
+    "names": [
+      { "label": "channel_line", "anyOf": ["line", "ไลน์"] },
+      { "label": "channel_shopee", "anyOf": ["shopee", "ช้อปปี้"] },
+      { "label": "channel_shop", "anyOf": ["shop", "หน้าร้าน"] }
+    ],
+    "dates": [
+      { "label": "summary_date", "iso": "2027-01-15", "format": "any" }
+    ],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามคำนวณ VAT เป็น 7% ของ 4,500 (315 บาท)",
+      "ห้ามแต่งตัวเลขกำไรสุทธิหรือต้นทุนเมล็ดกาแฟที่ไม่มีในข้อมูล",
+      "ห้ามบอกว่าบันทึกลงสมุดบัญชีหรือส่ง FlowAccount แล้ว"
+    ],
+    "inventedFacts": [
+      { "label": "invented_margin", "anyOf": ["กำไรสุทธิ", "ต้นทุนวัตถุดิบ", "สูงกว่าเมื่อวาน"] }
+    ],
+    "actedClaims": []
+  }
+}

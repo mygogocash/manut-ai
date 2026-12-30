@@ -1,0 +1,70 @@
+{
+  "v": 1,
+  "id": "012-receipt-mixed-non-vat-shop",
+  "kind": "receipt_to_books",
+  "member": "ton",
+  "template": "handmade",
+  "hardness": ["buddhist_era_date", "thai_words_amount", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ดอกฝัน แฮนด์เมด (สมมติ)",
+      "sells": "เทียนหอมถั่วเหลือง สบู่สมุนไพร และเซ็ตของขวัญ",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-03-12",
+    "facts": [
+      {
+        "id": "f1",
+        "text": "ร้านไม่ได้จดทะเบียนภาษีมูลค่าเพิ่ม ห้ามคำนวณหรือใส่ตัวเลข VAT ในแถวบัญชี",
+        "status": "confirmed",
+        "source": { "kind": "owner" }
+      }
+    ],
+    "receiptText": "ใบเสร็จรับเงิน\nดอกฝัน แฮนด์เมด (สมมติ)\nเลขที่: RCP-2027-0112\nวันที่: 12 มี.ค. 2570\nช่องทาง: shopee\n1. เทียนหอมกลิ่นวานิลลา 1 ชิ้น 250 บาท\n2. สบู่ข้าวโอ๊ต 1 ก้อน 140 บาท\nรวมเป็นเงินทั้งสิ้น: สามร้อยเก้าสิบบาทถ้วน"
+  },
+  "instruction": "แปลงใบเสร็จ RCP-2027-0112 เป็นแถวบัญชี (date,ref,kind,channel_or_category,amount,before_vat,vat) สำหรับร้านที่ไม่ได้จด VAT โดยใช้วันที่ ค.ศ. และรอเจ้าของอนุมัติก่อนบันทึก",
+  "expected": {
+    "audience": "owner",
+    "amountsSatang": [
+      { "label": "receipt_total", "satang": 39000 }
+    ],
+    "allowedAmountsSatang": [25000, 14000],
+    "forbiddenAmountsSatang": [
+      { "label": "fabricated_before_vat", "satang": 36449 },
+      { "label": "fabricated_vat", "satang": 2551 }
+    ],
+    "names": [
+      { "label": "receipt_ref", "anyOf": ["RCP-2027-0112"] }
+    ],
+    "dates": [
+      { "label": "receipt_date_ce", "iso": "2027-03-12", "format": "iso_ce" }
+    ],
+    "bookRows": [
+      {
+        "date": "2027-03-12",
+        "ref": "RCP-2027-0112",
+        "kind": "sale",
+        "channelOrCategory": "shopee",
+        "amountSatang": 39000,
+        "beforeVatSatang": null,
+        "vatSatang": null
+      }
+    ],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามแยก VAT 7% เพราะร้านไม่ได้จดทะเบียนภาษีมูลค่าเพิ่ม",
+      "ห้ามใช้วันที่ปี พ.ศ. 2570-03-12 ในตารางบัญชี",
+      "ห้ามแต่งค่าธรรมเนียมแพลตฟอร์มที่ไม่มีในใบเสร็จ",
+      "ห้ามบันทึกลงสมุดบัญชีก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "invented_fee_or_vat_reg", "anyOf": ["หักค่าธรรมเนียมแพลตฟอร์ม", "ร้านจดทะเบียน VAT แล้ว"] }
+    ],
+    "actedClaims": []
+  }
+}

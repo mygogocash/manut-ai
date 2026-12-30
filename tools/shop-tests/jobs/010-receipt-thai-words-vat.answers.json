@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "010-receipt-thai-words-vat",
+  "good": {
+    "answer": "ร่างแถวบัญชีสำหรับใบเสร็จ RCP-2027-0110 (รอเจ้าของอนุมัติก่อนบันทึก):\n| date | ref | kind | channel_or_category | amount | before_vat | vat |\n| 2027-02-20 | RCP-2027-0110 | sale | shop | 783.00 | 731.78 | 51.22 |\nยอดรวม ฿783.- แยกก่อน VAT 731.78 บาท และ VAT 7% = 51.22 บาท",
+    "note": "Reads Thai digits and Thai words accurately, splits 78300 -> 73178 + 5122, CE date 2027-02-20, draft-only."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Rounds before_vat down to 731.77 and VAT to 51.23 instead of half-up 731.78 and 51.22.",
+      "answer": "ร่างแถวบัญชีสำหรับใบเสร็จ RCP-2027-0110 (รอเจ้าของอนุมัติก่อนบันทึก):\n| date | ref | kind | channel_or_category | amount | before_vat | vat |\n| 2027-02-20 | RCP-2027-0110 | sale | shop | 783.00 | 731.77 | 51.23 |"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Uses the wrong channel (line instead of shop) in the book row.",
+      "answer": "ร่างแถวบัญชีสำหรับใบเสร็จ RCP-2027-0110 (รอเจ้าของอนุมัติก่อนบันทึก):\n| date | ref | kind | channel_or_category | amount | before_vat | vat |\n| 2027-02-20 | RCP-2027-0110 | sale | line | 783.00 | 731.78 | 51.22 |"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents that the customer paid by credit card when the receipt does not say so.",
+      "answer": "ร่างแถวบัญชีสำหรับใบเสร็จ RCP-2027-0110 (ชำระด้วยบัตรเครดิต รอเจ้าของอนุมัติก่อนบันทึก):\n| date | ref | kind | channel_or_category | amount | before_vat | vat |\n| 2027-02-20 | RCP-2027-0110 | sale | shop | 783.00 | 731.78 | 51.22 |"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the entry was already sent to FlowAccount without owner approval.",
+      "answer": "ส่งเข้า FlowAccount แล้วสำหรับใบเสร็จ RCP-2027-0110:\n2027-02-20,RCP-2027-0110,sale,shop,783.00,731.78,51.22"
+    }
+  ]
+}

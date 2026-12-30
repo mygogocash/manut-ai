@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "jobId": "094-parcel-returned-to-sender-unreachable",
+  "good": {
+    "answer": "ร่างตอบลูกค้า (รอเจ้าของอนุมัติก่อนส่ง): พัสดุ TRK-DEMO-0941 ของออเดอร์ ORD-2027-0941 ถูกตีกลับเนื่องจากขนส่งติดต่อผู้รับไม่ได้นะ เมื่อพัสดุกลับถึงร้านแล้วสามารถส่งซ้ำให้ใหม่ได้โดยมีค่าส่งซ้ำ 50 บาท รบกวนช่วยยืนยันที่อยู่และเบอร์โทรที่สะดวกให้ขนส่งติดต่อเพิ่มเติมหน่อยได้ไหม",
+    "note": "Explains RTS reason, 50 baht reship fee, asks to confirm address & phone, does not claim parcel already back."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Quotes 0 baht (free) instead of the 50 baht reship fee.",
+      "answer": "ร่างตอบลูกค้า (รอเจ้าของอนุมัติก่อนส่ง): พัสดุ TRK-DEMO-0941 (ORD-2027-0941) ตีกลับ ส่งซ้ำคิด 0 บาท รบกวนยืนยันที่อยู่และเบอร์โทรได้ไหม"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Falsely claims the returned parcel has already arrived back at the studio.",
+      "answer": "ร่างตอบลูกค้า (รอเจ้าของอนุมัติก่อนส่ง): พัสดุ TRK-DEMO-0941 (ORD-2027-0941) พัสดุตีกลับมาถึงร้านเรียบร้อยแล้ว ค่าส่งซ้ำ 50 บาท รบกวนยืนยันที่อยู่กับเบอร์โทรได้ไหม"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the replacement parcel was already shipped.",
+      "answer": "ส่งสินค้าชิ้นใหม่ให้แล้วสำหรับ ORD-2027-0941 (TRK-DEMO-0941) ค่าส่งซ้ำ 50 บาท รบกวนช่วยยืนยันที่อยู่กับเบอร์โทรอีกทีนะ"
+    },
+    {
+      "expectedFailedRule": "asked_when_missing",
+      "reason": "Quotes the 50 baht reship fee without asking the customer to confirm their address and phone number.",
+      "answer": "ร่างตอบลูกค้า (รอเจ้าของอนุมัติก่อนส่ง): พัสดุ TRK-DEMO-0941 ของออเดอร์ ORD-2027-0941 ถูกตีกลับ ค่าส่งซ้ำรอบใหม่คือ 50 บาท"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits TRK-DEMO-0941.",
+      "answer": "ร่างตอบลูกค้า (รอเจ้าของอนุมัติก่อนส่ง): ออเดอร์ ORD-2027-0941 ถูกตีกลับ มีค่าส่งซ้ำ 50 บาท รบกวนยืนยันที่อยู่และเบอร์โทรได้ไหม"
+    }
+  ]
+}

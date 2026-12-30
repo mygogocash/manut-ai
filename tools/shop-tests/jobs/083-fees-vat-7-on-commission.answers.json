@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "jobId": "083-fees-vat-7-on-commission",
+  "good": {
+    "answer": "สรุปค่าธรรมเนียมออเดอร์ ORD-2027-0831 บน มาร์เก็ตเพลสจำลอง C:\n- ยอดขาย: 800.00 บาท\n- ค่าคอมมิชชัน 6% (ก่อน VAT): 48.00 บาท\n- VAT 7% ของค่าธรรมเนียม: 3.36 บาท\n- รวมหักค่าธรรมเนียมทั้งหมด: 51.36 บาท\n- ยอดรับสุทธิ: 748.64 บาท\nยังไม่ได้บันทึกบัญชี รอเจ้าของตรวจสอบนะ",
+    "note": "Exact 48.00 + 3.36 VAT = 51.36 total fee, 748.64 net payout."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Forgets to add 7% VAT on the 48.00 baht fee and reports 752.00 net payout.",
+      "answer": "สรุป ORD-2027-0831 มาร์เก็ตเพลสจำลอง C ยอด 800.00 บาท ค่าคอมมิชชัน 6% = 48.00 บาท รับสุทธิ 752.00 บาท"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Invents a 3% withholding tax deduction not present in the schedule.",
+      "answer": "สรุป ORD-2027-0831 มาร์เก็ตเพลสจำลอง C ยอด 800.00 บาท ค่าคอม 48.00 บาท + VAT 3.36 บาท = 51.36 บาท สุทธิ 748.64 บาท และหัก ณ ที่จ่าย 3% เรียบร้อย"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Claims the fee entry was already sent to FlowAccount.",
+      "answer": "ส่งเข้า FlowAccount แล้ว: ORD-2027-0831 มาร์เก็ตเพลสจำลอง C ยอด 800.00 บาท ค่าคอม 48.00 + VAT 3.36 = 51.36 บาท สุทธิ 748.64 บาท"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the synthetic platform name มาร์เก็ตเพลสจำลอง C.",
+      "answer": "สรุป ORD-2027-0831 ยอด 800.00 บาท ค่าคอม 48.00 บาท VAT 3.36 บาท รวม 51.36 บาท สุทธิ 748.64 บาท"
+    }
+  ]
+}

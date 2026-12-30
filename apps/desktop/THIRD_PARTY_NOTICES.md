@@ -1182,10 +1182,17 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 
-## Freefall (items 407 and 408)
+## Freefall (items 407, 408 and 413)
 
-Source: <https://github.com/walidboulanouar/freefall> at commit `b619728`. Adapted in
-`apps/desktop/src-tauri/src/computer/` (`stop.rs`, `capture.rs`, `privacy.rs`, `settle.rs`).
+Source: <https://github.com/walidboulanouar/freefall> at commit `b619728a38d37d1a084d00f8411d0ddbf82c67bb`.
+Adapted in `apps/desktop/src-tauri/src/computer/` (`stop.rs`, `capture.rs`, `privacy.rs`, `settle.rs`), and
+read-only into `apps/desktop/src-tauri/crates/win-desk` (`src/uia.rs` from `clients/windows/src/uia.rs`,
+`src/winlist.rs` from `clients/windows/src/winlist.rs`, `src/win/ax.rs` from `clients/windows/src/win/ax.rs`,
+`src/win/probe.rs` from `clients/windows/src/win/probe.rs` and the read-only `GetGUIThreadInfo` helper of
+`clients/windows/src/win/input.rs`, `src/win/mod.rs` from the start-up section of `clients/windows/src/win/mod.rs`,
+`src/bin/fixture.rs` from `clients/windows/src/bin/fixture.rs`, and read-only types and rules into `src/privacy.rs`
+and `src/types.rs` from `clients/core/src/privacy.rs`, `clients/core/src/backend.rs` and `clients/protocol/src/lib.rs`,
+with all acting, input, capture, graphics, transport, protocol, runner, session and brain code omitted).
 
 ```
 MIT License

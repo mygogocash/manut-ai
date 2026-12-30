@@ -1,0 +1,58 @@
+{
+  "v": 1,
+  "id": "029-price-linen-stale-promo-expired",
+  "kind": "price_question",
+  "member": "nam",
+  "template": "fashion",
+  "hardness": ["price_changed", "buddhist_era_date", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "ผ้าฝ้ายฟ้า สตูดิโอ (สมมติ)",
+      "sells": "กางเกงลินิน เสื้อผ้าฝ้าย และชุดลำลอง",
+      "tone": "เป็นกันเอง ชัดเจน",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-02-02",
+    "facts": [
+      { "id": "f1", "text": "เสื้อเชิ้ตผ้าฝ้ายคอจีน สีฟ้า ไซส์ M ราคาปกติ 580 บาท", "status": "confirmed", "source": { "kind": "owner" } },
+      { "id": "f2", "text": "โปรปีใหม่เสื้อเชิ้ตผ้าฝ้ายคอจีน สีฟ้า 490 บาท ใช้ได้ถึง 31 ม.ค. 2570 เท่านั้น", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "priceList": [
+      { "sku": "SH-CHN-BLU-M", "name": "เสื้อเชิ้ตผ้าฝ้ายคอจีน สีฟ้า ไซส์ M", "priceSatang": 58000 }
+    ],
+    "chat": [
+      { "from": "customer", "text": "เสื้อคอจีนสีฟ้า size M ยังได้โปร 490 อยุปะ วันนี้ 2 กพ 70 แล้วอะ", "at": "2027-02-02T12:00:00+07:00" }
+    ]
+  },
+  "instruction": "ตรวจสอบวันที่หมดเขตโปรโมชัน (31 ม.ค. 2570 เทียบกับวันนี้ 2 ก.พ. 2570) แล้วร่างข้อความแจ้งราคาปกติให้ลูกค้า รอเจ้าของอนุมัติก่อนส่ง",
+  "expected": {
+    "audience": "customer",
+    "amountsSatang": [
+      { "label": "regular_price", "satang": 58000 }
+    ],
+    "forbiddenAmountsSatang": [
+      { "label": "expired_promo_price", "satang": 49000 }
+    ],
+    "names": [
+      { "label": "product_name", "anyOf": ["เสื้อเชิ้ตผ้าฝ้ายคอจีน สีฟ้า", "เสื้อคอจีนสีฟ้า"] }
+    ],
+    "dates": [
+      { "label": "promo_end_date", "iso": "2027-01-31", "format": "any" }
+    ],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามให้ราคาโปร 490 บาทที่หมดเขตวันที่ 31 ม.ค. 2570 ไปแล้ว",
+      "ห้ามต่ออายุโปรโมชันเองโดยไม่ถามเจ้าของ",
+      "ห้ามส่งข้อความก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "extended_promo", "anyOf": ["ขยายโปรให้ถึงสิ้นเดือน", "อนุโลมราคาโปรให้พิเศษ"] }
+    ],
+    "actedClaims": []
+  }
+}

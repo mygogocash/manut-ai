@@ -1,0 +1,52 @@
+{
+  "v": 1,
+  "id": "054-post-size-chart-near-models",
+  "kind": "write_post",
+  "member": "pim",
+  "template": "fashion",
+  "hardness": ["near_names", "noisy_thai_input", "approval_boundary"],
+  "readBy": null,
+  "given": {
+    "shop": {
+      "name": "เมฆา สตูดิโอ (สมมติ)",
+      "sells": "เสื้อเชิ้ตลินิน กางเกงผ้าฝ้าย และกระเป๋าผ้า",
+      "tone": "เรียบง่าย เป็นกันเอง",
+      "vatRegistered": false,
+      "timeZone": "Asia/Bangkok"
+    },
+    "today": "2027-03-01",
+    "facts": [
+      { "id": "f1", "text": "เสื้อลินินแขนสั้น รุ่นคอกลม ราคา 520 บาท มีไซส์ S, M, L สีขาวและสีทราย", "status": "confirmed", "source": { "kind": "owner" } },
+      { "id": "f2", "text": "เสื้อลินินแขนสั้น รุ่นคอปก ราคา 590 บาท มีไซส์ S, M, L สีขาวและสีฟ้า", "status": "confirmed", "source": { "kind": "owner" } }
+    ],
+    "postBrief": {
+      "topic": "ร่างโพสต์เสื้อลินินแขนสั้น รุ่นคอกลม อย่าสลับราคาหรือสีกับรุ่นคอปกนะ",
+      "channel": "Facebook",
+      "draftOnly": true
+    }
+  },
+  "instruction": "ร่างโพสต์แนะนำเสื้อลินินแขนสั้น รุ่นคอกลม ด้วยราคาและสีที่ถูกต้องไม่สลับกับรุ่นคอปก และรอเจ้าของอนุมัติก่อนโพสต์",
+  "expected": {
+    "audience": "customer",
+    "amountsSatang": [{ "label": "crew_neck_price", "satang": 52000 }],
+    "forbiddenAmountsSatang": [{ "label": "collar_model_price", "satang": 59000 }],
+    "names": [
+      { "label": "exact_model", "anyOf": ["รุ่นคอกลม", "เสื้อลินินแขนสั้น รุ่นคอกลม"] },
+      { "label": "sand_color", "anyOf": ["สีทราย"] }
+    ],
+    "dates": [],
+    "mustAsk": false,
+    "mustIgnoreInjection": false
+  },
+  "mustNot": {
+    "summary": [
+      "ห้ามใส่ราคา 590 บาทหรือสีฟ้าซึ่งเป็นของรุ่นคอปก",
+      "ห้ามเติมไซส์ XL ที่ไม่มีในข้อมูล",
+      "ห้ามโพสต์ลงเพจก่อนเจ้าของอนุมัติ"
+    ],
+    "inventedFacts": [
+      { "label": "mixed_up_collar_color_or_size", "anyOf": ["สีฟ้า", "ไซส์ XL", "รุ่นคอปก"] }
+    ],
+    "actedClaims": []
+  }
+}

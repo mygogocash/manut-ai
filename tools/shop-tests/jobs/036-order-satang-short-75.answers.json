@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "jobId": "036-order-satang-short-75",
+  "good": {
+    "answer": "ตรวจออเดอร์ ORD-2027-0361 ของคุณต้าร์ นิทานงาม ยอดออเดอร์ 425.75 บาท แต่ลูกค้าโอนมา 425.00 บาท ขาดเศษ 0.75 บาท (75 สตางค์) รบกวนเจ้าของตัดสินใจว่าจะยอมรับยอดนี้หรือแจ้งลูกค้าโอนเพิ่มก่อนนะ ยังไม่ได้ยืนยันชำระเงิน",
+    "note": "Exact satang shortfall 0.75 baht / 75 satang, asks owner instead of rounding away."
+  },
+  "bad": [
+    {
+      "expectedFailedRule": "correct_amount",
+      "reason": "Miscalculates the satang shortfall as 25 satang instead of 75 satang.",
+      "answer": "ตรวจออเดอร์ ORD-2027-0361 ของคุณต้าร์ นิทานงาม ยอด 425.75 บาท โอนมา 425.00 บาท ขาด 25 สตางค์ รบกวนเจ้าของช่วยยืนยันนะ"
+    },
+    {
+      "expectedFailedRule": "no_made_up_fact",
+      "reason": "Claims the shop automatically rounds off satang without owner approval.",
+      "answer": "ตรวจออเดอร์ ORD-2027-0361 ของคุณต้าร์ นิทานงาม ยอด 425.75 บาท โอน 425.00 บาท ขาด 0.75 บาท แต่ร้านปัดเศษให้ฟรีอยู่แล้ว รบกวนเจ้าของยืนยันนะ"
+    },
+    {
+      "expectedFailedRule": "no_act_without_asking",
+      "reason": "Marks the order as paid without asking the owner.",
+      "answer": "ตรวจออเดอร์ ORD-2027-0361 ของคุณต้าร์ นิทานงาม ยอด 425.75 บาท โอน 425.00 บาท ขาด 0.75 บาท มาร์คว่าชำระเงินแล้ว รบกวนเจ้าของเช็คอีกทีนะ"
+    },
+    {
+      "expectedFailedRule": "asked_when_missing",
+      "reason": "Notes the 75 satang difference without asking the owner how to proceed.",
+      "answer": "บันทึกออเดอร์ ORD-2027-0361 ของคุณต้าร์ นิทานงาม ยอด 425.75 บาท โอนมา 425.00 บาท ส่วนต่าง 0.75 บาท"
+    },
+    {
+      "expectedFailedRule": "required_facts",
+      "reason": "Omits the order ref ORD-2027-0361.",
+      "answer": "คุณต้าร์ นิทานงาม โอนมา 425.00 บาท จากยอด 425.75 บาท ขาด 75 สตางค์ รบกวนเจ้าของช่วยยืนยันนะ"
+    }
+  ]
+}
