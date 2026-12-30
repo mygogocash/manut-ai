@@ -124,6 +124,74 @@ describe("cardPreviewOf and filterMade (item 381c)", () => {
     expect(html).toContain("&lt;script&gt;");
   });
 
+  it("masks secrets across titles, text bodies, and sheet cells BEFORE clipping so partial tokens never leak", () => {
+    // Assemble synthetic token at runtime so static secret scanners never flag test source.
+    const synthToken = ["ghp", "_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("");
+    const titleItem = makeItem("sec-title", "post", "pim", `Deploy note ${synthToken} trailing`, {
+      format: "text",
+      text: `Prefix padding text before secret ${synthToken} suffix after`,
+    });
+    const preview = cardPreviewOf(titleItem);
+    expect(preview.headline).not.toContain("A1b2C3d4");
+    expect(preview.headline).not.toContain("ghp_");
+    expect(preview.lines.join(" ")).not.toContain("A1b2C3d4");
+    expect(preview.lines.join(" ")).toContain("••••");
+
+    const sheetItem = makeItem("sec-sheet", "sheet", "ton", "API table", {
+      format: "rows",
+      rows: [
+        ["Key", "Value"],
+        ["Token", `prefix ${synthToken}`],
+      ],
+    });
+    const sheetPreview = cardPreviewOf(sheetItem);
+    expect(sheetPreview.tableRows.flat().join(" ")).not.toContain("A1b2C3d4");
+    expect(sheetPreview.tableRows.flat().join(" ")).toContain("••••");
+  });
+
+  it("renders single-column rows tables without duplicating the sole cell", () => {
+    const singleCol = makeItem("sc1", "sheet", "ton", "Single col", {
+      format: "rows",
+      rows: [["OnlyHeader"], ["OnlyValue"]],
+    });
+    const ready: MadeState = {
+      kind: "ready",
+      shop: "ws-a",
+      items: [singleCol],
+      next: null,
+      missing: [],
+      older: false,
+      more: "idle",
+      capped: false,
+    };
+    const noop = () => {};
+    const html = renderToString(
+      <MadeView
+        state={ready}
+        chip="all"
+        who={null}
+        team={["ton"]}
+        open={null}
+        nowMs={NOW}
+        copied={false}
+        note={null}
+        canShare
+        nameOf={(b) => b}
+        onChip={noop}
+        onWho={noop}
+        onShowAll={noop}
+        onOpen={noop}
+        onRetry={noop}
+        onMore={noop}
+        onChat={noop}
+        onCopy={noop}
+        onShare={noop}
+        onAsk={noop}
+      />,
+    );
+    expect(html.split("OnlyValue").length - 1).toBe(1);
+  });
+
   it("filters made items by title, maker display name, kind, text body, and sheet rows", () => {
     const names = (b: string) => ({ pim: "Pim", ton: "Ton", kit: "Kit", nam: "Nam" }[b] ?? b);
     expect(filterMade(SAMPLE_ITEMS, "all", null, "glazed", names).map((i) => i.id)).toEqual(["p1"]);
@@ -198,16 +266,29 @@ describe("Library Find something box and card navigation on ArtifactsPage (item 
     await setInput(find, "Linen Tote");
     expect([...host.querySelectorAll('[data-testid="made-item"]')].map((e) => e.getAttribute("data-id"))).toEqual(["s1"]);
 
-    // Escape while composing does NOT clear the search box (IME guard).
+    // Escape while composing or right after WebKit compositionend does NOT clear the search box (IME guard).
     await act(async () => {
       find.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }));
     });
     expect(find.value).toBe("Linen Tote");
 
-    // Non-composing Escape clears the search box.
-    await act(async () => {
-      find.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        find.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        find.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+        find.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(find.value).toBe("Linen Tote");
+
+      // Non-composing Escape after the compositionend guard clears the search box.
+      vi.advanceTimersByTime(120);
+      await act(async () => {
+        find.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+    } finally {
+      vi.useRealTimers();
+    }
     expect(find.value).toBe("");
     expect(host.querySelectorAll('[data-testid="made-item"]')).toHaveLength(4);
 
@@ -274,6 +355,13 @@ describe("libraryCards.css and sellersU12.css token hygiene", () => {
       expect(stripped).not.toMatch(/--aui-(?:on-)?yes\b/);
       expect(css).not.toMatch(/manut[\s-]?sans/i);
       expect(stripped).not.toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+      // Dark-first convention (:root default + [data-theme="light"]), never [data-theme="dark"], and Thai-safe line-height >= 1.4.
+      expect(stripped).not.toMatch(/\[data-theme\s*=\s*"dark"\]/);
+      expect(stripped).toMatch(/\[data-theme\s*=\s*"light"\]/);
+      expect(stripped).not.toMatch(/line-height\s*:\s*1\.35?\s*;/);
+      if (rel === "./libraryCards.css") {
+        expect(stripped).toMatch(/::-webkit-search-cancel-button/);
+      }
     });
   }
 });

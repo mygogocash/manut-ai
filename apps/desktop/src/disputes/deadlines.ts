@@ -407,6 +407,7 @@ export function deadlineProgress(
   nowMs: number,
 ): { readonly percent: number; readonly tone: "bad" | "wait" | "ok" } | null {
   if (outcome !== "open" || deadline.kind !== "known") return null;
+  if (!Number.isFinite(deadline.deadlineMs) || !Number.isFinite(nowMs)) return null;
   const remaining = deadline.deadlineMs - nowMs;
   if (remaining <= 0) return { percent: 100, tone: "bad" };
   // Window is 48 hours so urgent (<6h) fills >= 87%, soon (<24h) fills 50..87%, and ok (>24h) stays <= 50%.

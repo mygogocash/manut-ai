@@ -75,8 +75,8 @@ import {
 } from "./madeLinks";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { DisputesSection } from "../disputes/DisputesSection";
-import { disputeSessionPhase, onDisputeSessionChange, resolveDisputeScope } from "../disputes/host";
-import type { DisputeCase } from "../disputes/types";
+import { disputeSessionPhase, onDisputeSessionChange } from "../disputes/host";
+import { resolveSellerScope } from "../sellerPayout/host";
 import {
   applySalesRefreshResult,
   createSyntheticSalesSnapshot,
@@ -103,7 +103,11 @@ import { Icon } from "../ui/icons";
 import { subscribeMoneyReceivedOpen } from "../sellerPayout/chatRoute";
 import { MoneyReceivedSection, type MoneyHubSummary } from "../sellerPayout/MoneyReceivedSection";
 import { ParcelsAttentionSection, type ParcelsHubSummary } from "../sellerPayout/ParcelsAttentionSection";
-import { SellersOverview, type SellersTab } from "../sellerPayout/SellersOverview";
+import {
+  SellersOverview,
+  type DisputesHubSnapshot,
+  type SellersTab,
+} from "../sellerPayout/SellersOverview";
 import "./artifacts.css";
 import "./libraryU6.css";
 import "./libraryCards.css";
@@ -330,6 +334,8 @@ export function ArtifactsView(p: ArtifactsViewProps) {
   const ready = p.state.kind === "ready";
   const canShare = why === null && !p.busy && p.ask === null && !p.picking && !p.held;
   const findInputRef = useRef<HTMLInputElement>(null);
+  const findComposingRef = useRef(false);
+  const findCompEndAtRef = useRef(0);
   const trimmedQuery = (p.findQuery ?? "").trim();
   const normalizedQuery = trimmedQuery.toLowerCase();
   const visibleLinks = normalizedQuery
@@ -371,8 +377,17 @@ export function ArtifactsView(p: ArtifactsViewProps) {
               aria-label={t("libui.find.label")}
               data-testid="library-find"
               onChange={(e) => p.onFindChange?.(e.target.value)}
+              onCompositionStart={() => {
+                findComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                findComposingRef.current = false;
+                findCompEndAtRef.current = Date.now();
+              }}
               onKeyDown={(e) => {
-                if (composing(e)) return;
+                if (composing(e) || findComposingRef.current) return;
+                // Guard WebKit/Safari quirk where cancelling an IME composition with Escape fires compositionend just before keydown.
+                if (e.key === "Escape" && Date.now() - findCompEndAtRef.current < 80) return;
                 if (e.key === "Escape" && (p.findQuery ?? "").length > 0) {
                   e.preventDefault();
                   e.stopPropagation();
@@ -427,14 +442,24 @@ export function ArtifactsView(p: ArtifactsViewProps) {
         )}
         {p.made}
         {p.sellersOverview}
-        {p.sellerPayout && (
-          <div hidden={activeSellersTab !== "all" && activeSellersTab !== "money"}>{p.sellerPayout}</div>
-        )}
-        {p.parcels && (
-          <div hidden={activeSellersTab !== "all" && activeSellersTab !== "parcels"}>{p.parcels}</div>
-        )}
-        {p.disputes && (
-          <div hidden={activeSellersTab !== "all" && activeSellersTab !== "disputes"}>{p.disputes}</div>
+        {(p.sellerPayout || p.parcels || p.disputes) && (
+          <div
+            id="sellers-tabpanel"
+            className="sellers-tabpanel"
+            role="tabpanel"
+            aria-labelledby={`sellers-tab-${activeSellersTab}`}
+            data-testid="sellers-tabpanel"
+          >
+            {p.sellerPayout && (
+              <div hidden={activeSellersTab !== "all" && activeSellersTab !== "money"}>{p.sellerPayout}</div>
+            )}
+            {p.parcels && (
+              <div hidden={activeSellersTab !== "all" && activeSellersTab !== "parcels"}>{p.parcels}</div>
+            )}
+            {p.disputes && (
+              <div hidden={activeSellersTab !== "all" && activeSellersTab !== "disputes"}>{p.disputes}</div>
+            )}
+          </div>
         )}
         {ready && p.links.length === 0 && (
           <Empty
@@ -565,14 +590,15 @@ export function ArtifactsPage() {
   const [who, setWho] = useState<string | null>(null);
   // unified "Find something" search query across Library (item 381c), reset on workspace change or sign-out
   const [findQuery, setFindQuery] = useState("");
-  // Online sellers hub state (item U12): section view tab + live owner-only summaries
+  // Online sellers hub state (item U12): section view tab + live workspace-keyed owner-only summaries
   const [sellersTab, setSellersTab] = useState<SellersTab>("all");
   const [moneySummary, setMoneySummary] = useState<MoneyHubSummary | null>(null);
   const [parcelsSummary, setParcelsSummary] = useState<ParcelsHubSummary | null>(null);
-  const [disputeCases, setDisputeCases] = useState<readonly DisputeCase[] | null>(null);
+  const [disputeSnapshot, setDisputeSnapshot] = useState<DisputesHubSnapshot | null>(null);
   const [openDisputeReq, setOpenDisputeReq] = useState<{ readonly id: string; readonly seq: number } | null>(null);
+  const [sellersNowMs, setSellersNowMs] = useState(() => Date.now());
   const disputePhase = useSyncExternalStore(onDisputeSessionChange, disputeSessionPhase, disputeSessionPhase);
-  const sellerScope = resolveDisputeScope(shops, kind === "http");
+  const sellerScope = resolveSellerScope(shops, kind === "http");
   const sellersHubOwner = disputePhase === "active" && !sellerScope.pending && sellerScope.owner;
   const [openItem, setOpenItem] = useState<string | null>(null);
   const [madeCopied, setMadeCopied] = useState(false);
@@ -631,11 +657,6 @@ export function ArtifactsPage() {
     setChip("all");
     setWho(null);
     setFindQuery("");
-    setSellersTab("all");
-    setMoneySummary(null);
-    setParcelsSummary(null);
-    setDisputeCases(null);
-    setOpenDisputeReq(null);
     setOpenItem(null);
     setMadeNote(null);
     setMadeCopied(false);
@@ -650,6 +671,31 @@ export function ArtifactsPage() {
     };
     // Read again for another workspace, and when the sign-in or the switch changes, so nothing read before a sign-out stays shown.
   }, [viewing, blocked]);
+
+  // Clear stale seller hub state from a previous workspace or on sign-out without wiping a fresh snapshot
+  // emitted for the active workspace in the same commit (child effects run before parent effects).
+  useEffect(() => {
+    setSellersTab("all");
+    setOpenDisputeReq(null);
+    if (disputePhase !== "active") {
+      setMoneySummary(null);
+      setParcelsSummary(null);
+      setDisputeSnapshot(null);
+      return;
+    }
+    const ws = sellerScope.workspace;
+    setMoneySummary((prev) => (prev && prev.workspace === ws ? prev : null));
+    setParcelsSummary((prev) => (prev && prev.workspace === ws ? prev : null));
+    setDisputeSnapshot((prev) => (prev && prev.workspace === ws ? prev : null));
+  }, [sellerScope.workspace, disputePhase]);
+
+  // Keep the Online sellers urgent banner and countdown summary fresh every minute while visible.
+  useEffect(() => {
+    if (!sellersHubOwner) return;
+    setSellersNowMs(Date.now());
+    const id = setInterval(() => setSellersNowMs(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, [sellersHubOwner]);
 
   // If team chat routes the user to Money Received, ensure the Money Received section is visible.
   useEffect(() => subscribeMoneyReceivedOpen(() => setSellersTab("all")), []);
@@ -1472,10 +1518,10 @@ export function ArtifactsPage() {
           <SellersOverview
             owner={sellersHubOwner}
             activeTab={sellersTab}
-            nowMs={Date.now()}
-            money={moneySummary}
-            parcels={parcelsSummary}
-            disputes={disputeCases}
+            nowMs={sellersNowMs}
+            money={moneySummary && moneySummary.workspace === sellerScope.workspace ? moneySummary : null}
+            parcels={parcelsSummary && parcelsSummary.workspace === sellerScope.workspace ? parcelsSummary : null}
+            disputes={disputeSnapshot && disputeSnapshot.workspace === sellerScope.workspace ? disputeSnapshot : null}
             onSelectTab={(tab) => setSellersTab(tab)}
             onOpenUrgentCase={(caseId) => {
               setSellersTab("all");
@@ -1487,7 +1533,7 @@ export function ArtifactsPage() {
           <DisputesSection
             searchQuery={findQuery}
             openCaseRequest={openDisputeReq}
-            onCasesSnapshot={setDisputeCases}
+            onCasesSnapshot={setDisputeSnapshot}
           />
         }
         made={

@@ -61,7 +61,8 @@ import "./moneyReceived.css";
 import "./sellersU12.css";
 
 export interface ParcelsHubSummary {
-  readonly hasOrderFiles: boolean;
+  readonly workspace: string;
+  readonly status: "loading" | "error" | "empty" | "ready";
   readonly attentionCount: number;
   readonly isStale: boolean;
   readonly fileAgeMs: number | null;
@@ -242,6 +243,7 @@ export function ParcelsAttentionSection({
 
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [phase, setPhase] = useState<"loading" | "ready" | "reading" | "saving" | "damaged" | "error">("loading");
+  const [dataWorkspace, setDataWorkspace] = useState<string | null>(null);
   const [damagedCode, setDamagedCode] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [refusal, setRefusal] = useState<RefusalDetail | null>(null);
@@ -277,6 +279,7 @@ export function ParcelsAttentionSection({
 
   const resetLocal = useCallback(() => {
     appealGenRef.current += 1;
+    setDataWorkspace(null);
     setIncomeFiles([]);
     setOrderFiles([]);
     setSentDaysInput(String(DEFAULT_SENT_NOT_DELIVERED_DAYS));
@@ -369,6 +372,7 @@ export function ParcelsAttentionSection({
           setIncomeFiles([]);
           setOrderFiles([]);
           setDamagedCode(loaded.code);
+          setDataWorkspace(myWs);
           setPhase("damaged");
         } else if (loaded.status === "loaded") {
           setDamagedCode(null);
@@ -380,6 +384,7 @@ export function ParcelsAttentionSection({
           if (typeof loaded.state.parcelUnpaidDays === "number") {
             setUnpaidDaysInput(String(loaded.state.parcelUnpaidDays));
           }
+          setDataWorkspace(myWs);
           setPhase("ready");
         } else {
           setDamagedCode(null);
@@ -389,12 +394,14 @@ export function ParcelsAttentionSection({
           setUnpaidDaysInput(String(DEFAULT_DELIVERED_UNPAID_DAYS));
           setMsgTarget(null);
           setAppealTarget(null);
+          setDataWorkspace(myWs);
           setPhase("ready");
         }
       } catch {
         if (loadGenRef.current !== myLoadGen || workspaceRef.current !== myWs) return;
         setLoadFailed(true);
         setErrorMsg(t("parcels.loadFailed"));
+        setDataWorkspace(myWs);
         setPhase("error");
       }
     })();
@@ -943,8 +950,38 @@ export function ParcelsAttentionSection({
 
   useEffect(() => {
     if (!onSummaryChange) return;
-    if (!scope.owner || scope.pending || phase === "damaged" || loadFailed || !attention.hasOrderFiles) {
+    if (!scope.owner) {
       onSummaryChange(null);
+      return;
+    }
+    if (scope.pending || phase === "loading" || dataWorkspace !== scope.workspace) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "loading",
+        attentionCount: 0,
+        isStale: false,
+        fileAgeMs: null,
+      });
+      return;
+    }
+    if (phase === "damaged" || phase === "error" || loadFailed || refusal !== null) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "error",
+        attentionCount: 0,
+        isStale: false,
+        fileAgeMs: null,
+      });
+      return;
+    }
+    if (!attention.hasOrderFiles) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "empty",
+        attentionCount: 0,
+        isStale: false,
+        fileAgeMs: null,
+      });
       return;
     }
     const uniqueKeys = new Set<string>();
@@ -952,17 +989,21 @@ export function ParcelsAttentionSection({
       for (const item of l.items) uniqueKeys.add(item.record.key);
     }
     onSummaryChange({
-      hasOrderFiles: true,
+      workspace: scope.workspace,
+      status: "ready",
       attentionCount: uniqueKeys.size,
       isStale: attention.isStale,
       fileAgeMs: attention.fileAgeMs,
     });
   }, [
     onSummaryChange,
+    scope.workspace,
     scope.owner,
     scope.pending,
+    dataWorkspace,
     phase,
     loadFailed,
+    refusal,
     attention.hasOrderFiles,
     attention.isStale,
     attention.fileAgeMs,
@@ -1116,6 +1157,7 @@ export function ParcelsAttentionSection({
                       return (
                         r.orderId.toLowerCase().includes(normalizedQuery) ||
                         r.marketplace.toLowerCase().includes(normalizedQuery) ||
+                        t(`payout.mkt.${r.marketplace}` as Key).toLowerCase().includes(normalizedQuery) ||
                         (r.carrier ?? "").toLowerCase().includes(normalizedQuery) ||
                         (r.trackingNumber ?? "").toLowerCase().includes(normalizedQuery) ||
                         (r.returnStatus ?? r.orderStatus ?? "").toLowerCase().includes(normalizedQuery)
@@ -1123,7 +1165,7 @@ export function ParcelsAttentionSection({
                     })
                   : list.items;
                 const countTone =
-                  list.items.length === 0
+                  visibleItems.length === 0
                     ? "idle"
                     : list.id === "sent_not_delivered"
                       ? "bad"

@@ -97,38 +97,39 @@
   cursor: pointer;
   min-width: 0;
   box-sizing: border-box;
-  color: var(--face-ink, #1f2022);
+  color: var(--aui-ink);
   transition: border-color var(--tr-hover), box-shadow var(--tr-hover);
 }
 
+/* Dark-first (:root default) card grounds with soft pastel member-ground tints under [data-theme="light"]. */
 .mpage .sellers-card.tone-money {
-  background: var(--face-arm-ground, var(--aui-subtle));
-  color: var(--face-arm-figure, #3a2d0b);
-}
-
-.mpage .sellers-card.tone-disputes {
-  background: var(--face-mali-ground, var(--aui-subtle));
-  color: var(--face-mali-figure, #3a1a14);
-}
-
-.mpage .sellers-card.tone-parcels {
-  background: var(--face-nok-ground, var(--aui-subtle));
-  color: var(--face-nok-figure, #123624);
-}
-
-[data-theme="dark"] .mpage .sellers-card.tone-money {
   background: var(--warnbg);
   color: var(--aui-ink);
 }
 
-[data-theme="dark"] .mpage .sellers-card.tone-disputes {
+.mpage .sellers-card.tone-disputes {
   background: var(--errbg);
   color: var(--aui-ink);
 }
 
-[data-theme="dark"] .mpage .sellers-card.tone-parcels {
+.mpage .sellers-card.tone-parcels {
   background: var(--okbg);
   color: var(--aui-ink);
+}
+
+[data-theme="light"] .mpage .sellers-card.tone-money {
+  background: var(--face-arm-ground, var(--aui-subtle));
+  color: var(--face-arm-figure, #3a2d0b);
+}
+
+[data-theme="light"] .mpage .sellers-card.tone-disputes {
+  background: var(--face-mali-ground, var(--aui-subtle));
+  color: var(--face-mali-figure, #3a1a14);
+}
+
+[data-theme="light"] .mpage .sellers-card.tone-parcels {
+  background: var(--face-nok-ground, var(--aui-subtle));
+  color: var(--face-nok-figure, #123624);
 }
 
 @media (hover: hover) {
@@ -158,9 +159,9 @@
 }
 
 .mpage .sellers-card-val {
-  font-size: var(--fs-consequence, 22px);
+  font-size: var(--fs-section, 21.5px);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: var(--lh-thai-wrap, 1.4);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -203,14 +204,28 @@
   outline-offset: 2px;
 }
 
+.mpage .sellers-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
 .mpage .dispute-bar {
+  display: block;
   width: 100%;
   max-width: 180px;
-  height: 5px;
+  height: 7px;
   margin-top: 4px;
+  border: 1px solid var(--aui-border-strong);
   border-radius: var(--rad-pill);
-  background: var(--aui-subtle);
+  background: var(--main);
+  box-sizing: border-box;
   overflow: hidden;
+}
+
+[data-theme="light"] .mpage .dispute-bar {
+  background: var(--aui-surface);
 }
 
 .mpage .dispute-bar-fill {

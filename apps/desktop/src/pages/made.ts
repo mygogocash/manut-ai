@@ -7,6 +7,7 @@
 // workspace shown before never reaches the list. A failed read is a state of its own, never an empty list; a failed next page
 // keeps the list as it was. The page holds at most `MADE_HELD_MAX` items and then stops asking for more, saying so.
 import { t, type Key } from "../i18n";
+import { maskSecrets } from "../lib/secrets";
 import { MADE_HELD_MAX, type MadeItem, type MadeKind, type MadeOps } from "../runtime/made";
 
 type Answer = MadeOps["made.list"]["result"];
@@ -178,29 +179,37 @@ const MAX_LINE_CHARS = 72;
 const BAHT_FIGURE_RE = /฿\s?\d[\d,]*(?:\.\d{2})?/;
 
 function clipLine(raw: string, max = MAX_LINE_CHARS): string {
-  const clean = raw.replace(/\s+/g, " ").trim();
-  if (clean.length <= max) return clean;
-  return `${clean.slice(0, max - 1)}…`;
+  const clean = maskSecrets(raw).replace(/\s+/g, " ").trim();
+  const cps = Array.from(clean);
+  if (cps.length <= max) return clean;
+  let end = Math.max(1, max - 1);
+  // Avoid separating Thai combining vowels/tone marks from their base character.
+  while (end > 1 && /\p{M}/u.test(cps[end])) end -= 1;
+  return `${cps.slice(0, end).join("")}…`;
 }
 
-/** Build a pure, inert card picture preview for a made item: headline, snippet lines, mini table rows, or key figure. */
+/** Build a pure, inert card picture preview for a made item: headline, snippet lines, mini table rows, or key figure.
+ *  Always masks secrets across the full title/body BEFORE splitting or clipping so partial tokens never leak. */
 export function cardPreviewOf(item: MadeItem): MadeCardPreview {
+  const maskedTitle = maskSecrets(item.title);
   const body = item.body;
   if (!body) {
-    return { kind: item.kind, headline: clipLine(item.title, 44), lines: [], tableRows: [], metric: null };
+    return { kind: item.kind, headline: clipLine(maskedTitle, 44), lines: [], tableRows: [], metric: null };
   }
   if (body.format === "rows") {
-    const tableRows = body.rows.slice(0, 4).map((r) => r.slice(0, 3).map((c) => clipLine(c, 22)));
-    const flat = body.rows.flat().join(" ");
+    const maskedRows = body.rows.map((r) => r.map((c) => maskSecrets(c)));
+    const tableRows = maskedRows.slice(0, 4).map((r) => r.slice(0, 3).map((c) => clipLine(c, 22)));
+    const flat = maskedRows.flat().join(" ");
     const figure = BAHT_FIGURE_RE.exec(flat)?.[0] ?? null;
-    return { kind: item.kind, headline: clipLine(item.title, 44), lines: [], tableRows, metric: figure };
+    return { kind: item.kind, headline: clipLine(maskedTitle, 44), lines: [], tableRows, metric: figure };
   }
-  const rawLines = body.text
+  const maskedText = maskSecrets(body.text);
+  const rawLines = maskedText
     .split(/\r?\n/)
     .map((l) => clipLine(l))
     .filter((l) => l.length > 0);
-  const figure = item.kind === "sheet" || item.kind === "file" ? (BAHT_FIGURE_RE.exec(body.text)?.[0] ?? null) : null;
-  const headline = rawLines[0] ? clipLine(rawLines[0], 44) : clipLine(item.title, 44);
+  const figure = item.kind === "sheet" || item.kind === "file" ? (BAHT_FIGURE_RE.exec(maskedText)?.[0] ?? null) : null;
+  const headline = rawLines[0] ? clipLine(rawLines[0], 44) : clipLine(maskedTitle, 44);
   return {
     kind: item.kind,
     headline,

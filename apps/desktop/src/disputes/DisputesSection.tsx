@@ -78,8 +78,8 @@ export type DisputesLoadState =
   | { kind: "signed_out" }
   | { kind: "owner_only" }
   | { kind: "loading" }
-  | { kind: "failed"; code: string; roleSync?: boolean }
-  | { kind: "ready"; cases: readonly DisputeCase[]; damaged: readonly DamagedCase[]; truncated?: boolean; scanLimited?: boolean };
+  | { kind: "failed"; workspace?: string; code: string; roleSync?: boolean }
+  | { kind: "ready"; workspace?: string; cases: readonly DisputeCase[]; damaged: readonly DamagedCase[]; truncated?: boolean; scanLimited?: boolean };
 
 export interface DisputeFormDraft {
   id?: string;
@@ -773,7 +773,16 @@ function DisputeDetail({
                 : t("dispute.deadline.unknownValue")}
         </span>
         {progress && (
-          <div className="dispute-bar" aria-hidden="true" data-testid="dispute-detail-bar">
+          <div
+            className="dispute-bar"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress.percent}
+            aria-label={t("libui.dispute.deadlineProgress")}
+            aria-valuetext={urgencyText(urgency, item, eff, nowMs)}
+            data-testid="dispute-detail-bar"
+          >
             <span className={`dispute-bar-fill tone-${progress.tone}`} style={{ width: `${progress.percent}%` }} />
           </div>
         )}
@@ -1278,8 +1287,14 @@ export interface DisputesSectionProps {
   searchQuery?: string;
   /** Optional external case selection trigger (e.g. clicking "Open case" on the Online sellers hub banner). */
   openCaseRequest?: { readonly id: string; readonly seq: number } | null;
-  /** Reports loaded cases for the active owner workspace to the Online sellers summary hub (never leaks on sign-out). */
-  onCasesSnapshot?: (cases: readonly DisputeCase[] | null) => void;
+  /** Reports loaded cases/status for the active owner workspace to the Online sellers summary hub (never leaks on sign-out). */
+  onCasesSnapshot?: (
+    snapshot: {
+      readonly workspace: string;
+      readonly status: "loading" | "error" | "ready";
+      readonly cases: readonly DisputeCase[];
+    } | null,
+  ) => void;
 }
 
 /** Stateful Dispute cases container mounted in Artifacts / Library. */
@@ -1325,6 +1340,9 @@ export function DisputesSection({
   const loadStateRef = useRef(loadState);
   loadStateRef.current = loadState;
   const restoreFocusSelector = useRef<string | null>(null);
+  const lastHandledOpenSeqRef = useRef(0);
+  const mutationOpRef = useRef(0);
+  const mutationBusyRef = useRef(false);
 
   // Restore keyboard focus right after React commits the re-mounted detail or damaged-row button.
   useEffect(() => {
@@ -1383,7 +1401,7 @@ export function DisputesSection({
           setReadError(t("dispute.err.roleSyncFailed"));
           return prev;
         }
-        return { kind: "failed", code: "role_sync_failed", roleSync: true };
+        return { kind: "failed", workspace: ws, code: "role_sync_failed", roleSync: true };
       });
       return;
     }
@@ -1395,6 +1413,7 @@ export function DisputesSection({
       setReadError(null);
       setLoadState({
         kind: "ready",
+        workspace: ws,
         cases: res.cases,
         damaged: res.damaged,
         truncated: res.truncated,
@@ -1429,7 +1448,7 @@ export function DisputesSection({
           setReadError(t("dispute.readFailed", { code }));
           return prev;
         }
-        return { kind: "failed", code };
+        return { kind: "failed", workspace: ws, code };
       });
     }
   }, [host, connected]);
@@ -1444,6 +1463,9 @@ export function DisputesSection({
   useEffect(() => {
     scopeGen.current += 1;
     loadGen.current += 1;
+    lastHandledOpenSeqRef.current = 0;
+    mutationOpRef.current += 1;
+    mutationBusyRef.current = false;
     setSelectedId(null);
     setFilter("all");
     setEditing(null);
@@ -1560,7 +1582,7 @@ export function DisputesSection({
   };
 
   const handleSubmitForm = async () => {
-    if (!editing || busy || isDisputeSessionShut()) return;
+    if (!editing || mutationBusyRef.current || busy || isDisputeSessionShut()) return;
     const cur = scopeRef.current;
     if (!cur.owner || cur.pending) {
       setFormError(t("dispute.err.ownerOnly"));
@@ -1571,6 +1593,8 @@ export function DisputesSection({
       setFormError(validated.error);
       return;
     }
+    const opId = ++mutationOpRef.current;
+    mutationBusyRef.current = true;
     const gen = scopeGen.current;
     const epochAtStart = disputeSessionEpoch();
     const ws = cur.workspace;
@@ -1597,7 +1621,7 @@ export function DisputesSection({
       if (stale()) return;
       // Insert or replace the saved case locally before closing the form so a failed follow-up read still shows it.
       setLoadState((prev) => {
-        if (prev.kind !== "ready") return { kind: "ready", cases: [saved], damaged: [] };
+        if (prev.kind !== "ready") return { kind: "ready", workspace: ws, cases: [saved], damaged: [] };
         const idx = prev.cases.findIndex((c) => c.id === saved.id);
         const nextCases = idx >= 0 ? prev.cases.map((c, i) => (i === idx ? saved : c)) : [...prev.cases, saved];
         return { ...prev, cases: nextCases };
@@ -1619,17 +1643,22 @@ export function DisputesSection({
       else if (code === "too_many_entries") setFormError(t("dispute.err.tooManyEntries"));
       else setFormError(t("dispute.err.saveFailed", { code }));
     } finally {
-      if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      if (mutationOpRef.current === opId) {
+        mutationBusyRef.current = false;
+        if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      }
     }
   };
 
   const handleConfirmDelete = async () => {
-    if (!confirmDelete || busy || isDisputeSessionShut()) return;
+    if (!confirmDelete || mutationBusyRef.current || busy || isDisputeSessionShut()) return;
     const cur = scopeRef.current;
     if (!cur.owner || cur.pending) {
       setError(t("dispute.err.ownerOnly"));
       return;
     }
+    const opId = ++mutationOpRef.current;
+    mutationBusyRef.current = true;
     const gen = scopeGen.current;
     const epochAtStart = disputeSessionEpoch();
     const ws = cur.workspace;
@@ -1680,7 +1709,10 @@ export function DisputesSection({
       // Re-read after a failed delete so the screen reflects the true disk state.
       void load();
     } finally {
-      if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      if (mutationOpRef.current === opId) {
+        mutationBusyRef.current = false;
+        if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      }
     }
   };
 
@@ -1692,17 +1724,34 @@ export function DisputesSection({
     setConfirmDelete(null);
   };
 
-  // Report live owner cases upward to the Online sellers overview hub, clearing immediately when not ready.
+  // Report live workspace-keyed status and cases upward to the Online sellers overview hub.
   useEffect(() => {
     if (!onCasesSnapshot) return;
-    if (loadState.kind === "ready") onCasesSnapshot(loadState.cases);
-    else onCasesSnapshot(null);
-  }, [loadState, onCasesSnapshot]);
+    if (loadState.kind === "owner_only" || loadState.kind === "signed_out") {
+      onCasesSnapshot(null);
+      return;
+    }
+    if (loadState.kind === "loading" || (loadState.workspace !== undefined && loadState.workspace !== scope.workspace)) {
+      onCasesSnapshot({ workspace: scope.workspace, status: "loading", cases: [] });
+      return;
+    }
+    if (loadState.kind === "failed") {
+      onCasesSnapshot({ workspace: scope.workspace, status: "error", cases: [] });
+      return;
+    }
+    onCasesSnapshot({ workspace: scope.workspace, status: "ready", cases: loadState.cases });
+  }, [loadState, scope.workspace, onCasesSnapshot]);
 
-  // Honor explicit "Open case" jumps from the Online sellers hub urgent banner.
+  // Honor explicit "Open case" jumps from the Online sellers hub urgent banner strictly once per seq.
   useEffect(() => {
-    if (!openCaseRequest || loadState.kind !== "ready") return;
+    if (!openCaseRequest) {
+      lastHandledOpenSeqRef.current = 0;
+      return;
+    }
+    if (openCaseRequest.seq <= lastHandledOpenSeqRef.current) return;
+    if (loadState.kind !== "ready") return;
     const target = loadState.cases.find((c) => c.id === openCaseRequest.id);
+    lastHandledOpenSeqRef.current = openCaseRequest.seq;
     if (!target) return;
     if (editingRef.current !== null) {
       setPendingOpen({ id: target.id, orderNumber: target.orderNumber });
@@ -1713,12 +1762,14 @@ export function DisputesSection({
   }, [openCaseRequest, loadState]);
 
   const handleQuickOutcome = async (item: DisputeCase, nextOutcome: DisputeOutcome) => {
-    if (busy || isDisputeSessionShut()) return;
+    if (mutationBusyRef.current || busy || isDisputeSessionShut()) return;
     const cur = scopeRef.current;
     if (!cur.owner || cur.pending) {
       setError(t("dispute.err.ownerOnly"));
       return;
     }
+    const opId = ++mutationOpRef.current;
+    mutationBusyRef.current = true;
     const gen = scopeGen.current;
     const epochAtStart = disputeSessionEpoch();
     const ws = cur.workspace;
@@ -1768,13 +1819,27 @@ export function DisputesSection({
       );
       setNotice(t("dispute.saved"));
       await load();
-      if (!stale()) triggerDisputeReminderCheck();
+      if (!stale()) {
+        triggerDisputeReminderCheck();
+        const nextToggleSel =
+          nextOutcome === "sent_waiting" ? '[data-testid="dispute-reopen"]' : '[data-testid="dispute-mark-sent"]';
+        requestAnimationFrame(() => {
+          if (stale()) return;
+          focusIfLost(
+            document.querySelector<HTMLElement>(nextToggleSel) ??
+              document.querySelector<HTMLElement>('[data-testid="dispute-edit"]'),
+          );
+        });
+      }
     } catch (e) {
       if (stale()) return;
       const code = e instanceof Error ? e.message : "io_failed";
       setError(code === "owner_only" ? t("dispute.err.ownerOnly") : t("dispute.err.saveFailed", { code }));
     } finally {
-      if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      if (mutationOpRef.current === opId) {
+        mutationBusyRef.current = false;
+        if (gen === scopeGen.current && epochAtStart === disputeSessionEpoch()) setBusy(false);
+      }
     }
   };
 

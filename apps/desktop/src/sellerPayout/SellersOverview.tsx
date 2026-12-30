@@ -4,18 +4,25 @@
 // Enforces owner-only visibility, makes zero network requests, and excludes Thailand Post until S7.
 
 import { Banner, Button } from "@manut/ui-kit";
+import { useRef, type KeyboardEvent } from "react";
 import { formatMoney, formatSignedMoney } from "../../../../packages/seller-payout/src/index";
 import { formatBangkokDateTime, MARKETPLACE_NAME } from "../disputes/deadlines";
 import type { DisputeCase } from "../disputes/types";
 import { t, type Key } from "../i18n";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
-import { summarizeDisputesForHub } from "./marketplaceCompare";
+import { formatBasisPointsPercent, summarizeDisputesForHub } from "./marketplaceCompare";
 import type { MoneyHubSummary } from "./MoneyReceivedSection";
 import type { ParcelsHubSummary } from "./ParcelsAttentionSection";
 import "./sellersU12.css";
 
 export type SellersTab = "all" | "money" | "disputes" | "parcels";
+
+export interface DisputesHubSnapshot {
+  readonly workspace: string;
+  readonly status: "loading" | "error" | "ready";
+  readonly cases: readonly DisputeCase[];
+}
 
 export interface SellersOverviewProps {
   /** Only workspace owners see seller summary figures; helpers and signed-out views render nothing here. */
@@ -24,7 +31,7 @@ export interface SellersOverviewProps {
   readonly nowMs: number;
   readonly money: MoneyHubSummary | null;
   readonly parcels: ParcelsHubSummary | null;
-  readonly disputes: readonly DisputeCase[] | null;
+  readonly disputes: DisputesHubSnapshot | null;
   readonly onSelectTab: (tab: SellersTab) => void;
   readonly onOpenUrgentCase: (caseId: string) => void;
 }
@@ -41,10 +48,56 @@ export function SellersOverview({
   onSelectTab,
   onOpenUrgentCase,
 }: SellersOverviewProps) {
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   if (!owner) return null;
 
-  const disputeSummary = disputes ? summarizeDisputesForHub(disputes, nowMs) : null;
+  const disputeSummary =
+    disputes && disputes.status === "ready" ? summarizeDisputesForHub(disputes.cases, nowMs) : null;
   const urgent = disputeSummary?.urgentCase ?? null;
+
+  const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      nextIndex = (index + 1) % TABS.length;
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      nextIndex = (index - 1 + TABS.length) % TABS.length;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = TABS.length - 1;
+    }
+    if (nextIndex < 0) return;
+    e.preventDefault();
+    onSelectTab(TABS[nextIndex]);
+    tabRefs.current[nextIndex]?.focus();
+  };
+
+  const moneyValueText =
+    !money || money.status === "loading"
+      ? t("libui.sellers.card.loading")
+      : money.status === "error"
+        ? t("libui.sellers.card.unavailable")
+        : money.status === "empty"
+          ? t("libui.sellers.card.moneyEmpty")
+          : money.status === "no_verified"
+            ? t("libui.sellers.card.moneyNoVerified")
+            : formatSignedMoney(money.paidOutSatang, { always: true });
+
+  const disputesValueText =
+    !disputes || disputes.status === "loading"
+      ? t("libui.sellers.card.loading")
+      : disputes.status === "error"
+        ? t("libui.sellers.card.unavailable")
+        : t("libui.sellers.card.disputesCount", { count: disputeSummary?.openCount ?? 0 });
+
+  const parcelsValueText =
+    !parcels || parcels.status === "loading"
+      ? t("libui.sellers.card.loading")
+      : parcels.status === "error"
+        ? t("libui.sellers.card.unavailable")
+        : parcels.status === "empty"
+          ? t("libui.sellers.card.parcelsEmpty")
+          : t("libui.sellers.card.parcelsCount", { count: parcels.attentionCount });
 
   return (
     <section
@@ -65,14 +118,21 @@ export function SellersOverview({
           aria-label={t("libui.sellers.tabsLabel")}
           data-testid="sellers-tabs"
         >
-          {TABS.map((tab) => (
+          {TABS.map((tab, idx) => (
             <button
               key={tab}
+              id={`sellers-tab-${tab}`}
+              ref={(el) => {
+                tabRefs.current[idx] = el;
+              }}
               type="button"
               role="tab"
               aria-selected={activeTab === tab}
+              aria-controls="sellers-tabpanel"
+              tabIndex={activeTab === tab ? 0 : -1}
               className={`sellers-tab${activeTab === tab ? " on" : ""}`}
               onClick={() => onSelectTab(tab)}
+              onKeyDown={(e) => onTabKeyDown(e, idx)}
               data-testid={`sellers-tab-${tab}`}
             >
               {t(`libui.sellers.tab.${tab}` as Key)}
@@ -95,7 +155,7 @@ export function SellersOverview({
             </Button>
           }
         >
-          {t("libui.sellers.urgentBanner", {
+          {t(urgent.overdue ? "libui.sellers.urgentOverdueBanner" : "libui.sellers.urgentBanner", {
             marketplace: MARKETPLACE_NAME[urgent.marketplace],
             order: urgent.orderNumber,
             deadline: formatBangkokDateTime(urgent.deadlineMs),
@@ -116,11 +176,9 @@ export function SellersOverview({
           </span>
           <span className="sellers-card-label">{t("libui.sellers.card.money")}</span>
           <span className="sellers-card-val" data-testid="sellers-card-money-val">
-            {money && money.hasFiles
-              ? formatSignedMoney(money.paidOutSatang, { always: true })
-              : t("libui.sellers.card.moneyEmpty")}
+            {moneyValueText}
           </span>
-          {money && money.hasFiles && (
+          {money && money.status === "ready" && (
             <>
               <span className="sellers-card-meta">
                 {t("libui.sellers.card.moneyOrders", { orders: money.verifiedOrders })}
@@ -128,7 +186,7 @@ export function SellersOverview({
               {money.feeRateBasisPoints !== null && (
                 <span className="sellers-card-meta">
                   {t("libui.sellers.card.moneyFeeRate", {
-                    rate: (money.feeRateBasisPoints / 100).toFixed(1),
+                    rate: formatBasisPointsPercent(money.feeRateBasisPoints, 2),
                   })}
                 </span>
               )}
@@ -148,7 +206,7 @@ export function SellersOverview({
           </span>
           <span className="sellers-card-label">{t("libui.sellers.card.disputes")}</span>
           <span className="sellers-card-val" data-testid="sellers-card-disputes-val">
-            {t("libui.sellers.card.disputesCount", { count: disputeSummary?.openCount ?? 0 })}
+            {disputesValueText}
           </span>
           {disputeSummary && disputeSummary.urgentCount > 0 && (
             <span className="sellers-card-meta">
@@ -181,11 +239,9 @@ export function SellersOverview({
           </span>
           <span className="sellers-card-label">{t("libui.sellers.card.parcels")}</span>
           <span className="sellers-card-val" data-testid="sellers-card-parcels-val">
-            {parcels && parcels.hasOrderFiles
-              ? t("libui.sellers.card.parcelsCount", { count: parcels.attentionCount })
-              : t("libui.sellers.card.parcelsEmpty")}
+            {parcelsValueText}
           </span>
-          {parcels && parcels.isStale && (
+          {parcels && parcels.status === "ready" && parcels.isStale && (
             <span className="sellers-card-meta">{t("libui.sellers.card.parcelsStale")}</span>
           )}
         </button>

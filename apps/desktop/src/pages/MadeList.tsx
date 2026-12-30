@@ -797,7 +797,7 @@ function CardPicture({ item }: { item: MadeItem }) {
             {preview.tableRows.map((row, rIdx) => (
               <span key={rIdx} className={`made-card-mini-row${rIdx === 0 ? " head" : ""}`}>
                 <span>{row[0] ?? ""}</span>
-                <span>{row[row.length - 1] ?? ""}</span>
+                <span>{row.length > 1 ? row[row.length - 1] : ""}</span>
               </span>
             ))}
           </span>

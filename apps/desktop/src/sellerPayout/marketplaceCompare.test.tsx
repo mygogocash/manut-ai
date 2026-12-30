@@ -6,13 +6,23 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reconcilePayouts, type ParcelListResult } from "../../../../packages/seller-payout/src/index";
 import { classifyUrgency, computeDeadline, deadlineProgress, HOUR_MS, sortDisputeCases } from "../disputes/deadlines";
+import { DisputesSection } from "../disputes/DisputesSection";
 import { needsRetentionPrompt } from "../disputes/evidence";
-import { MockDisputesHost } from "../disputes/host";
+import {
+  MockDisputesHost,
+  nextDisputeRoleSyncSeq,
+  resetDisputeRoleSyncCache,
+  resetDisputeSessionForTest,
+  resolveDisputeScope,
+} from "../disputes/host";
 import { planCaseReminder } from "../disputes/reminders";
 import type { DisputeCase } from "../disputes/types";
 import { setLang } from "../i18n";
+import { resolveSellerScope } from "./host";
 import {
   compareMarketplaces,
+  computeFeeRateBasisPoints,
+  formatBasisPointsPercent,
   formatParcelListCopy,
   summarizeDisputesForHub,
 } from "./marketplaceCompare";
@@ -157,6 +167,21 @@ describe("compareMarketplaces (item U12)", () => {
       feeRateBasisPoints: 1500,
     });
   });
+
+  it("computes BigInt basis points without safe-integer overflow and formats percentages without float rounding drift", () => {
+    // Above Number.MAX_SAFE_INTEGER / 10_000 (~9B THB) where `fees * 10_000` overflows IEEE-754 number.
+    expect(computeFeeRateBasisPoints(150_000_000_000n, 1_000_000_000_000n)).toBe(1500);
+    // Symmetric half-away-from-zero for negative net fees (-1.5 bps -> -2, not -1).
+    expect(computeFeeRateBasisPoints(-3, 20_000)).toBe(-2);
+    expect(computeFeeRateBasisPoints(3, 20_000)).toBe(2);
+    expect(computeFeeRateBasisPoints(500, 0)).toBeNull();
+    expect(computeFeeRateBasisPoints(500, -100)).toBeNull();
+    // IEEE-754 `(115 / 100).toFixed(1)` yields "1.1" and `(355 / 100).toFixed(1)` yields "3.5"; integer formatter rounds half-up.
+    expect(formatBasisPointsPercent(115, 1)).toBe("1.2");
+    expect(formatBasisPointsPercent(355, 1)).toBe("3.6");
+    expect(formatBasisPointsPercent(1235, 2)).toBe("12.35");
+    expect(formatBasisPointsPercent(-125, 2)).toBe("-1.25");
+  });
 });
 
 describe("formatParcelListCopy (item U12)", () => {
@@ -227,10 +252,24 @@ describe("dispute sent_waiting outcome (item U12)", () => {
     });
     const closed = makeDispute("c1", { outcome: "won", outcomeAt: "2026-12-28T00:00:00Z" });
 
-    // Countdown gives way to waiting.
+    // Countdown gives way to waiting; non-finite timestamps return null rather than NaN%.
     expect(classifyUrgency(waiting.outcome, computeDeadline(waiting), NOW)).toBe("waiting");
     expect(deadlineProgress(waiting.outcome, computeDeadline(waiting), NOW)).toBeNull();
     expect(deadlineProgress(urgent.outcome, computeDeadline(urgent), NOW)).not.toBeNull();
+    expect(deadlineProgress("open", computeDeadline(urgent), Number.NaN)).toBeNull();
+    expect(
+      deadlineProgress(
+        "open",
+        {
+          kind: "known",
+          deadlineMs: Number.NaN,
+          deadlineIso: "invalid",
+          source: "manual",
+          rule: computeDeadline(urgent).rule,
+        },
+        NOW,
+      ),
+    ).toBeNull();
 
     // Waiting case never triggers 90-day post-close retention prompt or countdown reminders.
     expect(needsRetentionPrompt(waiting, NOW)).toBe(false);
@@ -248,7 +287,7 @@ describe("dispute sent_waiting outcome (item U12)", () => {
     expect(summary.urgentCase?.id).toBe("u1");
 
     // MockDisputesHost keeps outcomeAt null for sent_waiting and allows reopening to open.
-    const host = new MockDisputesHost();
+    const host = new MockDisputesHost({});
     await host.syncRoles([{ workspace: "ws-1", role: "owner" }], true, 1);
     const saved = await host.save("ws-1", "owner", {
       marketplace: "shopee",
@@ -305,9 +344,9 @@ describe("SellersOverview owner-only boundary and Thailand Post exclusion (item 
           owner={false}
           activeTab="all"
           nowMs={NOW}
-          money={{ hasFiles: true, verifiedOrders: 10, paidOutSatang: 500_000, feeRateBasisPoints: 1500 }}
-          parcels={{ hasOrderFiles: true, attentionCount: 4, isStale: false, fileAgeMs: 60_000 }}
-          disputes={[urgent]}
+          money={{ workspace: "ws-1", status: "ready", verifiedOrders: 10, paidOutSatang: 500_000, feeRateBasisPoints: 1500 }}
+          parcels={{ workspace: "ws-1", status: "ready", attentionCount: 4, isStale: false, fileAgeMs: 60_000 }}
+          disputes={{ workspace: "ws-1", status: "ready", cases: [urgent] }}
           onSelectTab={onTab}
           onOpenUrgentCase={onUrgent}
         />,
@@ -322,9 +361,9 @@ describe("SellersOverview owner-only boundary and Thailand Post exclusion (item 
           owner={true}
           activeTab="all"
           nowMs={NOW}
-          money={{ hasFiles: true, verifiedOrders: 10, paidOutSatang: 500_000, feeRateBasisPoints: 1500 }}
-          parcels={{ hasOrderFiles: true, attentionCount: 4, isStale: false, fileAgeMs: 60_000 }}
-          disputes={[urgent]}
+          money={{ workspace: "ws-1", status: "ready", verifiedOrders: 10, paidOutSatang: 500_000, feeRateBasisPoints: 1500 }}
+          parcels={{ workspace: "ws-1", status: "ready", attentionCount: 4, isStale: false, fileAgeMs: 60_000 }}
+          disputes={{ workspace: "ws-1", status: "ready", cases: [urgent] }}
           onSelectTab={onTab}
           onOpenUrgentCase={onUrgent}
         />,
@@ -332,14 +371,175 @@ describe("SellersOverview owner-only boundary and Thailand Post exclusion (item 
     );
     expect(host.querySelector('[data-testid="sellers-hub"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="sellers-card-money-val"]')?.textContent).toContain("฿5,000.00");
+    expect(host.querySelector('[data-testid="sellers-card-money"]')?.textContent).toContain("15.00%");
     expect(host.querySelector('[data-testid="sellers-card-disputes-val"]')?.textContent).toContain("1");
     expect(host.querySelector('[data-testid="sellers-card-parcels-val"]')?.textContent).toContain("4");
     expect(host.querySelector('[data-testid="sellers-urgent-banner"]')).not.toBeNull();
     expect(host.textContent).not.toMatch(/thailand\s*post|ไปรษณีย์ไทย/i);
 
+    // WAI-ARIA tablist roving tabIndex, aria-controls, and ArrowRight/End/Home keyboard nav.
+    const tabAll = host.querySelector<HTMLButtonElement>('[data-testid="sellers-tab-all"]')!;
+    const tabMoney = host.querySelector<HTMLButtonElement>('[data-testid="sellers-tab-money"]')!;
+    const tabParcels = host.querySelector<HTMLButtonElement>('[data-testid="sellers-tab-parcels"]')!;
+    expect(tabAll.tabIndex).toBe(0);
+    expect(tabMoney.tabIndex).toBe(-1);
+    expect(tabAll.getAttribute("aria-controls")).toBe("sellers-tabpanel");
+    tabAll.focus();
+    await act(async () => {
+      tabAll.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(onTab).toHaveBeenCalledWith("money");
+    expect(document.activeElement).toBe(tabMoney);
+    await act(async () => {
+      tabMoney.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    });
+    expect(onTab).toHaveBeenCalledWith("parcels");
+    expect(document.activeElement).toBe(tabParcels);
+
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="sellers-urgent-open"]')!.click();
     });
     expect(onUrgent).toHaveBeenCalledWith("u1");
+  });
+
+  it("shows honest loading/error/unverified states without ever showing ฿0.00 or 0 open prematurely", async () => {
+    const noop = () => {};
+    // Loading state (null snapshots) never claims "No files yet" or "0 open".
+    await act(async () =>
+      root.render(
+        <SellersOverview
+          owner={true}
+          activeTab="all"
+          nowMs={NOW}
+          money={null}
+          parcels={null}
+          disputes={null}
+          onSelectTab={noop}
+          onOpenUrgentCase={noop}
+        />,
+      ),
+    );
+    expect(host.querySelector('[data-testid="sellers-card-money-val"]')?.textContent).toBe("Loading…");
+    expect(host.querySelector('[data-testid="sellers-card-disputes-val"]')?.textContent).toBe("Loading…");
+    expect(host.querySelector('[data-testid="sellers-card-parcels-val"]')?.textContent).toBe("Loading…");
+
+    // Files present with 0 verified orders never show ฿0.00; error states show honest unavailable copy.
+    await act(async () =>
+      root.render(
+        <SellersOverview
+          owner={true}
+          activeTab="all"
+          nowMs={NOW}
+          money={{ workspace: "ws-1", status: "no_verified", verifiedOrders: 0, paidOutSatang: 0, feeRateBasisPoints: null }}
+          parcels={{ workspace: "ws-1", status: "error", attentionCount: 0, isStale: false, fileAgeMs: null }}
+          disputes={{ workspace: "ws-1", status: "error", cases: [] }}
+          onSelectTab={noop}
+          onOpenUrgentCase={noop}
+        />,
+      ),
+    );
+    const moneyText = host.querySelector('[data-testid="sellers-card-money-val"]')?.textContent ?? "";
+    expect(moneyText).toBe("No verified orders yet");
+    expect(moneyText).not.toContain("฿0.00");
+    expect(host.querySelector('[data-testid="sellers-card-disputes-val"]')?.textContent).toBe("Check details below");
+    expect(host.querySelector('[data-testid="sellers-card-parcels-val"]')?.textContent).toBe("Check details below");
+  });
+
+  it("keeps resolveSellerScope and resolveDisputeScope fail-closed when connected workspace is null or unlisted", () => {
+    const ownedList = [{ id: "ws-owned", name: "Studio", role: "owner" as const, owner: "Owner" }];
+    expect(resolveSellerScope({ list: ownedList, current: null, loaded: true }, true).owner).toBe(false);
+    expect(resolveSellerScope({ list: ownedList, current: "ws-unlisted", loaded: true }, true).owner).toBe(false);
+    expect(resolveDisputeScope({ list: ownedList, current: null, loaded: true }, true).owner).toBe(false);
+    expect(resolveDisputeScope({ list: ownedList, current: "ws-unlisted", loaded: true }, true).owner).toBe(false);
+    expect(resolveSellerScope({ list: ownedList, current: "ws-owned", loaded: true }, true).owner).toBe(true);
+    expect(resolveDisputeScope({ list: ownedList, current: "ws-owned", loaded: true }, true).owner).toBe(true);
+  });
+
+  it("handles openCaseRequest strictly once per seq, locks handleQuickOutcome against double-clicks, and exposes progressbar ARIA", async () => {
+    resetDisputeRoleSyncCache();
+    resetDisputeSessionForTest();
+    const mockHost = new MockDisputesHost({});
+    await mockHost.syncRoles([{ workspace: "local", role: "owner" }], true, nextDisputeRoleSyncSeq());
+    const c1 = await mockHost.save("local", "owner", {
+      marketplace: "shopee",
+      step: "shopee_return_decision",
+      orderNumber: "SHP-URG-1",
+      reason: "wrong_item",
+      requestAt: null,
+      noticeAt: null,
+      refundAt: null,
+      returnSentAt: null,
+      returnArrivedAt: "2026-12-28T10:00",
+      staffAskedAt: null,
+      manualDeadline: "2026-12-29T15:00",
+      outcome: "open",
+      amountSatang: 50_000,
+      notes: "",
+    });
+    const c2 = await mockHost.save("local", "owner", {
+      marketplace: "lazada",
+      step: "lazada_answer_request",
+      orderNumber: "LZD-OTHER-2",
+      reason: "missing_item",
+      requestAt: "2026-12-28T10:00",
+      noticeAt: null,
+      refundAt: null,
+      returnSentAt: null,
+      returnArrivedAt: null,
+      staffAskedAt: null,
+      manualDeadline: "2026-12-30T15:00",
+      outcome: "open",
+      amountSatang: 20_000,
+      notes: "",
+    });
+
+    const flush = async () => {
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    };
+    const saveSpy = vi.spyOn(mockHost, "save");
+
+    await act(async () => {
+      root.render(<DisputesSection host={mockHost} openCaseRequest={{ id: c1.id, seq: 1 }} />);
+    });
+    await act(async () => {
+      await flush();
+    });
+
+    // seq 1 opens c1 and renders an accessible progressbar (not aria-hidden).
+    expect(host.querySelector('[data-testid="dispute-detail-order"]')?.textContent).toBe("SHP-URG-1");
+    const bar = host.querySelector('[data-testid="dispute-detail-bar"]')!;
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    expect(bar.getAttribute("aria-hidden")).toBeNull();
+    expect(bar.getAttribute("aria-valuemin")).toBe("0");
+    expect(bar.getAttribute("aria-valuemax")).toBe("100");
+    expect(bar.getAttribute("aria-label")).toBeTruthy();
+    expect(bar.getAttribute("aria-valuetext")).toBeTruthy();
+
+    // User switches selection to c2 and rapidly double-clicks Mark sent (waiting).
+    const row2 = host.querySelector<HTMLElement>(`[data-testid="dispute-row"][data-case-id="${c2.id}"]`)!;
+    await act(async () => {
+      row2.click();
+    });
+    expect(host.querySelector('[data-testid="dispute-detail-order"]')?.textContent).toBe("LZD-OTHER-2");
+
+    saveSpy.mockClear();
+    const markSentBtn = host.querySelector<HTMLButtonElement>('[data-testid="dispute-mark-sent"]')!;
+    await act(async () => {
+      // Two synchronous clicks before React commits disabled state must fire only ONE save.
+      markSentBtn.click();
+      markSentBtn.click();
+      await flush();
+    });
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+
+    // After loadState updates from Mark sent, stale openCaseRequest { id: c1.id, seq: 1 } MUST NOT hijack selection back to c1!
+    expect(host.querySelector('[data-testid="dispute-detail-order"]')?.textContent).toBe("LZD-OTHER-2");
+    expect(host.querySelector('[data-testid="dispute-reopen"]')).not.toBeNull();
+
+    // A genuinely new seq (seq: 2) DOES jump to c1.
+    await act(async () => {
+      root.render(<DisputesSection host={mockHost} openCaseRequest={{ id: c1.id, seq: 2 }} />);
+    });
+    expect(host.querySelector('[data-testid="dispute-detail-order"]')?.textContent).toBe("SHP-URG-1");
   });
 });

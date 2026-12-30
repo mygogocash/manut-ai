@@ -83,7 +83,11 @@ export function resolveDisputeScope(
     loaded: shops?.loaded,
   };
   const pending = connected && safeShops.loaded === false;
-  const owner = !pending && isWorkspaceOwner(safeShops, connected);
+  // When connected, fail closed unless the active workspace is explicitly listed with role "owner".
+  const currentRow =
+    safeShops.current !== null ? safeShops.list.find((s) => s.id === safeShops.current) : undefined;
+  const owner =
+    !pending && (connected ? currentRow?.role === "owner" : isWorkspaceOwner(safeShops, false));
   const workspace = safeShops.current ?? "local";
   return { workspace, role: owner ? "owner" : "helper", owner, pending };
 }

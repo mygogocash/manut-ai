@@ -50,12 +50,17 @@ import {
   type StoredIncomeFile,
   type StoredOrderFile,
 } from "./host";
-import { compareMarketplaces } from "./marketplaceCompare";
+import {
+  compareMarketplaces,
+  computeFeeRateBasisPoints,
+  formatBasisPointsPercent,
+} from "./marketplaceCompare";
 import "./moneyReceived.css";
 import "./sellersU12.css";
 
 export interface MoneyHubSummary {
-  readonly hasFiles: boolean;
+  readonly workspace: string;
+  readonly status: "loading" | "error" | "empty" | "no_verified" | "ready";
   readonly verifiedOrders: number;
   readonly paidOutSatang: number;
   readonly feeRateBasisPoints: number | null;
@@ -255,6 +260,7 @@ export function MoneyReceivedSection({
   const [retentionMonths, setRetentionMonths] = useState<number>(SELLER_PAYOUT_RETENTION_MONTHS);
 
   const [phase, setPhase] = useState<"loading" | "ready" | "reading" | "saving" | "damaged" | "error">("loading");
+  const [dataWorkspace, setDataWorkspace] = useState<string | null>(null);
   const [damagedCode, setDamagedCode] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [refusal, setRefusal] = useState<RefusalDetail | null>(null);
@@ -282,6 +288,7 @@ export function MoneyReceivedSection({
   const costInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetLocalView = useCallback(() => {
+    setDataWorkspace(null);
     setIncomeFiles([]);
     setOrderFiles([]);
     setCosts({});
@@ -355,21 +362,25 @@ export function MoneyReceivedSection({
         if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
         if (loaded.status === "empty") {
           setRetentionMonths(loaded.retentionMonths);
+          setDataWorkspace(myWs);
           setPhase("ready");
         } else if (loaded.status === "damaged") {
           setDamagedCode(loaded.code);
+          setDataWorkspace(myWs);
           setPhase("damaged");
         } else {
           setIncomeFiles(loaded.state.incomeFiles);
           setOrderFiles(loaded.state.orderFiles);
           setCosts(loaded.state.costs);
           setRetentionMonths(loaded.state.retentionMonths);
+          setDataWorkspace(myWs);
           setPhase("ready");
         }
       } catch {
         if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
         setLoadFailed(true);
         setErrorMsg(t("payout.loadFailed"));
+        setDataWorkspace(myWs);
         setPhase("error");
       }
     })();
@@ -653,23 +664,67 @@ export function MoneyReceivedSection({
 
   useEffect(() => {
     if (!onSummaryChange) return;
-    if (!scope.owner || scope.pending || phase === "damaged" || loadFailed || refusal !== null || !reconciled) {
+    if (!scope.owner) {
       onSummaryChange(null);
       return;
     }
-    const netAfterDiscount = reconciled.summary.grossSatang - reconciled.summary.sellerDiscountSatang;
-    const feeRateBasisPoints =
-      netAfterDiscount > 0 ? Math.round((reconciled.summary.netFeesSatang * 10_000) / netAfterDiscount) : null;
+    if (scope.pending || phase === "loading" || dataWorkspace !== scope.workspace) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "loading",
+        verifiedOrders: 0,
+        paidOutSatang: 0,
+        feeRateBasisPoints: null,
+      });
+      return;
+    }
+    if (phase === "damaged" || phase === "error" || loadFailed || refusal !== null || !reconciled) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "error",
+        verifiedOrders: 0,
+        paidOutSatang: 0,
+        feeRateBasisPoints: null,
+      });
+      return;
+    }
+    if (incomeFiles.length === 0 && orderFiles.length === 0) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "empty",
+        verifiedOrders: 0,
+        paidOutSatang: 0,
+        feeRateBasisPoints: null,
+      });
+      return;
+    }
+    if (reconciled.verifiedOrders.length === 0) {
+      onSummaryChange({
+        workspace: scope.workspace,
+        status: "no_verified",
+        verifiedOrders: 0,
+        paidOutSatang: 0,
+        feeRateBasisPoints: null,
+      });
+      return;
+    }
+    const netAfterDiscount =
+      BigInt(Math.trunc(reconciled.summary.grossSatang)) -
+      BigInt(Math.trunc(reconciled.summary.sellerDiscountSatang));
+    const feeRateBasisPoints = computeFeeRateBasisPoints(reconciled.summary.netFeesSatang, netAfterDiscount);
     onSummaryChange({
-      hasFiles: incomeFiles.length > 0 || orderFiles.length > 0,
+      workspace: scope.workspace,
+      status: "ready",
       verifiedOrders: reconciled.verifiedOrders.length,
       paidOutSatang: reconciled.summary.paidOutSatang,
       feeRateBasisPoints,
     });
   }, [
     onSummaryChange,
+    scope.workspace,
     scope.owner,
     scope.pending,
+    dataWorkspace,
     phase,
     loadFailed,
     refusal,
@@ -749,6 +804,7 @@ export function MoneyReceivedSection({
       if (genRef.current !== myGen || workspaceRef.current !== myWs) return;
       emitSellerPayoutDataChanged("payout");
       resetLocalView();
+      setDataWorkspace(myWs);
       setStatusMsg(t("payout.deleted"));
       focusReadAfterDeleteRef.current = true;
       setPhase("ready");
@@ -1055,7 +1111,7 @@ export function MoneyReceivedSection({
                             <td className="mp-num">{formatSignedMoney(row.totalFeesSatang, { always: true })}</td>
                             <td className="mp-num">
                               {row.feeRateBasisPoints !== null
-                                ? `${(row.feeRateBasisPoints / 100).toFixed(2)}%`
+                                ? `${formatBasisPointsPercent(row.feeRateBasisPoints, 2)}%`
                                 : "-"}
                             </td>
                           </tr>
@@ -1573,6 +1629,10 @@ export function MoneyReceivedSection({
                     {incomeFiles.some((f) => !f.hasExplicitPayoutTotal)
                       ? t("payout.noExplicitTotalBanner")
                       : t("payout.mismatch.none")}
+                  </p>
+                ) : visibleMismatches.length === 0 ? (
+                  <p className="mp-note" data-testid="mp-mismatch-nomatch">
+                    {t("libui.payout.noMatchSearch", { query: (searchQuery ?? "").trim() })}
                   </p>
                 ) : (
                   <>
