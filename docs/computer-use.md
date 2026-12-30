@@ -196,8 +196,9 @@ Reads (`room.rs` tests unless named):
   known browsers (by exact bundle identifier or exact normalized program name) that give no address, fail menus closed
   when focus cannot be told, withhold site names on unallowed apps, blank listed background browser tab labels and
   withhold whole-window pictures whenever a background tab label was hidden, bind look trees, window pictures and
-  post-capture checks to the window's stable window number (`tree_by_id`, `capture_rgba_by_number`,
-  `window_state_by_id`, withholding or refusing the image if the window closes, fails validation or navigates), and hide
+  post-capture checks to the window's stable window number (`tree_checked_by_id`, `capture_rgba_by_number`,
+  `capture_rgba_by_number_within`, `window_state_by_id`, withholding or refusing the image if the window closes, fails
+  validation or navigates), and hide
   refused apps and refused window titles from `list_windows`. Reasons name the group in plain words (`no_bots` points to
   a file or connector instead; `bank` and `payment` say the person does the step themselves). Listed places refuse every
   look, wait, click, typing, append, scroll, coordinate click, key press and menu choice, except a deliberate snapshot

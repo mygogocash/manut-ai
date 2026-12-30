@@ -906,6 +906,10 @@ mod tests {
         assert_eq!(classify_key(&keys::parse("Down").unwrap(), None), "plain");
         assert_eq!(classify_key(&keys::parse("Up").unwrap(), Some(&stepper)), "unknown");
         assert_eq!(classify_key(&keys::parse("Right").unwrap(), Some(&radio)), "unknown");
+        for role in ["AXDisclosureTriangle", "AXDateField", "AXColorWell", "AXSegmentedControl", "AXValueIndicator"] {
+            let ctrl = Node { role: role.into(), label: "Control".into(), ..btn("") };
+            assert_eq!(classify_key(&keys::parse("Right").unwrap(), Some(&ctrl)), "unknown", "arrow key on {role}");
+        }
         assert_eq!(classify_key(&keys::parse("Cmd+S").unwrap(), None), "unknown");
         // Repeated exception spans stay linear/log-linear and still catch trailing risk words.
         let repeated = "order history ".repeat(500);

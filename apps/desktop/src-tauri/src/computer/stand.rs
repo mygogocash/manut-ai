@@ -627,14 +627,8 @@ impl Stand {
         let mut unaddressed_web_area = false;
         for x in list {
             if x.role == "AXWebArea" {
-                let has_addr = x
-                    .address
-                    .as_deref()
-                    .map(super::room::clean)
-                    .as_deref()
-                    .map(str::trim)
-                    .is_some_and(|a| !a.is_empty());
-                if !has_addr {
+                let verified = x.address.as_deref().is_some_and(super::places::is_verified_web_origin);
+                if !verified {
                     unaddressed_web_area = true;
                 }
             }

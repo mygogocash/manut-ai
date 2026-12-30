@@ -530,8 +530,10 @@ impl Ax {
                 .unwrap_or_default();
             let is_web_area = role == "AXWebArea";
             if is_web_area {
-                let has_url = push(el.address_checked("AXURL").map_err(|e| ax_error(e, "reading the page's address"))?);
-                if !has_url && !in_web_area {
+                let url = el.address_checked("AXURL").map_err(|e| ax_error(e, "reading the page's address"))?;
+                let verified = url.as_deref().is_some_and(super::places::is_verified_web_origin);
+                let _ = push(url);
+                if !verified && !in_web_area {
                     unaddressed_web_area = true;
                 }
             }
@@ -605,11 +607,14 @@ impl Ax {
                 break;
             }
             if here.string_checked("AXRole").ok()?.as_deref() == Some("AXWebArea") {
-                if let Some(a) = here.address_checked("AXURL").ok()?.filter(|a| !clean(a).trim().is_empty()) {
+                let url = here.address_checked("AXURL").ok()?;
+                let verified = url.as_deref().is_some_and(super::places::is_verified_web_origin);
+                if let Some(a) = url.filter(|a| !clean(a).trim().is_empty()) {
                     if !addresses.contains(&a) {
                         addresses.push(a);
                     }
-                } else {
+                }
+                if !verified {
                     unaddressed_web_area = true;
                 }
             }
@@ -820,7 +825,7 @@ impl Mac {
             .ok_or_else(|| "that window is no longer open".to_string())
     }
 
-    fn walk_tree_checked(root: Ax) -> (Vec<Node>, bool) {
+    fn walk_tree_checked(root: Ax) -> Result<(Vec<Node>, bool), String> {
         let mut out = Vec::new();
         let mut complete = true;
         let mut stack = vec![(root, 0usize)];
@@ -837,24 +842,18 @@ impl Mac {
                     }
                     Vec::new()
                 }
-                Err(_) => {
-                    complete = false;
-                    break;
-                }
+                Err(e) => return Err(ax_error(e, "reading the window's controls")),
             };
             match el.node_checked(depth) {
                 Ok(Some(n)) => out.push(n),
                 Ok(None) => {}
-                Err(_) => {
-                    complete = false;
-                    break;
-                }
+                Err(e) => return Err(ax_error(e, "reading the window's controls")),
             }
             for c in children.into_iter().rev() {
                 stack.push((c, depth + 1));
             }
         }
-        (out, complete)
+        Ok((out, complete))
     }
 }
 
@@ -969,11 +968,11 @@ impl Desk for Mac {
     }
 
     fn tree_checked(&self, pid: i32, window: usize) -> Result<(Vec<Node>, bool), String> {
-        Ok(Mac::walk_tree_checked(Mac::window(pid, window)?))
+        Mac::walk_tree_checked(Mac::window(pid, window)?)
     }
 
     fn tree_checked_by_id(&self, pid: i32, id: u32) -> Result<(Vec<Node>, bool), String> {
-        Ok(Mac::walk_tree_checked(Mac::window_by_id(pid, id)?))
+        Mac::walk_tree_checked(Mac::window_by_id(pid, id)?)
     }
 
     fn capture_rgba(&self, pid: i32, window: usize) -> Result<Option<RgbaFrame>, String> {

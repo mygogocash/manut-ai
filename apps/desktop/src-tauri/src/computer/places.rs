@@ -129,9 +129,9 @@ fn fold_fullwidth(c: char) -> char {
     }
 }
 
-/// Strips a trailing `.exe` suffix case-insensitively without allocating.
+/// Strips a trailing `.exe` suffix case-insensitively without allocating or slicing inside a UTF-8 code point.
 fn strip_exe_suffix(file: &str) -> &str {
-    if file.len() >= 4 && file[file.len() - 4..].eq_ignore_ascii_case(".exe") {
+    if file.len() >= 4 && file.as_bytes()[file.len() - 4..].eq_ignore_ascii_case(b".exe") {
         &file[..file.len() - 4]
     } else {
         file
@@ -211,7 +211,7 @@ pub fn refused_address(address: &str) -> Option<String> {
 
 /// Whether `address` is a genuine external web HTTP/HTTPS origin with a non-empty host (never `about:blank`,
 /// `about:srcdoc`, `data:`, `blob:null`, `chrome://`, `*-extension://`, `file://`, or format-only strings).
-fn is_verified_web_origin(address: &str) -> bool {
+pub(crate) fn is_verified_web_origin(address: &str) -> bool {
     let cleaned = tidy_address_str(address);
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
@@ -276,7 +276,8 @@ pub fn refused_window_checked(
     if !is_browser(app) {
         return None;
     }
-    let has_verified_origin = !unaddressed_web_area && addresses.iter().any(|a| is_verified_web_origin(a));
+    let has_verified_origin =
+        !unaddressed_web_area && !addresses.is_empty() && addresses.iter().all(|a| is_verified_web_origin(a));
     if has_verified_origin {
         return None;
     }
@@ -545,12 +546,26 @@ mod tests {
         }
 
         // A sibling AXWebArea exposing an allowed https URL must NOT skip title fallback when another AXWebArea
-        // omitted AXURL (`unaddressed_web_area == true`).
+        // omitted AXURL (`unaddressed_web_area == true`) or exposed a non-web URL (`about:blank`, `data:`,
+        // `blob:null`, `*-extension://`, `file://`).
         assert!(
             refused_window_checked(&safari, "K BIZ - Kasikornbank", &["https://notes.example/".to_string()], true)
                 .is_some(),
             "unaddressed sibling AXWebArea bypassed title fallback"
         );
+        for mixed_non_web in [
+            "about:blank",
+            "data:text/html,<h1>K BIZ</h1>",
+            "blob:null/1234-5678",
+            "chrome-extension://aeblfdkhhhdcdjpifhhbdiojplfjncoa/popup.html",
+            "file:///Users/demo/kbiz.html",
+        ] {
+            let mixed = vec!["https://notes.example/".to_string(), mixed_non_web.to_string()];
+            assert!(
+                refused_window(&safari, "K BIZ - Kasikornbank", &mixed).is_some(),
+                "mixed https + {mixed_non_web:?} bypassed title fallback"
+            );
+        }
 
         // Safari Web Apps and Chrome PWAs count as browsers for title fallback.
         let safari_pwa = App {
@@ -633,8 +648,15 @@ mod tests {
             app("Notes", "com.apple.Notes", "/System/Applications/Notes.app/Contents/MacOS/Notes"),
             app("Safari", "com.apple.Safari", "/System/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari"),
             app("Shopee", "com.example.app", "/Applications/Shopee.app/Contents/MacOS/Shopee"),
+            // Multibyte UTF-8 executable names (Thai, emoji, accented Latin) must never panic in `strip_exe_suffix`.
+            app("ไทย", "com.example.thai", "/Applications/ไทย.app/Contents/MacOS/ไทย"),
+            app("แอป", "com.example.app2", "แอป"),
+            app("a😊b", "com.example.emoji", "a😊b"),
+            app("éaé", "com.example.latin", "éaé"),
+            app("ไทย", "com.example.thai2", "ไทย.ExE"),
         ] {
             assert_eq!(refused_app(&safe), None, "unexpected refusal for {}", safe.name);
+            let _ = is_browser(&safe);
         }
     }
 }

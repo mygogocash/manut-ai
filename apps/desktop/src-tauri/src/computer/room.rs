@@ -3407,12 +3407,11 @@ fn observe_window_on(desk: &dyn Desk, pid: i32, window: usize, expected_wid: Opt
     observe_window_on_within(desk, pid, window, expected_wid, with_frame, AFTER_ACTION_TIMEOUT)
 }
 
-/// True when any `AXWebArea` node in `nodes` omitted a non-empty address.
+/// True when any `AXWebArea` node in `nodes` omitted a verified external HTTP/HTTPS origin.
 fn has_unaddressed_web_area(nodes: &[Node]) -> bool {
-    nodes.iter().any(|n| {
-        n.role == "AXWebArea"
-            && n.address.as_deref().map(clean).as_deref().map(str::trim).unwrap_or("").is_empty()
-    })
+    nodes
+        .iter()
+        .any(|n| n.role == "AXWebArea" && !n.address.as_deref().is_some_and(places::is_verified_web_origin))
 }
 
 /// True when `text` (a browser tab's label, descendant text, or value) names Manut AI or a listed refused place,
@@ -3559,40 +3558,34 @@ fn observe_window_on_within(
     {
         return Observation::default();
     }
-    let raw_tree = match win_state.number {
-        Some(id) => desk.tree_checked_by_id(pid, id).ok(),
-        None => desk.tree_checked(pid, window).ok(),
+    let Ok((list, complete)) = (match win_state.number {
+        Some(id) => desk.tree_checked_by_id(pid, id),
+        None => desk.tree_checked(pid, window),
+    }) else {
+        return Observation::default();
     };
-    let mut blanked_tab = false;
-    let (nodes, observed_win_num) = match raw_tree {
-        Some((list, complete)) => {
-            if !complete {
-                return Observation::default();
-            }
-            let mut nodes: Vec<Node> = list.into_iter().map(Room::tidy).collect();
-            nodes.truncate(MAX_NODES);
-            unaddressed_web |= has_unaddressed_web_area(&nodes);
-            for a in nodes.iter().filter_map(|n| n.address.clone()) {
-                if !state_addrs.contains(&a) {
-                    state_addrs.push(a);
-                }
-            }
-            if own_window(&raw_title, &state_addrs)
-                || places::refused_window_checked(&app, &raw_title, &state_addrs, unaddressed_web).is_some()
-            {
-                return Observation::default();
-            }
-            if places::is_browser(&app) {
-                blanked_tab = blank_hidden_browser_tabs(&mut nodes);
-            }
-            let win_num = win_state
-                .number
-                .or_else(|| nodes.first().and_then(|r| desk.window_of(&r.handle).and_then(|w| w.number).or_else(|| desk.place(&r.handle).and_then(|p| p.window))));
-            let _ = privacy::mask_nodes(&mut nodes);
-            (Some(nodes), win_num)
+    if !complete {
+        return Observation::default();
+    }
+    let mut nodes: Vec<Node> = list.into_iter().map(Room::tidy).collect();
+    nodes.truncate(MAX_NODES);
+    unaddressed_web |= has_unaddressed_web_area(&nodes);
+    for a in nodes.iter().filter_map(|n| n.address.clone()) {
+        if !state_addrs.contains(&a) {
+            state_addrs.push(a);
         }
-        None => (None, win_state.number),
-    };
+    }
+    if own_window(&raw_title, &state_addrs)
+        || places::refused_window_checked(&app, &raw_title, &state_addrs, unaddressed_web).is_some()
+    {
+        return Observation::default();
+    }
+    let blanked_tab = if places::is_browser(&app) { blank_hidden_browser_tabs(&mut nodes) } else { false };
+    let observed_win_num = win_state
+        .number
+        .or_else(|| nodes.first().and_then(|r| desk.window_of(&r.handle).and_then(|w| w.number).or_else(|| desk.place(&r.handle).and_then(|p| p.window))));
+    let _ = privacy::mask_nodes(&mut nodes);
+    let nodes = Some(nodes);
     let title = Some(sanitize_reply_text(&raw_title));
     // Verify focused window is not refused and never surface an unblanked hidden browser tab label in `Focus moved to …`.
     let mut focus = focus_on(desk, pid);
@@ -5215,13 +5208,25 @@ mod tests {
         notes_web.address = Some("https://notes.example/".into());
         let unaddr_web = f("AXWebArea", "Bank Pane"); // address == None
         s.add_window(SAFARI, "K BIZ - Split View", vec![f("AXWindow", "K BIZ - Split View"), notes_web, unaddr_web]);
+        let mut notes_web2 = f("AXWebArea", "Notes 2");
+        notes_web2.address = Some("https://notes.example/".into());
+        let mut sibling_blank = f("AXWebArea", "Popup Pane");
+        sibling_blank.address = Some("about:blank".into());
+        s.add_window(SAFARI, "K BIZ - Mixed Pane", vec![f("AXWindow", "K BIZ - Mixed Pane"), notes_web2, sibling_blank]);
         assert!(refused(&r, LOOK, &json!({"app": "Safari", "window": 2})).contains("bank"));
         assert!(refused(&r, LOOK, &json!({"app": "Safari", "window": 3})).contains("bank"));
+        assert!(refused(&r, LOOK, &json!({"app": "Safari", "window": 4})).contains("bank"));
         let list_non_web = r.run(LIST, &json!({})).text;
-        assert!(list_non_web.contains("2. (not shown)") && list_non_web.contains("3. (not shown)"), "{list_non_web}");
+        assert!(
+            list_non_web.contains("2. (not shown)")
+                && list_non_web.contains("3. (not shown)")
+                && list_non_web.contains("4. (not shown)"),
+            "{list_non_web}"
+        );
 
-        // 3. Incomplete `tree_checked_by_id` fails closed across browser `look` (both with Screen capture off so
-        // `needs_refresh == false` and with Screen capture on), `wait_until`, `click_at`, and `observe_window_on_within`.
+        // 3. Incomplete `tree_checked_by_id` AND tree read `Err` fail closed across browser `look` (both with Screen
+        // capture off so `needs_refresh == false` and with Screen capture on), `wait_until`, `click_at`, and
+        // `observe_window_on_within` (including returning `Observation::default()` on `Err`).
         s.front_app(Some(SAFARI));
         s.focus_window(SAFARI, Some(1));
         s.set_unreadable_children(true);
@@ -5244,6 +5249,18 @@ mod tests {
         let incomplete_obs = observe_window_on_within(s.as_ref(), SAFARI, 0, Some(crate::computer::stand::window_number(SAFARI, 1)), true, Duration::from_millis(200));
         assert!(incomplete_obs.nodes.is_none() && incomplete_obs.title.is_none(), "incomplete observation must return default");
         s.set_unreadable_children(false);
+        s.set_fail_tree(true);
+        assert!(r.run(LOOK, &json!({"app": "Safari", "window": 1})).error, "tree read error must fail look closed");
+        assert!(
+            r.run(WAIT_UNTIL, &json!({"app": "Safari", "window": 1, "text": "Docs", "timeout_ms": 100})).error,
+            "tree read error must fail wait_until closed"
+        );
+        let err_obs = observe_window_on_within(s.as_ref(), SAFARI, 0, Some(crate::computer::stand::window_number(SAFARI, 1)), true, Duration::from_millis(200));
+        assert!(
+            err_obs.nodes.is_none() && err_obs.title.is_none() && err_obs.frame.is_none() && err_obs.focus_control.is_none(),
+            "tree read error in observation must return default"
+        );
+        s.set_fail_tree(false);
 
         // 4. Background browser tab descendants (AXStaticText + close button) AND hostname-titled tabs are blanked in
         // `look`, unmatchable in `wait_until`, and withhold whole-window pictures; focused tab labels are blanked in
@@ -5268,8 +5285,8 @@ mod tests {
             "Workspace",
             vec![f("AXWindow", "Workspace"), ok_web, tab_bank, tab_bank_text, tab_bank_close, tab_host, tab_host_text, tab_ok],
         );
-        let tab_slot = 4usize; // slot 0 closed, slots 1..=4 exist -> window index 4 (1-based)
-        let tab_look = r.run(LOOK, &json!({"app": "Safari", "window": 4, "picture": true}));
+        let tab_slot = 5usize; // slot 0 closed, slots 1..=5 exist -> window index 5 (1-based)
+        let tab_look = r.run(LOOK, &json!({"app": "Safari", "window": 5, "picture": true}));
         assert!(!tab_look.error, "{}", tab_look.text);
         assert!(tab_look.image.is_none(), "picture must be withheld when descendant/hostname tab is hidden");
         assert!(tab_look.text.contains("Quarterly Plan"), "{}", tab_look.text);
@@ -5278,14 +5295,14 @@ mod tests {
             "hidden tab descendant or hostname leaked: {}",
             tab_look.text
         );
-        let wait_desc = r.run(WAIT_UNTIL, &json!({"app": "Safari", "window": 4, "text": "seller.shopee.co.th", "timeout_ms": 100}));
+        let wait_desc = r.run(WAIT_UNTIL, &json!({"app": "Safari", "window": 5, "text": "seller.shopee.co.th", "timeout_ms": 100}));
         assert!(wait_desc.error && wait_desc.text.contains("Timed out"), "{}", wait_desc.text);
 
         // Focused hidden tab label in `observe_window_on_within` is blanked (never surfaced in `Focus moved to …`).
         s.focus_window(SAFARI, Some(tab_slot));
         s.focus_control(SAFARI, tab_slot, Some(2)); // `tab_bank`
         let tab_wid = crate::computer::stand::window_number(SAFARI, tab_slot);
-        let obs_tab = observe_window_on_within(s.as_ref(), SAFARI, 3, Some(tab_wid), true, Duration::from_millis(200));
+        let obs_tab = observe_window_on_within(s.as_ref(), SAFARI, 4, Some(tab_wid), true, Duration::from_millis(200));
         assert!(
             obs_tab.focus_control.as_deref().is_none_or(|fc| !fc.contains("K BIZ")),
             "focused hidden tab leaked in observation: {:?}",
@@ -5295,7 +5312,7 @@ mod tests {
 
         // Focused refused window returns `Observation::default()`.
         s.focus_window(SAFARI, Some(2)); // `K BIZ - Kasikornbank` (`about:blank`)
-        let obs_refused_focus = observe_window_on_within(s.as_ref(), SAFARI, 3, Some(tab_wid), false, Duration::from_millis(200));
+        let obs_refused_focus = observe_window_on_within(s.as_ref(), SAFARI, 4, Some(tab_wid), false, Duration::from_millis(200));
         assert!(obs_refused_focus.focus_control.is_none() && obs_refused_focus.nodes.is_none(), "refused focus leaked observation");
 
         // 5. Window reorder SPECIFICALLY inside `capture_masked_window_checked_on`'s pre-capture `tree_checked_by_id`
