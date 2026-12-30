@@ -47,7 +47,7 @@ function connectStore(setupApi: (api: ReturnType<typeof fakeApi>) => void) {
   const session = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault, deviceId: () => "device-2" });
   const host = new HttpHost({ session, now: () => NOW });
   const rt = new HttpRuntime(host);
-  const store = createStore(rt, { now: () => NOW });
+  const store = createStore(rt, { now: () => NOW, firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
   return { api, host, rt, store };
 }
 
@@ -76,7 +76,7 @@ describe("rewording waiting asks on language switch (item 380e)", () => {
       });
     });
 
-    await store.actions.start();
+    await store.actions.init();
     await vi.advanceTimersByTimeAsync(0);
 
     const asks = () => store.getState().chats.buddy.items.filter((i): i is ApprovalItem => i.kind === "approval");
@@ -146,7 +146,7 @@ describe("rewording waiting asks on language switch (item 380e)", () => {
       );
     });
 
-    await store.actions.start();
+    await store.actions.init();
     await vi.advanceTimersByTimeAsync(0);
 
     const ask = () => store.getState().chats.buddy.items.find((i): i is ApprovalItem => i.kind === "approval")!;
