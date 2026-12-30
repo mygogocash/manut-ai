@@ -277,7 +277,7 @@ test("send attaches each chip in order, then sends; the bubble shows the files",
   await expect(mine.getByTestId("sent-file").first().getByTestId("media-file-name")).toHaveText("report.pdf");
 });
 
-test("over-limit files show a red chip and are not sent; a failed attach sends nothing", async ({ page }) => {
+test("over-limit files show a red chip and hold Send until removed; a failed attach sends nothing", async ({ page }) => {
   await openFriren(page);
   await dropFiles(page, [
     { name: "huge.bin", type: "application/octet-stream", size: 100 * 1024 * 1024 + 1 },
@@ -286,12 +286,17 @@ test("over-limit files show a red chip and are not sent; a failed attach sends n
   const huge = page.getByTestId("attach-chip").filter({ hasText: "huge.bin" });
   await expect(huge).toHaveClass(/bad/);
   await expect(huge.getByTestId("attach-chip-note")).toHaveText("Over 100 MB");
-  await page.getByTestId("send").click();
-  await expect(page.getByTestId("attach-chip")).toHaveCount(1); // the red chip stays
-  let ops = await sendOps();
-  expect(ops.map((c: any) => c.params.name ?? c.op)).toEqual(["ok.txt", "chat.send"]);
+  await expect(page.getByTestId("attach-error")).toContainText("huge.bin");
+  await expect(page.getByTestId("send")).toBeDisabled();
+  expect(await sendOps()).toEqual([]);
 
   await huge.getByTestId("attach-remove").click();
+  await expect(page.getByTestId("attach-error")).toHaveCount(0);
+  await expect(page.getByTestId("send")).toBeEnabled();
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("attach-chip")).toHaveCount(0);
+  let ops = await sendOps();
+  expect(ops.map((c: any) => c.params.name ?? c.op)).toEqual(["ok.txt", "chat.send"]);
   // let that send's turn finish first: a message typed while a turn runs waits (steer queue) and attaches later
   await page.getByTestId("stop").click();
   await expect(page.getByTestId("stop")).toHaveCount(0);

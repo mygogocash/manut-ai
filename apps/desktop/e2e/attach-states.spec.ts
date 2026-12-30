@@ -255,10 +255,12 @@ test("Attach as file with twenty files already in the box makes no file and keep
   await expect(chips(page).filter({ hasText: "message.txt" })).toHaveCount(1);
 });
 
-test("a twenty-first file turned away is taken when dropped again once a file is out, in its red chip's place and with no Already attached", async ({ page }) => {
+test("a twenty-first file turned away is shown immediately and taken when dropped again once a file is out, in its red chip's place and with no Already attached", async ({ page }) => {
   await dropMany(page, 21);
-  await page.getByTestId("attach-many").click();
+  // A Send-blocking red chip among ten or more expands the list immediately so the file to remove is never hidden.
+  await expect(page.getByTestId("attach-many")).toHaveAttribute("aria-expanded", "true");
   const late = page.locator('[data-testid=attach-chip][data-name="f21.txt"]');
+  await expect(late).toBeVisible();
   await expect(late).toHaveClass(/\bbad\b/);
   await expect(chips(page)).toHaveCount(21);
   // a file goes out, which makes room, and the same twenty-first file is dropped again

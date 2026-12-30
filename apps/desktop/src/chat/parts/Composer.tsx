@@ -8,6 +8,7 @@ import { Icon } from "../../ui/icons";
 import { NewThreadIcon } from "../../threads/NewThreadIcon";
 import { AttachButton, Chips, chipsFor, dropSmallerIfAnimated, pluginName, useDropZone, withoutSmaller, type Chip } from "./Attach";
 import {
+  CONNECTED_MAX_TEXT_CHARS,
   MAX_FILES,
   type AttachmentIssue,
   extractPastePlainText,
@@ -48,6 +49,7 @@ import { FolderPermission } from "../../computer/FolderPermission";
 import { folderLabel, probeFolder } from "../../computer/folderRead";
 import { getSessions } from "../../sessions/sessions";
 import { runtimeKind } from "../../runtime";
+import type { RuntimeKind } from "../../runtime/adapter";
 import { useBoxVoice } from "../box/Voice";
 import { voiceOffered } from "../../voice/engine";
 import { followUpPlan, keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind, type FollowUp } from "../box/keys";
@@ -332,10 +334,17 @@ function ComposerBox({
   /** Chip ids whose upfront pre-send inspection is still running: Send waits until every added file finishes inspection. */
   const [validatingIds, setValidatingIds] = useState<Set<string>>(() => new Set());
   const validatingIdsRef = useRef<Set<string>>(new Set());
-  /** In-flight automatic long-paste conversions: guards Enter pressed mid-paste from sending an empty or partial message. */
+  /** In-flight automatic long-paste conversions tracked by chip id so removing a chip mid-conversion never leaves Send stuck. */
   const [pasteBusyCount, setPasteBusyCount] = useState(0);
-  const pasteBusyRef = useRef(0);
-  /** Generation counter bumped on unmount so late async inspection/conversion results and queued sends are discarded. */
+  const pastingIdsRef = useRef<Set<string>>(new Set());
+  /** Coding chats stay mounted across workspace switches and send files locally (never through Connected HTTP attachment caps). */
+  const isCodingChat = isCodingKey(bot.name);
+  const effectiveRuntime = useCallback(
+    (): RuntimeKind => (isCodingChat || boxKind === "code" ? "websocket" : runtimeKind()),
+    [isCodingChat, boxKind],
+  );
+  const attachRuntime = effectiveRuntime();
+  /** Generation counter bumped on unmount and workspace reset so late async inspection/conversion results and queued sends are discarded. */
   const boxOpGenRef = useRef(0);
   /** Enter pressed while a paste conversion or upfront attachment inspection is running waits here until every chip settles. */
   const queuedSendRef = useRef<{ key: "enter" | "cmd"; gen: number } | null>(null);
@@ -439,17 +448,26 @@ function ComposerBox({
   };
   const store = useStore();
   // A switch of workspace keeps a coding chat's box mounted (`Composer` makes every other chat's box again), so it ends a pick still waiting
-  // too, and the folders chosen in the last workspace do not go with the next message in this one.
+  // too, and the folders chosen in the last workspace do not go with the next message in this one. A workspace-scoped composer that resets
+  // without remounting also clears in-flight validation/paste counters so Send can never lock.
   const shopNow = store.shops.current;
   const shopSeen = useRef(shopNow);
   useEffect(() => {
     if (shopSeen.current === shopNow) return;
+    const hadShop = shopSeen.current !== null;
     shopSeen.current = shopNow;
     pickGen.current += 1;
     queuedSendRef.current = null;
     setRefused(null);
     setFolders([]);
-  }, [shopNow]);
+    if (!isCodingChat && hadShop) {
+      boxOpGenRef.current += 1;
+      validatingIdsRef.current.clear();
+      setValidatingIds(new Set());
+      pastingIdsRef.current.clear();
+      setPasteBusyCount(0);
+    }
+  }, [shopNow, isCodingChat]);
   // where an ArrowUp/ArrowDown walk through the prompts stands (promptHistory.ts), and the list it walks: read once, when
   // the walk begins, so a prompt sent meanwhile (in another window) never shifts the entry on show
   const recall = useRef<Recall>(null);
@@ -714,6 +732,9 @@ function ComposerBox({
     };
   }, [maxChars, bot.name, home, bornGen]);
   const countId = useId();
+  const errId = useId();
+  const checkingId = useId();
+  const tooLongId = useId();
 
   const listPlugins = store.pluginsList;
   const readPlugins = useCallback(() => listPlugins(bot.name), [listPlugins, bot.name]);
@@ -911,6 +932,7 @@ function ComposerBox({
   /** Add context › Folder: the folder the person picks is named in the message; the same one only once. */
   const addFolder = async () => {
     if (!onFolder) return;
+    queuedSendRef.current = null;
     setErr(null);
     // A late answer changes nothing: a newer pick, a switch to another chat and unmount each bump this, and the read's result is
     // dropped unless it is still the latest.
@@ -941,6 +963,7 @@ function ComposerBox({
   /** A recalled prompt (or the draft back) fills the box, caret at the end; a picker its text would open stays shut,
    *  so the next arrow keeps walking. */
   const showRecalled = (el: HTMLTextAreaElement, step: Step) => {
+    queuedSendRef.current = null;
     // a walk begins: whether the draft it leaves had come back short, to mark it again when the walk returns to it
     if (!recall.current && step.recall) walkShort.current = draftLeftOut(bot.name, home);
     recall.current = step.recall;
@@ -1139,7 +1162,7 @@ function ComposerBox({
   };
   const runUpfrontInspection = useCallback(
     (items: readonly { chip: Chip; file: File; verifyRead?: boolean }[], onSettled?: () => void) => {
-      const kind = runtimeKind();
+      const kind = effectiveRuntime();
       const inspect = needsUpfrontInspection(kind);
       const toRun = items.filter((item) => inspect || item.verifyRead);
       if (!toRun.length) {
@@ -1163,23 +1186,23 @@ function ComposerBox({
         void work
           .catch(cantRead)
           .then((issue) => {
-            if (gen !== boxOpGenRef.current || !mounted.current || draftGen() !== bornGen || draftEpoch() !== epoch) return;
-            const stillHere = latest.current.some((c) => c.id === chip.id);
+            if (gen !== boxOpGenRef.current || !mounted.current || draftGen() !== bornGen || (!isCodingChat && draftEpoch() !== epoch)) return;
+            const existing = latest.current.find((c) => c.id === chip.id);
             validatingIdsRef.current.delete(chip.id);
             setValidatingIds(new Set(validatingIdsRef.current));
-            if (stillHere && issue) {
+            if (existing && issue) {
               // Cancel any queued Enter when a file turns out invalid so nothing sends while a red chip blocks the box.
               queuedSendRef.current = null;
-              const rejectChip = (c: Chip): Chip => {
-                if (c.id !== chip.id) return c;
-                if (c.url) URL.revokeObjectURL(c.url);
-                return {
-                  ...withoutSmaller(c),
-                  url: null,
-                  reason: issue.reason,
-                  ...(issue.broken ? { broken: true } : {}),
-                };
-              };
+              if (existing.url) URL.revokeObjectURL(existing.url);
+              const rejectChip = (c: Chip): Chip =>
+                c.id !== chip.id
+                  ? c
+                  : {
+                      ...withoutSmaller(c),
+                      url: null,
+                      reason: issue.reason,
+                      ...(issue.broken ? { broken: true } : {}),
+                    };
               latest.current = latest.current.map(rejectChip);
               setChips((cur) => cur.map(rejectChip));
               setChipDetails((prev) => {
@@ -1193,7 +1216,7 @@ function ComposerBox({
           });
       }
     },
-    [bornGen],
+    [bornGen, isCodingChat, effectiveRuntime],
   );
 
   const add = useCallback(
@@ -1204,14 +1227,17 @@ function ComposerBox({
       const { fresh, same, stale } = takeFiles(latest.current, files);
       if (same) say(t("att.already"));
       if (fresh.length) {
+        queuedSendRef.current = null;
         const gone = new Set(stale.map((c) => c.id));
+        let droppedPasting = false;
         for (const c of stale) {
           if (c.url) URL.revokeObjectURL(c.url);
           asWords.current.delete(c.id);
           validatingIdsRef.current.delete(c.id);
+          if (pastingIdsRef.current.delete(c.id)) droppedPasting = true;
         }
         const kept = latest.current.filter((c) => !gone.has(c.id));
-        const kind = runtimeKind();
+        const kind = effectiveRuntime();
         let slot = kept.filter((c) => !c.reason).length;
         const details = new Map<string, string>();
         const toInspect: { chip: Chip; file: File }[] = [];
@@ -1232,7 +1258,6 @@ function ComposerBox({
           toInspect.push({ chip: raw, file });
           return raw;
         });
-        if (details.size > 0) queuedSendRef.current = null;
         if (gone.size > 0 || details.size > 0) {
           setChipDetails((prev) => {
             const next = new Map(prev);
@@ -1242,6 +1267,7 @@ function ComposerBox({
           });
         }
         if (gone.size > 0) setValidatingIds(new Set(validatingIdsRef.current));
+        if (droppedPasting) setPasteBusyCount(pastingIdsRef.current.size);
         latest.current = [...kept, ...made];
         setChips((cur) => [...cur.filter((c) => !gone.has(c.id)), ...made]);
         runUpfrontInspection(toInspect);
@@ -1253,13 +1279,16 @@ function ComposerBox({
       }
       if (focus) ref.current?.focus();
     },
-    [say, setErr, runUpfrontInspection],
+    [say, setErr, runUpfrontInspection, effectiveRuntime],
   );
 
   const remove = (id: string) => {
     queuedSendRef.current = null;
     if (validatingIdsRef.current.delete(id)) {
       setValidatingIds(new Set(validatingIdsRef.current));
+    }
+    if (pastingIdsRef.current.delete(id)) {
+      setPasteBusyCount(pastingIdsRef.current.size);
     }
     setChipDetails((prev) => {
       if (!prev.has(id)) return prev;
@@ -1286,6 +1315,7 @@ function ComposerBox({
     setChips((cur) => cur.filter((c) => c.id !== id));
   };
   const removeFolder = (f: string) => {
+    queuedSendRef.current = null;
     // Move focus to a neighbouring folder chip or back to the composer before unmounting the focused remove button.
     const active = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
     if (active && wrap.current?.contains(active)) {
@@ -1406,12 +1436,13 @@ function ComposerBox({
     // The ref holds one Set for the composer's whole life (only what it holds changes), so the cleanup keeps this one.
     const handed = handedOver.current;
     const validatingSet = validatingIdsRef.current;
+    const pastingSet = pastingIdsRef.current;
     return () => {
       mounted.current = false;
       boxOpGenRef.current += 1;
       queuedSendRef.current = null;
       validatingSet.clear();
-      pasteBusyRef.current = 0;
+      pastingSet.clear();
       latest.current.forEach((c) => c.url && !handed.has(c.id) && URL.revokeObjectURL(c.url));
     };
   }, []);
@@ -1485,6 +1516,7 @@ function ComposerBox({
   /** Another chat's context as one chip above the box (item 97), from a row dropped on it or picked in Bring context from…; a
    *  refusal or a chat that could not be read is said where a file's problem is. Nothing is sent. */
   const bring = async (r: ThreadRef) => {
+    queuedSendRef.current = null;
     setBringing(false);
     setErr(null);
     const epoch = draftEpoch();
@@ -1504,7 +1536,23 @@ function ComposerBox({
 
   /** Send with Enter or Cmd+Enter (`key`): while an answer runs they choose between waiting for it and adding it now. */
   const send = async (key: "enter" | "cmd" = "enter") => {
-    if (!has || offline || away || sending || waitNote || !canSend || len?.over || blocked || filesBusy || waitFiles) return;
+    if (
+      !has ||
+      offline ||
+      away ||
+      sending ||
+      waitNote ||
+      !canSend ||
+      len?.over ||
+      blocked ||
+      filesBusy ||
+      waitFiles ||
+      pastingIdsRef.current.size > 0 ||
+      validatingIdsRef.current.size > 0 ||
+      latest.current.some((c) => c.broken || Boolean(c.reason))
+    ) {
+      return;
+    }
     setRefusedChoice(null);
     const how = running ? whileRunning(key, steers, follow) : undefined;
     vc.sending();
@@ -1687,9 +1735,9 @@ function ComposerBox({
     void sendRef.current("enter");
   }, [text]);
   // Flush an Enter that arrived while a paste-to-chip conversion or upfront attachment check was in flight,
-  // re-checking every gate after the render commits so invalid chips, edits, Escape, switches or sign-out never send.
+  // re-checking every gate (including synchronous refs) after the render commits so invalid chips, edits, Escape, switches or sign-out never send.
   useEffect(() => {
-    if (pasteBusyCount > 0 || validatingIds.size > 0) return;
+    if (pasteBusyCount > 0 || validatingIds.size > 0 || pastingIdsRef.current.size > 0 || validatingIdsRef.current.size > 0) return;
     const queued = queuedSendRef.current;
     if (!queued) return;
     queuedSendRef.current = null;
@@ -1704,7 +1752,8 @@ function ComposerBox({
       len?.over ||
       blocked ||
       waitFiles ||
-      !has
+      !has ||
+      latest.current.some((c) => c.broken || Boolean(c.reason))
     ) {
       return;
     }
@@ -1815,6 +1864,7 @@ function ComposerBox({
             const match = detectPastedApiKey(pastedText);
             if (match.detected) {
               e.preventDefault();
+              queuedSendRef.current = null;
               const start = e.currentTarget.selectionStart ?? text.length;
               const end = e.currentTarget.selectionEnd ?? start;
               setPastedKeyGuard({ masked: match.maskedText, start, end });
@@ -1837,14 +1887,15 @@ function ComposerBox({
           const end = e.currentTarget.selectionEnd ?? start;
           const currentText = nowText.current;
           const projected = `${currentText.slice(0, start)}${pastedText}${currentText.slice(end)}`;
-          if (onSendFiles && !offline && !sending && shouldAutoCollapsePaste(pastedText, projected, maxChars)) {
-            const kind = runtimeKind();
+          const pastedChars = onSendFiles && !offline && !sending && pastedText.trim() ? fileChars(pastedText) : 0;
+          if (onSendFiles && !offline && !sending && shouldAutoCollapsePaste(pastedText, projected, maxChars, pastedChars)) {
+            const kind = effectiveRuntime();
             const goingCount = latest.current.filter((c) => !c.reason).length;
             const byteSize = new TextEncoder().encode(pastedText).byteLength;
-            const chars = fileChars(pastedText);
-            const refusal = pasteCollapseRefusal(kind, { going: goingCount, byteSize, chars });
+            const refusal = pasteCollapseRefusal(kind, { going: goingCount, byteSize, chars: pastedChars });
             if (refusal) {
               // Keep all pasted characters inline when connection limits cannot hold another file chip, and show why.
+              queuedSendRef.current = null;
               setErr(refusal);
               if (fromHtml) {
                 e.preventDefault();
@@ -1854,6 +1905,7 @@ function ComposerBox({
               return;
             }
             e.preventDefault();
+            queuedSendRef.current = null;
             const chipName = nextPastedChipName(latest.current.map((c) => c.name));
             const file = new File([pastedText], chipName, { type: "text/plain", lastModified: Date.now() });
             const [chip] = chipsFor([file], goingCount);
@@ -1870,12 +1922,13 @@ function ComposerBox({
             say(t("paste.collapsed", { name: chipName }));
             const gen = boxOpGenRef.current;
             const epoch = draftEpoch();
-            pasteBusyRef.current += 1;
-            setPasteBusyCount(pasteBusyRef.current);
+            pastingIdsRef.current.add(chip.id);
+            setPasteBusyCount(pastingIdsRef.current.size);
             runUpfrontInspection([{ chip, file, verifyRead: true }], () => {
-              if (gen !== boxOpGenRef.current || !mounted.current || draftGen() !== bornGen || draftEpoch() !== epoch) return;
-              pasteBusyRef.current = Math.max(0, pasteBusyRef.current - 1);
-              setPasteBusyCount(pasteBusyRef.current);
+              if (gen !== boxOpGenRef.current || !mounted.current || draftGen() !== bornGen || (!isCodingChat && draftEpoch() !== epoch)) return;
+              if (pastingIdsRef.current.delete(chip.id)) {
+                setPasteBusyCount(pastingIdsRef.current.size);
+              }
             });
             return;
           }
@@ -2053,7 +2106,7 @@ function ComposerBox({
             e.preventDefault();
             const key = sendKey(e) ?? "enter";
             // Queue Enter cleanly while paste collapse or upfront attachment inspection is running so nothing sends empty or partial.
-            if (pasteBusyRef.current > 0 || validatingIdsRef.current.size > 0) {
+            if (pastingIdsRef.current.size > 0 || validatingIdsRef.current.size > 0) {
               queuedSendRef.current = { key, gen: boxOpGenRef.current };
               return;
             }
@@ -2068,6 +2121,26 @@ function ComposerBox({
       />
     </div>
   );
+  const num = (n: number) => n.toLocaleString(locale());
+  const overConnectedFileCap = Boolean(len?.over && attachRuntime === "http" && fileChars(text) > CONNECTED_MAX_TEXT_CHARS);
+  const showTooLongMax = len?.over && maxChars && !(overConnectedFileCap && redLine) ? maxChars : null;
+  const sendDisabled = !has || offline || !!away || sending || !!waitNote || !canSend || !!len?.over || !!blocked || filesBusy || waitFiles;
+  const sendDescribedBy = [
+    filesBusy && !sending ? checkingId : null,
+    redLine ? errId : null,
+    showTooLongMax !== null ? tooLongId : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const sendBlockedTitle =
+    filesBusy && !sending
+      ? t("att.checking")
+      : redLine ??
+        (len?.over && maxChars
+          ? overConnectedFileCap
+            ? t("cmp.asFileLong", { max: num(CONNECTED_MAX_TEXT_CHARS) })
+            : t("cmp.tooLong", { max: num(maxChars) })
+          : waitNote ?? null);
   const buttonEl = action ? (
     action
   ) : showStop ? (
@@ -2079,8 +2152,9 @@ function ComposerBox({
       type="button"
       className="send"
       aria-label={t("cmp.send")}
-      title={sendTitle ?? t("cmp.send")}
-      disabled={!has || offline || !!away || sending || !!waitNote || !canSend || !!len?.over || !!blocked || filesBusy || waitFiles}
+      aria-describedby={sendDisabled && sendDescribedBy ? sendDescribedBy : undefined}
+      title={sendDisabled && sendBlockedTitle ? sendBlockedTitle : (sendTitle ?? t("cmp.send"))}
+      disabled={sendDisabled}
       onClick={() => void send()}
       data-testid="send"
     >
@@ -2089,7 +2163,6 @@ function ComposerBox({
   );
   // the flow's counter, from 90% of the limit: "18,000 / 20,000" beside Send, red past the limit; a screen reader hears the
   // same count in words with the field (its aria-describedby)
-  const num = (n: number) => n.toLocaleString(locale());
   const countEl = len?.near && maxChars && (
     <>
       <span className={`bx-count${len.over ? " over" : ""}`} aria-hidden="true" data-testid="composer-count">
@@ -2115,9 +2188,13 @@ function ComposerBox({
     // one file of at most 20,000 characters, so a box that holds a file already, or words longer than that, makes nothing there either.
     // The file holds the box's text whole, so its length is counted whole, as the runtime counts a file (chat.ts `attach`).
     const tooMany = going >= MAX_FILES;
-    const refusal = asFileRefusal(runtimeKind(), { tooMany, tooBig: !!chip.reason && !tooMany, others: going, chars: fileChars(text) }, MAX_FILES);
+    const refusal = asFileRefusal(effectiveRuntime(), { tooMany, tooBig: !!chip.reason && !tooMany, others: going, chars: fileChars(text) }, MAX_FILES);
     if (refusal) {
-      setErr(t(refusal.key, refusal.vars));
+      const vars =
+        typeof refusal.vars.max === "number" && refusal.vars.max >= 1_000
+          ? { ...refusal.vars, max: num(refusal.vars.max) }
+          : refusal.vars;
+      setErr(t(refusal.key, vars));
       ref.current?.focus();
       return;
     }
@@ -2207,21 +2284,21 @@ function ComposerBox({
         )}
         <Chips chips={chips} onRemove={remove} onEmpty={() => ref.current?.focus()} reading={sending || filesBusy} />
         {filesBusy && !sending && (
-          <div className="att-note" role="status" data-testid="attach-checking">
+          <div id={checkingId} className="att-note" role="status" data-testid="attach-checking">
             {t("att.checking")}
           </div>
         )}
         <FolderChips folders={folders} onRemove={removeFolder} />
         {refused && <FolderPermission folder={folderLabel(refused)} />}
         <CarriedChips chatKey={bot.name} list={carried} scope={scope} onRemoved={() => ref.current?.focus()} />
-        {runtimeKind() === "http" && holdsPictureOrPdf(chips) && (
+        {attachRuntime === "http" && holdsPictureOrPdf(chips) && (
           // Buddy's one masker reads text: a key or a card number written in a picture or a PDF is not hidden (docs/buddy-files.md)
           <div className="att-note" data-testid="attach-note">
             {t("att.maskNote")}
           </div>
         )}
         {redLine && (
-          <div className="att-err" role="alert" data-testid="attach-error">
+          <div id={errId} className="att-err" role="alert" data-testid="attach-error">
             {redLine}
           </div>
         )}
@@ -2360,11 +2437,15 @@ function ComposerBox({
         </div>
       )}
       {/* Past the limit (a paste): Send waits, and the words can go as a file where the chat takes files (item 324). */}
-      {len?.over && maxChars && (
-        <div className="cmp-keys cmp-later cmp-long" role="alert" data-testid="composer-too-long">
-          <span>{t("cmp.tooLong", { max: num(maxChars) })}</span>
-          {onSendFiles && wordsAsFile() && (
-            <button type="button" className="card-btn" onClick={asFile} disabled={sending} data-testid="composer-as-file">
+      {showTooLongMax !== null && (
+        <div id={tooLongId} className="cmp-keys cmp-later cmp-long" role={redLine ? undefined : "alert"} data-testid="composer-too-long">
+          <span>
+            {overConnectedFileCap
+              ? t("cmp.asFileLong", { max: num(CONNECTED_MAX_TEXT_CHARS) })
+              : t("cmp.tooLong", { max: num(showTooLongMax) })}
+          </span>
+          {onSendFiles && wordsAsFile() && !overConnectedFileCap && (
+            <button type="button" className="card-btn" onClick={asFile} disabled={sending || filesBusy} data-testid="composer-as-file">
               {t("cmp.asFile")}
             </button>
           )}

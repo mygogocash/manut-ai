@@ -473,16 +473,17 @@ const ClipIcon = () => (
  *
  *  While the message is on its way (`reading`) each file that goes shows a small ring and the row is marked busy: the flow's "Each chip
  *  shows a small ring while the file is read". From ten chips (attachFiles.ts COLLAPSE_AT) the row is one chip that says how many and how
- *  big, and opens to the files; it stays open while a chip is red because it could not be read, so the one to remove is never hidden. */
+ *  big, and opens to the files; it stays open while any chip is red (blocked or unreadable), so the one to remove is never hidden. */
 export function Chips({ chips, onRemove, onEmpty, reading = false }: { chips: Chip[]; onRemove: (id: string) => void; onEmpty?: () => void; reading?: boolean }) {
   const [open, setOpen] = useState(false);
   const many = chips.length >= COLLAPSE_AT;
-  // A red chip opens the row, and the row then stays open: taking the red chip out (Delete moves the focus to a neighbour first) would
-  // otherwise shut the row on the chip the focus is on. Under ten chips there is no summary to open, so the choice is dropped.
-  if (many && !open && chips.some((c) => c.broken)) setOpen(true);
+  const hasBlocked = chips.some((c) => c.broken || Boolean(c.reason));
+  // Any red chip that blocks Send opens the row, and the row then stays open: taking the red chip out (Delete moves the focus to a
+  // neighbour first) would otherwise shut the row on the chip the focus is on. Under ten chips there is no summary to open, so the choice is dropped.
+  if (many && !open && hasBlocked) setOpen(true);
   else if (!many && open) setOpen(false);
   if (!chips.length) return null;
-  const shown = !many || open || chips.some((c) => c.broken);
+  const shown = !many || open || hasBlocked;
   const going = chips.filter((c) => !c.reason);
   const left = chips.length - going.length;
   const size = fileSize(going.reduce((n, c) => n + c.size, 0));

@@ -36,7 +36,7 @@ export const att: Record<keyof typeof en, string> = {
   "att.pdfUnreadable": "この PDF を読み込めません",
   "att.textTooLong": "{max} 文字を超えています",
   "att.blocked": "{name} は送信できません（{reason}）。外すと送信できます。",
-  "att.unsupportedDetail": "Manut が読めるのはテキストファイル、PNG・JPEG・WebP の画像、PDF のみです。{name} を外すと送信できます。",
+  "att.unsupportedDetail": "Manut が読めるのはテキストファイル、PNG・JPEG・WebP の画像、PDF のみで、{name} には対応していません。外すと送信できます。",
   "att.pdfTooLongDetail": "{name} は {max} ページを超えています。外すか、短い PDF に差し替えると送信できます。",
   "att.pdfUnreadableDetail": "{name} を読み込めません（ロックされているか破損している可能性があります）。外すと送信できます。",
   "att.imageTooLargeDetail": "{name} は幅または高さが {max} ピクセルを超えています。外すか、小さい画像にすると送信できます。",

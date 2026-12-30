@@ -3,7 +3,7 @@
 // without a DOM.
 import type { AttachKind, AttachResult } from "../../lib/protocol";
 import type { RuntimeKind } from "../../runtime/adapter";
-import { t } from "../../i18n";
+import { locale, t } from "../../i18n";
 import { isHeicFile } from "./heic";
 import { fileChars, lengthOf } from "./length";
 import { extOf } from "./mediaLines";
@@ -27,6 +27,12 @@ export const AUTO_PASTE_COLLAPSE_LINES = 80;
 export const AUTO_PASTE_OVERFLOW_MIN_CHARS = 50;
 /** Bound on rich HTML clipboard input before stripping tags so malformed multi-megabyte HTML pastes never stall the box. */
 export const MAX_HTML_PASTE_CHARS = 2_000_000;
+/** Maximum bytes read from a HEIC/HEIF file header during upfront inspection so large photos are not loaded whole into RAM. */
+export const HEIC_HEADER_BYTES = 64;
+/** Bounded timeout for upfront attachment byte reads so stalled or remote files never lock Send indefinitely. */
+export const READ_FILE_TIMEOUT_MS = 15_000;
+
+const fmtNum = (n: number): string => n.toLocaleString(locale());
 
 /** Hermes' own image extensions (`cli._IMAGE_EXTENSIONS`); anything else that is not a PDF goes as a file. */
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "svg", "ico"]);
@@ -159,23 +165,47 @@ export function upfrontFileIssue(file: Pick<File, "name" | "size" | "type">, ind
   return null;
 }
 
-/** Reads `blob` into bytes without touching `Blob.prototype.slice`, so tests stubbing `slice` for send-time probes stay isolated. */
-export async function readFileBytes(blob: Blob): Promise<Uint8Array> {
+/** Reads `blob` into bytes without touching `Blob.prototype.slice`, bounded by `timeoutMs` so stalled files fail cleanly. */
+export async function readFileBytes(blob: Blob, timeoutMs: number = READ_FILE_TIMEOUT_MS): Promise<Uint8Array<ArrayBuffer>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onTimeout: (() => void) | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      onTimeout?.();
+      reject(new Error(t("att.readFailed")));
+    }, timeoutMs);
+  });
+  let reading: Promise<Uint8Array<ArrayBuffer>>;
   if (typeof blob.arrayBuffer === "function") {
-    return new Uint8Array(await blob.arrayBuffer());
-  }
-  if (typeof FileReader !== "undefined") {
-    return new Promise<Uint8Array>((resolve, reject) => {
+    reading = blob.arrayBuffer().then((buf) => new Uint8Array(buf));
+  } else if (typeof FileReader !== "undefined") {
+    reading = new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
       const reader = new FileReader();
+      onTimeout = () => {
+        try {
+          reader.abort();
+        } catch {
+          // ignore abort errors if the reader has already finished
+        }
+      };
       reader.onload = () => {
         if (reader.result instanceof ArrayBuffer) resolve(new Uint8Array(reader.result));
         else reject(new Error(t("att.readFailed")));
       };
       reader.onerror = () => reject(reader.error ?? new Error(t("att.readFailed")));
+      reader.onabort = () => reject(new Error(t("att.readFailed")));
       reader.readAsArrayBuffer(blob);
     });
+  } else {
+    reading = new Response(blob).arrayBuffer().then((buf) => new Uint8Array(buf));
   }
-  return new Uint8Array(await new Response(blob).arrayBuffer());
+  // Avoid an unhandled rejection if the underlying read fails after the timeout has already rejected.
+  void reading.catch(() => undefined);
+  try {
+    return await Promise.race([reading, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -727,7 +757,7 @@ async function countConnectedPdfPages(bytes: Uint8Array, maxPages: number): Prom
 
 /** Inspects `bytes` against Connected's exact attachment rules (still PNG/JPEG/WebP <= 8,000 px, unencrypted PDF 1..10 pages,
  *  or non-empty UTF-8 text <= 20,000 characters), returning a plain-language issue or null when valid. */
-export async function inspectConnectedBytes(bytes: Uint8Array, name: string, mime = ""): Promise<AttachmentIssue | null> {
+export async function inspectConnectedBytes(bytes: Uint8Array<ArrayBuffer>, name: string, mime = ""): Promise<AttachmentIssue | null> {
   const shown = name || "pasted";
   if (bytes.byteLength === 0) {
     const reason = t("att.empty");
@@ -737,6 +767,10 @@ export async function inspectConnectedBytes(bytes: Uint8Array, name: string, mim
     if (bytes.byteLength > MAX_BYTES) {
       const reason = t("att.tooBig");
       return { reason, detail: t("att.blocked", { name: shown, reason }) };
+    }
+    const media = sniffConnectedMedia(bytes);
+    if (!isHeicBytes(bytes) && media !== "image/png" && media !== "image/jpeg" && media !== "image/webp") {
+      return { reason: t("att.unsupported"), detail: t("att.unsupportedDetail", { name: shown }) };
     }
     return null;
   }
@@ -764,9 +798,10 @@ export async function inspectConnectedBytes(bytes: Uint8Array, name: string, mim
       return { reason: t("att.unsupported"), detail: t("att.unsupportedDetail", { name: shown }) };
     }
     if (size.widthPx > CONNECTED_MAX_IMAGE_EDGE_PX || size.heightPx > CONNECTED_MAX_IMAGE_EDGE_PX) {
+      const max = fmtNum(CONNECTED_MAX_IMAGE_EDGE_PX);
       return {
-        reason: t("att.imageTooLarge", { max: CONNECTED_MAX_IMAGE_EDGE_PX }),
-        detail: t("att.imageTooLargeDetail", { name: shown, max: CONNECTED_MAX_IMAGE_EDGE_PX }),
+        reason: t("att.imageTooLarge", { max }),
+        detail: t("att.imageTooLargeDetail", { name: shown, max }),
       };
     }
     return null;
@@ -774,8 +809,9 @@ export async function inspectConnectedBytes(bytes: Uint8Array, name: string, mim
   if (isHeicBytes(bytes)) {
     return { reason: t("att.unsupported"), detail: t("att.unsupportedDetail", { name: shown }) };
   }
-  if (CONNECTED_NOT_TEXT_NAME.test(shown.trim())) {
-    if (extOf(shown) === "pdf") {
+  const kind = attachKind(shown, mime);
+  if (kind !== "file" || CONNECTED_NOT_TEXT_NAME.test(shown.trim())) {
+    if (kind === "pdf") {
       return { reason: t("att.pdfUnreadable"), detail: t("att.pdfUnreadableDetail", { name: shown }) };
     }
     return { reason: t("att.unsupported"), detail: t("att.unsupportedDetail", { name: shown }) };
@@ -785,7 +821,7 @@ export async function inspectConnectedBytes(bytes: Uint8Array, name: string, mim
   }
   let text: string;
   try {
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(new Uint8Array(bytes));
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
   } catch {
     return { reason: t("att.unsupported"), detail: t("att.unsupportedDetail", { name: shown }) };
   }
@@ -794,17 +830,39 @@ export async function inspectConnectedBytes(bytes: Uint8Array, name: string, mim
     return { reason, detail: t("att.blocked", { name: shown, reason }) };
   }
   if (fileChars(text) > CONNECTED_MAX_TEXT_CHARS) {
-    const reason = t("att.textTooLong", { max: CONNECTED_MAX_TEXT_CHARS });
+    const reason = t("att.textTooLong", { max: fmtNum(CONNECTED_MAX_TEXT_CHARS) });
     return { reason, detail: t("att.blocked", { name: shown, reason }) };
   }
   return null;
 }
 
-/** Reads `file` upfront and inspects its contents for `kind` (Connected checks bytes/PDF/image/UTF-8; local checks readability when asked). */
+/** Reads `file` upfront and inspects its contents for `kind` (Connected checks bytes/PDF/image/UTF-8; HEIC reads only its header). */
 export async function inspectAttachment(file: File, kind: RuntimeKind): Promise<AttachmentIssue | null> {
   if (kind !== "http") return null;
   const name = file.name || "pasted";
-  let bytes: Uint8Array;
+  if (isHeicFile(name, file.type)) {
+    if (file.size === 0) {
+      const reason = t("att.empty");
+      return { reason, detail: t("att.blocked", { name, reason }) };
+    }
+    if (file.size > MAX_BYTES) {
+      const reason = t("att.tooBig");
+      return { reason, detail: t("att.blocked", { name, reason }) };
+    }
+    let head: Uint8Array<ArrayBuffer>;
+    try {
+      const headerBlob = typeof file.slice === "function" ? file.slice(0, HEIC_HEADER_BYTES) : file;
+      head = await readFileBytes(headerBlob);
+    } catch {
+      return { reason: t("att.cantRead"), detail: t("att.stuck", { name }), broken: true };
+    }
+    const media = sniffConnectedMedia(head);
+    if (!isHeicBytes(head) && media !== "image/png" && media !== "image/jpeg" && media !== "image/webp") {
+      return { reason: t("att.unsupported"), detail: t("att.unsupportedDetail", { name }) };
+    }
+    return null;
+  }
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
     bytes = await readFileBytes(file);
   } catch {
@@ -839,9 +897,9 @@ export function nextManualTextFileName(existingNames: readonly string[]): string
 }
 
 /** Whether pasting `pastedText` (which would make the composer hold `projectedText`) should auto-collapse into a file chip. */
-export function shouldAutoCollapsePaste(pastedText: string, projectedText: string, maxChars?: number): boolean {
+export function shouldAutoCollapsePaste(pastedText: string, projectedText: string, maxChars?: number, precomputedChars?: number): boolean {
   if (!pastedText.trim()) return false;
-  const chars = fileChars(pastedText);
+  const chars = precomputedChars ?? fileChars(pastedText);
   if (chars >= AUTO_PASTE_COLLAPSE_CHARS) return true;
   if (pastedText.split(/\r\n|\r|\n/).length >= AUTO_PASTE_COLLAPSE_LINES) return true;
   if (maxChars !== undefined) {
@@ -855,13 +913,132 @@ export function shouldAutoCollapsePaste(pastedText: string, projectedText: strin
 export function pasteCollapseRefusal(kind: RuntimeKind, f: { going: number; byteSize: number; chars: number }): string | null {
   if (kind === "http") {
     if (f.going >= CONNECTED_MAX_FILES) return t("cmp.asFileOne");
-    if (f.chars > CONNECTED_MAX_TEXT_CHARS) return t("cmp.asFileLong", { max: CONNECTED_MAX_TEXT_CHARS });
+    if (f.chars > CONNECTED_MAX_TEXT_CHARS) return t("cmp.asFileLong", { max: fmtNum(CONNECTED_MAX_TEXT_CHARS) });
     if (f.byteSize > CONNECTED_MAX_BYTES) return t("att.tooBigMb", { max: CONNECTED_MAX_BYTES / 1024 / 1024 });
     return null;
   }
   if (f.going >= MAX_FILES) return t("cmp.asFileRoom", { n: MAX_FILES });
   if (f.byteSize > MAX_BYTES) return t("att.tooBig");
   return null;
+}
+
+const SKIP_HTML_TAGS = new Set(["script", "style", "noscript", "template"]);
+const BLOCK_CLOSE_TAGS = new Set(["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre"]);
+const HTML_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  "#39": "'",
+  "#x27": "'",
+  amp: "&",
+};
+
+function isAsciiLetter(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+function isTagNameChar(code: number): boolean {
+  return isAsciiLetter(code) || (code >= 0x30 && code <= 0x39);
+}
+
+function isTagBoundary(code: number): boolean {
+  return code === 0x3e || code === 0x2f || code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c;
+}
+
+/** Single-pass O(N) non-backtracking HTML-to-plain-text fallback when `DOMParser` is unavailable. */
+function stripHtmlFallback(bounded: string): string {
+  const len = bounded.length;
+  const lower = bounded.toLowerCase();
+  const parts: string[] = [];
+  let nextGt = bounded.indexOf(">");
+  let nextCommentEnd = bounded.indexOf("-->");
+  let i = 0;
+  let textStart = 0;
+
+  while (i < len) {
+    if (bounded.charCodeAt(i) !== 0x3c) {
+      i += 1;
+      continue;
+    }
+    const nextCode = i + 1 < len ? bounded.charCodeAt(i + 1) : 0;
+    // HTML comment: <!-- ... --> (monotonic cursor keeps repeated unclosed comments strictly O(N))
+    if (bounded.startsWith("<!--", i)) {
+      if (i > textStart) parts.push(bounded.slice(textStart, i));
+      if (nextCommentEnd !== -1 && nextCommentEnd < i + 4) {
+        nextCommentEnd = bounded.indexOf("-->", i + 4);
+      }
+      i = nextCommentEnd === -1 ? len : nextCommentEnd + 3;
+      textStart = i;
+      continue;
+    }
+    const closing = nextCode === 0x2f;
+    const nameStart = closing ? i + 2 : i + 1;
+    const tagStartOk = nameStart < len && (isAsciiLetter(bounded.charCodeAt(nameStart)) || (!closing && (nextCode === 0x21 || nextCode === 0x3f)));
+    if (!tagStartOk) {
+      i += 1;
+      continue;
+    }
+    if (nextGt !== -1 && nextGt < i) {
+      nextGt = bounded.indexOf(">", i);
+    }
+    if (nextGt === -1) {
+      // Unclosed tag at EOF: treat as plain text if not a raw-text tag, or drop trailing incomplete script/style block.
+      if (!closing && isAsciiLetter(bounded.charCodeAt(nameStart))) {
+        let nameEnd = nameStart;
+        while (nameEnd < len && isTagNameChar(bounded.charCodeAt(nameEnd))) nameEnd += 1;
+        const tag = lower.slice(nameStart, nameEnd);
+        if (SKIP_HTML_TAGS.has(tag) && (nameEnd === len || isTagBoundary(bounded.charCodeAt(nameEnd)))) {
+          if (i > textStart) parts.push(bounded.slice(textStart, i));
+          i = len;
+          textStart = len;
+          break;
+        }
+      }
+      i += 1;
+      continue;
+    }
+    if (i > textStart) parts.push(bounded.slice(textStart, i));
+    let nameEnd = nameStart;
+    while (nameEnd < nextGt && isTagNameChar(bounded.charCodeAt(nameEnd))) nameEnd += 1;
+    const tag = lower.slice(nameStart, nameEnd);
+    const afterName = nameEnd < len ? bounded.charCodeAt(nameEnd) : 0x3e;
+    if (!closing && SKIP_HTML_TAGS.has(tag) && isTagBoundary(afterName)) {
+      // Advance strictly forward to the matching closing tag (or EOF if unclosed).
+      const closeNeedle = `</${tag}`;
+      let searchFrom = nextGt + 1;
+      let resumeAt = len;
+      while (searchFrom < len) {
+        const closeAt = lower.indexOf(closeNeedle, searchFrom);
+        if (closeAt === -1) break;
+        const afterClose = closeAt + closeNeedle.length;
+        const boundary = afterClose < len ? bounded.charCodeAt(afterClose) : 0x3e;
+        if (isTagBoundary(boundary)) {
+          const closeGt = bounded.indexOf(">", afterClose);
+          resumeAt = closeGt === -1 ? len : closeGt + 1;
+          break;
+        }
+        searchFrom = afterClose;
+      }
+      i = resumeAt;
+      textStart = i;
+      continue;
+    }
+    if (!closing && tag === "br" && isTagBoundary(afterName)) {
+      parts.push("\n");
+    } else if (closing && BLOCK_CLOSE_TAGS.has(tag) && isTagBoundary(afterName)) {
+      parts.push("\n");
+    }
+    i = nextGt + 1;
+    textStart = i;
+  }
+
+  if (textStart < len) parts.push(bounded.slice(textStart));
+  const raw = parts
+    .join("")
+    .replace(/&(nbsp|lt|gt|quot|#39|#x27|amp);/gi, (m, key: string) => HTML_ENTITIES[key.toLowerCase()] ?? m)
+    .replace(/\u00a0/g, " ");
+  return raw.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** Strips rich HTML from clipboard payloads into clean plain text without executing scripts or loading external assets. */
@@ -875,23 +1052,10 @@ export function stripHtmlToPlainText(html: string): string {
     for (const block of [...doc.querySelectorAll("p, div, li, tr, h1, h2, h3, h4, h5, h6, blockquote, pre")]) {
       if (block.nextSibling) block.after("\n");
     }
-    const raw = (doc.body.textContent ?? "").replace(/\u00a0/g, " ");
+    const raw = (doc.body?.textContent ?? "").replace(/\u00a0/g, " ");
     return raw.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   }
-  return bounded
-    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|tr|h[1-6]|blockquote|pre)>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/&amp;/gi, "&")
-    .replace(/\r\n?/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  return stripHtmlFallback(bounded);
 }
 
 /** Reads plain text from clipboard data, falling back to safely stripped `text/html` when `text/plain` is absent. */
