@@ -41,10 +41,11 @@ import { jobResult, markResultRead } from "../pages/unreadResults";
 import { Icon } from "../ui/icons";
 import { memberName } from "../lib/lead";
 import { reaches, useConnection } from "../app/connection";
-import { canvasSteps, canvasTag, foldSteps, jobEnded, liveStep, replaySteps, stepSaid, type CanvasStep, type ReplayStep } from "./steps";
+import { canvasSteps, canvasTag, dedupeTraceSteps, foldSteps, jobEnded, liveStep, replaySteps, stepSaid, type CanvasStep, type ReplayStep } from "./steps";
 import { markDeskDismissed } from "./deskAutoOpen";
 import { DeskPage, DeskWorkingNotice } from "./DeskPage";
-import { cleanDeskText, dedupeKnownSteps, deskHeadline, deskPageInHand, deskTypedNotice, isDeskCompleted, isDeskWorking, type DeskTypedPhase } from "./deskState";
+import { MemberAskList } from "./MemberAskRow";
+import { cleanDeskText, dedupeKnownSteps, deskHeadline, deskMemberAsks, deskPageInHand, deskTypedNotice, isDeskCompleted, isDeskWorking, type DeskTypedPhase } from "./deskState";
 import { jobOffers, noOfferLine, OFFER_DONE, OFFER_WORD, pressId } from "./next";
 import {
   claimStopFlight,
@@ -142,6 +143,8 @@ export interface JobViewProps {
   onLookbackStep?: (step: number | null) => void;
   /** Truthful status note shown beside the desk's message box while the member works (item 384d). */
   typedNotice?: string | null;
+  /** Optional display-name resolver for peer members asked in `ask_member` steps (item 385c). */
+  memberNameOf?: (id: string) => string;
   /** Standalone keydown fallback when JobView is rendered outside CanvasHost/CanvasPane. */
   onFrameKeyDown?: (e: KeyboardEvent<HTMLElement>) => void;
   /** a question about the job, typed in the chat's box: true once it went (the box then clears), false when it did not (the
@@ -685,6 +688,7 @@ function Steps({
   scrubIndex: number | null;
   onScrubStep?: (index: number) => void;
 }) {
+  const dedupedTraceLen = dedupeTraceSteps(j.trace).length;
   const deduped = dedupeKnownSteps(canvasSteps(j));
   const steps = deduped.map((entry) => entry.step);
   const live = liveStep(steps);
@@ -717,7 +721,7 @@ function Steps({
             const i = entry ? entry.rawIndex : k + folded;
             const open = p.openStep === i;
             const icon = STEP_ICON[s.state];
-            const isTraceStep = i < j.trace.length;
+            const isTraceStep = i < dedupedTraceLen;
             const scrubMark = scrubbing && isTraceStep ? (i === scrubIndex ? "current" : i < scrubIndex ? "past" : "after") : undefined;
             const lookingBack = !scrubbing && isTraceStep && p.lookbackStep === i;
             return (
@@ -774,8 +778,8 @@ function Steps({
                     {[s.time && t("canvas.stepTook", { time: s.time }), s.cost && t("canvas.stepCost", { cost: s.cost })].filter(Boolean).join(" · ")}
                   </p>
                 )}
-                {/* the way to the request sits once, on the explicit approval wait row at j.trace.length even when plannedSteps follow it */}
-                {s.state === "waiting" && i === j.trace.length && <NeedsLink onNeeds={p.onNeeds} />}
+                {/* the way to the request sits once, on the explicit approval wait row at dedupedTraceLen even when plannedSteps follow it */}
+                {s.state === "waiting" && i === dedupedTraceLen && <NeedsLink onNeeds={p.onNeeds} />}
               </li>
             );
           })}
@@ -984,11 +988,32 @@ export function JobView(p: JobViewProps) {
   const rows = traceRows(j.trace);
   const total = traceTotal(j.trace);
   const going = j.recipients.some((r) => r.status === "waiting");
-  const dedupedSteps = dedupeKnownSteps(canvasSteps(j));
+  const rawSteps = canvasSteps(j);
+  const dedupedSteps = dedupeKnownSteps(rawSteps);
+  const memberAsks = deskMemberAsks(j);
   const activeLookback = scrubIndex !== null ? scrubIndex : (p.lookbackStep ?? null);
+  const resolveMemberName = p.memberNameOf ?? ((memberId: string) => (memberId === j.bot ? p.who || memberId : memberId));
   const lookbackPos = activeLookback !== null ? dedupedSteps.findIndex((entry) => entry.rawIndex === activeLookback) : -1;
   const pageView = deskPageInHand(j, p.who, activeLookback, lookbackPos >= 0 ? lookbackPos + 1 : undefined);
   const headlineView = deskHeadline(j, dedupedSteps, p.who, pageView);
+  const selectStep = (stepIndex: number) => {
+    const state = rawSteps[stepIndex]?.state;
+    const lookbackable =
+      state === "done" || state === "failed" || state === "stopped" || state === "skipped";
+    if (scrubIndex !== null) p.onScrubber?.(null);
+    if (!lookbackable || (pageView.liveStepIndex !== null && stepIndex === pageView.liveStepIndex)) {
+      p.onLookbackStep?.(null);
+      p.onStep(null);
+      return;
+    }
+    p.onLookbackStep?.(stepIndex);
+    p.onStep(stepIndex);
+  };
+  const backToNow = () => {
+    if (scrubIndex !== null) p.onScrubber?.(null);
+    p.onLookbackStep?.(null);
+    p.onStep(null);
+  };
   const goalText = cleanDeskText(j.goal);
   const summaryText = cleanDeskText(j.summary);
   const showGoalBubble = Boolean(goalText) && pageView.content !== goalText;
@@ -1062,11 +1087,15 @@ export function JobView(p: JobViewProps) {
               job={j}
               page={pageView}
               headline={headlineView}
-              onBackToNow={() => {
-                if (scrubIndex !== null) p.onScrubber?.(null);
-                p.onLookbackStep?.(null);
-                p.onStep(null);
-              }}
+              onSelectStep={selectStep}
+              onBackToNow={backToNow}
+            />
+            <MemberAskList
+              key={j.id}
+              asks={memberAsks}
+              nameOf={resolveMemberName}
+              onOpenStep={selectStep}
+              onCloseStep={backToNow}
             />
             {showGoalBubble && (
               <div className="you" data-testid="job-goal">
@@ -1260,7 +1289,8 @@ export function JobCanvas({
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [hood, setHood] = useState(false);
   const [openStep, setOpenStep] = useState<number | null>(null);
-  const [lookbackStep, setLookbackStep] = useState<number | null>(null);
+  // Key lookback by stable stepId when present so live trace inserts/reorders/dedupes never jump to a different step.
+  const [lookbackTarget, setLookbackTarget] = useState<{ stepId: string | null; index: number } | null>(null);
   const [allSteps, setAllSteps] = useState(false);
   const [scrubber, setScrubber] = useState<number | null>(null);
   const [typedPhase, setTypedPhase] = useState<DeskTypedPhase>("idle");
@@ -1486,13 +1516,40 @@ export function JobCanvas({
     }
   }, [stopQueued]);
 
-  // Close the Replay scrubber and clear stale/out-of-range lookback steps when switching view or trace length shrinks.
-  useEffect(() => {
-    if (canvas.kind !== "job" || !job || !jobEnded(job.stage) || job.trace.length === 0) setScrubber(null);
-    if (canvas.kind !== "job" || !job || (lookbackStep !== null && lookbackStep >= job.trace.length)) {
-      setLookbackStep(null);
+  const dedupedTrace = job ? dedupeTraceSteps(job.trace) : [];
+  const lookbackStep: number | null = (() => {
+    if (canvas.kind !== "job" || !job || lookbackTarget === null) return null;
+    if (lookbackTarget.stepId !== null) {
+      const found = dedupedTrace.findIndex((s) => s.stepId === lookbackTarget.stepId);
+      return found >= 0 ? found : null;
     }
-  }, [canvas.kind, job, lookbackStep]);
+    return lookbackTarget.index >= 0 && lookbackTarget.index < dedupedTrace.length ? lookbackTarget.index : null;
+  })();
+
+  const handleLookbackStep = useCallback(
+    (stepIndex: number | null) => {
+      if (stepIndex === null || stepIndex < 0) {
+        setLookbackTarget(null);
+        return;
+      }
+      const trace = job ? dedupeTraceSteps(job.trace) : [];
+      if (stepIndex >= trace.length) {
+        setLookbackTarget(null);
+        return;
+      }
+      setLookbackTarget({ stepId: trace[stepIndex]?.stepId ?? null, index: stepIndex });
+    },
+    [job],
+  );
+
+  // Close the Replay scrubber and clear stale/out-of-range lookback targets when switching view or when the target disappears.
+  useEffect(() => {
+    const traceLen = job ? dedupeTraceSteps(job.trace).length : 0;
+    if (canvas.kind !== "job" || !job || !jobEnded(job.stage) || traceLen === 0) setScrubber(null);
+    if (canvas.kind !== "job" || !job || (lookbackTarget !== null && lookbackStep === null)) {
+      setLookbackTarget(null);
+    }
+  }, [canvas.kind, job, lookbackTarget, lookbackStep]);
 
   // Truthful typed-during-work transition (item 384d): in Practice, advance queued -> read ONLY when the job genuinely
   // completes (`sent`, `checked`, `drafted`). On Stop (`cancelled`), failure, pause, proposed, or on the live service
@@ -2071,7 +2128,7 @@ export function JobCanvas({
       scrubber={scrubber}
       onScrubber={setScrubber}
       lookbackStep={lookbackStep}
-      onLookbackStep={setLookbackStep}
+      onLookbackStep={handleLookbackStep}
       typedNotice={deskTypedNotice({
         working: deskWorking,
         liveService: runtimeKind() === "http",
@@ -2079,6 +2136,7 @@ export function JobCanvas({
         askWho,
         phase: typedPhase,
       })}
+      memberNameOf={(memberId) => memberName(s.bots, memberId)}
       onFrameKeyDown={onFrameKeyDown}
       onAsk={submit}
       askError={askError}
