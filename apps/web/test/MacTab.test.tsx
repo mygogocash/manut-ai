@@ -2,7 +2,7 @@
 // code form with and without a camera reader, a link opened outside the installed app, the digits, the passkey step,
 // the paired list, a chat with its asks shown whole, the four answers and nothing else, the greyed view, and Forget.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Machines } from "@manut/machine-client";
+import { Machines, type Timers } from "@manut/machine-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { answerOf, MacTab, PRACTICE_DIGITS, practiceBackend, type Scanner, appEn as s } from "@manut/mobile-ui";
 import { whenText } from "../src/ui/owner";
@@ -10,10 +10,21 @@ import { whenText } from "../src/ui/owner";
 const m = s.mac;
 /// Practice's waits, made immediate.
 const quick = { set: (run: () => void) => setTimeout(run, 0), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
+/// How long the pretend Mac takes to tell of a change (packages/mobile-ui/src/mac/practice.ts, `#change`).
+const NEWS_MS = 150;
+/// The same, but what the pretend Mac tells by itself waits for `tell`. The screen says "Allowed once." from the answer until the Mac
+/// tells that the ask is settled, and with every wait immediate the two can come together, and then the words are never drawn.
+function heldNews() {
+  const news: (() => void)[] = [];
+  return {
+    timers: { ...quick, set: (run: () => void, ms: number) => (ms === NEWS_MS ? void news.push(run) : quick.set(run)) },
+    tell: () => act(() => news.splice(0).forEach((run) => run())),
+  };
+}
 const noCamera: Scanner = { available: false, scan: async () => null };
 
-function show(options: { relay?: "on" | "off"; paired?: boolean; scanner?: Scanner; opened?: { link: string; installed: boolean } } = {}) {
-  const practice = practiceBackend({ relay: options.relay ?? "on", paired: options.paired === true, timers: quick });
+function show(options: { relay?: "on" | "off"; paired?: boolean; scanner?: Scanner; opened?: { link: string; installed: boolean }; timers?: Timers } = {}) {
+  const practice = practiceBackend({ relay: options.relay ?? "on", paired: options.paired === true, timers: options.timers ?? quick });
   render(
     <main>
       <MacTab s={s} backend={practice} practice={practice} scanner={options.scanner ?? noCamera} opened={options.opened ?? null} />
@@ -142,7 +153,8 @@ describe("the Your Mac tab", () => {
   });
 
   it("shows a chat's asks whole and offers Allow once, No, an answer and Stop, and nothing else", async () => {
-    const practice = show();
+    const { timers, tell } = heldNews();
+    const practice = show({ timers });
     await pairInPractice(practice);
     fireEvent.click(screen.getByRole("button", { name: /December client update/ }));
     const card = await waitFor(() => {
@@ -167,7 +179,9 @@ describe("the Your Mac tab", () => {
 
     fireEvent.click(within(card).getByRole("button", { name: m.allowOnce }));
     expect(await screen.findByText(m.notes.allowed)).toBeTruthy();
-    await waitFor(() => expect(document.querySelector('[data-ask="broadcast"]')?.textContent).toContain(m.outcomes.allowed));
+    tell();
+    const settled = (id: string) => within(document.querySelector<HTMLElement>(`[data-ask="${id}"]`)!);
+    await waitFor(() => expect(settled("broadcast").getByText(m.outcomes.allowed)).toBeTruthy());
 
     const question = document.querySelector('[data-ask="day"]') as HTMLElement;
     // The card's own action is as wide as the bottom sheet's (qafix3).
@@ -177,6 +191,8 @@ describe("the Your Mac tab", () => {
     fireEvent.click(within(question).getByRole("button", { name: "Friday" }));
     fireEvent.click(within(question).getByRole("button", { name: m.sendAnswer }));
     expect(await screen.findByText(m.notes.answered)).toBeTruthy();
+    tell();
+    await waitFor(() => expect(settled("day").getByText(m.outcomes.answered)).toBeTruthy());
   });
 
   it("greys what it shows when the Mac is out of reach, with nothing to press, and says until when it holds", async () => {
@@ -448,7 +464,7 @@ describe("chats kept for going back to (item 278c)", () => {
     );
     const list = await screen.findByRole("complementary", { name: m.machineList });
     const miniRow = await within(list).findByRole("button", { name: /Practice Mac mini/ });
-    expect(miniRow.getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(miniRow.getAttribute("aria-pressed")).toBe("true"));
     expect(await screen.findByRole("heading", { name: "Tidy the studio's website" })).toBeTruthy();
 
     // Switching target to a different chat on the first machine selects it and opens that chat.
