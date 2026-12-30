@@ -621,7 +621,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const serializePausedForStorage = useCallback((items: readonly CloudPausedDraft[]): CompanionPausedDraft[] => {
     const out: CompanionPausedDraft[] = [];
     for (const item of items) {
-      const base = item.rawTyped || item.text;
+      const base = item.quote !== null ? item.rawTyped : item.rawTyped || item.text;
       if (base === "" && !item.quote) continue;
       out.push({
         text: base,
@@ -660,7 +660,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       // and the combined message fits cleanly inside `CLOUD_MESSAGE_MAX`; otherwise persist structured `paused[]` so
       // nothing is ever truncated and the composer stays `<= 8,000` chars on remount.
       if (queued && paused.length === 0) {
-        const queuedText = queued.rawTyped || queued.text;
+        const queuedText = queued.quote !== null ? queued.rawTyped : queued.rawTyped || queued.text;
         const quoteClash = queued.quote !== null && currentQuote !== null;
         const joinedText =
           queuedText.trim() !== "" && currentText.trim() !== ""
@@ -681,7 +681,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 
       const structuredPaused: CompanionPausedDraft[] = serializePausedForStorage(paused);
       if (queued) {
-        const queuedText = queued.rawTyped || queued.text;
+        const queuedText = queued.quote !== null ? queued.rawTyped : queued.rawTyped || queued.text;
         if (queuedText !== "" || queued.quote) {
           structuredPaused.push({
             text: queuedText,
@@ -817,7 +817,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const tryPrependToComposer = useCallback(
     (item: { readonly text: string; readonly rawTyped: string; readonly quote: QuotedReply | null }): boolean => {
       if (signedOutRef.current) return true;
-      const incomingText = item.rawTyped || item.text;
+      const incomingText = item.quote !== null ? item.rawTyped : item.rawTyped || item.text;
       const currentText = draftTextRef.current;
       if (item.quote !== null && quoteRef.current !== null) return false;
       const joinedText =
@@ -945,12 +945,12 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 
   const earlier = async () => {
     // Not while a reply is on its way: each ends by replacing the messages held, so one would erase the other's result.
-    if (part.state !== "ok" || part.value.next === null || older === "busy" || sending || isTurnActive) return;
+    if (signedOutRef.current || part.state !== "ok" || part.value.next === null || older === "busy" || sending || isTurnActive) return;
     const mine = reading.current;
     const erased = erasedNow();
     setOlder("busy");
     const read = readAnswer(await client.thread(workspace.id, thread, { before: part.value.next, limit: 50 }), threadPageOf);
-    if (!live.current || mine !== reading.current) return;
+    if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
       if (read.why === "ended") ended();
       setOlder("failed");
@@ -1403,12 +1403,16 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 
   useEscape(visible && canStream && isTurnActive && !activeTurn.stopping, stopActiveTurn, "stream");
 
-  const attachQuote = useCallback((next: QuotedReply) => {
-    quoteRef.current = next;
-    setQuote(next);
-    setQuoteNotice(null);
-    composerInput.current?.focus();
-  }, []);
+  const attachQuote = useCallback(
+    (next: QuotedReply) => {
+      quoteRef.current = next;
+      setQuote(next);
+      setQuoteNotice(null);
+      syncThreadDraft(draftTextRef.current);
+      composerInput.current?.focus();
+    },
+    [syncThreadDraft],
+  );
 
   const { floating: floatingQuote, applyFloating: applyFloatingQuote, clearFloating: clearFloatingQuote } = useSelectionQuote(
     scroller,
@@ -1557,7 +1561,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       }
       pausedDraftsRef.current = next;
       setPausedDrafts(next);
-      const targetText = target.rawTyped || target.text;
+      const targetText = target.quote !== null ? target.rawTyped : target.rawTyped || target.text;
       draftTextRef.current = targetText;
       setRestoreDraft({ seq: ++restoreSeq.current, text: targetText, force: true });
       quoteRef.current = target.quote;
@@ -1763,8 +1767,8 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           </article>
         )}
         {pausedDrafts.map((paused) => {
-          const baseLabel = paused.rawTyped || paused.text;
-          const quoteCue = paused.quote ? `${liveWords.quotedPrefix} ${paused.quote.text.slice(0, 60)}` : "";
+          const baseLabel = paused.quote !== null ? paused.rawTyped : paused.rawTyped || paused.text;
+          const quoteCue = paused.quote ? `${liveWords.quotedPrefix} ${[...paused.quote.text].slice(0, 60).join("")}` : "";
           return (
             <div key={paused.id} className="pc-queued-card" data-testid="cloud-chat-paused">
               <span className="pc-queued-badge">{liveWords.pausedLabel}</span>
@@ -1783,8 +1787,8 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           );
         })}
         {queuedFollowUp && (() => {
-          const baseLabel = queuedFollowUp.rawTyped || queuedFollowUp.text;
-          const quoteCue = queuedFollowUp.quote ? `${liveWords.quotedPrefix} ${queuedFollowUp.quote.text.slice(0, 60)}` : "";
+          const baseLabel = queuedFollowUp.quote !== null ? queuedFollowUp.rawTyped : queuedFollowUp.rawTyped || queuedFollowUp.text;
+          const quoteCue = queuedFollowUp.quote ? `${liveWords.quotedPrefix} ${[...queuedFollowUp.quote.text].slice(0, 60).join("")}` : "";
           return (
             <div className="pc-queued-card" data-testid="cloud-chat-queued">
               <span className="pc-queued-badge">{liveWords.queuedLabel}</span>
@@ -1870,6 +1874,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
                         quoteRef.current = null;
                         setQuote(null);
                         setQuoteNotice(null);
+                        syncThreadDraft(draftTextRef.current);
                       }}
                     />
                   ) : null
