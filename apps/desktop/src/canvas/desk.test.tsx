@@ -400,7 +400,7 @@ describe("mounted auto-open-once, stay-closed, completed chat summary, and quest
     store.dispatch({ type: "bots", bots: TEAM });
     store.dispatch({ type: "shops", current: "shop-a", list: [{ id: "shop-a", name: "Studio", owner: "Fon", role: "owner" }], left: [] });
     store.dispatch({ type: "select", bot: "buddy" });
-    store.dispatch({ type: "ui.thread", thread: "cht-desk" });
+    store.dispatch({ type: "ui.thread", bot: "buddy", thread: "cht-desk" });
     vi.spyOn(store.actions, "missionJobs").mockImplementation(async () => ({ jobs: listedJobs }));
     vi.spyOn(store.actions, "missionJob").mockImplementation(async () => makeJob());
     host = document.createElement("div");
@@ -532,7 +532,7 @@ describe("mounted auto-open-once, stay-closed, completed chat summary, and quest
   it("renders pressable question choices with own-words Other and explicit non-approval boundary (384d)", async () => {
     const store = getStore();
     const clarifySpy = vi.spyOn(store.actions, "respondClarify").mockResolvedValue();
-    const approvalSpy = vi.spyOn(store.actions, "respondApproval").mockResolvedValue();
+    const approvalSpy = vi.spyOn(store.actions, "respondApproval");
     const clarifyItem: ClarifyItem = {
       kind: "clarify",
       id: "clar-1",

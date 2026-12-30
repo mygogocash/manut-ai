@@ -13,7 +13,7 @@ import type { Bot } from "../../lib/protocol";
 import { useJobList } from "../../pages/jobList";
 import { MEMBER_TEMPLATES } from "../../runtime/mission";
 import { givenNoteId } from "../../state/helpers";
-import { useStore, type GivenItem, type SystemItem, type TimelineItem } from "../../state/store";
+import { getStore, useStore, type GivenItem, type SystemItem, type TimelineItem } from "../../state/store";
 import { GIVEN_REREAD_MS, givenNow, hearGiven, startGiven, stopNow, worthReading, type GivenNow, type StopNow } from "./given";
 
 /** What one line shows. */
