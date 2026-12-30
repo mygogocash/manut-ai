@@ -64,6 +64,7 @@ import { useSplitKeys } from "./splitActions";
 import { groupOf, useSplit } from "./splitState";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
+import { TerminalRunning } from "../running/SessionRunning";
 import { LanePane, ownFolderOf } from "../code/LanePane";
 import { TerminalLaneSplit, TerminalPreviewToggle, terminalLanePreview, terminalOwnerPreviewKey } from "../code/TerminalPreviewPane";
 import { SecretNeed } from "../code/SecretNeed";
@@ -106,7 +107,7 @@ const COUNTS_BACKGROUND_SUBAGENTS: readonly AgentId[] = ["claude"];
 
 /** A session's terminal. While it is in its own window (item 266) its pane is the placeholder where it was, and no terminal is drawn whose keys
  *  are refused; the terminal itself is kept, and comes back here when the window gives it back. */
-function TerminalPane(props: { rec: SessionRec; splits?: boolean }) {
+export function TerminalPane(props: { rec: SessionRec; splits?: boolean }) {
   const away = useSessionAway(props.rec.id);
   return away ? <MovedTerminal sessionId={props.rec.id} /> : <TerminalPaneBody {...props} />;
 }
@@ -183,6 +184,7 @@ function TerminalPaneBody({ rec, splits }: { rec: SessionRec; splits?: boolean }
         </div>
       )}
       <TermShareCards sessionId={rec.id} title={pickTitle(rec, termFallbackName(rec, getSessions().getState().agents)).title} />
+      <TerminalRunning sessionId={rec.id} />
     </div>
   );
 }
