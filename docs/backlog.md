@@ -113,7 +113,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (11)
+## Checks left on merged items (12)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -127,6 +127,7 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 205f | a tail drawn more than 8 ms before its head (the owner: mask text that only looks like a key's tail?), hyperlinks, blink and strike-through on the alternate screen (vt100 keeps none), a lane's stderr ... |
 | 247b | the Answer, Used and Steps tabs (the chat-first redesign draws none, and nothing reports "Used"), one trace row per model call, and whether a coding agent's tokens are ever shown as baht (the owner's) |
 | 281 | the picture-and-measure pass in a real window, in light and dark (the type floor, the switch and the progress bar are done in 281b) |
+| 287 | Claude Code's "ultracode" keyword in a typed message still opts that one turn in (`docs/decisions/287-asking-rules.md`) |
 | 293 | Kit asking for a secret mid-turn and "Move it out" for a key found in the code (each its own design: a new block and card, a value that reaches a command but not Kit's context); bringing the chat ... |
 | 293b | moving a key out of other kinds of file (Go, `.env`, JSON) or several at once; a kept secret for commands other than the preview; a real keychain and a real agent's change tried on the owner's Mac ... |
 | 300c | the shop templates' catalog (`packages/shop-templates`), the Rust fixtures, the helper-access labels ("See sales") (`docs/decisions/300c-general-samples.md`) |
