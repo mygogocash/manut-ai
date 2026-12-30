@@ -92,11 +92,19 @@ export interface TerminalsDeps {
   readonly histBack: Set<string>;
   /** The rows whose program the helper keeps and that take it up when their terminal starts (once). None: no row does. */
   readonly adopts?: Map<string, Adoptable>;
+  /** Notifies store subscribers when a terminal's shell pty id changes (`hostId` set, reset, or disposed), including chat
+   *  sessions toggled to Terminal view where `patchRec` is skipped (item 270b). */
+  onPtyChange?(): void;
 }
 
 export function createTerminals(d: TerminalsDeps) {
   const { host, rec, patchRec, accountOf, nameOf, flag, tellEnd, setSessionFg, ready, terms, histOf, termAgain, histBack } = d;
   const adopts = d.adopts ?? new Map<string, Adoptable>();
+  const setHostId = (t: Term, hostId: number | null) => {
+    if (t.hostId === hostId) return;
+    t.hostId = hostId;
+    d.onPtyChange?.();
+  };
 
   /** The app theme in force, as the terminal views last reported it. */
   let look: "dark" | "light" = "dark";
@@ -188,7 +196,7 @@ export function createTerminals(d: TerminalsDeps) {
     const io: TermIo = host;
     const owner = ownerOf(t);
     t.io = io;
-    t.hostId = null;
+    setHostId(t, null);
     t.closed = false;
     t.keyed = false;
     t.heard = false;
@@ -270,7 +278,7 @@ export function createTerminals(d: TerminalsDeps) {
       void io.close(a.id).catch(() => undefined);
       return true;
     }
-    t.hostId = a.id;
+    setHostId(t, a.id);
     port.known(a.id);
     fgOff.get(id)?.();
     // what already runs in the foreground, which the watcher does not say again (it tells a change only). It is set before the
@@ -385,7 +393,7 @@ export function createTerminals(d: TerminalsDeps) {
     const shell = isShell(r.agent);
     const io: TermIo = shell ? getShellHost() : host;
     t.io = io;
-    t.hostId = null;
+    setHostId(t, null);
     t.closed = false;
     t.keyed = false;
     t.heard = false;
@@ -588,7 +596,7 @@ export function createTerminals(d: TerminalsDeps) {
         void io.close(hostId).catch(() => undefined);
         return;
       }
-      t.hostId = hostId;
+      setHostId(t, hostId);
       port.known(hostId);
       // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`)
       fgOff.get(id)?.();
@@ -666,8 +674,10 @@ export function createTerminals(d: TerminalsDeps) {
     const wasParked = isParked(t.raw);
     t.undo();
     if (!wasParked) t.raw.dispose(); // a parked one was disposed when it was parked
+    const hadHost = t.hostId !== null;
     t.el.remove();
     terms.delete(id);
+    if (hadHost) d.onPtyChange?.();
   };
 
   /** Mount session `id`'s terminal into `container` (creating and starting it the first time). */

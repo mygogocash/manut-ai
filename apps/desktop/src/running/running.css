@@ -52,5 +52,95 @@
 .runp .lk:hover {
   color: var(--ink);
 }
+/* Self-contained layout and row primitives for SessionRunningView (.runp-here), matching RunningPanel on .mpage so it
+   renders consistently inside chat panes and terminal panes without relying on .mpage ancestors (item 270b). */
+.runp-here .band {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
+.runp-here .rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.runp-here .rowl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: var(--rad);
+}
+.runp-here .grow {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.runp-here .l1 {
+  display: block;
+  color: var(--ink);
+}
+.runp-here .l2 {
+  display: block;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
+.runp-here .l2.err {
+  color: var(--aui-danger);
+}
+.runp-here .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.runp-here .tag.run {
+  background: var(--bluebg);
+  color: var(--aui-info);
+}
+.runp-here .tag.run::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--rad-pill);
+  background: currentColor;
+  animation: var(--anim-pulse);
+}
+/* Docked vertically below a terminal pane on the app surface (item 270b): never sits inside .term-wrap's horizontal flex row
+   or on --term-bg, so xterm is never squeezed horizontally and contrast stays clean in light, dark, and 4-pane split views. */
+.term-wrap + .runp.runp-here {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--bg);
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+  max-height: min(180px, 45%);
+  overflow-y: auto;
+}
+.ss-split-side > .runp.runp-here {
+  transition: opacity var(--tr-hover);
+}
+.ss-split-side.dim > .runp.runp-here {
+  opacity: var(--pane-dim);
+}
 /* A Stop that was pressed stays where it is, so a key press does not lose its place, and says so: that is the kit's busy button
    (controls.css `.k-btn[aria-busy="true"]`), so nothing is set here. */
