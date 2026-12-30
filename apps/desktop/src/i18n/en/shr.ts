@@ -25,6 +25,9 @@ export const shr = {
   // Settings › Sharing: every live link, the artifacts' and the chats'
   "shr.page": "Sharing",
   "shr.intro": "Everything shared from this workspace as a link. Stop sharing one and its link says it was switched off from then on.",
+  "shr.privacyNote": "Publishing a page or skill shares only that output. Your private chats stay private unless you share a chat directly.",
+  "shr.why.asking": "Finish or cancel the open stop-sharing confirmation first.",
+  "shr.why.busy": "Wait until the current stop-sharing request finishes.",
   "shr.empty": "Nothing is shared.",
   "shr.off": "Sharing chats and files by link is off. Turn it on in Settings › Library.",
   "shr.openSettings": "Open Settings › Library",

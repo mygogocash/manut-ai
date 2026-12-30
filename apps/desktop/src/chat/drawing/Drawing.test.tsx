@@ -10,8 +10,11 @@ import { markdownRenderer } from "../parts/Markdown";
 
 // Markdown loads its renderer on first use (item rfb3); these tests draw it at once, so it is loaded first.
 beforeAll(() => markdownRenderer.load());
-import { setLang } from "../../i18n";
+import { clearDrafts, getDraft } from "../../app/drafts";
+import { LANGS, setLang, t } from "../../i18n";
+import { listenForWords } from "../parts/boxWords";
 import { Markdown } from "../parts/Markdown";
+import { buildDrawingFixPrompt, DrawableCode, DrawingChatContext, populateComposerWithFix } from "./Drawing";
 import { DRAWING_MAX_BYTES } from "./drawingDoc";
 
 const fence = (lang: string, body: string) => "Here it is:\n\n```" + lang + "\n" + body + "\n```\n";
@@ -88,6 +91,72 @@ describe("where a drawing never appears", () => {
     for (const f of ["Drawing.tsx", "live.ts", "sanitize.ts", "drawingDoc.ts"]) {
       const text = readFileSync(join(__dirname, f), "utf8").replace(/^\s*\/\/.*$/gm, "").replace(/\/\*\*[\s\S]*?\*\//g, "");
       expect(text, f).not.toMatch(/addEventListener\(\s*["']message|onmessage|postMessage|contentWindow|contentDocument|\.eval\(|new Function/);
+    }
+  });
+});
+
+describe("user-gated Try fixing on failed drawings", () => {
+  const SECRET = ["sk", "ant", "api03", "abcdefghijklmnopqrstuvwxyz0123456789"].join("-");
+
+  afterEach(() => {
+    setLang("en");
+    clearDrafts();
+  });
+
+  it("masks secrets before building a drawing fix prompt and covers every refusal reason", () => {
+    for (const reason of ["too_big", "empty", "too_many", "unsafe"] as const) {
+      const prompt = buildDrawingFixPrompt({ reason, by: "Kami", code: `<svg data-token="${SECRET}"><script>alert(1)</script></svg>` });
+      expect(prompt, reason).not.toContain(SECRET);
+      expect(prompt, reason).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+      expect(prompt.length, reason).toBeGreaterThan(20);
+      expect(prompt.length, reason).toBeLessThanOrEqual(800);
+    }
+  });
+
+  it("shows Try fixing for an oversized drawing inside a chat context, and omits it outside a chat", () => {
+    const bigCode = "<p>" + "x".repeat(DRAWING_MAX_BYTES) + "</p>";
+    const outside = renderToStaticMarkup(<DrawableCode code={bigCode} by="Kami"><pre /></DrawableCode>);
+    expect(outside).not.toContain('data-testid="drawing-try-fix"');
+
+    const inside = renderToStaticMarkup(
+      <DrawingChatContext.Provider value="buddy">
+        <DrawableCode code={bigCode} by="Kami"><pre /></DrawableCode>
+      </DrawingChatContext.Provider>,
+    );
+    expect(inside).toContain('data-testid="drawing-try-fix"');
+    expect(inside).toContain(">Try fixing<");
+  });
+
+  it("populates the chat box with masked text for user review and never sends automatically", () => {
+    const received: string[][] = [];
+    const stop = listenForWords("buddy", (words) => received.push([...words]));
+    try {
+      const handed = populateComposerWithFix("buddy", `Fix error with ${SECRET}`);
+      expect(handed).toBe(true);
+      expect(received).toHaveLength(1);
+      expect(received[0][0]).not.toContain(SECRET);
+      expect(received[0][0]).toContain("••••");
+    } finally {
+      stop();
+    }
+
+    // Without a mounted box, falls back to the chat's draft while keeping existing typed text and masking secrets
+    const handedOff = populateComposerWithFix("kami", `Fix error with ${SECRET}`);
+    expect(handedOff).toBe(false);
+    expect(getDraft("kami")).not.toContain(SECRET);
+    expect(getDraft("kami")).toContain("••••");
+  });
+
+  it("speaks Try fixing in all five languages", () => {
+    const bigCode = "<p>" + "x".repeat(DRAWING_MAX_BYTES) + "</p>";
+    for (const lang of LANGS) {
+      setLang(lang);
+      const out = renderToStaticMarkup(
+        <DrawingChatContext.Provider value="buddy">
+          <DrawableCode code={bigCode} by="Kami"><pre /></DrawableCode>
+        </DrawingChatContext.Provider>,
+      );
+      expect(out, lang).toContain(t("dw.tryFix"));
     }
   });
 });

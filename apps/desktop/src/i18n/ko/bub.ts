@@ -7,4 +7,7 @@ export const bub: Record<keyof typeof en, string> = {
   "bub.repliedTo": "내 메시지 {n}개에 답장",
   "bub.read": "읽음",
   "bub.readAt": "읽음 · {time}",
+  "bub.model": "{model} 응답",
+  "bub.firstAnswer": "이미 첫 번째 답변을 보고 있어요.",
+  "bub.latestAnswer": "이미 가장 최근 답변을 보고 있어요.",
 };

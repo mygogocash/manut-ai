@@ -187,7 +187,7 @@ describe("the model button", () => {
     expect(html).toContain('data-testid="model-pill"');
     expect(html).toMatch(/data-testid="model-label"[^>]*>Opus</);
     // the level by GoSpark's title for it (item 132), as the effort card names it
-    expect(html).toMatch(/data-testid="reasoning-label"[^>]*>High</);
+    expect(html).toMatch(/data-testid="reasoning-label"[^>]*>High effort</);
     expect(html).toContain("bx-pick");
     // its wrapper is the one box.css anchors the fit menu to; the older picker's `bx-w` wrapper is not marked, so it stays put
     expect(html).toContain('class="bx-w bx-fit"');

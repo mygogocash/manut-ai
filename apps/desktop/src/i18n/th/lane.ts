@@ -530,4 +530,9 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.cap.link.accounts": "ตั้งค่าบัญชี",
   "lane.cap.link.providers": "ตั้งค่าผู้ให้บริการ",
   "lane.cap.link.ai": "ตั้งค่า AI",
+  "lane.tryFix": "ลองให้ช่วยแก้",
+  "lane.tryFixTip": "ใส่รายละเอียดปัญหาที่ซ่อนข้อมูลลับแล้วลงในช่องข้อความ เพื่อให้ตรวจก่อนกดส่ง",
+  "lane.tryFixReady": "ใส่ลงในช่องข้อความแล้ว ตรวจดูแล้วค่อยกดส่ง",
+  "lane.rerunWhy.none": "เลือกคำสั่งทดสอบที่บันทึกไว้ก่อนจึงจะรันซ้ำได้",
+  "lane.rerunWhy.busy": "กำลังเริ่มรันทดสอบซ้ำอยู่แล้ว",
 };

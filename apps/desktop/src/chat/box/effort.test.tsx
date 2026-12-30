@@ -7,7 +7,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICT, LANGS, setLang } from "../../i18n";
 import { setGateForTests, silencedCount } from "../../sound";
-import { brandColour, defaultEffort, effortTitle, isTop, keyStep, keyStop, nearestStop, pointerFraction, restingIndex, stopFraction, stopTracker, TRACK_H } from "./effort";
+import { brandColour, defaultEffort, effortHintKey, effortTitle, isTop, keyStep, keyStop, nearestStop, pointerFraction, restingIndex, stopFraction, stopTracker, TRACK_H } from "./effort";
 import { keywordAt, settingUltrathink, takesSlashPath, ULTRATHINK_LINE, ultrathinkRow, ultrathinkState } from "./ultrathink";
 import { EffortCard, type EffortCardProps } from "./EffortCard";
 
@@ -19,17 +19,29 @@ afterEach(() => {
 const CLAUDE = ["low", "medium", "high", "xhigh", "max"];
 
 describe("the title words", () => {
-  it("are GoSpark's: the agent's word with a capital, and xhigh written out", () => {
-    expect(CLAUDE.map(effortTitle)).toEqual(["Low", "Medium", "High", "Extra High", "Max"]);
-    expect(["none", "minimal", "ultra", "extra-high"].map(effortTitle)).toEqual(["None", "Minimal", "Ultra", "Extra High"]);
-    expect(effortTitle("")).toBe("Default");
+  it("name each level explicitly as effort so low effort never reads as low quality", () => {
+    expect(CLAUDE.map(effortTitle)).toEqual(["Low effort", "Medium effort", "High effort", "Extra High effort", "Max effort"]);
+    expect(["none", "minimal", "ultra", "extra-high"].map(effortTitle)).toEqual(["No effort", "Minimal effort", "Ultra effort", "Extra High effort"]);
+    expect(effortTitle("")).toBe("Default effort");
+    expect(effortTitle("Low effort")).toBe("Low effort");
   });
 
   it("stay in English in every language, as the agent's own setting names do", () => {
     for (const l of LANGS) {
       setLang(l);
-      expect(effortTitle("xhigh")).toBe("Extra High");
+      expect(effortTitle("xhigh")).toBe("Extra High effort");
     }
+  });
+
+  it("maps each level to a plain hint explaining speed, depth, and usage", () => {
+    expect(effortHintKey("none")).toBe("ef.hint.none");
+    expect(effortHintKey("minimal")).toBe("ef.hint.low");
+    expect(effortHintKey("low")).toBe("ef.hint.low");
+    expect(effortHintKey("medium")).toBe("ef.hint.medium");
+    expect(effortHintKey("high")).toBe("ef.hint.high");
+    expect(effortHintKey("xhigh")).toBe("ef.hint.high");
+    expect(effortHintKey("max")).toBe("ef.hint.max");
+    expect(effortHintKey("ultra")).toBe("ef.hint.max");
   });
 });
 
@@ -222,13 +234,15 @@ describe("the card", () => {
       }),
     );
 
-  it("names the level large with the model under it, one stop for each level, and Reset", () => {
+  it("names the level explicitly with the model under it, one stop for each level, plain effort hint, and Reset", () => {
     const html = card();
-    expect(html).toMatch(/data-testid="effort-level"[^>]*>High</);
+    expect(html).toMatch(/data-testid="effort-level"[^>]*>High effort</);
     expect(html).toMatch(/data-testid="effort-model"/);
     expect(html).toContain("Opus 5.5");
     expect(html.match(/data-testid="effort-stop"/g)).toHaveLength(5);
-    expect(html).toMatch(/role="slider"[^>]*aria-valuemin="0"[^>]*aria-valuemax="4"[^>]*aria-valuenow="2"[^>]*aria-valuetext="High"/);
+    expect(html).toMatch(/role="slider"[^>]*aria-valuemin="0"[^>]*aria-valuemax="4"[^>]*aria-valuenow="2"[^>]*aria-valuetext="High effort"/);
+    expect(html).toContain('data-testid="effort-hint"');
+    expect(html).toContain("Thinks longer for harder work. Takes more time and uses more of your limit.");
     expect(html).toMatch(/data-testid="effort-reset"/);
     expect(html).not.toMatch(/data-testid="effort-reset"[^>]*disabled/);
     expect(html).not.toContain("data-top");
@@ -245,23 +259,28 @@ describe("the card", () => {
   });
 
   it("rests on the default while the agent has not said which level runs", () => {
-    expect(card({ level: "" })).toMatch(/data-testid="effort-level"[^>]*>Medium</);
+    expect(card({ level: "" })).toMatch(/data-testid="effort-level"[^>]*>Medium effort</);
   });
 
-  it("with no levels: Standard, the reason in the slider's place, and nothing to reset", () => {
+  it("with no levels: Standard, the reason in the slider's place, and disabled Reset described by why", () => {
     const html = card({ levels: [], level: "" });
     expect(html).toMatch(/data-testid="effort-level"[^>]*>Standard</);
     expect(html).toMatch(/data-testid="effort-none"[^>]*>nothing yet</);
     expect(html).not.toContain('role="slider"');
     expect(html).toMatch(/data-testid="effort-reset"[^>]*disabled|disabled[^>]*data-testid="effort-reset"/);
+    expect(html).toMatch(/aria-describedby="[^"]+"[^>]*data-testid="effort-reset"|data-testid="effort-reset"[^>]*aria-describedby="[^"]+"/);
   });
 
-  it("holds the slider while no level can be picked", () => {
+  it("holds the slider while no level can be picked and shows a visible accessible reason", () => {
     const html = card({ canPick: false });
     expect(html).toMatch(/role="slider"[^>]*tabindex="-1"[^>]*aria-disabled="true"/);
+    expect(html).toContain('data-testid="effort-disabled-why"');
+    expect(html).toContain("Unavailable right now. Wait for the current reply to finish or start the chat first.");
+    expect(html).toMatch(/role="slider"[^>]*aria-describedby="[^"]+"/);
+    expect(html).toMatch(/aria-describedby="[^"]+"[^>]*data-testid="effort-reset"|data-testid="effort-reset"[^>]*aria-describedby="[^"]+"/);
   });
 
-  it("draws the Ultrathink row as its state says, with the line that says why it is locked", () => {
+  it("draws the Ultrathink row as its state says, with aria-describedby linking the disabled switch to why it is locked", () => {
     const onChange = vi.fn();
     expect(card()).not.toContain("ultrathink-row");
     const off = card({ ultrathink: { row: { kind: "toggle", on: false }, onChange } });
@@ -269,10 +288,10 @@ describe("the card", () => {
     expect(off).toMatch(/role="switch"[^>]*aria-checked="false"/);
     expect(off).toContain("Adds “Ultrathink:” to the top of this message");
     const typed = card({ ultrathink: { row: { kind: "typed" }, onChange } });
-    expect(typed).toMatch(/role="switch"[^>]*aria-checked="true"[^>]*disabled/);
+    expect(typed).toMatch(/role="switch"[^>]*aria-checked="true"[^>]*aria-describedby="[^"]+"[^>]*disabled|role="switch"[^>]*aria-checked="true"[^>]*disabled[^>]*aria-describedby="[^"]+"/);
     expect(typed).toContain("Delete “ultrathink” from your message to turn this off.");
     const slash = card({ ultrathink: { row: { kind: "slash" }, onChange } });
-    expect(slash).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*disabled/);
+    expect(slash).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*aria-describedby="[^"]+"[^>]*disabled|role="switch"[^>]*aria-checked="false"[^>]*disabled[^>]*aria-describedby="[^"]+"/);
     expect(slash).toContain("Claude Code ignores ultrathink in a slash command.");
     expect(card({ ultrathink: { row: { kind: "hidden" }, onChange } })).not.toContain("ultrathink-row");
   });

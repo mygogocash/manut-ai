@@ -10,7 +10,7 @@
 //
 // `SharingView` draws a given state so a test can draw it; `SharingPage` reads the links and acts.
 import "./sharing.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { t } from "../i18n";
 import { artifactSettings, useArtifactSettings } from "../lib/artifactLinks";
 import type { ArtifactLink } from "../runtime/artifacts";
@@ -74,10 +74,18 @@ export interface SharingViewProps {
 }
 
 export function SharingView(p: SharingViewProps) {
+  const offlineId = useId();
+  const disabledWhyId = useId();
+  const stopWhy = p.offline ? t("shr.offline") : p.busy !== null ? t("shr.why.busy") : p.asking !== null ? t("shr.why.asking") : undefined;
+  const stopWhyId = p.offline ? offlineId : p.busy !== null || p.asking !== null ? disabledWhyId : undefined;
+  const nonOfflineWhy = !p.off && !p.offline && (p.busy !== null || p.asking !== null) ? (p.busy !== null ? t("shr.why.busy") : t("shr.why.asking")) : null;
   return (
     <div className="st-page shr-page" data-testid="sharing-page">
       <div className="st-gh st-gh0 st-gh-title">{t("shr.page")}</div>
       <div className="st-note">{t("shr.intro")}</div>
+      <div className="st-note" data-testid="sharing-privacy-note">
+        {t("shr.privacyNote")}
+      </div>
       {p.off ? (
         <div className="st-note" data-testid="sharing-off">
           <p>{t("shr.off")}</p>
@@ -93,47 +101,57 @@ export function SharingView(p: SharingViewProps) {
         </div>
       ) : (
         <ul className="st-grp shr-list" aria-label={t("shr.list")} data-testid="sharing-list">
-          {(p.rows ?? []).map((row) => (
-            <li key={row.key} className="st-row shr-row" data-kind={row.kind} data-testid="sharing-row">
-              <div className="shr-main">
-                <span className="shr-title" title={row.title}>
-                  {row.title}
-                </span>
-                <span className="shr-meta">
-                  {/* the list reads title, who can open, time left (account.md, Keyboard and screen reader) */}
-                  {[t(`shr.kind.${row.kind}`), t("shr.anyone"), timeLeft(row.expiresAt, p.now), opensWords(row.opens)].join(" · ")}
-                </span>
-              </div>
-              {p.asking?.key === row.key ? (
-                <div className="shr-ask" role="group" aria-label={t("shr.stopAsk", { title: row.title })} data-testid="sharing-ask">
-                  <span>{t("shr.stopAsk", { title: row.title })}</span>
-                  <button type="button" className="st-btn" onClick={p.onKeep} data-testid="sharing-keep">
-                    {t("shr.keep")}
-                  </button>
-                  <button type="button" className="st-btn danger" disabled={p.busy === row.key || p.offline} title={p.offline ? t("shr.offline") : undefined} onClick={p.onConfirm} data-testid="sharing-confirm">
+          {(p.rows ?? []).map((row) => {
+            const confirmWhy = p.offline ? t("shr.offline") : p.busy === row.key ? t("shr.why.busy") : undefined;
+            const confirmWhyId = p.offline ? offlineId : p.busy === row.key ? disabledWhyId : undefined;
+            return (
+              <li key={row.key} className="st-row shr-row" data-kind={row.kind} data-testid="sharing-row">
+                <div className="shr-main">
+                  <span className="shr-title" title={row.title}>
+                    {row.title}
+                  </span>
+                  <span className="shr-meta">
+                    {/* the list reads title, who can open, time left (account.md, Keyboard and screen reader) */}
+                    {[t(`shr.kind.${row.kind}`), t("shr.anyone"), timeLeft(row.expiresAt, p.now), opensWords(row.opens)].join(" · ")}
+                  </span>
+                </div>
+                {p.asking?.key === row.key ? (
+                  <div className="shr-ask" role="group" aria-label={t("shr.stopAsk", { title: row.title })} data-testid="sharing-ask">
+                    <span>{t("shr.stopAsk", { title: row.title })}</span>
+                    <button type="button" className="st-btn" onClick={p.onKeep} data-testid="sharing-keep">
+                      {t("shr.keep")}
+                    </button>
+                    <button type="button" className="st-btn danger" disabled={p.busy === row.key || p.offline} title={confirmWhy} onClick={p.onConfirm} data-testid="sharing-confirm" aria-describedby={confirmWhyId}>
+                      {p.busy === row.key ? t("shr.stopping") : t("shr.stop")}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="st-btn"
+                    disabled={p.offline || p.busy !== null || p.asking !== null}
+                    title={stopWhy}
+                    aria-label={t("shr.stopNamed", { title: row.title })}
+                    aria-describedby={stopWhyId}
+                    onClick={() => p.onStop(row)}
+                    data-testid="sharing-stop"
+                  >
                     {p.busy === row.key ? t("shr.stopping") : t("shr.stop")}
                   </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="st-btn"
-                  disabled={p.offline || p.busy !== null || p.asking !== null}
-                  title={p.offline ? t("shr.offline") : undefined}
-                  aria-label={t("shr.stopNamed", { title: row.title })}
-                  onClick={() => p.onStop(row)}
-                  data-testid="sharing-stop"
-                >
-                  {p.busy === row.key ? t("shr.stopping") : t("shr.stop")}
-                </button>
-              )}
-            </li>
-          ))}
+                )}
+              </li>
+            );
+          })}
         </ul>
+      )}
+      {nonOfflineWhy && (
+        <div id={disabledWhyId} className="st-note" data-testid="sharing-disabled-why">
+          {nonOfflineWhy}
+        </div>
       )}
       {/* mounted always, so a screen reader hears the connection drop or return (a region added with its text is not announced) */}
       <div role="status">
-        {p.offline && !p.off && <div className="st-note" data-testid="sharing-offline">{t("shr.offline")}</div>}
+        {p.offline && !p.off && <div id={offlineId} className="st-note" data-testid="sharing-offline">{t("shr.offline")}</div>}
       </div>
       {p.error && (
         <div className="st-note shr-err" role="alert" data-testid="sharing-error">

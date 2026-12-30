@@ -41,7 +41,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor, diffSignatureOf, repairSignalOf } = await import("./LanePane");
+const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor, diffSignatureOf, repairSignalOf, buildPreviewFixPrompt, buildTestFixPrompt } = await import("./LanePane");
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = ["sk", "FAKE0000000000000000TEST"].join("-");
@@ -1480,5 +1480,90 @@ describe("test-repair revision stability and full-diff change detection", () => 
     // Empty diff with 0 moreFiles stays empty (maps to :clean), while non-zero moreFiles is non-empty.
     expect(diffSignatureOf([], 0)).toBe("");
     expect(diffSignatureOf([], 2)).not.toBe("");
+  });
+});
+
+describe("user-gated Try fixing on failed previews and tests, and disabled rerun reasons", () => {
+  it("masks secrets in preview fix prompts and only offers them on failed or ended previews", () => {
+    expect(buildPreviewFixPrompt(record({ run: NOT_STARTED }))).toBeNull();
+    expect(buildPreviewFixPrompt(record({ run: run({ phase: "running", url: "http://127.0.0.1:5173" }) }))).toBeNull();
+    expect(buildPreviewFixPrompt(record({ run: run({ phase: "stopped" }) }))).toBeNull();
+
+    const ended = record({ run: run({ phase: "ended", code: 1, lines: [`Error: bad token ${KEY}`, "at server.ts:12"] }) });
+    const prompt = buildPreviewFixPrompt(ended);
+    expect(prompt).not.toBeNull();
+    expect(prompt).not.toContain(KEY);
+    expect(prompt).toContain("••••");
+    expect(prompt).toContain("pnpm run dev");
+
+    const failed = record({ run: run({ phase: "failed", why: `missing key ${KEY}` }) });
+    const failPrompt = buildPreviewFixPrompt(failed);
+    expect(failPrompt).not.toBeNull();
+    expect(failPrompt).not.toContain(KEY);
+    expect(failPrompt).toContain("••••");
+  });
+
+  it("shows Try fixing on failed or ended previews and calls onTryFix with masked text without auto-sending", () => {
+    const onTryFix = vi.fn();
+    // Healthy preview: no Try fixing button
+    expect(byId(props({ view: "preview", onTryFix }), "lane-preview-try-fix")).toHaveLength(0);
+
+    const ended = record({ run: run({ phase: "ended", code: 1, lines: [`Crash with ${KEY}`] }) });
+    const p = props({ view: "preview", preview: previewOf({ record: ended }), onTryFix });
+    const btns = byId(p, "lane-preview-try-fix");
+    expect(btns).toHaveLength(1);
+    (btns[0].props.onClick as () => void)();
+    expect(onTryFix).toHaveBeenCalledTimes(1);
+    expect(onTryFix.mock.calls[0][0]).not.toContain(KEY);
+    expect(onTryFix.mock.calls[0][0]).toContain("••••");
+  });
+
+  it("masks secrets in test fix prompts and shows Try fixing on failed test runs", () => {
+    const passed = laneTests(feed(ran("pnpm test", true, PASS14)));
+    expect(buildTestFixPrompt(passed)).toBeNull();
+    expect(byId(props({ view: "tests", tests: passed, onTryFix: vi.fn(), tryFixReady: "tests" }), "lane-tests-try-fix")).toHaveLength(0);
+    expect(html(props({ view: "tests", tests: passed, onTryFix: vi.fn(), tryFixReady: "tests" }))).not.toContain("lane-tests-try-fix-ready");
+
+    const failedOut = ` FAIL  tests/auth.test.ts > rejects bad key\nAssertionError: got ${KEY}\n      Tests  1 failed (1)\n`;
+    const failed = laneTests(feed(ran("pnpm test", false, failedOut)));
+    const prompt = buildTestFixPrompt(failed, "kit/auth");
+    expect(prompt).not.toBeNull();
+    expect(prompt).not.toContain(KEY);
+    expect(prompt).toContain("••••");
+
+    const onTryFix = vi.fn();
+    const p = props({ view: "tests", tests: failed, onTryFix });
+    const btns = byId(p, "lane-tests-try-fix");
+    expect(btns).toHaveLength(1);
+    (btns[0].props.onClick as () => void)();
+    expect(onTryFix).toHaveBeenCalledTimes(1);
+    expect(onTryFix.mock.calls[0][0]).not.toContain(KEY);
+    expect(onTryFix.mock.calls[0][0]).toContain("••••");
+  });
+
+  it("explains why the disabled test re-run button is off with accessible aria-describedby and visible reason", () => {
+    const baseRepair: NonNullable<LanePaneProps["testRepair"]> = {
+      laneLabel: "kit/fix",
+      scripts: [{ id: "s1", name: "Unit tests", commands: ["pnpm test"], folder: DIR, kind: "test" } as never],
+      ledger: { selectedScriptId: null, initialFailure: null, pendingRerun: null, records: [], verdict: "idle", draftText: "", draftTestName: null },
+      failures: [],
+      rerunBusy: false,
+      rerunError: "",
+      openSourceError: "",
+      draftApplied: false,
+      onSelectScript: vi.fn(),
+      onRerun: vi.fn(),
+      onOpenSource: vi.fn(),
+      onDraftRepair: vi.fn(),
+      onEditDraft: vi.fn(),
+      onApplyDraft: vi.fn(),
+      onResetDraft: vi.fn(),
+    };
+    const noPickHtml = html(props({ view: "tests", testRepair: baseRepair }));
+    expect(noPickHtml).toContain("Choose a saved test command first to re-run.");
+    expect(noPickHtml).toMatch(/aria-describedby="[^"]+"[^>]*data-testid="test-repair-rerun"|data-testid="test-repair-rerun"[^>]*aria-describedby="[^"]+"/);
+
+    const busyHtml = html(props({ view: "tests", testRepair: { ...baseRepair, ledger: { ...baseRepair.ledger, selectedScriptId: "s1" }, rerunBusy: true } }));
+    expect(busyHtml).toContain("A test re-run is already starting.");
   });
 });

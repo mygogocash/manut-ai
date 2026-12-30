@@ -544,4 +544,9 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.cap.link.accounts": "账号设置",
   "lane.cap.link.providers": "提供方设置",
   "lane.cap.link.ai": "AI 设置",
+  "lane.tryFix": "尝试修复",
+  "lane.tryFixTip": "将已隐藏敏感信息的错误内容填入输入框，确认后再发送。",
+  "lane.tryFixReady": "已填入输入框，请确认后再发送。",
+  "lane.rerunWhy.none": "请先选择一个已保存的测试命令再重新运行。",
+  "lane.rerunWhy.busy": "正在启动测试重新运行。",
 };

@@ -44,7 +44,7 @@ test.describe("Kit's chat", () => {
     await lane(page);
     const box = page.getByTestId("composer-box");
     await expect(box.getByTestId("model-label")).toHaveText("Opus 5.5");
-    await expect(box.getByTestId("reasoning-label")).toHaveText("High");
+    await expect(box.getByTestId("reasoning-label")).toHaveText("High effort");
     await expect(page.getByTestId("head-right").getByTestId("model-pill")).toHaveCount(0);
     // the chip opens the effort card (item 132); its title opens the model list, and a pick comes back to the card
     await box.getByTestId("model-pill").click();
@@ -53,9 +53,9 @@ test.describe("Kit's chat", () => {
     await page.getByTestId("model-opt").filter({ hasText: "Haiku 5.5" }).click();
     await expect(page.getByTestId("effort-model")).toHaveText("Haiku 5.5");
     await page.getByTestId("effort-slider").press("Home");
-    await expect(page.getByTestId("effort-level")).toHaveText("Low");
+    await expect(page.getByTestId("effort-level")).toHaveText("Low effort");
     await page.keyboard.press("Escape");
-    await expect(box.getByTestId("reasoning-label")).toHaveText("Low");
+    await expect(box.getByTestId("reasoning-label")).toHaveText("Low effort");
     const sent = (await calls(page)).filter((c) => c.op === "chat.input").map((c) => c.input);
     expect(sent).toContainEqual({ kind: "model", model: "haiku" });
     expect(sent).toContainEqual({ kind: "effort", effort: "low" });
@@ -159,7 +159,7 @@ test.describe("Manut's chat in Practice", () => {
     // what it runs of its own accord is on the card; the button stays as it is, since the person has picked nothing
     await box(page).getByTestId("model-pill").click();
     await expect(page.getByTestId("effort-model")).toHaveText("Opus 5.5");
-    await expect(page.getByTestId("effort-level")).toHaveText("High");
+    await expect(page.getByTestId("effort-level")).toHaveText("High effort");
     await expect(box(page).getByTestId("model-label")).toHaveText("Any AI");
     await expect(box(page).getByTestId("reasoning-label")).toHaveCount(0);
     await page.getByTestId("effort-title").click();
@@ -169,10 +169,10 @@ test.describe("Manut's chat in Practice", () => {
     // Buddy answers through Claude Code: the card offers its Ultrathink row too
     await expect(page.getByTestId("ultrathink-row")).toBeVisible();
     await page.getByTestId("effort-slider").press("Home");
-    await expect(page.getByTestId("effort-level")).toHaveText("Low");
+    await expect(page.getByTestId("effort-level")).toHaveText("Low effort");
     await page.keyboard.press("Escape");
     await expect(box(page).getByTestId("model-label")).toHaveText("Haiku 5.5");
-    await expect(box(page).getByTestId("reasoning-label")).toHaveText("Low");
+    await expect(box(page).getByTestId("reasoning-label")).toHaveText("Low effort");
     // approval: Ask, Plan, Auto and Bypass (item 356), in plain words; never Accept edits or Claude Code's own flags
     await page.getByTestId("box-approval").click();
     const menu = page.getByTestId("box-approval-menu");
@@ -215,7 +215,7 @@ test.describe("Manut's chat in Practice", () => {
     await page.getByTestId("composer").press("Enter");
     await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: again");
     await expect(box(page).getByTestId("model-label")).toHaveText("Haiku 5.5");
-    await expect(box(page).getByTestId("reasoning-label")).toHaveText("Low");
+    await expect(box(page).getByTestId("reasoning-label")).toHaveText("Low effort");
     await expect(page.getByTestId("box-approval")).toHaveText("Plan");
     const sent = (await calls(page)).filter((c) => c.op === "buddy.input").map((c) => c.input);
     expect(sent.at(-1)).toMatchObject({ kind: "send", text: expect.stringContaining("again") });

@@ -1,10 +1,12 @@
-import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
-import { getStore, type MessageItem } from "../../state/store";
+import { memo, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { getStore, type ChatItem, type MessageItem } from "../../state/store";
 import { getDraft } from "../../app/drafts";
+import { maskSecrets, revealHidden } from "../../lib/secrets";
 import { openSpecialistPath, resolveSignedSpecialist, useReturnFocus } from "../../pages/specialistPath";
 import { Avatar, SourceIcon } from "../../ui";
 import { LiveFace } from "./Typing";
 import { Markdown } from "./Markdown";
+import { DrawingChatContext } from "../drawing/Drawing";
 import { MediaList } from "./Media";
 import { splitMedia } from "./mediaLines";
 import { KeptFiles, SentFiles } from "./Attach";
@@ -25,6 +27,65 @@ import { ANSWER_FACE } from "./faceSize";
 import { answerKeys } from "./answerKeys";
 import "../box/carry.css";
 import { JobCard } from "../../canvas/JobCard";
+
+const MAX_MODEL_NAME_LEN = 80;
+const MODEL_UNSAFE =
+  /[\x00-\x1f\x7f-\x9f@]|[:][/][/]|[$฿€£¥₩]|\b(?:usd|thb|baht|satang|cost|price|credit|quota|account|allowance|your key|secret|token|bearer|password|apikey|api_key)\b|\/1[km]\b/i;
+const MODEL_PLACEHOLDERS = new Set(["default", "auto", "unknown", "sample", "none"]);
+
+/** Return a clean, safe display model name only — never an API key, account, secret, email, or price. */
+export function safeModelName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_MODEL_NAME_LEN) return null;
+  if (MODEL_UNSAFE.test(trimmed)) return null;
+  if (revealHidden(trimmed) !== trimmed || maskSecrets(trimmed) !== trimmed) return null;
+  const leaf = trimmed.includes("/") ? (trimmed.split("/").filter(Boolean).at(-1) ?? "").trim() : trimmed;
+  if (!leaf || leaf.length > MAX_MODEL_NAME_LEN) return null;
+  if (MODEL_PLACEHOLDERS.has(leaf.toLowerCase())) return null;
+  return leaf;
+}
+
+/** Resolve the model name that produced an assistant answer without leaking a different turn's model or unsafe metadata. */
+export function resolveAnswerModel(opts: {
+  prop?: string;
+  bot?: string;
+  messageId?: string | null;
+  items?: readonly ChatItem[];
+  last?: boolean;
+  cost?: boolean;
+  chatModel?: string;
+  modelPicked?: boolean;
+}): string | null {
+  if (opts.prop !== undefined) return safeModelName(opts.prop);
+  const storeChat = opts.items === undefined && opts.bot ? getStore().getState().chats[opts.bot] : undefined;
+  const items = opts.items ?? storeChat?.items;
+  if (!opts.messageId || !items?.length) return null;
+  const idx = items.findIndex((entry) => entry.kind === "assistant" && entry.id === opts.messageId);
+  if (idx < 0) return null;
+  let sawActivity = false;
+  for (let i = idx - 1; i >= 0; i -= 1) {
+    const prev = items[i];
+    if (prev.kind === "user" || prev.kind === "assistant") break;
+    if (prev.kind === "activity") {
+      sawActivity = true;
+      const calls = prev.turn.calls ?? [];
+      for (let c = calls.length - 1; c >= 0; c -= 1) {
+        const clean = safeModelName(calls[c].model);
+        if (clean) return clean;
+      }
+      break;
+    }
+  }
+  if (!sawActivity && opts.last && opts.cost) {
+    const picked = opts.items !== undefined ? Boolean(opts.modelPicked) : Boolean(storeChat?.picked?.model);
+    if (!picked) {
+      const fallback = opts.items !== undefined ? opts.chatModel : storeChat?.model;
+      return safeModelName(fallback);
+    }
+  }
+  return null;
+}
 
 /** Messenger bubble, filled on both sides. Bot text renders markdown; user text stays plain. Files the bot
  * sent (`MEDIA:` lines) leave the text and show under it in the same column as the bubble, in order; while
@@ -54,6 +115,7 @@ export const Bubble = memo(function Bubble({
   who,
   onRetry,
   cost,
+  model,
   queuedFor,
 }: {
   item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "kept" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "id" | "job">>;
@@ -103,6 +165,8 @@ export const Bubble = memo(function Bubble({
   onRetry?: () => void;
   /** The turn's cost goes in this answer's row: the chat's last answer, when it answers something the person sent. */
   cost?: boolean;
+  /** Optional explicit model name that produced this answer (sanitized to model name only). */
+  model?: string;
   /** A message that waits for the member to finish (held by Manut, or queued in the agent): who it waits for, by the name the team
    *  uses. The bubble says so in a blue chip, the flow's "Queued: sends when Mali finishes" (item 324). A string, so the bubble stays
    *  memoized. */
@@ -116,6 +180,8 @@ export const Bubble = memo(function Bubble({
   const nextBtn = useRef<HTMLButtonElement>(null);
   const signedLinkBtn = useRef<HTMLButtonElement>(null);
   const handOver = useRef<"prev" | "next" | null>(null);
+  const flipPrevWhyId = useId();
+  const flipNextWhyId = useId();
   const at = flip?.n;
   useLayoutEffect(() => {
     const to = handOver.current;
@@ -263,24 +329,56 @@ export const Bubble = memo(function Bubble({
       <Avatar bot={bot} size={ANSWER_FACE} className={`msg-face${face === false ? " blank" : ""}`} />
     ));
   // the answer's row (item 324, the design system's Message): Copy, then Regenerate (Stop while the new answer is written),
-  // then the turn's cost. Always shown under the chat's last answer, on hover or focus under an earlier one. No runtime
-  // reports a turn's cost to the chat yet, so the row says so, as the flow asks of a runtime that reports none.
+  // then the clean model name (when known) and the turn's cost. Always shown under the chat's last answer, on hover or focus
+  // under an earlier one. No runtime reports a turn's cost to the chat yet, so the row says so, as the flow asks of a runtime
+  // that reports none.
   // a version with only media lines has no words to copy, but its flip must stay: the row is kept for it
-  const acts = !streaming && (shown.trim() || onRegenerate || (flip && flip.m > 1)) && (
+  const answerModel = !streaming ? resolveAnswerModel({ prop: model, bot, messageId: msgId, last, cost }) : null;
+  const acts = !streaming && (shown.trim() || onRegenerate || (flip && flip.m > 1) || answerModel) && (
     <div className={`msg-acts${last ? " last" : ""}`} role="group" aria-label={t("ans.acts")} data-testid="answer-acts">
       {/* "Copied" on the button for 2 seconds and in the box's toast for 4 (the flow's Copy); a copy the system blocked says only on
           the button, in its own words */}
       {flip && flip.m > 1 && (
         <span className="msg-flip" role="group" aria-label={t("ans.versionOf", { n: flip.n, m: flip.m })} data-testid="answer-flip">
-          <button type="button" className="msg-act" ref={prevBtn} onClick={() => step(-1)} disabled={flip.n <= 1} aria-label={t("ans.versionPrev")} data-testid="answer-flip-prev">
+          <button
+            type="button"
+            className="msg-act"
+            ref={prevBtn}
+            onClick={() => step(-1)}
+            disabled={flip.n <= 1}
+            aria-label={t("ans.versionPrev")}
+            title={flip.n <= 1 ? t("bub.firstAnswer") : undefined}
+            aria-describedby={flip.n <= 1 ? flipPrevWhyId : undefined}
+            data-testid="answer-flip-prev"
+          >
             <Icon name="chevron-left" />
           </button>
+          {flip.n <= 1 && (
+            <span id={flipPrevWhyId} className="vh">
+              {t("bub.firstAnswer")}
+            </span>
+          )}
           <span aria-hidden="true" data-testid="answer-flip-at">
             {flip.n} / {flip.m}
           </span>
-          <button type="button" className="msg-act" ref={nextBtn} onClick={() => step(1)} disabled={flip.n >= flip.m} aria-label={t("ans.versionNext")} data-testid="answer-flip-next">
+          <button
+            type="button"
+            className="msg-act"
+            ref={nextBtn}
+            onClick={() => step(1)}
+            disabled={flip.n >= flip.m}
+            aria-label={t("ans.versionNext")}
+            title={flip.n >= flip.m ? t("bub.latestAnswer") : undefined}
+            aria-describedby={flip.n >= flip.m ? flipNextWhyId : undefined}
+            data-testid="answer-flip-next"
+          >
             <Icon name="chevron-right" />
           </button>
+          {flip.n >= flip.m && (
+            <span id={flipNextWhyId} className="vh">
+              {t("bub.latestAnswer")}
+            </span>
+          )}
         </span>
       )}
       {shown.trim() && <CopyButton className="msg-act" words text={() => shown} testId="copy-answer" onDone={bot ? () => sayInBox(bot, t("copy.done")) : undefined} />}
@@ -296,6 +394,11 @@ export const Bubble = memo(function Bubble({
           {/* an answer that was stopped or failed halfway offers Try again where a whole one offers Regenerate: the same send */}
           <span>{onStop ? t("cmp.stop") : item.partial ? t("ans.tryAgain") : t("cmp.regen")}</span>
         </button>
+      )}
+      {answerModel && (
+        <span className="msg-cost" data-testid="answer-model" aria-label={t("bub.model", { model: answerModel })}>
+          {answerModel}
+        </span>
       )}
       {cost && (
         <span className="msg-cost" data-testid="answer-cost">
@@ -325,7 +428,9 @@ export const Bubble = memo(function Bubble({
         {(shown || streaming || (paths.length === 0 && shown === text)) && (
           <div className="b md">
             {/* a drawing only once the answer is finished: never while it is written */}
-            <Markdown text={shown} drawingsBy={streaming ? undefined : drawingsBy} />
+            <DrawingChatContext.Provider value={bot ?? null}>
+              <Markdown text={shown} drawingsBy={streaming ? undefined : drawingsBy} />
+            </DrawingChatContext.Provider>
           </div>
         )}
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}

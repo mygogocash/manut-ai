@@ -140,8 +140,8 @@ describe("the button", () => {
   it("says a level the person picked in this chat, beside the model", async () => {
     await draw({ ...BOX, model: "opus", effort: "high", effortPicked: true });
     expect(at("model-label")!.textContent).toBe("Opus 5.5");
-    expect(at("reasoning-label")!.textContent).toBe("High");
-    expect(button().getAttribute("aria-label")).toBe("Which AI answers: Opus 5.5 · High");
+    expect(at("reasoning-label")!.textContent).toBe("High effort");
+    expect(button().getAttribute("aria-label")).toBe("Which AI answers: Opus 5.5 · High effort");
     // the level goes with the list it was picked from: one that thinks at no level says none
     await draw({ ...BOX, efforts: [], effort: "high", effortPicked: true });
     expect(at("reasoning-label")).toBeNull();
@@ -196,7 +196,7 @@ describe("its menu", () => {
   it("names what runs on the card, with no maker's mark and the ink at the top level", async () => {
     await open({ ...BOX, running: "Opus 5.5", effort: "high" });
     expect(at("effort-model")!.textContent).toBe("Opus 5.5");
-    expect(at("effort-level")!.textContent).toBe("High");
+    expect(at("effort-level")!.textContent).toBe("High effort");
     expect(at("effort-card")!.dataset.brand).toBe("ink");
     expect(at("model-pop")!.querySelector(".model-ic")).toBeNull();
   });
@@ -294,7 +294,7 @@ describe("a coding chat's button, which this leaves as it was", () => {
     expect(button.querySelector(".mp-mk .mp-d.live")).not.toBeNull();
     expect(button.title).toBe("Model and reasoning");
     expect(button.getAttribute("aria-label")).toBeNull();
-    expect(at("reasoning-label")!.textContent).toBe("High");
+    expect(at("reasoning-label")!.textContent).toBe("High effort");
     await press(button);
     expect(at("model-select")!.textContent).toBe("Select effort");
     expect(at("model-pop")!.closest(".ui-pop")!.className).toContain("ui-pop-left");

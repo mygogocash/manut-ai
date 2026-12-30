@@ -544,4 +544,9 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.cap.link.accounts": "계정 설정",
   "lane.cap.link.providers": "제공자 설정",
   "lane.cap.link.ai": "AI 설정",
+  "lane.tryFix": "고쳐 보기",
+  "lane.tryFixTip": "비밀 정보를 가린 오류 내용을 입력창에 넣어 둬요. 확인한 뒤 보내기만 누르세요.",
+  "lane.tryFixReady": "입력창에 넣었어요. 확인한 뒤 보내세요.",
+  "lane.rerunWhy.none": "다시 실행하려면 저장된 테스트 명령을 먼저 고르세요.",
+  "lane.rerunWhy.busy": "테스트 재실행을 이미 시작하는 중이에요.",
 };

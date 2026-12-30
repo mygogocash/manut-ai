@@ -5,15 +5,69 @@
 // Markdown.tsx (point 7); nothing is drawn until the person presses Show (the default); at most a few frames are live and
 // one far out of view goes (point 8); and the app listens to nothing from a frame and gives it nothing but its own
 // document (point 6: no `message` listener here).
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { getDraft, setDraft } from "../../app/drafts";
 import { t } from "../../i18n";
+import { maskSecrets } from "../../lib/secrets";
+import { handWords } from "../parts/boxWords";
 import { Icon } from "../../ui/icons";
 import { BOX_DEFAULT, DRAWING_SANDBOX, FAR_AWAY_PX, boxHeight, innerDoc, outerDoc, tooBig } from "./drawingDoc";
 import { prepareDrawing } from "./sanitize";
 import { claimLive, releaseLive, useLive } from "./live";
 import "./drawing.css";
 import { prefersReducedMotion } from "../../lib/reducedMotion";
+
+/** The chat key whose bubble owns this drawing, provided by Bubble.tsx so failed drawings can offer user-gated "Try fixing". */
+export const DrawingChatContext = createContext<string | null>(null);
+
+export type DrawingRefusalReason = "too_big" | "empty" | "too_many" | "unsafe";
+
+const MAX_DRAWING_FIX_PROMPT = 800;
+const MAX_DRAWING_SNIPPET = 240;
+
+const stripControls = (text: string): string => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
+
+/** Build a bounded, secret-masked repair prompt for a drawing that could not be shown. Never sends automatically. */
+export function buildDrawingFixPrompt(opts: { reason: DrawingRefusalReason; by: string; code?: string }): string {
+  const who = maskSecrets(stripControls(opts.by).trim()) || "Manut";
+  const detail =
+    opts.reason === "too_big"
+      ? "The drawing is larger than 256 KB and could not be shown."
+      : opts.reason === "empty"
+        ? "The drawing block had no drawable HTML or SVG content."
+        : opts.reason === "too_many"
+          ? "The drawing exceeded the 5,000-shape limit and could not be shown."
+          : "The drawing could not be shown safely inside the closed preview box.";
+  const lines = [
+    `Please fix the drawing from ${who} so it renders cleanly inside the safe preview box (no scripts, no external URLs, under 256 KB and 5,000 shapes).`,
+    `Reason: ${detail}`,
+  ];
+  if (opts.reason !== "too_big" && opts.code) {
+    const cleaned = maskSecrets(stripControls(opts.code).trim());
+    if (cleaned) {
+      const excerpt = cleaned.length > MAX_DRAWING_SNIPPET ? `${cleaned.slice(0, MAX_DRAWING_SNIPPET - 1)}…` : cleaned;
+      lines.push(`Excerpt:\n${excerpt}`);
+    }
+  }
+  const masked = maskSecrets(lines.join("\n"));
+  return masked.length > MAX_DRAWING_FIX_PROMPT ? `${masked.slice(0, MAX_DRAWING_FIX_PROMPT - 1)}…` : masked;
+}
+
+/** Put a masked fix prompt into the chat's message box for the person to review and send. Never sends automatically. */
+export function populateComposerWithFix(chatKey: string, prompt: string): boolean {
+  const safe = maskSecrets(prompt).trim();
+  if (!safe) return false;
+  const handed = handWords(chatKey, [safe]);
+  if (!handed) {
+    const existing = getDraft(chatKey);
+    setDraft(chatKey, existing ? `${safe}\n\n${existing}` : safe);
+  }
+  if (typeof document !== "undefined") {
+    document.querySelector<HTMLElement>('[data-testid="composer"]')?.focus();
+  }
+  return handed;
+}
 
 
 /** The nearest box that scrolls the card: the chat's timeline. "Far out of view" is measured against it. */
@@ -26,17 +80,45 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 }
 
 /** A code block that may be a drawing: the block as it was, then Show drawing (or why not), then the card once pressed. */
-export function DrawableCode({ code, by, children }: { code: string; by: string; children: ReactNode }) {
+export function DrawableCode({ code, by, onTryFix, children }: { code: string; by: string; onTryFix?: (prompt: string) => void; children: ReactNode }) {
   const [shown, setShown] = useState(false);
+  const [drafted, setDrafted] = useState(false);
+  const chatKey = useContext(DrawingChatContext);
   const big = tooBig(code);
+  useEffect(() => setDrafted(false), [code]);
+  const canFix = Boolean(onTryFix || chatKey);
+  const tryFix = (reason: DrawingRefusalReason) => {
+    const prompt = buildDrawingFixPrompt({ reason, by, code });
+    if (onTryFix) onTryFix(prompt);
+    else if (chatKey) populateComposerWithFix(chatKey, prompt);
+    setDrafted(true);
+  };
   return (
     <div className="dw-code" data-testid="drawing-code">
       {children}
       <div className="dw-row">
         {big ? (
-          <span className="dw-why" data-testid="drawing-too-big">
-            {t("dw.tooBig")}
-          </span>
+          <>
+            <span className="dw-why" data-testid="drawing-too-big">
+              {t("dw.tooBig")}
+            </span>
+            {canFix && (
+              <button
+                type="button"
+                className="dw-btn"
+                title={t("dw.tryFixTip")}
+                onClick={() => tryFix("too_big")}
+                data-testid="drawing-try-fix"
+              >
+                {t("dw.tryFix")}
+              </button>
+            )}
+            {drafted && (
+              <span className="dw-why" role="status" data-testid="drawing-try-fix-ready">
+                {t("dw.tryFixReady")}
+              </span>
+            )}
+          </>
         ) : (
           <button type="button" className="dw-btn" aria-expanded={shown} onClick={() => setShown((s) => !s)} data-testid="drawing-show">
             <Icon name={shown ? "eye-off" : "eye"} />
@@ -44,7 +126,7 @@ export function DrawableCode({ code, by, children }: { code: string; by: string;
           </button>
         )}
       </div>
-      {shown && !big && <DrawingCard code={code} by={by} />}
+      {shown && !big && <DrawingCard code={code} by={by} onTryFix={onTryFix} />}
     </div>
   );
 }
@@ -80,16 +162,26 @@ function Frame({ doc, title, ratio, fill }: { doc: string; title: string; ratio:
 
 /** The card: the app's own band ("Drawn by <name>", Open larger), the line that says what the box is, and the box, or a
  *  still card with Show when it is not live, or why it cannot be shown. */
-function DrawingCard({ code, by }: { code: string; by: string }) {
+function DrawingCard({ code, by, onTryFix }: { code: string; by: string; onTryFix?: (prompt: string) => void }) {
   const id = useId();
+  const chatKey = useContext(DrawingChatContext);
   const title = t("dw.title", { name: by });
   const prepared = useMemo(() => prepareDrawing(code, { reduceMotion: prefersReducedMotion() }), [code]);
   const doc = useMemo(() => (prepared.ok ? outerDoc(innerDoc(prepared.parts), title) : null), [prepared, title]);
   const live = useLive(id);
   const [larger, setLarger] = useState(false);
+  const [drafted, setDrafted] = useState(false);
   const closeLarger = useCallback(() => setLarger(false), []);
   const ref = useRef<HTMLElement>(null);
   const largerButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => setDrafted(false), [code]);
+  const canFix = Boolean(onTryFix || chatKey);
+  const tryFix = (reason: DrawingRefusalReason) => {
+    const prompt = buildDrawingFixPrompt({ reason, by, code });
+    if (onTryFix) onTryFix(prompt);
+    else if (chatKey) populateComposerWithFix(chatKey, prompt);
+    setDrafted(true);
+  };
 
   // pressed Show: live at once; the card going (Hide, the answer leaving, the chat closing) gives its place back
   useEffect(() => {
@@ -124,9 +216,27 @@ function DrawingCard({ code, by }: { code: string; by: string }) {
         {t("dw.closed")}
       </div>
       {!prepared.ok ? (
-        <div className="dw-still" data-testid="drawing-refused" data-why={prepared.why}>
-          {prepared.why === "empty" ? t("dw.empty") : prepared.why === "too_many" ? t("dw.tooMany") : t("dw.unsafe")}
-        </div>
+        <>
+          <div className="dw-still" data-testid="drawing-refused" data-why={prepared.why}>
+            <span>{prepared.why === "empty" ? t("dw.empty") : prepared.why === "too_many" ? t("dw.tooMany") : t("dw.unsafe")}</span>
+            {canFix && (
+              <button
+                type="button"
+                className="dw-btn"
+                title={t("dw.tryFixTip")}
+                onClick={() => tryFix(prepared.why)}
+                data-testid="drawing-try-fix"
+              >
+                {t("dw.tryFix")}
+              </button>
+            )}
+          </div>
+          {drafted && (
+            <div className="dw-note" role="status" data-testid="drawing-try-fix-ready">
+              {t("dw.tryFixReady")}
+            </div>
+          )}
+        </>
       ) : live && doc ? (
         <Frame doc={doc} title={title} ratio={prepared.parts.ratio} />
       ) : (

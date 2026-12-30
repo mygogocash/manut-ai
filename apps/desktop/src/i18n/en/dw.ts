@@ -14,4 +14,7 @@ export const dw = {
   "dw.empty": "Nothing in this block can be drawn.",
   "dw.tooBig": "Too large to show as a drawing (over 256 KB).",
   "dw.tooMany": "Too large to draw: it would draw more than 5,000 shapes.",
+  "dw.tryFix": "Try fixing",
+  "dw.tryFixTip": "Put the masked error into your message box to review before sending.",
+  "dw.tryFixReady": "Added to your message box. Review it and press Send.",
 };

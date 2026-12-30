@@ -15,4 +15,7 @@ export const dw: Record<keyof typeof en, string> = {
   "dw.empty": "이 블록에는 그릴 수 있는 것이 없어요.",
   "dw.tooBig": "그림으로 보여 주기에는 너무 커요(256 KB 초과).",
   "dw.tooMany": "너무 커서 그릴 수 없어요. 도형을 5,000개 넘게 그리게 돼요.",
+  "dw.tryFix": "고쳐 보기",
+  "dw.tryFixTip": "비밀 정보를 가린 오류 내용을 입력창에 넣어 둬요. 확인한 뒤 보내기만 누르세요.",
+  "dw.tryFixReady": "입력창에 넣었어요. 확인한 뒤 보내세요.",
 };
