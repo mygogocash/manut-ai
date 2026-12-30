@@ -473,25 +473,65 @@ function trimUtf8Bytes(text: string, maxBytes: number): string {
   return out;
 }
 
-/** The conversation to send: what was said before, newest kept within `SEND_BYTES`, then the new message. It starts with the
- *  person, as providers expect. */
-export function linesFor(before: readonly BuddyLine[], text: string): BuddyLine[] {
-  const kept: BuddyLine[] = [];
-  let size = jsonBytes(text);
-  for (const l of [...before].reverse()) {
+/** Selects the newest non-empty lines from `before` that fit within `SEND_BYTES` alongside `nextBytes`, aligned
+ *  so the kept window begins with a `"user"` line (as providers expect). Shared by `linesFor` and
+ *  `ownKeyWindowCutoffId` so the timeline boundary divider and actual own-key send budget never drift. */
+function selectKeptWindow<T extends BuddyLine>(
+  before: readonly T[],
+  nextBytes: number,
+): { kept: T[]; droppedByBudget: boolean } {
+  const kept: T[] = [];
+  let size = nextBytes;
+  let droppedByBudget = false;
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    const l = before[i];
     if (!l.text.trim()) continue;
     const bytes = jsonBytes(l.text);
-    if (size + bytes > SEND_BYTES) break;
-    kept.unshift({ role: l.role, text: l.text });
+    if (size + bytes > SEND_BYTES) {
+      droppedByBudget = true;
+      break;
+    }
+    kept.unshift(l);
     size += bytes;
   }
   while (kept.length && kept[0].role !== "user") kept.shift();
+  return { kept, droppedByBudget };
+}
+
+/** One identifiable conversation line for computing where the own-key send window begins. */
+export interface OwnKeyWindowLine extends BuddyLine {
+  id: string;
+}
+
+/** Returns the exact id of the first kept message when one or more earlier non-empty user/assistant messages
+ *  would be excluded by `SEND_BYTES` on the next own-key send, or `null` when nothing is dropped (or no
+ *  kept message remains after leading-user alignment). */
+export function ownKeyWindowCutoffId(lines: readonly OwnKeyWindowLine[], nextText = ""): string | null {
+  const { kept, droppedByBudget } = selectKeptWindow(lines, jsonBytes(nextText));
+  if (!droppedByBudget || kept.length === 0) return null;
+  return kept[0].id;
+}
+
+const NON_OWN_KEY_PROVIDERS = new Set(["claude", "codex", "omo", "pi", "omp", "sample", "manut", "practice"]);
+
+/** True when `provider` names an own-key / local-keyless KeyBuddy road (a catalog provider id or a custom
+ *  connection id derived from one), and false for coding agents, hosted allowance, sample mode, or empty values. */
+export function isOwnKeyProvider(provider: string | undefined, catalog: Catalog = CATALOG): boolean {
+  if (!provider || NON_OWN_KEY_PROVIDERS.has(provider)) return false;
+  if (findProvider(provider, catalog)) return true;
+  return catalog.providers.some((p) => provider.startsWith(`${p.id}-`) || provider.startsWith(`${p.id}_`));
+}
+
+/** The conversation to send: what was said before, newest kept within `SEND_BYTES`, then the new message. It starts with the
+ *  person, as providers expect. */
+export function linesFor(before: readonly BuddyLine[], text: string): BuddyLine[] {
+  const { kept } = selectKeptWindow(before, jsonBytes(text));
   // two lines of the same role in a row are joined, since Anthropic refuses them
   const merged: BuddyLine[] = [];
   for (const l of [...kept, { role: "user" as const, text }]) {
     const last = merged[merged.length - 1];
     if (last && last.role === l.role) last.text = `${last.text}\n\n${l.text}`;
-    else merged.push({ ...l });
+    else merged.push({ role: l.role, text: l.text });
   }
   return merged;
 }

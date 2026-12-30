@@ -29,9 +29,23 @@ import { useShowingCache } from "../../runtime/link";
 import { useLanded } from "../parts/arrival";
 import { COPIED_MS } from "../parts/Copy";
 import { askOpen, getStore, shopName, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
-import { answerOf, EMPTY, type Pick } from "./answers";
+import { onDraftGen } from "../../app/draftScope";
 import { clearAskNote, useAskNote } from "./askNote";
-import { choiceIndexForKey, parseChoice } from "./choices";
+import {
+  answerOf,
+  choiceIndexForKey,
+  clearAllQuestionDrafts,
+  clearQuestionDraft,
+  EMPTY,
+  onQuestionDraftSize,
+  parseChoice,
+  pruneQuestionDrafts,
+  questionDraftKey,
+  readQuestionDraft,
+  saveQuestionDraft,
+  type Pick,
+  type QuestionDraft,
+} from "./choices";
 import { ALLOW_LABEL, buttonId, checkApprovalStatus, EXPIRED_LABEL, expiredLabel, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
 import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
 import { helpedShop, shopAskLines } from "../../lib/shops";
@@ -1779,6 +1793,59 @@ function Approval({ bot, item, place }: { bot: string; item: ApprovalItem; place
 }
 
 
+let stopDraftWatch: (() => void) | null = null;
+
+/** Keeps RAM question drafts aligned with the store (clearing entries when their chat is deleted/reset or when
+ *  their ask closes while the user is viewing another chat) and deliberate sign-out. Attached only while at least
+ *  one draft exists in RAM so idle sessions carry zero subscription overhead. */
+function ensureQuestionDraftWatch(): void {
+  if (stopDraftWatch) return;
+  const store = getStore();
+  const unsubStore = store.subscribe(() => {
+    const chats = store.getState().chats;
+    pruneQuestionDrafts((bot, requestId, askGen) => {
+      const chat = chats[bot];
+      if (!chat) return "missing_chat";
+      const found = chat.items.find(
+        (it): it is ClarifyItem =>
+          it.kind === "clarify" &&
+          it.request_id === requestId &&
+          (askGen === undefined ? it.ask_gen === undefined : it.ask_gen === askGen),
+      );
+      if (!found) return "missing_item";
+      if (found.answer !== undefined || !!found.expired || !askOpen(chat.items, found)) return "closed";
+      return "open";
+    });
+  });
+  const unsubSignOut = onDraftGen(() => clearAllQuestionDrafts());
+  const unsubSize = onQuestionDraftSize((size) => {
+    if (size === 0 && stopDraftWatch) {
+      const stop = stopDraftWatch;
+      stopDraftWatch = null;
+      stop();
+    }
+  });
+  stopDraftWatch = () => {
+    unsubStore();
+    unsubSignOut();
+    unsubSize();
+  };
+}
+
+function persistQuestionDraft(bot: string, requestId: string, askGen: number | undefined, draft: QuestionDraft): void {
+  const chat = getStore().getState().chats[bot];
+  const hasItem = Boolean(
+    chat?.items.some(
+      (it) =>
+        it.kind === "clarify" &&
+        it.request_id === requestId &&
+        (askGen === undefined ? it.ask_gen === undefined : it.ask_gen === askGen),
+    ),
+  );
+  ensureQuestionDraftWatch();
+  saveQuestionDraft(bot, requestId, askGen, draft, { chat: Boolean(chat), item: hasItem });
+}
+
 /** What a card needs from its question: the digit-key handler, for a card whose own frame has the focus. */
 interface QuestionKeys {
   key: (e: KeyboardEvent<HTMLElement>) => void;
@@ -1818,7 +1885,8 @@ function QuestionInput({
     if (onPickOne && !multi) return onPickOne(c);
     const on = pick.chosen.includes(c);
     if (multi) onChange({ ...pick, chosen: on ? pick.chosen.filter((x) => x !== c) : [...pick.chosen, c] });
-    else onChange({ chosen: on ? [] : [c], other: "" });
+    // Single-select questions preserve any typed "Other" note when selecting or changing an option.
+    else onChange({ ...pick, chosen: on ? [] : [c] });
   };
   const openOther = () => {
     setOtherOpen(true);
@@ -1905,7 +1973,7 @@ function QuestionInput({
           autoFocus={otherOpen && !pick.other}
           placeholder={multi ? t("card.otherMulti") : t("card.otherOne")}
           aria-label={t("card.otherN", { n: index + 1 })}
-          onChange={(e) => onChange({ chosen: multi ? pick.chosen : [], other: e.target.value })}
+          onChange={(e) => onChange({ ...pick, other: e.target.value })}
           onBlur={() => {
             if (!pick.other.trim()) setOtherOpen(false);
           }}
@@ -1950,11 +2018,36 @@ function Interview({
 }) {
   const ids = useHeadIds();
   const qs = item.questions ?? [];
-  const [picks, setPicks] = useState<Record<string, Pick>>({});
+  const draftIdentity = questionDraftKey(bot, item.request_id, item.ask_gen);
+  const [picks, setPicks] = useState<Record<string, Pick>>(() => readQuestionDraft(bot, item.request_id, item.ask_gen)?.picks ?? {});
+  const picksRef = useRef(picks);
+  const identityRef = useRef(draftIdentity);
+  if (identityRef.current !== draftIdentity) {
+    identityRef.current = draftIdentity;
+    const restored = readQuestionDraft(bot, item.request_id, item.ask_gen)?.picks ?? {};
+    picksRef.current = restored;
+    setPicks(restored);
+  }
+  picksRef.current = picks;
+  useEffect(
+    () =>
+      onDraftGen(() => {
+        picksRef.current = {};
+        setPicks({});
+      }),
+    [],
+  );
   const [err, setErr] = useState<string | null>(null);
   const answers = (): ClarifyAnswers =>
     Object.fromEntries(qs.map((q) => [q.qid, answerOf(picks[q.qid] ?? EMPTY, !!q.multi_select && !!q.choices?.length)]));
   const given = Object.values(answers()).filter((v) => v !== null).length;
+
+  const updateQuestionPick = (qid: string, nextPick: Pick) => {
+    const next = { ...picksRef.current, [qid]: nextPick };
+    picksRef.current = next;
+    setPicks(next);
+    persistQuestionDraft(bot, item.request_id, item.ask_gen, { picks: next });
+  };
 
   const submit = async () => {
     if (busy || elsewhere) return;
@@ -1964,6 +2057,7 @@ function Interview({
     const a = answers();
     const e = await settleQuestion(getStore(), bot, item, a, { from: "card" });
     if (e) held.answering(false);
+    else clearQuestionDraft(bot, item.request_id, item.ask_gen);
     setErr(e);
     setBusy(false);
   };
@@ -2002,7 +2096,7 @@ function Interview({
                 index={i}
                 pick={picks[q.qid] ?? EMPTY}
                 disabled={busy}
-                onChange={(p) => setPicks((cur) => ({ ...cur, [q.qid]: p }))}
+                onChange={(p) => updateQuestionPick(q.qid, p)}
               />
             )}
           </li>
@@ -2091,8 +2185,30 @@ function Clarify({ bot, item, place }: { bot: string; item: ClarifyItem; place?:
   const elsewhere = useAskDisplay(bot) === "elsewhere" && windowQuestionParts(item) !== null;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const [pick, setPick] = useState<Pick>(EMPTY);
+  const draftIdentity = questionDraftKey(bot, item.request_id, item.ask_gen);
+  const [text, setText] = useState(() => readQuestionDraft(bot, item.request_id, item.ask_gen)?.text ?? "");
+  const [pick, setPick] = useState<Pick>(() => readQuestionDraft(bot, item.request_id, item.ask_gen)?.pick ?? EMPTY);
+  const draftRef = useRef<{ text: string; pick: Pick }>({ text, pick });
+  const identityRef = useRef(draftIdentity);
+  if (identityRef.current !== draftIdentity) {
+    identityRef.current = draftIdentity;
+    const restored = readQuestionDraft(bot, item.request_id, item.ask_gen);
+    const nextText = restored?.text ?? "";
+    const nextPick = restored?.pick ?? EMPTY;
+    draftRef.current = { text: nextText, pick: nextPick };
+    setText(nextText);
+    setPick(nextPick);
+  }
+  draftRef.current = { text, pick };
+  useEffect(
+    () =>
+      onDraftGen(() => {
+        draftRef.current = { text: "", pick: EMPTY };
+        setText("");
+        setPick(EMPTY);
+      }),
+    [],
+  );
   const keys = useRef<QuestionKeys>(null);
   const ref = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -2111,6 +2227,9 @@ function Clarify({ bot, item, place }: { bot: string; item: ClarifyItem; place?:
 
   const line = useRef<HTMLDivElement>(null);
   const over = item.answer !== undefined || (!busy && (!!item.expired || !open));
+  useEffect(() => {
+    if (over) clearQuestionDraft(bot, item.request_id, item.ask_gen);
+  }, [over, bot, item.request_id, item.ask_gen]);
   const held = useHeldFocus(over, line, onPage);
   useChatCardFold(!onPage, !over, interview ? formRef : ref, line, true);
   const detail = [place?.who, interview ? t("card.questions", { n: item.questions!.length }) : revealHidden(item.question)].filter(Boolean).join(" · ");
@@ -2120,6 +2239,17 @@ function Clarify({ bot, item, place }: { bot: string; item: ClarifyItem; place?:
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" lineRef={line} focusable={onPage} />;
   if (interview) return <Interview bot={bot} item={item} cardRef={formRef} elsewhere={elsewhere} place={place} held={held} busy={busy} setBusy={setBusy} />;
 
+  const updateText = (nextText: string) => {
+    draftRef.current = { ...draftRef.current, text: nextText };
+    setText(nextText);
+    persistQuestionDraft(bot, item.request_id, item.ask_gen, { text: nextText });
+  };
+  const updatePick = (nextPick: Pick) => {
+    draftRef.current = { ...draftRef.current, pick: nextPick };
+    setPick(nextPick);
+    persistQuestionDraft(bot, item.request_id, item.ask_gen, { pick: nextPick });
+  };
+
   const answer = async (a: string) => {
     if (!a.trim() || busy || elsewhere) return;
     held.answering(true);
@@ -2127,6 +2257,7 @@ function Clarify({ bot, item, place }: { bot: string; item: ClarifyItem; place?:
     setErr(null);
     const e = await settleQuestion(getStore(), bot, item, a.trim(), { from: "card" });
     if (e) held.answering(false);
+    else clearQuestionDraft(bot, item.request_id, item.ask_gen);
     setErr(e);
     setBusy(false);
   };
@@ -2157,7 +2288,7 @@ function Clarify({ bot, item, place }: { bot: string; item: ClarifyItem; place?:
           index={0}
           pick={pick}
           disabled={busy}
-          onChange={setPick}
+          onChange={updatePick}
           onPickOne={(c) => void answer(c)}
           onSubmitOther={() => void answer(multi ? given ?? "" : pick.other)}
           flat
@@ -2193,7 +2324,7 @@ function Clarify({ bot, item, place }: { bot: string; item: ClarifyItem; place?:
               disabled={busy}
               placeholder={t("card.yourAnswer")}
               aria-label={t("card.yourAnswer")}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => updateText(e.target.value)}
             />
             <button type="submit" className="card-btn primary" disabled={busy || !text.trim()}>
               {t("card.answer")}

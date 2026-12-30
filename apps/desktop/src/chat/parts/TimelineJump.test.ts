@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineItem } from "../../state/store";
 import { freshSince } from "./TimelineJump";
+import { BOTTOM_GAP_PX, distanceFromBottom, isAwayFromBottom, maxScrollTop, nextPinnedOnScroll } from "./timelineScroll";
 
 const user = (id: string): TimelineItem => ({ kind: "user", id, ts: 1, text: id });
 const bot = (id: string): TimelineItem => ({ kind: "assistant", id, ts: 1, text: id });
@@ -34,5 +35,41 @@ describe("messages that came in since the person let go of the bottom", () => {
 
   it("counts every message when none they had is shown any more, and no row that is not a message", () => {
     expect(freshSince([user("a"), note("n"), bot("b")], had)).toBe(2);
+  });
+});
+
+describe("manual scroll-lock disengagement and immediate Jump pill thresholds", () => {
+  it("disengages pinned immediately on any upward scroll above bottom, even within 40 px", () => {
+    // Small 15 px upward scroll from bottom immediately disengages pinned.
+    expect(nextPinnedOnScroll({ pinned: true, scrollTop: 985, lastTop: 1000, dist: 15 })).toBe(false);
+    // Tiny 4 px upward nudge above subpixel epsilon also disengages pinned so streaming cannot yank back.
+    expect(nextPinnedOnScroll({ pinned: true, scrollTop: 996, lastTop: 1000, dist: 4 })).toBe(false);
+    // Scrolling further up while inside the bottom 40 px zone stays detached.
+    expect(nextPinnedOnScroll({ pinned: false, scrollTop: 970, lastTop: 985, dist: 30 })).toBe(false);
+  });
+
+  it("keeps pinned on content shrink clamping to bottom and on column reflow", () => {
+    // Browser clamps scrollTop down to exact bottom when content shrinks (dist <= 1): stay pinned.
+    expect(nextPinnedOnScroll({ pinned: true, scrollTop: 800, lastTop: 1000, dist: 0 })).toBe(true);
+    expect(nextPinnedOnScroll({ pinned: true, scrollTop: 800, lastTop: 1000, dist: 1 })).toBe(true);
+    // Reflow narrows column: scrollHeight grows so dist increases, but scrollTop did not move up -> stay pinned.
+    expect(nextPinnedOnScroll({ pinned: true, scrollTop: 1000, lastTop: 1000, dist: 240 })).toBe(true);
+  });
+
+  it("only re-pins when scrolling back down to the bottom, and shows Jump pill immediately once detached", () => {
+    // Partial downward scroll still above bottom stays detached.
+    expect(nextPinnedOnScroll({ pinned: false, scrollTop: 975, lastTop: 900, dist: 25 })).toBe(false);
+    // Downward scroll reaching within BOTTOM_GAP_PX re-pins.
+    expect(nextPinnedOnScroll({ pinned: false, scrollTop: 996, lastTop: 975, dist: 4 })).toBe(true);
+    expect(nextPinnedOnScroll({ pinned: false, scrollTop: 1000, lastTop: 975, dist: 0 })).toBe(true);
+
+    // Immediate Jump pill threshold: shown once detached past BOTTOM_GAP_PX (not waiting for clientHeight).
+    expect(isAwayFromBottom(false, BOTTOM_GAP_PX + 1)).toBe(true);
+    expect(isAwayFromBottom(false, 25)).toBe(true);
+    expect(isAwayFromBottom(false, BOTTOM_GAP_PX)).toBe(false);
+    // Never flashes while still pinned (for example during a reflow before ResizeObserver settles).
+    expect(isAwayFromBottom(true, 400)).toBe(false);
+    expect(distanceFromBottom({ scrollHeight: 2000, scrollTop: 1380, clientHeight: 600 })).toBe(20);
+    expect(maxScrollTop({ scrollHeight: 2000, clientHeight: 600 })).toBe(1400);
   });
 });
