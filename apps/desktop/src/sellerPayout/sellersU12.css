@@ -308,10 +308,3 @@
   align-items: center;
   gap: 8px;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .mpage .sellers-tab,
-  .mpage .sellers-card {
-    transition: none;
-  }
-}

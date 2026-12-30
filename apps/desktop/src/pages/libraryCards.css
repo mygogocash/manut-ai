@@ -346,10 +346,3 @@
   background: var(--aui-subtle);
   opacity: 0.6;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .mpage .made-card,
-  .mpage[data-testid="page-artifacts"] .lib-find-wrap {
-    transition: none;
-  }
-}

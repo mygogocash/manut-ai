@@ -15,15 +15,18 @@ import { MadeView, type MadeViewProps } from "./MadeList";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const app = vi.hoisted(() => ({ store: null as unknown }));
-vi.mock("../state/store", async (original) => ({
-  ...(await original<typeof import("../state/store")>()),
-  getStore: () => app.store as Store,
-  useStore: () => {
-    const st = app.store as Store;
-    return useSyncExternalStore(st.subscribe, st.getSnapshot, st.getSnapshot);
-  },
-}));
+const app = vi.hoisted(() => ({ store: null as Store | null }));
+vi.mock("../state/store", async (original) => {
+  const actual = await original<typeof import("../state/store")>();
+  return {
+    ...actual,
+    getStore: () => app.store ?? actual.getStore(),
+    useStore: () => {
+      const st = app.store ?? actual.getStore();
+      return useSyncExternalStore(st.subscribe, st.getSnapshot, st.getSnapshot);
+    },
+  };
+});
 
 const { createStore } = await import("../state/store");
 const { MockHost } = await import("../runtime/mock/host");
@@ -171,6 +174,7 @@ describe("Library Find something box and card navigation on ArtifactsPage (item 
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    app.store = null;
   });
 
   const setInput = async (input: HTMLInputElement, value: string) => {
@@ -249,7 +253,7 @@ describe("Library Find something box and card navigation on ArtifactsPage (item 
 
 describe("libraryCards.css and sellersU12.css token hygiene", () => {
   for (const rel of ["./libraryCards.css", "../sellerPayout/sellersU12.css"] as const) {
-    it(`${rel} uses semantic radius and type-scale tokens with reduced-motion guards and no private font or yes token`, () => {
+    it(`${rel} uses semantic radius and type-scale tokens without duplicate reduced-motion overrides, private font, or yes token`, () => {
       const css = readFileSync(join(__dirname, rel), "utf8");
       const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
 
@@ -269,7 +273,7 @@ describe("libraryCards.css and sellersU12.css token hygiene", () => {
       expect(stripped).not.toMatch(/\bcubic-bezier\s*\(/);
       expect(stripped).not.toMatch(/--aui-(?:on-)?yes\b/);
       expect(css).not.toMatch(/manut[\s-]?sans/i);
-      expect(stripped).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+      expect(stripped).not.toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
     });
   }
 });
