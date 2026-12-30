@@ -604,46 +604,112 @@ describe("mounted auto-open focus preservation, lookback clearing, Stop-never-re
     expect(store.getState().ui.canvas).toEqual({ kind: "job", job: JOB_A });
   });
 
-  it("clears lookbackStep when clicking a non-done step after a finished step, and never claims read on Stop or failed transitions", async () => {
+  it("clears lookbackStep on non-done step click, aligns approved stage, and never claims read on Stop/failed/paused or live service after queuing a note", async () => {
     const store = getStore();
     let currentJob = makeJob({ stage: "working" });
     vi.spyOn(store.actions, "missionJob").mockImplementation(async () => currentJob);
     vi.spyOn(store.actions, "missionStop").mockImplementation(async (job) => {
-      currentJob = makeJob({ stage: "cancelled", unsent: true });
+      currentJob = makeJob({ id: job, stage: "cancelled", unsent: true });
       return { job, already: false };
     });
     vi.spyOn(store.actions, "newThreadWith").mockResolvedValue({ thread: "t-ask-1", refused: null });
+    store.dispatch({ type: "error", message: null });
 
-    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: JOB_ID }} />));
-    await settle();
+    const setTextareaValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    const submitDeskNote = async (text: string) => {
+      const box = host.querySelector<HTMLTextAreaElement>('[data-testid="job-ask-box"] textarea')!;
+      act(() => {
+        setTextareaValue.call(box, text);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        for (let i = 0; i < 8; i += 1) await Promise.resolve();
+      });
+      await settle();
+    };
 
-    // Click finished step 0 -> lookback opens; then click active step 1 -> lookback clears cleanly.
-    const stepButtons = host.querySelectorAll<HTMLButtonElement>('[data-testid="canvas-step"] button');
-    expect(stepButtons).toHaveLength(2);
-    act(() => stepButtons[0].click());
-    await settle();
-    expect(q("desk-back-to-now")).not.toBeNull();
-    expect(q("desk-page")?.dataset.mode).toBe("lookback");
+    const mountJob = async (job: Job) => {
+      currentJob = job;
+      act(() => root.render(null));
+      await settle();
+      act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} />));
+      await settle();
+    };
 
-    act(() => stepButtons[1].click());
-    await settle();
-    expect(q("desk-back-to-now")).toBeNull();
-    expect(q("desk-page")?.dataset.mode).toBe("live");
+    vi.useFakeTimers();
+    try {
+      await mountJob(makeJob({ stage: "working" }));
 
-    // Verify approved stage also displays the working notice.
-    currentJob = makeJob({ stage: "approved" });
-    act(() => store.dispatch({ type: "bots", bots: [...TEAM] }));
-    await settle();
+      // Click finished step 0 -> lookback opens; then click active step 1 -> lookback clears cleanly.
+      const stepButtons = host.querySelectorAll<HTMLButtonElement>('[data-testid="canvas-step"] button');
+      expect(stepButtons).toHaveLength(2);
+      act(() => stepButtons[0].click());
+      await settle();
+      expect(q("desk-back-to-now")).not.toBeNull();
+      expect(q("desk-page")?.dataset.mode).toBe("lookback");
 
-    // Stop the job while a note was queued -> NEVER falsely claims "Nam has read this."
-    currentJob = makeJob({ stage: "working" });
-    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: JOB_ID }} />));
-    await settle();
-    expect(q("desk-typed-notice")?.textContent).toBe("Nam reads new messages next.");
-    act(() => q("job-stop")!.click());
-    await settle();
-    expect(q("desk-typed-notice")).toBeNull();
-    expect(host.textContent).not.toContain("has read this");
+      act(() => stepButtons[1].click());
+      await settle();
+      expect(q("desk-back-to-now")).toBeNull();
+      expect(q("desk-page")?.dataset.mode).toBe("live");
+
+      // Approved stage is treated as working and shows the truthful working notice.
+      await mountJob(makeJob({ id: "desk-job-approved", stage: "approved" }));
+      expect(q("desk-typed-notice")?.textContent).toBe("Nam reads new messages next.");
+
+      // Queue a real note in Practice, then Stop -> clears notice and NEVER falsely claims "Nam has read this."
+      await mountJob(makeJob({ id: "desk-job-stop", stage: "working" }));
+      expect(q("desk-typed-notice")?.textContent).toBe("Nam reads new messages next.");
+      await submitDeskNote("Please mention Tuesday delivery");
+      expect(q("desk-typed-notice")?.textContent).toBe("Nam will read this next.");
+      act(() => q("job-stop")!.click());
+      await settle();
+      expect(q("desk-typed-notice")).toBeNull();
+      expect(host.textContent).not.toContain("has read this");
+
+      // Queue a real note, then transition to failed and paused -> NEVER claims read.
+      for (const nonCompletedStage of ["failed", "paused"] as const) {
+        const jobId = `desk-job-${nonCompletedStage}`;
+        await mountJob(makeJob({ id: jobId, stage: "working" }));
+        await submitDeskNote(`Check ${nonCompletedStage}`);
+        expect(q("desk-typed-notice")?.textContent).toBe("Nam will read this next.");
+        currentJob = makeJob({ id: jobId, stage: nonCompletedStage });
+        await act(async () => {
+          vi.advanceTimersByTime(5_000);
+        });
+        await settle();
+        expect(q("desk-typed-notice")).toBeNull();
+        expect(host.textContent).not.toContain("has read this");
+      }
+
+      // Queue a real note in Practice, then complete (`sent`) -> advances cleanly to "Nam has read this."
+      await mountJob(makeJob({ id: "desk-job-sent", stage: "working" }));
+      await submitDeskNote("Use warm tone");
+      expect(q("desk-typed-notice")?.textContent).toBe("Nam will read this next.");
+      currentJob = makeJob({ id: "desk-job-sent", stage: "sent" });
+      await act(async () => {
+        vi.advanceTimersByTime(5_000);
+      });
+      await settle();
+      expect(q("desk-typed-notice")?.textContent).toBe("Nam has read this.");
+
+      // Connected / live service (`http`) with `askTo: "buddy"` -> attributes Manut accurately and NEVER claims read on completion.
+      vi.spyOn(runtime, "runtimeKind").mockReturnValue("http");
+      await mountJob(makeJob({ id: "desk-job-live", stage: "working", askTo: "buddy" }));
+      expect(q("desk-typed-notice")?.textContent).toBe("New notes go to Manut in a new chat. Nam finishes this job first.");
+      await submitDeskNote("Add invoice reference");
+      expect(q("desk-typed-notice")?.textContent).toBe("Sent to Manut in a new chat. Nam finishes this job first.");
+      currentJob = makeJob({ id: "desk-job-live", stage: "sent", askTo: "buddy" });
+      await act(async () => {
+        vi.advanceTimersByTime(5_000);
+      });
+      await settle();
+      expect(q("desk-typed-notice")).toBeNull();
+      expect(host.textContent).not.toContain("has read this");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows live-service truthful notice in chat while a member works on http runtime (384d)", async () => {
