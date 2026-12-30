@@ -641,8 +641,8 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   tree controls, password bounds, and masked spot pixels before clicking). Both `scroll` and `click_at` run the single
   fail-closed on-screen occlusion check (`window_at_point`) in `room.rs` at ask time and again right before
   `begin_mutation`; `scroll` also revalidates window title, target `Place`, and control identity. Every write re-checks
-  Accessibility and screen lock right before `begin_mutation`, and `press_key`/`choose_menu_item` skip after-action
-  window observation when the chat has not been allowed to look at the app. Every new tool passes through
+  Accessibility and screen lock right before `begin_mutation`, and all seven write tools skip after-action
+  window observation when this chat does not have active look permission for the app. Every new tool passes through
   `Room::ask_inner` (`target_app`, `window_of`, `front_not_own`, `own_window` and `Decision::Card(Ask)`), so existing
   and sibling app/window/risk rules cover all 10 tools from one place without a second list.
 - **After-action outcome and tree-first pictures:** every write tool watches for up to 1 second (including observation

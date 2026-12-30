@@ -17,10 +17,10 @@ describe("a computer use card", () => {
       setLang(l);
       const lookCard = computerWords({ act: "look", app: "TextEdit" });
       expect(lookCard.lines, l).toContain("24");
-      expect(lookCard.lines, l).toContain("2");
+      expect(lookCard.lines, l).toMatch(/(?:^|\D)2(?:\D|$)/);
       const settingsLooks = t("computer.looks");
       expect(settingsLooks, l).toContain("24");
-      expect(settingsLooks, l).toContain("2");
+      expect(settingsLooks, l).toMatch(/(?:^|\D)2(?:\D|$)/);
     }
     setLang("en");
     // a control's name is the app's own words, and the card says so (a web page names its controls as it likes)
