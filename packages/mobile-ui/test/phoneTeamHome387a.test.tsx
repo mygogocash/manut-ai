@@ -1,10 +1,13 @@
 // Tests for item 387a Part 1 (docs/design/team-first/README.md, step 8):
-// - Phone Home opens with one sentence of news about the team (never fabricating "free" or "nothing needs your yes"
-//   when reads fail or a Mac is unreachable, masking secrets before clipping);
-// - Needs a yes surface (stationary top card + oldest-first follow-up rows + "See all N", never approving inline);
-// - Team as a chat list (face, name, time, status dot paired with words, opening chats without answering);
+// - Phone Home opens with one sentence of news about the team (per-host fail-closed honesty on cached chats,
+//   unseenRest when mixed with healthy Macs, never fabricating "free" or "nothing needs your yes" on cloud-only/
+//   helper/offline/partial/checking state, masking secrets before grapheme-safe clipping);
+// - Needs a yes surface (stationary Card 1 with secret masking + oldest-first follow-up rows + grouped cloud badge +
+//   "See all N" preserving Back stack and routing cloud-only asks to Manut, never approving inline);
+// - Team as a chat list (face, name, guarded clock/date time, status dot paired with visible status words, opening
+//   chats without answering, merging cloud needs onto Manut with `{ kind: "manut" }` target);
 // - All three bottom tabs (`home`, `manut`, `more`) stay intact in MobileShell;
-// - Five-language strings (`en`, `th`, `ja`, `ko`, `zh`) hold vocabulary & hygiene rules.
+// - Five-language strings (`en`, `th`, `ja`, `ko`, `zh`) hold exact key/placeholder parity and hygiene rules.
 import type { ChatRow, ChatState, MacRemote, MacView, Machines } from "@manut/machine-client";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -14,7 +17,9 @@ import {
   HOME_NEEDS_MAX,
   HomeComposer,
   HomeScreen,
+  MobileShell,
   NEWS_TITLE_MAX,
+  ROOT_TABS,
   TEAM_HOME_LOCALES,
   TEAM_HOME_WORDS,
   clipNewsTitle,
@@ -23,10 +28,11 @@ import {
   phoneNeedsItems,
   phoneTeamNews,
   phoneTeamRows,
+  safeFormatTime,
   teamHomeLangOf,
   teamHomeWordsFor,
+  type ShellWords,
 } from "../src/shell";
-import { MobileShell, ROOT_TABS, type ShellWords } from "../src/shell";
 import { PhoneHome } from "../src/screens/home/PhoneHome";
 import { phoneStrings, phoneWords } from "./words";
 
@@ -96,26 +102,39 @@ const machinesOf = (...views: MacView[]): Machines =>
     notifyOff: vi.fn(async () => undefined),
   }) as unknown as Machines;
 
-function collectStrings(value: unknown, out: string[] = []): string[] {
-  if (typeof value === "string") out.push(value);
-  else if (value && typeof value === "object") {
-    for (const item of Object.values(value)) collectStrings(item, out);
+function flattenStrings(value: unknown, prefix = "", out: Record<string, string> = {}): Record<string, string> {
+  if (typeof value === "string") {
+    out[prefix] = value;
+  } else if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      if (k === "lang") continue;
+      flattenStrings(v, prefix ? `${prefix}.${k}` : k, out);
+    }
   }
   return out;
 }
 
+const placeholdersOf = (text: string): string[] => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).sort();
+
 describe("five-language phone team-first strings (item 387a)", () => {
-  it("provides complete non-empty strings across all 5 languages (en, th, ja, ko, zh)", () => {
+  it("provides exact key and placeholder parity across all 5 languages (en, th, ja, ko, zh)", () => {
     expect(TEAM_HOME_LOCALES).toEqual(["en", "th", "ja", "ko", "zh"]);
+    const base = flattenStrings(TEAM_HOME_WORDS.en);
+    const baseKeys = Object.keys(base).sort();
+    expect(baseKeys.length).toBeGreaterThan(25);
+
     for (const lang of TEAM_HOME_LOCALES) {
       const table = TEAM_HOME_WORDS[lang];
       expect(table.lang).toBe(lang);
-      const { sentenceGap, ...newsRest } = table.news;
-      expect(typeof sentenceGap).toBe("string");
-      const strings = collectStrings({ ...table, news: newsRest });
-      expect(strings.length).toBeGreaterThan(25);
-      for (const text of strings) {
-        expect(text.trim().length, `${lang}: empty string`).toBeGreaterThan(0);
+      const flat = flattenStrings(table);
+      expect(Object.keys(flat).sort(), `${lang}: key parity`).toEqual(baseKeys);
+      for (const [key, text] of Object.entries(flat)) {
+        if (key === "news.sentenceGap") {
+          expect(typeof text).toBe("string");
+          continue;
+        }
+        expect(text.trim().length, `${lang}.${key}: empty string`).toBeGreaterThan(0);
+        expect(placeholdersOf(text), `${lang}.${key}: placeholder parity`).toEqual(placeholdersOf(base[key]!));
       }
     }
   });
@@ -134,14 +153,19 @@ describe("five-language phone team-first strings (item 387a)", () => {
     expect(teamHomeWordsFor("zh").team.heading).toBe("团队");
   });
 
-  it("keeps Thai strings free of polite particles, Buddy, shop words, em-dashes, and emojis", () => {
-    const all = collectStrings(TEAM_HOME_WORDS.th);
-    for (const text of all) {
-      expect(text, text).not.toMatch(/(ค่ะ|คะ|ครับ)(?![\u0e00-\u0e7f])/);
-      expect(text, text).not.toMatch(/buddy/i);
-      expect(text, text).not.toContain("ร้าน");
-      expect(text, text).not.toContain("\u2014");
-      expect(text, text).not.toMatch(/\p{Extended_Pictographic}/u);
+  it("keeps all 5 locales free of Buddy, shop words, em-dashes, and emojis, and Thai free of polite particles", () => {
+    for (const lang of TEAM_HOME_LOCALES) {
+      const flat = flattenStrings(TEAM_HOME_WORDS[lang]);
+      for (const [key, text] of Object.entries(flat)) {
+        expect(text, `${lang}.${key}`).not.toMatch(/buddy/i);
+        expect(text, `${lang}.${key}`).not.toMatch(/\bshop\b/i);
+        expect(text, `${lang}.${key}`).not.toContain("ร้าน");
+        expect(text, `${lang}.${key}`).not.toContain("\u2014");
+        expect(text, `${lang}.${key}`).not.toMatch(/\p{Extended_Pictographic}/u);
+        if (lang === "th") {
+          expect(text, `${lang}.${key}`).not.toMatch(/(ค่ะ|คะ|ครับ)(?![\u0e00-\u0e7f])/);
+        }
+      }
     }
   });
 });
@@ -161,7 +185,7 @@ describe("teamHomeModel rules (item 387a Part 1)", () => {
     expect(faceIdForMember("__proto__")).toBe("manut");
   });
 
-  it("masks secrets BEFORE clipping a long job title at 48 characters", () => {
+  it("masks secrets BEFORE clipping and preserves grapheme clusters (Thai combining marks + max <= 1)", () => {
     // Build a synthetic key with mixed case + digits at runtime so no literal token pattern appears in source.
     const body = "Ab9c".repeat(8);
     const token = ["sk", body].join("-");
@@ -169,9 +193,31 @@ describe("teamHomeModel rules (item 387a Part 1)", () => {
     expect(clipped.length).toBeLessThanOrEqual(NEWS_TITLE_MAX);
     expect(clipped).not.toContain(body.slice(0, 12));
     expect(clipped).toContain("••••");
+
+    // Thai grapheme cluster ("ที่" = ท + ี + ่, 3 code points, 1 grapheme): clipping at 4 graphemes keeps complete clusters.
+    const thai = "ที่".repeat(10);
+    const clippedThai = clipNewsTitle(thai, 4);
+    expect(clippedThai).toBe("ที่ที่ที่…");
+    expect(clipNewsTitle("Hello", 1)).toBe("…");
+    expect(clipNewsTitle("Hello", 0)).toBe("");
   });
 
-  it("sorts the Team chat list with needs first (oldest first), then working, then free, and groups chats per member", () => {
+  it("guards non-finite, zero/negative, and future-skewed timestamps so formatTime never throws or prints tomorrow", () => {
+    const throwing = vi.fn((ms: number) => new Date(ms).toISOString());
+    expect(safeFormatTime(Number.NaN, NOW, throwing)).toBeNull();
+    expect(safeFormatTime(0, NOW, throwing)).toBeNull();
+    expect(safeFormatTime(-5000, NOW, throwing)).toBeNull();
+    // Future-skewed timestamp clamps to NOW instead of formatting tomorrow.
+    const seen: number[] = [];
+    const res = safeFormatTime(NOW + 86_400_000, NOW, (ms) => {
+      seen.push(ms);
+      return "10:00 today";
+    });
+    expect(seen).toEqual([NOW]);
+    expect(res).toBe("10:00 today");
+  });
+
+  it("sorts the Team chat list with needs first (oldest first), pairs Working text with blue dot, and groups chats per member", () => {
     const machines = machinesOf(
       view({
         chats: [
@@ -192,17 +238,156 @@ describe("teamHomeModel rules (item 387a Part 1)", () => {
       ["nam", "mali", "working"],
       ["ton", "arm", "idle"],
     ]);
-    // Working member shows "Now" when live, dot "work", and faceState "work"
+    // Working member shows "Now", blue dot "work", faceState "work", AND visible "Working" status word beside title.
     const nam = rows.find((r) => r.id === "nam")!;
     expect(nam.time).toBe("Now");
     expect(nam.dot).toBe("work");
     expect(nam.faceState).toBe("work");
-    // Waiting member shows amber dot "wait", faceState "ask", and waitingCount
+    expect(nam.line).toBe("Working · LINE replies");
+    // Waiting member shows amber dot "wait", faceState "ask", waitingCount, and visible "Needs your yes" status word.
     const pim = rows.find((r) => r.id === "pim")!;
     expect(pim.dot).toBe("wait");
     expect(pim.faceState).toBe("ask");
     expect(pim.waitingCount).toBe(1);
-    expect(pim.line).toContain("Needs your yes");
+    expect(pim.line).toBe("Needs your yes · Facebook post");
+  });
+
+  it("enforces per-host fail-closed honesty on cached chats for down, forgotten, partial, and checking Macs (HIGH-1 + MEDIUM-2)", () => {
+    // Disconnected Mac with cached working + done chats must NEVER claim Free, live Working, or blue dot.
+    const downCached = machinesOf(
+      view({
+        link: "down",
+        listed: false,
+        chats: [row("nam", "working", 2, "LINE replies"), row("pim", "done", 10, "Post")],
+      }),
+    );
+    const downRows = phoneTeamRows({
+      machines: downCached,
+      chats: chatsOf(downCached),
+      multi: false,
+      settled: true,
+      now: NOW,
+      words,
+      formatTime,
+    });
+    expect(downRows.every((r) => r.status === "offline")).toBe(true);
+    expect(downRows.every((r) => r.dot === null && r.faceState === "idle")).toBe(true);
+    expect(downRows.some((r) => r.line.includes("Free") || r.line.includes("Working"))).toBe(false);
+    expect(downRows[0]?.line).toContain("Offline");
+
+    const downParts = phoneTeamNews({
+      machines: downCached,
+      chats: chatsOf(downCached),
+      rows: downRows,
+      settled: true,
+      waitingCount: 0,
+      cloudUnread: false,
+    });
+    const downText = formatPhoneTeamNews(downParts, words);
+    expect(downText).toBe("Can't see what the team is doing right now.");
+    expect(downText).not.toContain("Nam is working");
+    expect(downText).not.toContain("Everyone is free");
+    expect(downText).not.toContain("Nothing needs your yes");
+
+    // Mixed hosts: Mac 0 live with Nam working, Mac 1 down with cached Pim chat.
+    // Mac 0 keeps "Now" and faceState "work" (per-host live), Mac 1 stays offline, and news adds unseenRest!
+    const mixed = machinesOf(
+      view({ name: "Studio Mac", link: "live", listed: true, chats: [row("nam", "working", 1, "LINE replies")] }),
+      view({ name: "Home Mac", link: "down", listed: false, chats: [row("pim", "working", 5, "Old post")] }),
+    );
+    const mixedRows = phoneTeamRows({
+      machines: mixed,
+      chats: chatsOf(mixed),
+      multi: true,
+      settled: true,
+      now: NOW,
+      words,
+      formatTime,
+    });
+    const nam = mixedRows.find((r) => r.id === "nam")!;
+    const pim = mixedRows.find((r) => r.id === "pim")!;
+    expect(nam.status).toBe("working");
+    expect(nam.time).toBe("Now");
+    expect(nam.faceState).toBe("work");
+    expect(nam.dot).toBe("work");
+    expect(pim.status).toBe("offline");
+    expect(pim.dot).toBeNull();
+    expect(pim.faceState).toBe("idle");
+
+    const mixedParts = phoneTeamNews({
+      machines: mixed,
+      chats: chatsOf(mixed),
+      rows: mixedRows,
+      settled: true,
+      waitingCount: 0,
+      cloudUnread: false,
+    });
+    const mixedText = formatPhoneTeamNews(mixedParts, words);
+    expect(mixedText).toContain("Nam is working on “LINE replies”.");
+    expect(mixedText).toContain("Can't see what the others are doing right now.");
+    expect(mixedText).not.toContain("Nothing needs your yes");
+
+    // Partial Mac cached done chat shows unread ("Couldn't check"), never Free.
+    const partial = machinesOf(view({ partial: true, chats: [row("ton", "done", 5, "Books")] }));
+    const partialRows = phoneTeamRows({
+      machines: partial,
+      chats: chatsOf(partial),
+      multi: false,
+      settled: true,
+      now: NOW,
+      words,
+      formatTime,
+    });
+    expect(partialRows[0]?.status).toBe("unread");
+    expect(partialRows[0]?.line).toContain("Couldn't check");
+    expect(partialRows[0]?.line).not.toContain("Free");
+  });
+
+  it("routes merged cloudNeeds on an idle or working Mac Manut row to { kind: 'manut' } (HIGH-3)", () => {
+    const machines = machinesOf(view({ chats: [row("buddy", "done", 5, "Earlier chat")] }));
+    const rows = phoneTeamRows({
+      machines,
+      chats: chatsOf(machines),
+      multi: false,
+      settled: true,
+      now: NOW,
+      words,
+      formatTime,
+      cloudNeeds: { count: 2, title: "Send reply to Ploy" },
+    });
+    const manut = rows.find((r) => r.id === "manut")!;
+    expect(manut.status).toBe("needs");
+    expect(manut.dot).toBe("wait");
+    expect(manut.waitingCount).toBe(2);
+    expect(manut.line).toBe("Needs your yes · Send reply to Ploy");
+    expect(manut.go).toEqual({ kind: "manut" });
+  });
+
+  it("never emits Everyone is free on a cloud-only phone with a Morning Brief (MEDIUM-1)", () => {
+    const noMacs = machinesOf();
+    const rows = phoneTeamRows({
+      machines: noMacs,
+      chats: [],
+      multi: false,
+      settled: true,
+      now: NOW,
+      words,
+      formatTime,
+      cloudBriefTitle: "Morning brief",
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.id).toBe("manut");
+    const parts = phoneTeamNews({
+      machines: noMacs,
+      chats: [],
+      rows,
+      settled: true,
+      waitingCount: 0,
+      cloudUnread: false,
+    });
+    const text = formatPhoneTeamNews(parts, words);
+    expect(text).toBe("Nothing needs your yes.");
+    expect(text).not.toContain("Everyone is free");
   });
 
   it("builds the team news sentence honestly for working, waiting, free, and 4+ working members", () => {
@@ -231,34 +416,7 @@ describe("teamHomeModel rules (item 387a Part 1)", () => {
     expect(formatPhoneTeamNews(freeParts, words)).toBe("Everyone is free. Nothing needs your yes.");
   });
 
-  it("never claims Everyone is free or Nothing needs your yes when a Mac is down, partial, or cloud asks are unread", () => {
-    const down = machinesOf(view({ link: "down", chats: [] }));
-    const downRows = phoneTeamRows({ machines: down, chats: [], multi: false, settled: true, now: NOW, words, formatTime });
-    expect(downRows[0]?.status).toBe("unread");
-    expect(downRows[0]?.line).toBe("Couldn't check");
-    expect(downRows[0]?.go).toBeNull();
-    const downParts = phoneTeamNews({ machines: down, chats: [], rows: downRows, settled: true, waitingCount: 0, cloudUnread: false });
-    const downText = formatPhoneTeamNews(downParts, words);
-    expect(downText).toContain("Can't see what the team is doing right now.");
-    expect(downText).not.toContain("Everyone is free");
-    expect(downText).not.toContain("Nothing needs your yes");
-
-    const partial = machinesOf(view({ partial: true, chats: [row("nam", "done", 5)] }));
-    const partialRows = phoneTeamRows({ machines: partial, chats: chatsOf(partial), multi: false, settled: true, now: NOW, words, formatTime });
-    const partialParts = phoneTeamNews({ machines: partial, chats: chatsOf(partial), rows: partialRows, settled: true, waitingCount: 0, cloudUnread: false });
-    const partialText = formatPhoneTeamNews(partialParts, words);
-    expect(partialText).not.toContain("Everyone is free");
-    expect(partialText).not.toContain("Nothing needs your yes");
-
-    const cloudUnread = machinesOf(view({ chats: [row("nam", "done", 5)] }));
-    const cuRows = phoneTeamRows({ machines: cloudUnread, chats: chatsOf(cloudUnread), multi: false, settled: true, now: NOW, words, formatTime, cloudUnread: true });
-    const cuParts = phoneTeamNews({ machines: cloudUnread, chats: chatsOf(cloudUnread), rows: cuRows, settled: true, waitingCount: 0, cloudUnread: true });
-    const cuText = formatPhoneTeamNews(cuParts, words);
-    expect(cuText).toContain("Can't see what is waiting for you right now.");
-    expect(cuText).not.toContain("Nothing needs your yes");
-  });
-
-  it("caps Home Needs a yes items at 3 oldest-first and preserves total count for See all", () => {
+  it("caps Home Needs a yes items at 3 oldest-first, carries grouped cloud count, and preserves total for See all", () => {
     const machines = machinesOf(
       view({
         chats: [
@@ -269,10 +427,22 @@ describe("teamHomeModel rules (item 387a Part 1)", () => {
         ],
       }),
     );
-    const data = phoneNeedsItems({ chats: chatsOf(machines), words, formatTime });
+    const data = phoneNeedsItems({ chats: chatsOf(machines), now: NOW, words, formatTime });
     expect(data.total).toBe(4);
     expect(data.items).toHaveLength(HOME_NEEDS_MAX);
     expect(data.items.map((item) => item.title)).toEqual(["Oldest", "Second", "Third"]);
+
+    // Mixed Mac + grouped cloud asks carry count > 1 on the cloud row.
+    const mixed = machinesOf(view({ chats: [row("kit", "needs_you", 30, "Mac ask")] }));
+    const mixedData = phoneNeedsItems({
+      chats: chatsOf(mixed),
+      cloudNeeds: { count: 3, title: "Cloud reply" },
+      now: NOW,
+      words,
+      formatTime,
+    });
+    expect(mixedData.total).toBe(4);
+    expect(mixedData.items[1]).toMatchObject({ id: "cloud:needs", count: 3, go: { kind: "manut" } });
   });
 });
 
@@ -339,7 +509,7 @@ describe("PhoneHome + MobileShell integration (item 387a Part 1)", () => {
     fireEvent.click(within(needsSurface).getByTestId("phone-needs-row"));
     expect(go).toHaveBeenCalledWith({ kind: "chat", place: { host: "mac0", chat: "pim" } }, true);
 
-    // 4. Team as a chat list: face, name, time, dot + what each member is doing.
+    // 4. Team as a chat list: face, name, time, blue dot paired with visible "Working" status word.
     const teamList = screen.getByTestId("phone-team-list");
     const items = within(teamList).getAllByRole("listitem");
     expect(items).toHaveLength(4);
@@ -348,7 +518,7 @@ describe("PhoneHome + MobileShell integration (item 387a Part 1)", () => {
     expect(namRow.querySelector("[data-face=mali]")).not.toBeNull();
     expect(namRow.textContent).toContain("Nam");
     expect(namRow.textContent).toContain("Now");
-    expect(namRow.textContent).toContain("Answer LINE messages");
+    expect(namRow.textContent).toContain("Working · Answer LINE messages");
     expect(namRow.querySelector(".hs-team-dot.work")).not.toBeNull();
 
     // Tapping a team row opens that member's chat.
@@ -356,7 +526,21 @@ describe("PhoneHome + MobileShell integration (item 387a Part 1)", () => {
     expect(go).toHaveBeenCalledWith({ kind: "chat", place: { host: "mac0", chat: "nam" } }, true);
   });
 
-  it("shows See all N when more than 3 asks wait and navigates to Needs you", () => {
+  it("masks secrets in stationary Card 1 (phone-home-needs) (HIGH-2)", () => {
+    const body = "Xy8z".repeat(8);
+    const token = ["sk", body].join("-");
+    const machines = machinesOf(view({ chats: [row("nam", "needs_you", 10, `Send key ${token} to client`)] }));
+    render(
+      <MobileHostProvider host={{ YourMac: () => null }}>
+        <PhoneHome s={s} words={f} machines={machines} chats={chatsOf(machines)} multi={false} settled now={NOW} go={vi.fn()} brief={null} />
+      </MobileHostProvider>,
+    );
+    const card1 = screen.getByTestId("phone-home-needs");
+    expect(card1.textContent).toContain("••••");
+    expect(card1.textContent).not.toContain(body.slice(0, 12));
+  });
+
+  it("pushes NeedsPage with Back stack for Mac asks and routes cloud-only See all N to cloud.open() (HIGH-4)", () => {
     const go = vi.fn();
     const machines = machinesOf(
       view({
@@ -368,7 +552,7 @@ describe("PhoneHome + MobileShell integration (item 387a Part 1)", () => {
         ],
       }),
     );
-    render(
+    const first = render(
       <MobileHostProvider host={{ YourMac: () => null }}>
         <PhoneHome s={s} words={f} machines={machines} chats={chatsOf(machines)} multi={false} settled now={NOW} go={go} brief={null} />
       </MobileHostProvider>,
@@ -377,7 +561,92 @@ describe("PhoneHome + MobileShell integration (item 387a Part 1)", () => {
     const seeAll = screen.getByTestId("phone-needs-see-all");
     expect(seeAll.textContent).toBe("See all 4");
     fireEvent.click(seeAll);
-    expect(go).toHaveBeenCalledWith({ kind: "needs" });
+    expect(go).toHaveBeenCalledWith({ kind: "needs" }, true);
+    first.unmount();
+
+    // Cloud-only 4 waiting asks: See all 4 opens cloud.open() (Manut tab), never Mac-only NeedsPage.
+    const openCloud = vi.fn();
+    const goCloud = vi.fn();
+    render(
+      <MobileHostProvider host={{ YourMac: () => null }}>
+        <PhoneHome
+          s={s}
+          words={f}
+          machines={machinesOf()}
+          chats={[]}
+          multi={false}
+          settled
+          now={NOW}
+          go={goCloud}
+          cloudNeeds={{ count: 4, title: "Cloud ask 1", open: openCloud }}
+          brief={null}
+        />
+      </MobileHostProvider>,
+    );
+    fireEvent.click(screen.getByTestId("phone-needs-see-all"));
+    expect(openCloud).toHaveBeenCalledTimes(1);
+    expect(goCloud).not.toHaveBeenCalled();
+  });
+
+  it("never leaks legacy home-clear when phoneTeamNews suppresses nothing (helper role or unsettled) (MEDIUM-1)", () => {
+    const machines = machinesOf(view({ chats: [row("nam", "done", 10, "LINE")] }));
+    render(
+      <MobileHostProvider host={{ YourMac: () => null }}>
+        <PhoneHome
+          s={s}
+          words={f}
+          machines={machines}
+          chats={chatsOf(machines)}
+          multi={false}
+          settled
+          now={NOW}
+          go={vi.fn()}
+          brief={null}
+          workspaceContext={{
+            scope: {
+              shopId: "s-1",
+              shopName: "Studio",
+              role: "helper",
+              refreshSeq: 1,
+              refreshedAt: NOW,
+              status: "live",
+              disambiguator: null,
+            },
+            counts: { waitingJobs: 0, openDecisions: 0, unreadResults: 0 },
+            kind: "empty",
+          }}
+        />
+      </MobileHostProvider>,
+    );
+    expect(screen.queryByTestId("home-clear")).toBeNull();
+  });
+
+  it("uses unique useId heading IDs when two Home trees mount and keeps focus off body when a focused row disappears (MEDIUM-4)", () => {
+    const one = machinesOf(view({ chats: [row("nam", "working", 2, "Task A"), row("pim", "working", 5, "Task B")] }));
+    const two = machinesOf(view({ chats: [row("pim", "working", 5, "Task B")] }));
+    const tree = (m: Machines) => (
+      <MobileHostProvider host={{ YourMac: () => null }}>
+        <PhoneHome s={s} words={f} machines={m} chats={chatsOf(m)} multi={false} settled now={NOW} go={vi.fn()} brief={null} />
+      </MobileHostProvider>
+    );
+
+    const { unmount } = render(
+      <>
+        {tree(one)}
+        {tree(one)}
+      </>,
+    );
+    const headings = screen.getAllByRole("heading", { name: "Team" });
+    expect(headings).toHaveLength(2);
+    expect(headings[0]!.id).not.toBe(headings[1]!.id);
+    unmount();
+
+    const single = render(tree(one));
+    const namRow = screen.getByTestId("phone-team-row-nam");
+    namRow.focus();
+    expect(document.activeElement).toBe(namRow);
+    single.rerender(tree(two));
+    expect(document.activeElement).toBe(screen.getByTestId("phone-team-row-pim"));
   });
 
   it("renders team news and Team chat list in Thai, Japanese, Korean, and Chinese", () => {

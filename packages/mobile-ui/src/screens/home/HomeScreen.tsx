@@ -57,8 +57,6 @@ export interface HomeScreenProps {
   teamNews?: readonly PhoneNewsPart[] | null;
   /** Team as a chat list rows (item 387a Part 1): face, name, time, what each member is doing. */
   teamRows?: readonly PhoneTeamRow[] | null;
-  /** Optional last-known time shown beside the Team heading when offline/disconnected. */
-  teamAsOf?: string | null;
   /** Oldest-first waiting asks for the Needs a yes surface (item 387a Part 1). Item 0 sits in Card 1; items 1..2 render below. */
   needsItems?: readonly PhoneNeedsItem[] | null;
   /** Total waiting asks for the "See all N" link when more than 3 wait. */
@@ -149,7 +147,6 @@ export function HomeScreen(props: HomeScreenProps) {
   const showReturningCard = showCurrentThread || showSignedReply || showNextAction || showReviewRoute;
   const tw = props.teamWords ?? teamHomeWordsFor("en");
   const hasTeamNews = props.teamNews != null;
-  const teamNewsSaysNothing = hasTeamNews && props.teamNews!.some((p) => p.say === "nothing");
   return (
     <div className="pf-scroll">
       <div className="pf-page hs-page" data-testid="home">
@@ -189,7 +186,7 @@ export function HomeScreen(props: HomeScreenProps) {
           />
         )}
         {props.teamRows && props.teamRows.length > 0 && (
-          <TeamChatList rows={props.teamRows} words={tw} asOf={props.teamAsOf ?? null} open={props.open} />
+          <TeamChatList rows={props.teamRows} words={tw} open={props.open} />
         )}
         {props.workspaceContext && (
           <section
@@ -356,7 +353,7 @@ export function HomeScreen(props: HomeScreenProps) {
             )}
           </section>
         )}
-        {!needs && props.clear && !teamNewsSaysNothing && (
+        {!needs && props.clear && !hasTeamNews && (
           <p className="hs-clear" role="status" data-testid="home-clear">
             {words["phone.allClear"]}
           </p>

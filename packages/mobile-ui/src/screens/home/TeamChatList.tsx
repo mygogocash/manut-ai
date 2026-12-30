@@ -6,7 +6,7 @@
 // - `TeamChatList`: the team listed the way a chat app lists people (face, name, time, what each member is doing).
 //
 // Colour never carries status alone: every blue or amber dot sits beside words that say the same thing.
-import { Fragment } from "react";
+import { Fragment, useId, useLayoutEffect, useRef, type FocusEvent, type RefObject } from "react";
 import { MemberFace } from "../../frame/Face";
 import { fill } from "../../strings/frame";
 import type { TeamHomeWords } from "../../strings/teamHome";
@@ -21,6 +21,36 @@ import {
 
 const TEAM_FACE_SIZE = 36;
 const NEEDS_FACE_SIZE = 32;
+
+/** Moves focus to the next surviving button (or the section heading) when a focused row disappears during a live update. */
+function useHeldSectionFocus(headingRef: RefObject<HTMLElement | null>) {
+  const held = useRef<{ container: HTMLElement; button: HTMLElement; index: number } | null>(null);
+  const buttonsOf = (el: HTMLElement) => (el.isConnected ? [...el.querySelectorAll<HTMLElement>("li button")] : []);
+  useLayoutEffect(() => {
+    const was = held.current;
+    if (!was) return;
+    const now = buttonsOf(was.container);
+    if (was.button.isConnected) {
+      was.index = now.indexOf(was.button);
+      return;
+    }
+    held.current = null;
+    if (document.activeElement === document.body || document.activeElement === null) {
+      const target = now[Math.max(0, Math.min(was.index, now.length - 1))] ?? headingRef.current;
+      target?.focus({ preventScroll: true });
+    }
+  });
+  return {
+    onFocusCapture: (e: FocusEvent<HTMLElement>) => {
+      if (!(e.target instanceof HTMLElement)) return;
+      const list = buttonsOf(e.currentTarget);
+      held.current = { container: e.currentTarget, button: e.target, index: list.indexOf(e.target) };
+    },
+    onBlurCapture: () => {
+      held.current = null;
+    },
+  };
+}
 
 export function HomeNewsSentence({
   parts,
@@ -117,14 +147,22 @@ export function HomeNeedsList({
   open: (to: NonNullable<CardGo>) => void;
   onSeeAll?: () => void;
 }) {
+  const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const holdFocus = useHeldSectionFocus(headingRef);
   // Item 0 is shown in the stationary `phone-home-needs` card at the top of Home; list the rest here without duplicating it.
   const rest = items.slice(1, HOME_NEEDS_MAX);
   const showSeeAll = total > HOME_NEEDS_MAX && Boolean(onSeeAll);
   if (rest.length === 0 && !showSeeAll) return null;
   return (
-    <section className="hs-needs-surface" aria-labelledby="hs-needs-surface-title" data-testid="phone-needs-surface">
+    <section
+      className="hs-needs-surface"
+      aria-labelledby={headingId}
+      data-testid="phone-needs-surface"
+      {...holdFocus}
+    >
       <div className="hs-section-head">
-        <h3 id="hs-needs-surface-title" className="pf-day hs-section-title">
+        <h3 id={headingId} ref={headingRef} tabIndex={-1} className="pf-day hs-section-title">
           {words.needs.heading}
         </h3>
         {showSeeAll && onSeeAll && (
@@ -137,7 +175,8 @@ export function HomeNeedsList({
         <ul className="hs-needs-list" data-testid="phone-needs-more-list">
           {rest.map((item) => {
             const sub = [item.who, item.time].filter(Boolean).join(" · ");
-            const aria = [words.needs.look, item.title, sub].filter(Boolean).join(" · ");
+            const grouped = item.count && item.count > 1 ? fill(words.team.moreWaiting, { n: item.count - 1 }) : null;
+            const aria = [words.needs.look, item.title, grouped, sub].filter(Boolean).join(" · ");
             return (
               <li key={item.id} className="hs-needs-item">
                 {item.go ? (
@@ -154,6 +193,11 @@ export function HomeNeedsList({
                       <span className="hs-needs-title">{item.title}</span>
                       {sub && <span className="hs-needs-sub">{sub}</span>}
                     </span>
+                    {item.count && item.count > 1 && (
+                      <span className="hs-team-badge" aria-hidden="true" data-testid="phone-needs-row-count">
+                        {item.count}
+                      </span>
+                    )}
                     <span className="hs-needs-look" aria-hidden="true">
                       {words.needs.look}
                     </span>
@@ -180,26 +224,22 @@ export function HomeNeedsList({
 export function TeamChatList({
   rows,
   words,
-  asOf,
   open,
 }: {
   rows: readonly PhoneTeamRow[];
   words: TeamHomeWords;
-  asOf?: string | null;
   open: (to: NonNullable<CardGo>) => void;
 }) {
+  const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const holdFocus = useHeldSectionFocus(headingRef);
   if (rows.length === 0) return null;
   return (
-    <section className="hs-team" aria-labelledby="hs-team-title" data-testid="phone-home-team">
+    <section className="hs-team" aria-labelledby={headingId} data-testid="phone-home-team" {...holdFocus}>
       <div className="hs-section-head">
-        <h3 id="hs-team-title" className="pf-day hs-section-title">
+        <h3 id={headingId} ref={headingRef} tabIndex={-1} className="pf-day hs-section-title">
           {words.team.heading}
         </h3>
-        {asOf && (
-          <span className="hs-team-asof" data-testid="phone-team-asof">
-            {fill(words.team.asOf, { time: asOf })}
-          </span>
-        )}
       </div>
       <ul className="hs-team-list" data-testid="phone-team-list">
         {rows.map((row) => {

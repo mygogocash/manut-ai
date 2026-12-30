@@ -17,7 +17,7 @@ import type { Brief } from "../../cloud/brief";
 import { teamHomeWordsFor } from "../../strings/teamHome";
 import { briefCard, deckOf, greetName, leadWith, needsCardOf, needsTarget, partOfDay, type CardGo } from "./model";
 import { macSources, type MacExtra } from "./sources";
-import { phoneNeedsItems, phoneTeamNews, phoneTeamRows } from "./teamHomeModel";
+import { phoneNeedsItems, phoneTeamNews, phoneTeamRows, safeLine } from "./teamHomeModel";
 
 export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed, cloudNeeds, cloudUnread = false, brief, openFeed, workspaceContext }: {
   s: MobileStrings;
@@ -79,6 +79,7 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
   const needsSurface = phoneNeedsItems({
     chats,
     cloudNeeds: cloud,
+    now,
     words: teamWords,
     formatTime,
   });
@@ -90,10 +91,13 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
     if (to.kind === "more") return go({ kind: "more" });
     if (to.kind === "feed") return openFeed?.();
     if (to.kind === "manut") return go({ kind: "manut" });
-    if (to.kind === "needs") return go({ kind: "needs" });
+    if (to.kind === "needs") return go({ kind: "needs" }, true);
     const chat = byId.get(`${to.place.host}\n${to.place.chat}`);
     if (chat) go({ kind: "chat", place: placeOf(chat) }, true);
   };
+  // Route "See all N" to NeedsPage (with Back to Home) when Mac asks wait, or to Manut when only cloud asks wait so
+  // cloud-only users never land on a Mac-only NeedsPage claiming "Nothing needs you".
+  const seeAllNeeds = needs ? () => go({ kind: "needs" }, true) : cloud ? () => cloud.open() : undefined;
   return (
     <HomeScreen
       words={words}
@@ -103,7 +107,7 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
         needs || cloud
           ? {
               count: totalWaiting,
-              title: needs ? needs.oldest.row.title : cloud!.title,
+              title: firstNeed?.title ?? safeLine(needs ? needs.oldest.row.title : cloud!.title),
               face: firstNeed?.face ?? null,
               who: firstNeed?.who ?? null,
             }
@@ -119,7 +123,7 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
       teamRows={teamRows}
       needsItems={needsSurface.items}
       needsTotal={needsSurface.total}
-      onSeeAllNeeds={() => go({ kind: "needs" })}
+      {...(seeAllNeeds ? { onSeeAllNeeds: seeAllNeeds } : {})}
       loading={
         // A phone with no Mac (signed in to the cloud only) has no Mac chats to promise.
         machines.entries.length === 0 ? null : clear && chats.length === 0 ? (

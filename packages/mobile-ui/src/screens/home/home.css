@@ -54,10 +54,11 @@
   overflow-wrap: anywhere;
 }
 .hs-news-way {
-  display: inline-flex;
-  align-items: center;
+  display: inline;
+  padding: 10px 0;
   min-height: 44px;
   color: var(--ink);
+  line-height: 1.5;
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
@@ -81,6 +82,7 @@
   margin: 0;
 }
 .hs-see-all {
+  flex: none;
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -92,9 +94,16 @@
   font-size: var(--fs-13);
   font-weight: 500;
   line-height: 1.5;
+  white-space: nowrap;
   transition: background-color var(--tr-hover), color var(--tr-hover);
 }
-.hs-see-all:hover {
+@media (hover: hover) {
+  .hs-see-all:hover {
+    background: var(--hov);
+    color: var(--ink);
+  }
+}
+.hs-see-all:active {
   background: var(--hov);
   color: var(--ink);
 }
@@ -173,7 +182,7 @@
 }
 .hs-needs-sub {
   color: var(--mut);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -188,11 +197,6 @@
   font-weight: 500;
   line-height: 1.5;
 }
-.hs-team-asof {
-  color: var(--mut);
-  font-size: var(--fs-12);
-  line-height: 1.5;
-}
 .hs-team-top {
   display: flex;
   align-items: baseline;
@@ -201,6 +205,7 @@
   min-width: 0;
 }
 .hs-team-name {
+  flex: 1 1 auto;
   min-width: 0;
   color: var(--ink);
   font-size: var(--fs-15);
@@ -211,11 +216,15 @@
   white-space: nowrap;
 }
 .hs-team-time {
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 45%;
   color: var(--mut);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hs-team-bottom {
   display: flex;
@@ -230,10 +239,10 @@
   border-radius: 50%;
 }
 .hs-team-dot.work {
-  background: var(--blue);
+  background: var(--bluei);
 }
 .hs-team-dot.wait {
-  background: var(--aui-amber);
+  background: var(--aui-warning);
 }
 .hs-team-line {
   flex: 1 1 auto;
@@ -247,12 +256,12 @@
 }
 .hs-team-badge {
   flex: none;
-  min-width: 20px;
+  min-width: 22px;
   padding: 0 6px;
   border-radius: var(--rad-pill);
   background: var(--warnbg);
   color: var(--aui-warning);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
   font-weight: 600;
   line-height: 1.5;
   text-align: center;

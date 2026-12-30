@@ -14,13 +14,13 @@ export interface TeamHomeWords {
   /** Team news sentence (parallels desktop 382a `news.*`). */
   readonly news: {
     readonly unseen: string;
+    readonly unseenRest: string;
     readonly working: string;
     readonly workingOn: string;
     readonly workingMany: string;
     readonly others: string;
     readonly quoted: string;
     readonly free: string;
-    readonly still: string;
     readonly yesOne: string;
     readonly yesMany: string;
     readonly waitingOne: string;
@@ -51,7 +51,6 @@ export interface TeamHomeWords {
     readonly statusOffline: string;
     readonly statusChecking: string;
     readonly statusUnread: string;
-    readonly asOf: string;
     readonly moreWaiting: string;
     readonly onMachine: string;
     readonly memberNames: Readonly<Record<string, string>>;
@@ -76,13 +75,13 @@ export const TEAM_HOME_WORDS: Readonly<Record<TeamHomeLang, TeamHomeWords>> = {
     lang: "en",
     news: {
       unseen: "Can't see what the team is doing right now.",
+      unseenRest: "Can't see what the others are doing right now.",
       working: "{name} is working.",
       workingOn: "{name} is working on {what}.",
       workingMany: "{names} are working.",
       others: "{n} others",
       quoted: "“{what}”",
       free: "Everyone is free.",
-      still: "Nobody is working right now.",
       yesOne: "One thing needs your yes.",
       yesMany: "{n} things need your yes.",
       waitingOne: "One thing is waiting for you.",
@@ -110,7 +109,6 @@ export const TEAM_HOME_WORDS: Readonly<Record<TeamHomeLang, TeamHomeWords>> = {
       statusOffline: "Offline",
       statusChecking: "Checking…",
       statusUnread: "Couldn't check",
-      asOf: "As of {time}",
       moreWaiting: "+{n} more",
       onMachine: "on {machine}",
       memberNames: MEMBER_NAMES,
@@ -120,13 +118,13 @@ export const TEAM_HOME_WORDS: Readonly<Record<TeamHomeLang, TeamHomeWords>> = {
     lang: "th",
     news: {
       unseen: "ตอนนี้ดูไม่ได้ว่าทีมกำลังทำอะไรอยู่",
+      unseenRest: "ตอนนี้ดูไม่ได้ว่าคนอื่นในทีมกำลังทำอะไรอยู่",
       working: "{name} กำลังทำงานอยู่",
       workingOn: "{name} กำลังทำงาน {what}",
       workingMany: "{names} กำลังทำงานอยู่",
       others: "อีก {n} คน",
       quoted: "“{what}”",
       free: "ทุกคนว่างอยู่",
-      still: "ตอนนี้ไม่มีใครทำงานอยู่",
       yesOne: "มี 1 เรื่องรอคุณอนุมัติ",
       yesMany: "มี {n} เรื่องรอคุณอนุมัติ",
       waitingOne: "มี 1 เรื่องรอคุณอยู่",
@@ -154,7 +152,6 @@ export const TEAM_HOME_WORDS: Readonly<Record<TeamHomeLang, TeamHomeWords>> = {
       statusOffline: "ออฟไลน์",
       statusChecking: "กำลังตรวจ…",
       statusUnread: "ตรวจไม่ได้",
-      asOf: "ข้อมูลเมื่อ {time}",
       moreWaiting: "อีก {n}",
       onMachine: "บน {machine}",
       memberNames: MEMBER_NAMES,
@@ -164,13 +161,13 @@ export const TEAM_HOME_WORDS: Readonly<Record<TeamHomeLang, TeamHomeWords>> = {
     lang: "ja",
     news: {
       unseen: "いまチームが何をしているか確認できません。",
+      unseenRest: "いまほかのメンバーが何をしているか確認できません。",
       working: "{name}が作業中です。",
       workingOn: "{name}が{what}を進めています。",
       workingMany: "{names}が作業中です。",
       others: "ほか{n}人",
       quoted: "「{what}」",
       free: "全員が待機中です。",
-      still: "いま作業中のメンバーはいません。",
       yesOne: "あなたの許可を待っているものが1件あります。",
       yesMany: "あなたの許可を待っているものが{n}件あります。",
       waitingOne: "あなたを待っているものが1件あります。",
@@ -198,7 +195,6 @@ export const TEAM_HOME_WORDS: Readonly<Record<TeamHomeLang, TeamHomeWords>> = {
       statusOffline: "オフライン",
       statusChecking: "確認中…",
       statusUnread: "確認できません",
-      asOf: "{time}時点",
       moreWaiting: "ほか{n}件",
       onMachine: "{machine}",
       memberNames: MEMBER_NAMES,
@@ -208,13 +204,13 @@ export const TEAM_HOME_WORDS: Readonly<Record<TeamHomeLang, TeamHomeWords>> = {
     lang: "ko",
     news: {
       unseen: "지금은 팀이 무엇을 하고 있는지 볼 수 없어요.",
+      unseenRest: "지금은 다른 팀원들이 무엇을 하고 있는지 볼 수 없어요.",
       working: "{name}이(가) 작업 중이에요.",
       workingOn: "{name}이(가) {what} 작업을 하고 있어요.",
       workingMany: "{names}이(가) 작업 중이에요.",
       others: "다른 {n}명",
       quoted: "“{what}”",
       free: "모두 대기 중이에요.",
-      still: "지금 작업 중인 팀원이 없어요.",
       yesOne: "허락을 기다리는 일이 1개 있어요.",
       yesMany: "허락을 기다리는 일이 {n}개 있어요.",
       waitingOne: "기다리는 일이 1개 있어요.",
@@ -242,7 +238,6 @@ export const TEAM_HOME_WORDS: Readonly<Record<TeamHomeLang, TeamHomeWords>> = {
       statusOffline: "오프라인",
       statusChecking: "확인 중…",
       statusUnread: "확인할 수 없음",
-      asOf: "{time} 기준",
       moreWaiting: "+{n}건",
       onMachine: "{machine}",
       memberNames: MEMBER_NAMES,
@@ -252,13 +247,13 @@ export const TEAM_HOME_WORDS: Readonly<Record<TeamHomeLang, TeamHomeWords>> = {
     lang: "zh",
     news: {
       unseen: "现在看不到团队在做什么。",
+      unseenRest: "现在看不到其他成员在做什么。",
       working: "{name}正在工作。",
       workingOn: "{name}正在做{what}。",
       workingMany: "{names}正在工作。",
       others: "另外 {n} 人",
       quoted: "“{what}”",
       free: "所有人都空闲。",
-      still: "现在没有人在工作。",
       yesOne: "有 1 件事等你同意。",
       yesMany: "有 {n} 件事等你同意。",
       waitingOne: "有 1 件事在等你。",
@@ -286,7 +281,6 @@ export const TEAM_HOME_WORDS: Readonly<Record<TeamHomeLang, TeamHomeWords>> = {
       statusOffline: "离线",
       statusChecking: "检查中…",
       statusUnread: "无法检查",
-      asOf: "截至 {time}",
       moreWaiting: "+{n} 项",
       onMachine: "在 {machine}",
       memberNames: MEMBER_NAMES,
