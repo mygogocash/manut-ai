@@ -528,6 +528,29 @@ function cloudThreadDraftScope(person: string | null | undefined, workspaceId: s
   return { person, workspace: `${workspaceId}:thread:${threadId}` };
 }
 
+/** Finds the buddy reply for a cloud chat exchange added strictly after `beforeIds` whose immediately preceding
+ *  owner message matches `expectedOwnerText` (raw trimmed or secret-masked trimmed). Zero fallback guessing. */
+function findSavedCloudAnswer(
+  messages: readonly CloudMessage[],
+  expectedOwnerText: string,
+  beforeIds: ReadonlySet<string>,
+): CloudMessage | null {
+  const added = messages.filter((m) => !beforeIds.has(m.id));
+  const trimmedExpected = expectedOwnerText.trim();
+  const maskedExpected = maskSecrets(trimmedExpected).trim();
+  for (let i = added.length - 1; i >= 0; i -= 1) {
+    const msg = added[i]!;
+    if (msg.from === "buddy") {
+      const prev = i > 0 ? added[i - 1] : undefined;
+      const prevTrimmed = prev?.text.trim();
+      if (prev && prev.from === "owner" && (prevTrimmed === trimmedExpected || prevTrimmed === maskedExpected)) {
+        return msg;
+      }
+    }
+  }
+  return null;
+}
+
 /** A chat kept in the cloud, read a page at a time (newest first, Show earlier messages for the pages before), and kept in
  *  the offline copy as each page is read. Supports live NDJSON streaming when the client offers it (with automatic single-
  *  round-trip JSON fallback), real Stop/Continue/Try again, unlocked drafting with 1-slot queue, layered Escape, and Quote. */
@@ -646,6 +669,17 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     },
     [serializePausedForStorage],
   );
+
+  const clearOrSyncSettledDraft = useCallback(() => {
+    if (signedOutRef.current || draftTextRef.current !== "" || queuedFollowUpRef.current !== null) return;
+    const scope = activeScopeRef.current;
+    if (!scope) return;
+    if (pausedDraftsRef.current.length === 0 && quoteRef.current === null) {
+      clearCompanionDrafts(scope);
+    } else {
+      syncThreadDraft("");
+    }
+  }, [syncThreadDraft]);
 
   const persistUnsentDrafts = useCallback(
     (scope: CompanionDraftScope | null) => {
@@ -970,7 +1004,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   /** Reads the chat again after a reply whose outcome is not known or not readable, without leaving the ok state: the box and
    *  the notice stay where they are, and a failed read changes nothing shown. */
   const reconcile = useCallback(
-    async (mine: number, erased: number): Promise<readonly CloudMessage[] | null> => {
+    async (mine: number, erased: number, stillCurrent?: () => boolean): Promise<readonly CloudMessage[] | null> => {
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
@@ -978,6 +1012,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         if (read.why === "ended") ended();
         return null;
       }
+      if (stillCurrent && !stillCurrent()) return null;
       applyPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
       keep(read.value.messages, erased);
       return read.value.messages;
@@ -992,26 +1027,19 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       if (signedOutRef.current || watch.reconciling || !live.current || watch.mine !== reading.current) return;
       watch.reconciling = true;
       try {
-        const refreshed = await reconcile(watch.mine, watch.erased);
+        const refreshed = await reconcile(watch.mine, watch.erased, () => droppedWatchRef.current?.key === watch.key);
         if (signedOutRef.current || !live.current || watch.mine !== reading.current || droppedWatchRef.current?.key !== watch.key) return;
         if (!refreshed) {
           setActiveTurn((cur) => (cur?.key === watch.key ? { ...cur, checkingSaved: false } : cur));
           return;
         }
-        const added = refreshed.filter((m) => !watch.beforeIds.has(m.id));
-        const trimmedExpected = watch.text.trim();
-        const maskedExpected = maskSecrets(trimmedExpected).trim();
-        const ownerIdx = added.findIndex((m) => {
-          if (m.from !== "owner") return false;
-          const t = m.text.trim();
-          return t === trimmedExpected || t === maskedExpected;
-        });
         // Count the dropped turn as saved ONLY when our own user message's words appear followed by a buddy answer.
-        const answer = ownerIdx >= 0 ? added.slice(ownerIdx + 1).find((m) => m.from === "buddy") : undefined;
+        const answer = findSavedCloudAnswer(refreshed, watch.text, watch.beforeIds);
         if (answer) {
           clearDroppedWatch();
           setActiveTurn((cur) => (cur?.key === watch.key ? null : cur));
           setReplyError(null);
+          clearOrSyncSettledDraft();
           setAnnounce(liveWordsRef.current.announceDone);
           return;
         }
@@ -1029,7 +1057,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         watch.reconciling = false;
       }
     },
-    [clearDroppedWatch, reconcile],
+    [clearDroppedWatch, clearOrSyncSettledDraft, reconcile],
   );
 
   useEffect(() => {
@@ -1122,9 +1150,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       draftTextRef.current = "";
       quoteRef.current = null;
       setQuote(null);
-      if (activeScopeRef.current && queuedFollowUpRef.current === null && pausedDraftsRef.current.length === 0) {
-        clearCompanionDrafts(activeScopeRef.current);
-      }
+      clearOrSyncSettledDraft();
     }
 
     // Strict 2-event ARIA live region: Event 1 (start).
@@ -1246,37 +1272,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         if (streamControlRef.current?.key === key) streamControlRef.current = null;
         if (signedOutRef.current || !live.current || mine !== reading.current) return;
 
-        // Case 1: User-initiated Stop aborted before server `done`.
-        if (!result.ok && ctrl.userStopped) {
+        const enterUnknownReconcile = () => {
           restoreQueuedToComposer();
-          setAnnounce(liveWordsRef.current.announceStopped);
-          if (streamedRaw.trim() === "") {
-            setActiveTurn((cur) => (cur?.key === key ? null : cur));
-            preserveDraftOrPause({ text: sendText, rawTyped, quote: turnQuote }, "prepend");
-          } else {
-            setActiveTurn((cur) =>
-              cur && cur.key === key
-                ? { ...cur, phase: "stopped", stopping: false, streamText: streamedRaw, committed: false }
-                : cur,
-            );
-          }
-          return;
-        }
-
-        // Case 2: Refusal (server definitely did not commit) — ALWAYS preserve the refused words (even auto-sent follow-ups).
-        if (!result.ok && result.kind === "refused") {
-          restoreQueuedToComposer();
-          setAnnounce(liveWordsRef.current.announceFailed);
-          setActiveTurn((cur) => (cur?.key === key ? null : cur));
-          if (replyEndsSession(result.why)) ended();
-          setReplyError(result.why);
-          preserveDraftOrPause({ text: sendText, rawTyped, quote: turnQuote }, "prepend");
-          return;
-        }
-
-        // Case 3: Unexpected dropped stream -> reload reconciliation (no "failed" banner over saved answer).
-        if (!result.ok) {
-          restoreQueuedToComposer();
+          clearOrSyncSettledDraft();
           const watch: CloudDroppedWatch = {
             key,
             mine,
@@ -1293,11 +1291,53 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
               ? { ...cur, phase: "failed", stopping: false, streamText: streamedRaw, checkingSaved: true }
               : cur,
           );
-          await checkDroppedTurn(watch);
+          void checkDroppedTurn(watch);
+        };
+
+        // Case 1: Server-side unknown/dropped outcome (including post-Stop commit failure `chat_unavailable`) ->
+        // reconcile with server instead of restoring to composer or offering blind retry.
+        if (!result.ok && result.kind === "unknown" && result.dropped) {
+          enterUnknownReconcile();
           return;
         }
 
-        // Case 4: Stop at 0 streamed chars (`committed: false`, `outcome: "stopped"`).
+        // Case 2: User-initiated Stop aborted before server `done`.
+        if (!result.ok && ctrl.userStopped && result.kind === "unknown") {
+          setAnnounce(liveWordsRef.current.announceStopped);
+          if (streamedRaw.trim() === "") {
+            // Aborted Stop with 0 received deltas does NOT prove nothing was written (masker buffering or cross-isolate
+            // Stop): keep outgoing words visible and reconcile with the server instead of restoring to composer.
+            enterUnknownReconcile();
+            return;
+          }
+          restoreQueuedToComposer();
+          clearOrSyncSettledDraft();
+          setActiveTurn((cur) =>
+            cur && cur.key === key
+              ? { ...cur, phase: "stopped", stopping: false, streamText: streamedRaw, committed: false }
+              : cur,
+          );
+          return;
+        }
+
+        // Case 3: Refusal (server definitely did not commit) — ALWAYS preserve the refused words (even auto-sent follow-ups).
+        if (!result.ok && result.kind === "refused") {
+          restoreQueuedToComposer();
+          setAnnounce(liveWordsRef.current.announceFailed);
+          setActiveTurn((cur) => (cur?.key === key ? null : cur));
+          if (replyEndsSession(result.why)) ended();
+          setReplyError(result.why);
+          preserveDraftOrPause({ text: sendText, rawTyped, quote: turnQuote }, "prepend");
+          return;
+        }
+
+        // Case 4: Other unknown outcome -> reload reconciliation (no "failed" banner over saved answer).
+        if (!result.ok) {
+          enterUnknownReconcile();
+          return;
+        }
+
+        // Case 5: Server explicitly confirmed Stop at 0 streamed chars (`committed: false`, `outcome: "stopped"`, no error).
         if (!result.committed && result.outcome === "stopped") {
           restoreQueuedToComposer();
           setActiveTurn((cur) => (cur?.key === key ? null : cur));
@@ -1311,7 +1351,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         if (trusted) {
           mergeWritten(result.written);
         } else {
-          await reconcile(mine, erased);
+          await reconcile(mine, erased, () => inFlightToken.current === token);
           if (!live.current || mine !== reading.current) return;
         }
 
@@ -1434,7 +1474,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     setContinuing(true);
     try {
       if (!turn.committed) {
-        const refreshed = await reconcile(mine, erasedNow());
+        const refreshed = await reconcile(
+          mine,
+          erasedNow(),
+          () => continuingRef.current === token && activeTurnRef.current?.key === turnKey && inFlightToken.current === null,
+        );
         if (
           refreshed === null ||
           !live.current ||
@@ -1443,6 +1487,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           activeTurnRef.current?.key !== turnKey ||
           inFlightToken.current !== null
         ) {
+          return;
+        }
+        // Only clear the local partial and send `continuePrompt` once the refreshed history actually contains
+        // the stopped exchange after `turn.beforeIds`; otherwise keep the partial and actions intact.
+        if (findSavedCloudAnswer(refreshed, turn.text, turn.beforeIds) === null) {
           return;
         }
       }
@@ -1768,6 +1817,15 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
               })()}
             </div>
           </article>
+        )}
+        {activeTurn && activeTurn.phase === "failed" && activeTurn.seenAt !== null && (
+          <p
+            className="pc-turn-hint"
+            role="status"
+            data-testid={activeTurn.checkingSaved ? "cloud-chat-checking-saved" : "cloud-chat-unconfirmed-drop"}
+          >
+            {activeTurn.checkingSaved ? liveWords.checkingSaved : w.replyUnknown}
+          </p>
         )}
         {pausedDrafts.map((paused) => {
           const baseLabel = paused.quote !== null ? paused.rawTyped : paused.rawTyped || paused.text;

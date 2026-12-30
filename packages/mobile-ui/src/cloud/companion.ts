@@ -558,17 +558,18 @@ export async function sendToCompanionStream(
       if (!merged.ok) return { ok: false, why: "offline", dropped: true };
       return { ok: true, value: { ...merged.value, outcome: frame.outcome, committed: true } };
     }
-    if (frame.outcome === "stopped") {
-      return { ok: true, value: { ...pager, answer: null, outcome: "stopped", committed: false } };
-    }
     if (frame.error) {
-      // A failed post-model commit (`chat_unavailable`) may already have persisted on the server: reconcile via reload
-      // instead of offering a retry that invites double-send.
+      // A failed post-model commit (`chat_unavailable`) may already have persisted on the server — including after an
+      // explicit Stop (`outcome: "stopped"`, `committed: false`, `error: "chat_unavailable"`): reconcile via reload
+      // instead of treating it as a confirmed uncommitted stop or inviting a double-send.
       if (frame.error === "chat_unavailable") {
         return { ok: false, why: "offline", dropped: true };
       }
       const why = refusalOf({ status: 503, body: { error: frame.error } });
       return { ok: false, why, retryable: !finalCompanionRefusal(why) };
+    }
+    if (frame.outcome === "stopped") {
+      return { ok: true, value: { ...pager, answer: null, outcome: "stopped", committed: false } };
     }
     return { ok: false, why: "unavailable", retryable: true };
   }
@@ -598,7 +599,35 @@ export type ReconcileDroppedResult =
   | { readonly status: "ended"; readonly why: "signed_out" | "session_ended" }
   | { readonly status: "offline" };
 
-/** Re-reads the companion from the server after an unexpected dropped stream (NOT user Stop) to check whether
+/** Finds the buddy reply for an exchange added strictly after `beforeKeys` whose immediately preceding
+ *  owner message matches `expectedOwnerText` (raw trimmed or secret-masked trimmed). Zero fallback guessing. */
+export function findSavedCompanionAnswer(
+  messages: readonly CompanionMessage[],
+  expectedOwnerText: string,
+  beforeKeys: ReadonlySet<string>,
+): CompanionMessage | null {
+  const trimmedExpected = expectedOwnerText.trim();
+  const maskedExpected = maskSecrets(trimmedExpected).trim();
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]!;
+    if (beforeKeys.has(msg.key)) continue;
+    if (msg.from === "buddy") {
+      const prev = i > 0 ? messages[i - 1] : undefined;
+      const prevTrimmed = prev?.text.trim();
+      if (
+        prev &&
+        prev.from === "owner" &&
+        !beforeKeys.has(prev.key) &&
+        (prevTrimmed === trimmedExpected || prevTrimmed === maskedExpected)
+      ) {
+        return msg;
+      }
+    }
+  }
+  return null;
+}
+
+/** Re-reads the companion from the server after an unexpected dropped stream or unconfirmed Stop to check whether
  *  the server finished saving the answer in the background (`waitUntil`), without ever sending a second POST. */
 export async function reconcileDroppedCompanion(
   api: CompanionApi,
@@ -611,25 +640,8 @@ export async function reconcileDroppedCompanion(
     if (read.why === "signed_out" || read.why === "session_ended") return { status: "ended", why: read.why };
     return { status: "offline" };
   }
-  const msgs = read.value.messages;
-  const trimmedExpected = expectedOwnerText.trim();
-  const maskedExpected = maskSecrets(trimmedExpected).trim();
-  for (let i = msgs.length - 1; i >= 0; i -= 1) {
-    const msg = msgs[i]!;
-    if (beforeKeys.has(msg.key)) continue;
-    if (msg.from === "buddy") {
-      const prev = i > 0 ? msgs[i - 1] : undefined;
-      const prevTrimmed = prev?.text.trim();
-      if (
-        prev &&
-        prev.from === "owner" &&
-        !beforeKeys.has(prev.key) &&
-        (prevTrimmed === trimmedExpected || prevTrimmed === maskedExpected)
-      ) {
-        return { status: "landed", pager: read.value, answer: msg };
-      }
-    }
-  }
+  const answer = findSavedCompanionAnswer(read.value.messages, expectedOwnerText, beforeKeys);
+  if (answer) return { status: "landed", pager: read.value, answer };
   return { status: "not_yet", pager: read.value };
 }
 
