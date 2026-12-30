@@ -188,4 +188,28 @@ describe("useEscape", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(close).toHaveBeenCalledTimes(1);
   });
+
+  it("ignores Escape with modifier keys (meta, ctrl, alt) and ignores already defaultPrevented events", () => {
+    const close = vi.fn();
+
+    function Host() {
+      useEscape(true, close, "overlay");
+      return null;
+    }
+
+    render(<Host />);
+
+    fireEvent.keyDown(document, { key: "Escape", metaKey: true });
+    fireEvent.keyDown(document, { key: "Escape", ctrlKey: true });
+    fireEvent.keyDown(document, { key: "Escape", altKey: true });
+    expect(close).not.toHaveBeenCalled();
+
+    const preHandled = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    preHandled.preventDefault();
+    document.dispatchEvent(preHandled);
+    expect(close).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
 });

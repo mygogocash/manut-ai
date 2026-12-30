@@ -9,8 +9,28 @@
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/;
 const PARTIAL_FENCE_PREFIX_RE = /^ {0,3}(?:`{1,2}|~{1,2})$/;
 const TABLE_SEP_CELL_RE = /^:?-{3,}:?$/;
-const PARTIAL_TABLE_SEP_RE = /^[ \t]*\|?[ \t]*[:\-| \t]+$/;
+const PARTIAL_TABLE_SEP_RE = /^[:\-| \t]+$/;
 const INLINE_HOLD_MAX_CHARS = 40;
+
+function isClosingFenceLine(line: string, char: string, minLen: number): boolean {
+  let i = 0;
+  let spaces = 0;
+  while (i < line.length && line[i] === " " && spaces < 3) {
+    i += 1;
+    spaces += 1;
+  }
+  let run = 0;
+  while (i < line.length && line[i] === char) {
+    i += 1;
+    run += 1;
+  }
+  if (run < minLen) return false;
+  while (i < line.length) {
+    if (line[i] !== " " && line[i] !== "\t") return false;
+    i += 1;
+  }
+  return true;
+}
 
 /** Default coalescing window (ms) so rapid server deltas never thrash text selection or mobile Safari layout. */
 export const STREAM_PAINT_MS = 40;
@@ -69,6 +89,7 @@ function stableInlineEnd(line: string): number {
   let i = 0;
   let unclosedStart: number | null = null;
   let unclosedKind: "link" | "delim" | null = null;
+  let hasCloseBracket = true;
 
   while (i < line.length) {
     const ch = line[i];
@@ -99,24 +120,28 @@ function stableInlineEnd(line: string): number {
 
     // Markdown link [label](url).
     if (ch === "[") {
-      const closeBracket = line.indexOf("]", i + 1);
-      if (closeBracket > i) {
-        if (line[closeBracket + 1] === "(") {
-          const closeParen = line.indexOf(")", closeBracket + 2);
-          if (closeParen > closeBracket + 1) {
-            i = closeParen + 1;
-            continue;
+      if (hasCloseBracket) {
+        const closeBracket = line.indexOf("]", i + 1);
+        if (closeBracket === -1) {
+          hasCloseBracket = false;
+        } else if (closeBracket > i) {
+          if (line[closeBracket + 1] === "(") {
+            const closeParen = line.indexOf(")", closeBracket + 2);
+            if (closeParen > closeBracket + 1) {
+              i = closeParen + 1;
+              continue;
+            }
+            // Unclosed `[label](partial-url` at EOF: hold back from `[` until `)` arrives.
+            unclosedStart = i;
+            unclosedKind = "link";
+            break;
           }
-          // Unclosed `[label](partial-url` at EOF: hold back from `[` until `)` arrives.
-          unclosedStart = i;
-          unclosedKind = "link";
-          break;
-        }
-        // `[label]` right at EOF could be waiting for `(url)`.
-        if (closeBracket === line.length - 1) {
-          unclosedStart = i;
-          unclosedKind = "link";
-          break;
+          // `[label]` right at EOF could be waiting for `(url)`.
+          if (closeBracket === line.length - 1) {
+            unclosedStart = i;
+            unclosedKind = "link";
+            break;
+          }
         }
       }
       i += 1;
@@ -189,8 +214,7 @@ export function stabilizeStreamingMarkdown(raw: string, complete: boolean): stri
   for (let idx = 0; idx < lastIdx; idx += 1) {
     const line = lines[idx]!;
     if (openFence) {
-      const closeRe = new RegExp(`^ {0,3}${openFence.char}{${openFence.len},}[ \\t]*$`);
-      if (closeRe.test(line)) openFence = null;
+      if (isClosingFenceLine(line, openFence.char, openFence.len)) openFence = null;
       continue;
     }
     const fence = FENCE_OPEN_RE.exec(line);

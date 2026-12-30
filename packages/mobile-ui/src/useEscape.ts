@@ -23,6 +23,7 @@ let attached = false;
 function handleDocumentKeyDown(event: KeyboardEvent): void {
   if (event.key !== "Escape") return;
   if (event.defaultPrevented) return;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.isComposing || event.keyCode === 229) return;
   for (const tier of TIER_PRIORITY) {
     for (let i = stack.length - 1; i >= 0; i -= 1) {

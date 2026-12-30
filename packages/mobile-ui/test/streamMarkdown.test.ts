@@ -77,6 +77,23 @@ describe("stabilizeStreamingMarkdown", () => {
       expect(stabilizeStreamingMarkdown(thai.slice(0, i), false)).toBe(thai.slice(0, i));
     }
   });
+
+  it("stays strictly linear-time on pathological table separators and repeated unclosed brackets (no ReDoS)", () => {
+    const t0 = performance.now();
+    const tableAttack = `| A | B |\n${" ".repeat(5_000)}x`;
+    expect(stabilizeStreamingMarkdown(tableAttack, false)).toBe(tableAttack);
+
+    const bracketAttack = "[".repeat(10_000);
+    expect(stabilizeStreamingMarkdown(bracketAttack, false)).toBe(bracketAttack);
+
+    // Tilde and 4-backtick closing fences with trailing spaces/tabs close cleanly without RegExp allocation per line.
+    const tildeFence = "Start\n~~~~js\nconst a = 1;\n~~~~  \t\nDone";
+    expect(stabilizeStreamingMarkdown(tildeFence, false)).toBe(tildeFence);
+    const unclosedLongFence = "Start\n````\n```\nstill inside";
+    expect(stabilizeStreamingMarkdown(unclosedLongFence, false)).toBe("Start\n````\n```\nstill inside\n````");
+
+    expect(performance.now() - t0).toBeLessThan(250);
+  });
 });
 
 describe("createStreamCoalescer", () => {

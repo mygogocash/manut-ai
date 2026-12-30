@@ -6,7 +6,7 @@ export type { PinnedTab } from "./shell/model";
 export { FRAME_WORD_KEYS, fill, shellWordsOf, type FrameWordKey, type FrameWords, type MobileStrings, type MobileWords } from "./strings/frame";
 export { TEAM_HOME_LOCALES, TEAM_HOME_WORDS, teamHomeLangOf, teamHomeWordsFor, type TeamHomeLang, type TeamHomeWords } from "./strings/teamHome";
 export { DESK_SHEET_LOCALES, DESK_SHEET_WORDS, deskSheetLangOf, deskSheetWordsFor, type DeskSheetLang, type DeskSheetWords } from "./strings/deskSheet";
-export { LIVE_ANSWERS_LOCALES, LIVE_ANSWERS_WORDS, liveAnswersLangOf, liveAnswersWordsFor, type LiveAnswersLang, type LiveAnswersWords } from "./strings/liveAnswers";
+export { LIVE_ANSWERS_LOCALES, LIVE_ANSWERS_WORDS, liveAnswersLangOf, liveAnswersWordsFor, stopReasonNoteFor, type LiveAnswersLang, type LiveAnswersWords } from "./strings/liveAnswers";
 export { useEscape, type EscapeTier } from "./useEscape";
 export { createStreamCoalescer, stabilizeStreamingMarkdown, STREAM_PAINT_MS, type StreamCoalescer } from "./chat/streamMarkdown";
 export {

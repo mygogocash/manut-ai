@@ -9,10 +9,11 @@ import { ChatMarkdown } from "@manut/chat-markdown";
 import "@manut/chat-markdown/markdown.css";
 import { highlightCode } from "@manut/code-editor/highlight";
 import { whenText } from "@manut/format";
+import { maskSecrets } from "@manut/mask-secrets";
 import { Button, Pulse, Skeleton, Tag } from "@manut/ui-kit";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Composer } from "../chat/Composer";
-import { CopyReplyButton, DEFAULT_MD_WORDS, hasRichMarkdown, ThinkingDots } from "../chat/chatHelpers";
+import { CopyReplyButton, DEFAULT_MD_WORDS, hasRichMarkdown, JumpToBottomButton, ThinkingDots } from "../chat/chatHelpers";
 import { FloatingQuoteButton, formatQuotedMessage, QuoteChip, QuoteReplyButton, useSelectionQuote, type QuotedReply } from "../chat/quote";
 import { createStreamCoalescer, stabilizeStreamingMarkdown, type StreamCoalescer } from "../chat/streamMarkdown";
 import "./cloud.css";
@@ -22,10 +23,10 @@ import { keepRead, offlineErasures, type OfflineStore } from "../offline/model";
 import { composerSafetyWordsFor } from "../strings/composerSafety";
 import { fill, type MobileStrings } from "../strings/frame";
 import type { CloudReadsWords } from "../strings/cloudReads";
-import { liveAnswersWordsFor } from "../strings/liveAnswers";
+import { liveAnswersWordsFor, stopReasonNoteFor, type LiveAnswersWords } from "../strings/liveAnswers";
 import { useEscape } from "../useEscape";
 import { choicesOf, detailOf, type Outcome, type ShopApproval } from "./asks";
-import { coordinateStreamStop, generateRequestId, STOP_GRACE_MS } from "./chatStream";
+import { coordinateStreamStop, generateRequestId, REQUEST_ID_RE, STOP_GRACE_MS } from "./chatStream";
 import type { CloudClient, CloudWorkspace } from "./client";
 import { sanitizeModelName } from "./companion";
 import { briefsOf, threadWithBriefs, type Brief } from "./brief";
@@ -67,12 +68,13 @@ function Message({
   quoteLabel,
   onQuote,
   modelAriaLabel,
+  liveWords,
   seen = false,
   seenWord,
 }: {
   m: MobileStrings["mac"];
   w: { manut: string; gaveTo: (who: string) => string };
-  message: { key: string; from: "owner" | "buddy"; text: string; at: number; model?: string; job?: MessageJob };
+  message: { key: string; from: "owner" | "buddy"; text: string; at: number; model?: string; stopReason?: string; job?: MessageJob };
   s: MobileStrings;
   now: number;
   flat?: boolean;
@@ -80,6 +82,7 @@ function Message({
   quoteLabel?: string;
   onQuote?: ((quote: QuotedReply) => void) | undefined;
   modelAriaLabel?: (model: string) => string;
+  liveWords?: LiveAnswersWords;
   seen?: boolean;
   seenWord?: string;
 }) {
@@ -113,6 +116,8 @@ function Message({
       </article>
     );
   }
+  const hasText = message.text.trim() !== "";
+  const stopNote = liveWords ? stopReasonNoteFor(liveWords, message.stopReason) : null;
   const replyContent =
     flat && hasRichMarkdown(message.text) ? (
       <ChatMarkdown text={message.text} words={DEFAULT_MD_WORDS} highlight={highlightCode} className="pf-text" />
@@ -120,10 +125,10 @@ function Message({
       <p className="pf-text">{message.text}</p>
     );
   const actions =
-    showActions || message.model ? (
+    (showActions && hasText) || message.model ? (
       <div className="pc-msg-acts">
-        {showActions && <CopyReplyButton text={message.text} />}
-        {showActions && onQuote && quoteLabel && (
+        {showActions && hasText && <CopyReplyButton text={message.text} />}
+        {showActions && hasText && onQuote && quoteLabel && (
           <QuoteReplyButton messageKey={message.key} replyText={message.text} label={quoteLabel} onQuote={onQuote} />
         )}
         {message.model && (
@@ -146,14 +151,30 @@ function Message({
             <span className="pf-when">{`, ${when}`}</span>
           </p>
         </div>
-        <div className="pf-reply-body">{replyContent}</div>
+        <div className="pf-reply-body">
+          {hasText ? replyContent : null}
+          {stopNote && (
+            <p className="pc-turn-hint" data-stop-reason={message.stopReason} data-testid="cloud-chat-stop-reason">
+              {stopNote}
+            </p>
+          )}
+          {!hasText && !stopNote ? replyContent : null}
+        </div>
         {actions}
       </article>
     );
   }
   return (
     <article className="pf-reply pc-bubbled" aria-label={`${w.manut}, ${when}`} data-message={message.key} data-style="bubble">
-      <div className="pc-bubble">{replyContent}</div>
+      <div className="pc-bubble">
+        {hasText ? replyContent : null}
+        {stopNote && (
+          <p className="pc-turn-hint" data-stop-reason={message.stopReason} data-testid="cloud-chat-stop-reason">
+            {stopNote}
+          </p>
+        )}
+        {!hasText && !stopNote ? replyContent : null}
+      </div>
       {actions}
     </article>
   );
@@ -445,6 +466,7 @@ type CloudActiveTurn = {
   readonly text: string;
   readonly rawTyped: string;
   readonly phase: CloudTurnPhase;
+  readonly endOutcome?: "stopped" | "stream_timeout" | "cut" | "error";
   readonly regenerating: boolean;
   readonly stopping: boolean;
   readonly seenAt: number | null;
@@ -463,7 +485,7 @@ type CloudQueuedFollowUp = {
 
 type CloudStreamControl = {
   readonly key: number;
-  readonly requestId: string;
+  requestId: string;
   readonly controller: AbortController;
   readonly coalescer: StreamCoalescer;
   userStopped: boolean;
@@ -529,7 +551,12 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const [restoreDraft, setRestoreDraft] = useState<{ readonly seq: number; readonly text: string; readonly force?: boolean } | null>(null);
   const restoreSeq = useRef(0);
   const draftTextRef = useRef("");
+  const [continuing, setContinuing] = useState(false);
+  const continuingRef = useRef(false);
+  const [showJump, setShowJump] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  const anchor = useRef<{ height: number; top: number } | null>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const streamControlRef = useRef<CloudStreamControl | null>(null);
   const inFlightToken = useRef<symbol | null>(null);
@@ -544,11 +571,15 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     return () => {
       live.current = false;
       inFlightToken.current = null;
-      // Leaving/unmounting MUST NOT call `/v1/web/chat/stop`: clean up local coalescer & timers only.
+      continuingRef.current = false;
+      // Leaving/unmounting MUST NOT call `/v1/web/chat/stop`: abort the client reader and clean up local timers only.
       const ctrl = streamControlRef.current;
       if (ctrl) {
+        ctrl.settled = true;
         ctrl.coalescer.cancel();
         ctrl.stopCleanup?.();
+        ctrl.stopCleanup = null;
+        ctrl.controller.abort();
         streamControlRef.current = null;
       }
     };
@@ -598,10 +629,18 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const mine = ++reading.current;
     const erased = erasedNow();
     inFlightToken.current = null;
+    continuingRef.current = false;
+    setContinuing(false);
+    atEnd.current = true;
+    anchor.current = null;
+    setShowJump(false);
     const ctrl = streamControlRef.current;
     if (ctrl) {
+      ctrl.settled = true;
       ctrl.coalescer.cancel();
       ctrl.stopCleanup?.();
+      ctrl.stopCleanup = null;
+      ctrl.controller.abort();
       streamControlRef.current = null;
     }
     setPart({ state: "loading" });
@@ -647,7 +686,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       return;
     }
     const held = new Set(part.value.messages.map((m) => m.id));
-    const messages = [...read.value.messages.filter((m) => !held.has(m.id)), ...part.value.messages];
+    const added = read.value.messages.filter((m) => !held.has(m.id));
+    const messages = [...added, ...part.value.messages];
+    if (added.length > 0 && scroller.current) {
+      anchor.current = { height: scroller.current.scrollHeight, top: scroller.current.scrollTop };
+    }
     setOlder("idle");
     setPart({ state: "ok", value: { messages, next: read.value.next } });
     keep(messages, erased);
@@ -684,7 +727,13 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           return;
         }
         const added = refreshed.filter((m) => !watch.beforeIds.has(m.id));
-        const ownerIdx = added.findIndex((m) => m.from === "owner" && m.text === watch.text);
+        const trimmedExpected = watch.text.trim();
+        const maskedExpected = maskSecrets(trimmedExpected).trim();
+        const ownerIdx = added.findIndex((m) => {
+          if (m.from !== "owner") return false;
+          const t = m.text.trim();
+          return t === trimmedExpected || t === maskedExpected;
+        });
         const answer =
           ownerIdx >= 0
             ? added.slice(ownerIdx + 1).find((m) => m.from === "buddy")
@@ -797,6 +846,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     }
 
     // Strict 2-event ARIA live region: Event 1 (start).
+    atEnd.current = true;
     setAnnounce(regenerating ? liveWordsRef.current.announceRetrying : liveWordsRef.current.announceStart);
 
     const controller = new AbortController();
@@ -874,6 +924,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       signal: controller.signal,
       onStart: (frame) => {
         if (!live.current || mine !== reading.current || streamControlRef.current?.key !== key) return;
+        if (REQUEST_ID_RE.test(frame.requestId)) {
+          ctrl.requestId = frame.requestId;
+        }
         const parsedSeen = Date.parse(frame.seenAt);
         const seenAt = Number.isNaN(parsedSeen) ? null : parsedSeen;
         const safeModel = sanitizeModelName(frame.model);
@@ -881,6 +934,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           cur && cur.key === key
             ? {
                 ...cur,
+                requestId: ctrl.requestId,
                 phase: cur.phase === "streaming" ? "streaming" : "thinking",
                 seenAt,
                 model: safeModel ?? cur.model,
@@ -979,13 +1033,21 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           if (!live.current || mine !== reading.current) return;
         }
 
-        if (result.outcome === "stopped" || result.outcome === "stream_timeout" || result.outcome === "cut") {
+        if (result.outcome === "stopped" || result.outcome === "stream_timeout" || result.outcome === "cut" || result.outcome === "error") {
+          const endOutcome = result.outcome;
           restoreQueuedToComposer();
-          setAnnounce(liveWordsRef.current.announceStopped);
+          setAnnounce(endOutcome === "stopped" ? liveWordsRef.current.announceStopped : liveWordsRef.current.announceFailed);
           const savedAnswer = result.written.find((m) => m.from === "buddy");
           setActiveTurn((cur) =>
             cur && cur.key === key
-              ? { ...cur, phase: "stopped", stopping: false, committed: true, streamText: savedAnswer?.text ?? streamedRaw }
+              ? {
+                  ...cur,
+                  phase: "stopped",
+                  endOutcome,
+                  stopping: false,
+                  committed: true,
+                  streamText: savedAnswer?.text ?? streamedRaw,
+                }
               : cur,
           );
           return;
@@ -1022,6 +1084,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         return false;
       }
     }
+    atEnd.current = true;
     const mine = reading.current;
     const erased = erasedNow();
     setSending(true);
@@ -1070,19 +1133,35 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 
   const continueAfterStop = useCallback(async () => {
     const turn = activeTurnRef.current;
-    if (!turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
+    if (continuingRef.current || !turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
+    const turnKey = turn.key;
+    const mine = reading.current;
     composerInput.current?.focus();
-    if (!turn.committed) {
-      await reconcile(reading.current, erasedNow());
-      if (!live.current) return;
+    continuingRef.current = true;
+    setContinuing(true);
+    try {
+      if (!turn.committed) {
+        await reconcile(mine, erasedNow());
+        if (
+          !live.current ||
+          mine !== reading.current ||
+          activeTurnRef.current?.key !== turnKey ||
+          inFlightToken.current !== null
+        ) {
+          return;
+        }
+      }
+      setActiveTurn(null);
+      sendStreamReplyRef.current(liveWordsRef.current.continuePrompt, { fromComposer: false, explicitQuote: null });
+    } finally {
+      continuingRef.current = false;
+      if (live.current) setContinuing(false);
     }
-    setActiveTurn(null);
-    sendStreamReplyRef.current(liveWordsRef.current.continuePrompt, { fromComposer: false, explicitQuote: null });
   }, [reconcile, erasedNow]);
 
   const tryAgainAfterStop = useCallback(() => {
     const turn = activeTurnRef.current;
-    if (!turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
+    if (continuingRef.current || !turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
     composerInput.current?.focus();
     setActiveTurn(null);
     sendStreamReplyRef.current(turn.text, {
@@ -1092,6 +1171,55 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       rawTypedOverride: turn.rawTyped,
     });
   }, []);
+
+  const syncScrollState = useCallback((el: HTMLDivElement) => {
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    atEnd.current = dist <= 80;
+    setShowJump(dist > 160);
+  }, []);
+
+  const lastScrollKey = `${part.state === "ok" ? (part.value.messages.at(-1)?.id ?? "") : part.state}/${activeTurn ? `${activeTurn.key}:${activeTurn.phase}:${activeTurn.streamText.length}:${activeTurn.committed}` : ""}`;
+  const messageCount = part.state === "ok" ? part.value.messages.length : 0;
+
+  // Follow new replies when the reader is at the bottom; preserve reading position when scrolled up or loading earlier pages.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || part.state !== "ok") return;
+    if (anchor.current) {
+      el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
+      anchor.current = null;
+      return;
+    }
+    if (atEnd.current) {
+      el.scrollTop = el.scrollHeight;
+      if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight });
+    }
+  }, [part.state, messageCount, lastScrollKey]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (atEnd.current) {
+        el.scrollTop = el.scrollHeight;
+        setShowJump(false);
+      } else {
+        syncScrollState(el);
+      }
+    });
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [workspace.id, thread, syncScrollState]);
+
+  const jumpToBottom = () => {
+    const el = scroller.current;
+    if (!el) return;
+    atEnd.current = true;
+    setShowJump(false);
+    el.scrollTop = el.scrollHeight;
+    if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
 
   const editQueuedFollowUp = useCallback(() => {
     const queued = queuedFollowUpRef.current;
@@ -1144,6 +1272,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
             quoteLabel={liveWords.quoteReply}
             onQuote={canOwnerQuote ? attachQuote : undefined}
             modelAriaLabel={modelAriaLabel}
+            liveWords={liveWords}
             seen={message.id === seenId && !(activeTurn !== null && activeTurn.seenAt !== null && !activeTurn.committed)}
             seenWord={liveWords.seen}
           />
@@ -1250,12 +1379,14 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
               </article>
             )}
             <div className="pc-turn-status" data-testid="cloud-chat-stopped-bar">
-              <p className="pc-turn-hint" data-testid="cloud-chat-stopped-label">{liveWords.stopped}</p>
+              <p className="pc-turn-hint" data-testid="cloud-chat-stopped-label">
+                {stopReasonNoteFor(liveWords, activeTurn.endOutcome) ?? liveWords.stopped}
+              </p>
               <div className="pc-turn-actions">
                 <button
                   type="button"
                   className="pc-turn-act"
-                  disabled={isTurnActive}
+                  disabled={continuing || isTurnActive}
                   onClick={() => void continueAfterStop()}
                   data-testid="cloud-chat-continue"
                 >
@@ -1264,7 +1395,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
                 <button
                   type="button"
                   className="pc-turn-act"
-                  disabled={isTurnActive}
+                  disabled={continuing || isTurnActive}
                   onClick={tryAgainAfterStop}
                   data-testid="cloud-chat-try-again"
                 >
@@ -1315,7 +1446,15 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   }
   return (
     <>
-      <div ref={scroller} className="pf-scroll pc-scroll" onScroll={clearFloatingQuote}>
+      <div
+        ref={scroller}
+        className="pf-scroll pc-scroll"
+        onScroll={(e) => {
+          clearFloatingQuote();
+          syncScrollState(e.currentTarget);
+        }}
+        data-testid="cloud-chat-scroll"
+      >
         {floatingQuote && (
           <FloatingQuoteButton floating={floatingQuote} label={liveWords.quote} onQuote={applyFloatingQuote} />
         )}
@@ -1326,8 +1465,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       <p role="status" aria-live="polite" className="k-vh" data-testid="cloud-chat-announce">
         {announce}
       </p>
-      {workspace.role === "owner" && part.state === "ok" && (
+      {workspace.role === "owner" && part.state === "ok" ? (
         <footer className="pf-foot">
+          {showJump && <JumpToBottomButton onClick={jumpToBottom} />}
           {replyError && (
             <p className="pc-receipt" role="status" data-testid="cloud-reply-error">
               {replyError === "unknown" ? w.replyUnknown : w.sendFailed(replyError)}
@@ -1382,7 +1522,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
             </div>
           </div>
         </footer>
-      )}
+      ) : showJump && part.state === "ok" ? (
+        <footer className="pf-foot">
+          <JumpToBottomButton onClick={jumpToBottom} />
+        </footer>
+      ) : null}
     </>
   );
 }

@@ -25,6 +25,9 @@ export interface LiveAnswersWords {
   readonly slowHint: string;
   readonly verySlowHint: string;
   readonly stopped: string;
+  readonly timedOut: string;
+  readonly interrupted: string;
+  readonly streamError: string;
   readonly checkingSaved: string;
   readonly queueSend: string;
   readonly queuedLabel: string;
@@ -61,6 +64,9 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     slowHint: "Taking a little longer…",
     verySlowHint: "Still waiting. You can stop and try again.",
     stopped: "Stopped",
+    timedOut: "Timed out before finishing",
+    interrupted: "Stopped early because the connection dropped",
+    streamError: "Could not finish the answer",
     checkingSaved: "Checking if it finished…",
     queueSend: "Queue message",
     queuedLabel: "Queued",
@@ -95,6 +101,9 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     slowHint: "ใช้เวลานานกว่าปกตินิดหน่อย…",
     verySlowHint: "ยังรออยู่ กดหยุดแล้วลองอีกครั้งได้",
     stopped: "หยุดแล้ว",
+    timedOut: "หมดเวลาก่อนคำตอบจะจบ",
+    interrupted: "คำตอบหยุดกลางคันเพราะการเชื่อมต่อหลุด",
+    streamError: "ตอบต่อจนจบไม่ได้",
     checkingSaved: "กำลังเช็กว่าคำตอบบันทึกแล้วหรือยัง…",
     queueSend: "ต่อคิวส่งข้อความ",
     queuedLabel: "รอคิวส่ง",
@@ -129,6 +138,9 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     slowHint: "もう少し時間がかかっています…",
     verySlowHint: "まだ待っています。停止してやり直せます。",
     stopped: "停止しました",
+    timedOut: "完了する前にタイムアウトしました",
+    interrupted: "接続が切れたため途中で止まりました",
+    streamError: "回答を最後まで完了できませんでした",
     checkingSaved: "完了したか確認しています…",
     queueSend: "送信を予約",
     queuedLabel: "送信待ち",
@@ -137,7 +149,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     removeQueued: "外す",
     quote: "引用",
     quoteReply: "この回答を引用",
-    quotedPrefix: "引用:",
+    quotedPrefix: "引用：",
     removeQuote: "引用を外す",
     quoteTooLong: "引用とメッセージを合わせると長すぎます（最大 {max} 文字）。",
     announceStart: "Manut が回答しています",
@@ -163,6 +175,9 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     slowHint: "조금 더 걸리고 있어요…",
     verySlowHint: "계속 기다리고 있어요. 중지하고 다시 시도할 수 있어요.",
     stopped: "중지됨",
+    timedOut: "답변이 끝나기 전에 시간이 초과되었어요",
+    interrupted: "연결이 끊겨 중간에 멈췄어요",
+    streamError: "답변을 끝까지 완료하지 못했어요",
     checkingSaved: "완료되었는지 확인하는 중…",
     queueSend: "메시지 예약",
     queuedLabel: "대기 중",
@@ -197,6 +212,9 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     slowHint: "比平时多花了一点时间…",
     verySlowHint: "仍在等待，你可以停止后再重试。",
     stopped: "已停止",
+    timedOut: "回答完成前已超时",
+    interrupted: "连接中断，回答提前停止",
+    streamError: "未能完成这次回答",
     checkingSaved: "正在检查是否已完成…",
     queueSend: "加入待发队列",
     queuedLabel: "待发送",
@@ -222,4 +240,21 @@ export function liveAnswersLangOf(locale?: string | null): LiveAnswersLang {
 
 export function liveAnswersWordsFor(locale?: string | null): LiveAnswersWords {
   return LIVE_ANSWERS_WORDS[liveAnswersLangOf(locale)];
+}
+
+/** Maps a persisted incomplete `stopReason` (or terminal stream outcome) to its localized user-facing note, or null when complete. */
+export function stopReasonNoteFor(words: LiveAnswersWords, stopReason?: string | null): string | null {
+  switch (stopReason) {
+    case "stopped":
+      return words.stopped;
+    case "stream_timeout":
+      return words.timedOut;
+    case "cut":
+      return words.interrupted;
+    case "stream_error":
+    case "error":
+      return words.streamError;
+    default:
+      return null;
+  }
 }

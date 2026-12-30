@@ -259,6 +259,7 @@ export async function replyToTaskStream(
       return { ok: true, written: [], thread, outcome: "stopped", committed: false };
     }
     if (frame.error) {
+      if (frame.error === "chat_unavailable") return { ok: false, kind: "unknown", dropped: true };
       if (frame.error === "thread_not_found") return { ok: false, kind: "refused", why: "thread_gone" };
       if (frame.error === "thread_full" || frame.error === "chats_full" || frame.error === "chat_files_full") {
         return { ok: false, kind: "refused", why: frame.error };

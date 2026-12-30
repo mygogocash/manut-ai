@@ -13,6 +13,7 @@
 // - 1-tap & 1-click Quote-to-Reply (excerpt, selection, chip, > serialization, 8000-char limit, blocks AskCard/alerts)
 // - CloudChatPage live streaming, Stop, Continue/Try again, dropped-stream reconciliation, Quote, Escape
 // - 5-locale parity (en, th, ja, ko, zh) with plain Thai copy rules
+import { maskSecrets } from "@manut/mask-secrets";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import chatCss from "../src/chat/chat.css?raw";
@@ -26,6 +27,7 @@ import {
   LIVE_ANSWERS_WORDS,
   ManutThread,
   STOP_GRACE_MS,
+  stopReasonNoteFor,
   type ChatSendStreamOutcome,
   type ChatStopResult,
   type ChatStreamCallbacks,
@@ -37,7 +39,7 @@ import {
   type CompanionApi,
   type WebAnswer,
 } from "../src";
-import { readCompanionDraft } from "../src/cloud/companion";
+import { openCompanion, readCompanionDraft, sendToCompanionStream } from "../src/cloud/companion";
 import type { Ask, NeedsRead } from "../src/cloud/needs";
 import { Composer } from "../src/chat/Composer";
 import { ChatPage } from "../src/frame/ChatPage";
@@ -64,36 +66,55 @@ const EMPTY_NEEDS: NeedsRead = {
 interface StreamHarness {
   readonly requestId: string;
   readonly text: string;
+  readonly file: { name: string; text: string } | undefined;
   readonly signal: AbortSignal | undefined;
-  emitStart(opts?: { model?: string; seenAt?: string }): void;
+  emitStart(opts?: { requestId?: string; model?: string; seenAt?: string }): void;
   emitDelta(text: string): void;
   finish(outcome: ChatSendStreamOutcome): void;
 }
 
+type TestMessage = {
+  id: string;
+  from: "owner" | "buddy";
+  text: string;
+  at: string;
+  model?: string;
+  seenAt?: string;
+  stopReason?: string;
+};
+
 function makeStreamingApi(opts: {
-  initialMessages?: Array<{ id: string; from: "owner" | "buddy"; text: string; at: string; model?: string; seenAt?: string }>;
+  initialMessages?: TestMessage[];
   stopResult?: ChatStopResult | (() => Promise<ChatStopResult>);
-  onThreadRead?: () => Array<{ id: string; from: "owner" | "buddy"; text: string; at: string; model?: string; seenAt?: string }>;
+  onThreadRead?: () => TestMessage[] | Promise<WebAnswer>;
+  onCompanionRead?: () => Promise<WebAnswer>;
 } = {}) {
   const streams: StreamHarness[] = [];
   const stops: Array<{ shop: string; requestId: string }> = [];
-  const threadMessages = opts.initialMessages ?? [
+  const threadMessages: TestMessage[] = opts.initialMessages ?? [
     { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000), seenAt: iso(NOW - 119_000) },
     { id: "m2", from: "buddy", text: "Hi there. Here is the summary for today.", at: iso(NOW - 60_000), model: "alpha-model-4" },
   ];
   let threadReadCount = 0;
 
   const api: CompanionApi & { passOn: (input: { shop: string; requestId: string; note: string }) => Promise<WebAnswer> } = {
-    companion: vi.fn(async (): Promise<WebAnswer> => ({
-      status: 200,
-      body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true },
-    })),
-    thread: vi.fn(async (): Promise<WebAnswer> => {
-      threadReadCount += 1;
-      const msgs = opts.onThreadRead ? opts.onThreadRead() : threadMessages;
+    companion: vi.fn(async (): Promise<WebAnswer> => {
+      if (opts.onCompanionRead) return opts.onCompanionRead();
       return {
         status: 200,
-        body: { thread: { id: "cht-1", segment: 1 }, messages: msgs, next: null },
+        body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true },
+      };
+    }),
+    thread: vi.fn(async (): Promise<WebAnswer> => {
+      threadReadCount += 1;
+      if (opts.onThreadRead) {
+        const res = opts.onThreadRead();
+        if (res instanceof Promise) return res;
+        return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: res, next: null } };
+      }
+      return {
+        status: 200,
+        body: { thread: { id: "cht-1", segment: 1 }, messages: threadMessages, next: null },
       };
     }),
     send: vi.fn(async (): Promise<WebAnswer> => ({ status: 500, body: {} })),
@@ -115,9 +136,10 @@ function makeStreamingApi(opts: {
         streams.push({
           requestId: callbacks.requestId,
           text: input.text,
+          file: input.file,
           signal: callbacks.signal,
-          emitStart: ({ model = "alpha-model-4", seenAt = iso(NOW) } = {}) => {
-            callbacks.onStart?.({ type: "start", requestId: callbacks.requestId, model, seenAt });
+          emitStart: ({ requestId = callbacks.requestId, model = "alpha-model-4", seenAt = iso(NOW) } = {}) => {
+            callbacks.onStart?.({ type: "start", requestId, model, seenAt });
           },
           emitDelta: (delta) => {
             callbacks.onDelta?.(delta);
@@ -627,15 +649,14 @@ describe("1-tap & 1-click Quote-to-Reply", () => {
 
     // Selection inside AskCard MUST NOT surface floating Quote button
     const askTextNode = screen.getByTestId("companion-ask").querySelector("p")?.firstChild;
-    if (askTextNode) {
-      const range = document.createRange();
-      range.selectNodeContents(askTextNode);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-      fireEvent(document, new Event("selectionchange"));
-      expect(screen.queryByTestId("floating-quote-btn")).toBeNull();
-    }
+    expect(askTextNode).toBeTruthy();
+    const range = document.createRange();
+    range.selectNodeContents(askTextNode!);
+    const sel0 = window.getSelection();
+    sel0?.removeAllRanges();
+    sel0?.addRange(range);
+    fireEvent(document, new Event("selectionchange"));
+    expect(screen.queryByTestId("floating-quote-btn")).toBeNull();
 
     // Selection inside assistant reply surfaces floating Quote button; clicking applies exact selection
     const replyEl = document.querySelector('article.pf-reply[data-message="cht-1/m4"] p.pf-text');
@@ -904,5 +925,864 @@ describe("5-locale parity & plain Thai rules for LIVE_ANSWERS_WORDS", () => {
       if (key === "lang") continue;
       expect(val, `th.${key}`).not.toMatch(/ครับ|ค่ะ|คะ/);
     }
+    expect(LIVE_ANSWERS_WORDS.ja.quotedPrefix).toBe("引用：");
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "stopped")).toBe(LIVE_ANSWERS_WORDS.en.stopped);
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "stream_timeout")).toBe(LIVE_ANSWERS_WORDS.en.timedOut);
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "cut")).toBe(LIVE_ANSWERS_WORDS.en.interrupted);
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "stream_error")).toBe(LIVE_ANSWERS_WORDS.en.streamError);
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "error")).toBe(LIVE_ANSWERS_WORDS.en.streamError);
+    expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "end_turn")).toBeNull();
+  });
+});
+
+describe("Review-fix regressions: requestId continuity, sign-out & leave aborts, stopReason parity, CloudChatPage scroll-follow, Continue guards & polish", () => {
+  it("reuses the exact same requestId across 401 session_ended reopen retry and syncs onStart requestId for Stop in ManutThread & CloudChatPage", async () => {
+    const seenRequestIds: string[] = [];
+    const reopen = vi.fn(async () => ({ ok: true }));
+    let attempt = 0;
+    const retryApi: CompanionApi = {
+      companion: vi.fn(async () => ({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } })),
+      thread: vi.fn(async () => ({ status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: [], next: null } })),
+      send: vi.fn(async () => ({ status: 500, body: {} })),
+      reopen,
+      sendStream: vi.fn(async (_input, cb): Promise<ChatSendStreamOutcome> => {
+        attempt += 1;
+        seenRequestIds.push(cb.requestId);
+        if (attempt === 1) {
+          return { kind: "json", status: 401, body: { error: "session_ended" } };
+        }
+        return {
+          kind: "stream_done",
+          frame: {
+            type: "done",
+            outcome: "done",
+            committed: true,
+            model: "alpha-4",
+            thread: { id: "cht-1", segment: 1 },
+            message: { id: "m1", from: "owner", text: "Retry me", at: iso(NOW) },
+            answer: { id: "m2", from: "buddy", text: "Reopened and saved.", at: iso(NOW + 100) },
+            costSatang: 1,
+          },
+        };
+      }),
+    };
+    const opened = await openCompanion(retryApi, WS_A.id);
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+
+    const sent = await sendToCompanionStream(retryApi, WS_A.id, "Retry me", opened.value, { requestId: "req_reopen_same_id_1234" });
+    expect(sent.ok).toBe(true);
+    expect(reopen).toHaveBeenCalledTimes(1);
+    expect(seenRequestIds).toEqual(["req_reopen_same_id_1234", "req_reopen_same_id_1234"]);
+
+    // ManutThread: server onStart supplies an authoritative requestId -> Stop posts that exact requestId.
+    const { api, streams, stops } = makeStreamingApi({ stopResult: { ok: true, delivered: false } });
+    const view = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box, { target: { value: "Check server requestId" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    act(() => {
+      streams[0]!.emitStart({ requestId: "srv_synced_req_12345678" });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    expect(stops).toEqual([{ shop: WS_A.id, requestId: "srv_synced_req_12345678" }]);
+    view.unmount();
+
+    // CloudChatPage: server onStart supplies requestId -> Stop posts that exact requestId.
+    const cloudStops: unknown[] = [];
+    const cloudStreams: Array<{ req: CloudStreamRequest }> = [];
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-sync") {
+          return { status: 200, body: { thread: { id: "cht-sync" }, messages: [], next: null } };
+        }
+        if (r.path === "/v1/web/chat/stop") {
+          cloudStops.push(r.body);
+          return { status: 200, body: { ok: true, delivered: false } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          req.signal?.addEventListener("abort", () => resolve({ kind: "stream_aborted" }), { once: true });
+          cloudStreams.push({ req });
+        }),
+    });
+    render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-sync"
+        title="Sync chat"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const cBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(cBox, { target: { value: "Cloud sync id" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    act(() => {
+      cloudStreams[0]!.req.onStart?.({ type: "start", requestId: "cloud_synced_req_98765432", model: "alpha-4", seenAt: iso(NOW) });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    expect(cloudStops).toEqual([{ shop: WS_A.id, requestId: "cloud_synced_req_98765432" }]);
+  });
+
+  it("aborts active streams immediately on cross-tab signed_out without calling /stop and ignores late deltas/commits", async () => {
+    const { api, streams, stops } = makeStreamingApi();
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box, { target: { value: "Private payroll" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    act(() => {
+      streams[0]!.emitStart({ model: "alpha-4" });
+      streams[0]!.emitDelta("Confidential draft...");
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-streaming").textContent).toContain("Confidential draft..."));
+
+    // Deliberate cross-tab sign-out fires mid-stream.
+    const sender = new BroadcastChannel("manut-web-session");
+    try {
+      act(() => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin
+        sender.postMessage("signed_out");
+      });
+      await waitFor(() => expect(streams[0]!.signal?.aborted).toBe(true));
+    } finally {
+      sender.close();
+    }
+
+    // Zero /v1/web/chat/stop calls, activeTurn cleared immediately, and late deltas/commits never render.
+    expect(stops).toHaveLength(0);
+    expect(screen.queryByTestId("companion-streaming")).toBeNull();
+    expect(screen.queryByTestId("companion-outgoing")).toBeNull();
+
+    await act(async () => {
+      streams[0]!.emitDelta("Late leaked token");
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m9", from: "owner", text: "Private payroll", at: iso(NOW) },
+          answer: { id: "m10", from: "buddy", text: "Leaked committed answer", at: iso(NOW + 500) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(screen.queryByText(/Late leaked token/)).toBeNull();
+    expect(screen.queryByText(/Leaked committed answer/)).toBeNull();
+  });
+
+  it("aborts client AbortSignal on unmount and workspace/thread switch with 0 calls to /v1/web/chat/stop", async () => {
+    // 1. ManutThread workspace switch and unmount
+    const { api, streams, stops } = makeStreamingApi();
+    const view = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const boxA = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(boxA, { target: { value: "Stream in A" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(streams[0]!.signal?.aborted).toBe(false);
+
+    // Switch workspace WS_A -> WS_B aborts A's client reader without calling /stop
+    view.rerender(
+      <ManutThread s={appEn} api={api} shops={[WS_B]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    expect(streams[0]!.signal?.aborted).toBe(true);
+    expect(stops).toHaveLength(0);
+
+    const boxB = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(boxB, { target: { value: "Stream in B" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(streams[1]!.signal?.aborted).toBe(false);
+
+    // Unmount aborts B's client reader without calling /stop
+    view.unmount();
+    expect(streams[1]!.signal?.aborted).toBe(true);
+    expect(stops).toHaveLength(0);
+
+    // 2. CloudChatPage thread switch and unmount
+    const cloudStops: unknown[] = [];
+    const cloudSignals: Array<AbortSignal | undefined> = [];
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path.startsWith("/v1/web/chat/threads/")) {
+          const id = r.path.slice("/v1/web/chat/threads/".length);
+          return { status: 200, body: { thread: { id }, messages: [], next: null } };
+        }
+        if (r.path === "/v1/web/chat/stop") {
+          cloudStops.push(r.body);
+          return { status: 200, body: { ok: true, delivered: true } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          cloudSignals.push(req.signal);
+          req.signal?.addEventListener("abort", () => resolve({ kind: "stream_aborted" }), { once: true });
+        }),
+    });
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    const cloudView = render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-1"
+        title="One"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const cBox1 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(cBox1, { target: { value: "Cloud 1" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(cloudSignals[0]?.aborted).toBe(false);
+
+    // Switch thread -> aborts first reader, 0 /stop calls
+    cloudView.rerender(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-2"
+        title="Two"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    expect(cloudSignals[0]?.aborted).toBe(true);
+    expect(cloudStops).toHaveLength(0);
+
+    const cBox2 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(cBox2, { target: { value: "Cloud 2" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(cloudSignals[1]?.aborted).toBe(false);
+
+    // Unmount -> aborts second reader, 0 /stop calls
+    cloudView.unmount();
+    expect(cloudSignals[1]?.aborted).toBe(true);
+    expect(cloudStops).toHaveLength(0);
+  });
+
+  it("handles terminal stream_done chat_unavailable (reconciles via reload), committed error/timeout/cut outcomes, and persisted message.stopReason notes including empty stream_error in ManutThread & CloudChatPage", async () => {
+    // 1. Persisted stopReason notes on reload in ManutThread (non-empty + empty stream_error)
+    let savedForDrop = false;
+    const persisted: TestMessage[] = [
+      { id: "m1", from: "owner", text: "Q1", at: iso(NOW - 100_000) },
+      { id: "m2", from: "buddy", text: "Partial stopped reply", at: iso(NOW - 90_000), stopReason: "stopped" },
+      { id: "m3", from: "buddy", text: "Timed out partial", at: iso(NOW - 80_000), stopReason: "stream_timeout" },
+      { id: "m4", from: "buddy", text: "Cut partial", at: iso(NOW - 70_000), stopReason: "cut" },
+      { id: "m5", from: "buddy", text: "", at: iso(NOW - 60_000), stopReason: "stream_error" },
+    ];
+    const { api, streams } = makeStreamingApi({
+      onThreadRead: () =>
+        savedForDrop
+          ? [
+              ...persisted,
+              { id: "m6", from: "owner", text: "Commit uncertain", at: iso(NOW) },
+              { id: "m7", from: "buddy", text: "Saved despite chat_unavailable!", at: iso(NOW + 100) },
+            ]
+          : persisted,
+    });
+    const view = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // Verify all 4 persisted stopReason notes rendered cleanly
+    const notes = screen.getAllByTestId("companion-stop-reason");
+    expect(notes.map((n) => n.textContent)).toEqual([
+      LIVE_ANSWERS_WORDS.en.stopped,
+      LIVE_ANSWERS_WORDS.en.timedOut,
+      LIVE_ANSWERS_WORDS.en.interrupted,
+      LIVE_ANSWERS_WORDS.en.streamError,
+    ]);
+    // Empty-text stream_error bubble shows ONLY the note (no empty pf-text paragraph, no Copy/Quote buttons)
+    const emptyErrBubble = document.querySelector('article[data-message="cht-1/m5"]');
+    expect(emptyErrBubble).toBeTruthy();
+    expect(emptyErrBubble?.querySelector(".pf-text")).toBeNull();
+    expect(emptyErrBubble?.querySelector('[data-testid="reply-quote"]')).toBeNull();
+    expect(emptyErrBubble?.querySelector('[data-testid="reply-copy"]')).toBeNull();
+
+    // 2. stream_done committed:false + error:"chat_unavailable" triggers reload reconciliation (no double-send prompt)
+    savedForDrop = true;
+    fireEvent.change(box, { target: { value: "Commit uncertain" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "error",
+          committed: false,
+          model: "alpha-4",
+          error: "chat_unavailable",
+          costSatang: 0,
+        },
+      });
+    });
+    expect(await screen.findByText("Saved despite chat_unavailable!")).toBeTruthy();
+    expect(screen.queryByTestId("companion-receipt")).toBeNull();
+
+    // 3. Committed outcome: "error" announces announceFailed (NOT announceDone) and shows streamError + Continue/Try again
+    fireEvent.change(box, { target: { value: "Upstream fails mid-stream" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "error",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m8", from: "owner", text: "Upstream fails mid-stream", at: iso(NOW + 200) },
+          answer: { id: "m9", from: "buddy", text: "Partial before upstream fail", at: iso(NOW + 300), stopReason: "stream_error" },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(screen.getByTestId("companion-announce").textContent).toBe(LIVE_ANSWERS_WORDS.en.announceFailed);
+    expect(screen.getByTestId("companion-stopped-label").textContent).toBe(LIVE_ANSWERS_WORDS.en.streamError);
+    expect(screen.getByTestId("companion-continue")).toBeTruthy();
+    expect(screen.getByTestId("companion-try-again")).toBeTruthy();
+    view.unmount();
+
+    // 4. Same verification in CloudChatPage: persisted stopReasons + chat_unavailable drop reconcile + committed error outcome
+    let cloudSaved = false;
+    const cloudPersisted: TestMessage[] = [
+      { id: "c1", from: "buddy", text: "Cloud cut text", at: iso(NOW - 50_000), stopReason: "cut" },
+      { id: "c2", from: "buddy", text: "", at: iso(NOW - 40_000), stopReason: "stream_error" },
+    ];
+    const cloudStreams: Array<{ finish: (r: CloudStreamReply) => void }> = [];
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-parity") {
+          const msgs = cloudSaved
+            ? [
+                ...cloudPersisted,
+                { id: "c3", from: "owner", text: "Cloud uncertain", at: iso(NOW) },
+                { id: "c4", from: "buddy", text: "Cloud answer landed!", at: iso(NOW + 50) },
+              ]
+            : cloudPersisted;
+          return { status: 200, body: { thread: { id: "cht-parity" }, messages: msgs, next: null } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          cloudStreams.push({ finish: resolve });
+        }),
+    });
+    render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-parity"
+        title="Parity chat"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const cloudNotes = await screen.findAllByTestId("cloud-chat-stop-reason");
+    expect(cloudNotes.map((n) => n.textContent)).toEqual([
+      LIVE_ANSWERS_WORDS.en.interrupted,
+      LIVE_ANSWERS_WORDS.en.streamError,
+    ]);
+    const emptyCloudBubble = document.querySelector('article[data-message="c2"]');
+    expect(emptyCloudBubble?.querySelector(".pf-text")).toBeNull();
+    expect(emptyCloudBubble?.querySelector('[data-testid="reply-quote"]')).toBeNull();
+
+    const cBox = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    cloudSaved = true;
+    fireEvent.change(cBox, { target: { value: "Cloud uncertain" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await act(async () => {
+      cloudStreams[0]!.finish({
+        kind: "stream_done",
+        frame: { type: "done", outcome: "error", committed: false, model: "alpha-4", error: "chat_unavailable", costSatang: 0 },
+      });
+    });
+    expect(await screen.findByText("Cloud answer landed!")).toBeTruthy();
+    expect(screen.queryByTestId("cloud-reply-error")).toBeNull();
+
+    fireEvent.change(cBox, { target: { value: "Cloud timeout" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await act(async () => {
+      cloudStreams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "stream_timeout",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-parity" },
+          message: { id: "c5", from: "owner", text: "Cloud timeout", at: iso(NOW + 200) },
+          answer: { id: "c6", from: "buddy", text: "Partial before timeout", at: iso(NOW + 300), stopReason: "stream_timeout" },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(screen.getByTestId("cloud-chat-announce").textContent).toBe(LIVE_ANSWERS_WORDS.en.announceFailed);
+    expect(screen.getByTestId("cloud-chat-stopped-label").textContent).toBe(LIVE_ANSWERS_WORDS.en.timedOut);
+  });
+
+  it("follows scroll in CloudChatPage when at bottom, never yanks scrolled-up readers, and jumps to bottom on JumpToBottomButton click", async () => {
+    const cloudStreams: Array<{ emitDelta: (t: string) => void; finish: (r: CloudStreamReply) => void }> = [];
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-scroll") {
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cht-scroll" },
+              messages: [{ id: "m1", from: "buddy", text: "Start", at: iso(NOW - 10_000) }],
+              next: null,
+            },
+          };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          cloudStreams.push({
+            emitDelta: (t) => req.onDelta?.(t),
+            finish: resolve,
+          });
+        }),
+    });
+
+    render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-scroll"
+        title="Scroll chat"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+
+    const scroller = await screen.findByTestId<HTMLDivElement>("cloud-chat-scroll");
+    await screen.findByText("Start");
+
+    let scrollHeightVal = 1200;
+    Object.defineProperty(scroller, "scrollHeight", { get: () => scrollHeightVal, configurable: true });
+    Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+
+    // Start streaming while at bottom -> user scrolls up away from bottom (dist = 600 > 160).
+    const box = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box, { target: { value: "Stream long" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+    const jumpBtn = screen.getByTestId("chat-jump-bottom");
+    expect(jumpBtn).toBeTruthy();
+
+    // New streaming content arrives while scrolled up: scrollTop MUST NOT be yanked to scrollHeight!
+    scrollHeightVal = 1500;
+    act(() => {
+      cloudStreams[0]!.emitDelta("More streamed words...");
+    });
+    await waitFor(() => expect(screen.getByTestId("cloud-chat-streaming").textContent).toContain("More streamed words..."));
+    expect(scroller.scrollTop).toBe(200);
+
+    // Clicking JumpToBottomButton snaps to bottom and hides the button.
+    fireEvent.click(jumpBtn);
+    expect(scroller.scrollTop).toBe(1500);
+    expect(screen.queryByTestId("chat-jump-bottom")).toBeNull();
+  });
+
+  it("guards uncommitted Continue against concurrent clicks, fresh composer sends, and 401 session_ended during reconcile", async () => {
+    let resolveCompanion: ((ans: WebAnswer) => void) | null = null;
+    let companionCalls = 0;
+    const onSessionEnded = vi.fn();
+    const { api, streams } = makeStreamingApi({
+      stopResult: { ok: true, delivered: false },
+      onCompanionRead: () => {
+        companionCalls += 1;
+        if (companionCalls === 1) {
+          return Promise.resolve({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } });
+        }
+        return new Promise<WebAnswer>((resolve) => {
+          resolveCompanion = resolve;
+        });
+      },
+    });
+    render(
+      <ManutThread
+        s={appEn}
+        api={api}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        onSessionEnded={onSessionEnded}
+        now={NOW}
+      />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // 1. Stop mid-stream with uncommitted partial -> double-click Continue while reconcile is pending -> only 1 reconcile, then fresh send supersedes Continue!
+    fireEvent.change(box, { target: { value: "First turn" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    act(() => {
+      streams[0]!.emitStart();
+      streams[0]!.emitDelta("Half answer");
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-streaming").textContent).toContain("Half answer"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    const contBtn = await screen.findByTestId<HTMLButtonElement>("companion-continue");
+    fireEvent.click(contBtn);
+    expect(contBtn.disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("companion-try-again").disabled).toBe(true);
+    fireEvent.click(contBtn); // second rapid click ignored
+    expect(companionCalls).toBe(2);
+
+    // User sends a fresh message while Continue's reconcile is still pending.
+    fireEvent.change(box, { target: { value: "New fresh question" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(api.sendStream).toHaveBeenCalledTimes(2);
+    expect(streams[1]!.text).toBe("New fresh question");
+
+    // Resolving stale reconcile MUST bail out cleanly without sending continuePrompt!
+    await act(async () => {
+      resolveCompanion?.({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(api.sendStream).toHaveBeenCalledTimes(2);
+
+    // 2. Stop Turn 2 uncommitted -> click Continue -> reconcile returns 401 session_ended -> calls onSessionEnded and does NOT send continuePrompt!
+    act(() => {
+      streams[1]!.emitStart();
+      streams[1]!.emitDelta("Second partial");
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-streaming").textContent).toContain("Second partial"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    fireEvent.click(await screen.findByTestId("companion-continue"));
+    await act(async () => {
+      resolveCompanion?.({ status: 401, body: { error: "session_ended" } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onSessionEnded).toHaveBeenCalledTimes(1);
+    expect(api.sendStream).toHaveBeenCalledTimes(2);
+    cleanup();
+
+    // 3. CloudChatPage uncommitted Continue guard: double-click disabled during reconcile, fresh send cancels Continue
+    let resolveCloudReconcile: ((r: CloudReply) => void) | null = null;
+    let cloudReads = 0;
+    const cloudStreams: Array<{ emitStart: () => void; emitDelta: (t: string) => void; text: string }> = [];
+    const cloudClientGuarded = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-cont") {
+          cloudReads += 1;
+          if (cloudReads === 1) {
+            return { status: 200, body: { thread: { id: "cht-cont" }, messages: [], next: null } };
+          }
+          return new Promise<CloudReply>((resolve) => {
+            resolveCloudReconcile = resolve;
+          });
+        }
+        if (r.path === "/v1/web/chat/stop") {
+          return { status: 200, body: { ok: true, delivered: false } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          req.signal?.addEventListener("abort", () => resolve({ kind: "stream_aborted" }), { once: true });
+          const bodyObj = req.body as { text?: string };
+          cloudStreams.push({
+            text: bodyObj.text ?? "",
+            emitStart: () => req.onStart?.({ type: "start", requestId: req.requestId, model: "alpha-4", seenAt: iso(NOW) }),
+            emitDelta: (t) => req.onDelta?.(t),
+          });
+        }),
+    });
+    render(
+      <CloudChatPage
+        client={cloudClientGuarded}
+        workspace={WS_A}
+        thread="cht-cont"
+        title="Continue guard"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const cBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(cBox, { target: { value: "Cloud first" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    act(() => {
+      cloudStreams[0]!.emitStart();
+      cloudStreams[0]!.emitDelta("Cloud partial");
+    });
+    await waitFor(() => expect(screen.getByTestId("cloud-chat-streaming").textContent).toContain("Cloud partial"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+    });
+    const cloudCont = await screen.findByTestId<HTMLButtonElement>("cloud-chat-continue");
+    fireEvent.click(cloudCont);
+    expect(cloudCont.disabled).toBe(true);
+    fireEvent.click(cloudCont);
+    expect(cloudReads).toBe(2);
+
+    // Send fresh message while CloudChatPage Continue reconcile is pending -> stale reconcile must bail out!
+    fireEvent.change(cBox, { target: { value: "Cloud fresh" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(cloudStreams).toHaveLength(2);
+    expect(cloudStreams[1]!.text).toBe("Cloud fresh");
+    await act(async () => {
+      resolveCloudReconcile?.({ status: 200, body: { thread: { id: "cht-cont" }, messages: [], next: null } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(cloudStreams).toHaveLength(2);
+  });
+
+  it("covers polish fixes: .pc-stop-inline focus recovery, paste-only queued follow-up, editQueuedFollowUp exclusivity, and masked dropped-reconcile", async () => {
+    // 1. Composer .pc-stop-inline focus recovery when working transitions true -> false
+    const onStop = vi.fn();
+    const cView = render(
+      <Composer label="Message" sendLabel="Send" stopLabel="Stop" queueLabel="Queue" working={true} onStop={onStop} locked={false} send={vi.fn()} />,
+    );
+    const cBox = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    fireEvent.change(cBox, { target: { value: "Drafting next turn" } });
+    const inlineStop = screen.getByTestId<HTMLButtonElement>("phone-stop");
+    inlineStop.focus();
+    expect(document.activeElement).toBe(inlineStop);
+    cView.rerender(
+      <Composer label="Message" sendLabel="Send" stopLabel="Stop" queueLabel="Queue" working={false} onStop={onStop} locked={false} send={vi.fn()} />,
+    );
+    expect(document.activeElement).toBe(cBox);
+    cView.unmount();
+
+    // 2. Paste-only queued follow-up dispatches non-empty text + file, and masked dropped-reconcile matches maskSecrets(text)
+    const syntheticToken = ["sk", "ant", "api03", "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"].join("-");
+    const secretText = `Check ${syntheticToken} please`;
+    const maskedOwner = maskSecrets(secretText);
+    expect(maskedOwner).not.toBe(secretText);
+    let serverReturnedMasked = false;
+    const { api, streams } = makeStreamingApi({
+      onThreadRead: () =>
+        serverReturnedMasked
+          ? [
+              { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+              { id: "m2", from: "buddy", text: "Hi there.", at: iso(NOW - 60_000) },
+              { id: "m3", from: "owner", text: maskedOwner, at: iso(NOW) },
+              { id: "m4", from: "buddy", text: "Masked message reconciled!", at: iso(NOW + 200) },
+            ]
+          : [
+              { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+              { id: "m2", from: "buddy", text: "Hi there.", at: iso(NOW - 60_000) },
+            ],
+    });
+    render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // Start Turn 1
+    fireEvent.change(box, { target: { value: "Turn 1" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+
+    // Paste a 1,600-char text with empty typed text -> collapses to paste chip -> click Queue ->
+    // Turn 1 completes cleanly -> Turn 2 auto-dispatches with non-empty text (NOT "") + file!
+    const longPaste = "A".repeat(1_600);
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? longPaste : ""),
+      },
+    });
+    expect(screen.getByTestId("composer-paste-chip")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("chat-send"));
+    expect(screen.getByTestId("companion-queued")).toBeTruthy();
+
+    await act(async () => {
+      streams[0]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m10", from: "owner", text: "Turn 1", at: iso(NOW) },
+          answer: { id: "m11", from: "buddy", text: "Done 1", at: iso(NOW + 100) },
+          costSatang: 1,
+        },
+      });
+    });
+    await waitFor(() => expect(api.sendStream).toHaveBeenCalledTimes(2));
+    expect(streams[1]!.text.trim().length).toBeGreaterThan(0);
+    expect(streams[1]!.file?.text).toBe(longPaste);
+
+    // While Turn 2 is running, attach a file + type text, queue it, then paste a long text creating a new chip,
+    // then click Edit on the queued item: restored file MUST clear the newly pasted chip so both never coexist.
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "rice,48\neggs,5" } });
+    fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: "prices.csv" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    expect(screen.getByTestId("chat-attached")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "Check prices" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    expect(screen.getByTestId("companion-queued")).toBeTruthy();
+
+    const secondPaste = "B".repeat(1_600);
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? secondPaste : ""),
+      },
+    });
+    expect(screen.getByTestId("composer-paste-chip")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("companion-queued-edit"));
+    expect(screen.queryByTestId("composer-paste-chip")).toBeNull();
+    expect(screen.getByTestId("chat-attached").textContent).toContain("prices.csv");
+    expect(box.value).toBe("Check prices");
+    // Remove restored attachment and clear draft before completing Turn 2
+    fireEvent.click(screen.getByTestId("chat-attached-remove"));
+    fireEvent.change(box, { target: { value: "" } });
+
+    // Complete Turn 2 cleanly
+    await act(async () => {
+      streams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m12", from: "owner", text: streams[1]!.text, at: iso(NOW + 200) },
+          answer: { id: "m13", from: "buddy", text: "Done 2", at: iso(NOW + 300) },
+          costSatang: 1,
+        },
+      });
+    });
+
+    // Masked dropped-reconcile in ManutThread: send secret text -> drop stream -> server stores masked owner text -> reconciles cleanly!
+    serverReturnedMasked = true;
+    fireEvent.change(box, { target: { value: secretText } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[2]!.finish({ kind: "stream_dropped" });
+    });
+    expect(await screen.findByText("Masked message reconciled!")).toBeTruthy();
+    expect(screen.queryByTestId("companion-unconfirmed-drop")).toBeNull();
+    cleanup();
+
+    // Masked dropped-reconcile in CloudChatPage: server stores maskSecrets(text) -> reconciles cleanly!
+    let cloudMaskedSaved = false;
+    const cloudMaskedStreams: Array<{ finish: (r: CloudStreamReply) => void }> = [];
+    const maskedCloudClient = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-masked") {
+          const msgs = cloudMaskedSaved
+            ? [
+                { id: "cm1", from: "owner", text: maskedOwner, at: iso(NOW) },
+                { id: "cm2", from: "buddy", text: "Cloud masked reconciled!", at: iso(NOW + 50) },
+              ]
+            : [];
+          return { status: 200, body: { thread: { id: "cht-masked" }, messages: msgs, next: null } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          cloudMaskedStreams.push({ finish: resolve });
+        }),
+    });
+    render(
+      <CloudChatPage
+        client={maskedCloudClient}
+        workspace={WS_A}
+        thread="cht-masked"
+        title="Masked chat"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` }}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const mcBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    cloudMaskedSaved = true;
+    fireEvent.change(mcBox, { target: { value: `  ${secretText}  ` } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await act(async () => {
+      cloudMaskedStreams[0]!.finish({ kind: "stream_dropped" });
+    });
+    expect(await screen.findByText("Cloud masked reconciled!")).toBeTruthy();
+    expect(screen.queryByTestId("cloud-reply-error")).toBeNull();
   });
 });

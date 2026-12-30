@@ -227,6 +227,8 @@ export function Composer({
   const box = useRef<HTMLTextAreaElement>(null);
   const primaryBtnRef = useRef<HTMLButtonElement>(null);
   const primaryFocusedRef = useRef(false);
+  const inlineStopBtnRef = useRef<HTMLButtonElement>(null);
+  const inlineStopFocusedRef = useRef(false);
   const placeCaret = useRef<number | null>(null);
   const hasDraft = text.trim() !== "" || pastedChips.length > 0 || hasFile;
   const ready = hasDraft && !locked;
@@ -234,6 +236,7 @@ export function Composer({
   const showInlineStop = working && Boolean(onStop) && hasDraft;
   const primaryDisabled = !morphToStop && !ready;
   const prevPrimaryDisabledRef = useRef(primaryDisabled);
+  const prevShowInlineStopRef = useRef(showInlineStop);
   const hosted = useVoiceHost() !== null;
   const voice = useMic({
     enabled: mic !== undefined && !mic.unsure,
@@ -354,6 +357,18 @@ export function Composer({
       box.current?.focus();
     }
   }, [primaryDisabled]);
+
+  // Restore keyboard focus to the textarea if the secondary inline Stop button unmounts while holding focus.
+  useLayoutEffect(() => {
+    const wasShown = prevShowInlineStopRef.current;
+    prevShowInlineStopRef.current = showInlineStop;
+    if (!wasShown || showInlineStop) return;
+    const active = document.activeElement;
+    if (inlineStopFocusedRef.current && (active === null || active === document.body || active === inlineStopBtnRef.current)) {
+      inlineStopFocusedRef.current = false;
+      box.current?.focus();
+    }
+  }, [showInlineStop]);
 
   // Call is asked for on this chat: dictation lets go of the one microphone first, keeping the words already in the box, so Call is not
   // refused as busy by the engine the box still held.
@@ -654,11 +669,18 @@ export function Composer({
       {voice.available && !mic?.off && <MicButton on={voice.on} onPress={voice.press} testId="chat-mic" />}
       {showInlineStop ? (
         <button
+          ref={inlineStopBtnRef}
           type="button"
           className="pc-stop-inline"
           aria-label={stopLabel ?? sendLabel}
           aria-busy={stopBusy || undefined}
           onClick={onStop}
+          onFocus={() => {
+            inlineStopFocusedRef.current = true;
+          }}
+          onBlur={(e) => {
+            if (e.relatedTarget instanceof Node) inlineStopFocusedRef.current = false;
+          }}
           data-testid="phone-stop"
         >
           <StopIcon />

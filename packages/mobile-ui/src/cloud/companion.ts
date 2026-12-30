@@ -505,7 +505,8 @@ export async function sendToCompanionStream(
     }
   };
 
-  let outcome = await runOnce(options.requestId ?? generateRequestId());
+  const requestId = options.requestId ?? generateRequestId();
+  let outcome = await runOnce(requestId);
   if (
     outcome !== null &&
     outcome.kind === "json" &&
@@ -519,7 +520,7 @@ export async function sendToCompanionStream(
     } catch {
       return { ok: false, why: "offline" };
     }
-    outcome = await runOnce(generateRequestId());
+    outcome = await runOnce(requestId);
   }
 
   if (outcome === null) return { ok: false, why: "offline" };
@@ -560,6 +561,11 @@ export async function sendToCompanionStream(
       return { ok: true, value: { ...pager, answer: null, outcome: "stopped", committed: false } };
     }
     if (frame.error) {
+      // A failed post-model commit (`chat_unavailable`) may already have persisted on the server: reconcile via reload
+      // instead of offering a retry that invites double-send.
+      if (frame.error === "chat_unavailable") {
+        return { ok: false, why: "offline", dropped: true };
+      }
       const why = refusalOf({ status: 503, body: { error: frame.error } });
       return { ok: false, why, retryable: !finalCompanionRefusal(why) };
     }
@@ -606,12 +612,19 @@ export async function reconcileDroppedCompanion(
   }
   const msgs = read.value.messages;
   const trimmedExpected = expectedOwnerText.trim();
+  const maskedExpected = maskSecrets(trimmedExpected).trim();
   for (let i = msgs.length - 1; i >= 0; i -= 1) {
     const msg = msgs[i]!;
     if (beforeKeys.has(msg.key)) continue;
     if (msg.from === "buddy") {
       const prev = i > 0 ? msgs[i - 1] : undefined;
-      if (prev && prev.from === "owner" && !beforeKeys.has(prev.key) && prev.text.trim() === trimmedExpected) {
+      const prevTrimmed = prev?.text.trim();
+      if (
+        prev &&
+        prev.from === "owner" &&
+        !beforeKeys.has(prev.key) &&
+        (prevTrimmed === trimmedExpected || prevTrimmed === maskedExpected)
+      ) {
         return { status: "landed", pager: read.value, answer: msg };
       }
     }

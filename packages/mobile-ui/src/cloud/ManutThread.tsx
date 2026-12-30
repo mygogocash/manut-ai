@@ -29,13 +29,13 @@ import { CloseIcon } from "../frame/icons";
 import type { AppStrings } from "../strings/app";
 import { composerSafetyWordsFor, type ComposerSafetyWords } from "../strings/composerSafety";
 import { fill } from "../strings/frame";
-import { liveAnswersWordsFor } from "../strings/liveAnswers";
+import { liveAnswersWordsFor, stopReasonNoteFor, type LiveAnswersWords } from "../strings/liveAnswers";
 import { useEscape } from "../useEscape";
 import { useCall, type Call } from "../voiceui/useCall";
 import { answeredWords, AskCard, askParts, langOf, NeedsNotices, type Tone } from "./AskCard";
 import { askId, outcomeSettles, type Outcome } from "./asks";
 import { threadWithBriefs, type Brief } from "./brief";
-import { coordinateStreamStop, generateRequestId, STOP_GRACE_MS } from "./chatStream";
+import { coordinateStreamStop, generateRequestId, REQUEST_ID_RE, STOP_GRACE_MS } from "./chatStream";
 import type { CloudAnswer, CloudClient, CloudResult, CloudWorkspace } from "./client";
 import { useCloudSession } from "./CloudAccount";
 import {
@@ -294,6 +294,7 @@ type ActiveTurn = {
   readonly phase: "sending" | "thinking" | "streaming" | "stopped" | "failed";
   readonly regenerating: boolean;
   readonly stopping: boolean;
+  readonly endOutcome?: "stopped" | "stream_timeout" | "cut" | "error";
   readonly seenAt: number | null;
   readonly model: string | null;
   readonly streamText: string;
@@ -316,7 +317,7 @@ type QueuedFollowUp = {
 
 type StreamControl = {
   readonly key: number;
-  readonly requestId: string;
+  requestId: string;
   readonly controller: AbortController;
   readonly coalescer: StreamCoalescer;
   userStopped: boolean;
@@ -335,6 +336,7 @@ type DroppedWatch = {
   readonly beforeKeys: ReadonlySet<string>;
   readonly since?: number;
   readonly ending: number;
+  readonly clearGen: number;
   reconciling: boolean;
 };
 
@@ -661,7 +663,11 @@ function Thread({
   const [droppedWatch, setDroppedWatch] = useState<DroppedWatch | null>(null);
   const droppedWatchRef = useRef<DroppedWatch | null>(null);
   droppedWatchRef.current = droppedWatch;
+  const [continuing, setContinuing] = useState(false);
+  const continuingRef = useRef(false);
   const streamControlRef = useRef<StreamControl | null>(null);
+  // Per-attempt token so two rapid taps cannot start concurrent sends and a superseded send cannot release a newer one.
+  const sendingNow = useRef<symbol | null>(null);
   const inFlightSendRef = useRef<{ key: number; text: string; hasFile: boolean; fromComposer: boolean } | null>(null);
   const restoredFromKeyRef = useRef<number | null>(null);
   const lastClearEpochRef = useRef(clearEpoch);
@@ -696,10 +702,25 @@ function Thread({
     writeCompanionDraft(scope, hasAttached || keepReattach ? { text, hadFile: true } : { text });
   }, []);
 
-  // Clear in-memory draft state, staged files, quote chip, queued follow-up, and collapsed paste chips immediately whenever a sign-out clear epoch fires.
+  // Clear in-memory draft state, active streams, staged files, quote chip, queued follow-up, and collapsed paste chips
+  // immediately whenever a deliberate sign-out clear epoch fires (aborting client reader without calling /v1/web/chat/stop).
   useEffect(() => {
     if (clearEpoch === lastClearEpochRef.current) return;
     lastClearEpochRef.current = clearEpoch;
+    const ctrl = streamControlRef.current;
+    if (ctrl) {
+      ctrl.settled = true;
+      ctrl.coalescer.cancel();
+      ctrl.stopCleanup?.();
+      ctrl.stopCleanup = null;
+      ctrl.controller.abort();
+      streamControlRef.current = null;
+    }
+    sendingNow.current = null;
+    continuingRef.current = false;
+    setContinuing(false);
+    setActiveTurn(null);
+    setPending([]);
     draftTextRef.current = "";
     fileRef.current = null;
     pastedCountRef.current = 0;
@@ -724,8 +745,6 @@ function Thread({
   const visibleNow = useRef(visible);
   visibleNow.current = visible;
   const mounted = useRef(true);
-  // Per-attempt token so two rapid taps cannot start concurrent sends and a superseded send cannot release a newer one.
-  const sendingNow = useRef<symbol | null>(null);
   // Counts each opening attempt so an older-page read or send from an earlier attempt never lands after a retry.
   const openSeq = useRef(0);
   const beforeReadRef = useRef(beforeRead);
@@ -886,14 +905,18 @@ function Thread({
       // If unmounting on workspace switch or navigation (NOT deliberate sign-out), restore any queued follow-up back into
       // this workspace's tab-only sessionStorage draft so returning restores it to the composer and never auto-sends it.
       persistQueuedOnUnmount();
-      // Leaving/unmounting MUST NOT call `/v1/web/chat/stop`: only clean up local coalescer & stop timers so the server
-      // continues up to 25s in waitUntil and saves cleanly.
+      // Leaving/unmounting MUST NOT call `/v1/web/chat/stop`: abort the client reader and clean up local timers/coalescer
+      // so the server may continue up to 25s in waitUntil and save while the browser releases the socket/webTail cleanly.
       const ctrl = streamControlRef.current;
       if (ctrl) {
+        ctrl.settled = true;
         ctrl.coalescer.cancel();
         ctrl.stopCleanup?.();
+        ctrl.stopCleanup = null;
+        ctrl.controller.abort();
         streamControlRef.current = null;
       }
+      continuingRef.current = false;
     };
   }, [persistQueuedOnUnmount]);
 
@@ -1207,11 +1230,18 @@ function Thread({
   // (ZERO "failed" banner over an answer that is actually saved on the server, and ZERO automatic second send).
   const checkDroppedTurn = useCallback(
     async (watch: DroppedWatch) => {
-      if (watch.reconciling || !mounted.current || shopIdRef.current !== watch.shopId) return;
+      if (watch.reconciling || !mounted.current || shopIdRef.current !== watch.shopId || watch.clearGen !== clearEpochRef.current) return;
       watch.reconciling = true;
       try {
         const res = await reconcileDroppedCompanion(api, watch.shopId, watch.text, watch.beforeKeys);
-        if (!mounted.current || shopIdRef.current !== watch.shopId || droppedWatchRef.current?.key !== watch.key) return;
+        if (
+          !mounted.current ||
+          shopIdRef.current !== watch.shopId ||
+          watch.clearGen !== clearEpochRef.current ||
+          droppedWatchRef.current?.key !== watch.key
+        ) {
+          return;
+        }
         if (res.status === "ended") {
           droppedWatchRef.current = null;
           setDroppedWatch(null);
@@ -1249,7 +1279,7 @@ function Thread({
         watch.reconciling = false;
       }
     },
-    [api, endSession, queueSave, s.companion],
+    [api, clearEpochRef, endSession, queueSave, s.companion],
   );
 
   useEffect(() => {
@@ -1513,17 +1543,23 @@ function Thread({
       }
       queuedFollowUpRef.current = null;
       setQueuedFollowUp(null);
-      // Dispatch on the next microtask after `sendingNow.current` has been cleared in `finally`.
+      // Dispatch on the next microtask after `sendingNow.current` has been cleared.
       queueMicrotask(() => {
-        if (!mounted.current || shopIdRef.current !== shopId || !liveRef.current || sessionEndedNow.current) {
+        if (
+          !mounted.current ||
+          shopIdRef.current !== shopId ||
+          !liveRef.current ||
+          sessionEndedNow.current ||
+          clearGen !== clearEpochRef.current
+        ) {
           queuedFollowUpRef.current = queued;
           setQueuedFollowUp(queued);
           restoreQueuedToComposer(clearGen);
           return;
         }
-        sendRef.current(queued.rawTyped, undefined, false, queued.pastedChips, {
+        sendRef.current(queued.text, undefined, false, queued.pastedChips, {
           explicitFile: queued.file,
-          explicitQuote: queued.quote,
+          explicitQuote: null,
           rawTypedOverride: queued.rawTyped,
         });
       });
@@ -1535,7 +1571,10 @@ function Thread({
       requestId,
       signal: controller.signal,
       onStart: (frame) => {
-        if (!mounted.current || streamControlRef.current?.key !== key) return;
+        if (!mounted.current || clearGen !== clearEpochRef.current || streamControlRef.current?.key !== key) return;
+        if (REQUEST_ID_RE.test(frame.requestId)) {
+          ctrl.requestId = frame.requestId;
+        }
         const parsedSeen = Date.parse(frame.seenAt);
         const seenAt = Number.isNaN(parsedSeen) ? null : parsedSeen;
         const safeModel = sanitizeModelName(frame.model);
@@ -1543,6 +1582,7 @@ function Thread({
           cur && cur.key === key
             ? {
                 ...cur,
+                requestId: ctrl.requestId,
                 phase: cur.phase === "streaming" ? "streaming" : "thinking",
                 seenAt,
                 model: safeModel ?? cur.model,
@@ -1551,7 +1591,7 @@ function Thread({
         );
       },
       onDelta: (deltaText) => {
-        if (!mounted.current || streamControlRef.current?.key !== key || !deltaText) return;
+        if (!mounted.current || clearGen !== clearEpochRef.current || streamControlRef.current?.key !== key || !deltaText) return;
         streamedRaw += deltaText;
         coalescer.push(streamedRaw);
       },
@@ -1562,7 +1602,7 @@ function Thread({
         ctrl.stopCleanup = null;
         coalescer.flushNow();
         if (streamControlRef.current?.key === key) streamControlRef.current = null;
-        if (!mounted.current) return;
+        if (!mounted.current || clearGen !== clearEpochRef.current) return;
         const stale = seq !== openSeq.current;
         if (inFlightSendRef.current?.key === key) inFlightSendRef.current = null;
 
@@ -1624,6 +1664,7 @@ function Thread({
             beforeKeys,
             ...(since === undefined ? {} : { since }),
             ending,
+            clearGen,
             reconciling: false,
           };
           droppedWatchRef.current = watch;
@@ -1756,14 +1797,16 @@ function Thread({
         // Always replace streamed words with the exact saved `answer` from the server via `mergeIntoPager`.
         mergeIntoPager(fresh, ended, stale);
 
-        if (outcome === "stopped" || outcome === "stream_timeout" || outcome === "cut") {
+        if (outcome === "stopped" || outcome === "stream_timeout" || outcome === "cut" || outcome === "error") {
+          const endOutcome = outcome;
           restoreQueuedToComposer(clearGen);
-          setAnnounce(liveWordsRef.current.announceStopped);
+          setAnnounce(endOutcome === "stopped" ? liveWordsRef.current.announceStopped : liveWordsRef.current.announceFailed);
           setActiveTurn((cur) =>
             cur && cur.key === key
               ? {
                   ...cur,
                   phase: "stopped",
+                  endOutcome,
                   stopping: false,
                   committed: true,
                   streamText: answer?.text ?? streamedRaw,
@@ -1822,24 +1865,84 @@ function Thread({
   );
 
   // Explicit user-initiated Continue after Stop: reconciles once if the stopped partial was aborted before a `done` receipt,
-  // then sends the localized continuation prompt (never auto-sent).
+  // guarded against concurrent clicks or a fresh composer send while reconciling, then sends the localized continuation prompt.
   const continueAfterStop = useCallback(async () => {
     const turn = activeTurnRef.current;
-    if (!turn || turn.phase !== "stopped" || !shopId || !live || sessionEndedNow.current || sendingNow.current !== null) return;
-    composerInput.current?.focus();
-    if (!turn.committed) {
-      const refreshed = await openCompanion(api, shopId, COMPANION_PAGE);
-      if (!mounted.current || shopIdRef.current !== shopId) return;
-      if (refreshed.ok) setPager(refreshed.value);
+    if (
+      continuingRef.current ||
+      !turn ||
+      turn.phase !== "stopped" ||
+      !shopId ||
+      !live ||
+      sessionEndedNow.current ||
+      sendingNow.current !== null
+    ) {
+      return;
     }
-    setActiveTurn(null);
-    sendRef.current(liveWordsRef.current.continuePrompt, undefined, false);
-  }, [api, live, shopId]);
+    const turnKey = turn.key;
+    const seq = openSeq.current;
+    const clearGen = clearEpochRef.current;
+    const since = beforeReadRef.current?.();
+    if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
+    const ending = endings.current;
+    composerInput.current?.focus();
+    continuingRef.current = true;
+    setContinuing(true);
+    try {
+      if (!turn.committed) {
+        const refreshed = await openCompanion(api, shopId, COMPANION_PAGE);
+        if (
+          !mounted.current ||
+          shopIdRef.current !== shopId ||
+          seq !== openSeq.current ||
+          clearGen !== clearEpochRef.current ||
+          activeTurnRef.current?.key !== turnKey ||
+          sendingNow.current !== null ||
+          sessionEndedNow.current ||
+          !liveRef.current
+        ) {
+          return;
+        }
+        if (!refreshed.ok) {
+          if (refreshed.why === "signed_out" || refreshed.why === "session_ended") {
+            endSession(refreshed.why);
+          } else if (refreshed.why === "owner_only") {
+            ownerOnly();
+          }
+          return;
+        }
+        if (!sessionEndedNow.current && ending === endings.current) {
+          const gen = since ?? 0;
+          const map = new Map<string, { erasure: number; ending: number }>();
+          for (const one of refreshed.value.messages) map.set(one.key, { erasure: gen, ending });
+          msgErasure.current = map;
+          queueSave(shopId, since);
+        }
+        setPager(refreshed.value);
+      }
+      if (
+        !mounted.current ||
+        shopIdRef.current !== shopId ||
+        clearGen !== clearEpochRef.current ||
+        activeTurnRef.current?.key !== turnKey ||
+        sendingNow.current !== null ||
+        sessionEndedNow.current ||
+        !liveRef.current
+      ) {
+        return;
+      }
+      setActiveTurn(null);
+      sendRef.current(liveWordsRef.current.continuePrompt, undefined, false);
+    } finally {
+      continuingRef.current = false;
+      if (mounted.current) setContinuing(false);
+    }
+  }, [api, live, shopId, clearEpochRef, endSession, ownerOnly, queueSave]);
 
   // Explicit Try again after Stop (shows honestly what the server stores on reload, with `regenerating: true`).
   const tryAgainAfterStop = useCallback(() => {
     const turn = activeTurnRef.current;
-    if (!turn || turn.phase !== "stopped" || !shopId || !live || sessionEndedNow.current || sendingNow.current !== null) return;
+    if (continuingRef.current || !turn || turn.phase !== "stopped" || !shopId || !live || sessionEndedNow.current || sendingNow.current !== null) return;
     composerInput.current?.focus();
     setActiveTurn(null);
     sendRef.current(turn.text, undefined, false, undefined, {
@@ -1856,16 +1959,21 @@ function Thread({
     queuedFollowUpRef.current = null;
     setQueuedFollowUp(null);
     draftTextRef.current = queued.rawTyped;
-    setRestoreDraft({ seq: ++restoreSeq.current, text: queued.rawTyped, force: true });
-    if (queued.file) {
+    // Keep restored file mutually exclusive with any newly pasted chips in the composer.
+    const restoringFile = queued.file !== null;
+    if (restoringFile) {
+      pastedCountRef.current = 0;
+      setPastedCount(0);
+      setAttachConflict(null);
       fileRef.current = queued.file;
       setFile(queued.file);
     }
+    setRestoreDraft({ seq: ++restoreSeq.current, text: queued.rawTyped, force: true, ...(restoringFile ? { clearPasted: true } : {}) });
     if (queued.quote) {
       quoteRef.current = queued.quote;
       setQuote(queued.quote);
     }
-    syncDraft(queued.rawTyped, queued.file !== null || pastedCountRef.current > 0, reattachNoteRef.current);
+    syncDraft(queued.rawTyped, restoringFile || pastedCountRef.current > 0, reattachNoteRef.current);
     composerInput.current?.focus();
   }, [syncDraft]);
 
@@ -2098,6 +2206,7 @@ function Thread({
                   <Bubble
                     s={s}
                     safetyWords={safetyWords}
+                    liveWords={liveWords}
                     quoteLabel={liveWords.quoteReply}
                     onQuote={shop && pager && !sessionOver ? attachQuote : undefined}
                     message={item.message}
@@ -2307,12 +2416,14 @@ function Thread({
                 </article>
               )}
               <div className="pc-turn-status" data-testid="companion-stopped-bar">
-                <p className="pc-turn-hint" data-testid="companion-stopped-label">{liveWords.stopped}</p>
+                <p className="pc-turn-hint" data-testid="companion-stopped-label">
+                  {stopReasonNoteFor(liveWords, activeTurn.endOutcome) ?? liveWords.stopped}
+                </p>
                 <div className="pc-turn-actions">
                   <button
                     type="button"
                     className="pc-turn-act"
-                    disabled={isTurnActive || !live || sessionOver}
+                    disabled={continuing || isTurnActive || !live || sessionOver}
                     onClick={() => void continueAfterStop()}
                     data-testid="companion-continue"
                   >
@@ -2321,7 +2432,7 @@ function Thread({
                   <button
                     type="button"
                     className="pc-turn-act"
-                    disabled={isTurnActive || !live || sessionOver}
+                    disabled={continuing || isTurnActive || !live || sessionOver}
                     onClick={tryAgainAfterStop}
                     data-testid="companion-try-again"
                   >
@@ -2540,6 +2651,7 @@ function FileLine({ s, name, chars }: { s: AppStrings; name: string; chars: numb
 function Bubble({
   s,
   safetyWords,
+  liveWords,
   quoteLabel,
   onQuote,
   message,
@@ -2549,6 +2661,7 @@ function Bubble({
 }: {
   s: AppStrings;
   safetyWords: ComposerSafetyWords;
+  liveWords: LiveAnswersWords;
   quoteLabel: string;
   onQuote?: ((quote: QuotedReply) => void) | undefined;
   message: CompanionMessage;
@@ -2569,6 +2682,8 @@ function Bubble({
       </article>
     );
   }
+  const hasText = message.text.trim() !== "";
+  const stopNote = !isOwner ? stopReasonNoteFor(liveWords, message.stopReason) : null;
   const text =
     !isOwner && hasRichMarkdown(message.text) ? (
       <ChatMarkdown text={message.text} words={DEFAULT_MD_WORDS} highlight={highlightCode} className="pf-text" />
@@ -2593,7 +2708,13 @@ function Bubble({
   return (
     <article className="pf-reply pc-bubbled" aria-label={`${s.shell.manut}, ${when}`} data-message={message.key} data-style="bubble">
       <div className="pc-bubble">
-        {text}
+        {hasText ? text : null}
+        {stopNote && (
+          <p className="pc-turn-hint" data-stop-reason={message.stopReason} data-testid="companion-stop-reason">
+            {stopNote}
+          </p>
+        )}
+        {!hasText && !stopNote ? text : null}
         {signed && (
           <button
             type="button"
@@ -2608,20 +2729,22 @@ function Bubble({
           </button>
         )}
       </div>
-      <div className="pc-msg-acts">
-        <CopyReplyButton text={message.text} />
-        {onQuote && (
-          <QuoteReplyButton messageKey={message.key} replyText={message.text} label={quoteLabel} onQuote={onQuote} />
-        )}
-        {message.model && (
-          <span className="pc-model">
-            <span className="k-vh">{fill(safetyWords.answeredByModel, { model: message.model })}</span>
-            <span aria-hidden="true" data-testid="companion-model">
-              {message.model}
+      {(hasText || message.model) && (
+        <div className="pc-msg-acts">
+          {hasText && <CopyReplyButton text={message.text} />}
+          {hasText && onQuote && (
+            <QuoteReplyButton messageKey={message.key} replyText={message.text} label={quoteLabel} onQuote={onQuote} />
+          )}
+          {message.model && (
+            <span className="pc-model">
+              <span className="k-vh">{fill(safetyWords.answeredByModel, { model: message.model })}</span>
+              <span aria-hidden="true" data-testid="companion-model">
+                {message.model}
+              </span>
             </span>
-          </span>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </article>
   );
 }

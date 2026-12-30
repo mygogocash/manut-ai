@@ -445,6 +445,7 @@
   overflow-wrap: anywhere;
 }
 .pc-model {
+  min-width: 0;
   color: var(--mut);
   font-size: var(--fs-12);
   line-height: 1.45;
@@ -541,6 +542,7 @@
 }
 .pc-queued-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 8px 6px 12px;
