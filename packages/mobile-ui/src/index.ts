@@ -4,6 +4,8 @@
 export { MobileHostProvider, useMobileHost, type HostHaptics, type MobileHost, type ShellStart, type WorkspaceChat, type WorkspaceChats, type YourMacProps } from "./host";
 export type { PinnedTab } from "./shell/model";
 export { FRAME_WORD_KEYS, fill, shellWordsOf, type FrameWordKey, type FrameWords, type MobileStrings, type MobileWords } from "./strings/frame";
+export { TEAM_HOME_LOCALES, TEAM_HOME_WORDS, teamHomeLangOf, teamHomeWordsFor, type TeamHomeLang, type TeamHomeWords } from "./strings/teamHome";
+export { DESK_SHEET_LOCALES, DESK_SHEET_WORDS, deskSheetLangOf, deskSheetWordsFor, type DeskSheetLang, type DeskSheetWords } from "./strings/deskSheet";
 export { attachEn, attachTh, editorWords, fileWords, machineManagementWords, macEn, plainWords, previewWords, simWords, type MacStrings, type PlainWords } from "./strings/mac";
 export { answerOf, ApprovalCard, approvalWords, CommandBox, NoteBanner, PlainFiles, QuestionCard, SettledAsk } from "./asks/AskCards";
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
