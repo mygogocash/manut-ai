@@ -1,36 +1,48 @@
 //! Linux freedesktop.org Secret Service D-Bus backend (`org.freedesktop.secrets`).
 //!
 //! Security invariants:
-//! - Connects strictly via `Connection::new_address` after validating that the
-//!   session bus address uses local Unix domain sockets only (never `tcp:`,
-//!   never `unixexec:`, never `autolaunch:`, never `dbus-launch`).
+//! - Connects strictly via `Channel::open_private` after validating that the
+//!   session bus address uses local Unix domain sockets only (never network,
+//!   process-spawning, or autolaunch transports).
 //! - Verifies filesystem socket ownership (`uid == geteuid()`) and socket file
-//!   type (`S_IFSOCK`, rejecting symlinks) before connecting.
-//! - Verifies `org.freedesktop.secrets` is owned by the current effective UID
-//!   via `org.freedesktop.DBus.GetConnectionUnixUser`.
+//!   type (`S_IFSOCK`, rejecting symlinks) before connecting, then enforces
+//!   kernel `SO_PEERCRED` (`cred.uid == geteuid()`, `cred.pid > 0`) on the
+//!   connected Unix socket fd **before** sending `org.freedesktop.DBus.Hello`.
+//! - Sends `org.freedesktop.DBus.Hello` explicitly under `DBUS_TIMEOUT` (5s),
+//!   resolves the unique owner of `org.freedesktop.secrets` via `GetNameOwner`,
+//!   verifies `GetConnectionUnixUser(&unique_owner) == geteuid()`, and pins all
+//!   subsequent Secret Service RPCs to that unique bus name.
+//! - Decodes `GetSecret` zero-copy directly from the `DBusMessage` via
+//!   `Get<'a> for &'a [u8]` (`dbus_message_iter_get_fixed_array`), validating
+//!   `parameters.is_empty()` and `1..=MAX_VALUE_BYTES` before allocating once
+//!   at exact capacity inside `Zeroizing<Vec<u8>>`.
+//! - Bounds `SearchItems` and `Attributes` decoding and classifies wire type
+//!   mismatches directly as `StoreError::Corrupt`.
 //! - Never writes plaintext fallback files to disk and never invokes
 //!   `org.freedesktop.Secret.Service.Unlock` (fail-closed on locked keyrings).
-//! - Applies a bounded 5-second timeout to every D-Bus RPC and wraps all
-//!   secret byte buffers in `Zeroizing<Vec<u8>>`.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::io::RawFd;
 use std::path::Path;
 use std::time::Duration;
 
 use dbus::Message;
-use dbus::arg::{Iter, IterAppend, RefArg, Variant};
-use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
+use dbus::arg::{ArgType, Iter, IterAppend, RefArg, Variant};
 use dbus::blocking::{BlockingSender, Connection};
+use dbus::channel::Channel;
+use dbus::strings::BusName;
 use zeroize::Zeroizing;
 
 use crate::StoreError;
+use crate::account::MAX_VALUE_BYTES;
 use crate::address::{
     UnixBusEndpoint, format_unix_path_address, validate_dbus_address, validate_socket_path,
 };
-use crate::protocol::{RawSecret, SecretServiceRpc};
+use crate::protocol::{MAX_OBJECT_PATH_LEN, MAX_SEARCH_ITEMS, RawSecret, SecretServiceRpc};
 
 /// Well-known D-Bus name of the freedesktop.org Secret Service daemon.
 const SECRET_SERVICE_BUS: &str = "org.freedesktop.secrets";
@@ -44,8 +56,9 @@ const IFACE_COLLECTION: &str = "org.freedesktop.Secret.Collection";
 const IFACE_ITEM: &str = "org.freedesktop.Secret.Item";
 const IFACE_SESSION: &str = "org.freedesktop.Secret.Session";
 const IFACE_PROMPT: &str = "org.freedesktop.Secret.Prompt";
+const IFACE_PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
-/// D-Bus daemon bus name, path, and interface for UID verification.
+/// D-Bus daemon bus name, path, and interface for registration and UID pinning.
 const DBUS_DAEMON_BUS: &str = "org.freedesktop.DBus";
 const DBUS_DAEMON_PATH: &str = "/org/freedesktop/DBus";
 const DBUS_DAEMON_IFACE: &str = "org.freedesktop.DBus";
@@ -55,15 +68,66 @@ const ERR_IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
 const ERR_NO_SUCH_OBJECT: &str = "org.freedesktop.Secret.Error.NoSuchObject";
 const ERR_NO_SESSION: &str = "org.freedesktop.Secret.Error.NoSession";
 
-/// Hard upper bound for every blocking D-Bus call so an unresponsive daemon
-/// never hangs the caller indefinitely.
+/// Hard upper bound for every blocking D-Bus RPC including `Hello`.
 const DBUS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Maximum number of attribute entries decoded from `Item.Attributes`.
+const MAX_ITEM_ATTRIBUTES: usize = 64;
+
+/// Maximum cumulative byte size of keys + values decoded from `Item.Attributes`.
+const MAX_ATTRIBUTE_TOTAL_BYTES: usize = 8 * 1024;
+
+/// Maximum allowed byte length of `Secret.content_type`.
+const MAX_CONTENT_TYPE_LEN: usize = 256;
 
 /// Returns the current process effective UID via POSIX `geteuid(2)`.
 fn current_euid() -> u32 {
     // SAFETY: `geteuid()` is a pure POSIX query with no pointers or invariants
     // that can fail.
     unsafe { libc::geteuid() }
+}
+
+/// Pure validation of kernel `SO_PEERCRED` values.
+fn verify_peer_cred_values(
+    pid: libc::pid_t,
+    uid: libc::uid_t,
+    expected_euid: u32,
+) -> Result<(), StoreError> {
+    if pid <= 0 || uid != expected_euid {
+        return Err(StoreError::PermissionDenied);
+    }
+    Ok(())
+}
+
+/// Verifies via kernel `SO_PEERCRED` that the connected Unix domain socket
+/// peer runs as the current effective UID (`expected_euid`), closing abstract-
+/// socket spoofing, ancestor-symlink tricks, and `lstat`-to-`connect` TOCTOU
+/// races before `Hello` or any Secret Service RPC is sent.
+fn verify_socket_peer_uid(fd: RawFd, expected_euid: u32) -> Result<(), StoreError> {
+    if fd < 0 {
+        return Err(StoreError::PermissionDenied);
+    }
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: u32::MAX,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `cred` is valid writable stack storage of `len` bytes for Linux
+    // `SO_PEERCRED`; `getsockopt` writes at most `len` bytes into `cred`.
+    let rc = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast::<libc::c_void>(),
+            &mut len,
+        )
+    };
+    if rc != 0 || (len as usize) != std::mem::size_of::<libc::ucred>() {
+        return Err(StoreError::PermissionDenied);
+    }
+    verify_peer_cred_values(cred.pid, cred.uid, expected_euid)
 }
 
 /// Validates a filesystem Unix domain socket path before connecting.
@@ -89,12 +153,24 @@ fn verify_unix_socket_path(path: &Path, euid: u32) -> Result<(), StoreError> {
 /// triggering `dbus-launch` / X11 autolaunch.
 pub(crate) fn resolve_session_bus_address(explicit: Option<&str>) -> Result<String, StoreError> {
     let euid = current_euid();
+    let dbus_env = std::env::var_os("DBUS_SESSION_BUS_ADDRESS");
+    let xdg_env = std::env::var_os("XDG_RUNTIME_DIR");
+    resolve_session_bus_address_from(explicit, dbus_env.as_deref(), xdg_env.as_deref(), euid)
+}
 
+/// Pure/injectable address resolution helper tested across `DBUS_SESSION_BUS_ADDRESS`
+/// and `$XDG_RUNTIME_DIR/bus` combinations without mutating process environment.
+fn resolve_session_bus_address_from(
+    explicit: Option<&str>,
+    dbus_env: Option<&OsStr>,
+    xdg_env: Option<&OsStr>,
+    euid: u32,
+) -> Result<String, StoreError> {
     if let Some(raw) = explicit {
         return validate_and_verify_address(raw, euid);
     }
 
-    if let Some(env_val) = std::env::var_os("DBUS_SESSION_BUS_ADDRESS") {
+    if let Some(env_val) = dbus_env {
         let raw = env_val.to_str().ok_or(StoreError::PermissionDenied)?;
         if raw.is_empty() {
             return Err(StoreError::Unavailable);
@@ -103,15 +179,21 @@ pub(crate) fn resolve_session_bus_address(explicit: Option<&str>) -> Result<Stri
     }
 
     // Fallback when DBUS_SESSION_BUS_ADDRESS is unset: check the standard
-    // systemd user bus at `$XDG_RUNTIME_DIR/bus` if the runtime directory is
-    // strictly private (0700) and owned by the current effective UID.
-    let Some(runtime_val) = std::env::var_os("XDG_RUNTIME_DIR") else {
+    // systemd user bus at `$XDG_RUNTIME_DIR/bus` only if the runtime directory
+    // is a non-symlink directory owned by `euid` with mode `0700` (no group or
+    // other permission bits).
+    let Some(runtime_val) = xdg_env else {
         return Err(StoreError::Unavailable);
     };
-    let runtime_str = runtime_val.to_str().ok_or(StoreError::PermissionDenied)?;
-    if runtime_str.is_empty() {
+    let runtime_raw = runtime_val.to_str().ok_or(StoreError::PermissionDenied)?;
+    if runtime_raw.is_empty() {
         return Err(StoreError::Unavailable);
     }
+    let runtime_str = if runtime_raw.len() > 1 {
+        runtime_raw.strip_suffix('/').unwrap_or(runtime_raw)
+    } else {
+        runtime_raw
+    };
     validate_socket_path(runtime_str)?;
 
     let runtime_path = Path::new(runtime_str);
@@ -150,6 +232,8 @@ fn validate_and_verify_address(raw: &str, euid: u32) -> Result<String, StoreErro
                 Err(other) => return Err(other),
             },
             UnixBusEndpoint::Abstract(_) => {
+                // Kernel `SO_PEERCRED` verification runs immediately after
+                // `Channel::open_private` and before `Hello`.
                 saw_abstract = true;
             }
         }
@@ -168,14 +252,17 @@ fn is_no_such_object(err: &dbus::Error) -> bool {
 /// Maps any `dbus::Error` strictly to a zero-payload [`StoreError`].
 fn map_dbus_error(err: &dbus::Error) -> StoreError {
     match err.name().unwrap_or("") {
-        ERR_IS_LOCKED => StoreError::Locked,
-        "org.freedesktop.DBus.Error.AccessDenied" | "org.freedesktop.DBus.Error.AuthFailed" => {
-            StoreError::PermissionDenied
+        ERR_IS_LOCKED | "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" => {
+            StoreError::Locked
         }
+        "org.freedesktop.DBus.Error.AccessDenied"
+        | "org.freedesktop.DBus.Error.AuthFailed"
+        | "org.freedesktop.DBus.Error.BadAddress" => StoreError::PermissionDenied,
         "org.freedesktop.DBus.Error.ServiceUnknown"
         | "org.freedesktop.DBus.Error.NameHasNoOwner"
         | "org.freedesktop.DBus.Error.FileNotFound"
         | "org.freedesktop.DBus.Error.NoServer"
+        | "org.freedesktop.DBus.Error.NotSupported"
         | "org.freedesktop.DBus.Error.Spawn.ExecFailed"
         | "org.freedesktop.DBus.Error.Spawn.ChildExited"
         | "org.freedesktop.DBus.Error.Spawn.ChildSignaled"
@@ -192,15 +279,227 @@ fn map_dbus_error(err: &dbus::Error) -> StoreError {
     }
 }
 
-/// Live Linux D-Bus client for `org.freedesktop.secrets`.
+/// Sends `org.freedesktop.DBus.Hello` explicitly under [`DBUS_TIMEOUT`] (5s)
+/// rather than relying on `libdbus`'s hardcoded 25-second `dbus_bus_register`
+/// default timeout.
+fn register_with_timeout(ch: &Channel) -> Result<(), StoreError> {
+    let msg = Message::new_method_call(
+        DBUS_DAEMON_BUS,
+        DBUS_DAEMON_PATH,
+        DBUS_DAEMON_IFACE,
+        "Hello",
+    )
+    .map_err(|_| StoreError::Io)?;
+    let reply = ch
+        .send_with_reply_and_block(msg, DBUS_TIMEOUT)
+        .map_err(|err| map_dbus_error(&err))?;
+
+    let mut iter = reply.iter_init();
+    let unique: &str = iter.get().ok_or(StoreError::Corrupt)?;
+    if iter.next() || !unique.starts_with(':') || unique.len() > 255 {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
+/// Resolves `GetNameOwner("org.freedesktop.secrets")` and verifies
+/// `GetConnectionUnixUser(&unique_owner) == euid`.
+fn resolve_pinned_secret_service_owner(conn: &Connection, euid: u32) -> Result<String, StoreError> {
+    let mut owner_msg = Message::new_method_call(
+        DBUS_DAEMON_BUS,
+        DBUS_DAEMON_PATH,
+        DBUS_DAEMON_IFACE,
+        "GetNameOwner",
+    )
+    .map_err(|_| StoreError::Io)?;
+    {
+        let mut ap = IterAppend::new(&mut owner_msg);
+        ap.append(SECRET_SERVICE_BUS);
+    }
+    let owner_reply = conn
+        .send_with_reply_and_block(owner_msg, DBUS_TIMEOUT)
+        .map_err(|err| map_dbus_error(&err))?;
+
+    let mut owner_iter = owner_reply.iter_init();
+    let unique_owner: &str = owner_iter.get().ok_or(StoreError::Corrupt)?;
+    if owner_iter.next()
+        || !unique_owner.starts_with(':')
+        || unique_owner.len() > 255
+        || BusName::new(unique_owner).is_err()
+    {
+        return Err(StoreError::Corrupt);
+    }
+    let pinned = unique_owner.to_owned();
+
+    let mut uid_msg = Message::new_method_call(
+        DBUS_DAEMON_BUS,
+        DBUS_DAEMON_PATH,
+        DBUS_DAEMON_IFACE,
+        "GetConnectionUnixUser",
+    )
+    .map_err(|_| StoreError::Io)?;
+    {
+        let mut ap = IterAppend::new(&mut uid_msg);
+        ap.append(pinned.as_str());
+    }
+    let uid_reply = conn
+        .send_with_reply_and_block(uid_msg, DBUS_TIMEOUT)
+        .map_err(|err| map_dbus_error(&err))?;
+
+    let mut uid_iter = uid_reply.iter_init();
+    let owner_uid: u32 = uid_iter.get().ok_or(StoreError::Corrupt)?;
+    if uid_iter.next() {
+        return Err(StoreError::Corrupt);
+    }
+    if owner_uid != euid {
+        return Err(StoreError::PermissionDenied);
+    }
+    Ok(pinned)
+}
+
+/// Decodes a `GetSecret` reply zero-copy via `Get<'a> for &'a [u8]`
+/// (`dbus_message_iter_get_fixed_array`), validating `parameters.is_empty()` and
+/// `1..=MAX_VALUE_BYTES` before allocating once at exact capacity inside
+/// `Zeroizing<Vec<u8>>`.
+fn decode_get_secret_reply(reply: &Message) -> Result<RawSecret, StoreError> {
+    let mut iter = reply.iter_init();
+    if &*iter.signature() != "(oayays)" {
+        return Err(StoreError::Corrupt);
+    }
+    let mut st = iter.recurse(ArgType::Struct).ok_or(StoreError::Corrupt)?;
+
+    let ret_session: dbus::Path<'_> = st.get().ok_or(StoreError::Corrupt)?;
+    if !st.next() {
+        return Err(StoreError::Corrupt);
+    }
+
+    let params: &[u8] = st.get().ok_or(StoreError::Corrupt)?;
+    if !st.next() {
+        return Err(StoreError::Corrupt);
+    }
+
+    let value: &[u8] = st.get().ok_or(StoreError::Corrupt)?;
+    if !st.next() {
+        return Err(StoreError::Corrupt);
+    }
+
+    let content_type: &str = st.get().ok_or(StoreError::Corrupt)?;
+    if st.next() || iter.next() {
+        return Err(StoreError::Corrupt);
+    }
+
+    if !params.is_empty() || content_type.len() > MAX_CONTENT_TYPE_LEN || value.is_empty() {
+        return Err(StoreError::Corrupt);
+    }
+    if value.len() > MAX_VALUE_BYTES {
+        return Err(StoreError::ValueTooLarge);
+    }
+
+    let mut value_buf = Zeroizing::new(Vec::with_capacity(value.len()));
+    value_buf.extend_from_slice(value);
+
+    Ok(RawSecret {
+        session: ret_session.to_string(),
+        parameters: Zeroizing::new(Vec::new()),
+        value: value_buf,
+        content_type: content_type.to_owned(),
+    })
+}
+
+/// Decodes `org.freedesktop.DBus.Properties.Get` returning a `bool` variant.
+fn decode_bool_property_reply(reply: &Message) -> Result<bool, StoreError> {
+    let mut iter = reply.iter_init();
+    let mut var = iter.recurse(ArgType::Variant).ok_or(StoreError::Corrupt)?;
+    let val: bool = var.get().ok_or(StoreError::Corrupt)?;
+    if var.next() || iter.next() {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(val)
+}
+
+/// Decodes `org.freedesktop.DBus.Properties.Get` returning a bounded `a{ss}`
+/// attribute map without allowing unbounded heap growth.
+fn decode_attributes_property_reply(
+    reply: &Message,
+) -> Result<BTreeMap<String, String>, StoreError> {
+    let mut iter = reply.iter_init();
+    let mut var = iter.recurse(ArgType::Variant).ok_or(StoreError::Corrupt)?;
+    if &*var.signature() != "a{ss}" {
+        return Err(StoreError::Corrupt);
+    }
+    let mut arr = var.recurse(ArgType::Array).ok_or(StoreError::Corrupt)?;
+    if var.next() || iter.next() {
+        return Err(StoreError::Corrupt);
+    }
+
+    let mut out = BTreeMap::new();
+    let mut total_bytes: usize = 0;
+    while arr.arg_type() != ArgType::Invalid {
+        if out.len() >= MAX_ITEM_ATTRIBUTES {
+            return Err(StoreError::Corrupt);
+        }
+        let mut entry = arr.recurse(ArgType::DictEntry).ok_or(StoreError::Corrupt)?;
+        let k: &str = entry.get().ok_or(StoreError::Corrupt)?;
+        if !entry.next() {
+            return Err(StoreError::Corrupt);
+        }
+        let v: &str = entry.get().ok_or(StoreError::Corrupt)?;
+        if entry.next() {
+            return Err(StoreError::Corrupt);
+        }
+        total_bytes = total_bytes
+            .checked_add(k.len())
+            .and_then(|n| n.checked_add(v.len()))
+            .ok_or(StoreError::Corrupt)?;
+        if total_bytes > MAX_ATTRIBUTE_TOTAL_BYTES {
+            return Err(StoreError::Corrupt);
+        }
+        out.insert(k.to_owned(), v.to_owned());
+        arr.next();
+    }
+    Ok(out)
+}
+
+/// Decodes `Collection.SearchItems` returning at most [`MAX_SEARCH_ITEMS`]
+/// bounded object paths.
+fn decode_search_items_reply(reply: &Message) -> Result<Vec<String>, StoreError> {
+    let mut iter = reply.iter_init();
+    if &*iter.signature() != "ao" {
+        return Err(StoreError::Corrupt);
+    }
+    let mut arr = iter.recurse(ArgType::Array).ok_or(StoreError::Corrupt)?;
+    if iter.next() {
+        return Err(StoreError::Corrupt);
+    }
+
+    let mut paths = Vec::new();
+    while arr.arg_type() != ArgType::Invalid {
+        if paths.len() >= MAX_SEARCH_ITEMS {
+            return Err(StoreError::Corrupt);
+        }
+        let p: dbus::Path<'_> = arr.get().ok_or(StoreError::Corrupt)?;
+        let s = p.to_string();
+        if s.len() > MAX_OBJECT_PATH_LEN {
+            return Err(StoreError::Corrupt);
+        }
+        paths.push(s);
+        arr.next();
+    }
+    Ok(paths)
+}
+
+/// Live Linux D-Bus client pinned to the verified unique bus name of
+/// `org.freedesktop.secrets`.
 pub(crate) struct DbusSecretService {
     conn: Connection,
+    owner: String,
 }
 
 impl DbusSecretService {
     pub(crate) fn connect(explicit_address: Option<&str>) -> Result<Self, StoreError> {
+        let euid = current_euid();
         let addr = resolve_session_bus_address(explicit_address)?;
-        let conn = Connection::new_address(&addr).map_err(|err| {
+        let mut ch = Channel::open_private(&addr).map_err(|err| {
             let mapped = map_dbus_error(&err);
             if mapped == StoreError::Io {
                 StoreError::Unavailable
@@ -208,23 +507,70 @@ impl DbusSecretService {
                 mapped
             }
         })?;
-        Ok(Self { conn })
+        if !ch.is_connected() {
+            return Err(StoreError::Unavailable);
+        }
+
+        // Verify kernel peer UID (`SO_PEERCRED`) on the connected Unix domain
+        // socket BEFORE sending `Hello` or any Secret Service RPC.
+        ch.set_watch_enabled(true);
+        let fd = ch.watch().fd;
+        ch.set_watch_enabled(false);
+        verify_socket_peer_uid(fd, euid)?;
+
+        register_with_timeout(&ch)?;
+        let conn = Connection::from(ch);
+        let owner = resolve_pinned_secret_service_owner(&conn, euid)?;
+        Ok(Self { conn, owner })
+    }
+
+    fn call_property_get(
+        &self,
+        object_path: &str,
+        iface: &str,
+        prop: &str,
+    ) -> Result<Option<Message>, StoreError> {
+        let path = dbus::Path::new(object_path).map_err(|_| StoreError::Corrupt)?;
+        let mut msg = Message::new_method_call(self.owner.as_str(), path, IFACE_PROPERTIES, "Get")
+            .map_err(|_| StoreError::Io)?;
+        {
+            let mut ap = IterAppend::new(&mut msg);
+            ap.append(iface);
+            ap.append(prop);
+        }
+        match self.conn.send_with_reply_and_block(msg, DBUS_TIMEOUT) {
+            Ok(reply) => Ok(Some(reply)),
+            Err(err) if is_no_such_object(&err) => Ok(None),
+            Err(err) => Err(map_dbus_error(&err)),
+        }
     }
 }
 
 impl SecretServiceRpc for DbusSecretService {
     fn verify_service_available(&self) -> Result<(), StoreError> {
-        let proxy = self
+        // Peer socket UID (`SO_PEERCRED`), unique bus owner (`GetNameOwner`),
+        // and daemon UID (`GetConnectionUnixUser`) were already verified and
+        // pinned during `connect()`; confirm the pinned owner is still alive.
+        let mut msg = Message::new_method_call(
+            DBUS_DAEMON_BUS,
+            DBUS_DAEMON_PATH,
+            DBUS_DAEMON_IFACE,
+            "GetConnectionUnixUser",
+        )
+        .map_err(|_| StoreError::Io)?;
+        {
+            let mut ap = IterAppend::new(&mut msg);
+            ap.append(self.owner.as_str());
+        }
+        let reply = self
             .conn
-            .with_proxy(DBUS_DAEMON_BUS, DBUS_DAEMON_PATH, DBUS_TIMEOUT);
-        let (owner_uid,): (u32,) = proxy
-            .method_call(
-                DBUS_DAEMON_IFACE,
-                "GetConnectionUnixUser",
-                (SECRET_SERVICE_BUS,),
-            )
+            .send_with_reply_and_block(msg, DBUS_TIMEOUT)
             .map_err(|err| map_dbus_error(&err))?;
-
+        let mut iter = reply.iter_init();
+        let owner_uid: u32 = iter.get().ok_or(StoreError::Corrupt)?;
+        if iter.next() {
+            return Err(StoreError::Corrupt);
+        }
         if owner_uid != current_euid() {
             return Err(StoreError::PermissionDenied);
         }
@@ -232,21 +578,35 @@ impl SecretServiceRpc for DbusSecretService {
     }
 
     fn read_default_collection(&self) -> Result<String, StoreError> {
-        let proxy = self
+        let mut msg = Message::new_method_call(
+            self.owner.as_str(),
+            SECRET_SERVICE_PATH,
+            IFACE_SERVICE,
+            "ReadAlias",
+        )
+        .map_err(|_| StoreError::Io)?;
+        {
+            let mut ap = IterAppend::new(&mut msg);
+            ap.append("default");
+        }
+        let reply = self
             .conn
-            .with_proxy(SECRET_SERVICE_BUS, SECRET_SERVICE_PATH, DBUS_TIMEOUT);
-        let (path,): (dbus::Path<'static>,) = proxy
-            .method_call(IFACE_SERVICE, "ReadAlias", ("default",))
+            .send_with_reply_and_block(msg, DBUS_TIMEOUT)
             .map_err(|err| map_dbus_error(&err))?;
+
+        let mut iter = reply.iter_init();
+        let path: dbus::Path<'_> = iter.get().ok_or(StoreError::Corrupt)?;
+        if iter.next() {
+            return Err(StoreError::Corrupt);
+        }
         Ok(path.to_string())
     }
 
     fn is_collection_locked(&self, collection: &str) -> Result<bool, StoreError> {
-        let path = dbus::Path::new(collection).map_err(|_| StoreError::Corrupt)?;
-        let proxy = self.conn.with_proxy(SECRET_SERVICE_BUS, path, DBUS_TIMEOUT);
-        proxy
-            .get::<bool>(IFACE_COLLECTION, "Locked")
-            .map_err(|err| map_dbus_error(&err))
+        let Some(reply) = self.call_property_get(collection, IFACE_COLLECTION, "Locked")? else {
+            return Err(StoreError::Unavailable);
+        };
+        decode_bool_property_reply(&reply)
     }
 
     fn search_collection(
@@ -255,36 +615,37 @@ impl SecretServiceRpc for DbusSecretService {
         attrs: &BTreeMap<String, String>,
     ) -> Result<Vec<String>, StoreError> {
         let path = dbus::Path::new(collection).map_err(|_| StoreError::Corrupt)?;
-        let proxy = self.conn.with_proxy(SECRET_SERVICE_BUS, path, DBUS_TIMEOUT);
-        let (paths,): (Vec<dbus::Path<'static>>,) = proxy
-            .method_call(IFACE_COLLECTION, "SearchItems", (attrs,))
+        let mut msg =
+            Message::new_method_call(self.owner.as_str(), path, IFACE_COLLECTION, "SearchItems")
+                .map_err(|_| StoreError::Io)?;
+        {
+            let mut ap = IterAppend::new(&mut msg);
+            ap.append(attrs);
+        }
+        let reply = self
+            .conn
+            .send_with_reply_and_block(msg, DBUS_TIMEOUT)
             .map_err(|err| map_dbus_error(&err))?;
-        Ok(paths.into_iter().map(|p| p.to_string()).collect())
+        decode_search_items_reply(&reply)
     }
 
     fn item_attributes(&self, item: &str) -> Result<Option<BTreeMap<String, String>>, StoreError> {
-        let path = dbus::Path::new(item).map_err(|_| StoreError::Corrupt)?;
-        let proxy = self.conn.with_proxy(SECRET_SERVICE_BUS, path, DBUS_TIMEOUT);
-        match proxy.get::<BTreeMap<String, String>>(IFACE_ITEM, "Attributes") {
-            Ok(attrs) => Ok(Some(attrs)),
-            Err(err) if is_no_such_object(&err) => Ok(None),
-            Err(err) => Err(map_dbus_error(&err)),
-        }
+        let Some(reply) = self.call_property_get(item, IFACE_ITEM, "Attributes")? else {
+            return Ok(None);
+        };
+        decode_attributes_property_reply(&reply).map(Some)
     }
 
     fn is_item_locked(&self, item: &str) -> Result<Option<bool>, StoreError> {
-        let path = dbus::Path::new(item).map_err(|_| StoreError::Corrupt)?;
-        let proxy = self.conn.with_proxy(SECRET_SERVICE_BUS, path, DBUS_TIMEOUT);
-        match proxy.get::<bool>(IFACE_ITEM, "Locked") {
-            Ok(locked) => Ok(Some(locked)),
-            Err(err) if is_no_such_object(&err) => Ok(None),
-            Err(err) => Err(map_dbus_error(&err)),
-        }
+        let Some(reply) = self.call_property_get(item, IFACE_ITEM, "Locked")? else {
+            return Ok(None);
+        };
+        decode_bool_property_reply(&reply).map(Some)
     }
 
     fn open_plain_session(&self) -> Result<String, StoreError> {
         let mut msg = Message::new_method_call(
-            SECRET_SERVICE_BUS,
+            self.owner.as_str(),
             SECRET_SERVICE_PATH,
             IFACE_SERVICE,
             "OpenSession",
@@ -301,11 +662,29 @@ impl SecretServiceRpc for DbusSecretService {
             .map_err(|err| map_dbus_error(&err))?;
 
         let mut iter = reply.iter_init();
-        let _output: Variant<Iter<'_>> = iter.get().ok_or(StoreError::Corrupt)?;
+        let mut out_var: Iter<'_> = iter.recurse(ArgType::Variant).ok_or(StoreError::Corrupt)?;
+        match out_var.arg_type() {
+            ArgType::String => {
+                let s: &str = out_var.get().ok_or(StoreError::Corrupt)?;
+                if !s.is_empty() || out_var.next() {
+                    return Err(StoreError::Corrupt);
+                }
+            }
+            ArgType::Array => {
+                let bytes: &[u8] = out_var.get().ok_or(StoreError::Corrupt)?;
+                if !bytes.is_empty() || out_var.next() {
+                    return Err(StoreError::Corrupt);
+                }
+            }
+            _ => return Err(StoreError::Corrupt),
+        }
         if !iter.next() {
             return Err(StoreError::Corrupt);
         }
         let session_path: dbus::Path<'_> = iter.get().ok_or(StoreError::Corrupt)?;
+        if iter.next() {
+            return Err(StoreError::Corrupt);
+        }
         Ok(session_path.to_string())
     }
 
@@ -313,25 +692,25 @@ impl SecretServiceRpc for DbusSecretService {
         let Ok(path) = dbus::Path::new(session) else {
             return;
         };
-        let proxy = self.conn.with_proxy(SECRET_SERVICE_BUS, path, DBUS_TIMEOUT);
-        let _: Result<(), dbus::Error> = proxy.method_call(IFACE_SESSION, "Close", ());
+        let Ok(msg) = Message::new_method_call(self.owner.as_str(), path, IFACE_SESSION, "Close")
+        else {
+            return;
+        };
+        let _ = self.conn.send_with_reply_and_block(msg, DBUS_TIMEOUT);
     }
 
     fn get_secret(&self, item: &str, session: &str) -> Result<Option<RawSecret>, StoreError> {
         let item_path = dbus::Path::new(item).map_err(|_| StoreError::Corrupt)?;
         let session_path = dbus::Path::new(session).map_err(|_| StoreError::Corrupt)?;
-        let proxy = self
-            .conn
-            .with_proxy(SECRET_SERVICE_BUS, item_path, DBUS_TIMEOUT);
-        type WireSecret = (dbus::Path<'static>, Vec<u8>, Vec<u8>, String);
-        match proxy.method_call::<(WireSecret,), _, _, _>(IFACE_ITEM, "GetSecret", (session_path,))
+        let mut msg =
+            Message::new_method_call(self.owner.as_str(), item_path, IFACE_ITEM, "GetSecret")
+                .map_err(|_| StoreError::Io)?;
         {
-            Ok(((ret_session, raw_params, raw_value, content_type),)) => Ok(Some(RawSecret {
-                session: ret_session.to_string(),
-                parameters: Zeroizing::new(raw_params),
-                value: Zeroizing::new(raw_value),
-                content_type,
-            })),
+            let mut ap = IterAppend::new(&mut msg);
+            ap.append(session_path);
+        }
+        match self.conn.send_with_reply_and_block(msg, DBUS_TIMEOUT) {
+            Ok(reply) => decode_get_secret_reply(&reply).map(Some),
             Err(err) if is_no_such_object(&err) => Ok(None),
             Err(err) => Err(map_dbus_error(&err)),
         }
@@ -364,21 +743,49 @@ impl SecretServiceRpc for DbusSecretService {
         let empty_params: &[u8] = &[];
         let secret_tuple = (session_path, empty_params, secret, content_type);
 
-        let proxy = self
+        let mut msg = Message::new_method_call(
+            self.owner.as_str(),
+            collection_path,
+            IFACE_COLLECTION,
+            "CreateItem",
+        )
+        .map_err(|_| StoreError::Io)?;
+        {
+            let mut ap = IterAppend::new(&mut msg);
+            ap.append(props);
+            ap.append(secret_tuple);
+            ap.append(true);
+        }
+        let reply = self
             .conn
-            .with_proxy(SECRET_SERVICE_BUS, collection_path, DBUS_TIMEOUT);
-        let (item_path, prompt_path): (dbus::Path<'static>, dbus::Path<'static>) = proxy
-            .method_call(IFACE_COLLECTION, "CreateItem", (props, secret_tuple, true))
+            .send_with_reply_and_block(msg, DBUS_TIMEOUT)
             .map_err(|err| map_dbus_error(&err))?;
 
+        let mut iter = reply.iter_init();
+        let item_path: dbus::Path<'_> = iter.get().ok_or(StoreError::Corrupt)?;
+        if !iter.next() {
+            return Err(StoreError::Corrupt);
+        }
+        let prompt_path: dbus::Path<'_> = iter.get().ok_or(StoreError::Corrupt)?;
+        if iter.next() {
+            return Err(StoreError::Corrupt);
+        }
         Ok((item_path.to_string(), prompt_path.to_string()))
     }
 
     fn delete_item(&self, item: &str) -> Result<Option<String>, StoreError> {
         let path = dbus::Path::new(item).map_err(|_| StoreError::Corrupt)?;
-        let proxy = self.conn.with_proxy(SECRET_SERVICE_BUS, path, DBUS_TIMEOUT);
-        match proxy.method_call::<(dbus::Path<'static>,), _, _, _>(IFACE_ITEM, "Delete", ()) {
-            Ok((prompt_path,)) => Ok(Some(prompt_path.to_string())),
+        let msg = Message::new_method_call(self.owner.as_str(), path, IFACE_ITEM, "Delete")
+            .map_err(|_| StoreError::Io)?;
+        match self.conn.send_with_reply_and_block(msg, DBUS_TIMEOUT) {
+            Ok(reply) => {
+                let mut iter = reply.iter_init();
+                let prompt_path: dbus::Path<'_> = iter.get().ok_or(StoreError::Corrupt)?;
+                if iter.next() {
+                    return Err(StoreError::Corrupt);
+                }
+                Ok(Some(prompt_path.to_string()))
+            }
             Err(err) if is_no_such_object(&err) => Ok(None),
             Err(err) => Err(map_dbus_error(&err)),
         }
@@ -388,7 +795,223 @@ impl SecretServiceRpc for DbusSecretService {
         let Ok(path) = dbus::Path::new(prompt) else {
             return;
         };
-        let proxy = self.conn.with_proxy(SECRET_SERVICE_BUS, path, DBUS_TIMEOUT);
-        let _: Result<(), dbus::Error> = proxy.method_call(IFACE_PROMPT, "Dismiss", ());
+        let Ok(msg) = Message::new_method_call(self.owner.as_str(), path, IFACE_PROMPT, "Dismiss")
+        else {
+            return;
+        };
+        let _ = self.conn.send_with_reply_and_block(msg, DBUS_TIMEOUT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_secret_reply(
+        session: &str,
+        params: &[u8],
+        value: &[u8],
+        content_type: &str,
+    ) -> Message {
+        let mut msg = Message::new_method_call(
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/collection/login/1",
+            IFACE_ITEM,
+            "GetSecret",
+        )
+        .unwrap();
+        let sp = dbus::Path::new(session).unwrap();
+        {
+            let mut ap = IterAppend::new(&mut msg);
+            ap.append((sp, params, value, content_type));
+        }
+        msg
+    }
+
+    #[test]
+    fn peer_cred_checks_reject_invalid_fd_nonpositive_pid_and_wrong_uid() {
+        let me = current_euid();
+        assert_eq!(verify_peer_cred_values(1234, me, me), Ok(()));
+        assert_eq!(
+            verify_peer_cred_values(1234, me.wrapping_add(1), me),
+            Err(StoreError::PermissionDenied)
+        );
+        assert_eq!(
+            verify_peer_cred_values(0, me, me),
+            Err(StoreError::PermissionDenied)
+        );
+        assert_eq!(
+            verify_peer_cred_values(-1, me, me),
+            Err(StoreError::PermissionDenied)
+        );
+        assert_eq!(
+            verify_socket_peer_uid(-1, me),
+            Err(StoreError::PermissionDenied)
+        );
+    }
+
+    #[test]
+    fn zero_copy_get_secret_decoder_enforces_bounds_and_wire_types() {
+        let ok_msg = make_secret_reply(
+            "/org/freedesktop/secrets/session/s1",
+            &[],
+            b"exact-secret",
+            "text/plain; charset=utf-8",
+        );
+        let decoded = decode_get_secret_reply(&ok_msg).unwrap();
+        assert_eq!(decoded.session, "/org/freedesktop/secrets/session/s1");
+        assert!(decoded.parameters.is_empty());
+        assert_eq!(decoded.value.as_slice(), b"exact-secret");
+        assert_eq!(decoded.content_type, "text/plain; charset=utf-8");
+
+        // Non-empty parameters -> Corrupt before value copy.
+        let with_params = make_secret_reply(
+            "/org/freedesktop/secrets/session/s1",
+            &[1, 2, 3],
+            b"secret",
+            "text/plain",
+        );
+        assert_eq!(
+            decode_get_secret_reply(&with_params).unwrap_err(),
+            StoreError::Corrupt
+        );
+
+        // Empty value -> Corrupt.
+        let empty = make_secret_reply(
+            "/org/freedesktop/secrets/session/s1",
+            &[],
+            &[],
+            "text/plain",
+        );
+        assert_eq!(
+            decode_get_secret_reply(&empty).unwrap_err(),
+            StoreError::Corrupt
+        );
+
+        // Oversized value (> 256 KiB) -> ValueTooLarge.
+        let big = vec![b'a'; MAX_VALUE_BYTES + 1];
+        let over = make_secret_reply(
+            "/org/freedesktop/secrets/session/s1",
+            &[],
+            &big,
+            "text/plain",
+        );
+        assert_eq!(
+            decode_get_secret_reply(&over).unwrap_err(),
+            StoreError::ValueTooLarge
+        );
+
+        // Oversized content-type -> Corrupt.
+        let long_ct = "a".repeat(MAX_CONTENT_TYPE_LEN + 1);
+        let bad_ct = make_secret_reply("/org/freedesktop/secrets/session/s1", &[], b"ok", &long_ct);
+        assert_eq!(
+            decode_get_secret_reply(&bad_ct).unwrap_err(),
+            StoreError::Corrupt
+        );
+
+        // Wrong wire type -> Corrupt (never Io).
+        let mut wrong = Message::new_method_call(
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/collection/login/1",
+            IFACE_ITEM,
+            "GetSecret",
+        )
+        .unwrap();
+        {
+            let mut ap = IterAppend::new(&mut wrong);
+            ap.append("not-a-struct");
+        }
+        assert_eq!(
+            decode_get_secret_reply(&wrong).unwrap_err(),
+            StoreError::Corrupt
+        );
+    }
+
+    #[test]
+    fn bounded_search_and_attribute_decoders_enforce_caps_and_types() {
+        let mut too_many = Message::new_method_call(
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/collection/login",
+            IFACE_COLLECTION,
+            "SearchItems",
+        )
+        .unwrap();
+        let many_paths: Vec<dbus::Path<'static>> = (0..=MAX_SEARCH_ITEMS)
+            .map(|i| {
+                dbus::Path::new(format!("/org/freedesktop/secrets/collection/login/{i}")).unwrap()
+            })
+            .collect();
+        {
+            let mut ap = IterAppend::new(&mut too_many);
+            ap.append(many_paths);
+        }
+        assert_eq!(
+            decode_search_items_reply(&too_many),
+            Err(StoreError::Corrupt)
+        );
+
+        // Wrong type on Properties.Get -> Corrupt.
+        let mut bad_bool = Message::new_method_call(
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/collection/login",
+            IFACE_PROPERTIES,
+            "Get",
+        )
+        .unwrap();
+        {
+            let mut ap = IterAppend::new(&mut bad_bool);
+            ap.append(Variant("not-a-bool"));
+        }
+        assert_eq!(
+            decode_bool_property_reply(&bad_bool),
+            Err(StoreError::Corrupt)
+        );
+
+        // Oversized attributes dict (> MAX_ITEM_ATTRIBUTES) -> Corrupt.
+        let mut big_attrs = Message::new_method_call(
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/collection/login/1",
+            IFACE_PROPERTIES,
+            "Get",
+        )
+        .unwrap();
+        let mut map: HashMap<String, String> = HashMap::new();
+        for i in 0..=MAX_ITEM_ATTRIBUTES {
+            map.insert(format!("k{i}"), "v".to_owned());
+        }
+        {
+            let mut ap = IterAppend::new(&mut big_attrs);
+            ap.append(Variant(map));
+        }
+        assert_eq!(
+            decode_attributes_property_reply(&big_attrs),
+            Err(StoreError::Corrupt)
+        );
+    }
+
+    #[test]
+    fn resolve_session_bus_address_from_rejects_empty_and_unset_env() {
+        let me = current_euid();
+        assert_eq!(
+            resolve_session_bus_address_from(None, None, None, me),
+            Err(StoreError::Unavailable)
+        );
+        assert_eq!(
+            resolve_session_bus_address_from(
+                None,
+                Some(OsStr::new("")),
+                Some(OsStr::new("/run/user/1000")),
+                me
+            ),
+            Err(StoreError::Unavailable)
+        );
+        assert_eq!(
+            resolve_session_bus_address_from(None, None, Some(OsStr::new("")), me),
+            Err(StoreError::Unavailable)
+        );
+        assert_eq!(
+            resolve_session_bus_address_from(None, None, Some(OsStr::new("relative/dir")), me),
+            Err(StoreError::PermissionDenied)
+        );
     }
 }

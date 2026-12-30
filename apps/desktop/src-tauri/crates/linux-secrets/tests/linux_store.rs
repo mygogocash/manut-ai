@@ -1,11 +1,13 @@
 //! Real Linux D-Bus transport, Unix socket ownership/symlink checks,
-//! zero-plaintext-fallback checks, and live mock-bus Secret Service wire tests.
+//! `$XDG_RUNTIME_DIR/bus` fallback checks, `SO_PEERCRED` verification on both
+//! filesystem and abstract sockets, unique-owner pinning, zero-copy `GetSecret`
+//! bounds, and live mock-bus Secret Service wire tests.
 
 #![cfg(target_os = "linux")]
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -19,6 +21,8 @@ use dbus::arg::{IterAppend, RefArg, Variant};
 use dbus::blocking::Connection;
 use dbus::message::MessageType;
 use linux_secrets::{DEFAULT_SERVICE, MAX_VALUE_BYTES, SecretStore, StoreError};
+
+const XDG_CHILD_ENV: &str = "MANUT_LS_XDG_CHILD_MODE";
 
 struct TempDir {
     path: PathBuf,
@@ -148,7 +152,7 @@ fn disallowed_transports_regular_files_and_symlinks_are_refused() {
         StoreError::PermissionDenied
     );
 
-    // Real socket that accepts and immediately closes fails closed cleanly (Unavailable).
+    // Real socket with no listener fails closed cleanly (Unavailable).
     let dead_sock = dir.path().join("dead.sock");
     {
         let _dead = UnixListener::bind(&dead_sock).unwrap();
@@ -197,10 +201,15 @@ struct WireSecretState {
     open_sessions: Vec<String>,
     force_create_prompt: Option<String>,
     dismissed_prompts: Vec<String>,
+    force_secret_params: Vec<u8>,
+    force_bad_secret_type: bool,
+    force_oversized_secret: bool,
+    force_flood_search: bool,
+    saw_non_pinned_dest: bool,
+    rpc_destinations: Vec<String>,
 }
 
-fn spawn_dbus_daemon(sock_path: &Path) -> Option<(ChildGuard, String)> {
-    let addr = format!("unix:path={}", sock_path.display());
+fn spawn_dbus_daemon_at(addr: &str) -> Option<ChildGuard> {
     let child = Command::new("dbus-daemon")
         .args([
             "--session",
@@ -217,23 +226,35 @@ fn spawn_dbus_daemon(sock_path: &Path) -> Option<(ChildGuard, String)> {
 
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline {
-        if sock_path.exists() && Connection::new_address(&addr).is_ok() {
-            return Some((guard, addr));
+        if Connection::new_address(addr).is_ok() {
+            return Some(guard);
         }
         thread::sleep(Duration::from_millis(20));
     }
     None
 }
 
-fn handle_wire_message(msg: &Message, state: &Mutex<WireSecretState>) -> Option<Message> {
+fn handle_wire_message(
+    msg: &Message,
+    server_unique_name: &str,
+    state: &Mutex<WireSecretState>,
+) -> Option<Message> {
     if msg.msg_type() != MessageType::MethodCall {
         return None;
     }
     let path = msg.path().map(|p| p.to_string()).unwrap_or_default();
     let iface = msg.interface().map(|i| i.to_string()).unwrap_or_default();
     let member = msg.member().map(|m| m.to_string()).unwrap_or_default();
+    let dest = msg.destination().map(|d| d.to_string()).unwrap_or_default();
 
     let mut st = state.lock().unwrap();
+    if iface.starts_with("org.freedesktop.Secret.") || iface == "org.freedesktop.DBus.Properties" {
+        st.rpc_destinations.push(dest.clone());
+        if dest != server_unique_name {
+            st.saw_non_pinned_dest = true;
+        }
+    }
+
     match (iface.as_str(), member.as_str()) {
         ("org.freedesktop.Secret.Service", "ReadAlias") => {
             let alias: String = msg.read1().ok()?;
@@ -307,6 +328,15 @@ fn handle_wire_message(msg: &Message, state: &Mutex<WireSecretState>) -> Option<
             }
         }
         ("org.freedesktop.Secret.Collection", "SearchItems") => {
+            if st.force_flood_search {
+                let flood: Vec<dbus::Path<'static>> = (0..70)
+                    .map(|i| {
+                        dbus::Path::new(format!("/org/freedesktop/secrets/collection/login/f{i}"))
+                            .unwrap()
+                    })
+                    .collect();
+                return Some(msg.method_return().append1(flood));
+            }
             let query: HashMap<String, String> = msg.read1().ok()?;
             let found: Vec<dbus::Path<'static>> = st
                 .items
@@ -373,6 +403,9 @@ fn handle_wire_message(msg: &Message, state: &Mutex<WireSecretState>) -> Option<
         }
         ("org.freedesktop.Secret.Item", "GetSecret") => {
             let session: dbus::Path<'static> = msg.read1().ok()?;
+            if st.force_bad_secret_type {
+                return Some(msg.method_return().append1("wrong-wire-type"));
+            }
             let Some(item) = st.items.iter().find(|it| it.path == path) else {
                 return Some(msg.error(
                     &"org.freedesktop.Secret.Error.NoSuchObject".into(),
@@ -385,10 +418,15 @@ fn handle_wire_message(msg: &Message, state: &Mutex<WireSecretState>) -> Option<
                     &std::ffi::CString::new("locked").unwrap(),
                 ));
             }
+            let value = if st.force_oversized_secret {
+                vec![b'x'; MAX_VALUE_BYTES + 1]
+            } else {
+                item.secret.clone()
+            };
             let wire_secret = (
                 session,
-                Vec::<u8>::new(),
-                item.secret.clone(),
+                st.force_secret_params.clone(),
+                value,
                 item.content_type.clone(),
             );
             Some(msg.method_return().append1(wire_secret))
@@ -411,12 +449,74 @@ fn handle_wire_message(msg: &Message, state: &Mutex<WireSecretState>) -> Option<
     }
 }
 
+struct MockSecretDaemon {
+    state: Arc<Mutex<WireSecretState>>,
+    stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl MockSecretDaemon {
+    fn start(bus_addr: &str) -> Self {
+        let state = Arc::new(Mutex::new(WireSecretState {
+            default_collection: "/org/freedesktop/secrets/collection/login".to_owned(),
+            ..Default::default()
+        }));
+        let stop = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(AtomicBool::new(false));
+
+        let srv_addr = bus_addr.to_owned();
+        let srv_state = Arc::clone(&state);
+        let srv_stop = Arc::clone(&stop);
+        let srv_ready = Arc::clone(&ready);
+
+        let handle = thread::spawn(move || {
+            let conn = Connection::new_address(&srv_addr).expect("server dbus connect");
+            let unique_name = conn.unique_name().to_string();
+            conn.request_name("org.freedesktop.secrets", false, true, true)
+                .expect("request org.freedesktop.secrets");
+            srv_ready.store(true, Ordering::Release);
+
+            while !srv_stop.load(Ordering::Acquire) {
+                if let Ok(Some(msg)) = conn
+                    .channel()
+                    .blocking_pop_message(Duration::from_millis(20))
+                    && let Some(reply) = handle_wire_message(&msg, &unique_name, &srv_state)
+                {
+                    let _ = conn.channel().send(reply);
+                    conn.channel().flush();
+                }
+            }
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !ready.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ready.load(Ordering::Acquire), "mock dbus server ready");
+
+        Self {
+            state,
+            stop,
+            handle: Some(handle),
+        }
+    }
+}
+
+impl Drop for MockSecretDaemon {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
 #[test]
-fn real_dbus_wire_secret_service_roundtrip_and_fail_closed_guards() {
+fn real_dbus_wire_secret_service_roundtrip_pinning_zero_copy_and_fail_closed_guards() {
     let dir = TempDir::new("dbus-wire");
     let sock_path = dir.path().join("session.sock");
-    let (_daemon, addr) =
-        spawn_dbus_daemon(&sock_path).expect("dbus-daemon must start for Linux wire tests");
+    let addr = format!("unix:path={}", sock_path.display());
+    let _daemon = spawn_dbus_daemon_at(&addr).expect("dbus-daemon must start for Linux wire tests");
 
     // Without any process owning `org.freedesktop.secrets`, open fails closed.
     assert_eq!(
@@ -424,41 +524,7 @@ fn real_dbus_wire_secret_service_roundtrip_and_fail_closed_guards() {
         StoreError::Unavailable
     );
 
-    let state = Arc::new(Mutex::new(WireSecretState {
-        default_collection: "/org/freedesktop/secrets/collection/login".to_owned(),
-        ..Default::default()
-    }));
-    let stop = Arc::new(AtomicBool::new(false));
-    let ready = Arc::new(AtomicBool::new(false));
-
-    let srv_addr = addr.clone();
-    let srv_state = Arc::clone(&state);
-    let srv_stop = Arc::clone(&stop);
-    let srv_ready = Arc::clone(&ready);
-
-    let handle = thread::spawn(move || {
-        let conn = Connection::new_address(&srv_addr).expect("server dbus connect");
-        conn.request_name("org.freedesktop.secrets", false, true, true)
-            .expect("request org.freedesktop.secrets");
-        srv_ready.store(true, Ordering::Release);
-
-        while !srv_stop.load(Ordering::Acquire) {
-            if let Ok(Some(msg)) = conn
-                .channel()
-                .blocking_pop_message(Duration::from_millis(20))
-                && let Some(reply) = handle_wire_message(&msg, &srv_state)
-            {
-                let _ = conn.channel().send(reply);
-                conn.channel().flush();
-            }
-        }
-    });
-
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !ready.load(Ordering::Acquire) && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert!(ready.load(Ordering::Acquire), "mock dbus server ready");
+    let mock = MockSecretDaemon::start(&addr);
 
     let store = SecretStore::open_with_address(DEFAULT_SERVICE, &addr).expect("open store");
     assert_eq!(store.kept("session"), Ok(false));
@@ -473,6 +539,17 @@ fn real_dbus_wire_secret_service_roundtrip_and_fail_closed_guards() {
         "wire-token-สวัสดี-1"
     );
 
+    // Every Secret Service RPC must be addressed to the pinned unique bus owner (`:1.x`).
+    {
+        let st = mock.state.lock().unwrap();
+        assert!(!st.rpc_destinations.is_empty());
+        assert!(
+            !st.saw_non_pinned_dest,
+            "RPC addressed to unpinned destination: {:?}",
+            st.rpc_destinations
+        );
+    }
+
     // Overwrite and binary non-UTF-8 refusal over real wire.
     store
         .write_bytes("raw-key", &[0x00, 0xff, 0x80, 0x42])
@@ -483,8 +560,26 @@ fn real_dbus_wire_secret_service_roundtrip_and_fail_closed_guards() {
     );
     assert_eq!(store.read("raw-key"), Err(StoreError::Corrupt));
 
+    // Zero-copy GetSecret bounds and TypeMismatch -> Corrupt (never Io) over real wire.
+    mock.state.lock().unwrap().force_secret_params = vec![1, 2];
+    assert_eq!(store.read("session"), Err(StoreError::Corrupt));
+    mock.state.lock().unwrap().force_secret_params.clear();
+
+    mock.state.lock().unwrap().force_oversized_secret = true;
+    assert_eq!(store.read("session"), Err(StoreError::ValueTooLarge));
+    mock.state.lock().unwrap().force_oversized_secret = false;
+
+    mock.state.lock().unwrap().force_bad_secret_type = true;
+    assert_eq!(store.read("session"), Err(StoreError::Corrupt));
+    mock.state.lock().unwrap().force_bad_secret_type = false;
+
+    // SearchItems flood (> MAX_SEARCH_ITEMS) fails closed with Corrupt on wire decode.
+    mock.state.lock().unwrap().force_flood_search = true;
+    assert_eq!(store.clear("session"), Err(StoreError::Corrupt));
+    mock.state.lock().unwrap().force_flood_search = false;
+
     // Locked collection fails closed over real wire.
-    state.lock().unwrap().collection_locked = true;
+    mock.state.lock().unwrap().collection_locked = true;
     assert_eq!(
         SecretStore::open_with_address(DEFAULT_SERVICE, &addr).unwrap_err(),
         StoreError::Locked
@@ -493,39 +588,148 @@ fn real_dbus_wire_secret_service_roundtrip_and_fail_closed_guards() {
     assert_eq!(store.read("session"), Err(StoreError::Locked));
     assert_eq!(store.write("session", "x"), Err(StoreError::Locked));
     assert_eq!(store.clear("session"), Err(StoreError::Locked));
-    state.lock().unwrap().collection_locked = false;
+    mock.state.lock().unwrap().collection_locked = false;
 
     // Locked individual item fails closed over real wire.
-    state.lock().unwrap().items[0].locked = true;
+    mock.state.lock().unwrap().items[0].locked = true;
     assert_eq!(store.kept("session"), Err(StoreError::Locked));
     assert_eq!(store.read("session"), Err(StoreError::Locked));
     assert_eq!(store.clear("session"), Err(StoreError::Locked));
-    state.lock().unwrap().items[0].locked = false;
+    mock.state.lock().unwrap().items[0].locked = false;
 
     // Missing default collection ("/") fails closed with Unavailable over real wire.
-    state.lock().unwrap().default_collection = "/".to_owned();
+    mock.state.lock().unwrap().default_collection = "/".to_owned();
     assert_eq!(
         SecretStore::open_with_address(DEFAULT_SERVICE, &addr).unwrap_err(),
         StoreError::Unavailable
     );
-    state.lock().unwrap().default_collection =
+    mock.state.lock().unwrap().default_collection =
         "/org/freedesktop/secrets/collection/login".to_owned();
 
     // Prompt returned on CreateItem is dismissed and fails closed with Locked.
-    state.lock().unwrap().force_create_prompt =
+    mock.state.lock().unwrap().force_create_prompt =
         Some("/org/freedesktop/secrets/prompt/p9".to_owned());
     assert_eq!(store.write("session", "new"), Err(StoreError::Locked));
     assert_eq!(
-        state.lock().unwrap().dismissed_prompts,
+        mock.state.lock().unwrap().dismissed_prompts,
         vec!["/org/freedesktop/secrets/prompt/p9"]
     );
-    state.lock().unwrap().force_create_prompt = None;
+    mock.state.lock().unwrap().force_create_prompt = None;
 
     // Clear removes the item idempotently and every session was closed.
     assert_eq!(store.clear("session"), Ok(true));
     assert_eq!(store.clear("session"), Ok(false));
-    assert!(state.lock().unwrap().open_sessions.is_empty());
+    assert!(mock.state.lock().unwrap().open_sessions.is_empty());
+}
 
-    stop.store(true, Ordering::Release);
-    handle.join().expect("server thread exit");
+#[test]
+fn real_dbus_abstract_socket_passes_so_peercred_and_roundtrips() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let abs_addr = format!(
+        "unix:abstract=/tmp/manut-ls-abs-{}-{nanos}",
+        std::process::id()
+    );
+    let _daemon =
+        spawn_dbus_daemon_at(&abs_addr).expect("dbus-daemon must start on abstract Unix socket");
+    let mock = MockSecretDaemon::start(&abs_addr);
+
+    let store = SecretStore::open_with_address(DEFAULT_SERVICE, &abs_addr)
+        .expect("same-UID abstract socket passes SO_PEERCRED");
+    store.write("abs-account", "abstract-ok").unwrap();
+    assert_eq!(
+        store.read("abs-account").unwrap().unwrap().as_str(),
+        "abstract-ok"
+    );
+    assert!(!mock.state.lock().unwrap().saw_non_pinned_dest);
+    assert_eq!(store.clear("abs-account"), Ok(true));
+}
+
+#[test]
+fn xdg_runtime_dir_fallback_enforces_mode_symlink_empty_env_and_live_bus() {
+    // Child execution branch (avoids `unsafe std::env::set_var` in parent).
+    if let Ok(mode) = std::env::var(XDG_CHILD_ENV) {
+        match mode.as_str() {
+            "expect_ok" => {
+                let store = SecretStore::open(DEFAULT_SERVICE).expect("open via XDG_RUNTIME_DIR");
+                store.write("xdg-acct", "xdg-secret").unwrap();
+                assert_eq!(
+                    store.read("xdg-acct").unwrap().unwrap().as_str(),
+                    "xdg-secret"
+                );
+                assert_eq!(store.clear("xdg-acct"), Ok(true));
+            }
+            "expect_permission_denied" => {
+                assert_eq!(
+                    SecretStore::open(DEFAULT_SERVICE).unwrap_err(),
+                    StoreError::PermissionDenied
+                );
+            }
+            "expect_unavailable" => {
+                assert_eq!(
+                    SecretStore::open(DEFAULT_SERVICE).unwrap_err(),
+                    StoreError::Unavailable
+                );
+            }
+            other => panic!("unexpected child mode: {other}"),
+        }
+        return;
+    }
+
+    let exe = std::env::current_exe().expect("current test binary");
+    let run_child = |mode: &str, dbus_env: Option<&str>, xdg_env: Option<&Path>| {
+        let mut cmd = Command::new(&exe);
+        cmd.arg("--exact")
+            .arg("xdg_runtime_dir_fallback_enforces_mode_symlink_empty_env_and_live_bus")
+            .arg("--nocapture")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env_remove("XDG_RUNTIME_DIR")
+            .env(XDG_CHILD_ENV, mode);
+        if let Some(d) = dbus_env {
+            cmd.env("DBUS_SESSION_BUS_ADDRESS", d);
+        }
+        if let Some(x) = xdg_env {
+            cmd.env("XDG_RUNTIME_DIR", x);
+        }
+        let out = cmd.output().expect("spawn xdg child");
+        assert!(
+            out.status.success(),
+            "child mode `{mode}` failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    // Case A: valid 0700 XDG_RUNTIME_DIR with live dbus-daemon at `<dir>/bus`.
+    let root = TempDir::new("xdg-live");
+    let runtime_dir = root.path().join("run");
+    fs::create_dir(&runtime_dir).unwrap();
+    fs::set_permissions(&runtime_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let bus_sock = runtime_dir.join("bus");
+    let bus_addr = format!("unix:path={}", bus_sock.display());
+    let _daemon = spawn_dbus_daemon_at(&bus_addr).expect("dbus-daemon at XDG_RUNTIME_DIR/bus");
+    let _mock = MockSecretDaemon::start(&bus_addr);
+
+    run_child("expect_ok", None, Some(&runtime_dir));
+
+    // Case B: explicit empty DBUS_SESSION_BUS_ADDRESS="" must NOT fall back to XDG_RUNTIME_DIR.
+    run_child("expect_unavailable", Some(""), Some(&runtime_dir));
+
+    // Case C: symlinked XDG_RUNTIME_DIR is refused fail-closed with PermissionDenied.
+    let link_runtime = root.path().join("run-link");
+    symlink(&runtime_dir, &link_runtime).unwrap();
+    run_child("expect_permission_denied", None, Some(&link_runtime));
+
+    // Case D: group/world-accessible 0755 XDG_RUNTIME_DIR is refused with PermissionDenied.
+    fs::set_permissions(&runtime_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    run_child("expect_permission_denied", None, Some(&runtime_dir));
+
+    // Case E: group-accessible 0770 XDG_RUNTIME_DIR is refused with PermissionDenied.
+    fs::set_permissions(&runtime_dir, fs::Permissions::from_mode(0o770)).unwrap();
+    run_child("expect_permission_denied", None, Some(&runtime_dir));
+
+    // Restore 0700 before drop cleanup.
+    fs::set_permissions(&runtime_dir, fs::Permissions::from_mode(0o700)).unwrap();
 }

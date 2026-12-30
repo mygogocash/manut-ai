@@ -4,8 +4,8 @@
 //! rule — locked collections, locked items, unexpected interactive prompts,
 //! missing default collections, duplicate/ambiguous items, attribute mismatches,
 //! wrong session paths, unexpected encryption parameters, oversized/empty/bad
-//! UTF-8 payloads, and session cleanup — is verified deterministically on every
-//! platform without mocking away security invariants.
+//! UTF-8 payloads, bounded search/clear loops, and session cleanup — is verified
+//! deterministically on every platform without mocking away security invariants.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -20,6 +20,13 @@ use crate::account::{
 
 /// Object path prefix required for Secret Service collections, items, and sessions.
 pub(crate) const SECRET_OBJECT_PREFIX: &str = "/org/freedesktop/secrets/";
+
+/// Maximum accepted length of a Secret Service object path in bytes.
+pub(crate) const MAX_OBJECT_PATH_LEN: usize = 512;
+
+/// Maximum number of candidate items accepted from `SearchItems` before failing
+/// closed (bounds memory and synchronous RPC amplification in `clear`).
+pub(crate) const MAX_SEARCH_ITEMS: usize = 64;
 
 /// Sentinel D-Bus object path meaning "no object" or "no prompt required".
 pub(crate) const ROOT_OBJECT_PATH: &str = "/";
@@ -101,7 +108,7 @@ pub(crate) trait SecretServiceRpc {
     fn delete_item(&self, item: &str) -> Result<Option<String>, StoreError>;
 
     /// Best-effort `org.freedesktop.Secret.Prompt.Dismiss()` when a daemon
-    /// unexpectedly returns a non-root prompt path.
+    /// unexpectedly returns a validated non-root prompt path.
     fn dismiss_prompt(&self, prompt: &str);
 }
 
@@ -132,6 +139,7 @@ impl<R: SecretServiceRpc> Drop for SessionGuard<'_, R> {
 
 fn validate_secret_object_path(path: &str) -> Result<(), StoreError> {
     if path == ROOT_OBJECT_PATH
+        || path.len() > MAX_OBJECT_PATH_LEN
         || !path.starts_with(SECRET_OBJECT_PREFIX)
         || path.len() <= SECRET_OBJECT_PREFIX.len()
         || path.ends_with('/')
@@ -145,15 +153,41 @@ fn validate_secret_object_path(path: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Accepts empty, `application/octet-stream`, `text/plain`, or
+/// `text/plain; charset=utf-8` (or `utf8`), rejecting unknown media types or
+/// non-UTF-8 charsets.
 fn is_allowed_content_type(content_type: &str) -> bool {
     let trimmed = content_type.trim().to_ascii_lowercase();
-    trimmed.is_empty()
-        || trimmed == CONTENT_TYPE_BYTES
-        || trimmed == "text/plain"
-        || trimmed.starts_with("text/plain;")
+    if trimmed.is_empty() || trimmed == CONTENT_TYPE_BYTES || trimmed == "text/plain" {
+        return true;
+    }
+    let Some(params) = trimmed.strip_prefix("text/plain;") else {
+        return false;
+    };
+    let mut saw_charset = false;
+    for part in params.split(';') {
+        let kv = part.trim();
+        if kv.is_empty() {
+            return false;
+        }
+        let Some((k, v)) = kv.split_once('=') else {
+            return false;
+        };
+        let key = k.trim();
+        let val = v.trim().trim_matches('"');
+        if key == "charset" && matches!(val, "utf-8" | "utf8") && !saw_charset {
+            saw_charset = true;
+        } else {
+            return false;
+        }
+    }
+    saw_charset
 }
 
-fn attrs_match_exactly(
+/// Verifies all 4 required domain-separated attributes (`application`, `schema`,
+/// `service`, `account`) match identically while tolerating daemon-managed extra
+/// attributes such as GNOME Keyring's `xdg:schema`.
+fn attrs_contain_expected(
     actual: &BTreeMap<String, String>,
     expected: &BTreeMap<String, String>,
 ) -> bool {
@@ -202,7 +236,7 @@ pub(crate) fn kept<R: SecretServiceRpc>(
             let Some(actual_attrs) = rpc.item_attributes(item)? else {
                 return Ok(false);
             };
-            if !attrs_match_exactly(&actual_attrs, &attrs) {
+            if !attrs_contain_expected(&actual_attrs, &attrs) {
                 return Err(StoreError::Corrupt);
             }
             match rpc.is_item_locked(item)? {
@@ -234,7 +268,7 @@ pub(crate) fn read_bytes<R: SecretServiceRpc>(
             let Some(actual_attrs) = rpc.item_attributes(item)? else {
                 return Ok(None);
             };
-            if !attrs_match_exactly(&actual_attrs, &attrs) {
+            if !attrs_contain_expected(&actual_attrs, &attrs) {
                 return Err(StoreError::Corrupt);
             }
             match rpc.is_item_locked(item)? {
@@ -297,17 +331,17 @@ pub(crate) fn write_bytes_with_label<R: SecretServiceRpc>(
     let collection = open_unlocked_default_collection(rpc)?;
     let attrs = item_attributes(service, account);
     let session = SessionGuard::open(rpc)?;
-    let secret_buf = Zeroizing::new(value.to_vec());
     let (item_path, prompt_path) = rpc.create_item(
         &collection,
         label,
         &attrs,
         session.path(),
-        secret_buf.as_slice(),
+        value,
         content_type,
     )?;
 
     if prompt_path != ROOT_OBJECT_PATH {
+        validate_secret_object_path(&prompt_path)?;
         rpc.dismiss_prompt(&prompt_path);
         return Err(StoreError::Locked);
     }
@@ -365,9 +399,9 @@ pub(crate) fn write_bytes<R: SecretServiceRpc>(
 /// Deletes every verified matching item for `(service, account)`.
 ///
 /// Returns `Ok(true)` if at least one item was deleted or `Ok(false)` if none
-/// existed. Refuses to delete any item whose attributes do not match our exact
-/// `(application, schema, service, account)` tuple or that requires an
-/// interactive prompt.
+/// existed. Refuses to delete any item whose attributes do not contain our
+/// exact `(application, schema, service, account)` tuple, that requires an
+/// interactive prompt, or when the candidate count exceeds [`MAX_SEARCH_ITEMS`].
 pub(crate) fn clear<R: SecretServiceRpc>(
     rpc: &R,
     service: &str,
@@ -381,6 +415,9 @@ pub(crate) fn clear<R: SecretServiceRpc>(
     if items.is_empty() {
         return Ok(false);
     }
+    if items.len() > MAX_SEARCH_ITEMS {
+        return Err(StoreError::Corrupt);
+    }
 
     // Verify every candidate before deleting any item so a mismatched or locked
     // item fails closed without partial side effects.
@@ -390,7 +427,7 @@ pub(crate) fn clear<R: SecretServiceRpc>(
         let Some(actual_attrs) = rpc.item_attributes(&item)? else {
             continue;
         };
-        if !attrs_match_exactly(&actual_attrs, &attrs) {
+        if !attrs_contain_expected(&actual_attrs, &attrs) {
             return Err(StoreError::Corrupt);
         }
         match rpc.is_item_locked(&item)? {
@@ -404,6 +441,7 @@ pub(crate) fn clear<R: SecretServiceRpc>(
     for item in verified {
         if let Some(prompt_path) = rpc.delete_item(&item)? {
             if prompt_path != ROOT_OBJECT_PATH {
+                validate_secret_object_path(&prompt_path)?;
                 rpc.dismiss_prompt(&prompt_path);
                 return Err(StoreError::Locked);
             }
@@ -794,7 +832,7 @@ mod tests {
         assert_eq!(rpc.state.borrow().items.len(), 1);
         rpc.state.borrow_mut().items[0].locked = false;
 
-        // CreateItem returning a prompt dismisses it and fails closed with Locked.
+        // CreateItem returning a valid prompt dismisses it and fails closed with Locked.
         rpc.state.borrow_mut().force_create_prompt =
             Some("/org/freedesktop/secrets/prompt/p1".to_owned());
         assert_eq!(
@@ -806,14 +844,39 @@ mod tests {
             vec!["/org/freedesktop/secrets/prompt/p1"]
         );
         assert!(rpc.state.borrow().open_sessions.is_empty());
+
+        // Malformed prompt_path fails closed with Corrupt and does NOT call dismiss_prompt.
+        rpc.state.borrow_mut().force_create_prompt = Some("/unexpected/prompt/p99".to_owned());
+        assert_eq!(
+            write(&rpc, DEFAULT_SERVICE, "session", "v2"),
+            Err(StoreError::Corrupt)
+        );
+        assert_eq!(
+            rpc.state.borrow().dismissed_prompts,
+            vec!["/org/freedesktop/secrets/prompt/p1"]
+        );
         rpc.state.borrow_mut().force_create_prompt = None;
 
-        // Delete returning a prompt dismisses it and fails closed with Locked.
+        // Delete returning a valid prompt dismisses it and fails closed with Locked.
         rpc.state.borrow_mut().force_delete_prompt =
             Some("/org/freedesktop/secrets/prompt/p2".to_owned());
         assert_eq!(
             clear(&rpc, DEFAULT_SERVICE, "session"),
             Err(StoreError::Locked)
+        );
+        assert_eq!(
+            rpc.state.borrow().dismissed_prompts,
+            vec![
+                "/org/freedesktop/secrets/prompt/p1",
+                "/org/freedesktop/secrets/prompt/p2"
+            ]
+        );
+
+        // Delete returning a malformed prompt fails closed with Corrupt without dismissing.
+        rpc.state.borrow_mut().force_delete_prompt = Some("/bad/prompt".to_owned());
+        assert_eq!(
+            clear(&rpc, DEFAULT_SERVICE, "session"),
+            Err(StoreError::Corrupt)
         );
         assert_eq!(
             rpc.state.borrow().dismissed_prompts,
@@ -880,6 +943,25 @@ mod tests {
         assert_eq!(clear(&rpc, DEFAULT_SERVICE, "session"), Ok(true));
         assert!(rpc.state.borrow().items.is_empty());
 
+        // Clear refuses unbounded candidate fan-out (> MAX_SEARCH_ITEMS) without deleting.
+        let attrs = item_attributes(DEFAULT_SERVICE, "flood");
+        for i in 0..=MAX_SEARCH_ITEMS {
+            rpc.state.borrow_mut().items.push(MockItem {
+                path: format!("/org/freedesktop/secrets/collection/login/f{i}"),
+                label: "Flood".to_owned(),
+                attrs: attrs.clone(),
+                locked: false,
+                secret: b"x".to_vec(),
+                content_type: CONTENT_TYPE_UTF8.to_owned(),
+            });
+        }
+        assert_eq!(
+            clear(&rpc, DEFAULT_SERVICE, "flood"),
+            Err(StoreError::Corrupt)
+        );
+        assert_eq!(rpc.state.borrow().items.len(), MAX_SEARCH_ITEMS + 1);
+        rpc.state.borrow_mut().items.clear();
+
         // Foreign item returned by buggy SearchItems: kept/read/clear refuse and clear does not delete it.
         let mut wrong_attrs = BTreeMap::new();
         wrong_attrs.insert("application".to_owned(), "other.app".to_owned());
@@ -923,11 +1005,18 @@ mod tests {
         );
         rpc.state.borrow_mut().force_secret_params.clear();
 
-        rpc.state.borrow_mut().force_secret_content_type = Some("image/png".to_owned());
-        assert_eq!(
-            read(&rpc, DEFAULT_SERVICE, "session"),
-            Err(StoreError::Corrupt)
-        );
+        for bad_ct in [
+            "image/png",
+            "text/plain; charset=iso-8859-1",
+            "text/plain; foo=bar",
+        ] {
+            rpc.state.borrow_mut().force_secret_content_type = Some(bad_ct.to_owned());
+            assert_eq!(
+                read(&rpc, DEFAULT_SERVICE, "session"),
+                Err(StoreError::Corrupt),
+                "expected Corrupt for content_type {bad_ct:?}"
+            );
+        }
         rpc.state.borrow_mut().force_secret_content_type = None;
 
         rpc.state.borrow_mut().items[0].secret = Vec::new();

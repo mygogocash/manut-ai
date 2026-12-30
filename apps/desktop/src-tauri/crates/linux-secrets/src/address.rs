@@ -2,9 +2,10 @@
 //!
 //! Only local Unix domain socket transports (`unix:path=...` or
 //! `unix:abstract=...`, optionally with a 32-hex-digit `guid`) are accepted.
-//! Network transports, process-spawning transports, relative paths, and path
-//! traversal sequences are refused fail-closed before `libdbus` ever sees the
-//! address string.
+//! Network transports, process-spawning transports, relative paths, path
+//! traversal sequences, unescaped non-safe bytes, and paths exceeding Linux's
+//! `sockaddr_un` length bound are refused fail-closed before `libdbus` ever
+//! sees the address string.
 
 use std::path::PathBuf;
 
@@ -12,6 +13,10 @@ use crate::StoreError;
 
 /// Maximum accepted length of a D-Bus session address string in bytes.
 pub const MAX_ADDRESS_LEN: usize = 4096;
+
+/// Maximum Unix domain socket path or abstract name length in bytes
+/// (`sizeof(sockaddr_un.sun_path) - 1` on Linux, accounting for NUL).
+pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
 
 /// Maximum semicolon-separated transport entries permitted in one address string.
 const MAX_ADDRESS_ENTRIES: usize = 16;
@@ -33,7 +38,8 @@ pub enum UnixBusEndpoint {
 /// - oversized strings or control characters (`PermissionDenied`),
 /// - any transport other than `unix:` (`PermissionDenied`),
 /// - unknown keys or duplicate keys (`PermissionDenied`),
-/// - relative paths, root `/`, or `.` / `..` segments (`PermissionDenied`),
+/// - relative paths, root `/`, `.` / `..` / empty segments, or paths > 107 bytes (`PermissionDenied`),
+/// - unescaped bytes outside the D-Bus optionally-unescaped set `[0-9A-Za-z_\-/.\\*]`,
 /// - malformed percent escapes or invalid `guid` values (`PermissionDenied`).
 pub fn validate_dbus_address(raw: &str) -> Result<Vec<UnixBusEndpoint>, StoreError> {
     if raw.is_empty() {
@@ -91,7 +97,7 @@ fn parse_unix_entry(entry: &str) -> Result<UnixBusEndpoint, StoreError> {
                     return Err(StoreError::PermissionDenied);
                 }
                 let decoded = decode_dbus_value(val)?;
-                if decoded.is_empty() {
+                if decoded.is_empty() || decoded.len() > MAX_UNIX_SOCKET_PATH_BYTES {
                     return Err(StoreError::PermissionDenied);
                 }
                 abstract_val = Some(decoded);
@@ -117,6 +123,11 @@ fn is_valid_guid(val: &str) -> bool {
     val.len() == 32 && val.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// D-Bus specification optionally-unescaped byte set: `[0-9A-Za-z_\-/.\\*]`.
+fn is_dbus_unescaped_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'/' | b'.' | b'\\' | b'*')
+}
+
 fn hex_nibble(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),
@@ -127,8 +138,9 @@ fn hex_nibble(b: u8) -> Option<u8> {
 }
 
 /// Decodes a D-Bus address parameter value per the D-Bus specification's `%XX`
-/// escaping rules, rejecting malformed escapes, non-UTF-8 sequences, and
-/// decoded control bytes.
+/// escaping rules, requiring bytes outside `[0-9A-Za-z_\-/.\\*]` to be percent-
+/// encoded and rejecting malformed escapes, non-UTF-8 sequences, and decoded
+/// control bytes.
 fn decode_dbus_value(val: &str) -> Result<String, StoreError> {
     let bytes = val.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -148,7 +160,7 @@ fn decode_dbus_value(val: &str) -> Result<String, StoreError> {
             out.push(decoded);
             i += 3;
         } else {
-            if b < 0x20 || b == 0x7f {
+            if !is_dbus_unescaped_byte(b) {
                 return Err(StoreError::PermissionDenied);
             }
             out.push(b);
@@ -159,7 +171,11 @@ fn decode_dbus_value(val: &str) -> Result<String, StoreError> {
 }
 
 pub(crate) fn validate_socket_path(path: &str) -> Result<(), StoreError> {
-    if !path.starts_with('/') || path == "/" || path.bytes().any(|b| b < 0x20 || b == 0x7f) {
+    if !path.starts_with('/')
+        || path == "/"
+        || path.len() > MAX_UNIX_SOCKET_PATH_BYTES
+        || path.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
         return Err(StoreError::PermissionDenied);
     }
     // Inspect raw '/'-separated segments rather than `Path::components()`,
@@ -186,7 +202,7 @@ pub(crate) fn format_unix_path_address(path: &str) -> Result<String, StoreError>
     let mut out = String::with_capacity(10 + path.len());
     out.push_str("unix:path=");
     for &b in path.as_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'/' | b'.' | b'*') {
+        if is_dbus_unescaped_byte(b) {
             out.push(b as char);
         } else {
             out.push('%');
@@ -238,11 +254,24 @@ mod tests {
                 "/run/user/1000/bus dir"
             ))]
         );
+
+        // Exact 107-byte socket path boundary succeeds.
+        let exact_path = format!("/{}", "a".repeat(MAX_UNIX_SOCKET_PATH_BYTES - 1));
+        assert_eq!(exact_path.len(), MAX_UNIX_SOCKET_PATH_BYTES);
+        assert_eq!(
+            validate_dbus_address(&format!("unix:path={exact_path}")).unwrap(),
+            vec![UnixBusEndpoint::Path(PathBuf::from(exact_path))]
+        );
     }
 
     #[test]
-    fn refuses_empty_relative_traversal_and_malformed_addresses() {
+    fn refuses_empty_relative_traversal_unescaped_oversized_and_malformed_addresses() {
         assert_eq!(validate_dbus_address(""), Err(StoreError::Unavailable));
+        let too_long_path = format!("unix:path=/{}", "a".repeat(MAX_UNIX_SOCKET_PATH_BYTES));
+        let too_long_abs = format!(
+            "unix:abstract={}",
+            "a".repeat(MAX_UNIX_SOCKET_PATH_BYTES + 1)
+        );
         for bad in [
             "unix:",
             "unix:guid=0123456789abcdef0123456789abcdef",
@@ -250,6 +279,11 @@ mod tests {
             "unix:path=/",
             "unix:path=/run/../etc/bus",
             "unix:path=/run/./bus",
+            "unix:path=/run//bus",
+            "unix:path=/run/bus/",
+            "unix:path=/tmp/raw space/bus",
+            "unix:path=/tmp/eq=val/bus",
+            "unix:path=/tmp/nonascii-ก/bus",
             "unix:path=/run/user/1000/bus,abstract=/tmp/a",
             "unix:path=/run/user/1000/bus,path=/tmp/b",
             "unix:path=/run/user/1000/bus,guid=short",
@@ -260,6 +294,8 @@ mod tests {
             "unix:path=/run/user/1000/bus\n",
             "unix:path=/run/user/1000/bus;",
             ";unix:path=/run/user/1000/bus",
+            too_long_path.as_str(),
+            too_long_abs.as_str(),
         ] {
             assert_eq!(
                 validate_dbus_address(bad),

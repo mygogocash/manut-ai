@@ -20,9 +20,11 @@
 //!   blocking on a GUI prompt.
 //! - **Local same-user transport only:** session bus addresses are restricted
 //!   to local Unix domain sockets (`unix:path=...` or `unix:abstract=...`);
-//!   filesystem sockets must be owned by the current effective UID, and
-//!   `org.freedesktop.secrets` ownership is verified via
-//!   `org.freedesktop.DBus.GetConnectionUnixUser`.
+//!   filesystem sockets must be owned by the current effective UID, connected
+//!   sockets are verified via kernel `SO_PEERCRED` (`cred.uid == geteuid()`)
+//!   before `org.freedesktop.DBus.Hello`, and the unique bus owner of
+//!   `org.freedesktop.secrets` is pinned via `GetNameOwner` +
+//!   `GetConnectionUnixUser`.
 //! - **Memory hygiene and leak-free errors:** secret payloads are kept in
 //!   [`Zeroizing<Vec<u8>>`] / [`Zeroizing<String>`], values are bounded to
 //!   `1..=256 KiB` (`MAX_VALUE_BYTES`), [`StoreError`] carries only fixed ASCII
@@ -50,7 +52,9 @@ pub use account::{
     MAX_VALUE_BYTES, SCHEMA_ATTRIBUTE, validate_account, validate_label, validate_secret_bytes,
     validate_secret_value, validate_service,
 };
-pub use address::{MAX_ADDRESS_LEN, UnixBusEndpoint, validate_dbus_address};
+pub use address::{
+    MAX_ADDRESS_LEN, MAX_UNIX_SOCKET_PATH_BYTES, UnixBusEndpoint, validate_dbus_address,
+};
 
 /// Fixed, leak-free error codes returned by [`SecretStore`].
 ///
@@ -153,11 +157,12 @@ impl SecretStore {
         #[cfg(target_os = "linux")]
         {
             validate_service(&service)?;
-            let rpc = linux::DbusSecretService::connect(None)?;
+            let resolved = linux::resolve_session_bus_address(None)?;
+            let rpc = linux::DbusSecretService::connect(Some(&resolved))?;
             protocol::probe_open(&rpc, &service)?;
             Ok(Self {
                 service,
-                address: None,
+                address: Some(resolved),
             })
         }
         #[cfg(not(target_os = "linux"))]

@@ -1,12 +1,20 @@
-//! Source-level, manifest, and lockfile security audit for `linux-secrets`.
+//! Source-level, manifest, lockfile, and positive security-invariant audit for
+//! `linux-secrets`.
 //!
 //! Runs on every platform (Linux, macOS, and Windows) and fails if:
 //! - any source file under `src/` references networking, process execution,
-//!   disk writes (plaintext fallback), interactive Secret Service `Unlock`,
-//!   autolaunching `Connection::new_session` / `BusType::Session`, disallowed
-//!   D-Bus transports, raw dynamic loading / FFI, or stdout/stderr/dbg logging;
-//! - `Cargo.toml` declares any crate besides `zeroize = "=1.9.2"`,
-//!   `dbus = "=0.9.12"`, and `libc = "=0.2.191"`, or any dev/build dependency;
+//!   disk writes / file-creation escape hatches (plaintext fallback), dangerous
+//!   `libc` file/net/exec syscalls, interactive Secret Service `Unlock`,
+//!   autolaunching D-Bus session/system/starter APIs, disallowed D-Bus
+//!   transports, raw dynamic loading / FFI, or stdout/stderr/dbg logging;
+//! - any `unsafe` block appears outside `src/linux.rs` or outside the exact two
+//!   audited POSIX calls (`libc::geteuid()` and `libc::getsockopt(..., SO_PEERCRED, ...)`);
+//! - `src/linux.rs` drops any positive security invariant (`Channel::open_private`,
+//!   `SO_PEERCRED`, `GetNameOwner`, `GetConnectionUnixUser`, `DBUS_TIMEOUT`, or
+//!   zero-copy `&[u8]` `GetSecret` decoding);
+//! - `Cargo.toml` declares `build`/`links`, any dev/build dependency, any crate
+//!   besides `zeroize`, `dbus`, and `libc`, or any non-exact feature set (such as
+//!   `dbus`'s `no-string-validation` or `vendored`);
 //! - `Cargo.lock` contains any crate, version, source, or checksum outside the
 //!   exact allowed set or missing from `apps/desktop/src-tauri/Cargo.lock`;
 //! - `StoreError` carries any payload bytes (`size_of::<StoreError>() > 1`).
@@ -18,30 +26,39 @@ use linux_secrets::StoreError;
 
 /// Forbidden identifier prefixes (left word boundary matched).
 const FORBIDDEN_PREFIX_TOKENS: &[(&str, &str)] = &[
-    // Networking
+    // Networking & DNS
     ("TcpStream", "TCP networking"),
     ("TcpListener", "TCP listener"),
     ("UdpSocket", "UDP networking"),
+    ("UnixStream", "raw Unix socket networking"),
+    ("UnixListener", "raw Unix socket listener"),
+    ("UnixDatagram", "raw Unix datagram socket"),
     ("ToSocketAddrs", "DNS/socket resolution"),
     ("SocketAddr", "socket address"),
     ("IpAddr", "IP address"),
+    ("getaddrinfo", "DNS lookup"),
     ("reqwest", "HTTP client"),
     ("ureq", "HTTP client"),
     // Process creation
     ("posix_spawn", "POSIX process creation"),
     ("execve", "POSIX exec"),
     ("execvp", "POSIX exec"),
+    ("execl", "POSIX exec"),
+    ("execv", "POSIX exec"),
+    ("fexecve", "POSIX exec"),
+    ("memfd_create", "anonymous memory fd creation"),
     // Dynamic loading
     ("dlopen", "dynamic library loading"),
     ("dlsym", "dynamic symbol lookup"),
 ];
 
-/// Forbidden exact patterns in comment-stripped source files under `src/`.
+/// Forbidden exact patterns in comment-stripped, whitespace-normalized `src/`.
 const FORBIDDEN_SUBSTRINGS: &[(&str, &str)] = &[
     ("std::net", "Rust standard library networking"),
+    ("std::os::unix::net", "Rust standard library Unix sockets"),
     ("std::process", "Rust standard library process module"),
     ("Command::new", "process execution via Command"),
-    // Zero plaintext fallback on disk: `src/` must never create or write files.
+    // Zero plaintext fallback on disk: `src/` must never create, modify, or link files.
     (
         "fs::write",
         "filesystem write (plaintext fallback forbidden)",
@@ -49,6 +66,10 @@ const FORBIDDEN_SUBSTRINGS: &[(&str, &str)] = &[
     (
         "File::create",
         "file creation (plaintext fallback forbidden)",
+    ),
+    (
+        "File::options",
+        "file open options (plaintext fallback forbidden)",
     ),
     (
         "OpenOptions",
@@ -62,15 +83,51 @@ const FORBIDDEN_SUBSTRINGS: &[(&str, &str)] = &[
         "write_all",
         "byte-stream write (plaintext fallback forbidden)",
     ),
-    // Must connect strictly via validated `Connection::new_address`, never autolaunching session APIs.
     (
-        "Connection::new_session",
-        "autolaunching D-Bus session helper",
+        "write_fmt",
+        "formatted byte-stream write (plaintext fallback forbidden)",
     ),
-    ("Connection::new_system", "system bus connection"),
+    ("fs::copy", "filesystem copy (disk mutation forbidden)"),
+    ("fs::rename", "filesystem rename (disk mutation forbidden)"),
+    (
+        "fs::hard_link",
+        "filesystem hard link (disk mutation forbidden)",
+    ),
+    ("fs::symlink(", "symlink creation (disk mutation forbidden)"),
+    (
+        "fs::soft_link",
+        "symlink creation (disk mutation forbidden)",
+    ),
+    (
+        "unix::fs::symlink",
+        "symlink creation (disk mutation forbidden)",
+    ),
+    // Dangerous libc file/net/exec syscalls (`libc` is strictly limited to geteuid & SO_PEERCRED).
+    ("libc::open", "libc file open"),
+    ("libc::openat", "libc file openat"),
+    ("libc::creat", "libc file create"),
+    ("libc::write", "libc raw write"),
+    ("libc::pwrite", "libc raw pwrite"),
+    ("libc::fopen", "libc fopen"),
+    ("libc::unlink", "libc unlink"),
+    ("libc::rename", "libc rename"),
+    ("libc::symlink", "libc symlink"),
+    ("libc::socket", "libc socket creation"),
+    ("libc::connect", "libc raw connect"),
+    ("libc::system", "libc shell execution"),
+    ("libc::popen", "libc popen execution"),
+    ("libc::fork", "libc fork"),
+    // Must connect strictly via validated `Channel::open_private` + `SO_PEERCRED`.
+    ("::new_session", "autolaunching D-Bus session helper"),
+    ("::new_system", "system bus connection"),
+    ("::get_private", "autolaunching private bus channel"),
     ("BusType::Session", "autolaunching D-Bus session channel"),
     ("BusType::System", "system bus channel"),
-    ("Channel::get_private", "autolaunching private bus channel"),
+    ("BusType::Starter", "starter bus channel"),
+    ("dbus::ffidisp", "legacy D-Bus ffidisp module"),
+    ("dbus::nonblock", "nonblock D-Bus module"),
+    ("libdbus_sys", "direct raw libdbus-sys FFI"),
+    ("dbus_bus_get", "raw libdbus autolaunch call"),
     // Must fail closed on locked keyrings without triggering interactive GUI unlock.
     ("\"Unlock\"", "interactive Secret Service Unlock call"),
     // Disallowed non-local D-Bus transport strings.
@@ -84,13 +141,44 @@ const FORBIDDEN_SUBSTRINGS: &[(&str, &str)] = &[
     ("extern \"C\"", "raw C FFI block"),
     ("extern \"C-unwind\"", "raw C-unwind FFI block"),
     ("extern \"system\"", "raw system FFI block"),
+    ("extern \"system-unwind\"", "raw system-unwind FFI block"),
     ("#[link(", "raw native link attribute"),
-    // Secret-leaking printing / debug macros.
+    // Secret-leaking printing / stdio macros and handles.
     ("println!", "stdout logging macro"),
     ("eprintln!", "stderr logging macro"),
     ("print!", "stdout printing macro"),
     ("eprint!", "stderr printing macro"),
     ("dbg!", "debug printing macro"),
+    ("io::stdout", "direct stdout handle"),
+    ("io::stderr", "direct stderr handle"),
+];
+
+/// Positive invariants that MUST remain present in `src/linux.rs`.
+const REQUIRED_LINUX_TOKENS: &[(&str, &str)] = &[
+    (
+        "Channel::open_private",
+        "must open private Channel before Hello",
+    ),
+    (
+        "libc::SO_PEERCRED",
+        "must verify kernel SO_PEERCRED before Hello",
+    ),
+    (
+        "\"GetNameOwner\"",
+        "must pin unique bus owner of org.freedesktop.secrets",
+    ),
+    (
+        "\"GetConnectionUnixUser\"",
+        "must verify Secret Service daemon UID matches current_euid",
+    ),
+    (
+        "DBUS_TIMEOUT",
+        "must enforce bounded timeout on Hello and Secret Service RPCs",
+    ),
+    (
+        "let value: &[u8] = st.get()",
+        "must decode GetSecret zero-copy into &[u8] before exact-capacity Zeroizing copy",
+    ),
 ];
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -108,6 +196,8 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Strips `//` and nested `/* ... */` comments while preserving string, byte,
+/// and Rust 2024 raw C-string (`cr"..."` / `cr#"..."#`) literals accurately.
 fn strip_comments(src: &str) -> String {
     let bytes = src.as_bytes();
     let len = bytes.len();
@@ -115,20 +205,18 @@ fn strip_comments(src: &str) -> String {
     let mut i = 0;
 
     while i < len {
-        if (bytes[i] == b'r' || (bytes[i] == b'b' && i + 1 < len && bytes[i + 1] == b'r'))
-            && is_raw_string_start(bytes, i)
-        {
+        if is_raw_string_start(bytes, i) {
             let start = i;
-            if bytes[i] == b'b' {
+            if bytes[i] == b'b' || bytes[i] == b'c' {
                 i += 1;
             }
-            i += 1;
+            i += 1; // 'r'
             let mut hashes = 0usize;
             while i < len && bytes[i] == b'#' {
                 hashes += 1;
                 i += 1;
             }
-            i += 1;
+            i += 1; // opening '"'
             while i < len {
                 if bytes[i] == b'"' {
                     let mut h = 0usize;
@@ -238,12 +326,16 @@ fn char_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
     }
 }
 
+/// Recognizes `r"..."`, `r#"..."#`, `br"..."`, `br#"..."#`, `cr"..."`, and `cr#"..."#`.
 fn is_raw_string_start(bytes: &[u8], idx: usize) -> bool {
+    if idx >= bytes.len() {
+        return false;
+    }
     if idx > 0 && is_ident_char(bytes[idx - 1]) {
         return false;
     }
     let mut i = idx;
-    if bytes[i] == b'b' {
+    if bytes[i] == b'b' || bytes[i] == b'c' {
         i += 1;
     }
     if i >= bytes.len() || bytes[i] != b'r' {
@@ -274,17 +366,19 @@ fn contains_prefix_token(haystack: &str, token: &str) -> bool {
     false
 }
 
+/// Collapses all ASCII whitespace (spaces, tabs, and newlines) around `::` so
+/// multiline path-splitting tricks cannot bypass pattern checks.
 fn collapse_path_spaces(src: &str) -> String {
     let mut out = String::with_capacity(src.len());
     let mut chars = src.chars().peekable();
     while let Some(c) = chars.next() {
         if c == ':' && chars.peek() == Some(&':') {
-            while out.ends_with([' ', '\t']) {
+            while out.ends_with(|ch: char| ch.is_ascii_whitespace()) {
                 out.pop();
             }
             out.push_str("::");
             chars.next();
-            while matches!(chars.peek(), Some(' ' | '\t')) {
+            while matches!(chars.peek(), Some(ch) if ch.is_ascii_whitespace()) {
                 chars.next();
             }
         } else {
@@ -292,6 +386,72 @@ fn collapse_path_spaces(src: &str) -> String {
         }
     }
     out
+}
+
+/// Positively audits every `unsafe` token in comment-stripped source:
+/// only `src/linux.rs` may use `unsafe`, and every `unsafe { ... }` block must
+/// be strictly one of the two audited POSIX calls (`libc::geteuid()` or
+/// `libc::getsockopt(..., libc::SO_PEERCRED, ...)`).
+fn audit_unsafe_blocks(label: &str, normalized: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    let bytes = normalized.as_bytes();
+    let mut search = 0;
+
+    while let Some(rel) = normalized[search..].find("unsafe") {
+        let pos = search + rel;
+        let left_ok = pos == 0 || !is_ident_char(bytes[pos - 1]);
+        let after = pos + "unsafe".len();
+        let right_ok = after >= bytes.len() || !is_ident_char(bytes[after]);
+        search = after;
+        if !left_ok || !right_ok {
+            continue;
+        }
+
+        if label != "src/linux.rs" {
+            hits.push(format!("{label}: disallowed `unsafe` outside src/linux.rs"));
+            continue;
+        }
+
+        let mut cursor = after;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() || bytes[cursor] != b'{' {
+            hits.push(format!(
+                "{label}: disallowed non-block `unsafe` (unsafe fn/impl/trait forbidden)"
+            ));
+            continue;
+        }
+
+        let body_start = cursor + 1;
+        let mut depth = 1usize;
+        let mut i = body_start;
+        while i < bytes.len() && depth > 0 {
+            match bytes[i] {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        if depth != 0 {
+            hits.push(format!("{label}: unterminated `unsafe` block"));
+            continue;
+        }
+        let body = normalized[body_start..i - 1].trim();
+        let is_geteuid = body == "libc::geteuid()";
+        let is_peercred = body.starts_with("libc::getsockopt(")
+            && body.contains("libc::SOL_SOCKET")
+            && body.contains("libc::SO_PEERCRED")
+            && !body.contains(';');
+        if !is_geteuid && !is_peercred {
+            hits.push(format!(
+                "{label}: unexpected `unsafe` block body `{body}` (only geteuid and SO_PEERCRED allowed)"
+            ));
+        }
+    }
+
+    hits
 }
 
 fn scan_source(label: &str, source: &str) -> Vec<String> {
@@ -309,6 +469,7 @@ fn scan_source(label: &str, source: &str) -> Vec<String> {
             hits.push(format!("{label}: forbidden pattern `{needle}` ({reason})"));
         }
     }
+    hits.extend(audit_unsafe_blocks(label, &normalized));
 
     hits
 }
@@ -324,6 +485,11 @@ fn audit_cargo_toml(toml_text: &str) -> Vec<String> {
     let mut saw_zeroize_exact = false;
     let mut saw_dbus_exact = false;
     let mut saw_libc_exact = false;
+
+    const EXPECTED_ZEROIZE: &str =
+        r#"{ version = "=1.9.2", default-features = false, features = ["alloc"] }"#;
+    const EXPECTED_DBUS: &str = r#"{ version = "=0.9.12", default-features = false }"#;
+    const EXPECTED_LIBC: &str = r#"{ version = "=0.2.191", default-features = false }"#;
 
     for (line_no, raw_line) in toml_text.lines().enumerate() {
         let line = raw_line.split('#').next().unwrap_or("").trim();
@@ -354,6 +520,15 @@ fn audit_cargo_toml(toml_text: &str) -> Vec<String> {
 
         match section.as_str() {
             "[package]" => {
+                if let Some((key, _)) = line.split_once('=') {
+                    let key = key.trim();
+                    if key == "build" || key == "links" {
+                        errors.push(format!(
+                            "Cargo.toml:{}: disallowed [package] key `{key}`",
+                            line_no + 1
+                        ));
+                    }
+                }
                 if line == r#"edition = "2024""# {
                     saw_edition_2024 = true;
                 } else if line == r#"rust-version = "1.88""# {
@@ -373,11 +548,11 @@ fn audit_cargo_toml(toml_text: &str) -> Vec<String> {
                             "Cargo.toml:{}: disallowed dependency `{key}`",
                             line_no + 1
                         ));
-                    } else if val.contains(r#"version = "=1.9.2""#) || val == r#""=1.9.2""# {
+                    } else if val == EXPECTED_ZEROIZE {
                         saw_zeroize_exact = true;
                     } else {
                         errors.push(format!(
-                            "Cargo.toml:{}: zeroize must be pinned exactly to =1.9.2",
+                            "Cargo.toml:{}: zeroize must match exact spec `{EXPECTED_ZEROIZE}`, got `{val}`",
                             line_no + 1
                         ));
                     }
@@ -389,21 +564,21 @@ fn audit_cargo_toml(toml_text: &str) -> Vec<String> {
                     let val = val.trim();
                     match key {
                         "dbus" => {
-                            if val.contains(r#"version = "=0.9.12""#) || val == r#""=0.9.12""# {
+                            if val == EXPECTED_DBUS {
                                 saw_dbus_exact = true;
                             } else {
                                 errors.push(format!(
-                                    "Cargo.toml:{}: dbus must be pinned exactly to =0.9.12",
+                                    "Cargo.toml:{}: dbus must match exact spec `{EXPECTED_DBUS}`, got `{val}`",
                                     line_no + 1
                                 ));
                             }
                         }
                         "libc" => {
-                            if val.contains(r#"version = "=0.2.191""#) || val == r#""=0.2.191""# {
+                            if val == EXPECTED_LIBC {
                                 saw_libc_exact = true;
                             } else {
                                 errors.push(format!(
-                                    "Cargo.toml:{}: libc must be pinned exactly to =0.2.191",
+                                    "Cargo.toml:{}: libc must match exact spec `{EXPECTED_LIBC}`, got `{val}`",
                                     line_no + 1
                                 ));
                             }
@@ -435,13 +610,13 @@ fn audit_cargo_toml(toml_text: &str) -> Vec<String> {
         errors.push("Cargo.toml must set publish = false".into());
     }
     if !saw_zeroize_exact {
-        errors.push("Cargo.toml must pin zeroize = \"=1.9.2\"".into());
+        errors.push("Cargo.toml must pin exact zeroize spec".into());
     }
     if !saw_dbus_exact {
-        errors.push("Cargo.toml must pin dbus = \"=0.9.12\"".into());
+        errors.push("Cargo.toml must pin exact dbus spec".into());
     }
     if !saw_libc_exact {
-        errors.push("Cargo.toml must pin libc = \"=0.2.191\"".into());
+        errors.push("Cargo.toml must pin exact libc spec".into());
     }
 
     errors
@@ -507,7 +682,7 @@ fn lockfile_extras(crate_lock: &str, app_lock: &str) -> Vec<LockedPackage> {
 }
 
 #[test]
-fn crate_sources_pass_security_audit() {
+fn crate_sources_pass_security_audit_and_positive_invariants() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let src_dir = manifest_dir.join("src");
     let mut files = Vec::new();
@@ -520,9 +695,21 @@ fn crate_sources_pass_security_audit() {
             .strip_prefix(manifest_dir)
             .unwrap_or(&path)
             .display()
-            .to_string();
+            .to_string()
+            .replace('\\', "/");
         let contents = fs::read_to_string(&path).expect("read source file");
         findings.extend(scan_source(&rel, &contents));
+
+        if rel == "src/linux.rs" {
+            let stripped = collapse_path_spaces(&strip_comments(&contents));
+            for &(needle, reason) in REQUIRED_LINUX_TOKENS {
+                if !stripped.contains(needle) {
+                    findings.push(format!(
+                        "{rel}: missing required security invariant `{needle}` ({reason})"
+                    ));
+                }
+            }
+        }
     }
     assert!(
         findings.is_empty(),
@@ -609,44 +796,156 @@ fn cargo_lock_holds_only_exact_allowed_crates_from_desktop_app_lockfile() {
 #[test]
 fn source_audit_scanner_catches_every_forbidden_category() {
     let samples = [
-        ("use std::net::TcpStream;", "std::net"),
-        ("use std :: net :: TcpStream;", "std::net"),
+        ("src/sample.rs", "use std::net::TcpStream;", "std::net"),
+        ("src/sample.rs", "use std :: net :: TcpStream;", "std::net"),
         (
+            "src/sample.rs",
+            "let _ = std::os::unix::net::UnixStream::connect(\"/tmp/a\");",
+            "std::os::unix::net",
+        ),
+        (
+            "src/sample.rs",
             "let _ = std::process::Command::new(\"sh\");",
             "std::process",
         ),
         (
+            "src/sample.rs",
             "let _ = std::fs::write(\"/tmp/plain\", secret);",
             "fs::write",
         ),
         (
+            "src/sample.rs",
             "let _ = std::fs::File::create(\"/tmp/plain\");",
             "File::create",
         ),
-        ("let _ = std::fs::OpenOptions::new();", "OpenOptions"),
         (
-            "let _ = Connection::new_session();",
-            "Connection::new_session",
+            "src/sample.rs",
+            "let _ = std::fs::File::options().write(true);",
+            "File::options",
         ),
-        ("let _ = BusType::Session;", "BusType::Session"),
-        ("let _ = Channel::get_private(bus);", "Channel::get_private"),
-        ("proxy.method_call(IFACE, \"Unlock\", ());", "\"Unlock\""),
-        ("let a = \"tcp:host=127.0.0.1,port=1\";", "\"tcp:"),
-        ("let a = \"unixexec:path=/bin/sh\";", "\"unixexec:"),
-        ("let a = \"autolaunch:\";", "\"autolaunch:"),
-        ("extern \"C\" { fn foo(); }", "extern \"C\""),
-        ("println!(\"{secret}\");", "println!"),
-        ("dbg!(&secret);", "dbg!"),
+        (
+            "src/sample.rs",
+            "let _ = std::fs::OpenOptions::new();",
+            "OpenOptions",
+        ),
+        (
+            "src/sample.rs",
+            "let _ = std::fs::copy(\"a\", \"b\");",
+            "fs::copy",
+        ),
+        (
+            "src/sample.rs",
+            "let _ = std::fs::rename(\"a\", \"b\");",
+            "fs::rename",
+        ),
+        (
+            "src/sample.rs",
+            "let _ = std::os::unix::fs::symlink(\"a\", \"b\");",
+            "unix::fs::symlink",
+        ),
+        (
+            "src/sample.rs",
+            "let _ = std::fs::hard_link(\"a\", \"b\");",
+            "fs::hard_link",
+        ),
+        ("src/sample.rs", "let _ = libc::open(p, 0);", "libc::open"),
+        (
+            "src/sample.rs",
+            "let _ = libc::socket(1, 1, 0);",
+            "libc::socket",
+        ),
+        (
+            "src/sample.rs",
+            "let _ = getaddrinfo(a, b, c, d);",
+            "getaddrinfo",
+        ),
+        (
+            "src/sample.rs",
+            "let _ = Connection\n::new_session();",
+            "::new_session",
+        ),
+        (
+            "src/sample.rs",
+            "let _ = LocalConnection::new_session();",
+            "::new_session",
+        ),
+        (
+            "src/sample.rs",
+            "let _ = BusType::Starter;",
+            "BusType::Starter",
+        ),
+        (
+            "src/sample.rs",
+            "use dbus::ffidisp::Connection;",
+            "dbus::ffidisp",
+        ),
+        (
+            "src/sample.rs",
+            "let _ = Channel::get_private(bus);",
+            "::get_private",
+        ),
+        (
+            "src/sample.rs",
+            "proxy.method_call(IFACE, \"Unlock\", ());",
+            "\"Unlock\"",
+        ),
+        (
+            "src/sample.rs",
+            "let s = cr#\"a\\\"/*b\"#; let _ = std::fs::write(\"x\", b\"y\");",
+            "fs::write",
+        ),
+        (
+            "src/sample.rs",
+            "let a = \"tcp:host=127.0.0.1,port=1\";",
+            "\"tcp:",
+        ),
+        (
+            "src/sample.rs",
+            "let a = \"unixexec:path=/bin/sh\";",
+            "\"unixexec:",
+        ),
+        ("src/sample.rs", "let a = \"autolaunch:\";", "\"autolaunch:"),
+        (
+            "src/sample.rs",
+            "extern \"C\" { fn foo(); }",
+            "extern \"C\"",
+        ),
+        (
+            "src/sample.rs",
+            "extern \"system-unwind\" { fn foo(); }",
+            "extern \"system-unwind\"",
+        ),
+        ("src/sample.rs", "println!(\"{secret}\");", "println!"),
+        ("src/sample.rs", "dbg!(&secret);", "dbg!"),
+        (
+            "src/sample.rs",
+            "let _ = unsafe { libc::geteuid() };",
+            "outside src/linux.rs",
+        ),
+        (
+            "src/linux.rs",
+            "let _ = unsafe { std::ptr::read(p) };",
+            "unexpected `unsafe` block",
+        ),
     ];
-    for (snippet, expected) in samples {
-        let hits = scan_source("sample.rs", snippet);
+    for (file_label, snippet, expected) in samples {
+        let hits = scan_source(file_label, snippet);
         assert!(
             hits.iter().any(|h| h.contains(expected)),
             "scanner missed `{expected}` in `{snippet}`; got {hits:?}"
         );
     }
 
-    // Extra dependency in Cargo.toml is caught.
+    // Allowed `unsafe` blocks in `src/linux.rs` pass.
+    let valid_linux = r#"
+fn f(fd: i32) {
+    let _ = unsafe { libc::geteuid() };
+    let _ = unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, p, &mut len) };
+}
+"#;
+    assert!(scan_source("src/linux.rs", valid_linux).is_empty());
+
+    // Extra dependency, build script, or disallowed dbus feature in Cargo.toml is caught.
     let bad_toml = r#"
 [workspace]
 [package]
@@ -656,17 +955,20 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 publish = false
+build = "evil.rs"
 
 [dependencies]
-zeroize = "=1.9.2"
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 reqwest = "0.12"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-dbus = "=0.9.12"
-libc = "=0.2.191"
+dbus = { version = "=0.9.12", default-features = false, features = ["no-string-validation"] }
+libc = { version = "=0.2.191", default-features = false }
 "#;
     let toml_errs = audit_cargo_toml(bad_toml);
+    assert!(toml_errs.iter().any(|e| e.contains("build")));
     assert!(toml_errs.iter().any(|e| e.contains("reqwest")));
+    assert!(toml_errs.iter().any(|e| e.contains("no-string-validation")));
 
     // Lockfile version or checksum drift is caught.
     let app = r#"
