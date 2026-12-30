@@ -223,7 +223,7 @@ describe("U5 AddMember sentence matching", () => {
     expect(matchRoleSentence("answer customers on LINE", roles)?.name).toBe("nam");
     expect(matchRoleSentence("ช่วยตอบลูกค้าทางไลน์", roles)?.name).toBe("nam");
     expect(matchRoleSentence("write social posts and captions", roles)?.name).toBe("pim");
-    expect(matchRoleSentence("อ่านใบเสร็จแล้วลงบัญชีให้", roles)?.name).toBe("ton");
+    expect(matchRoleSentence("ช่วยเช็กใบเสร็จและยอดขายให้หน่อย", roles)?.name).toBe("ton");
     expect(matchRoleSentence("", roles)).toBeNull();
     expect(matchRoleSentence("something completely unrelated zzz", roles)).toBeNull();
   });
