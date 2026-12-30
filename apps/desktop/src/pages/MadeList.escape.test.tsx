@@ -138,4 +138,32 @@ describe("MadeList layered Escape contract", () => {
     expect(byId("made-rename")).toBeNull();
     expect(byId("made-canvas")).not.toBeNull();
   });
+
+  it("never closes made-canvas and loses typed text when an inner form field holds unsaved input", async () => {
+    await act(async () => root.render(<Harness />));
+    const canvas = byId("made-canvas")!;
+    const form = document.createElement("form");
+    const textarea = document.createElement("textarea");
+    textarea.value = "Please make the headline shorter";
+    form.appendChild(textarea);
+    canvas.appendChild(form);
+
+    // Escape #1 from textarea steps focus to panel root without closing or losing text
+    textarea.focus();
+    await pressEscape(textarea);
+    expect(byId("made-canvas")).not.toBeNull();
+    expect(document.activeElement).toBe(canvas);
+    expect(textarea.value).toBe("Please make the headline shorter");
+
+    // Escape #2 from panel root still refuses to close while the form holds typed text
+    await pressEscape(canvas);
+    expect(byId("made-canvas")).not.toBeNull();
+    expect(textarea.value).toBe("Please make the headline shorter");
+
+    // Once the form text is cleared, Escape closes cleanly
+    textarea.value = "";
+    await pressEscape(canvas);
+    expect(byId("made-canvas")).toBeNull();
+    expect(document.activeElement).toBe(byId("made-item"));
+  });
 });

@@ -1,5 +1,5 @@
 /* Coding chat composer refinements: two-line resting floor with upward growth up to the 40vh cap,
-   external post-turn starter prompt chip, and workspace-confined `@` file mention dropdown. */
+   centered external post-turn follow-up chip, and centered workspace-confined `@` file mention dropdown. */
 
 .ss-chat .composer textarea {
   min-height: calc(var(--lh-box, 20px) * 2 + var(--py-box, 2px) * 2);
@@ -12,18 +12,19 @@
 
 .ss-at-pop {
   bottom: calc(100% + 6px);
-  left: 12px;
-  right: 12px;
-  width: auto;
-  max-width: min(520px, calc(100% - 24px));
+  left: 0;
+  right: 0;
+  width: min(var(--thread-w), calc(100% - 56px));
+  margin-inline: auto;
 }
 
 .ss-next-prompt {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 14px 6px;
-  max-width: 100%;
+  width: min(var(--thread-w), calc(100% - 56px));
+  margin: 0 auto 6px;
+  flex: none;
 }
 
 .ss-next-prompt-chip {

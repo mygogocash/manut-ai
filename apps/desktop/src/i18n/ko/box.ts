@@ -54,13 +54,6 @@ export const box: Record<keyof typeof en, string> = {
   "box.keys.queue": "Enter는 이 답변이 끝나면 보냅니다 · {mod}Enter는 지금 더합니다",
   "box.keys.steer": "Enter는 지금 이 답변에 더합니다 · {mod}Enter는 끝날 때까지 기다립니다",
   "box.keys.noSteer": "{agent}은(는) 이 답변이 끝난 뒤 받습니다 (Enter든 {mod}Enter든)",
-  "box.sendKey": "보내기 키",
-  "box.sendKeyEnter": "Enter",
-  "box.sendKeyCmd": "{mod}Enter",
-  "box.sendKeyHint": "메시지를 보내는 키를 고릅니다. Enter를 고르면 Shift+Enter로 줄바꿈하고, {mod}Enter를 고르면 Enter로 줄바꿈합니다.",
-  "box.keys.cmdQueue": "{mod}Enter는 이 답변이 끝나면 보냅니다 · {mod}Shift+Enter는 지금 더합니다",
-  "box.keys.cmdSteer": "{mod}Enter는 지금 이 답변에 더합니다 · {mod}Shift+Enter는 끝날 때까지 기다립니다",
-  "box.keys.cmdNoSteer": "{agent}은(는) 이 답변이 끝난 뒤 받습니다 ({mod}Enter)",
   "box.quoteReply": "답장",
   "box.quoteReplyTip": "선택한 부분을 입력창 위에 인용해 답장합니다",
 };

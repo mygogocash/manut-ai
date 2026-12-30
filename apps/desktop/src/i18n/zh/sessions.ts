@@ -34,7 +34,7 @@ export const sessions: Record<keyof typeof en, string> = {
   "sessions.atFilesReading": "正在查找此文件夹中的文件…",
   "sessions.atFilesEmpty": "此文件夹中没有匹配的文件",
   "sessions.atFilesFailed": "无法读取此文件夹中的文件",
-  "sessions.nextPromptLabel": "建议的下一条提示",
+  "sessions.nextPromptLabel": "下一条消息建议",
   "sessions.nextPromptTip": "填入输入框但不发送",
-  "sessions.nextPromptDismiss": "关闭建议提示",
+  "sessions.nextPromptDismiss": "关闭下一条消息建议",
 };

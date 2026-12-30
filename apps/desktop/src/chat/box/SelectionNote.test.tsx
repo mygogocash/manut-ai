@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-// 1-click Quote-to-Reply and Add-a-note flows in SelectionNote: selecting text in an assistant reply offers
-// a single-click Reply action that immediately attaches the removable quote chip above the composer, without
-// requiring a second popover confirmation click, while keeping Add a note intact.
+// 1-click Quote-to-Reply and Add-a-note flows in SelectionNote:
+// - Assistant reply selections (.msg.a .b) offer 1-click Reply beside Add a note
+// - Diff/test/preview selections ([data-note-source]) and custom NoteTarget panels offer Add a note only
+// - Pressing Escape dismisses the floating selection toolbar cleanly
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDraftShop } from "../../app/draftScope";
 import { setLang } from "../../i18n";
-import { getCarried, noteChip, NOTES_MAX, setCarried, setCarryStorage, type CarryStorage } from "./carry";
+import { getCarried, noteChip, NOTES_MAX, setCarried, setCarryStorage, type CarryStorage, type NoteChip } from "./carry";
 import { SelectionNote } from "./SelectionNote";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -65,7 +66,7 @@ describe("SelectionNote 1-click Quote-to-Reply", () => {
     resetDraftShop();
   });
 
-  it("attaches a quote chip in a single click on Reply without opening the note popover, and focuses the composer", () => {
+  it("attaches a quote chip in a single click on Reply for assistant replies without opening the popover", () => {
     const boxRef = createRef<HTMLDivElement>();
     const onDone = vi.fn();
 
@@ -97,7 +98,6 @@ describe("SelectionNote 1-click Quote-to-Reply", () => {
     expect(replyBtn?.textContent).toBe("Reply");
     expect(addBtn).not.toBeNull();
 
-    // Single click immediately attaches the removable quote chip with zero popover step.
     act(() => {
       replyBtn!.click();
     });
@@ -112,6 +112,149 @@ describe("SelectionNote 1-click Quote-to-Reply", () => {
       note: "",
       scope: { shop: "ws-1" },
     });
+  });
+
+  it("keeps Add a note flow working end to end when the person wants to attach a note with the quote", () => {
+    const boxRef = createRef<HTMLDivElement>();
+    const onDone = vi.fn();
+
+    act(() => {
+      root.render(
+        <div className="pane">
+          <div className="msg a">
+            <div className="b" data-testid="reply-text">
+              Delivery takes two days.
+            </div>
+          </div>
+          <div ref={boxRef}>
+            <SelectionNote chatKey="buddy" scope={{ shop: "ws-1" }} box={boxRef} onDone={onDone} />
+          </div>
+        </div>,
+      );
+    });
+
+    const replyBody = host.querySelector<HTMLElement>('[data-testid="reply-text"]')!;
+    restoreSel = mockSelection(replyBody, "Delivery takes two days.");
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="note-add"]')!.click();
+    });
+    const field = document.body.querySelector<HTMLInputElement>('[data-testid="note-field"]')!;
+    expect(field).not.toBeNull();
+
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(field, "make it same day");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      document.body.querySelector<HTMLFormElement>('[data-testid="note-pop"]')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(getCarried("buddy")[0]).toMatchObject({
+      kind: "note",
+      quote: "Delivery takes two days.",
+      note: "make it same day",
+    });
+  });
+
+  it("shows Add a note only (no Reply button) for lane pane [data-note-source] selections and NoteTarget panels", () => {
+    const boxRef = createRef<HTMLDivElement>();
+    const targetRef = createRef<HTMLDivElement>();
+    const received: NoteChip[] = [];
+
+    // 1. Lane pane diff/preview/test selection ([data-note-source] outside .msg.a .b)
+    act(() => {
+      root.render(
+        <div className="ss-lane-body">
+          <div data-note-source>
+            <div data-testid="pane-source">const total = price * qty;</div>
+          </div>
+          <div ref={boxRef}>
+            <SelectionNote chatKey="agent:s1" scope={{}} box={boxRef} />
+          </div>
+        </div>,
+      );
+    });
+    restoreSel = mockSelection(host.querySelector<HTMLElement>('[data-testid="pane-source"]')!, "const total = price * qty;");
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(document.body.querySelector('[data-testid="note-reply"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="note-add"]')).not.toBeNull();
+    restoreSel();
+    restoreSel = null;
+
+    // 2. PullReviewPane target mode
+    act(() => {
+      root.render(
+        <div ref={targetRef}>
+          <div className="msg a">
+            <div className="b" data-testid="target-source">
+              Review diff excerpt
+            </div>
+          </div>
+          <div ref={boxRef}>
+            <SelectionNote
+              chatKey="pull:1"
+              scope={{}}
+              box={boxRef}
+              target={{
+                within: targetRef,
+                into: (chip) => {
+                  received.push(chip);
+                  return null;
+                },
+              }}
+            />
+          </div>
+        </div>,
+      );
+    });
+    restoreSel = mockSelection(host.querySelector<HTMLElement>('[data-testid="target-source"]')!, "Review diff excerpt");
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(document.body.querySelector('[data-testid="note-reply"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="note-add"]')).not.toBeNull();
+  });
+
+  it("dismisses the floating selection toolbar cleanly on Escape even after a mouse selection", () => {
+    const boxRef = createRef<HTMLDivElement>();
+    const onDone = vi.fn();
+
+    act(() => {
+      root.render(
+        <div className="pane">
+          <div className="msg a">
+            <div className="b" data-testid="reply-text">
+              Selected with mouse
+            </div>
+          </div>
+          <div ref={boxRef}>
+            <SelectionNote chatKey="buddy" scope={{ shop: "ws-1" }} box={boxRef} onDone={onDone} />
+          </div>
+        </div>,
+      );
+    });
+    restoreSel = mockSelection(host.querySelector<HTMLElement>('[data-testid="reply-text"]')!, "Selected with mouse");
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(document.body.querySelector('[data-testid="note-reply"]')).not.toBeNull();
+
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => {
+      window.dispatchEvent(esc);
+    });
+    expect(esc.defaultPrevented).toBe(true);
+    expect(document.body.querySelector('[data-testid="note-reply"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="note-add"]')).toBeNull();
+    expect(getCarried("buddy")).toEqual([]);
   });
 
   it("surfaces the full-limit alert in the popover when 8 quotes are already carried rather than failing silently", () => {

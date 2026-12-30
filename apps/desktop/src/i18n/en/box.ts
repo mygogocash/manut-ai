@@ -56,13 +56,6 @@ export const box = {
   "box.keys.queue": "Enter sends it when this answer is done · {mod}Enter adds it now",
   "box.keys.steer": "Enter adds it to this answer now · {mod}Enter waits until it is done",
   "box.keys.noSteer": "{agent} takes it when this answer is done, with Enter or {mod}Enter",
-  "box.sendKey": "Send with",
-  "box.sendKeyEnter": "Enter",
-  "box.sendKeyCmd": "{mod}Enter",
-  "box.sendKeyHint": "Choose which key sends a message. With Enter, Shift+Enter adds a new line. With {mod}Enter, Enter adds a new line.",
-  "box.keys.cmdQueue": "{mod}Enter sends it when this answer is done · {mod}Shift+Enter adds it now",
-  "box.keys.cmdSteer": "{mod}Enter adds it to this answer now · {mod}Shift+Enter waits until it is done",
-  "box.keys.cmdNoSteer": "{agent} takes it when this answer is done, with {mod}Enter",
   "box.quoteReply": "Reply",
   "box.quoteReplyTip": "Quote this selection above the box to reply",
 };

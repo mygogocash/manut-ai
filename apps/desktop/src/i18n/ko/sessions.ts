@@ -34,7 +34,7 @@ export const sessions: Record<keyof typeof en, string> = {
   "sessions.atFilesReading": "이 폴더의 파일을 찾는 중…",
   "sessions.atFilesEmpty": "이 폴더에 일치하는 파일이 없습니다",
   "sessions.atFilesFailed": "이 폴더의 파일을 읽지 못했습니다",
-  "sessions.nextPromptLabel": "추천 다음 메시지",
+  "sessions.nextPromptLabel": "다음 메시지 제안",
   "sessions.nextPromptTip": "보내지 않고 입력창에 채웁니다",
-  "sessions.nextPromptDismiss": "추천 메시지 닫기",
+  "sessions.nextPromptDismiss": "다음 메시지 제안 닫기",
 };

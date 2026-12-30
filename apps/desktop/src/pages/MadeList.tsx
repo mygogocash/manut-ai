@@ -15,6 +15,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type R
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
+import { hasTypedFormText } from "../sessions/sessionEscape";
 import type { ArtifactLink } from "../runtime/artifacts";
 import { MADE_HELD_MAX, MADE_KINDS, type MadeItem, type PromoAudience, type PromoChannel } from "../runtime/made";
 import { Avatar } from "../ui";
@@ -690,11 +691,17 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
         if (e.key !== "Escape" || e.defaultPrevented || composing(e)) return;
         const el = canvasRef.current;
         // Step one layer per Escape press: inner menu/form/ask dismisses first (handled above), then Escape from an inner
-        // control focuses the panel root while keeping the panel open, and a final Escape from the panel root closes it.
+        // control focuses the panel root while keeping the panel open, and a final Escape from the panel root closes it
+        // unless an inner form still holds unsaved typed text.
         if (el && document.activeElement !== el && el.contains(document.activeElement)) {
           e.preventDefault();
           e.stopPropagation();
           el.focus({ preventScroll: true });
+          return;
+        }
+        if (el && hasTypedFormText(el)) {
+          e.preventDefault();
+          e.stopPropagation();
           return;
         }
         e.preventDefault();

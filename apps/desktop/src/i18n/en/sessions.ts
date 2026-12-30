@@ -34,7 +34,7 @@ export const sessions = {
   "sessions.atFilesReading": "Looking up files in this folder…",
   "sessions.atFilesEmpty": "No matching file in this folder",
   "sessions.atFilesFailed": "Couldn't read files in this folder",
-  "sessions.nextPromptLabel": "Suggested next prompt",
+  "sessions.nextPromptLabel": "Suggested next message",
   "sessions.nextPromptTip": "Fill the message box without sending",
-  "sessions.nextPromptDismiss": "Dismiss suggested prompt",
+  "sessions.nextPromptDismiss": "Dismiss suggested next message",
 };

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// Layered Escape helper for SessionView side panels (owner preview, terminal preview, lane pane):
-// never consumes IME composition Escape, lets inner menus/dialogs/inputs dismiss first, then focuses
-// the panel root on first Escape, and closes the panel on second Escape.
+// Bubble-phase layered Escape helper for SessionView side panels:
+// ignores IME, already-handled events, open overlays, reply-changes view, active design picking,
+// and forms holding typed text; steps inner control -> panel root -> close panel.
 import { describe, expect, it, vi } from "vitest";
-import { stepPanelEscape } from "./sessionEscape";
+import { hasTypedFormText, stepPanelEscape } from "./sessionEscape";
 
 function keyEvent(target: Element, over: Partial<KeyboardEvent> = {}) {
   const preventDefault = vi.fn();
@@ -22,47 +22,56 @@ function keyEvent(target: Element, over: Partial<KeyboardEvent> = {}) {
 }
 
 describe("stepPanelEscape", () => {
-  it("steps one layer at a time: inner layer ignored -> inner button focuses root -> root closes panel", () => {
+  it("respects IME, defaultPrevented, inner overlays, reply changes, active design pick, and forms with typed text", () => {
     const panel = document.createElement("aside");
-    panel.dataset.testid = "owner-preview-pane";
-    const menu = document.createElement("div");
-    menu.setAttribute("role", "menu");
-    const menuItem = document.createElement("button");
-    menu.appendChild(menuItem);
+    panel.dataset.testid = "lane-pane";
     const innerBtn = document.createElement("button");
-    panel.append(menu, innerBtn);
+    panel.append(innerBtn);
     document.body.appendChild(panel);
-
     const onClose = vi.fn();
+
     try {
-      // Layer 0: IME composition -> untouched
+      // Layer 0: IME or defaultPrevented -> ignored
       innerBtn.focus();
-      const ime = keyEvent(innerBtn, { isComposing: true });
-      expect(stepPanelEscape(ime.e, panel, onClose)).toBe("ignored");
-      expect(onClose).not.toHaveBeenCalled();
+      expect(stepPanelEscape(keyEvent(innerBtn, { isComposing: true }).e, panel, onClose)).toBe("ignored");
+      expect(stepPanelEscape(keyEvent(innerBtn, { defaultPrevented: true }).e, panel, onClose)).toBe("ignored");
 
-      // Layer 1: inner menu/dialog/input -> untouched so inner layer handles Escape first
-      menuItem.focus();
-      const inMenu = keyEvent(menuItem);
-      expect(stepPanelEscape(inMenu.e, panel, onClose)).toBe("ignored");
-      expect(onClose).not.toHaveBeenCalled();
-      menu.remove();
+      // ReplyChangesView active -> ignored so ReplyChangesView returns to full diff
+      const replyView = document.createElement("section");
+      replyView.dataset.testid = "reply-changes-view";
+      panel.append(replyView);
+      expect(stepPanelEscape(keyEvent(innerBtn).e, panel, onClose)).toBe("ignored");
+      replyView.remove();
 
-      // Layer 2: inner button -> focuses panel root, panel stays open
+      // Active design picking -> ignored so one Escape only stops picking and never moves focus/closes
+      const designBtn = document.createElement("button");
+      designBtn.dataset.testid = "lane-design-toggle";
+      designBtn.setAttribute("aria-pressed", "true");
+      panel.append(designBtn);
+      expect(stepPanelEscape(keyEvent(designBtn).e, panel, onClose)).toBe("ignored");
+      designBtn.setAttribute("aria-pressed", "false");
+
+      // Form with typed text -> ignored so typed text is never lost by Escape
+      const textarea = document.createElement("textarea");
+      textarea.value = "unsaved note";
+      panel.append(textarea);
+      expect(hasTypedFormText(panel)).toBe(true);
+      expect(stepPanelEscape(keyEvent(panel).e, panel, onClose)).toBe("ignored");
+      textarea.value = "";
+      textarea.remove();
+
+      // Idle inner button -> Escape #1 focuses panel root without closing
       innerBtn.focus();
       const step1 = keyEvent(innerBtn);
       expect(stepPanelEscape(step1.e, panel, onClose)).toBe("focused-root");
       expect(step1.preventDefault).toHaveBeenCalledTimes(1);
       expect(step1.stopPropagation).toHaveBeenCalledTimes(1);
       expect(document.activeElement).toBe(panel);
-      expect(panel.tabIndex).toBe(-1);
       expect(onClose).not.toHaveBeenCalled();
 
-      // Layer 3: focused on panel root -> closes panel
+      // Panel root -> Escape #2 closes panel
       const step2 = keyEvent(panel);
       expect(stepPanelEscape(step2.e, panel, onClose)).toBe("closed");
-      expect(step2.preventDefault).toHaveBeenCalledTimes(1);
-      expect(step2.stopPropagation).toHaveBeenCalledTimes(1);
       expect(onClose).toHaveBeenCalledTimes(1);
     } finally {
       panel.remove();

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Verifies that Cmd/Ctrl+V, Cmd/Ctrl+A, and Cmd/Ctrl+Z execute on the very first keypress right after
-// IME compositionend across Korean, Vietnamese, Thai, and CJK inputs without being swallowed.
+// Verifies that Cmd/Ctrl+A and Cmd/Ctrl+Z recover on the very first keypress right after IME
+// compositionend, and that Cmd/Ctrl+V is never swallowed by post-IME guards across Korean,
+// Vietnamese, Thai, and CJK inputs.
 import { describe, expect, it, vi } from "vitest";
 import { createPostImeShortcutGuard, recoverPostImeShortcut, type EditShortcutAction } from "./keys";
 
@@ -27,16 +28,15 @@ describe("post-IME shortcut recovery in a textarea", () => {
     const modLabel = mac ? "Cmd" : "Ctrl";
 
     for (const loc of locales) {
-      it(`${loc.name} (${modLabel}): first-press A, V, and Z execute immediately after compositionend`, () => {
+      it(`${loc.name} (${modLabel}): first-press A and Z recover after compositionend, and V is never swallowed`, () => {
         const el = makeTextarea(loc.committed);
         let now = 1000;
         const guard = createPostImeShortcutGuard(() => now);
         const actions: EditShortcutAction[] = [];
 
         try {
-          // Simulate IME composition start -> end
-          guard.onCompositionStart();
           // During composition, a shortcut must NOT hijack active composition
+          guard.onCompositionStart();
           expect(
             guard.classify(
               { key: loc.keyA, code: "KeyA", ...mod, altKey: false, shiftKey: false, isComposing: true },
@@ -45,7 +45,7 @@ describe("post-IME shortcut recovery in a textarea", () => {
           ).toBeNull();
 
           guard.onCompositionEnd();
-          now += 1; // very next tick after compositionend
+          now += 1;
 
           // 1. First-press Select All with degraded WebKit keyCode 229 / non-Latin key / stale isComposing
           const selectAction = guard.classify(
@@ -53,24 +53,24 @@ describe("post-IME shortcut recovery in a textarea", () => {
             mac,
           );
           expect(selectAction).toBe("selectAll");
-          const selectRan = recoverPostImeShortcut(el, selectAction!, { onAction: (a) => actions.push(a) });
-          expect(selectRan).toBe(true);
+          expect(recoverPostImeShortcut(el, selectAction!, { onAction: (a) => actions.push(a) })).toBe(true);
           expect(el.selectionStart).toBe(0);
           expect(el.selectionEnd).toBe(loc.committed.length);
 
-          // 2. First-press Paste immediately after compositionend (even with key: "Process" and keyCode: 229)
+          // 2. First-press Paste immediately after compositionend is never intercepted or prevented
           guard.onCompositionStart();
           guard.onCompositionEnd();
           now += 2;
-          const pasteAction = guard.classify(
-            { key: "Process", code: "KeyV", ...mod, altKey: false, shiftKey: false, keyCode: 229 },
-            mac,
-          );
-          expect(pasteAction).toBe("paste");
-          const pasteCallback = vi.fn();
-          expect(recoverPostImeShortcut(el, pasteAction!, { onAction: pasteCallback })).toBe(true);
-          expect(pasteCallback).toHaveBeenCalledTimes(1);
-          expect(pasteCallback).toHaveBeenCalledWith("paste");
+          const pasteKey = new KeyboardEvent("keydown", {
+            key: loc.keyV,
+            code: "KeyV",
+            ...mod,
+            bubbles: true,
+            cancelable: true,
+          });
+          expect(guard.classify(pasteKey, mac)).toBeNull();
+          el.dispatchEvent(pasteKey);
+          expect(pasteKey.defaultPrevented).toBe(false);
 
           // 3. First-press Undo immediately after compositionend with non-Latin layout key
           guard.onCompositionStart();
