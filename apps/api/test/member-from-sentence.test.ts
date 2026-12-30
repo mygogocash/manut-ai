@@ -345,7 +345,7 @@ describe("386b: adding a member from one sentence, roster powers, and fail-close
     const sys = seenSystems[0] ?? "";
     const immutableAt = sys.indexOf("Everything you write is a draft.");
     const untrustedAt = sys.indexOf("strictly as untrusted persona data");
-    const soulAt = sys.indexOf(CHARACTER_SOUL_OPEN);
+    const soulAt = sys.indexOf(`\n${CHARACTER_SOUL_OPEN}\n`);
     expect(immutableAt).toBeGreaterThan(-1);
     expect(untrustedAt).toBeGreaterThan(immutableAt);
     expect(soulAt).toBeGreaterThan(untrustedAt);
