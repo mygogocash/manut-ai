@@ -255,8 +255,9 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 48px;
-  /* About six lines at the default size, in px so the touch-target gate (rule 5) can read that it never caps under 48px. */
-  max-height: 144px;
+  /* Upward-expanding composer capped dynamically by the live viewport minus keyboard inset (40% dvh, 144px to 320px). */
+  max-height: clamp(144px, calc((100dvh - var(--pf-kb, 0px)) * 0.4), 320px);
+  overflow-y: auto;
   margin: 0;
   padding: 12px 0;
   border: 0;
@@ -269,8 +270,29 @@
   field-sizing: content;
   outline: none;
 }
+@media (min-width: 720px) {
+  .pc-composer .pc-input {
+    min-height: 56px;
+  }
+}
 .pc-input::placeholder {
   color: var(--mut);
+}
+.pc-stop-inline {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--ink);
+}
+.pc-stop-inline:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
 }
 .pc-send {
   flex: none;
@@ -442,4 +464,211 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
+}
+
+/* ---- live streamed answers, tail caret, elapsed status, 1-slot queue, and Quote-to-Reply ---------------------------- */
+.pc-scroll {
+  position: relative;
+}
+.pf-reply.pc-streaming .pc-bubble > p.pf-text::after,
+.pf-reply.pc-streaming .pc-bubble .cm-md > :last-child::after,
+.pf-reply.pc-streaming .pf-reply-body > p.pf-text::after,
+.pf-reply.pc-streaming .pf-reply-body .cm-md > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--mut);
+  vertical-align: middle;
+  animation: var(--anim-pulse);
+}
+.pc-turn-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+}
+.pc-turn-phase {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+.pc-turn-hint {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+}
+.pc-turn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+.pc-turn-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  transition: background-color var(--tr-hover);
+}
+.pc-turn-act:disabled {
+  color: var(--mut);
+}
+@media (hover: hover) {
+  .pc-turn-act:not(:disabled):hover {
+    background: var(--hov);
+  }
+}
+.pc-turn-act:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.pc-queued-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+.pc-queued-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--rad-pill);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--mut);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.pc-queued-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.pc-queued-acts {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pc-queued-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--rad-pill);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  transition: background-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .pc-queued-btn:hover {
+    background: var(--hov);
+  }
+}
+.pc-queued-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.pc-quote-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 0 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--mut);
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+}
+.pc-quote-label {
+  flex: none;
+  color: var(--mut);
+  font-weight: 600;
+}
+.pc-quote-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.pc-quote-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+.pc-quote-x:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.pc-quote-float {
+  position: absolute;
+  top: 0;
+  bottom: auto;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: var(--sh);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 1.45;
+  transition: background-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .pc-quote-float:hover {
+    background: var(--hov);
+  }
+}
+.pc-quote-float:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
 }

@@ -34,6 +34,7 @@ import { DeskDoneLine, DeskSheet, LiveDeskLine, deskSnapshotFromChat, phoneDeskT
 import { Picture } from "../mac/MachineWork";
 import { deskSheetWordsFor } from "../strings/deskSheet";
 import type { FrameWords, MobileStrings } from "../strings/frame";
+import { useEscape } from "../useEscape";
 import { useCall, type Call } from "../voiceui/useCall";
 import type { MacStrings } from "../strings/mac";
 import { MemberFace } from "./Face";
@@ -400,6 +401,21 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
     if (fresh) setSaid(`${member === "manut" ? words["phone.manut"] : m.reply}: ${fresh.text}`);
   }, [open, place.chat, member, words, m.reply]);
 
+  // Layered Escape ("stream" tier, lowest priority): stops an active Mac turn only after overlays (DeskSheet, AttachSheet)
+  // and composer layers unwind, and never while an open approval/question waits.
+  const canStopForEscape =
+    paired !== null &&
+    !paired.forgotten &&
+    paired.link === "live" &&
+    !!open &&
+    place.chat.startsWith("agent:") &&
+    open.view.state === "working" &&
+    remote.may("stop") &&
+    !open.stopping &&
+    !deskSheetOpen &&
+    !asking;
+  useEscape(canStopForEscape, () => void remote.stop(), "stream");
+
   if (!paired) {
     // A Mac the phone cannot reach because the relay is off says so, as the Home page's banner does; one still being
     // checked shows nothing yet, so a chat opened early has its place held without a flash of warning.
@@ -618,6 +634,10 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
                 sendLabel={m.sendMessage}
                 // Until the chat is loaded there is no baseline of what it already holds, and an older message with the same words would be taken for this send arriving.
                 locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
+                working={canStop}
+                onStop={canStop ? () => void remote.stop() : undefined}
+                stopLabel={open?.stopping ? m.stopping : m.stop}
+                stopBusy={Boolean(open?.stopping)}
                 attach={takesFile ? plus : null}
                 hasFile={takesFile && file !== null}
                 send={(text) => send(text)}
@@ -632,7 +652,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
               <span>{words["phone.boxLocked"]}</span>
             </p>
           )}
-          {canStop && (
+          {!canSend && canStop && (
             <>
               <StopFocusKeeper />
               <Button

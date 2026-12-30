@@ -1,4 +1,13 @@
 import {
+  consumeWebNdjsonResponse,
+  createWebRequestId,
+  isWebNdjsonResponse,
+  retryAfterHeaderSeconds,
+  WEB_REQUEST_ID_HEADER,
+  WEB_REQUEST_ID_RE,
+  WEB_STREAM_ACCEPT_HEADER,
+} from "./chatStream";
+import {
   ApiError,
   type ApprovalView,
   type AuditPage,
@@ -91,6 +100,9 @@ type Request = {
   empty?: boolean;
   /// One of the owner's web app's routes: it sends the browser's cookies for this origin and the app's header.
   web?: boolean;
+  /// Bypasses the refresh-cookie serialization queue (used strictly for urgent `POST /v1/web/chat/stop` so Stop can reach
+  /// the server immediately even while a streaming chat request is still awaiting its initial response headers).
+  bypassWebQueue?: boolean;
   /// How long a web request may wait for its answer's headers; `WEB_HEADERS_DEADLINE_MS` when left out.
   deadlineMs?: number;
   /// The answer holds a secret the page shows once, so the request asks the browser to keep no copy of it. The API says the
@@ -224,7 +236,7 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     // sign-in. Each web request therefore starts only once the one before it has its answer's headers, which is when the
     // browser has stored any cookie that answer set, so a later request renews with the newest cookie or none at all.
     let release: () => void = () => {};
-    if (req.web) {
+    if (req.web && !req.bypassWebQueue) {
       const before = webTail;
       webTail = new Promise<void>((done) => {
         release = done;
@@ -730,6 +742,64 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
           ...(input.file ? { file: { name: input.file.name, text: input.file.text } } : {}),
           ...(input.characterId ? { characterId: input.characterId } : {}),
         } })),
+    webChatSendStream: async (input, callbacks) => {
+      const requestId = WEB_REQUEST_ID_RE.test(callbacks.requestId) ? callbacks.requestId : createWebRequestId();
+      const { response, finish } = await send({
+        method: "POST",
+        path: "/v1/web/chat/messages",
+        web: true,
+        deadlineMs: WEB_CHAT_DEADLINE_MS,
+        headers: {
+          accept: WEB_STREAM_ACCEPT_HEADER,
+          [WEB_REQUEST_ID_HEADER]: requestId,
+        },
+        ...(callbacks.signal ? { signal: callbacks.signal } : {}),
+        // Zero new body keys and zero query params: old servers ignore Accept and X-Manut-Request-Id and answer 200 JSON.
+        body: {
+          shop: input.shop,
+          text: input.text,
+          thread: input.thread,
+          ...(input.file ? { file: { name: input.file.name, text: input.file.text } } : {}),
+          ...(input.characterId ? { characterId: input.characterId } : {}),
+        },
+      });
+      try {
+        if (isWebNdjsonResponse(response)) {
+          return await consumeWebNdjsonResponse(response, callbacks);
+        }
+        const headers: Headers | undefined = response.headers;
+        const retryAfter = retryAfterHeaderSeconds(headers?.get?.("retry-after") ?? null);
+        let body: unknown;
+        try {
+          body = await response.json();
+        } catch {
+          if (callbacks.signal?.aborted) return { kind: "stream_aborted" };
+          throw new ApiError(response.status, "bad_response");
+        }
+        return {
+          kind: "json",
+          status: response.status,
+          body,
+          ...(retryAfter !== undefined ? { retryAfter } : {}),
+        };
+      } finally {
+        finish();
+      }
+    },
+    webChatStop: (input) => {
+      if (!WEB_REQUEST_ID_RE.test(input.requestId)) {
+        return Promise.resolve({ status: 400, body: { error: "invalid_request" } });
+      }
+      return answerOf(
+        send({
+          method: "POST",
+          path: "/v1/web/chat/stop",
+          web: true,
+          bypassWebQueue: true,
+          body: { shop: input.shop, requestId: input.requestId },
+        }),
+      );
+    },
     webChatPin: (input) =>
       answerOf(send({ method: "POST", path: "/v1/web/chat/threads/pin", body: { shop: input.shop, id: input.id, pinned: input.pinned }, web: true })),
     webFeed: (shop, page) =>
@@ -814,7 +884,13 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
 async function answerOf(sent: Promise<{ response: Response; finish: () => void }>, signal?: AbortSignal): Promise<WebAnswer> {
   const { response, finish } = await sent;
   try {
-    return { status: response.status, body: (await response.json()) as unknown };
+    const headers: Headers | undefined = response.headers;
+    const retryAfter = retryAfterHeaderSeconds(headers?.get?.("retry-after") ?? null);
+    return {
+      status: response.status,
+      body: (await response.json()) as unknown,
+      ...(retryAfter !== undefined ? { retryAfter } : {}),
+    };
   } catch {
     throw signal?.aborted ? new ApiError(0, "network") : new ApiError(response.status, "bad_response");
   } finally {

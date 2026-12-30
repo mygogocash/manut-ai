@@ -86,6 +86,13 @@ export {
 } from "../screens/home";
 export { TEAM_HOME_LOCALES, TEAM_HOME_WORDS, teamHomeLangOf, teamHomeWordsFor, type TeamHomeLang, type TeamHomeWords } from "../strings/teamHome";
 export { DESK_SHEET_LOCALES, DESK_SHEET_WORDS, deskSheetLangOf, deskSheetWordsFor, type DeskSheetLang, type DeskSheetWords } from "../strings/deskSheet";
+export { LIVE_ANSWERS_LOCALES, LIVE_ANSWERS_WORDS, liveAnswersLangOf, liveAnswersWordsFor, type LiveAnswersLang, type LiveAnswersWords } from "../strings/liveAnswers";
+export { useEscape, type EscapeTier } from "../useEscape";
+export { createStreamCoalescer, stabilizeStreamingMarkdown, STREAM_PAINT_MS, type StreamCoalescer } from "../chat/streamMarkdown";
+export {
+  FloatingQuoteButton, formatQuotedMessage, normalizeQuotedText, QUOTE_SELECTION_MAX_CHARS, QUOTE_TAP_MAX_CHARS, QuoteChip, quoteExcerptOf, QuoteReplyButton, selectedQuoteForReply, useSelectionQuote,
+  type FloatingQuote, type QuotedReply,
+} from "../chat/quote";
 export {
   DeskDoneLine,
   DeskSheet,

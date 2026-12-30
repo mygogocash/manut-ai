@@ -8,6 +8,7 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { attachFile, attachText, FILE_MAX_CHARS, TEXT_ACCEPT, type AttachRefusal, type Attachment } from "./attachRules";
 import { CloseIcon, PlusIcon } from "../frame/icons";
+import { useEscape } from "../useEscape";
 import "./chat.css";
 
 export interface AttachWords {
@@ -122,6 +123,7 @@ function AttachSheet({ id, words, close, attach }: { id: string; words: AttachWo
     if (read.ok) attach(read.file);
     else setSaid(read.why);
   };
+  useEscape(true, close, "overlay");
   return (
     <section
       id={id}
@@ -129,15 +131,6 @@ function AttachSheet({ id, words, close, attach }: { id: string; words: AttachWo
       role="group"
       aria-labelledby={titleId}
       data-testid="chat-attach-sheet"
-      // An inline group, not a dialog: the page behind stays reachable and Tab leaves the sheet in order. Escape closes it and
-      // focus returns to the + that opened it.
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          close();
-          return;
-        }
-      }}
     >
       <h2 id={titleId} className="pc-attach-title">
         {words.title}

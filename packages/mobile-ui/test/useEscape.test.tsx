@@ -1,6 +1,6 @@
 // Tests for the shared Escape hook (src/useEscape.ts): synchronous listener attachment at DOM commit before passive
 // effects flush, clean detachment when closed or unmounted, and stable listener identity across callback updates.
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { useEscape } from "../src/useEscape";
@@ -106,5 +106,86 @@ describe("useEscape", () => {
       addSpy.mockRestore();
       removeSpy.mockRestore();
     }
+  });
+
+  it("unwinds strictly one layer per Escape press by priority (overlay > composer > stream) and LIFO within a tier", () => {
+    const events: string[] = [];
+
+    function LayeredHost() {
+      const [streamOn, setStreamOn] = useState(true);
+      const [voiceOn, setVoiceOn] = useState(true);
+      const [sheetA, setSheetA] = useState(true);
+      const [sheetB, setSheetB] = useState(true);
+
+      useEscape(streamOn, () => {
+        events.push("stream");
+        setStreamOn(false);
+      }, "stream");
+      useEscape(voiceOn, () => {
+        events.push("composer");
+        setVoiceOn(false);
+      }, "composer");
+      useEscape(sheetA, () => {
+        events.push("overlay-A");
+        setSheetA(false);
+      }, "overlay");
+      useEscape(sheetB, () => {
+        events.push("overlay-B");
+        setSheetB(false);
+      }, "overlay");
+
+      return (
+        <div>
+          <span data-testid="state">{`${sheetA ? "A" : ""}${sheetB ? "B" : ""}${voiceOn ? "V" : ""}${streamOn ? "S" : ""}`}</span>
+        </div>
+      );
+    }
+
+    render(<LayeredHost />);
+    expect(screen.getByTestId("state").textContent).toBe("ABVS");
+
+    // 1st Escape: topmost overlay (LIFO: overlay-B)
+    const e1 = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => {
+      document.dispatchEvent(e1);
+    });
+    expect(e1.defaultPrevented).toBe(true);
+    expect(events).toEqual(["overlay-B"]);
+
+    // 2nd Escape: remaining overlay (overlay-A)
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(events).toEqual(["overlay-B", "overlay-A"]);
+
+    // 3rd Escape: composer tier (voice dictation / quote focus)
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(events).toEqual(["overlay-B", "overlay-A", "composer"]);
+
+    // 4th Escape: stream tier (Stop active reply)
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(events).toEqual(["overlay-B", "overlay-A", "composer", "stream"]);
+    expect(screen.getByTestId("state").textContent).toBe("");
+  });
+
+  it("ignores Escape during IME composition (isComposing or legacy keyCode 229)", () => {
+    const close = vi.fn();
+
+    function Host() {
+      useEscape(true, close, "stream");
+      return null;
+    }
+
+    render(<Host />);
+
+    const composing = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    Object.defineProperty(composing, "isComposing", { value: true });
+    document.dispatchEvent(composing);
+    expect(close).not.toHaveBeenCalled();
+
+    const key229 = new KeyboardEvent("keydown", { key: "Escape", keyCode: 229, bubbles: true, cancelable: true });
+    document.dispatchEvent(key229);
+    expect(close).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });
