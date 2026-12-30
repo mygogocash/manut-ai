@@ -21,7 +21,9 @@ presses, `snap.rs` the snapshot key of item 104, `SKILL.md` the skill), `apps/de
   In a browser, and on Windows and Linux, it says computer use is on the Mac only for now. A standalone read-only Windows UI Automation crate (`apps/desktop/src-tauri/crates/win-desk`, item 413) exists for window reading and is not connected to the app yet.
 - **In a chat** (Buddy's, and Kit's chat through Claude Code), once Accessibility is on: asked to do something in an
   app, the agent lists the apps, and its first look at an app is a card ("Let your agent look at TextEdit in this
-  chat?"). After Allow once it reads that app's windows freely in this chat. Each click, typing, key press or menu choice
+  chat?"). After Allow once it may read that app's windows in this chat for up to 2 hours without use and at most 24
+  hours since granted (or until the chat ends, whichever comes first), after which it asks again. Each click, typing,
+  key press or menu choice
   is a card in the person's language that names the app, the window, the control and the exact text, keys or menu
   item, with No and Allow once only. A click or typing card also says that the control's name is the one the app gives
   it (a web page names its own controls) and, with Screen capture on, shows a small picture of the control as it is at
@@ -118,9 +120,30 @@ macOS never asked, and it could spend a yes the person gave for that chat's own 
 
 Reads (`room.rs` tests unless named):
 
-- Only apps the person allowed in this chat: the first look at an app is a card, and the yes lasts until the chat ends
-  (`a_look_at_an_app_asks_once_per_chat_and_reads_only_what_was_allowed`). Listing shows other apps by name only, never
-  their windows' titles (`listing_is_free_and_shows_window_titles_only_for_apps_allowed_in_this_chat`).
+- Only apps the person allowed in this chat: the first look at an app is a card, and that permission lives in memory
+  only (ending when the chat or app closes), holds at most 256 apps per room (`MAX_LOOK_GRANTS`, evicting the
+  least-recently-used grant and its cached look when a 257th app is approved even if neither time limit has expired),
+  and lasts for up to 2 hours without use (`LOOK_IDLE_TTL`) and at most 24 hours since granted (`LOOK_MAX_TTL`),
+  whichever comes first, enforced against both wall-clock time (`SystemTime`) and a monotonic clock (`Instant`) so
+  whichever clock says the time is over wins
+  (`a_look_at_an_app_asks_once_per_chat_and_reads_only_what_was_allowed`,
+  `look_permission_valid_within_2h_and_expires_at_exact_2h_idle`,
+  `look_permission_active_use_refreshes_idle_but_cannot_bypass_24h_hard_cap`,
+  `look_permission_dual_clock_catches_mid_window_wall_rollback_and_sleep`). Only an actual non-refused `get_app_state`
+  or matched `wait_until` refreshes `last_used_at` (never a timed-out `wait_until`, failed/refused look, `list_windows`,
+  `ask`, or write action), and `granted_at` is never extended so periodic looks cannot stretch past 24 hours. Any wall
+  clock jump before `granted_at` or `last_used_at`, broken zero wall clock, non-monotonic timestamp, or exact boundary
+  equality (`>= 2h` idle or `>= 24h` age on either clock) fails closed as ended, prunes cached looks permanently, and
+  asks again on a fresh card (`look_permission_backwards_clock_and_zero_clock_fail_closed`,
+  `look_permission_invalid_grants_and_cap_eviction`). All seven write tools (`click`, `set_value`, `type_text`,
+  `press_key`, `choose_menu_item`, `scroll`, `click_at`) re-check live look permission after the queue wait and right
+  before every observation and refusal: once permission ends, an already-approved action may still run its pre-mutation
+  safety reads (target identity, place and held-value checks, refused-place and password-field tree checks, settling,
+  and `click_at` spot-pixel verification) and name the already-approved control in its confirmation line, while all
+  pre- and post-action window observations are skipped (no window title, focused control, changed labels, or field
+  readback comes back) and refused-place denials return `UNALLOWED_WINDOW` without naming the site
+  (`look_permission_expired_write_tools_hide_window_observations_and_site_names`). Listing shows other apps by name
+  only, never their windows' titles (`listing_is_free_and_shows_window_titles_only_for_apps_allowed_in_this_chat`).
 - Never what a password field holds: the Mac code reads a control's role before its value and never asks a secure
   field's value, and the room drops one again (`a_password_field_is_never_read_typed_into_or_clicked`).
 - Never Manut AI's own windows (so an agent cannot read or press its own asks), System Settings, Keychain Access,
@@ -622,8 +645,8 @@ look-again summary, scroll column-matching and toggle verification, adapted from
   tree controls, password bounds, and masked spot pixels before clicking). Both `scroll` and `click_at` run the single
   fail-closed on-screen occlusion check (`window_at_point`) in `room.rs` at ask time and again right before
   `begin_mutation`; `scroll` also revalidates window title, target `Place`, and control identity. Every write re-checks
-  Accessibility and screen lock right before `begin_mutation`, and `press_key`/`choose_menu_item` skip after-action
-  window observation when the chat has not been allowed to look at the app. Every new tool passes through
+  Accessibility and screen lock right before `begin_mutation`, and all seven write tools skip after-action
+  window observation when this chat does not have active look permission for the app. Every new tool passes through
   `Room::ask_inner` (`target_app`, `window_of`, `front_not_own`, `own_window` and `Decision::Card(Ask)`), so existing
   and sibling app/window/risk rules cover all 10 tools from one place without a second list.
 - **After-action outcome and tree-first pictures:** every write tool watches for up to 1 second (including observation
