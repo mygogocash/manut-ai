@@ -360,6 +360,7 @@ export function Composer({
       }
 
       preventDefault?.();
+      if (plain.trim() === "") return;
       const sw = safetyWordsRef.current;
       if (isBinaryText(plain)) {
         setPasteNotice(sw.pasteBinary);

@@ -200,6 +200,24 @@ describe("tab-scoped draft safety on web and phone", () => {
     expect((await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel })).value).toBe("");
     expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
     expect(readCompanionDraft({ person: WS_B.you!, workspace: WS_B.id })).toBeNull();
+
+    // Even when a different person is only a helper (owns no workspace), signing in as them purges prior person's drafts.
+    writeCompanionDraft({ person: WS_A.you!, workspace: WS_A.id }, { text: "Leftover owner draft" });
+    view.rerender(
+      <ManutThread
+        s={appEn}
+        api={api}
+        shops={[{ ...WS_OTHER_PERSON, role: "helper" }]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={NOW}
+      />,
+    );
+    await waitFor(() => expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull());
   });
 
   it("restores draft text on send failure and sign-in expiry, and clears it immediately on deliberate sign-out", async () => {
@@ -555,6 +573,15 @@ describe("long paste collapse and empty-paste race guards on web and phone", () 
       },
     });
     expect(screen.getByTestId("composer-paste-notice").textContent).toContain("20,000");
+    expect(screen.getAllByTestId("composer-paste-chip")).toHaveLength(2);
+
+    // Whitespace-only long paste does not create a blank attachment chip.
+    fireEvent.paste(box, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? " ".repeat(LONG_PASTE_CHARS + 50) : ""),
+        items: [],
+      },
+    });
     expect(screen.getAllByTestId("composer-paste-chip")).toHaveLength(2);
 
     // Adding a question and sending delivers every single character intact.
