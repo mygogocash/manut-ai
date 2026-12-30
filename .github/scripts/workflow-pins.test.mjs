@@ -11,12 +11,32 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..");
 const FULL_SHA = /^[^@\s]+@[0-9a-f]{40}$/;
 const SAFE_LOCAL_ACTION = /^\.\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+const BLOCK_SCALAR_HEADER = /^[|>](?:[+-]?\d*|\d*[+-]?)$/;
+const YAML_PROP = /^(?:!<[^>\r\n]+>|![^\s,[\]{}]*|&[^\s,[\]{}]+)(?:[ \t]+|$)/;
 
 /** True only for clean relative local action paths (`./dir/sub`) with no traversal (`..`), `.` segment, or `//`. */
 function isSafeLocalAction(ref) {
   if (!SAFE_LOCAL_ACTION.test(ref)) return false;
   const segments = ref.split("/").slice(1);
   return !segments.includes("..") && !segments.includes(".");
+}
+
+/** Strips leading YAML node properties (tags like `!!str`, `!<tag:yaml.org,2002:str>`, and anchors like `&a`) in any order. */
+function stripYamlProperties(text) {
+  let rest = text.trimStart();
+  while (rest) {
+    const match = YAML_PROP.exec(rest);
+    if (!match) break;
+    rest = rest.slice(match[0].length).trimStart();
+  }
+  return rest;
+}
+
+/** True when `raw` ends with an odd number of backslashes (YAML double-quoted escaped line break). */
+function hasTrailingEscapedNewline(raw) {
+  let count = 0;
+  for (let i = raw.length - 1; i >= 0 && raw[i] === "\\"; i -= 1) count += 1;
+  return count % 2 === 1;
 }
 
 /** Decodes YAML 1.2 double-quoted string escape sequences (`\xHH`, `\uHHHH`, `\UHHHHHHHH`, and single-char escapes). */
@@ -81,7 +101,7 @@ function stripYamlComment(line) {
   return line;
 }
 
-/** Reads a quoted YAML scalar starting at `start` (`"` or `'`). Returns `{ value, end, closed }`. */
+/** Reads a quoted YAML scalar starting at `start` (`"` or `'`). Returns `{ raw, value, end, closed }`. */
 function readQuotedScalar(str, start) {
   const quote = str[start];
   let i = start + 1;
@@ -89,76 +109,165 @@ function readQuotedScalar(str, start) {
     if (quote === "'") {
       if (str[i] === "'") {
         if (str[i + 1] === "'") { i += 2; continue; }
-        return { value: decodeYamlSingleQuoted(str.slice(start + 1, i)), end: i + 1, closed: true };
+        const raw = str.slice(start + 1, i);
+        return { raw, value: decodeYamlSingleQuoted(raw), end: i + 1, closed: true };
       }
     } else if (str[i] === "\\") {
       i += 2;
       continue;
     } else if (str[i] === '"') {
-      return { value: decodeYamlDoubleQuoted(str.slice(start + 1, i)), end: i + 1, closed: true };
+      const raw = str.slice(start + 1, i);
+      return { raw, value: decodeYamlDoubleQuoted(raw), end: i + 1, closed: true };
     }
     i += 1;
   }
   const raw = str.slice(start + 1);
   return {
+    raw,
     value: quote === '"' ? decodeYamlDoubleQuoted(raw) : decodeYamlSingleQuoted(raw),
     end: str.length,
     closed: false,
   };
 }
 
-/** Parses a single scalar (quoted or plain) at the start of `text` (trimmed). */
-function parseScalarValue(text) {
-  const trimmed = text.trim();
-  if (!trimmed) return "";
-  if (trimmed[0] === '"' || trimmed[0] === "'") {
-    return readQuotedScalar(trimmed, 0).value.trim();
+/** Continues an unclosed multiline quoted scalar on `rawLine` (called BEFORE comment stripping so `#` inside the
+ *  multiline string stays intact). Returns `{ closed, value, rest }` when closed, or `{ closed: false }` otherwise. */
+function continueQuotedLine(state, rawLine) {
+  const content = state.escapedNewline ? rawLine.replace(/^[ \t]+/, "") : rawLine;
+  const quote = state.quote;
+  let i = 0;
+  while (i < content.length) {
+    if (quote === "'") {
+      if (content[i] === "'") {
+        if (content[i + 1] === "'") { i += 2; continue; }
+        const chunk = content.slice(0, i);
+        const joined = state.escapedNewline ? state.buf + chunk : `${state.buf} ${chunk.trimStart()}`;
+        return { closed: true, value: decodeYamlSingleQuoted(joined), rest: content.slice(i + 1) };
+      }
+    } else if (content[i] === "\\") {
+      i += 2;
+      continue;
+    } else if (content[i] === '"') {
+      const chunk = content.slice(0, i);
+      const joined = state.escapedNewline ? state.buf + chunk : `${state.buf} ${chunk.trimStart()}`;
+      return { closed: true, value: decodeYamlDoubleQuoted(joined), rest: content.slice(i + 1) };
+    }
+    i += 1;
   }
-  return trimmed;
+  const trimmed = content.trimStart();
+  if (quote === '"' && hasTrailingEscapedNewline(content)) {
+    const withoutSlash = (state.escapedNewline ? content : trimmed).slice(0, -1);
+    state.buf = state.escapedNewline ? state.buf + withoutSlash : `${state.buf} ${withoutSlash}`;
+    state.escapedNewline = true;
+  } else {
+    state.buf = state.escapedNewline ? state.buf + content : `${state.buf} ${trimmed}`;
+    state.escapedNewline = false;
+  }
+  return { closed: false };
 }
 
-/** Parses a YAML block-mapping key (`key: rest`, `"key": rest`, `'key': rest`) at column 0 of `text`, or returns null. */
+/** Creates an initial open-quote state from an unclosed first-line `raw` scalar body. */
+function openQuotedState(quote, raw, extra = {}) {
+  if (quote === '"' && hasTrailingEscapedNewline(raw)) {
+    return { quote, buf: raw.slice(0, -1), escapedNewline: true, ...extra };
+  }
+  return { quote, buf: raw, escapedNewline: false, ...extra };
+}
+
+/** Parses a single-line scalar (quoted or plain, after stripping YAML tags/anchors). */
+function parseScalarValue(text) {
+  const stripped = stripYamlProperties(text).trim();
+  if (!stripped) return "";
+  if (stripped[0] === '"' || stripped[0] === "'") {
+    return readQuotedScalar(stripped, 0).value.trim();
+  }
+  return stripped;
+}
+
+/** Parses a YAML block-mapping entry (`key: rest`, `!!str key: rest`, `"key": rest`, `'key': rest`) at column 0 of
+ *  `text`, or returns null. Trims `rest` so block-scalar headers with trailing comments/spaces match cleanly. */
 function parseBlockMappingEntry(text) {
-  if (!text) return null;
-  if (text[0] === '"' || text[0] === "'") {
-    const parsed = readQuotedScalar(text, 0);
+  const stripped = stripYamlProperties(text);
+  if (!stripped) return null;
+  if (stripped[0] === '"' || stripped[0] === "'") {
+    const parsed = readQuotedScalar(stripped, 0);
     if (!parsed.closed) return null;
     let i = parsed.end;
-    while (i < text.length && (text[i] === " " || text[i] === "\t")) i += 1;
-    if (text[i] !== ":") return null;
-    return { key: parsed.value, rest: text.slice(i + 1).trimStart() };
+    while (i < stripped.length && (stripped[i] === " " || stripped[i] === "\t")) i += 1;
+    if (stripped[i] !== ":") return null;
+    return { key: parsed.value, rest: stripped.slice(i + 1).trim() };
   }
   // Plain key ends at the first `:` followed by whitespace or end-of-line (never crossing flow delimiters).
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
+  for (let i = 0; i < stripped.length; i += 1) {
+    const ch = stripped[i];
     if (ch === "{" || ch === "[" || ch === "}" || ch === "]") return null;
-    if (ch === ":" && (i + 1 === text.length || text[i + 1] === " " || text[i + 1] === "\t")) {
-      const key = text.slice(0, i).trim();
+    if (ch === ":" && (i + 1 === stripped.length || stripped[i + 1] === " " || stripped[i + 1] === "\t")) {
+      const key = stripped.slice(0, i).trim();
       if (!key) return null;
-      return { key, rest: text.slice(i + 1).trimStart() };
+      return { key, rest: stripped.slice(i + 1).trim() };
     }
   }
   return null;
 }
 
-/** Feeds comment-stripped text from a YAML flow collection (`{ ... }` or `[ ... ]`) into `flowStack`, collecting any
- *  mapping values whose decoded key is `"uses"`. Quoted strings inside flow mappings (such as `run: "{ uses: 1 }"`)
- *  are consumed atomically and never mistaken for nested flow mappings. */
-function feedFlowLine(line, flowStack, refs) {
-  let i = 0;
+/** Delivers one parsed scalar value to the current flow container (`{` mapping or `[` single-pair sequence entry). */
+function deliverFlowScalar(top, value, refs) {
+  if (!top) return;
+  if (top.type === "{") {
+    if (top.expect === "key") {
+      top.keyIsUses = value === "uses";
+      top.expect = "colon";
+    } else if (top.expect === "value") {
+      if (top.keyIsUses) refs.push(value);
+      top.expect = "comma";
+      top.keyIsUses = false;
+    }
+  } else if (top.type === "[") {
+    if (top.expect === "entry") {
+      top.pendingKeyIsUses = value === "uses";
+      top.expect = "afterScalar";
+    } else if (top.expect === "pairValue") {
+      if (top.pendingKeyIsUses) refs.push(value);
+      top.pendingKeyIsUses = false;
+      top.expect = "afterPair";
+    }
+  }
+}
+
+/** Feeds text from a YAML flow collection (`{ ... }` or `[ ... ]`) into `flowState`, persisting open quotes across
+ *  lines and supporting implicit single-pair mappings inside `[` frames (`[ uses: ... ]`), YAML tags/anchors, and
+ *  quoted strings containing braces (`{ run: "echo }\n", uses: ... }`). */
+function feedFlowLine(rawLine, flowState, refs) {
+  let line;
   let lastWasQuoted = false;
+  if (flowState.openQuote !== null) {
+    const cont = continueQuotedLine(flowState.openQuote, rawLine);
+    if (!cont.closed) return;
+    const top = flowState.stack[flowState.stack.length - 1];
+    deliverFlowScalar(top, cont.value.trim(), refs);
+    flowState.openQuote = null;
+    lastWasQuoted = true;
+    line = stripYamlComment(cont.rest);
+  } else {
+    line = stripYamlComment(rawLine);
+  }
+
+  let i = 0;
   while (i < line.length) {
     while (i < line.length && (line[i] === " " || line[i] === "\t")) i += 1;
     if (i >= line.length) break;
     const ch = line[i];
-    const top = flowStack[flowStack.length - 1];
+    const top = flowState.stack[flowState.stack.length - 1];
 
     if (ch === "{") {
       if (top && top.type === "{" && top.expect === "value") {
         top.expect = "comma";
         top.keyIsUses = false;
+      } else if (top && top.type === "[") {
+        top.expect = "afterPair";
+        top.pendingKeyIsUses = false;
       }
-      flowStack.push({ type: "{", expect: "key", keyIsUses: false });
+      flowState.stack.push({ type: "{", expect: "key", keyIsUses: false });
       i += 1;
       lastWasQuoted = false;
       continue;
@@ -167,14 +276,17 @@ function feedFlowLine(line, flowStack, refs) {
       if (top && top.type === "{" && top.expect === "value") {
         top.expect = "comma";
         top.keyIsUses = false;
+      } else if (top && top.type === "[") {
+        top.expect = "afterPair";
+        top.pendingKeyIsUses = false;
       }
-      flowStack.push({ type: "[" });
+      flowState.stack.push({ type: "[", expect: "entry", pendingKeyIsUses: false });
       i += 1;
       lastWasQuoted = false;
       continue;
     }
     if (ch === "}" || ch === "]") {
-      if (flowStack.length > 0) flowStack.pop();
+      if (flowState.stack.length > 0) flowState.stack.pop();
       i += 1;
       lastWasQuoted = false;
       continue;
@@ -183,13 +295,17 @@ function feedFlowLine(line, flowStack, refs) {
       if (top && top.type === "{") {
         top.expect = "key";
         top.keyIsUses = false;
+      } else if (top && top.type === "[") {
+        top.expect = "entry";
+        top.pendingKeyIsUses = false;
       }
       i += 1;
       lastWasQuoted = false;
       continue;
     }
-    if (ch === "?" && top && top.type === "{" && top.expect === "key" &&
-        (i + 1 === line.length || /[\s"'[{]/.test(line[i + 1]))) {
+    if (ch === "?" && top &&
+        ((top.type === "{" && top.expect === "key") || (top.type === "[" && top.expect === "entry")) &&
+        (i + 1 === line.length || /[\s"'[{!&]/.test(line[i + 1]))) {
       i += 1;
       lastWasQuoted = false;
       continue;
@@ -197,8 +313,20 @@ function feedFlowLine(line, flowStack, refs) {
     if (ch === ":" && (lastWasQuoted || i + 1 === line.length || /[\s,}\]]/.test(line[i + 1]))) {
       if (top && top.type === "{" && (top.expect === "colon" || top.expect === "key")) {
         top.expect = "value";
+      } else if (top && top.type === "[" && (top.expect === "afterScalar" || top.expect === "entry")) {
+        top.expect = "pairValue";
       }
       i += 1;
+      lastWasQuoted = false;
+      continue;
+    }
+    // Skip leading YAML tags (`!!str`, `!<tag:...>`, `!foo`) and anchors (`&a`) without altering container state.
+    if (ch === "!" && line[i + 1] === "<") {
+      const endTag = line.indexOf(">", i + 2);
+      if (endTag !== -1) { i = endTag + 1; lastWasQuoted = false; continue; }
+    }
+    if (ch === "!" || ch === "&") {
+      while (i < line.length && !/[\s,[\]{}]/.test(line[i])) i += 1;
       lastWasQuoted = false;
       continue;
     }
@@ -206,6 +334,13 @@ function feedFlowLine(line, flowStack, refs) {
     let value;
     if (ch === '"' || ch === "'") {
       const parsed = readQuotedScalar(line, i);
+      if (!parsed.closed) {
+        // Re-read from rawLine so an unclosed multiline string preserves any `#` text on its opening line.
+        const rawStart = rawLine.indexOf(line.slice(i));
+        const rawBody = rawStart >= 0 ? rawLine.slice(rawStart + 1) : parsed.raw;
+        flowState.openQuote = openQuotedState(ch, rawBody);
+        return;
+      }
       value = parsed.value.trim();
       i = parsed.end;
       lastWasQuoted = true;
@@ -221,34 +356,23 @@ function feedFlowLine(line, flowStack, refs) {
       lastWasQuoted = false;
     }
 
-    if (top && top.type === "{") {
-      if (top.expect === "key") {
-        top.keyIsUses = value === "uses";
-        top.expect = "colon";
-      } else if (top.expect === "value") {
-        if (top.keyIsUses) refs.push(value);
-        top.expect = "comma";
-        top.keyIsUses = false;
-      }
-    }
+    deliverFlowScalar(top, value, refs);
   }
 }
 
-const BLOCK_SCALAR_HEADER = /^[|>](?:[+-]?\d*|\d*[+-]?)$/;
-
 /** Non-local `uses:` references in a workflow or composite action YAML, ignoring comments and non-`uses` block or
- *  quoted scalars while catching quoted/escaped keys (`"\u0075ses"`, `"\x75ses"`), explicit keys (`? uses` / `: ...`),
- *  single- and multi-line flow mappings (`{ uses: ... }`), and `uses:` block scalars. */
+ *  quoted scalars while catching quoted/escaped keys (`"\u0075ses"`, `"\x75ses"`), YAML tags/anchors (`!!str uses:`,
+ *  `!<tag:yaml.org,2002:str> uses:`, `&a uses:`), explicit keys (`? uses`, `? >-`, `? "u\\\n ses"`), flow mappings,
+ *  flow-sequence single-pair mappings (`[ uses: ... ]`), multiline flow quotes, and `uses:` block scalars. */
 export function externalUses(text) {
   const refs = [];
-  const flowStack = [];
+  const flowState = { stack: [], openQuote: null };
   let blockScalarIndent = null;
   let blockScalarIsUses = false;
   let blockScalarLines = [];
+  let blockOpenQuote = null;
   let pendingUsesIndent = null;
-  let pendingExplicitKeyCol = null;
-  let explicitKeyCol = null;
-  let explicitKeyIsUses = false;
+  let explicitKey = null;
 
   const flushBlockScalar = () => {
     if (blockScalarIsUses) {
@@ -260,8 +384,40 @@ export function externalUses(text) {
     blockScalarLines = [];
   };
 
+  const assignMappingValue = (isUses, valCol, rest, rawLine) => {
+    const cleanRest = rest.trim();
+    const unwrapped = stripYamlProperties(cleanRest);
+    if (BLOCK_SCALAR_HEADER.test(unwrapped)) {
+      blockScalarIndent = valCol;
+      blockScalarIsUses = isUses;
+      blockScalarLines = [];
+      return;
+    }
+    if (cleanRest === "") {
+      if (isUses) pendingUsesIndent = valCol;
+      return;
+    }
+    if (unwrapped[0] === "{" || unwrapped[0] === "[") {
+      feedFlowLine(unwrapped, flowState, refs);
+      return;
+    }
+    if (unwrapped[0] === '"' || unwrapped[0] === "'") {
+      const parsed = readQuotedScalar(unwrapped, 0);
+      if (!parsed.closed) {
+        const idx = rawLine.indexOf(unwrapped);
+        const rawBody = idx >= 0 ? rawLine.slice(idx + 1) : parsed.raw;
+        blockOpenQuote = openQuotedState(unwrapped[0], rawBody, { isUses });
+        return;
+      }
+      if (isUses) refs.push(parsed.value.trim());
+      return;
+    }
+    if (isUses) refs.push(unwrapped);
+  };
+
   for (const rawLine of text.split(/\r?\n/)) {
     const indent = /^ */.exec(rawLine)[0].length;
+
     if (blockScalarIndent !== null) {
       if (rawLine.trim() === "") {
         if (blockScalarIsUses) blockScalarLines.push("");
@@ -274,54 +430,98 @@ export function externalUses(text) {
       flushBlockScalar();
     }
 
-    const clean = stripYamlComment(rawLine);
-    if (clean.trim() === "") continue;
-
-    if (flowStack.length > 0) {
-      feedFlowLine(clean, flowStack, refs);
+    if (blockOpenQuote !== null) {
+      const cont = continueQuotedLine(blockOpenQuote, rawLine);
+      if (cont.closed) {
+        if (blockOpenQuote.isUses) refs.push(cont.value.trim());
+        blockOpenQuote = null;
+      }
       continue;
     }
 
-    if (pendingExplicitKeyCol !== null) {
-      if (indent > pendingExplicitKeyCol) {
-        explicitKeyIsUses = parseScalarValue(clean) === "uses";
-        explicitKeyCol = pendingExplicitKeyCol;
-        pendingExplicitKeyCol = null;
+    if (flowState.stack.length > 0) {
+      if (flowState.openQuote !== null) {
+        feedFlowLine(rawLine, flowState, refs);
         continue;
       }
-      pendingExplicitKeyCol = null;
+      if (stripYamlComment(rawLine).trim() === "") continue;
+      feedFlowLine(rawLine, flowState, refs);
+      continue;
     }
 
-    if (explicitKeyCol !== null) {
-      const explicitVal = /^( *):(?:[ \t]+(.*)|[ \t]*)$/.exec(clean);
-      if (explicitVal && explicitVal[1].length >= explicitKeyCol) {
-        const valCol = explicitVal[1].length;
-        const valRest = (explicitVal[2] ?? "").trim();
-        const isUses = explicitKeyIsUses;
-        explicitKeyCol = null;
-        explicitKeyIsUses = false;
-        if (BLOCK_SCALAR_HEADER.test(valRest)) {
-          blockScalarIndent = valCol;
-          blockScalarIsUses = isUses;
-          blockScalarLines = [];
-        } else if (valRest === "") {
-          if (isUses) pendingUsesIndent = valCol;
-        } else if (valRest[0] === "{" || valRest[0] === "[") {
-          feedFlowLine(valRest, flowStack, refs);
-        } else if (isUses) {
-          refs.push(parseScalarValue(valRest));
+    if (explicitKey && explicitKey.mode === "quoted") {
+      const cont = continueQuotedLine(explicitKey.quoteState, rawLine);
+      if (cont.closed) {
+        explicitKey.isUses = cont.value.trim() === "uses";
+        explicitKey.mode = "ready";
+      }
+      continue;
+    }
+
+    if (explicitKey && explicitKey.mode === "blockScalar") {
+      if (rawLine.trim() === "") {
+        explicitKey.parts.push("");
+        continue;
+      }
+      if (indent > explicitKey.col) {
+        explicitKey.parts.push(rawLine.trim());
+        continue;
+      }
+      explicitKey.isUses = explicitKey.parts.filter(Boolean).join(" ").trim() === "uses";
+      explicitKey.mode = "ready";
+    }
+
+    const clean = stripYamlComment(rawLine);
+    if (clean.trim() === "") continue;
+
+    if (explicitKey && explicitKey.mode === "collect") {
+      if (indent > explicitKey.col) {
+        const lineKey = stripYamlProperties(clean.trim());
+        if (BLOCK_SCALAR_HEADER.test(lineKey)) {
+          explicitKey.mode = "blockScalar";
+          explicitKey.parts = [];
+          continue;
+        }
+        if (lineKey[0] === '"' || lineKey[0] === "'") {
+          const parsed = readQuotedScalar(lineKey, 0);
+          if (!parsed.closed) {
+            const idx = rawLine.indexOf(lineKey);
+            const rawBody = idx >= 0 ? rawLine.slice(idx + 1) : parsed.raw;
+            explicitKey.mode = "quoted";
+            explicitKey.quoteState = openQuotedState(lineKey[0], rawBody);
+            continue;
+          }
+          explicitKey.isUses = parsed.value.trim() === "uses";
+          explicitKey.mode = "ready";
+          continue;
+        }
+        if (lineKey) {
+          explicitKey.isUses = lineKey === "uses";
+          explicitKey.mode = "ready";
         }
         continue;
       }
-      if (indent < explicitKeyCol || /^ *- /.test(clean)) {
-        explicitKeyCol = null;
-        explicitKeyIsUses = false;
+      explicitKey.mode = "ready";
+    }
+
+    if (explicitKey && explicitKey.mode === "ready") {
+      const explicitVal = /^( *):(?:[ \t]+(.*)|[ \t]*)$/.exec(clean);
+      if (explicitVal && explicitVal[1].length >= explicitKey.col) {
+        const valCol = explicitVal[1].length;
+        const valRest = (explicitVal[2] ?? "").trim();
+        const isUses = explicitKey.isUses;
+        explicitKey = null;
+        assignMappingValue(isUses, valCol, valRest, rawLine);
+        continue;
+      }
+      if (indent < explicitKey.col || /^ *- /.test(clean)) {
+        explicitKey = null;
       }
     }
 
     if (pendingUsesIndent !== null) {
       if (indent > pendingUsesIndent) {
-        refs.push(parseScalarValue(clean));
+        assignMappingValue(true, pendingUsesIndent, clean.trim(), rawLine);
         pendingUsesIndent = null;
         continue;
       }
@@ -336,63 +536,53 @@ export function externalUses(text) {
 
     // Flow mapping or sequence starting directly as a sequence item (e.g. `- { uses: ... }` or `- {\n ...`).
     if (item[0] === "{" || item[0] === "[") {
-      feedFlowLine(item, flowStack, refs);
+      feedFlowLine(item, flowState, refs);
       continue;
     }
 
-    // Explicit YAML block mapping key (`? uses` or `? "uses"` followed by `: value` on the next or same line).
+    // Explicit YAML block mapping key (`? uses`, `? !!str uses`, `? >-`, `? "u\\\n ses"`).
     if (item === "?" || /^\?[ \t]+/.test(item)) {
-      const afterQ = item.slice(1).trim();
+      const afterQ = stripYamlProperties(item.slice(1).trim());
       if (!afterQ) {
-        pendingExplicitKeyCol = itemCol;
+        explicitKey = { col: itemCol, mode: "collect", parts: [], isUses: false };
+        continue;
+      }
+      if (BLOCK_SCALAR_HEADER.test(afterQ)) {
+        explicitKey = { col: itemCol, mode: "blockScalar", parts: [], isUses: false };
+        continue;
+      }
+      if (afterQ[0] === '"' || afterQ[0] === "'") {
+        const parsed = readQuotedScalar(afterQ, 0);
+        if (!parsed.closed) {
+          const idx = rawLine.indexOf(afterQ);
+          const rawBody = idx >= 0 ? rawLine.slice(idx + 1) : parsed.raw;
+          explicitKey = { col: itemCol, mode: "quoted", quoteState: openQuotedState(afterQ[0], rawBody), isUses: false };
+          continue;
+        }
+        let j = parsed.end;
+        while (j < afterQ.length && (afterQ[j] === " " || afterQ[j] === "\t")) j += 1;
+        if (afterQ[j] === ":") {
+          assignMappingValue(parsed.value === "uses", itemCol, afterQ.slice(j + 1).trim(), rawLine);
+          continue;
+        }
+        explicitKey = { col: itemCol, mode: "ready", isUses: parsed.value.trim() === "uses" };
         continue;
       }
       const inlineExplicit = parseBlockMappingEntry(afterQ);
       if (inlineExplicit) {
-        const isUses = inlineExplicit.key === "uses";
-        if (BLOCK_SCALAR_HEADER.test(inlineExplicit.rest)) {
-          blockScalarIndent = itemCol;
-          blockScalarIsUses = isUses;
-          blockScalarLines = [];
-        } else if (inlineExplicit.rest === "") {
-          if (isUses) pendingUsesIndent = itemCol;
-        } else if (inlineExplicit.rest[0] === "{" || inlineExplicit.rest[0] === "[") {
-          feedFlowLine(inlineExplicit.rest, flowStack, refs);
-        } else if (isUses) {
-          refs.push(parseScalarValue(inlineExplicit.rest));
-        }
+        assignMappingValue(inlineExplicit.key === "uses", itemCol, inlineExplicit.rest, rawLine);
         continue;
       }
-      explicitKeyCol = itemCol;
-      explicitKeyIsUses = parseScalarValue(afterQ) === "uses";
+      explicitKey = { col: itemCol, mode: "ready", isUses: parseScalarValue(afterQ) === "uses" };
       continue;
     }
 
     const entry = parseBlockMappingEntry(item);
     if (!entry) continue;
 
-    const { key, rest } = entry;
-    const isUses = key === "uses";
-
-    if (BLOCK_SCALAR_HEADER.test(rest)) {
-      // Use the key's column (after any `- ` sequence prefix) so a sibling `uses:` key on the same mapping item can
-      // never be swallowed as part of a preceding `run: |` block scalar.
-      blockScalarIndent = itemCol;
-      blockScalarIsUses = isUses;
-      blockScalarLines = [];
-      continue;
-    }
-    if (rest === "") {
-      if (isUses) pendingUsesIndent = itemCol;
-      continue;
-    }
-    if (rest[0] === "{" || rest[0] === "[") {
-      feedFlowLine(rest, flowStack, refs);
-      continue;
-    }
-    if (isUses) {
-      refs.push(parseScalarValue(rest));
-    }
+    // Use the key's column (after any `- ` sequence prefix) so a sibling `uses:` key on the same mapping item can
+    // never be swallowed as part of a preceding `run: |` block scalar.
+    assignMappingValue(entry.key === "uses", itemCol, entry.rest, rawLine);
   }
 
   if (blockScalarIndent !== null) flushBlockScalar();
@@ -550,6 +740,81 @@ describe("GitHub Actions SHA pinning across all workflows and composite actions"
       "owner/block-scalar@v6",
       "owner/next-line@v7",
       "owner/sibling-after-run@v8",
+    ]);
+  });
+
+  it("handles block-scalar header comments/spaces, flow-sequence pairs, multiline flow quotes, YAML tags/anchors, and multiline explicit keys", () => {
+    const sha = "3d3c42e5aac5ba805825da76410c181273ba90b1";
+    const sample = [
+      "steps:",
+      "  - name: Block scalar with trailing comment",
+      "    run: | # comment",
+      "      uses: fake/inside-run-comment@v1",
+      "  - name: Block scalar with trailing spaces",
+      "    run: |   ",
+      "      uses: fake/inside-run-spaces@v1",
+      "  - name: Folded indented block scalar with comment",
+      "    run: >2- # folded",
+      "      uses: fake/inside-run-folded@v1",
+      "  - uses: |- # pinned",
+      `      actions/checkout@${sha}`,
+      "  - uses: |- # unpinned",
+      "      evil/block-comment-unpinned@v1",
+      "  - name: \"line1",
+      "      uses: fake/inside-multiline-name@v1\"",
+      "    run: echo ok",
+      "  - { run: \"echo hi",
+      "      } \", uses: evil/break-flow-brace@v1 }",
+      "  - !!str uses: evil/tag-plain@v1",
+      '  - !!str "uses": evil/tag-quoted@v1',
+      "  - !<tag:yaml.org,2002:str> uses: evil/tag-verbatim@v1",
+      "  - &a uses: evil/anchor-plain@v1",
+      "  - ? !!str uses",
+      "    : evil/explicit-tag@v1",
+      "  - ? &b uses",
+      "    : evil/explicit-anchor@v1",
+      "  - ? &c",
+      "      uses",
+      "    : evil/explicit-anchor-nextline@v1",
+      "  - { !!str uses: evil/flow-tag@v1 }",
+      "  - { &d uses: evil/flow-anchor@v1 }",
+      "  - ? >-",
+      "      uses",
+      "    : evil/explicit-block-key@v1",
+      "  - ? |-",
+      "      uses",
+      "    : evil/explicit-literal-key@v1",
+      '  - ? "u\\',
+      '      ses"',
+      "    : evil/explicit-folded-key@v1",
+      "jobs:",
+      "  a:",
+      "    steps: [ uses: evil/flow-seq@v1 ]",
+      "  b:",
+      "    steps: [",
+      "      uses: evil/flow-seq-multi@v1",
+      "    ]",
+      "  c:",
+      '    steps: [ "\\u0075ses": evil/flow-seq-esc@v1 ]',
+    ].join("\n");
+    assert.deepEqual(unpinnedUses(sample), [
+      "evil/block-comment-unpinned@v1",
+      "evil/break-flow-brace@v1",
+      "evil/tag-plain@v1",
+      "evil/tag-quoted@v1",
+      "evil/tag-verbatim@v1",
+      "evil/anchor-plain@v1",
+      "evil/explicit-tag@v1",
+      "evil/explicit-anchor@v1",
+      "evil/explicit-anchor-nextline@v1",
+      "evil/flow-tag@v1",
+      "evil/flow-anchor@v1",
+      "evil/explicit-block-key@v1",
+      "evil/explicit-literal-key@v1",
+      "evil/explicit-folded-key@v1",
+      "evil/flow-seq@v1",
+      "evil/flow-seq-multi@v1",
+      "evil/flow-seq-esc@v1",
     ]);
   });
 });

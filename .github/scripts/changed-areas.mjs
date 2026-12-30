@@ -102,6 +102,7 @@ const MACOS_CACHE_FILES = new Set([
   "apps/desktop/src-tauri/Cargo.lock",
   "apps/desktop/src-tauri/Cargo.toml",
   "apps/desktop/src-tauri/.cargo/config.toml",
+  ".cargo/config.toml",
   "rust-toolchain.toml",
   "rust-toolchain",
 ]);
@@ -112,7 +113,7 @@ function pathsOf(files) {
 }
 
 function isMacosRustTriggerPath(path) {
-  if (path === "rust-toolchain.toml" || path === "rust-toolchain") return true;
+  if (path === "rust-toolchain.toml" || path === "rust-toolchain" || path === ".cargo/config.toml") return true;
   if (path === "apps/desktop/src-tauri/Cargo.toml" ||
       path === "apps/desktop/src-tauri/Cargo.lock" ||
       path === "apps/desktop/src-tauri/.cargo/config.toml" ||
@@ -382,7 +383,9 @@ export async function decide(run, payload, api) {
         }
         if (!alreadyVerifiedAllRustLegs) {
           areas.rust = true;
-          rustSinceOwn = ` Rust runs too: Rust changed since ${ownBase.slice(0, 7)}, its own last green commit, whose run checked every leg, and the nearer commit's run checked Linux alone.`;
+          rustSinceOwn = runsEveryRustLegBranch(run.branch)
+            ? ` Rust runs too: Rust changed since ${ownBase.slice(0, 7)}, its own last green commit, whose run checked every leg, and the nearer commit's run checked Linux alone.`
+            : ` Rust runs too: Rust changed since ${ownBase.slice(0, 7)}, ${run.branch}'s own last green commit.`;
         }
       }
     }
@@ -440,6 +443,7 @@ async function verifiedReleasePrTree(run, api) {
       typeof pr?.merged_at === "string" && pr.merged_at.length > 0 &&
       pr?.merge_commit_sha === run.sha &&
       pr?.base?.ref === "main" &&
+      pr?.base?.repo?.full_name === run.repository &&
       pr?.draft === false &&
       pr?.head?.repo?.full_name === run.repository &&
       typeof pr?.head?.sha === "string" && COMMIT.test(pr.head.sha) &&
@@ -448,6 +452,18 @@ async function verifiedReleasePrTree(run, api) {
     if (matching.length !== 1) return null;
     const pr = matching[0];
     const prHead = pr.head.sha;
+    // Confirm the merge commit is a 2-parent merge of (firstParent, prHead) and that main's pre-merge tip
+    // `firstParent` already existed before the candidate PR CI run started (closing add-then-revert on main).
+    const mergeCommit = await api(`/repos/${run.repository}/commits/${run.sha}`);
+    if (!Array.isArray(mergeCommit?.parents) || mergeCommit.parents.length !== 2) return null;
+    const firstParent = mergeCommit.parents[0]?.sha;
+    if (typeof firstParent !== "string" || !COMMIT.test(firstParent) || mergeCommit.parents[1]?.sha !== prHead) {
+      return null;
+    }
+    const firstParentCommit = await api(`/repos/${run.repository}/commits/${firstParent}`);
+    const firstParentDate = Date.parse(firstParentCommit?.commit?.committer?.date ?? "");
+    if (!Number.isFinite(firstParentDate)) return null;
+
     const prDiff = await api(`/repos/${run.repository}/compare/${prHead}...${run.sha}`);
     if (prDiff?.status !== "ahead" || !Array.isArray(prDiff.files) || prDiff.files.length !== 0 || !sameTree(prDiff, run.sha)) {
       return null;
@@ -457,6 +473,8 @@ async function verifiedReleasePrTree(run, api) {
     const candidates = (Array.isArray(list?.workflow_runs) ? list.workflow_runs : []).filter((each) => {
       if (each?.head_sha !== prHead || each?.conclusion !== "success" || each?.event !== "pull_request") return false;
       if (each?.head_repository?.full_name !== run.repository) return false;
+      const runCreatedAt = Date.parse(each?.created_at ?? "");
+      if (!Number.isFinite(runCreatedAt) || firstParentDate > runCreatedAt) return false;
       const matchesBranch = prRef !== null && each?.head_branch === prRef;
       const matchesPrNumber = Array.isArray(each?.pull_requests) && each.pull_requests.some((item) => item?.number === pr.number);
       return matchesBranch || matchesPrNumber;
@@ -473,20 +491,22 @@ async function verifiedReleasePrTree(run, api) {
 }
 
 /**
- * Where a branch CI has not passed on yet is measured from: the newest commit CI passed on main, alpha or a pilot branch that
- * is an ancestor of the head, with GitHub's comparison of the two, or why every job runs instead.
+ * Where a branch CI has not passed on yet is measured from: the newest commit CI passed on an eligible integration
+ * branch that is an ancestor of the head, with GitHub's comparison of the two, or why every job runs instead.
+ * Full-matrix branches (main, pilot/*) only baseline off branches that also run every Rust leg, never Linux-only alpha.
  *
  * @returns {Promise<string | { base: string, diff: any, from: string }>}
  */
 async function startingPoint(run, api) {
   const none = `CI has not passed on ${run.branch} yet`;
   if (!COMMIT.test(run.sha ?? "")) return "this run's commit could not be read";
+  const allowBranch = runsEveryRustLegBranch(run.branch) ? runsEveryRustLegBranch : integrates;
   const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?status=success&per_page=${GREEN_RUNS_READ}`);
   const seen = new Set();
   const candidates = [];
   for (const each of checkedRuns(green)) {
     const sha = each?.head_sha;
-    if (typeof sha !== "string" || !COMMIT.test(sha) || seen.has(sha) || !integrates(each?.head_branch ?? "") || each.head_branch === run.branch) continue;
+    if (typeof sha !== "string" || !COMMIT.test(sha) || seen.has(sha) || !allowBranch(each?.head_branch ?? "") || each.head_branch === run.branch) continue;
     seen.add(sha);
     candidates.push({ sha, branch: each.head_branch });
   }

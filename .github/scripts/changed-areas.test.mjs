@@ -34,6 +34,7 @@ const github = ({
   jobsByRunId = {},
   pullsByCommit = {},
   prRunsByHead = {},
+  commitsBySha = {},
 } = {}) => {
   const asked = [];
   const api = async (path) => {
@@ -71,6 +72,13 @@ const github = ({
       const entry = pullsByCommit[pullsMatch[1]];
       if (entry instanceof Error) throw entry;
       return entry ?? [];
+    }
+    const commitMatch = /\/commits\/([0-9a-f]+)$/.exec(path);
+    if (commitMatch) {
+      const entry = commitsBySha[commitMatch[1]];
+      if (entry instanceof Error) throw entry;
+      if (entry !== undefined) return entry;
+      throw new Error(`unexpected commit ${commitMatch[1]}`);
     }
     const compare = /\/compare\/([0-9a-f]+)\.\.\.([0-9a-f]+)$/.exec(path);
     if (compare) {
@@ -865,7 +873,7 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
     merged_at: "2026-12-30T00:00:00Z",
     merge_commit_sha: HEAD,
     draft: false,
-    base: { ref: "main" },
+    base: { ref: "main", repo: { full_name: REPO } },
     head: { sha: PR_HEAD, ref: "alpha", repo: { full_name: REPO } },
     ...overrides,
   });
@@ -876,8 +884,13 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
     head_repository: { full_name: REPO },
     event: "pull_request",
     conclusion: "success",
+    created_at: "2026-12-30T00:00:00Z",
     pull_requests: [{ number: 1425 }],
     ...overrides,
+  });
+  const releaseCommits = ({ firstParent = BASE, secondParent = PR_HEAD, firstParentDate = "2026-12-29T23:00:00Z" } = {}) => ({
+    [HEAD]: { sha: HEAD, parents: [{ sha: firstParent }, { sha: secondParent }] },
+    [firstParent]: { sha: firstParent, commit: { committer: { date: firstParentDate } } },
   });
 
   it("Path 1 skips redundant Rust on main when closerPoint's integrating push run passed all three Rust legs on the exact tree", async () => {
@@ -951,6 +964,7 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
       sameTrees: [PR_HEAD],
       elsewhere: [["alpha", PR_HEAD, "push", "success", 5010]],
       pullsByCommit: { [HEAD]: [mergedReleasePr()] },
+      commitsBySha: releaseCommits(),
       prRunsByHead: { [PR_HEAD]: [prRun()] },
       jobsByRunId: {
         // alpha's push ran Linux Rust only -> Path 1 fails -> Path 2 verifies the merged Release PR!
@@ -971,6 +985,7 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
       sameTrees: [PR_HEAD],
       elsewhere: [],
       pullsByCommit: { [HEAD]: [mergedReleasePr({ head: { sha: PR_HEAD, ref: "release/v1", repo: { full_name: REPO } } })] },
+      commitsBySha: releaseCommits(),
       prRunsByHead: { [PR_HEAD]: [prRun({ head_branch: "other-ref", pull_requests: [{ number: 1425 }] })] },
       jobsByRunId: { 9001: releasePrJobs() },
     });
@@ -980,7 +995,7 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
     assert.match(why, /checked by pull request #1425 into main/);
   });
 
-  it("Path 2 fails closed on draft/fork/unmerged/invalid-SHA/tree-mismatch/bad-run/bad-jobs/ambiguity", async () => {
+  it("Path 2 fails closed on draft/fork/unmerged/invalid-SHA/tree-mismatch/bad-run/bad-jobs/ambiguity/add-then-revert", async () => {
     // Malformed pr.head.sha must never reach /compare/ or /runs
     const badSha = github({
       changed: files("apps/desktop/src-tauri/src/lane.rs"),
@@ -993,25 +1008,33 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
       ["draft PR", { pullsByCommit: { [HEAD]: [mergedReleasePr({ draft: true })] } }],
       ["unmerged PR", { pullsByCommit: { [HEAD]: [mergedReleasePr({ merged_at: null })] } }],
       ["wrong merge_commit_sha", { pullsByCommit: { [HEAD]: [mergedReleasePr({ merge_commit_sha: "d".repeat(40) })] } }],
-      ["non-main base", { pullsByCommit: { [HEAD]: [mergedReleasePr({ base: { ref: "alpha" } })] } }],
+      ["non-main base", { pullsByCommit: { [HEAD]: [mergedReleasePr({ base: { ref: "alpha", repo: { full_name: REPO } } })] } }],
+      ["wrong base repo", { pullsByCommit: { [HEAD]: [mergedReleasePr({ base: { ref: "main", repo: { full_name: "other/manut-ai" } } })] } }],
+      ["missing base repo", { pullsByCommit: { [HEAD]: [mergedReleasePr({ base: { ref: "main" } })] } }],
       ["fork head repo", { pullsByCommit: { [HEAD]: [mergedReleasePr({ head: { sha: PR_HEAD, ref: "alpha", repo: { full_name: "fork/manut-ai" } } })] } }],
       ["ambiguous multiple PRs", { pullsByCommit: { [HEAD]: [mergedReleasePr({ number: 1 }), mergedReleasePr({ number: 2 })] } }],
       ["truncated /pulls page (100 items)", { pullsByCommit: { [HEAD]: [mergedReleasePr(), ...Array.from({ length: 99 }, (_, i) => mergedReleasePr({ number: 2000 + i, merge_commit_sha: "d".repeat(40) }))] } }],
-      ["prDiff non-empty files", { changedBy: { [PR_HEAD]: files("docs/plan.md") }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] } }],
-      ["prDiff not sameTree", { changedBy: { [PR_HEAD]: [] }, sameTrees: [], pullsByCommit: { [HEAD]: [mergedReleasePr()] } }],
-      ["prDiff not ahead", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], statuses: { [PR_HEAD]: "diverged" }, pullsByCommit: { [HEAD]: [mergedReleasePr()] } }],
-      ["run wrong event", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun({ event: "push" })] } }],
-      ["run wrong conclusion", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun({ conclusion: "failure" })] } }],
-      ["run missing head_repository", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun({ head_repository: undefined })] } }],
-      ["run fork head_repository", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun({ head_repository: { full_name: "fork/manut-ai" } })] } }],
-      ["run unbound branch and PR", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun({ head_branch: "other", pull_requests: [{ number: 999 }] })] } }],
-      ["missing CI result job", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun()] }, jobsByRunId: { 9001: allRustJobs() } }],
-      ["duplicate CI result job", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun()] }, jobsByRunId: { 9001: releasePrJobs([{ name: "CI result", status: "completed", conclusion: "success" }]) } }],
-      ["incomplete job status", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun()] }, jobsByRunId: { 9001: { total_count: 4, jobs: [
+      ["merge commit not 2-parent", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: { [HEAD]: { sha: HEAD, parents: [{ sha: BASE }] } }, prRunsByHead: { [PR_HEAD]: [prRun()] } }],
+      ["merge commit second parent mismatch", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits({ secondParent: "d".repeat(40) }), prRunsByHead: { [PR_HEAD]: [prRun()] } }],
+      ["merge commit invalid firstParent SHA", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: { [HEAD]: { sha: HEAD, parents: [{ sha: "../bad" }, { sha: PR_HEAD }] } }, prRunsByHead: { [PR_HEAD]: [prRun()] } }],
+      ["add-then-revert on main (firstParentDate > runCreatedAt)", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits({ firstParentDate: "2026-12-30T01:00:00Z" }), prRunsByHead: { [PR_HEAD]: [prRun({ created_at: "2026-12-30T00:00:00Z" })] } }],
+      ["missing firstParent committer date", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits({ firstParentDate: "" }), prRunsByHead: { [PR_HEAD]: [prRun()] } }],
+      ["missing PR run created_at", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits(), prRunsByHead: { [PR_HEAD]: [prRun({ created_at: undefined })] } }],
+      ["prDiff non-empty files", { changedBy: { [PR_HEAD]: files("docs/plan.md") }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits() }],
+      ["prDiff not sameTree", { changedBy: { [PR_HEAD]: [] }, sameTrees: [], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits() }],
+      ["prDiff not ahead", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], statuses: { [PR_HEAD]: "diverged" }, pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits() }],
+      ["run wrong event", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits(), prRunsByHead: { [PR_HEAD]: [prRun({ event: "push" })] } }],
+      ["run wrong conclusion", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits(), prRunsByHead: { [PR_HEAD]: [prRun({ conclusion: "failure" })] } }],
+      ["run missing head_repository", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits(), prRunsByHead: { [PR_HEAD]: [prRun({ head_repository: undefined })] } }],
+      ["run fork head_repository", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits(), prRunsByHead: { [PR_HEAD]: [prRun({ head_repository: { full_name: "fork/manut-ai" } })] } }],
+      ["run unbound branch and PR", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits(), prRunsByHead: { [PR_HEAD]: [prRun({ head_branch: "other", pull_requests: [{ number: 999 }] })] } }],
+      ["missing CI result job", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits(), prRunsByHead: { [PR_HEAD]: [prRun()] }, jobsByRunId: { 9001: allRustJobs() } }],
+      ["duplicate CI result job", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits(), prRunsByHead: { [PR_HEAD]: [prRun()] }, jobsByRunId: { 9001: releasePrJobs([{ name: "CI result", status: "completed", conclusion: "success" }]) } }],
+      ["incomplete job status", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits(), prRunsByHead: { [PR_HEAD]: [prRun()] }, jobsByRunId: { 9001: { total_count: 4, jobs: [
         { name: "CI result", status: "in_progress", conclusion: "success" },
         ...allRustJobs().jobs,
       ] } } }],
-      ["total_count overflow", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, prRunsByHead: { [PR_HEAD]: [prRun()] }, jobsByRunId: { 9001: { total_count: 101, jobs: releasePrJobs().jobs } } }],
+      ["total_count overflow", { changedBy: { [PR_HEAD]: [] }, sameTrees: [PR_HEAD], pullsByCommit: { [HEAD]: [mergedReleasePr()] }, commitsBySha: releaseCommits(), prRunsByHead: { [PR_HEAD]: [prRun()] }, jobsByRunId: { 9001: { total_count: 101, jobs: releasePrJobs().jobs } } }],
       ["pulls API error", { pullsByCommit: { [HEAD]: new Error("GitHub answered 500") } }],
     ];
     for (const [label, opts] of cases) {
@@ -1030,7 +1053,8 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
     for (const [label, ownFiles] of [
       ["Cargo.lock via Path 2 (no closer)", files("apps/desktop/src-tauri/Cargo.lock")],
       ["Cargo.toml via Path 2 (no closer)", files("apps/desktop/src-tauri/Cargo.toml")],
-      [".cargo/config.toml via Path 2 (no closer)", files("apps/desktop/src-tauri/.cargo/config.toml")],
+      ["src-tauri/.cargo/config.toml via Path 2 (no closer)", files("apps/desktop/src-tauri/.cargo/config.toml")],
+      ["root .cargo/config.toml via Path 2 (no closer)", files(".cargo/config.toml")],
       ["rust-toolchain.toml via Path 2 (no closer)", files("rust-toolchain.toml")],
       ["rust-toolchain via Path 2 (no closer)", files("rust-toolchain")],
       ["renamed Cargo.lock via Path 2 (no closer)", [{ filename: "docs/plan.md", previous_filename: "apps/desktop/src-tauri/Cargo.lock" }]],
@@ -1042,6 +1066,7 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
         sameTrees: [PR_HEAD],
         elsewhere: [],
         pullsByCommit: { [HEAD]: [mergedReleasePr()] },
+        commitsBySha: releaseCommits(),
         prRunsByHead: { [PR_HEAD]: [prRun()] },
         jobsByRunId: { 9001: releasePrJobs() },
       });
@@ -1057,6 +1082,7 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
       sameTrees: [PR_HEAD],
       elsewhere: [],
       pullsByCommit: { [HEAD]: [mergedReleasePr()] },
+      commitsBySha: releaseCommits(),
       prRunsByHead: { [PR_HEAD]: [prRun()] },
       jobsByRunId: { 9001: releasePrJobs() },
     });
@@ -1069,6 +1095,7 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
       "apps/desktop/src-tauri/Cargo.lock",
       "apps/desktop/src-tauri/Cargo.toml",
       "apps/desktop/src-tauri/.cargo/config.toml",
+      ".cargo/config.toml",
       "rust-toolchain.toml",
       "rust-toolchain",
     ]) {
@@ -1082,6 +1109,21 @@ describe("push to main: Path 1, Path 2, and macOS cache refresh", () => {
       const { areas, why } = await decide(mainPush, {}, mock.api);
       assert.deepEqual(on(areas), ["rust"], file);
       assert.match(why, /refreshes the macOS Rust cache/, file);
+    }
+  });
+
+  it("never lets main or pilot/* baseline startingPoint() off Linux-only alpha when they have no own green run", async () => {
+    for (const branch of ["main", "pilot/week-2"]) {
+      const mock = github({
+        green: null,
+        elsewhere: [["alpha", PR_HEAD, "push", "success", 6001]],
+        changed: files("docs/plan.md"),
+      });
+      const { areas, why } = await decide({ event: "push", repository: REPO, sha: HEAD, branch }, {}, mock.api);
+      assert.deepEqual(on(areas), every, branch);
+      assert.equal(areas.rust, true, branch);
+      assert.ok(!mock.asked.some((path) => path.includes(`/compare/${PR_HEAD}...`)), `${branch} must not compare against alpha`);
+      assert.match(why, /^Every job runs:/, branch);
     }
   });
 
@@ -1133,6 +1175,7 @@ describe("targeted rust-macos-check (ready-for-review PRs and manual runs only)"
       "apps/desktop/src-tauri/Cargo.toml",
       "apps/desktop/src-tauri/Cargo.lock",
       "apps/desktop/src-tauri/.cargo/config.toml",
+      ".cargo/config.toml",
       "apps/desktop/src-tauri/build.rs",
       "apps/desktop/src-tauri/tauri.conf.json",
       "apps/desktop/src-tauri/tauri.appstore.conf.json",
