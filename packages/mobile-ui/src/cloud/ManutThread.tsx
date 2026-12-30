@@ -43,6 +43,7 @@ import {
   COMPANION_PAGE,
   COMPANION_SIGN_OUT_EVENT,
   finalCompanionRefusal,
+  findSavedCompanionAnswer,
   MAX_DATE_MS,
   MAX_RETRY_AFTER_SECONDS,
   openCompanion,
@@ -1875,39 +1876,7 @@ function Thread({
         const stale = seq !== openSeq.current;
         if (inFlightSendRef.current?.key === key) inFlightSendRef.current = null;
 
-        // Case 1: User-initiated Stop aborted stream before a `done` frame arrived (cross-isolate fallback).
-        if (!read.ok && ctrl.userStopped) {
-          restoreQueuedToComposer(clearGen);
-          setAnnounce(liveWordsRef.current.announceStopped);
-          const hasPartial = streamedRaw.trim() !== "";
-          if (!hasPartial) {
-            // 0 streamed chars on Stop: no empty bubble; preserve stopped message in chronological order (before B and C).
-            setActiveTurn((cur) => (cur?.key === key ? null : cur));
-            preserveDraftOrPause(
-              { text: sendText, rawTyped: typedText, file: withFile, quote: turnQuote },
-              "prepend",
-              clearGen,
-            );
-          } else {
-            setActiveTurn((cur) =>
-              cur && cur.key === key
-                ? {
-                    ...cur,
-                    phase: "stopped",
-                    stopping: false,
-                    streamText: streamedRaw,
-                    committed: false,
-                    retryable: true,
-                  }
-                : cur,
-            );
-          }
-          return;
-        }
-
-        // Case 2: Unexpected dropped stream (NOT user-initiated Stop) -> reload chat from server,
-        // never show a "failed" banner over an answer that actually saved on the server, never auto-send twice.
-        if (!read.ok && read.dropped) {
+        const enterUnknownReconcile = () => {
           restoreQueuedToComposer(clearGen);
           clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           const watch: DroppedWatch = {
@@ -1941,6 +1910,39 @@ function Thread({
               : cur,
           );
           void checkDroppedTurn(watch);
+        };
+
+        // Case 1: Server-side unknown/dropped stream (including post-Stop commit failure `chat_unavailable`) -> reload
+        // chat from server, never show a "failed" banner over a saved answer, never auto-restore or auto-send twice.
+        if (!read.ok && read.dropped) {
+          enterUnknownReconcile();
+          return;
+        }
+
+        // Case 2: User-initiated Stop aborted stream before a `done` frame arrived (cross-isolate fallback).
+        if (!read.ok && ctrl.userStopped && (read.aborted || read.why === "offline")) {
+          setAnnounce(liveWordsRef.current.announceStopped);
+          const hasPartial = streamedRaw.trim() !== "";
+          if (!hasPartial) {
+            // Aborted Stop with 0 received deltas does NOT prove nothing was written (masker buffering or cross-isolate
+            // Stop): never auto-restore to composer; keep outgoing words visible and reconcile with the server.
+            enterUnknownReconcile();
+            return;
+          }
+          restoreQueuedToComposer(clearGen);
+          clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
+          setActiveTurn((cur) =>
+            cur && cur.key === key
+              ? {
+                  ...cur,
+                  phase: "stopped",
+                  stopping: false,
+                  streamText: streamedRaw,
+                  committed: false,
+                  retryable: true,
+                }
+              : cur,
+          );
           return;
         }
 
@@ -2201,6 +2203,11 @@ function Thread({
         }
         pagerNow.current = refreshed.value;
         setPager(refreshed.value);
+        // Only clear the local partial and send `continuePrompt` once the refreshed history actually contains
+        // the stopped exchange after `turn.beforeKeys`; otherwise keep the partial and actions intact.
+        if (findSavedCompanionAnswer(refreshed.value.messages, turn.text, turn.beforeKeys) === null) {
+          return;
+        }
       }
       if (
         !mounted.current ||

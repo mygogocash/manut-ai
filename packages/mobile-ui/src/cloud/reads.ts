@@ -255,9 +255,6 @@ export async function replyToTaskStream(
       const named = isObj(frame.thread) && typeof frame.thread.id === "string" ? frame.thread.id : "";
       return { ok: true, written, thread: named, outcome: frame.outcome, committed: true };
     }
-    if (frame.outcome === "stopped") {
-      return { ok: true, written: [], thread, outcome: "stopped", committed: false };
-    }
     if (frame.error) {
       if (frame.error === "chat_unavailable") return { ok: false, kind: "unknown", dropped: true };
       if (frame.error === "thread_not_found") return { ok: false, kind: "refused", why: "thread_gone" };
@@ -265,6 +262,9 @@ export async function replyToTaskStream(
         return { ok: false, kind: "refused", why: frame.error };
       }
       return { ok: false, kind: "refused", why: refusalOf({ status: 503, body: { error: frame.error } }) };
+    }
+    if (frame.outcome === "stopped") {
+      return { ok: true, written: [], thread, outcome: "stopped", committed: false };
     }
     return { ok: false, kind: "unknown", dropped: true };
   }
