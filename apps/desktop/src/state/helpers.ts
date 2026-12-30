@@ -46,6 +46,8 @@ export function shopAskFields(item: ApprovalItem, ev: EventOf<"approval.request"
   const { passOn: _p, passedOn: _n, outdated: _o, member: _m, memberId: _i, recipient: _r, copyText: _c, how: _h, amountSatang: _a, ...rest } = item;
   return {
     ...rest,
+    title: ev.title,
+    command: ev.command,
     choices: ev.choices,
     shop: ev.shop,
     outside: true,
