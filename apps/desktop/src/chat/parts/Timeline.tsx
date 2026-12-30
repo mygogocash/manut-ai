@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Banner } from "@manut/ui-kit";
 import { Icon } from "../../ui/icons";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
@@ -47,10 +47,12 @@ import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { t } from "../../i18n";
 import { useBotReady } from "../connect/ready";
 import { can, runtimeKind } from "../../runtime";
+import { aiChoice, isOwnKeyProvider, lastRoute, onAiChoice, onRouteUsed, ownKeyWindowCutoffId, routeScope, type AiChoice, type OwnKeyWindowLine } from "../../runtime/ownKey";
 import { DeskWorkingNotice } from "../../canvas/DeskPage";
 import { chatWorkingNotice } from "../../canvas/deskState";
 import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
+import { canScroll, distanceFromBottom, hasNestedScrollUp, isUpwardTouchIntent, isUpwardWheelIntent, maxScrollTop, nextPinnedOnScroll } from "./timelineScroll";
 import { useArrivals } from "./arrival";
 import { ChatFind } from "../find/ChatFind";
 import { GivenLine } from "../given/GivenLine";
@@ -72,6 +74,31 @@ const botSpoke = (it?: TimelineItem) => it?.kind === "assistant";
 
 /** Where `row`'s top is in the scrolling column's content: the same wherever the column is scrolled to. */
 const contentTop = (scroller: HTMLElement, row: HTMLElement) => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+
+/** True only for Practice Manut chats routed through a person's own key (never Connected hosted chats,
+ *  local WebSocket bridge chats, coding sessions, Practice sample mode, or coding-agent Buddy routes). */
+function isOwnKeyTimeline(
+  botName: string,
+  botProvider: string,
+  chatProvider: string | undefined,
+  boxAgent: string | undefined,
+  buddyBoxAgent: string | undefined,
+  recentRoute: string | undefined,
+  choice: AiChoice,
+  kind: ReturnType<typeof runtimeKind>,
+): boolean {
+  if (kind !== "mock") return false;
+  if (botName !== "buddy" && !botName.startsWith("fold:buddy:")) return false;
+  if (choice.runtime === "sample" || choice.runtime === "agent" || choice.runtime === "hosted") return false;
+  if (choice.runtime === "own") {
+    return (
+      isOwnKeyProvider(choice.provider) ||
+      isOwnKeyProvider(choice.connectionId, undefined, choice.connectionId)
+    );
+  }
+  const resolved = boxAgent || buddyBoxAgent || botProvider || chatProvider || recentRoute || "";
+  return isOwnKeyProvider(resolved, undefined, choice.connectionId);
+}
 
 /** `face` stands in for the bot's picture beside its bubbles and the typing bubble (a SESSIONS chat: its
  *  agent's mark). Pass a stable element (useMemo): the bubbles are memoized on it. */
@@ -144,6 +171,7 @@ export function Timeline({
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const lastTop = useRef(0);
+  const lastTouch = useRef<{ x: number; y: number } | null>(null);
   const lastBot = useRef<string | null>(null);
   // The answers a regenerated answer replaced, one flip away ("1 / 2", answerVersions.ts). Each press of Regenerate is remembered, for this
   // window: in a store outside this component, by chat, so that another chat and back keeps them, and only a reload clears them. `picks`
@@ -240,8 +268,59 @@ export function Timeline({
   // It is handed the rows that are drawn: a message sent again for a regeneration is hidden, and as the "latest own message" it would
   // have no row to measure, so the pinned prompt and its way back would vanish while the regenerated answer is read.
   const drawn = useMemo(() => drawnItems(items, versions.hidden), [items, versions.hidden]);
-  const nav = useTimelineNav(ref, drawn, bot.name, pinned);
-  const { measure } = nav;
+  const syncLastTop = useCallback((top: number) => {
+    lastTop.current = top;
+  }, []);
+  const nav = useTimelineNav(ref, drawn, bot.name, pinned, syncLastTop);
+  const { letGo, measure } = nav;
+  const detach = useCallback(() => {
+    const was = pinned.current;
+    pinned.current = false;
+    if (was) letGo(true);
+    measure();
+  }, [letGo, measure]);
+  const detachRef = useRef(detach);
+  detachRef.current = detach;
+  const choice = useSyncExternalStore(onAiChoice, aiChoice, aiChoice);
+  const ownKeyScope = routeScope(s.shops.current, bot.name);
+  const recentRoute = useSyncExternalStore(
+    onRouteUsed,
+    () => lastRoute(ownKeyScope),
+    () => undefined,
+  );
+  const ownKeyActive = isOwnKeyTimeline(
+    bot.name,
+    bot.provider,
+    chat?.provider,
+    s.agentBox[bot.name]?.agent,
+    s.agentBox.buddy?.agent,
+    recentRoute,
+    choice,
+    runtimeKind(),
+  );
+  const windowCutoffId = useMemo(() => {
+    if (!ownKeyActive) return null;
+    const lines: OwnKeyWindowLine[] = [];
+    let turnFailed = false;
+    for (const it of drawn) {
+      if (it.kind === "user") {
+        if (it.error || it.held || it.wait || it.id.startsWith("seed-")) continue;
+        turnFailed = false;
+        lines.push({ id: it.id, role: "user", text: it.text });
+      } else if (it.kind === "activity") {
+        if (it.turn.outcome === "error" || (it.turn.outcome === "interrupted" && !!it.turn.error?.trim())) {
+          turnFailed = true;
+        } else if (it.turn.outcome === "done") {
+          turnFailed = false;
+        }
+      } else if (it.kind === "assistant" && !it.id.startsWith("clarify-note-") && !it.id.startsWith("seed-")) {
+        const end = ends.get(it.id);
+        const failed = turnFailed || it.partial === "failed" || end?.kind === "failed";
+        lines.push({ id: it.id, role: "assistant", text: it.text, ...(failed ? { excluded: true } : {}) });
+      }
+    }
+    return ownKeyWindowCutoffId(lines);
+  }, [ownKeyActive, drawn, ends]);
   // Subscribe so ChangeEditor mount/unmount updates reply grouping without unmounting an open editor.
   useEditingAsksRev();
   // Up to three replies prepared together by one member for different customers share one approval card (item 383d).
@@ -274,34 +353,56 @@ export function Timeline({
     // Rows put above the first one drawn (Show older, item 102l-6) push it down by their height. The person pressed it to read them,
     // from a place that is not the bottom, so the view moves down by as much and what they were looking at stays where it was: the
     // first row is found again by its id. A column at its bottom, and another chat, do what they always did.
-    const was = anchor.current;
-    const first = was && lastBot.current === bot.name && !pinned.current ? el.querySelector<HTMLElement>(`[data-row="${CSS.escape(was.id)}"]`) : null;
-    const moved = first && was ? contentTop(el, first) - was.top : 0;
-    if (first) {
-      if (moved) el.scrollTop += moved;
-    } else if (lastBot.current !== bot.name || pinned.current) el.scrollTop = el.scrollHeight;
-    lastBot.current = bot.name;
     const top = el.querySelector<HTMLElement>("[data-row]");
+    const was = anchor.current;
+    // Only compensate scrollTop when older rows were actually prepended above `was.id` (`top.dataset.row !== was.id`),
+    // never when new rows or streaming tokens append at the bottom while the person is detached.
+    const first =
+      was && lastBot.current === bot.name && !pinned.current && top && top.dataset.row !== was.id
+        ? el.querySelector<HTMLElement>(`[data-row="${CSS.escape(was.id)}"]`)
+        : null;
+    const moved = first && was ? contentTop(el, first) - was.top : 0;
+    if (lastBot.current !== bot.name) {
+      pinned.current = true;
+      lastTouch.current = null;
+      el.scrollTop = el.scrollHeight;
+      lastTop.current = Math.min(el.scrollTop, maxScrollTop(el));
+    } else if (first) {
+      if (moved) {
+        el.scrollTop += moved;
+        lastTop.current = Math.min(el.scrollTop, maxScrollTop(el));
+      }
+    } else if (pinned.current) {
+      el.scrollTop = el.scrollHeight;
+      lastTop.current = Math.min(el.scrollTop, maxScrollTop(el));
+    }
+    lastBot.current = bot.name;
     anchor.current = top?.dataset.row ? { id: top.dataset.row, top: contentTop(el, top) } : null;
     measure();
   }, [bot.name, items, writing, typing, measure]);
 
-  // Files the bot sent load after the row is drawn and make it taller: stay at the bottom if pinned.
+  // Files the bot sent, streaming rows, and activity cards grow after the row is drawn: stay at the bottom only if pinned.
+  const hasWriting = !!writing;
+  const hasTyping = !!typing;
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (pinned.current) el.scrollTop = el.scrollHeight;
+      if (pinned.current) {
+        el.scrollTop = el.scrollHeight;
+        lastTop.current = Math.min(el.scrollTop, maxScrollTop(el));
+      }
+      measure();
     });
     // The column itself too: it gets shorter when the box under it grows with a long message, the terminal opens below it (⌃`)
     // or the window does. Its scrollTop stays as it was then, so without this the newest lines of a column at its bottom went
     // under the box, and no scroll event came to say so.
     ro.observe(el);
-    // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back. A line where a request was given
-    // out grows when its job is read, and as the work goes on.
-    for (const row of el.querySelectorAll(".row-assistant, .row-activity, .row-given")) ro.observe(row);
+    // Observe message/activity/given rows and the live streaming/typing rows so streaming growth stays smoothly at the
+    // bottom while pinned and never yanks back down while detached.
+    for (const row of el.querySelectorAll('.row-assistant, .row-activity, .row-given, [data-kind="streaming"], [data-kind="typing"]')) ro.observe(row);
     return () => ro.disconnect();
-  }, [bot.name, items]);
+  }, [bot.name, items, hasWriting, hasTyping, measure]);
 
   // steer queue: the ↵ ↓ × buttons of a held message (↓ = Edit puts it back in this chat's box)
   const queuePick = (id: string) => (c: QueueChoice) => {
@@ -318,6 +419,7 @@ export function Timeline({
   const showMessage = useCallback((id: string) => {
     const el = ref.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"]`);
     if (!el) return;
+    detachRef.current();
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     el.classList.remove("lit");
     el.getBoundingClientRect();
@@ -339,7 +441,7 @@ export function Timeline({
       const cur = recallChat(bot.name);
       remember({ ...cur, picks: { ...cur.picks, [target.row]: target.version } });
     }
-    pinned.current = false;
+    detach();
     el.scrollIntoView({ block: "center" });
     el.classList.remove("lit");
     el.getBoundingClientRect();
@@ -508,14 +610,46 @@ export function Timeline({
         e.preventDefault();
         nav.jump();
       }}
+      onWheel={(e) => {
+        const el = e.currentTarget;
+        if (isUpwardWheelIntent(e) && canScroll(el) && !hasNestedScrollUp(e.target, el)) {
+          detach();
+        }
+      }}
+      onTouchStart={(e) => {
+        lastTouch.current = e.touches.length === 1 ? { x: e.touches[0].clientX ?? 0, y: e.touches[0].clientY ?? 0 } : null;
+      }}
+      onTouchMove={(e) => {
+        if (e.touches.length !== 1) {
+          lastTouch.current = null;
+          return;
+        }
+        const cur = { x: e.touches[0].clientX ?? 0, y: e.touches[0].clientY ?? 0 };
+        const prev = lastTouch.current;
+        lastTouch.current = cur;
+        const el = e.currentTarget;
+        // Dragging a finger downward (increasing clientY) scrolls the viewport upward toward earlier messages.
+        if (prev !== null && isUpwardTouchIntent(cur.x - prev.x, cur.y - prev.y, e.defaultPrevented) && canScroll(el) && !hasNestedScrollUp(e.target, el)) {
+          detach();
+        }
+      }}
+      onTouchEnd={() => {
+        lastTouch.current = null;
+      }}
+      onTouchCancel={() => {
+        lastTouch.current = null;
+      }}
       onScroll={(e) => {
         const el = e.currentTarget;
         const was = pinned.current;
-        // only the person scrolling up lets go of the bottom: a reflow (the side panel opening narrows the column)
-        // also fires scroll, with the bottom moved away but the position not moved up
-        if (el.scrollHeight - el.scrollTop - el.clientHeight < 40) pinned.current = true;
-        else if (el.scrollTop < lastTop.current) pinned.current = false;
-        lastTop.current = el.scrollTop;
+        const dist = distanceFromBottom(el);
+        pinned.current = nextPinnedOnScroll({
+          pinned: was,
+          scrollTop: el.scrollTop,
+          lastTop: lastTop.current,
+          dist,
+        });
+        lastTop.current = Math.min(el.scrollTop, maxScrollTop(el));
         if (was !== pinned.current) nav.letGo(!pinned.current);
         nav.measure();
       }}
@@ -603,6 +737,19 @@ export function Timeline({
             {it.id === slotId && writingRow}
             {it.id === slotId && !aboveLine && typingRow}
             {label && <div className="day">{label}</div>}
+            {it.id === windowCutoffId && (
+              <div
+                className="line sys"
+                role="separator"
+                aria-label={t("tl.readFromHere")}
+                data-testid="own-key-window-line"
+                data-find-skip
+              >
+                <span className="line-t" title={t("tl.readFromHere")}>
+                  {t("tl.readFromHere")}
+                </span>
+              </div>
+            )}
             {aboveLine && it.id === liveId && typingRow}
             <div
               className={`row row-${it.kind}${liveLine ? " live-line" : ""}${isFresh && !liveLine ? (it.kind === "approval" || it.kind === "clarify" ? " arrived-ask" : " mo-rise") : ""}`} data-kind={it.kind} data-row={it.id} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
@@ -634,7 +781,7 @@ export function Timeline({
     )}
     {/* ⌘F in this chat (src/chat/find): a bar at the column's top right while it is open. Looking at a match is the person's own
         move off the bottom, so the column stops following new messages until they scroll back down. */}
-    <ChatFind chat={bot.name} scroller={ref} hold={() => void (pinned.current = false)} />
+    <ChatFind chat={bot.name} scroller={ref} hold={detach} />
     {/* the finished answer, said politely and once (the flow's "Manut answered"); outside the column, so it never scrolls */}
     <div className="vh" role="status" data-testid="answer-said">
       {said}

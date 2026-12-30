@@ -7,14 +7,18 @@ export interface Pick {
 }
 export const EMPTY: Pick = { chosen: [], other: "" };
 
-/** What Hermes reads back for a question: the label (or the typed text), a JSON array of labels for a
- *  multi-select question, or null when skipped. */
+/** What Hermes reads back for a question:
+ *  - Multi-select: a JSON array of chosen labels plus any trimmed "Other" note, or null when empty.
+ *  - Single-select: the chosen label, the trimmed "Other" note, or `"<chosen>\n<other>"` when both are
+ *    present so neither the selected option nor the typed comment is silently dropped, or null when skipped. */
 export function answerOf(q: Pick, multi: boolean): string | null {
   const other = q.other.trim();
   if (multi) {
     const all = [...q.chosen, ...(other ? [other] : [])];
     return all.length ? JSON.stringify(all) : null;
   }
+  const chosen = q.chosen.find((c) => c.trim().length > 0);
+  if (chosen && other) return `${chosen}\n${other}`;
   if (other) return other;
-  return q.chosen[0] ?? null;
+  return chosen ?? null;
 }

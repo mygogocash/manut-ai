@@ -1,7 +1,7 @@
-// The chat timeline's way back (kasaterm's "Jump to latest" pill and pinned own message): scrolled up more than a
-// screen, a pill bottom-centre takes the view back to the bottom ("· N new" once messages came in meanwhile); End or
-// ⌘↓ / Ctrl+End in the timeline does the same. While the person reads the long answer below their last message, that
-// message stays as one muted line at the top; a click brings the bubble back, and it goes when the bubble is in view.
+// The chat timeline's way back: scrolled up above the bottom, a pill bottom-centre takes the view back to the bottom
+// ("· N new" once messages came in meanwhile); End or ⌘↓ / Ctrl+End in the timeline does the same. While the person
+// reads the long answer below their last message, that message stays as one muted line at the top; a click brings the
+// bubble back, and it goes when the bubble is in view.
 // Shots (dark/light): MANUT_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -73,6 +73,30 @@ test("scrolled up: the pill shows, counts new messages, and a click goes back to
   await expect(tl(page).getByText("Last note: retries are logged.")).toBeVisible();
   await expect.poll(() => gap(page)).toBeLessThan(40);
   await expect(page.getByTestId("jump-bottom")).toHaveCount(0);
+});
+
+test("small upward scroll immediately disengages auto-follow, shows Jump to latest, and arriving messages do not yank back", async ({ page }) => {
+  await longAnswer(page);
+  await expect.poll(() => gap(page)).toBeLessThan(40);
+  await expect(page.getByTestId("jump-bottom")).toHaveCount(0);
+  const viewHeight = await tl(page).evaluate((el) => el.clientHeight);
+  // A modest upward scroll well below one viewport height must detach immediately and reveal the pill.
+  await tl(page).hover();
+  await page.mouse.wheel(0, -120);
+  const pill = page.getByTestId("jump-bottom");
+  await expect(pill).toBeVisible();
+  const detachedGap = await gap(page);
+  expect(detachedGap).toBeGreaterThan(8);
+  expect(detachedGap).toBeLessThan(viewHeight);
+  // Arriving messages must not yank the reader back down to the bottom.
+  const before = await tl(page).evaluate((el) => el.scrollTop);
+  await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "late-small-1", text: "Follow-up after small scroll." }] });
+  await expect(pill).toHaveText("Jump to latest · 1 new");
+  expect(Math.abs((await tl(page).evaluate((el) => el.scrollTop)) - before)).toBeLessThan(4);
+  // Clicking the pill returns to bottom and hides it cleanly.
+  await pill.click();
+  await expect.poll(() => gap(page)).toBeLessThan(40);
+  await expect(pill).toHaveCount(0);
 });
 
 test("End and ⌘↓ / Ctrl+End in the timeline go to the bottom; in the composer they stay the composer's", async ({ page }) => {

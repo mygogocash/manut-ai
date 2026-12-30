@@ -618,6 +618,13 @@ impl Control {
         drop(self.cv.wait_while(st, |s| s.abandoned > 0).unwrap_or_else(|e| e.into_inner()));
     }
 
+    /// Waits on the control condvar until at least `min_queued` actions are waiting in `st.queue` (test helper).
+    #[cfg(test)]
+    pub fn wait_queued(&self, min_queued: usize) {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.cv.wait_while(st, |s| s.queue.len() < min_queued).unwrap_or_else(|e| e.into_inner()));
+    }
+
     /// True while Manut is actively bringing `pid` to the front (or within the short grace window right after), so
     /// synthetic AppKit modifier-flag events for `pid` do not trigger C4 take over. Never fails open on `pid == None`.
     #[cfg(any(target_os = "macos", test))]
@@ -868,6 +875,8 @@ impl Control {
             let ticket = st.next_ticket;
             st.next_ticket = st.next_ticket.saturating_add(1);
             st.queue.push_back(ticket);
+            #[cfg(test)]
+            self.cv.notify_all();
             loop {
                 if let Some(err) = self.stale_err_locked(&st, grant_run) {
                     st.queue.retain(|&id| id != ticket);
