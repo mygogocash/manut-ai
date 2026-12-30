@@ -627,6 +627,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const draftTextRef = useRef(initialDraft?.text ?? "");
   const signedOutRef = useRef(false);
   const [continuing, setContinuing] = useState(false);
+  const [continueNotice, setContinueNotice] = useState<string | null>(null);
   const continuingRef = useRef<symbol | null>(null);
   const [showJump, setShowJump] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
@@ -765,6 +766,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       inFlightToken.current = null;
       continuingRef.current = null;
       setContinuing(false);
+      setContinueNotice(null);
       setActiveTurn(null);
       queuedFollowUpRef.current = null;
       setQueuedFollowUp(null);
@@ -922,6 +924,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     inFlightToken.current = null;
     continuingRef.current = null;
     setContinuing(false);
+    setContinueNotice(null);
     atEnd.current = true;
     anchor.current = null;
     setShowJump(false);
@@ -1004,12 +1007,18 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   /** Reads the chat again after a reply whose outcome is not known or not readable, without leaving the ok state: the box and
    *  the notice stay where they are, and a failed read changes nothing shown. */
   const reconcile = useCallback(
-    async (mine: number, erased: number, stillCurrent?: () => boolean): Promise<readonly CloudMessage[] | null> => {
+    async (
+      mine: number,
+      erased: number,
+      stillCurrent?: () => boolean,
+      onError?: (why: "ended" | "offline" | "failed") => void,
+    ): Promise<readonly CloudMessage[] | null> => {
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       if (!read.ok) {
         if (read.why === "ended") ended();
+        onError?.(read.why);
         return null;
       }
       if (stillCurrent && !stillCurrent()) return null;
@@ -1109,6 +1118,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const currentPart = partRef.current;
     if (signedOutRef.current || currentPart.state !== "ok" || older === "busy") return false;
     setQuoteNotice(null);
+    setContinueNotice(null);
     const fromComposer = options.fromComposer !== false;
     const activeQuote = options.explicitQuote !== undefined ? options.explicitQuote : fromComposer ? quoteRef.current : null;
     const rawTyped = options.rawTypedOverride ?? text;
@@ -1397,6 +1407,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const replyBuffered = async (text: string): Promise<boolean> => {
     if (signedOutRef.current || part.state !== "ok" || sending || older === "busy") return false;
     setQuoteNotice(null);
+    setContinueNotice(null);
     const activeQuote = quoteRef.current;
     let sendText = text;
     if (activeQuote) {
@@ -1444,6 +1455,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     return result.ok;
   };
 
+  useEscape(visible && continueNotice !== null, () => setContinueNotice(null), "composer");
   useEscape(visible && canStream && isTurnActive && !activeTurn.stopping, stopActiveTurn, "stream");
 
   const attachQuote = useCallback(
@@ -1469,18 +1481,23 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const turnKey = turn.key;
     const mine = reading.current;
     const token = Symbol("cloud-continue");
+    setContinueNotice(null);
     composerInput.current?.focus();
     continuingRef.current = token;
     setContinuing(true);
     try {
       if (!turn.committed) {
+        let sessionEndedOnRead = false;
         const refreshed = await reconcile(
           mine,
           erasedNow(),
           () => continuingRef.current === token && activeTurnRef.current?.key === turnKey && inFlightToken.current === null,
+          (why) => {
+            if (why === "ended") sessionEndedOnRead = true;
+          },
         );
         if (
-          refreshed === null ||
+          signedOutRef.current ||
           !live.current ||
           mine !== reading.current ||
           continuingRef.current !== token ||
@@ -1489,9 +1506,18 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         ) {
           return;
         }
+        if (refreshed === null) {
+          if (!sessionEndedOnRead) {
+            setContinueNotice(liveWordsRef.current.continueStillSaving);
+            setAnnounce(liveWordsRef.current.continueStillSaving);
+          }
+          return;
+        }
         // Only clear the local partial and send `continuePrompt` once the refreshed history actually contains
-        // the stopped exchange after `turn.beforeIds`; otherwise keep the partial and actions intact.
+        // the stopped exchange after `turn.beforeIds`; otherwise surface a concise notice and keep actions intact.
         if (findSavedCloudAnswer(refreshed, turn.text, turn.beforeIds) === null) {
+          setContinueNotice(liveWordsRef.current.continueStillSaving);
+          setAnnounce(liveWordsRef.current.continueStillSaving);
           return;
         }
       }
@@ -1508,6 +1534,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const tryAgainAfterStop = useCallback(() => {
     const turn = activeTurnRef.current;
     if (continuingRef.current !== null || !turn || turn.phase !== "stopped" || inFlightToken.current !== null) return;
+    setContinueNotice(null);
     composerInput.current?.focus();
     setActiveTurn(null);
     sendStreamReplyRef.current(turn.quote !== null ? turn.rawTyped : turn.rawTyped || turn.text, {
@@ -1570,6 +1597,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const editQueuedFollowUp = useCallback(() => {
     const queued = queuedFollowUpRef.current;
     if (!queued) return;
+    setContinueNotice(null);
     queuedFollowUpRef.current = null;
     setQueuedFollowUp(null);
     preserveDraftOrPause(queued, "append");
@@ -1577,6 +1605,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   }, [preserveDraftOrPause]);
 
   const removeQueuedFollowUp = useCallback(() => {
+    setContinueNotice(null);
     queuedFollowUpRef.current = null;
     setQueuedFollowUp(null);
     composerInput.current?.focus();
@@ -1586,6 +1615,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     (id: number) => {
       const idx = pausedDraftsRef.current.findIndex((p) => p.id === id);
       if (idx < 0) return;
+      setContinueNotice(null);
       const target = pausedDraftsRef.current[idx]!;
       if (tryPrependToComposer(target)) {
         const next = pausedDraftsRef.current.filter((p) => p.id !== id);
@@ -1627,6 +1657,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 
   const removePausedDraft = useCallback(
     (id: number) => {
+      setContinueNotice(null);
       const next = pausedDraftsRef.current.filter((p) => p.id !== id);
       pausedDraftsRef.current = next;
       setPausedDrafts(next);
@@ -1777,6 +1808,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
               <p className="pc-turn-hint" data-testid="cloud-chat-stopped-label">
                 {stopReasonNoteFor(liveWords, activeTurn.endOutcome) ?? liveWords.stopped}
               </p>
+              {continueNotice && (
+                <p className="pc-turn-hint" data-testid="cloud-chat-continue-note">
+                  {continueNotice}
+                </p>
+              )}
               <div className="pc-turn-actions">
                 <button
                   type="button"

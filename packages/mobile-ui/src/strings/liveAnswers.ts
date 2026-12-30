@@ -15,6 +15,7 @@ export interface LiveAnswersWords {
   readonly stopping: string;
   readonly continueBtn: string;
   readonly continuePrompt: string;
+  readonly continueStillSaving: string;
   readonly tryAgain: string;
   readonly connecting: string;
   readonly connectingSeconds: string;
@@ -56,6 +57,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     stopping: "Stopping…",
     continueBtn: "Continue",
     continuePrompt: "Continue from where you stopped.",
+    continueStillSaving: "Still saving. Try Continue again in a moment.",
     tryAgain: "Try again",
     connecting: "Connecting…",
     connectingSeconds: "Connecting · {s}s",
@@ -95,6 +97,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     stopping: "กำลังหยุด…",
     continueBtn: "ทำต่อ",
     continuePrompt: "เขียนต่อจากตรงที่หยุดไว้",
+    continueStillSaving: "กำลังบันทึกคำตอบอยู่ ลองกดทำต่ออีกครั้งในอีกสักครู่",
     tryAgain: "ลองอีกครั้ง",
     connecting: "กำลังเชื่อมต่อ…",
     connectingSeconds: "กำลังเชื่อมต่อ · {s} วินาที",
@@ -134,6 +137,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     stopping: "停止中…",
     continueBtn: "続ける",
     continuePrompt: "止まったところから続けてください。",
+    continueStillSaving: "保存中です。少ししてからもう一度「続ける」を押してください。",
     tryAgain: "やり直す",
     connecting: "接続中…",
     connectingSeconds: "接続中 · {s}秒",
@@ -173,6 +177,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     stopping: "중지하는 중…",
     continueBtn: "계속하기",
     continuePrompt: "멈춘 부분부터 이어서 답해 주세요.",
+    continueStillSaving: "아직 저장하는 중이에요. 잠시 후 계속하기를 다시 눌러 주세요.",
     tryAgain: "다시 시도",
     connecting: "연결하는 중…",
     connectingSeconds: "연결 중 · {s}초",
@@ -212,6 +217,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     stopping: "正在停止…",
     continueBtn: "继续",
     continuePrompt: "请从刚才停下的地方继续。",
+    continueStillSaving: "还在保存中，请稍后再点一次继续。",
     tryAgain: "重试",
     connecting: "正在连接…",
     connectingSeconds: "正在连接 · {s}秒",

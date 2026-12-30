@@ -4412,4 +4412,460 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused card" }] });
     mv.unmount();
   });
+
+  it("clears unchanged restored retry draft immediately on Try again start across quoted (commit, drop, re-refusal) and unquoted retries while preserving paused reattachNote (ManutThread)", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    let serverMessages: TestMessage[] = [
+      { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+      { id: "m2", from: "buddy", text: "Source reply for quoting", at: iso(NOW - 60_000) },
+    ];
+    let resolveDropReconcile: (() => void) | null = null;
+    let threadReads = 0;
+    const { api, streams } = makeStreamingApi({
+      initialMessages: serverMessages,
+      onThreadRead: async () => {
+        threadReads += 1;
+        if (threadReads === 2) {
+          await new Promise<void>((r) => {
+            resolveDropReconcile = r;
+          });
+        }
+        return {
+          status: 200,
+          body: { thread: { id: "cht-1", segment: 1 }, messages: serverMessages, next: null },
+        };
+      },
+    });
+    const mv = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // 1. Quoted retry that SUCCEEDS: clears box + quote chip IMMEDIATELY on Try again start, keeps sessionStorage snapshot in flight, clears both on commit.
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    fireEvent.change(box, { target: { value: "Quoted question 1" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box.value).toBe("Quoted question 1");
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Source reply for quoting");
+
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(streams[1]!.text).toBe("> Source reply for quoting\n\nQuoted question 1");
+    // IMMEDIATELY empty while retry is in flight (cannot be queued twice!), while sessionStorage keeps in-flight snapshot!
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(readCompanionDraft(scope)).toEqual({ text: "Quoted question 1", quote: "Source reply for quoting" });
+
+    await act(async () => {
+      streams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m3", from: "owner", text: "> Source reply for quoting\n\nQuoted question 1", at: iso(NOW) },
+          answer: { id: "m4", from: "buddy", text: "Quoted answer 1", at: iso(NOW + 50) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(readCompanionDraft(scope)).toBeNull();
+
+    // 2. Quoted retry that is DROPPED: empty during flight, empty after drop & landed, nothing left in sessionStorage!
+    fireEvent.click(screen.getAllByTestId("reply-quote")[0]!);
+    fireEvent.change(box, { target: { value: "Quoted drop 2" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[2]!.finish({ kind: "json", status: 503, body: { error: "unavailable" } });
+    });
+    expect(box.value).toBe("Quoted drop 2");
+    expect(screen.getByTestId("composer-quote-chip")).toBeTruthy();
+
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    await act(async () => {
+      streams[3]!.finish({ kind: "stream_dropped" });
+      await Promise.resolve();
+    });
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(readCompanionDraft(scope)).toBeNull();
+
+    serverMessages = [
+      ...serverMessages,
+      { id: "m3", from: "owner", text: "> Source reply for quoting\n\nQuoted question 1", at: iso(NOW) },
+      { id: "m4", from: "buddy", text: "Quoted answer 1", at: iso(NOW + 50) },
+      { id: "m5", from: "owner", text: "> Source reply for quoting\n\nQuoted drop 2", at: iso(NOW + 100) },
+      { id: "m6", from: "buddy", text: "Dropped quoted landed", at: iso(NOW + 150) },
+    ];
+    await act(async () => {
+      resolveDropReconcile?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("Dropped quoted landed")).toBeTruthy();
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(readCompanionDraft(scope)).toBeNull();
+
+    // 3. Quoted retry that is REFUSED AGAIN (definite 429): words AND quote chip are put back into composer & sessionStorage cleanly!
+    fireEvent.click(screen.getAllByTestId("reply-quote")[0]!);
+    fireEvent.change(box, { target: { value: "Quoted refuse twice" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[4]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    await act(async () => {
+      streams[5]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box.value).toBe("Quoted refuse twice");
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Source reply for quoting");
+    expect(readCompanionDraft(scope)).toEqual({ text: "Quoted refuse twice", quote: "Source reply for quoting" });
+    mv.unmount();
+
+    // 6. Unquoted retry with surviving paused item that had a file (reattachNote): box empties immediately while retry runs,
+    // stays clean on commit, AND surviving paused item's reattachNote stays intact (Point 2)!
+    sessionStorage.clear();
+    writeCompanionDraft(scope, { text: "", paused: [{ text: "Paused with old file", hadFile: true }] });
+    const { api: api2, streams: streams2 } = makeStreamingApi();
+    const mv2 = render(
+      <ManutThread s={appEn} api={api2} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box2 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    expect(screen.getByTestId("companion-reattach-note")).toBeTruthy();
+
+    fireEvent.change(box2, { target: { value: "Plain retry msg" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams2[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box2.value).toBe("Plain retry msg");
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    // Immediately empty while in flight (cannot be queued twice!), sessionStorage keeps snapshot!
+    expect(box2.value).toBe("");
+    expect(readCompanionDraft(scope)?.text).toBe("Plain retry msg");
+
+    await act(async () => {
+      streams2[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m10", from: "owner", text: "Plain retry msg", at: iso(NOW) },
+          answer: { id: "m11", from: "buddy", text: "Plain retry done", at: iso(NOW + 50) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(box2.value).toBe("");
+    expect(screen.getByTestId("companion-reattach-note")).toBeTruthy();
+    expect(readCompanionDraft(scope)).toEqual({ text: "", hadFile: true, paused: [{ text: "Paused with old file" }] });
+    mv2.unmount();
+  });
+
+  it("handles quote-only Try again cleanly and never removes edited text, changed quotes, or attached files when retrying (ManutThread)", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    const { api, streams } = makeStreamingApi({
+      initialMessages: [
+        { id: "m1", from: "owner", text: "Hi", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Quote alpha", at: iso(NOW - 60_000) },
+        { id: "m3", from: "buddy", text: "Quote beta", at: iso(NOW - 30_000) },
+      ],
+    });
+    const mv = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // 4. Quote-only retry (empty typed text + Quote alpha + long paste): empty immediately while running, restored on 2nd refusal, clean on commit!
+    fireEvent.click(screen.getAllByTestId("reply-quote")[0]!);
+    const longPaste = Array.from({ length: 30 }, (_, i) => `Row ${i + 1}: ${"z".repeat(55)}`).join("\n");
+    fireEvent.paste(box, { clipboardData: { getData: (t: string) => (t === "text/plain" ? longPaste : "") } });
+    await screen.findByTestId("composer-paste-chip");
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box.value).toBe("");
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Quote alpha");
+
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(readCompanionDraft(scope)?.quote).toBe("Quote alpha");
+
+    // Second definite refusal restores Quote alpha chip cleanly!
+    await act(async () => {
+      streams[1]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box.value).toBe("");
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Quote alpha");
+
+    // Third try commits cleanly -> quote chip & sessionStorage both clean!
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    await act(async () => {
+      streams[2]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m4", from: "owner", text: streams[2]!.text, at: iso(NOW) },
+          answer: { id: "m5", from: "buddy", text: "Quote-only done", at: iso(NOW + 50) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(readCompanionDraft(scope)).toBeNull();
+
+    // 5a. Box edited in between refusal and clicking Try again -> edited draft MUST NOT be removed on start OR commit!
+    fireEvent.change(box, { target: { value: "Original failed" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[3]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    fireEvent.change(box, { target: { value: "Edited by user" } });
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(box.value).toBe("Edited by user");
+    await act(async () => {
+      streams[4]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m6", from: "owner", text: "Original failed", at: iso(NOW + 100) },
+          answer: { id: "m7", from: "buddy", text: "Original succeeded", at: iso(NOW + 150) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(box.value).toBe("Edited by user");
+    expect(readCompanionDraft(scope)?.text).toBe("Edited by user");
+
+    // 5b. Quote changed in between refusal and clicking Try again -> changed quote MUST NOT be removed!
+    fireEvent.click(screen.getAllByTestId("reply-quote")[0]!);
+    fireEvent.change(box, { target: { value: "Same text diff quote" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[5]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    fireEvent.click(screen.getAllByTestId("reply-quote")[1]!);
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(box.value).toBe("Same text diff quote");
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Quote beta");
+    await act(async () => {
+      streams[6]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m8", from: "owner", text: streams[6]!.text, at: iso(NOW + 200) },
+          answer: { id: "m9", from: "buddy", text: "Diff quote succeeded", at: iso(NOW + 250) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(box.value).toBe("Same text diff quote");
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Quote beta");
+
+    // 5c. File attached in between refusal and clicking Try again -> attached file & text MUST NOT be removed!
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    fireEvent.change(box, { target: { value: "Same text with new file" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[7]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    const noteFile = new File(["notes content"], "notes.txt", { type: "text/plain" });
+    Object.defineProperty(noteFile, "text", { value: async () => "notes content" });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("chat-attach-input"), { target: { files: [noteFile] } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId("chat-attached")).toBeTruthy();
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(box.value).toBe("Same text with new file");
+    expect(screen.getByTestId("chat-attached")).toBeTruthy();
+    mv.unmount();
+  });
+
+  it("gives .pc-queued-text and .pc-quote-text vertical Thai tone-mark breathing room without clipping parents in chat.css", () => {
+    const blockOf = (selector: string) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const m = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(chatCss);
+      expect(m, selector).not.toBeNull();
+      return m![1]!;
+    };
+    for (const sel of [".pc-queued-text", ".pc-quote-text"]) {
+      const body = blockOf(sel);
+      expect(body, sel).toContain("padding-block: 0.35em;");
+      expect(body, sel).toContain("margin-block: -0.35em;");
+    }
+    for (const parent of [".pc-queued-card", ".pc-quote-chip"]) {
+      expect(blockOf(parent), parent).not.toMatch(/overflow\s*:\s*hidden/);
+    }
+  });
+
+  it("shows a visible 1-line notice and announces once when Continue finds the stopped answer still saving in ManutThread, and clears it on next action", async () => {
+    let companionFail503 = false;
+    const { api, streams } = makeStreamingApi({
+      stopResult: { ok: true, delivered: false },
+      onCompanionRead: async () =>
+        companionFail503
+          ? { status: 503, body: { error: "unavailable" } }
+          : { status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } },
+    });
+    const mv = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    fireEvent.change(box, { target: { value: "Long question" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    act(() => {
+      streams[0]!.emitStart();
+      streams[0]!.emitDelta("Halfway local");
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-streaming").textContent).toContain("Halfway local"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // 1. Continue while stopped exchange is not saved yet -> shows visible 1-line notice (no role="status") & announces once!
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-continue"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const note = screen.getByTestId("companion-continue-note");
+    expect(note.textContent).toBe("Still saving. Try Continue again in a moment.");
+    expect(note.getAttribute("role")).toBeNull();
+    expect(screen.getByTestId("companion-announce").textContent).toBe("Still saving. Try Continue again in a moment.");
+
+    // 2. Escape clears the notice!
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("companion-continue-note")).toBeNull();
+
+    // 3. Non-session-ending 503 failure on Continue also shows the notice, and clicking Try again clears it!
+    companionFail503 = true;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-continue"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("companion-continue-note").textContent).toBe("Still saving. Try Continue again in a moment.");
+    fireEvent.click(screen.getByTestId("companion-try-again"));
+    expect(screen.queryByTestId("companion-continue-note")).toBeNull();
+    mv.unmount();
+  });
+
+  it("shows a visible 1-line notice and announces once when Continue finds the stopped answer still saving in CloudChatPage, and clears it on next action", async () => {
+    let readMode: "stale" | "503" | "401" = "stale";
+    let readCalls = 0;
+    const cloudStreams: Array<{ emitStart: () => void; emitDelta: (t: string) => void }> = [];
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-cnote") {
+          readCalls += 1;
+          if (readCalls === 1 || readMode === "stale") {
+            return { status: 200, body: { thread: { id: "cht-cnote" }, messages: [], next: null } };
+          }
+          if (readMode === "503") return { status: 503, body: { error: "unavailable" } };
+          return { status: 401, body: { error: "session_ended" } };
+        }
+        if (r.path === "/v1/web/chat/stop") {
+          return { status: 200, body: { ok: true, delivered: false } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async (req: CloudStreamRequest): Promise<CloudStreamReply> =>
+        new Promise((resolve) => {
+          req.signal?.addEventListener("abort", () => resolve({ kind: "stream_aborted" }), { once: true });
+          cloudStreams.push({
+            emitStart: () => req.onStart?.({ type: "start", requestId: req.requestId, model: "alpha-4", seenAt: iso(NOW) }),
+            emitDelta: (t) => req.onDelta?.(t),
+          });
+        }),
+    });
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    const cv = render(
+      <CloudChatPage client={client} workspace={WS_A} thread="cht-cnote" title="CNote" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const cBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(cBox, { target: { value: "Cloud long question" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    act(() => {
+      cloudStreams[0]!.emitStart();
+      cloudStreams[0]!.emitDelta("Cloud halfway");
+    });
+    await waitFor(() => expect(screen.getByTestId("cloud-chat-streaming").textContent).toContain("Cloud halfway"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // 1. Stale history -> visible 1-line notice (no role="status") + announced once!
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("cloud-chat-continue"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const note = screen.getByTestId("cloud-chat-continue-note");
+    expect(note.textContent).toBe("Still saving. Try Continue again in a moment.");
+    expect(note.getAttribute("role")).toBeNull();
+    expect(screen.getByTestId("cloud-chat-announce").textContent).toBe("Still saving. Try Continue again in a moment.");
+
+    // 2. Escape clears it!
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("cloud-chat-continue-note")).toBeNull();
+
+    // 3. 503 failure shows it; 401 session_ended clears & does NOT show it; Try again clears it!
+    readMode = "503";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("cloud-chat-continue"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("cloud-chat-continue-note").textContent).toBe("Still saving. Try Continue again in a moment.");
+
+    readMode = "401";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("cloud-chat-continue"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("cloud-chat-continue-note")).toBeNull();
+    cv.unmount();
+  });
 });
