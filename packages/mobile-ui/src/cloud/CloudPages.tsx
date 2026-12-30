@@ -636,11 +636,16 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const streamControlRef = useRef<CloudStreamControl | null>(null);
   const inFlightToken = useRef<symbol | null>(null);
+  const bufferedSentTextRef = useRef<string | null>(null);
   const nextTurnKey = useRef(0);
   const live = useRef(true);
   // Which workspace and chat a read was made for: each load starts a new one, so an answer to the previous workspace's or
   // chat's request that finishes last is dropped and never shown or kept under the current ones.
   const reading = useRef(0);
+  const notifyEnded = useCallback(() => {
+    setContinueNotice(null);
+    ended();
+  }, [ended]);
 
   const serializePausedForStorage = useCallback((items: readonly CloudPausedDraft[]): CompanionPausedDraft[] => {
     const out: CompanionPausedDraft[] = [];
@@ -687,6 +692,17 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       if (!scope || signedOutRef.current) return;
       const queued = queuedFollowUpRef.current;
       const paused = pausedDraftsRef.current;
+      if (bufferedSentTextRef.current !== null && draftTextRef.current === bufferedSentTextRef.current) {
+        // A legacy buffered send is already on the wire (outcome unknown) and the person has not edited the box since:
+        // never persist the already-sent text or quote back into sessionStorage on reload, while preserving paused[].
+        const serializedPaused = serializePausedForStorage(paused);
+        if (serializedPaused.length > 0) {
+          writeCompanionDraft(scope, { text: "", paused: serializedPaused });
+        } else {
+          clearCompanionDrafts(scope);
+        }
+        return;
+      }
       const currentText = draftTextRef.current;
       const currentQuote = quoteRef.current;
       if (!queued && paused.length === 0 && currentText === "" && !currentQuote) return;
@@ -764,6 +780,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         streamControlRef.current = null;
       }
       inFlightToken.current = null;
+      bufferedSentTextRef.current = null;
       continuingRef.current = null;
       setContinuing(false);
       setContinueNotice(null);
@@ -812,6 +829,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         droppedRetryTimerRef.current = null;
       }
       persistUnsentDrafts(activeScopeRef.current);
+      bufferedSentTextRef.current = null;
       // Leaving/unmounting MUST NOT call `/v1/web/chat/stop`: abort the client reader and clean up local timers only.
       const ctrl = streamControlRef.current;
       if (ctrl) {
@@ -922,6 +940,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     }
     activeScopeRef.current = nextScope;
     inFlightToken.current = null;
+    bufferedSentTextRef.current = null;
     continuingRef.current = null;
     setContinuing(false);
     setContinueNotice(null);
@@ -966,13 +985,13 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
     if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
-      if (read.why === "ended") ended();
+      if (read.why === "ended") notifyEnded();
       applyPart({ state: "failed", offline: read.why === "offline" });
       return;
     }
     applyPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
     keep(read.value.messages, erased);
-  }, [applyPart, clearDroppedWatch, client, workspace.id, workspace.you, thread, ended, keep, erasedNow, persistUnsentDrafts]);
+  }, [applyPart, clearDroppedWatch, client, workspace.id, workspace.you, thread, notifyEnded, keep, erasedNow, persistUnsentDrafts]);
   // oxlint-disable-next-line react/exhaustive-deps
   useEffect(() => void load(), [client, workspace.id, thread]);
 
@@ -989,7 +1008,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const read = readAnswer(await client.thread(workspace.id, thread, { before: part.value.next, limit: 50 }), threadPageOf);
     if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
-      if (read.why === "ended") ended();
+      if (read.why === "ended") notifyEnded();
       setOlder("failed");
       return;
     }
@@ -1017,7 +1036,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       if (!read.ok) {
-        if (read.why === "ended") ended();
+        if (read.why === "ended") notifyEnded();
         onError?.(read.why);
         return null;
       }
@@ -1026,7 +1045,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       keep(read.value.messages, erased);
       return read.value.messages;
     },
-    [applyPart, client, workspace.id, thread, ended, keep],
+    [applyPart, client, workspace.id, thread, notifyEnded, keep],
   );
 
   // Reload thread after an unexpected dropped stream (immediately, once more after 30s if not yet saved,
@@ -1335,7 +1354,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           restoreQueuedToComposer();
           setAnnounce(liveWordsRef.current.announceFailed);
           setActiveTurn((cur) => (cur?.key === key ? null : cur));
-          if (replyEndsSession(result.why)) ended();
+          if (replyEndsSession(result.why)) notifyEnded();
           setReplyError(result.why);
           preserveDraftOrPause({ text: sendText, rawTyped, quote: turnQuote }, "prepend");
           return;
@@ -1422,12 +1441,29 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const erased = erasedNow();
     setSending(true);
     setReplyError(null);
-    const result = await replyToTask(client, workspace.id, thread, sendText);
+    bufferedSentTextRef.current = text;
+    if (activeScopeRef.current && !signedOutRef.current) {
+      // Remove the dispatched message and quote from sessionStorage while the buffered send is in flight so reloading
+      // mid-answer never restores it as an unsent draft, while preserving surviving paused[] drafts.
+      const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
+      if (serializedPaused.length > 0) {
+        writeCompanionDraft(activeScopeRef.current, { text: "", paused: serializedPaused });
+      } else {
+        clearCompanionDrafts(activeScopeRef.current);
+      }
+    }
+    let result: Awaited<ReturnType<typeof replyToTask>>;
+    try {
+      result = await replyToTask(client, workspace.id, thread, sendText);
+    } finally {
+      bufferedSentTextRef.current = null;
+    }
     if (signedOutRef.current || !live.current || mine !== reading.current) return false;
     if (!result.ok && result.kind === "refused") {
       setSending(false);
-      if (replyEndsSession(result.why)) ended();
+      if (replyEndsSession(result.why)) notifyEnded();
       setReplyError(result.why);
+      syncThreadDraft(draftTextRef.current);
       return false;
     }
     quoteRef.current = null;
@@ -1487,13 +1523,13 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     setContinuing(true);
     try {
       if (!turn.committed) {
-        let sessionEndedOnRead = false;
+        const failure: { why: "ended" | "offline" | "failed" | null } = { why: null };
         const refreshed = await reconcile(
           mine,
           erasedNow(),
           () => continuingRef.current === token && activeTurnRef.current?.key === turnKey && inFlightToken.current === null,
           (why) => {
-            if (why === "ended") sessionEndedOnRead = true;
+            failure.why = why;
           },
         );
         if (
@@ -1507,9 +1543,13 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           return;
         }
         if (refreshed === null) {
-          if (!sessionEndedOnRead) {
-            setContinueNotice(liveWordsRef.current.continueStillSaving);
-            setAnnounce(liveWordsRef.current.continueStillSaving);
+          if (failure.why !== "ended") {
+            const note =
+              failure.why === "offline"
+                ? liveWordsRef.current.continueOffline
+                : liveWordsRef.current.continueStillSaving;
+            setContinueNotice(note);
+            setAnnounce(note);
           }
           return;
         }

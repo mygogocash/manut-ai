@@ -463,7 +463,11 @@ describe("tab-scoped draft safety on web and phone", () => {
     const midBox = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
     fireEvent.change(midBox, { target: { value: "Must not resurrect" } });
     fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
-    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Must not resurrect" });
+    // Already-sent message must NOT linger in sessionStorage while in flight.
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
+    // A newly typed mid-turn draft DOES sync to sessionStorage until sign-out clears it.
+    fireEvent.change(midBox, { target: { value: "Mid-turn follow-up" } });
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Mid-turn follow-up" });
 
     const sender = new BroadcastChannel("manut-web-session");
     try {
@@ -871,7 +875,8 @@ describe("tab-scoped draft safety on web and phone", () => {
     expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
     retryView.unmount();
 
-    // 2. Mid-send paste clear must NOT drop hadFile: true from sessionStorage while send is in flight.
+    // 2. Mid-send paste clear must NOT keep already-sent text/file in sessionStorage while in flight,
+    //    AND definite refusal must still restore BOTH text and hadFile: true to sessionStorage!
     sessionStorage.clear();
     let resolveInFlight!: (ans: WebAnswer) => void;
     const inFlightApi = makeThreadApi({
@@ -905,8 +910,16 @@ describe("tab-scoped draft safety on web and phone", () => {
       },
     });
     fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
-    // While in-flight, Composer cleared itself; sessionStorage MUST still hold BOTH text and hadFile: true.
+    // While in-flight, outcome is unknown: already-sent text/file must NOT linger in sessionStorage.
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
+    // Definite refusal (503 unavailable) restores BOTH text and hadFile: true even after Composer cleared its paste chips.
+    await act(async () => {
+      resolveInFlight({ status: 503, body: { error: "unavailable" } });
+    });
     expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Check this log", hadFile: true });
+    // Clicking Try again clears the in-flight entry from sessionStorage and keeps it empty on commit.
+    fireEvent.click(screen.getByTestId("companion-again"));
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
     await act(async () => {
       resolveInFlight({
         status: 200,
