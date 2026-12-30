@@ -55,9 +55,9 @@ export function companionApi(client: CloudClient): CompanionApi {
             if (read.ok) return read.value;
             throw new Error(read.refusal.kind);
           },
+          stopChatTurn: (shop, requestId) => client.stopChatTurn(shop, requestId),
         }
       : {}),
-    stopChatTurn: (shop, requestId) => client.stopChatTurn(shop, requestId),
   };
 }
 

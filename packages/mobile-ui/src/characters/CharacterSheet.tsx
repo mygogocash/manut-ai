@@ -17,8 +17,9 @@ import {
   type CharacterProfile,
 } from "@manut/character-agents";
 import { ACCESSORIES, lookOf, SWATCHES, type Accessory, type SwatchId } from "@manut/faces";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { CharacterFace } from "../frame/Face";
+import { useEscape } from "../useEscape";
 import { CHARACTER_WORDS_EN, type CharacterWords } from "./words";
 import "./characters.css";
 
@@ -104,16 +105,7 @@ export function CharacterSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [busy, onClose]);
+  useEscape(!busy, onClose, "overlay");
 
   const appliesWeak =
     weakensApprovals(name) ||

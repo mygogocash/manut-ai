@@ -31,6 +31,7 @@ export interface LiveAnswersWords {
   readonly checkingSaved: string;
   readonly queueSend: string;
   readonly queuedLabel: string;
+  readonly pausedLabel: string;
   readonly queuedFullHint: string;
   readonly editQueued: string;
   readonly removeQueued: string;
@@ -70,6 +71,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     checkingSaved: "Checking if it finished…",
     queueSend: "Queue message",
     queuedLabel: "Queued",
+    pausedLabel: "Paused",
     queuedFullHint: "One message is already queued. Edit or remove it first.",
     editQueued: "Edit",
     removeQueued: "Remove",
@@ -107,6 +109,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     checkingSaved: "กำลังเช็กว่าคำตอบบันทึกแล้วหรือยัง…",
     queueSend: "ต่อคิวส่งข้อความ",
     queuedLabel: "รอคิวส่ง",
+    pausedLabel: "พักไว้",
     queuedFullHint: "มีข้อความรอคิวส่งอยู่แล้ว 1 ข้อความ แก้ไขหรือเอาออกก่อน",
     editQueued: "แก้ไข",
     removeQueued: "เอาออก",
@@ -144,6 +147,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     checkingSaved: "完了したか確認しています…",
     queueSend: "送信を予約",
     queuedLabel: "送信待ち",
+    pausedLabel: "保留中",
     queuedFullHint: "すでに1件送信待ちです。先に編集するか外してください。",
     editQueued: "編集",
     removeQueued: "外す",
@@ -181,6 +185,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     checkingSaved: "완료되었는지 확인하는 중…",
     queueSend: "메시지 예약",
     queuedLabel: "대기 중",
+    pausedLabel: "보류됨",
     queuedFullHint: "이미 1개의 메시지가 대기 중이에요. 먼저 수정하거나 제거해 주세요.",
     editQueued: "수정",
     removeQueued: "제거",
@@ -218,6 +223,7 @@ export const LIVE_ANSWERS_WORDS: Readonly<Record<LiveAnswersLang, LiveAnswersWor
     checkingSaved: "正在检查是否已完成…",
     queueSend: "加入待发队列",
     queuedLabel: "待发送",
+    pausedLabel: "已暂停",
     queuedFullHint: "已有 1 条消息在排队，请先编辑或移除。",
     editQueued: "编辑",
     removeQueued: "移除",
