@@ -161,9 +161,20 @@ export interface CustomJobSeed {
   readonly keywords: readonly { readonly term: string; readonly weight: number }[];
 }
 
+function freezeSeed(seed: CustomJobSeed): CustomJobSeed {
+  return Object.freeze({
+    ...seed,
+    defaultNames: Object.freeze([...seed.defaultNames]),
+    look: Object.freeze({ ...seed.look }),
+    skills: Object.freeze([...seed.skills]),
+    writeCapabilities: Object.freeze([...seed.writeCapabilities]),
+    keywords: Object.freeze(seed.keywords.map((kw) => Object.freeze({ ...kw }))),
+  });
+}
+
 /// Canonical sentence-matching and template seeds for each chat-startable custom member job kind (item 386b).
 export const CUSTOM_JOB_SEEDS: Readonly<Record<string, CustomJobSeed>> = Object.freeze({
-  reply: {
+  reply: freezeSeed({
     defaultNames: ["Mali", "Fah", "Ploy", "Narin"],
     defaultRole: "Drafts replies to customers",
     look: { colour: "peach", accessory: "headset", head: "mali" },
@@ -217,8 +228,8 @@ export const CUSTOM_JOB_SEEDS: Readonly<Record<string, CustomJobSeed>> = Object.
       { term: "订单", weight: 3 },
       { term: "客服", weight: 4 },
     ],
-  },
-  post: {
+  }),
+  post: freezeSeed({
     defaultNames: ["Ploy", "Bua", "Mook", "Kwan"],
     defaultRole: "Drafts social posts and captions",
     look: { colour: "lilac", accessory: "beret", head: "ploy" },
@@ -264,8 +275,8 @@ export const CUSTOM_JOB_SEEDS: Readonly<Record<string, CustomJobSeed>> = Object.
       { term: "社媒", weight: 3 },
       { term: "推广", weight: 3 },
     ],
-  },
-  page: {
+  }),
+  page: freezeSeed({
     defaultNames: ["Nok", "Mint", "Khao", "Pimpa"],
     defaultRole: "Writes private pages and guides",
     look: { colour: "mint", accessory: "glasses", head: "nok" },
@@ -310,8 +321,8 @@ export const CUSTOM_JOB_SEEDS: Readonly<Record<string, CustomJobSeed>> = Object.
       { term: "说明页", weight: 4 },
       { term: "目录", weight: 3 },
     ],
-  },
-  price_sheet: {
+  }),
+  price_sheet: freezeSeed({
     defaultNames: ["Arm", "Nok", "Chai", "Dara"],
     defaultRole: "Prepares structured price lists",
     look: { colour: "sky", accessory: "glasses", head: "arm" },
@@ -351,8 +362,8 @@ export const CUSTOM_JOB_SEEDS: Readonly<Record<string, CustomJobSeed>> = Object.
       { term: "报价", weight: 5 },
       { term: "价格", weight: 4 },
     ],
-  },
-  daily_summary: {
+  }),
+  daily_summary: freezeSeed({
     defaultNames: ["Arm", "Tawan", "Mek", "Suda"],
     defaultRole: "Summarizes daily sales and flags slips",
     look: { colour: "butter", accessory: "coin", head: "arm" },
@@ -400,5 +411,5 @@ export const CUSTOM_JOB_SEEDS: Readonly<Record<string, CustomJobSeed>> = Object.
       { term: "记账", weight: 5 },
       { term: "日报", weight: 5 },
     ],
-  },
+  }),
 });

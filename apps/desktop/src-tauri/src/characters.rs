@@ -664,6 +664,25 @@ mod tests {
         talk_only_never.never_powers = Some(vec!["reply_customers".into()]);
         assert_eq!(save(&home, "shop-work", talk_only_never).unwrap_err(), "invalid_power");
 
+        let mut too_many_never = sample("ch-too-many-never");
+        too_many_never.job_kind = Some("reply".into());
+        too_many_never.never_powers = Some(vec!["reply_customers".into(); MAX_NEVER_POWERS + 1]);
+        assert_eq!(save(&home, "shop-work", too_many_never).unwrap_err(), "invalid_power");
+
+        let mut dup_never = sample("ch-dup-never");
+        dup_never.job_kind = Some("reply".into());
+        dup_never.never_powers = Some(vec![
+            "publish_posts".into(),
+            "reply_customers".into(),
+            "publish_posts".into(),
+        ]);
+        let saved_dup = save(&home, "shop-work", dup_never).unwrap();
+        let deduped = saved_dup.iter().find(|c| c.id == "ch-dup-never").unwrap();
+        assert_eq!(
+            deduped.never_powers.as_deref(),
+            Some(&["reply_customers".to_string(), "publish_posts".to_string()][..])
+        );
+
         let mut bad_head = sample("ch-bad-head");
         bad_head.look.head = Some("evil".into());
         assert_eq!(save(&home, "shop-work", bad_head).unwrap_err(), "invalid_look");
