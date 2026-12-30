@@ -83,6 +83,8 @@ export interface BuddyAiViewProps {
   } | null;
   /** kept display names for current team members and workspace characters, keyed by member id */
   memberNames?: Readonly<Record<string, string>>;
+  /** true when the team character list could not be read, so unresolved character ids say so rather than "Former team member" */
+  memberNamesUnread?: boolean;
   /** the backend's word on the allowance could not be read: the row says so, rather than that it is closed */
   hostedUnknown?: boolean;
   /** which providers have a key kept; null while it is read, "unavailable" where this computer keeps none */
@@ -155,9 +157,13 @@ const ROSTER_MEMBER_NAME: Readonly<Record<MeterRosterMember, string>> = {
   kit: "Kit",
 };
 
-/** Display label for one member share: the kept name for active or roster members, or a neutral word for a removed
- *  custom character, never an empty row or a raw internal id. */
-export function memberSpendLabel(member: MeterMember, memberNames?: Readonly<Record<string, string>>): string {
+/** Display label for one member share: the kept name for active or roster members, an honest unread label when
+ *  character names could not be read, or a neutral word for a removed custom character, never an empty row or raw id. */
+export function memberSpendLabel(
+  member: MeterMember,
+  memberNames?: Readonly<Record<string, string>>,
+  memberNamesUnread?: boolean,
+): string {
   if (member === METER_BEFORE_MEMBERS) return t("bai.m.before");
   if (member === METER_NO_MEMBER) return t("bai.m.noMember");
   if (member === "manut") return ROSTER_MEMBER_NAME.manut;
@@ -167,7 +173,7 @@ export function memberSpendLabel(member: MeterMember, memberNames?: Readonly<Rec
   if (Object.prototype.hasOwnProperty.call(ROSTER_MEMBER_NAME, member)) {
     return ROSTER_MEMBER_NAME[member as MeterRosterMember];
   }
-  return t("bai.m.former");
+  return memberNamesUnread ? t("bai.m.nameUnread") : t("bai.m.former");
 }
 
 export interface SpendBreakdownItem {
@@ -245,9 +251,11 @@ export function FeatureSpendList({ byFeature }: { byFeature: FeatureSpend[] | "u
 export function MemberSpendList({
   byMember,
   memberNames,
+  memberNamesUnread,
 }: {
   byMember: MemberSpend[] | "unknown";
   memberNames?: Readonly<Record<string, string>>;
+  memberNamesUnread?: boolean;
 }) {
   const items: SpendBreakdownItem[] | "unknown" =
     byMember === "unknown"
@@ -256,7 +264,7 @@ export function MemberSpendList({
           .sort((a, b) => compareMeterMembers(a.member, b.member))
           .map((one) => ({
             key: one.member,
-            label: memberSpendLabel(one.member, memberNames),
+            label: memberSpendLabel(one.member, memberNames, memberNamesUnread),
             spentSatang: one.spentSatang,
             dataAttr: { "data-member": one.member },
           }));
@@ -329,7 +337,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
             </Row>
             <div className="st-spend-grid" data-testid="bai-spend-breakdowns">
               <FeatureSpendList byFeature={p.hostedUse.byFeature} />
-              <MemberSpendList byMember={p.hostedUse.byMember} memberNames={p.memberNames} />
+              <MemberSpendList byMember={p.hostedUse.byMember} memberNames={p.memberNames} memberNamesUnread={p.memberNamesUnread} />
             </div>
           </>
         ) : !p.hostedOn ? (
@@ -547,7 +555,7 @@ export function BuddyAiPage({
   // The workspace shown, which the allowance is read for: a switch drops what is shown and reads again for the new one.
   const store = useStore();
   const shop = store.shops.current;
-  const { characters } = useCharacterList(shop ?? "");
+  const { characters, failed: charactersFailed } = useCharacterList(shop ?? "");
   const read0 = readState && readState.shop === shop ? readState.read : null;
   const memberNames: Record<string, string> = {};
   for (const bot of store.bots) {
@@ -561,6 +569,7 @@ export function BuddyAiPage({
       if (name.trim()) memberNames[id] = name.trim();
     }
   }
+  const memberNamesUnread = Boolean(read0 && read0.on === true && (read0.memberNamesUnread || (charactersFailed && !read0.memberNames)));
   useEffect(() => {
     if (!hosted) return;
     // The reset removes the hosted road from the group when the page does not show it otherwise, so focus leaves it first.
@@ -867,6 +876,7 @@ export function BuddyAiPage({
       hostedOn={hostedOn || hostedRoadOn || !!hostedUse}
       hostedUse={hostedUse}
       memberNames={memberNames}
+      memberNamesUnread={memberNamesUnread}
       hostedUnknown={read0?.on === "unknown"}
       sampleOn={!hosted && runtimeKind() === "mock"}
       connectedNote={!!hosted || runtimeKind() === "http"}

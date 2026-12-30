@@ -69,6 +69,7 @@ export const bai = {
   "bai.h.useBreakdownsUnread": "{spent} of {allowance} used this month. Manut AI could not read this month's spend breakdowns. Open this page again to check.",
   "bai.m.noMember": "App tasks (no team member)",
   "bai.m.former": "Former team member",
+  "bai.m.nameUnread": "Team member (name could not be read)",
   "bai.m.before": "Before spend was counted by member",
   "bai.h.used": "This month's free allowance is used up. To go on now, add your own AI key in Settings › Manut's AI.",
   "bai.h.consent": "The free allowance sends your words to an AI provider, so your workspace must allow cloud work first. Turn it on, then send your message again.",

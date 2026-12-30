@@ -70,6 +70,7 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.h.useBreakdownsUnread": "今月は {allowance} のうち {spent} を使いました。今月の利用額の内訳を Manut AI から取得できませんでした。このページをもう一度開いて確かめてください。",
   "bai.m.noMember": "アプリの作業（メンバーなし）",
   "bai.m.former": "以前のチームメンバー",
+  "bai.m.nameUnread": "チームメンバー（名前を読み取れませんでした）",
   "bai.m.before": "メンバー別に数える前の利用",
   "bai.h.used": "今月の無料枠を使い切りました。今すぐ続けるには、Settings › Manut の AI であなた自身の AI キーを追加してください。",
   "bai.h.consent": "無料枠はあなたの言葉を AI プロバイダーに送るため、先にワークスペースでクラウドでの作業を許可する必要があります。オンにしてから、もう一度メッセージを送ってください。",

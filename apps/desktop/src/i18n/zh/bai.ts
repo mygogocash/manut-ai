@@ -70,6 +70,7 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.h.useBreakdownsUnread": "本月已用 {spent}，共 {allowance}。无法从 Manut AI 读取本月花费明细。请重新打开此页面查看。",
   "bai.m.noMember": "应用任务（非团队成员）",
   "bai.m.former": "以前的团队成员",
+  "bai.m.nameUnread": "团队成员（未能读取名称）",
   "bai.m.before": "按成员计算之前的花费",
   "bai.h.used": "本月的免费额度已用完。要现在继续，请在 Settings › Manut 的 AI 中添加你自己的 AI 密钥。",
   "bai.h.consent": "免费额度会把你的话发送给 AI 服务商，所以你的工作区需要先允许云端工作。开启后，请再次发送消息。",

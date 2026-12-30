@@ -27,15 +27,20 @@ const TEAM_CHARACTERS_PATH = "/v1/team/characters";
 /** What a read of the allowance found: its state (plus cloud character names when custom characters appear in `byMember`),
  *  or that it could not be told. */
 export type HostedRead =
-  | (Extract<HostedStatus, { on: true }> & { memberNames?: Readonly<Record<string, string>> })
+  | (Extract<HostedStatus, { on: true }> & {
+      memberNames?: Readonly<Record<string, string>>;
+      /** Set when `GET /v1/team/characters` failed or returned unreadable data, so unresolved custom character ids are not mislabeled as former members. */
+      memberNamesUnread?: boolean;
+    })
   | { on: false }
   | { on: "unknown" };
 
-/** Extracts validated `{ characterId: displayName }` entries from `GET /v1/team/characters`, bounded by `MAX_BY_MEMBER_ROWS`. */
-function decodeTeamCharacterNames(json: unknown): Record<string, string> | undefined {
-  if (!json || typeof json !== "object") return undefined;
+/** Extracts validated `{ characterId: displayName }` entries from `GET /v1/team/characters`, bounded by `MAX_BY_MEMBER_ROWS`.
+ *  Returns `null` when the payload shape is invalid so callers can distinguish an empty character list from an unreadable response. */
+function decodeTeamCharacterNames(json: unknown): Record<string, string> | null {
+  if (!json || typeof json !== "object") return null;
   const raw = (json as { characters?: unknown }).characters;
-  if (!Array.isArray(raw)) return undefined;
+  if (!Array.isArray(raw)) return null;
   const names: Record<string, string> = {};
   let count = 0;
   for (const one of raw) {
@@ -48,7 +53,7 @@ function decodeTeamCharacterNames(json: unknown): Record<string, string> | undef
     names[id] = trimmed;
     count += 1;
   }
-  return count > 0 ? names : undefined;
+  return names;
 }
 
 /** The workspace a request goes to: the one shown, which the person owns; or why there is none. */
@@ -147,15 +152,18 @@ export function hostedLink(link: OwnerLink, streams: StreamShell | null = shellS
       if (!decoded) return { on: "unknown" };
       if (decoded.on === true && Array.isArray(decoded.byMember) && decoded.byMember.some((one) => isCharacterId(one.member))) {
         // Resolve active custom character names from the cloud workspace (same `at.shop`), failing soft if unavailable so
-        // Settings never mislabels a cloud-created character as a former member or breaks the spend read.
+        // Settings distinguishes an unreadable character list from a removed character without breaking the spend read.
         try {
           const chars = await link.read(at.shop, TEAM_CHARACTERS_PATH);
           if (chars.kind === "ok") {
             const memberNames = decodeTeamCharacterNames(chars.json);
-            if (memberNames) return { ...decoded, memberNames };
+            if (memberNames !== null) {
+              return Object.keys(memberNames).length > 0 ? { ...decoded, memberNames } : decoded;
+            }
           }
+          return { ...decoded, memberNamesUnread: true };
         } catch {
-          // Soft-fail to local character names and neutral fallback.
+          return { ...decoded, memberNamesUnread: true };
         }
       }
       return decoded;

@@ -212,8 +212,10 @@ the call, below), `member` (which team member made the call, below), `inputToken
 `satang` (rounded up, for reading) and `outcome` (`ok`, `failed`, `unreadable` or `abandoned`). Token counts are zero
 for the last three. Each month also keeps a total: millisatang spent, calls by outcome, `refused`, tokens, the cap it
 was last measured against (`capSatang`), its `crossings` of it, its spend by feature (`features`) and its spend by team
-member (`members`). The records are metadata only. No prompt, answer text or display name is ever sent to the ledger,
-and a test checks that the export holds none of them.
+member (`members`). The records are metadata only: no prompt, answer text or separate display name is stored in the
+ledger (note that a custom character id `ch-<slug>-<hex>` embeds up to 18 slugified letters of its original name and
+stays in historical records and exports after the character is removed), and a test checks that the export holds no
+prompts or answers.
 
 ### Spend by feature (item 304f)
 
@@ -236,26 +238,34 @@ was not, and the next settle writes those shares as they read. A share under a n
 
 ### Spend by member (item 412)
 
-Every caller of the gateway also names which team member made the call, in code (`apps/api/src/model-members.ts`),
-never from a request, a page or a body field: a built-in roster id (`manut`, `nam`, `pim`, `ton`, `kit`), a workspace
-character id (`ch-...`, verified against the workspace's live `team.characters` inside `reserve`'s transaction before
-anything is held), or `no_member` for a utility call no team member made (a chat's title, reading a routine's words, or
-a non-team test executor). `callModel`, `callModelNamed` and `streamModel` take `member` as a required argument right
-after `feature`, so a new caller without one does not compile; an unknown member, a character id not on the workspace's
-team, or `before_members` is refused with 400 `invalid_request` before anything is held.
+Every caller of the gateway also names which team member made the call in server code (`apps/api/src/model-members.ts`),
+never from a client-supplied `member` body field: in chat it follows the verified active workspace character bound to the
+thread (or `manut`), and in jobs it follows the server-side `TaskObject` `executorId`. Valid caller values are a built-in
+roster id (`manut`, `nam`, `pim`, `ton`, `kit`), a workspace character id (`ch-...`, verified against the workspace's
+live `team.characters` inside `reserve`'s transaction before anything is held), or `no_member` for a utility call no
+team member made (a chat's title, reading a routine's words, or a non-team test executor). `callModel`, `callModelNamed`
+and `streamModel` take `member` as a required argument right after `feature`, so a new caller without one does not
+compile; an unknown member, a character id not on the workspace's team, or `before_members` is refused with 400
+`invalid_request` before anything is held.
 
 Each month keeps one share per member (`members`), `{ spentMillisatang, calls }`, written inside the same `close`
 transaction as `features` and the month's totals, so both breakdowns always add up to `spentMillisatang` and to the
 month's ended calls. The workspace cap stays one cap for the whole workspace, with no per-member cap and no change to
-holds, refusals or alerts. A record, a hold or a month written before item 412 has no `member`: it reads and settles as
+holds, refusals or alerts. Service-paid gateway spend and a person's own-key desktop spend are metered separately and
+never added together. A record, a hold or a month written before item 412 has no `member`: it reads and settles as
 `before_members`, a reading-only bucket no caller can name, and any unrecognised stored member share folds into
 `before_members` on read. If a character is deleted while a call is in flight, its already-held call still settles to
 that character's share, while any new reservation for that character is refused 400.
 
+**Atomic deploy and rollback:** deploying item 412 (and any rollback to a pre-412 Worker version) must move 100% of API
+traffic atomically rather than using a gradual or canary split, because `reserve` refuses reservations that omit
+`member` with 400 `invalid_request` (no money is lost, but mixed-version traffic would fail calls).
+
 Tenant export includes the meter as `model`: `{ capOverride, months, calls, holds }`, each month with its cap,
-crossings, `features` and `members` (ids only, never display names). Tenant deletion wipes it with the rest of the
-TenantObject, before the tombstone, along with the notice waiting to be sent, and clears the object's alarm; AuthObject's
-row goes with the registry row, last.
+crossings, `features` and `members` (member ids only, no separate display names; custom character ids `ch-<slug>-<hex>`
+retain up to 18 slugified letters of their original name in historical records and exports after removal). Tenant
+deletion wipes it with the rest of the TenantObject, before the tombstone, along with the notice waiting to be sent,
+and clears the object's alarm; AuthObject's row goes with the registry row, last.
 
 ## Calling a model from code
 

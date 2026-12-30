@@ -210,7 +210,7 @@ describe("the allowance's state", () => {
       { method: "read", shop: "shop-a", path: "/v1/team/characters" },
     ]);
 
-    // Soft-fail when /v1/team/characters is unavailable: status still returns cleanly without memberNames.
+    // Soft-fail when /v1/team/characters is unavailable: status still returns cleanly and flags memberNamesUnread.
     const failedCloud = owner({
       answers: {
         "/v1/buddy/hosted": hostedOk,
@@ -218,6 +218,34 @@ describe("the allowance's state", () => {
       },
     });
     expect(await hostedLink(failedCloud.link).status()).toEqual({
+      on: true,
+      allowanceSatang: 5000,
+      spentSatang: 300,
+      byFeature: [{ feature: "manut_chat", spentSatang: 300 }],
+      byMember: [
+        { member: "ch-mali-1a2b3c4d", spentSatang: 200 },
+        { member: "ch-gone-9999bbbb", spentSatang: 100 },
+      ],
+      memberNamesUnread: true,
+    });
+
+    // Malformed /v1/team/characters payload flags memberNamesUnread, while a valid empty list does not.
+    const malformedCloud = owner({
+      answers: {
+        "/v1/buddy/hosted": hostedOk,
+        "/v1/team/characters": { kind: "ok", status: 200, json: { characters: "not-an-array" } },
+      },
+    });
+    expect(await hostedLink(malformedCloud.link).status()).toMatchObject({ on: true, memberNamesUnread: true });
+
+    const emptyCloud = owner({
+      answers: {
+        "/v1/buddy/hosted": hostedOk,
+        "/v1/team/characters": { kind: "ok", status: 200, json: { characters: [] } },
+      },
+    });
+    const emptyRead = await hostedLink(emptyCloud.link).status();
+    expect(emptyRead).toEqual({
       on: true,
       allowanceSatang: 5000,
       spentSatang: 300,

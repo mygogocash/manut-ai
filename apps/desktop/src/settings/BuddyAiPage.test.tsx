@@ -164,8 +164,9 @@ describe("Settings › Manut's AI", () => {
       onOpenLimitPage: noop,
     });
     const text = words(html);
-    // Hosted allowance (฿3) and own-key spend (฿42) are shown separately, never added to ฿45.
+    // Hosted allowance (฿3, including per-member share) and own-key spend (฿42) are shown separately, never added to ฿45.
     expect(text).toContain("฿3 of ฿50 used this month.");
+    expect(text).toContain("Manut: ฿3");
     expect(text).toContain("Used in Manut: ฿42 today, ฿42 this month.");
     expect(text).not.toContain("฿45");
     expect(text).toContain("Counts only what Manut used. The same key may be used elsewhere.");

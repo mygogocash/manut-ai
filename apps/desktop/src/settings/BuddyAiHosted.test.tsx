@@ -146,6 +146,30 @@ describe("the free allowance in Settings", () => {
     ]);
   });
 
+  it("shows an honest unread label instead of Former team member when character names could not be read", async () => {
+    const store = getStore();
+    store.dispatch({ type: "shops", list: [], current: "shop-unread-names", left: [] });
+    store.dispatch({ type: "bots", bots: [] });
+    await draw(async () => ({
+      on: true,
+      allowanceSatang: 5000,
+      spentSatang: 300,
+      byFeature: [{ feature: "manut_chat", spentSatang: 300 }],
+      byMember: [
+        { member: "manut", spentSatang: 100 },
+        { member: "ch-active-1a2b3c4d", spentSatang: 200 },
+      ],
+      memberNamesUnread: true,
+    }));
+
+    expect(members().map((li) => li.textContent)).toEqual([
+      t("bai.m.line", { member: "Manut", spent: satangText(100) }),
+      t("bai.m.line", { member: t("bai.m.nameUnread"), spent: satangText(200) }),
+    ]);
+    expect(byMember()?.textContent).not.toContain(t("bai.m.former"));
+    expect(byMember()?.textContent).not.toContain("ch-active-1a2b3c4d");
+  });
+
   it("never paints the previous workspace's spend on the render frame when switching workspaces", async () => {
     const store = getStore();
     store.dispatch({ type: "shops", list: [], current: "shop-one", left: [] });
@@ -261,6 +285,7 @@ describe("the free allowance in Settings", () => {
         "bai.m.unread",
         "bai.m.noMember",
         "bai.m.former",
+        "bai.m.nameUnread",
         "bai.m.before",
         "bai.h.useMemberUnread",
         "bai.h.useBreakdownsUnread",
