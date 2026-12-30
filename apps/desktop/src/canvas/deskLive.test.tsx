@@ -318,6 +318,148 @@ describe("384c worker-reported pages, strict source line attribution, and maskin
     expect(cleanDeskId("   ")).toBeNull();
   });
 
+  it("never self-marks live read_facts, fails closed on missing/unmatched refId, scrubs secret refIds from page keys, and aligns liveStepIndex", () => {
+    // 1. Live working read_facts step reporting its own sources must NEVER self-mark "Used in reply" before a draft exists.
+    const liveFactsJob = makeLiveJob({
+      stage: "working",
+      draft: undefined,
+      trace: [
+        {
+          stepId: "s-facts-live",
+          confirmedDone: false,
+          tool: "facts.read",
+          found: "Reading confirmed facts",
+          ms: 150,
+          costSatang: 0,
+          tokens: null,
+          result: "running",
+          saw: "L1: Delivery 2 days.\nL2: Free shipping over ฿800.",
+          live: {
+            kind: "read_facts",
+            status: "running",
+            member: "nam",
+            page: "facts",
+            refId: "facts-v1",
+            customerMasked: false,
+            sources: [{ kind: "facts", refId: "facts-v1", lineIds: ["f2"], masked: true }],
+          },
+        },
+      ],
+    });
+    const liveFactsPage = deskPageInHand(liveFactsJob, "Nam", null);
+    expect(liveFactsPage.lines.every((l) => !l.marked)).toBe(true);
+    expect(liveFactsPage.sources).toHaveLength(0);
+
+    // 2. Strict refId fail-closed: missing pageRefId never wildcards a specified sourceRefId, and findTargetPage never falls back to another doc.
+    const missingPageRef = deskPageLines(
+      "Line 1\nLine 2",
+      [{ kind: "message", refId: "msg-1", lineIds: ["L2"], masked: true }],
+      "message",
+      null,
+    );
+    expect(missingPageRef.every((l) => !l.marked)).toBe(true);
+
+    const unmatchedRefJob = makeLiveJob({
+      trace: [
+        {
+          stepId: "s-msg-1",
+          confirmedDone: true,
+          tool: "messages.read",
+          found: "Read msg-1",
+          ms: 100,
+          costSatang: 0,
+          tokens: null,
+          result: "pass",
+          saw: "Msg 1 line 1\nMsg 1 line 2",
+          live: { kind: "read_message", status: "done", member: "nam", page: "message", refId: "msg-1", customerMasked: true },
+        },
+        {
+          stepId: "s-draft",
+          confirmedDone: true,
+          tool: "reply.draft",
+          found: "Saved draft",
+          ms: 100,
+          costSatang: 5,
+          tokens: 80,
+          result: "pass",
+          saw: "Draft reply",
+          live: {
+            kind: "save_draft",
+            status: "done",
+            member: "nam",
+            page: "draft",
+            refId: "draft-1",
+            customerMasked: false,
+            sources: [{ kind: "message", refId: "msg-other", lineIds: ["L2"], masked: true }],
+          },
+        },
+      ],
+    });
+    const unmatchedDraft = deskPageInHand(unmatchedRefJob, "Nam", null);
+    expect(unmatchedDraft.sources).toHaveLength(1);
+    expect(unmatchedDraft.sources[0].targetStepIndex).toBeNull();
+
+    // 3. Secret/PII refId on multi-doc page is scrubbed from both `refId` and `key` (never leaks into data-testid).
+    const secretRef = ["sk", "proj", "9876543210abcdefghij9876543210abcd"].join("-");
+    const secretRefJob = makeLiveJob({
+      trace: [
+        {
+          stepId: "s-m1",
+          confirmedDone: true,
+          tool: "messages.read",
+          found: "Read 1",
+          ms: 50,
+          costSatang: 0,
+          tokens: null,
+          result: "pass",
+          saw: "One",
+          live: { kind: "read_message", status: "done", member: "nam", page: "message", refId: "msg-ok", customerMasked: true },
+        },
+        {
+          stepId: "s-m2",
+          confirmedDone: true,
+          tool: "messages.read",
+          found: "Read 2",
+          ms: 50,
+          costSatang: 0,
+          tokens: null,
+          result: "pass",
+          saw: "Two",
+          live: { kind: "read_message", status: "done", member: "nam", page: "message", refId: secretRef, customerMasked: true },
+        },
+      ],
+    });
+    const scrubbedPages = deskJobPages(secretRefJob);
+    expect(scrubbedPages.map((p) => p.key)).toEqual(["message:msg-ok", "message:1"]);
+    expect(scrubbedPages[1].refId).toBeNull();
+    expect(scrubbedPages.every((p) => !p.key.includes(secretRef))).toBe(true);
+
+    // 4. Stage-aware liveStepIndex alignment: lookback's liveStepIndex always matches live view's activeStepIndex.
+    const workingWithDraftAndLaterSaw = makeLiveJob({
+      stage: "working",
+      draft: "Earlier draft text",
+      trace: [
+        ...makeLiveJob().trace,
+        {
+          stepId: "s-check-after",
+          confirmedDone: false,
+          tool: "facts.read",
+          found: "Re-checking facts",
+          ms: 80,
+          costSatang: 0,
+          tokens: null,
+          result: "running",
+          saw: "Latest live snapshot",
+          live: { kind: "read_facts", status: "running", member: "nam", page: "facts", refId: "facts-v2", customerMasked: false },
+        },
+      ],
+    });
+    const liveView = deskPageInHand(workingWithDraftAndLaterSaw, "Nam", null);
+    const lookbackView = deskPageInHand(workingWithDraftAndLaterSaw, "Nam", 0);
+    expect(lookbackView.liveStepIndex).toBe(liveView.liveStepIndex);
+    expect(liveView.liveStepIndex).toBe(4);
+  });
+
   it("keeps DESK_MANY_ENABLED strictly false and keeps 5-locale deskCopy keys free of unused open/hide keys", () => {
     expect(DESK_MANY_ENABLED).toBe(false);
     expect(isDeskManyEnabled()).toBe(false);

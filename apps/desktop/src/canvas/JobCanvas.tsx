@@ -988,7 +988,8 @@ export function JobView(p: JobViewProps) {
   const rows = traceRows(j.trace);
   const total = traceTotal(j.trace);
   const going = j.recipients.some((r) => r.status === "waiting");
-  const dedupedSteps = dedupeKnownSteps(canvasSteps(j));
+  const rawSteps = canvasSteps(j);
+  const dedupedSteps = dedupeKnownSteps(rawSteps);
   const memberAsks = deskMemberAsks(j);
   const activeLookback = scrubIndex !== null ? scrubIndex : (p.lookbackStep ?? null);
   const resolveMemberName = p.memberNameOf ?? ((memberId: string) => (memberId === j.bot ? p.who || memberId : memberId));
@@ -996,10 +997,9 @@ export function JobView(p: JobViewProps) {
   const pageView = deskPageInHand(j, p.who, activeLookback, lookbackPos >= 0 ? lookbackPos + 1 : undefined);
   const headlineView = deskHeadline(j, dedupedSteps, p.who, pageView);
   const selectStep = (stepIndex: number) => {
-    const entry = dedupedSteps.find((d) => d.rawIndex === stepIndex);
-    const state = entry?.step.state;
+    const state = rawSteps[stepIndex]?.state;
     const lookbackable =
-      state === undefined || state === "done" || state === "failed" || state === "stopped" || state === "skipped";
+      state === "done" || state === "failed" || state === "stopped" || state === "skipped";
     if (scrubIndex !== null) p.onScrubber?.(null);
     if (!lookbackable || (pageView.liveStepIndex !== null && stepIndex === pageView.liveStepIndex)) {
       p.onLookbackStep?.(null);

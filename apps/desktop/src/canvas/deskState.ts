@@ -237,8 +237,11 @@ function normalizeLineIds(lineIds: readonly string[] | undefined): string[] {
 }
 
 function refMatches(sourceRefId: string | undefined, pageRefId: string | null | undefined): boolean {
-  if (!sourceRefId || !pageRefId) return true;
-  return sourceRefId.trim() === pageRefId.trim();
+  const src = sourceRefId?.trim();
+  if (!src) return true;
+  const page = pageRefId?.trim();
+  if (!page) return false;
+  return src === page;
 }
 
 /** Collects worker-reported source references from a specific step (or across all steps except `excludeIndex`) with
@@ -385,18 +388,21 @@ export function deskJobPages(job: Pick<Job, "trace"> & { draft?: string | null }
   }
 
   const out: DeskReportedPage[] = [];
-  for (const [key, info] of byKey) {
+  for (const info of byKey.values()) {
     const step = trace[info.stepIndex];
     const externalSources = collectRawSources(trace, null, true, info.stepIndex);
     const content = stepContentText(step, jobDraft, info.stepIndex === newestDraftIdx);
     const hasMarkedLines = deskPageLines(content, externalSources, info.pageKind, info.refId).some((l) => l.marked);
+    const safeRefId = cleanDeskId(info.refId);
+    const multiRef = (refIdsByKind.get(info.pageKind)?.size ?? 0) > 1;
+    const safeKey = multiRef && info.refId ? `${info.pageKind}:${safeRefId ?? info.stepIndex}` : info.pageKind;
     out.push({
-      key,
+      key: safeKey,
       pageKind: info.pageKind,
       label: deskPageKindLabel(info.pageKind),
       stepIndex: info.stepIndex,
       stepId: info.stepId,
-      refId: cleanDeskId(info.refId),
+      refId: safeRefId,
       hasMarkedLines,
     });
   }
@@ -410,8 +416,7 @@ function findTargetPage(
 ): DeskReportedPage | null {
   const srcRef = src.refId?.trim();
   if (srcRef) {
-    const exact = pages.find((p) => p.pageKind === src.kind && trace[p.stepIndex]?.live?.refId?.trim() === srcRef);
-    if (exact) return exact;
+    return pages.find((p) => p.pageKind === src.kind && trace[p.stepIndex]?.live?.refId?.trim() === srcRef) ?? null;
   }
   return pages.find((p) => p.pageKind === src.kind) ?? null;
 }
@@ -485,12 +490,25 @@ export function deskPageInHand(
 
   const latestTraceIdx = trace.length > 0 ? trace.length - 1 : -1;
   const defaultStepIdx = latestWithSawIdx >= 0 ? latestWithSawIdx : latestTraceIdx;
-  const defaultLiveStepIndex =
-    draftText && newestDraftIdx >= 0
-      ? newestDraftIdx
-      : defaultStepIdx >= 0
-        ? defaultStepIdx
-        : null;
+  const latestWithSaw = latestWithSawIdx >= 0 ? trace[latestWithSawIdx] : null;
+  const sawText = cleanDeskText(latestWithSaw?.saw);
+  const draftStepSaw = newestDraftIdx >= 0 ? cleanDeskText(trace[newestDraftIdx].saw) : "";
+  const resolvedDraft = draftStepSaw || draftText;
+
+  const resolveViewStepIndex = (contentKind: DeskPageSourceKind): number | null =>
+    contentKind === "draft"
+      ? (newestDraftIdx >= 0 ? newestDraftIdx : null)
+      : contentKind === "saw" && latestWithSawIdx >= 0
+        ? latestWithSawIdx
+        : defaultStepIdx >= 0
+          ? defaultStepIdx
+          : null;
+
+  const liveContentKind: DeskPageSourceKind =
+    job.stage === "cancelled" || isDeskWorking(job.stage)
+      ? (sawText ? "saw" : draftText ? "draft" : goalText ? "goal" : "summary")
+      : (resolvedDraft ? "draft" : sawText ? "saw" : goalText ? "goal" : "summary");
+  const defaultLiveStepIndex = resolveViewStepIndex(liveContentKind);
 
   if (lookbackIndex !== null && lookbackIndex >= 0 && lookbackIndex < trace.length) {
     const step = trace[lookbackIndex];
@@ -523,10 +541,6 @@ export function deskPageInHand(
     };
   }
 
-  const latestWithSaw = latestWithSawIdx >= 0 ? trace[latestWithSawIdx] : null;
-  const activeStepIdx = defaultStepIdx;
-  const sawText = cleanDeskText(latestWithSaw?.saw);
-
   const buildLiveView = (
     mode: Exclude<DeskPageMode, "lookback">,
     busy: boolean,
@@ -534,14 +548,7 @@ export function deskPageInHand(
     contentKind: DeskPageSourceKind,
     content: string,
   ): DeskPageView => {
-    const viewStepIdx =
-      contentKind === "draft"
-        ? (newestDraftIdx >= 0 ? newestDraftIdx : null)
-        : contentKind === "saw" && latestWithSawIdx >= 0
-          ? latestWithSawIdx
-          : activeStepIdx >= 0
-            ? activeStepIdx
-            : null;
+    const viewStepIdx = resolveViewStepIndex(contentKind);
     const viewStep = viewStepIdx !== null ? trace[viewStepIdx] : null;
     // Only report a pageKind when backed by a worker-reported step; never light up a non-existent draft tab or inherit another page's kind.
     const pageKind: LiveStepPageKind | null = viewStep?.live?.page ?? null;
@@ -550,7 +557,6 @@ export function deskPageInHand(
     const customerMasked = viewStep?.live?.customerMasked === true;
     const ownSources = viewStepIdx !== null ? collectRawSources(trace, viewStepIdx, false) : [];
     const externalSources = viewStepIdx !== null ? collectRawSources(trace, null, true, viewStepIdx) : [];
-    const lineSources = ownSources.length > 0 ? [...ownSources, ...externalSources] : externalSources;
     return {
       mode,
       busy,
@@ -560,7 +566,8 @@ export function deskPageInHand(
       pageKindLabel: pageKind ? deskPageKindLabel(pageKind) : null,
       customerMasked,
       content,
-      lines: deskPageLines(content, lineSources, pageKind, viewRefId),
+      // Line marks come strictly from OTHER steps referencing this page (never self-marking a live read_facts step).
+      lines: deskPageLines(content, externalSources, pageKind, viewRefId),
       sources: toSourceChips(ownSources, pages, trace, draftText, newestDraftIdx, viewStepIdx, pageKind, viewRefId),
       pages,
       activeStepIndex: viewStepIdx,
@@ -588,8 +595,6 @@ export function deskPageInHand(
   }
 
   if (job.stage === "proposed") {
-    const draftStepSaw = newestDraftIdx >= 0 ? cleanDeskText(trace[newestDraftIdx].saw) : "";
-    const resolvedDraft = draftStepSaw || draftText;
     const contentKind: DeskPageSourceKind = resolvedDraft ? "draft" : sawText ? "saw" : goalText ? "goal" : "summary";
     const content = resolvedDraft || sawText || goalText || summaryText;
     const heading = resolvedDraft ? deskText("desk.page.draftReady") : deskText("desk.finding.waiting", { who: name });
@@ -597,8 +602,6 @@ export function deskPageInHand(
   }
 
   // Ended or paused: lead with the draft if written (reconciled with newest draft step's snapshot), else latest step snapshot.
-  const draftStepSaw = newestDraftIdx >= 0 ? cleanDeskText(trace[newestDraftIdx].saw) : "";
-  const resolvedDraft = draftStepSaw || draftText;
   const contentKind: DeskPageSourceKind = resolvedDraft ? "draft" : sawText ? "saw" : goalText ? "goal" : "summary";
   const content = resolvedDraft || sawText || goalText || summaryText;
   const heading =
