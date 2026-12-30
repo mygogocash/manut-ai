@@ -193,3 +193,21 @@ test("Stop is drawn for a running chat only, not for one that waits for the pers
   await open(page, "chat=companion");
   await expect(page.getByTestId("phone-stop")).toHaveCount(0);
 });
+
+test("live working line opens the member desk bottom sheet above its scrim and responds to pointer taps (item 387a Part 2)", async ({ page }) => {
+  await open(page, "chat=task");
+  const liveLine = page.getByTestId("phone-live-desk-line");
+  await expect(liveLine).toBeVisible();
+  await liveLine.tap();
+  const sheet = page.getByTestId("phone-desk-sheet");
+  const scrim = page.getByTestId("phone-desk-scrim");
+  await expect(sheet).toBeVisible();
+  const [sheetZ, scrimZ] = await Promise.all([
+    sheet.evaluate((el) => Number(getComputedStyle(el).zIndex)),
+    scrim.evaluate((el) => Number(getComputedStyle(el).zIndex)),
+  ]);
+  expect(sheetZ).toBeGreaterThan(scrimZ);
+  // Real pointer tap on Close (fails if scrim intercepts events over the sheet).
+  await page.getByTestId("phone-desk-close").tap();
+  await expect(sheet).toHaveCount(0);
+});

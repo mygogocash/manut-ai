@@ -30,7 +30,9 @@ import { AttachedChip, useAttach } from "../chat/Attach";
 import type { Attachment } from "../chat/attachRules";
 import { CopyReplyButton, dayKeyOf, DEFAULT_MD_WORDS, formatDayDivider, hasRichMarkdown, JumpToBottomButton } from "../chat/chatHelpers";
 import { answerStyle, finalRefusal, receiptOf, reconcile, stillOutgoing, threadReceipt, withReceipt, type AnswerStyle, type Outgoing, type ThreadReceipt } from "../chat/model";
+import { DeskDoneLine, DeskSheet, LiveDeskLine, deskSnapshotFromChat, phoneDeskTypedNotice } from "../desk";
 import { Picture } from "../mac/MachineWork";
+import { deskSheetWordsFor } from "../strings/deskSheet";
 import type { FrameWords, MobileStrings } from "../strings/frame";
 import { useCall, type Call } from "../voiceui/useCall";
 import type { MacStrings } from "../strings/mac";
@@ -222,6 +224,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   const [inFlight, setInFlight] = useState(0);
   const [file, setFile] = useState<Attachment | null>(null);
   const [showJump, setShowJump] = useState(false);
+  const [deskOpenForKey, setDeskOpenForKey] = useState<string | null>(null);
+  const [sentDuringRunFor, setSentDuringRunFor] = useState<string | null>(null);
+  const chatRunKey = `${place.host}\0${place.chat}`;
   const syncScrollState = useCallback((el: HTMLDivElement) => {
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     atEnd.current = dist <= 80;
@@ -285,6 +290,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
     // The attached file goes with this message, once: it leaves the box with the words, and Try again sends it again.
     const sent = again ? again.file : (file ?? undefined);
     if (!again) setFile(null);
+    if (open?.loaded && open.view.state === "working") setSentDuringRunFor(chatRunKey);
     atEnd.current = true;
     setOutgoing((was) => (again ? withReceipt(was, key, "sending") : [...was, { key, text, receipt: "sending", before: ids, ...(sent ? { file: sent } : {}) }]));
     const was = remote.view.phase === "paired" ? remote.view.operation : null;
@@ -307,7 +313,53 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   // Voice mode on this chat (Call, item 346b): the chat's own state is all it reads, and its sends go through `send` below, the
   // one road, with the same receipts. An ask that waits (`asking`) stops it listening and reading in this render.
   const heard = open?.loaded ? open.view.messages : [];
-  const asking = open?.view.asks.some((a) => a.open) ?? false;
+  const openAskIds = (open?.view.asks ?? [])
+    .filter((a) => a.open)
+    .map((a) => `${a.id}:${a.revision}`)
+    .join(",");
+  const asking = openAskIds.length > 0;
+  const liveCurrent =
+    paired !== null && !paired.cleared && open?.loaded === true && chatLive(paired) && paired.partial !== true;
+  const isWorkingNow = liveCurrent && open.view.state === "working";
+  const stoppedHereNow = liveCurrent && open.stopNote === "stopped" && open.view.state !== "working";
+  const hasDeskSnapshot = isWorkingNow || stoppedHereNow;
+  const sentDuringRun = isWorkingNow && sentDuringRunFor === chatRunKey;
+  const deskContextKey = `${place.host}\0${place.chat}\0${openAskIds}\0${hasDeskSnapshot ? "1" : "0"}`;
+  // Synchronously derive open state from the exact chat/host/ask/live context at tap time so incoming
+  // approvals, host/chat switches, or link drops close DeskSheet on the same render with zero 1-frame overlap.
+  const deskSheetOpen = hasDeskSnapshot && deskOpenForKey === deskContextKey;
+  // Clear stale open markers whenever the context no longer matches so reconnecting or starting a later turn
+  // never auto-reopens DeskSheet uninvited.
+  useEffect(() => {
+    if (!deskSheetOpen && deskOpenForKey !== null) setDeskOpenForKey(null);
+  }, [deskSheetOpen, deskOpenForKey]);
+  useEffect(() => {
+    if (!isWorkingNow || sentDuringRunFor !== chatRunKey) setSentDuringRunFor(null);
+  }, [place.host, place.chat, remote, isWorkingNow, sentDuringRunFor, chatRunKey]);
+  const focusAfterDeskClose = useCallback(() => {
+    const candidates = [
+      document.querySelector<HTMLElement>('[data-testid="phone-live-desk-line"]'),
+      document.querySelector<HTMLElement>('[data-testid="phone-desk-done-line"]'),
+      document.querySelector<HTMLElement>(".pf-send textarea:not([disabled])"),
+      scroller.current,
+    ];
+    for (const el of candidates) {
+      if (el?.isConnected && !el.closest("[inert], [hidden]")) {
+        el.focus({ preventScroll: true });
+        return;
+      }
+    }
+  }, []);
+  // In React 19, unmounting DeskSheet runs its cleanup before sibling `inert` attributes are cleared during mutation
+  // commit; recover focus here in commitLayoutEffects (after `inert` is gone) only if focus landed on body/null.
+  const wasDeskOpen = useRef(false);
+  useLayoutEffect(() => {
+    const was = wasDeskOpen.current;
+    wasDeskOpen.current = deskSheetOpen;
+    if (!was || deskSheetOpen) return;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    focusAfterDeskClose();
+  }, [deskSheetOpen, focusAfterDeskClose]);
   const voice = useCall(
     call,
     {
@@ -469,6 +521,42 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   // composer in Manut's own chat (Practice) a lone Stop looked broken (qaios2). A coding lane keeps Stop even when this phone may
   // not send: halting a running agent is the one thing a watching phone must still be able to do.
   const canStop = !!open && place.chat.startsWith("agent:") && state === "working" && live && remote.may("stop");
+  const deskWords = deskSheetWordsFor(s.locale);
+  // Fail-closed: require a live, current, non-partial, non-cleared chat view for both working and stopped desk views.
+  const deskSnapshot =
+    hasDeskSnapshot && open
+      ? deskSnapshotFromChat({
+          chat: open.view.chat,
+          title: open.view.title,
+          state: open.view.state,
+          step: open.view.step,
+          messages: open.view.messages,
+          asks: open.view.asks,
+          stopped: stoppedHereNow,
+          locale: s.locale,
+        })
+      : null;
+  const openDesk = () => setDeskOpenForKey(deskContextKey);
+  const closeDesk = () => setDeskOpenForKey(null);
+  const typedPhase =
+    sentDuringRun &&
+    (pending.some((o) => o.receipt === "queued" || o.receipt === "sending") || receipt?.receipt === "queued")
+      ? "queued"
+      : deskSnapshot?.stage === "working" && sentDuringRun && receipt?.receipt === "seen"
+        ? "read"
+        : "idle";
+  const deskTypedNotice =
+    deskSnapshot && canSend
+      ? phoneDeskTypedNotice(
+          {
+            working: deskSnapshot.stage === "working",
+            liveService: false,
+            who: deskSnapshot.name,
+            phase: typedPhase,
+          },
+          deskWords,
+        )
+      : null;
   return (
     <>
       <div
@@ -476,6 +564,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
         className="pf-scroll pc-scroll"
         // Focusable by script only, so the focus has somewhere to land when Stop leaves on a chat with no composer.
         tabIndex={-1}
+        inert={deskSheetOpen || undefined}
         onScroll={(e) => {
           syncScrollState(e.currentTarget);
         }}
@@ -488,7 +577,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
           {body}
         </div>
       </div>
-      <footer className="pf-foot">
+      <footer className="pf-foot" inert={deskSheetOpen || undefined}>
         {showJump && (
           <JumpToBottomButton
             onClick={() => {
@@ -502,6 +591,19 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
           />
         )}
         {open?.stopNote && <NoteBanner m={m} note={open.stopNote} />}
+        {/* Rule 10 (item 387a Part 2): one live working line above the box while working, opening the desk bottom sheet. */}
+        {deskSnapshot && deskSnapshot.stage === "working" && (
+          <>
+            <DeskLineFocusKeeper testId="phone-live-desk-line" />
+            <LiveDeskLine desk={deskSnapshot} words={deskWords} onOpen={openDesk} />
+          </>
+        )}
+        {deskSnapshot && deskSnapshot.stage === "stopped" && (
+          <>
+            <DeskLineFocusKeeper testId="phone-desk-done-line" />
+            <DeskDoneLine desk={deskSnapshot} words={deskWords} onOpen={openDesk} />
+          </>
+        )}
         {/* The sheet and the attached file are rows of the foot's column, above the box, as in the chat with Manut. */}
         {canSend && takesFile && sheet}
         {canSend && takesFile && file && <AttachedChip words={m.attach} file={file} onRemove={() => setFile(null)} />}
@@ -550,8 +652,38 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
           {said}
         </p>
       </footer>
+      {deskSnapshot && (
+        <DeskSheet
+          desk={deskSnapshot}
+          words={deskWords}
+          open={deskSheetOpen}
+          canStop={canStop}
+          stopping={Boolean(open?.stopping)}
+          onStop={() => void remote.stop()}
+          typedNotice={deskTypedNotice}
+          fallbackFocus={focusAfterDeskClose}
+          onClose={closeDesk}
+        />
+      )}
     </>
   );
+}
+
+/** Keeps keyboard focus off `document.body` when `LiveDeskLine` or `DeskDoneLine` unmounts while focused. */
+function DeskLineFocusKeeper({ testId }: { testId: string }) {
+  useLayoutEffect(
+    () => () => {
+      const here = document.activeElement;
+      if (here?.getAttribute("data-testid") !== testId) return;
+      const fallback =
+        document.querySelector<HTMLElement>('[data-testid="phone-desk-done-line"]') ??
+        document.querySelector<HTMLElement>(".pf-send textarea:not([disabled])") ??
+        document.querySelector<HTMLElement>(".pc-scroll");
+      if (fallback && !fallback.closest("[inert], [hidden]")) fallback.focus({ preventScroll: true });
+    },
+    [testId],
+  );
+  return null;
 }
 
 /**
