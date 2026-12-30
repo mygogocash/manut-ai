@@ -40,10 +40,12 @@ import type { CloudAnswer, CloudClient, CloudResult, CloudWorkspace } from "./cl
 import { useCloudSession } from "./CloudAccount";
 import {
   clearCompanionDrafts,
+  COMPANION_DRAFT_MAX_KNOWN_IDS,
   COMPANION_PAGE,
   COMPANION_SIGN_OUT_EVENT,
   finalCompanionRefusal,
   findSavedCompanionAnswer,
+  hasSavedUnconfirmedSend,
   MAX_DATE_MS,
   MAX_RETRY_AFTER_SECONDS,
   openCompanion,
@@ -60,6 +62,7 @@ import {
   type CompanionMessage,
   type CompanionPausedDraft,
   type CompanionRefusal,
+  type CompanionUnconfirmedSend,
   type Pager,
   type WebAnswer,
 } from "./companion";
@@ -707,6 +710,11 @@ function Thread({
   // Per-attempt token so two rapid taps cannot start concurrent sends and a superseded send cannot release a newer one.
   const sendingNow = useRef<symbol | null>(null);
   const restoredFromRef = useRef<{ key: number; text: string; quoteText: string | null; hadFile: boolean } | null>(null);
+  const inFlightUnconfirmedRef = useRef<{ key: number; entry: CompanionUnconfirmedSend } | null>(null);
+  const reloadUnconfirmedRef = useRef<CompanionUnconfirmedSend | null>(initialDraft?.unconfirmed ?? null);
+  const reloadUnconfirmedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reloadUnconfirmedInFlightRef = useRef(false);
+  const [reloadUnconfirmedOfflineRetry, setReloadUnconfirmedOfflineRetry] = useState(false);
   const lastClearEpochRef = useRef(clearEpoch);
   const [mountClearEpoch] = useState(clearEpoch);
   const restoreQueuedRef = useRef<() => void>(() => undefined);
@@ -748,6 +756,11 @@ function Thread({
     return out;
   }, []);
 
+  const activeUnconfirmed = useCallback(
+    (): CompanionUnconfirmedSend | null => inFlightUnconfirmedRef.current?.entry ?? reloadUnconfirmedRef.current,
+    [],
+  );
+
   const syncDraft = useCallback(
     (text: string, hasAttached: boolean, keepReattach: boolean) => {
       if (clearEpochRef.current !== mountClearEpoch) return;
@@ -755,6 +768,7 @@ function Thread({
       if (!scope) return;
       const activeQuote = quoteRef.current?.text;
       const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
+      const unconfirmed = activeUnconfirmed();
       // Preserve a definite refusal's `hadFile: true` flag when Composer's restoreDraft effect echoes back
       // `onDraftChange(restoredText)` after attached files or paste chips were cleared on the original submit.
       const restored = restoredFromRef.current;
@@ -768,14 +782,15 @@ function Thread({
         ...(activeQuote ? { quote: activeQuote } : {}),
         ...(hasAttached || keepReattach || restoredHadFile ? { hadFile: true as const } : {}),
         ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+        ...(unconfirmed ? { unconfirmed } : {}),
       };
       writeCompanionDraft(scope, payload);
     },
-    [clearEpochRef, mountClearEpoch, serializePausedForStorage],
+    [activeUnconfirmed, clearEpochRef, mountClearEpoch, serializePausedForStorage],
   );
 
-  /** Clears persisted sessionStorage when the composer is idle with nothing unsent, or re-syncs surviving `paused[]`/quote
-   *  with `text: ""` so already-sent or unconfirmed turn text never lingers to invite double-send. */
+  /** Clears persisted sessionStorage when the composer is idle with nothing unsent, or re-syncs surviving `paused[]`,
+   *  quote, or an active unconfirmed entry with `text: ""` so sent words never linger in the unsent composer field. */
   const clearOrSyncSettledDraft = useCallback(
     (keepReattach: boolean) => {
       if (clearEpochRef.current !== mountClearEpoch) return;
@@ -788,10 +803,14 @@ function Thread({
         return;
       }
       const scope = draftScopeRef.current;
+      const unconfirmed = activeUnconfirmed();
       if (pausedDraftsRef.current.length === 0 && quoteRef.current === null) {
         setReattachNote(false);
         reattachNoteRef.current = false;
-        if (scope) clearCompanionDrafts(scope);
+        if (scope) {
+          if (unconfirmed) writeCompanionDraft(scope, { text: "", unconfirmed });
+          else clearCompanionDrafts(scope);
+        }
         return;
       }
       if (!keepReattach) {
@@ -800,7 +819,27 @@ function Thread({
       }
       if (scope) syncDraft("", false, keepReattach);
     },
-    [clearEpochRef, mountClearEpoch, syncDraft],
+    [activeUnconfirmed, clearEpochRef, mountClearEpoch, syncDraft],
+  );
+
+  const clearReloadUnconfirmedTimer = useCallback(() => {
+    if (reloadUnconfirmedTimerRef.current !== null) {
+      clearTimeout(reloadUnconfirmedTimerRef.current);
+      reloadUnconfirmedTimerRef.current = null;
+    }
+  }, []);
+
+  const dropReloadUnconfirmed = useCallback(
+    (syncStorage: boolean) => {
+      clearReloadUnconfirmedTimer();
+      setReloadUnconfirmedOfflineRetry(false);
+      if (reloadUnconfirmedRef.current === null) return;
+      reloadUnconfirmedRef.current = null;
+      if (syncStorage && clearEpochRef.current === mountClearEpoch) {
+        syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
+      }
+    },
+    [clearEpochRef, clearReloadUnconfirmedTimer, mountClearEpoch, syncDraft],
   );
 
   // Clear in-memory draft state, active streams, staged files, quote chip, queued follow-up, and collapsed paste chips
@@ -834,6 +873,10 @@ function Thread({
       clearTimeout(droppedRetryTimerRef.current);
       droppedRetryTimerRef.current = null;
     }
+    clearReloadUnconfirmedTimer();
+    reloadUnconfirmedRef.current = null;
+    inFlightUnconfirmedRef.current = null;
+    setReloadUnconfirmedOfflineRetry(false);
     setPastedCount(0);
     setAttachConflict(null);
     setQuote(null);
@@ -846,7 +889,7 @@ function Thread({
     setReattachNote(false);
     reattachNoteRef.current = false;
     setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true, clearPasted: true });
-  }, [clearEpoch]);
+  }, [clearEpoch, clearReloadUnconfirmedTimer]);
   const pagerNow = useRef<Pager | null>(null);
   pagerNow.current = pager;
   const visibleNow = useRef(visible);
@@ -904,6 +947,7 @@ function Thread({
   const endSession = useCallback((why: SessionEndWhy = "session_ended") => {
     onApiExpiryRef.current();
     sessionEndedNow.current = true;
+    dropReloadUnconfirmed(true);
     restoreQueuedRef.current();
     // Focus moves to the composer box before the lock disables Send or a receipt's Try again, so a keyboard user whose focus was
     // on one of them is not left on a disabled control (the screens rule: move focus first, then change the state).
@@ -955,16 +999,17 @@ function Thread({
     };
     checkAgain.current = run;
     run();
-  }, []);
+  }, [dropReloadUnconfirmed]);
   // A refusal for a helper on an owner-only route says nothing about the session, so it latches nothing; but the role may have
   // changed, so the account is checked, and sending is offered no more until a later read says otherwise (CodeRabbit on
   // #759, the sign-out rule).
   const ownerOnly = useCallback(() => {
+    dropReloadUnconfirmed(true);
     setContinueNotice(null);
     refusals.current += 1;
     setSwitch(false);
     void onSessionEndedRef.current?.("session_ended");
-  }, []);
+  }, [dropReloadUnconfirmed]);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -1003,6 +1048,7 @@ function Thread({
   const persistQueuedOnUnmount = useCallback(() => {
     const queued = queuedFollowUpRef.current;
     const paused = pausedDraftsRef.current;
+    const unconfirmed = activeUnconfirmed();
     if (clearEpochRef.current !== mountClearEpoch || !draftScopeRef.current) return;
     if (!queued && paused.length === 0 && !quoteRef.current) return;
 
@@ -1031,6 +1077,7 @@ function Thread({
           text: joinedText,
           ...(mergedQuote ? { quote: mergedQuote.text } : {}),
           ...(hadFile ? { hadFile: true as const } : {}),
+          ...(unconfirmed ? { unconfirmed } : {}),
         });
         return;
       }
@@ -1053,8 +1100,148 @@ function Thread({
       ...(currentQuote ? { quote: currentQuote.text } : {}),
       ...(currentHasFile ? { hadFile: true as const } : {}),
       ...(structuredPaused.length > 0 ? { paused: structuredPaused } : {}),
+      ...(unconfirmed ? { unconfirmed } : {}),
     });
-  }, [clearEpochRef, mountClearEpoch, serializePausedForStorage]);
+  }, [activeUnconfirmed, clearEpochRef, mountClearEpoch, serializePausedForStorage]);
+
+  /** Restores a reload-reconciled send that the server still did not hold after 30s: back into the composer when idle,
+   *  or as a paused card when the composer already holds text, a quote, or a file. Never sends automatically. */
+  const restoreUnconfirmedEntry = useCallback(
+    (entry: CompanionUnconfirmedSend) => {
+      if (!mounted.current || clearEpochRef.current !== mountClearEpoch || sessionEndedNow.current) return;
+      clearReloadUnconfirmedTimer();
+      setReloadUnconfirmedOfflineRetry(false);
+      reloadUnconfirmedRef.current = null;
+      const composerEmpty =
+        draftTextRef.current === "" &&
+        quoteRef.current === null &&
+        fileRef.current === null &&
+        pastedCountRef.current === 0;
+      if (composerEmpty) {
+        if (entry.text !== "") {
+          draftTextRef.current = entry.text;
+          setRestoreDraft({ seq: ++restoreSeq.current, text: entry.text, force: true });
+        }
+        if (entry.quote) {
+          const restoredQuote = { messageKey: "restored", text: entry.quote };
+          quoteRef.current = restoredQuote;
+          setQuote(restoredQuote);
+        }
+        if (entry.hadFile) {
+          setReattachNote(true);
+          reattachNoteRef.current = true;
+        }
+        syncDraft(draftTextRef.current, false, reattachNoteRef.current);
+        return;
+      }
+      if (entry.hadFile) {
+        setReattachNote(true);
+        reattachNoteRef.current = true;
+      }
+      if (entry.text !== "" || entry.quote) {
+        const restoredQuote = entry.quote ? { messageKey: "restored", text: entry.quote } : null;
+        const nextCard: PausedDraft = {
+          id: ++nextPausedId.current,
+          text: restoredQuote ? formatQuotedMessage(restoredQuote.text, entry.text) : entry.text,
+          rawTyped: entry.text,
+          file: null,
+          quote: restoredQuote,
+        };
+        const updated = [nextCard, ...pausedDraftsRef.current];
+        pausedDraftsRef.current = updated;
+        setPausedDrafts(updated);
+      }
+      syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
+    },
+    [clearEpochRef, clearReloadUnconfirmedTimer, mountClearEpoch, syncDraft],
+  );
+
+  /** Second read after 30s for an unconfirmed send loaded from sessionStorage on reload: drops silently if the server
+   *  now holds it, restores cleanly if still absent, wipes on 401/sign-out, and preserves on transient offline errors. */
+  const runReloadUnconfirmedSecondRead = useCallback(
+    async (targetShop: string, seq: number, clearGen: number, entry: CompanionUnconfirmedSend) => {
+      if (
+        reloadUnconfirmedInFlightRef.current ||
+        !mounted.current ||
+        shopIdRef.current !== targetShop ||
+        seq !== openSeq.current ||
+        clearGen !== clearEpochRef.current ||
+        clearEpochRef.current !== mountClearEpoch ||
+        sessionEndedNow.current ||
+        reloadUnconfirmedRef.current !== entry
+      ) {
+        return;
+      }
+      reloadUnconfirmedInFlightRef.current = true;
+      const since = beforeReadRef.current?.();
+      if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
+      const ending = endings.current;
+      try {
+        const read = await openCompanion(api, targetShop, COMPANION_PAGE);
+        if (
+          !mounted.current ||
+          shopIdRef.current !== targetShop ||
+          seq !== openSeq.current ||
+          clearGen !== clearEpochRef.current ||
+          clearEpochRef.current !== mountClearEpoch ||
+          sessionEndedNow.current ||
+          reloadUnconfirmedRef.current !== entry
+        ) {
+          return;
+        }
+        if (!read.ok) {
+          if (read.why === "signed_out" || read.why === "session_ended") {
+            endSession(read.why);
+          } else if (read.why === "owner_only") {
+            ownerOnly();
+          } else {
+            // Transient offline or server failure: keep `unconfirmed` intact and retry when the connection/tab returns.
+            setReloadUnconfirmedOfflineRetry(true);
+          }
+          return;
+        }
+        setReloadUnconfirmedOfflineRetry(false);
+        if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
+          dropReloadUnconfirmed(true);
+          if (sendingNow.current === null && ending === endings.current && !sessionEndedNow.current) {
+            const gen = since ?? 0;
+            const map = new Map<string, { erasure: number; ending: number }>();
+            for (const m of read.value.messages) map.set(m.key, { erasure: gen, ending });
+            msgErasure.current = map;
+            queueSave(targetShop, since);
+            pagerNow.current = read.value;
+            setPager(read.value);
+          }
+          return;
+        }
+        restoreUnconfirmedEntry(entry);
+      } finally {
+        reloadUnconfirmedInFlightRef.current = false;
+      }
+    },
+    [api, clearEpochRef, dropReloadUnconfirmed, endSession, mountClearEpoch, ownerOnly, queueSave, restoreUnconfirmedEntry],
+  );
+
+  useEffect(() => {
+    if (!reloadUnconfirmedOfflineRetry || !shopId) return;
+    const retry = () => {
+      const entry = reloadUnconfirmedRef.current;
+      if (!entry) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void runReloadUnconfirmedSecondRead(shopId, openSeq.current, clearEpochRef.current, entry);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") retry();
+    };
+    window.addEventListener("online", retry);
+    window.addEventListener("focus", retry);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("online", retry);
+      window.removeEventListener("focus", retry);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [clearEpochRef, reloadUnconfirmedOfflineRetry, runReloadUnconfirmedSecondRead, shopId]);
 
   useEffect(() => {
     mounted.current = true;
@@ -1065,6 +1252,7 @@ function Thread({
         clearTimeout(droppedRetryTimerRef.current);
         droppedRetryTimerRef.current = null;
       }
+      clearReloadUnconfirmedTimer();
       // If unmounting on workspace switch or navigation (NOT deliberate sign-out), persist paused/queued/draft words in
       // chronological order into this workspace's tab-only sessionStorage draft so nothing vanishes and nothing auto-sends.
       persistQueuedOnUnmount();
@@ -1081,7 +1269,7 @@ function Thread({
       }
       continuingRef.current = null;
     };
-  }, [persistQueuedOnUnmount]);
+  }, [clearReloadUnconfirmedTimer, persistQueuedOnUnmount]);
 
   // Honest 1-second elapsed timer active ONLY while waiting in `sending` or `thinking` (stops on first delta, settle, or unmount).
   const turnWaiting = activeTurn !== null && (activeTurn.phase === "sending" || activeTurn.phase === "thinking");
@@ -1111,7 +1299,9 @@ function Thread({
       return;
     }
     let gone = false;
-    openSeq.current += 1;
+    const seq = ++openSeq.current;
+    const clearGen = clearEpochRef.current;
+    clearReloadUnconfirmedTimer();
     pendingSave.current = null;
     deferredRefresh.current = false;
     openingRefused.current = false;
@@ -1147,6 +1337,20 @@ function Thread({
         }
         pagerNow.current = read.value;
         setPager(read.value);
+        // Reconcile any unconfirmed in-flight send carried across reload: drop silently if the server already holds it;
+        // otherwise check once more after 30s before restoring so nothing accepted by the server comes back into the box.
+        const pendingReload = reloadUnconfirmedRef.current;
+        if (pendingReload !== null && clearGen === clearEpochRef.current && clearEpochRef.current === mountClearEpoch && !sessionEndedNow.current) {
+          if (hasSavedUnconfirmedSend(read.value.messages, pendingReload)) {
+            dropReloadUnconfirmed(true);
+          } else {
+            clearReloadUnconfirmedTimer();
+            reloadUnconfirmedTimerRef.current = setTimeout(() => {
+              reloadUnconfirmedTimerRef.current = null;
+              void runReloadUnconfirmedSecondRead(shopId, seq, clearGen, pendingReload);
+            }, DROPPED_RECONCILE_DELAY_MS);
+          }
+        }
       } else {
         setProblem(read.why);
         setProblemResetAt(resolveResetAt(read.resetAt, read.retryAfter, nowRef.current));
@@ -1159,8 +1363,22 @@ function Thread({
     return () => {
       gone = true;
       pendingSave.current = null;
+      clearReloadUnconfirmedTimer();
     };
-  }, [api, shopId, attempt, clearDroppedWatch, queueSave, endSession, ownerOnly]);
+  }, [
+    api,
+    shopId,
+    attempt,
+    clearDroppedWatch,
+    clearEpochRef,
+    clearReloadUnconfirmedTimer,
+    dropReloadUnconfirmed,
+    endSession,
+    mountClearEpoch,
+    ownerOnly,
+    queueSave,
+    runReloadUnconfirmedSecondRead,
+  ]);
 
   const runOfflineRefresh = useCallback(() => {
     if (!shopId || sessionEndedNow.current) return;
@@ -1404,21 +1622,23 @@ function Thread({
       }
       const hasAnyFile = item.file !== null || fileRef.current !== null || pastedCountRef.current > 0 || reattachNoteRef.current;
       const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
+      const unconfirmed = activeUnconfirmed();
       if (
         clearEpochRef.current === mountClearEpoch &&
         draftScopeRef.current &&
-        (joinedText !== "" || nextQuote || hasAnyFile || serializedPaused.length > 0)
+        (joinedText !== "" || nextQuote || hasAnyFile || serializedPaused.length > 0 || unconfirmed !== null)
       ) {
         writeCompanionDraft(draftScopeRef.current, {
           text: joinedText,
           ...(nextQuote ? { quote: nextQuote.text } : {}),
           ...(hasAnyFile ? { hadFile: true as const } : {}),
           ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+          ...(unconfirmed ? { unconfirmed } : {}),
         });
       }
       return true;
     },
-    [clearEpochRef, mountClearEpoch, serializePausedForStorage],
+    [activeUnconfirmed, clearEpochRef, mountClearEpoch, serializePausedForStorage],
   );
 
   /** Preserves an unsent message by merging chronologically into the composer, or keeping it as a paused card
@@ -1574,7 +1794,7 @@ function Thread({
       again?: Pending,
       useComposerFile?: boolean,
       pastedChips?: readonly PastedText[],
-      options?: { regenerating?: boolean; explicitFile?: Attachment | null; explicitQuote?: QuotedReply | null; rawTypedOverride?: string },
+      options?: { regenerating?: boolean; explicitFile?: Attachment | null; explicitQuote?: QuotedReply | null; rawTypedOverride?: string; fromQueue?: boolean },
     ) => boolean
   >(() => false);
 
@@ -1583,7 +1803,7 @@ function Thread({
     again?: Pending,
     useComposerFile = true,
     pastedChips?: readonly PastedText[],
-    options: { regenerating?: boolean; explicitFile?: Attachment | null; explicitQuote?: QuotedReply | null; rawTypedOverride?: string } = {},
+    options: { regenerating?: boolean; explicitFile?: Attachment | null; explicitQuote?: QuotedReply | null; rawTypedOverride?: string; fromQueue?: boolean } = {},
   ): boolean => {
     const was = pagerNow.current;
     // A retry waits for the connection as the composer does, so Try again cannot send while the box is locked
@@ -1643,7 +1863,7 @@ function Thread({
       setPastedCount(0);
       setQuote(null);
       setAttachConflict(null);
-      if (draftScopeRef.current && pausedDraftsRef.current.length === 0) clearCompanionDrafts(draftScopeRef.current);
+      syncDraft("", false, pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
       return true;
     }
 
@@ -1692,10 +1912,27 @@ function Thread({
     const hadReattachBeforeSend =
       (fromComposer || retryMatchesComposer) && pausedDraftsRef.current.length === 0 && reattachNoteRef.current;
 
+    // Record one "sent, not confirmed" entry in sessionStorage for user-authored sends (composer, Try again, queued)
+    // so a mid-answer reload never puts an accepted question back in the box yet recovers words that never reached the server.
+    const trackUnconfirmed = fromComposer || Boolean(again) || options.fromQueue === true;
+    const unconfirmedHasFile = withFile !== null || hadReattachBeforeSend;
+    if (trackUnconfirmed && (typedText !== "" || turnQuote !== null || unconfirmedHasFile)) {
+      const knownIds = was.messages.slice(-COMPANION_DRAFT_MAX_KNOWN_IDS).map((m) => m.key);
+      inFlightUnconfirmedRef.current = {
+        key,
+        entry: {
+          text: typedText,
+          ...(turnQuote ? { quote: turnQuote.text } : {}),
+          ...(unconfirmedHasFile ? { hadFile: true as const } : {}),
+          requestId,
+          knownIds,
+        },
+      };
+    }
+
     if (fromComposer) {
-      // Clear staged composer state and remove the already-sent question from sessionStorage before the network call
-      // (preserving only surviving paused[] drafts and their reattach reminder) so reloading mid-answer never restores
-      // an in-flight question as an unsent draft.
+      // Clear staged composer state and active unsent text in sessionStorage before the network call
+      // (preserving surviving paused[] drafts and the separate unconfirmed send entry).
       draftTextRef.current = "";
       fileRef.current = null;
       pastedCountRef.current = 0;
@@ -1710,8 +1947,8 @@ function Thread({
       }
       clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
     } else if (again && retryMatchesComposer) {
-      // Empty unchanged restored composer & quote chip AT ONCE when Try again starts and remove the already-retried
-      // question from sessionStorage (keeping only surviving paused[] drafts) so it cannot be queued or double-sent on reload.
+      // Empty unchanged restored composer & quote chip AT ONCE when Try again starts and move the retried question into
+      // the separate unconfirmed entry so it cannot be queued or double-sent on reload.
       draftTextRef.current = "";
       quoteRef.current = null;
       setQuote(null);
@@ -1721,6 +1958,8 @@ function Thread({
         reattachNoteRef.current = false;
       }
       clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
+    } else if (trackUnconfirmed) {
+      syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
     }
 
     atEnd.current = true;
@@ -1852,6 +2091,7 @@ function Thread({
           explicitFile: queued.file,
           explicitQuote: queued.quote,
           rawTypedOverride: queued.rawTyped,
+          fromQueue: true,
         });
       });
     };
@@ -1895,10 +2135,27 @@ function Thread({
         if (streamControlRef.current?.key === key) streamControlRef.current = null;
         if (!mounted.current || clearGen !== clearEpochRef.current) return;
         const stale = seq !== openSeq.current;
+        let clearedInFlightUnconfirmed = false;
+        if (inFlightUnconfirmedRef.current?.key === key) {
+          inFlightUnconfirmedRef.current = null;
+          clearedInFlightUnconfirmed = true;
+        }
+        const syncSettledStorage = (keepReattachIfIdle: boolean) => {
+          const idle =
+            draftTextRef.current === "" &&
+            fileRef.current === null &&
+            pastedCountRef.current === 0 &&
+            queuedFollowUpRef.current === null;
+          if (idle) {
+            clearOrSyncSettledDraft(keepReattachIfIdle);
+          } else if (clearedInFlightUnconfirmed && clearEpochRef.current === mountClearEpoch) {
+            syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
+          }
+        };
 
         const enterUnknownReconcile = () => {
           restoreQueuedToComposer(clearGen);
-          clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
+          syncSettledStorage(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           const watch: DroppedWatch = {
             key,
             shopId,
@@ -1950,7 +2207,7 @@ function Thread({
             return;
           }
           restoreQueuedToComposer(clearGen);
-          clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
+          syncSettledStorage(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           setActiveTurn((cur) =>
             cur && cur.key === key
               ? {
@@ -1991,7 +2248,7 @@ function Thread({
           if (read.why === "offline") {
             // Unconfirmed sends may already have committed on the server: never refill the send box or keep an auto-restorable
             // draft that invites an accidental double-send (including when a retried message fails unconfirmed).
-            clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
+            syncSettledStorage(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           } else if (clearGen === clearEpochRef.current && clearEpochRef.current === mountClearEpoch) {
             // Definite refusal: restore typed draft text and quote into the composer when the person has not started typing or staging
             // something else, and keep the draft (plus any paused items and quote) in tab-scoped sessionStorage (never file bytes).
@@ -2003,6 +2260,7 @@ function Thread({
               pastedCountRef.current > 0 ||
               reattachNoteRef.current;
             const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
+            const remainingUnconfirmed = activeUnconfirmed();
             const composerIdle =
               draftTextRef.current === "" &&
               quoteRef.current === null &&
@@ -2030,6 +2288,7 @@ function Thread({
                   ...(turnQuote ? { quote: turnQuote.text } : {}),
                   ...(hasAnyFile ? { hadFile: true as const } : {}),
                   ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+                  ...(remainingUnconfirmed ? { unconfirmed: remainingUnconfirmed } : {}),
                 });
               }
             } else if (draftScopeRef.current && composerIdle) {
@@ -2038,7 +2297,10 @@ function Thread({
                 ...(turnQuote ? { quote: turnQuote.text } : {}),
                 ...(hasAnyFile ? { hadFile: true as const } : {}),
                 ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+                ...(remainingUnconfirmed ? { unconfirmed: remainingUnconfirmed } : {}),
               });
+            } else if (clearedInFlightUnconfirmed) {
+              syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
             }
           }
           if (stale) return;
@@ -2076,8 +2338,8 @@ function Thread({
         }
 
         // Clear persisted draft once confirmed committed, unless the person has already begun composing a new message
-        // or still has paused drafts/mid-turn quote (in which case re-sync remaining paused[]/quote so already-sent text is cleared).
-        clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
+        // or still has paused drafts/mid-turn quote (in which case re-sync remaining paused[]/quote without unconfirmed).
+        syncSettledStorage(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
 
         // Drop only if a different workspace is now active.
         if (shopIdRef.current !== shopId) return;

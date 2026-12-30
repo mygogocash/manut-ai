@@ -30,7 +30,9 @@ import { coordinateStreamStop, generateRequestId, REQUEST_ID_RE, STOP_GRACE_MS }
 import type { CloudClient, CloudWorkspace } from "./client";
 import {
   clearCompanionDrafts,
+  COMPANION_DRAFT_MAX_KNOWN_IDS,
   COMPANION_SIGN_OUT_EVENT,
+  hasSavedUnconfirmedSend,
   purgeOtherPersonCompanionDrafts,
   readCompanionDraft,
   sanitizeModelName,
@@ -38,6 +40,7 @@ import {
   type CompanionDraft,
   type CompanionDraftScope,
   type CompanionPausedDraft,
+  type CompanionUnconfirmedSend,
 } from "./companion";
 import { briefsOf, threadWithBriefs, type Brief } from "./brief";
 import { givenMemberName, isGivenMessage, type MessageJob } from "./given";
@@ -637,15 +640,16 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const streamControlRef = useRef<CloudStreamControl | null>(null);
   const inFlightToken = useRef<symbol | null>(null);
   const bufferedSentTextRef = useRef<string | null>(null);
+  const inFlightUnconfirmedRef = useRef<{ key: number; entry: CompanionUnconfirmedSend } | null>(null);
+  const reloadUnconfirmedRef = useRef<CompanionUnconfirmedSend | null>(initialDraft?.unconfirmed ?? null);
+  const reloadUnconfirmedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reloadUnconfirmedInFlightRef = useRef(false);
+  const [reloadUnconfirmedOfflineRetry, setReloadUnconfirmedOfflineRetry] = useState(false);
   const nextTurnKey = useRef(0);
   const live = useRef(true);
   // Which workspace and chat a read was made for: each load starts a new one, so an answer to the previous workspace's or
   // chat's request that finishes last is dropped and never shown or kept under the current ones.
   const reading = useRef(0);
-  const notifyEnded = useCallback(() => {
-    setContinueNotice(null);
-    ended();
-  }, [ended]);
 
   const serializePausedForStorage = useCallback((items: readonly CloudPausedDraft[]): CompanionPausedDraft[] => {
     const out: CompanionPausedDraft[] = [];
@@ -660,44 +664,90 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     return out;
   }, []);
 
+  const activeUnconfirmed = useCallback(
+    (): CompanionUnconfirmedSend | null => inFlightUnconfirmedRef.current?.entry ?? reloadUnconfirmedRef.current,
+    [],
+  );
+
   const syncThreadDraft = useCallback(
     (text: string) => {
       const scope = activeScopeRef.current;
       if (!scope || signedOutRef.current) return;
       const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
       const activeQuote = quoteRef.current?.text;
+      const unconfirmed = activeUnconfirmed();
       const payload: CompanionDraft = {
         text,
         ...(activeQuote ? { quote: activeQuote } : {}),
         ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+        ...(unconfirmed ? { unconfirmed } : {}),
       };
       writeCompanionDraft(scope, payload);
     },
-    [serializePausedForStorage],
+    [activeUnconfirmed, serializePausedForStorage],
   );
 
   const clearOrSyncSettledDraft = useCallback(() => {
     if (signedOutRef.current || draftTextRef.current !== "" || queuedFollowUpRef.current !== null) return;
     const scope = activeScopeRef.current;
     if (!scope) return;
-    if (pausedDraftsRef.current.length === 0 && quoteRef.current === null) {
+    const unconfirmed = activeUnconfirmed();
+    if (pausedDraftsRef.current.length === 0 && quoteRef.current === null && !unconfirmed) {
       clearCompanionDrafts(scope);
     } else {
       syncThreadDraft("");
     }
-  }, [syncThreadDraft]);
+  }, [activeUnconfirmed, syncThreadDraft]);
+
+  const clearReloadUnconfirmedTimer = useCallback(() => {
+    if (reloadUnconfirmedTimerRef.current !== null) {
+      clearTimeout(reloadUnconfirmedTimerRef.current);
+      reloadUnconfirmedTimerRef.current = null;
+    }
+  }, []);
+
+  const dropReloadUnconfirmed = useCallback(
+    (syncStorage: boolean) => {
+      clearReloadUnconfirmedTimer();
+      setReloadUnconfirmedOfflineRetry(false);
+      if (reloadUnconfirmedRef.current === null) return;
+      reloadUnconfirmedRef.current = null;
+      if (syncStorage && !signedOutRef.current) {
+        syncThreadDraft(draftTextRef.current);
+      }
+    },
+    [clearReloadUnconfirmedTimer, syncThreadDraft],
+  );
+
+  const notifyEnded = useCallback(() => {
+    clearReloadUnconfirmedTimer();
+    setReloadUnconfirmedOfflineRetry(false);
+    const hadUnconfirmed = reloadUnconfirmedRef.current !== null || inFlightUnconfirmedRef.current !== null;
+    reloadUnconfirmedRef.current = null;
+    inFlightUnconfirmedRef.current = null;
+    if (hadUnconfirmed && !signedOutRef.current) {
+      syncThreadDraft(draftTextRef.current);
+    }
+    setContinueNotice(null);
+    ended();
+  }, [clearReloadUnconfirmedTimer, ended, syncThreadDraft]);
 
   const persistUnsentDrafts = useCallback(
     (scope: CompanionDraftScope | null) => {
       if (!scope || signedOutRef.current) return;
       const queued = queuedFollowUpRef.current;
       const paused = pausedDraftsRef.current;
+      const unconfirmed = activeUnconfirmed();
       if (bufferedSentTextRef.current !== null && draftTextRef.current === bufferedSentTextRef.current) {
         // A legacy buffered send is already on the wire (outcome unknown) and the person has not edited the box since:
-        // never persist the already-sent text or quote back into sessionStorage on reload, while preserving paused[].
+        // never persist the already-sent text or quote as unsent draft on reload, while preserving paused[] and unconfirmed.
         const serializedPaused = serializePausedForStorage(paused);
-        if (serializedPaused.length > 0) {
-          writeCompanionDraft(scope, { text: "", paused: serializedPaused });
+        if (serializedPaused.length > 0 || unconfirmed) {
+          writeCompanionDraft(scope, {
+            text: "",
+            ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+            ...(unconfirmed ? { unconfirmed } : {}),
+          });
         } else {
           clearCompanionDrafts(scope);
         }
@@ -705,7 +755,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       }
       const currentText = draftTextRef.current;
       const currentQuote = quoteRef.current;
-      if (!queued && paused.length === 0 && currentText === "" && !currentQuote) return;
+      if (!queued && paused.length === 0 && currentText === "" && !currentQuote && !unconfirmed) return;
 
       // When only a single queued message exists (no paused cards), join into `text` ONLY if quotes do not clash
       // and the combined message fits cleanly inside `CLOUD_MESSAGE_MAX`; otherwise persist structured `paused[]` so
@@ -725,6 +775,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           writeCompanionDraft(scope, {
             text: joinedText,
             ...(mergedQuote ? { quote: mergedQuote.text } : {}),
+            ...(unconfirmed ? { unconfirmed } : {}),
           });
           return;
         }
@@ -744,9 +795,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         text: currentText,
         ...(currentQuote ? { quote: currentQuote.text } : {}),
         ...(structuredPaused.length > 0 ? { paused: structuredPaused } : {}),
+        ...(unconfirmed ? { unconfirmed } : {}),
       });
     },
-    [serializePausedForStorage],
+    [activeUnconfirmed, serializePausedForStorage],
   );
 
   const clearDroppedWatch = useCallback(() => {
@@ -770,6 +822,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       reading.current += 1;
       clearCompanionDrafts();
       clearDroppedWatch();
+      clearReloadUnconfirmedTimer();
+      setReloadUnconfirmedOfflineRetry(false);
+      reloadUnconfirmedRef.current = null;
+      inFlightUnconfirmedRef.current = null;
       const ctrl = streamControlRef.current;
       if (ctrl) {
         ctrl.settled = true;
@@ -816,7 +872,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         // Ignore close errors.
       }
     };
-  }, [clearDroppedWatch]);
+  }, [clearDroppedWatch, clearReloadUnconfirmedTimer]);
 
   useEffect(() => {
     live.current = true;
@@ -828,8 +884,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         clearTimeout(droppedRetryTimerRef.current);
         droppedRetryTimerRef.current = null;
       }
+      clearReloadUnconfirmedTimer();
       persistUnsentDrafts(activeScopeRef.current);
       bufferedSentTextRef.current = null;
+      inFlightUnconfirmedRef.current = null;
+      reloadUnconfirmedRef.current = null;
       // Leaving/unmounting MUST NOT call `/v1/web/chat/stop`: abort the client reader and clean up local timers only.
       const ctrl = streamControlRef.current;
       if (ctrl) {
@@ -841,7 +900,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         streamControlRef.current = null;
       }
     };
-  }, [persistUnsentDrafts]);
+  }, [clearReloadUnconfirmedTimer, persistUnsentDrafts]);
 
   const turnWaiting = activeTurn !== null && (activeTurn.phase === "sending" || activeTurn.phase === "thinking");
   const activeTurnKey = activeTurn?.key ?? null;
@@ -925,6 +984,106 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     preserveDraftOrPause(queued, "append");
   }, [preserveDraftOrPause]);
 
+  const restoreUnconfirmedEntry = useCallback(
+    (entry: CompanionUnconfirmedSend) => {
+      if (signedOutRef.current || !live.current) return;
+      clearReloadUnconfirmedTimer();
+      setReloadUnconfirmedOfflineRetry(false);
+      reloadUnconfirmedRef.current = null;
+      const composerEmpty = draftTextRef.current === "" && quoteRef.current === null;
+      if (composerEmpty) {
+        if (entry.text !== "") {
+          draftTextRef.current = entry.text;
+          setRestoreDraft({ seq: ++restoreSeq.current, text: entry.text, force: true });
+        }
+        if (entry.quote) {
+          const restoredQuote = { messageKey: "restored", text: entry.quote };
+          quoteRef.current = restoredQuote;
+          setQuote(restoredQuote);
+        }
+        syncThreadDraft(draftTextRef.current);
+        return;
+      }
+      if (entry.text !== "" || entry.quote) {
+        const restoredQuote = entry.quote ? { messageKey: "restored", text: entry.quote } : null;
+        const nextCard: CloudPausedDraft = {
+          id: ++nextPausedId.current,
+          text: restoredQuote ? formatQuotedMessage(restoredQuote.text, entry.text) : entry.text,
+          rawTyped: entry.text,
+          quote: restoredQuote,
+        };
+        const updated = [nextCard, ...pausedDraftsRef.current];
+        pausedDraftsRef.current = updated;
+        setPausedDrafts(updated);
+      }
+      syncThreadDraft(draftTextRef.current);
+    },
+    [clearReloadUnconfirmedTimer, syncThreadDraft],
+  );
+
+  const runReloadUnconfirmedSecondRead = useCallback(
+    async (mine: number, erased: number, entry: CompanionUnconfirmedSend) => {
+      if (
+        reloadUnconfirmedInFlightRef.current ||
+        signedOutRef.current ||
+        !live.current ||
+        mine !== reading.current ||
+        reloadUnconfirmedRef.current !== entry
+      ) {
+        return;
+      }
+      reloadUnconfirmedInFlightRef.current = true;
+      try {
+        const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
+        if (signedOutRef.current || !live.current || mine !== reading.current || reloadUnconfirmedRef.current !== entry) {
+          return;
+        }
+        if (!read.ok) {
+          if (read.why === "ended") {
+            notifyEnded();
+          } else {
+            setReloadUnconfirmedOfflineRetry(true);
+          }
+          return;
+        }
+        setReloadUnconfirmedOfflineRetry(false);
+        if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
+          dropReloadUnconfirmed(true);
+          if (inFlightToken.current === null && bufferedSentTextRef.current === null) {
+            applyPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
+            keep(read.value.messages, erased);
+          }
+          return;
+        }
+        restoreUnconfirmedEntry(entry);
+      } finally {
+        reloadUnconfirmedInFlightRef.current = false;
+      }
+    },
+    [applyPart, client, dropReloadUnconfirmed, keep, notifyEnded, restoreUnconfirmedEntry, thread, workspace.id],
+  );
+
+  useEffect(() => {
+    if (!reloadUnconfirmedOfflineRetry) return;
+    const retry = () => {
+      const entry = reloadUnconfirmedRef.current;
+      if (!entry) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void runReloadUnconfirmedSecondRead(reading.current, erasedNow(), entry);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") retry();
+    };
+    window.addEventListener("online", retry);
+    window.addEventListener("focus", retry);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("online", retry);
+      window.removeEventListener("focus", retry);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [erasedNow, reloadUnconfirmedOfflineRetry, runReloadUnconfirmedSecondRead]);
+
   const load = useCallback(async () => {
     if (signedOutRef.current) return;
     const mine = ++reading.current;
@@ -935,12 +1094,15 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       prevScope !== null &&
       nextScope !== null &&
       (prevScope.person !== nextScope.person || prevScope.workspace !== nextScope.workspace);
+    clearReloadUnconfirmedTimer();
+    setReloadUnconfirmedOfflineRetry(false);
     if (switchingThread) {
       persistUnsentDrafts(prevScope);
     }
     activeScopeRef.current = nextScope;
     inFlightToken.current = null;
     bufferedSentTextRef.current = null;
+    inFlightUnconfirmedRef.current = null;
     continuingRef.current = null;
     setContinuing(false);
     setContinueNotice(null);
@@ -975,6 +1137,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         rawTyped: p.text,
         quote: p.quote ? { messageKey: "restored", text: p.quote } : null,
       }));
+      reloadUnconfirmedRef.current = restored?.unconfirmed ?? null;
       draftTextRef.current = nextText;
       setRestoreDraft({ seq: ++restoreSeq.current, text: nextText, force: true });
       quoteRef.current = nextQuote;
@@ -991,7 +1154,33 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     }
     applyPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
     keep(read.value.messages, erased);
-  }, [applyPart, clearDroppedWatch, client, workspace.id, workspace.you, thread, notifyEnded, keep, erasedNow, persistUnsentDrafts]);
+    const pendingReload = reloadUnconfirmedRef.current;
+    if (pendingReload !== null && !signedOutRef.current) {
+      if (hasSavedUnconfirmedSend(read.value.messages, pendingReload)) {
+        dropReloadUnconfirmed(true);
+      } else {
+        clearReloadUnconfirmedTimer();
+        reloadUnconfirmedTimerRef.current = setTimeout(() => {
+          reloadUnconfirmedTimerRef.current = null;
+          void runReloadUnconfirmedSecondRead(mine, erased, pendingReload);
+        }, CLOUD_DROPPED_RECONCILE_DELAY_MS);
+      }
+    }
+  }, [
+    applyPart,
+    clearDroppedWatch,
+    clearReloadUnconfirmedTimer,
+    client,
+    dropReloadUnconfirmed,
+    erasedNow,
+    keep,
+    notifyEnded,
+    persistUnsentDrafts,
+    runReloadUnconfirmedSecondRead,
+    thread,
+    workspace.id,
+    workspace.you,
+  ]);
   // oxlint-disable-next-line react/exhaustive-deps
   useEffect(() => void load(), [client, workspace.id, thread]);
 
@@ -1127,12 +1316,12 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   }, [canStream, client, workspace.id, restoreQueuedToComposer]);
 
   const sendStreamReplyRef = useRef<
-    (text: string, options?: { regenerating?: boolean; explicitQuote?: QuotedReply | null; fromComposer?: boolean; rawTypedOverride?: string }) => boolean
+    (text: string, options?: { regenerating?: boolean; explicitQuote?: QuotedReply | null; fromComposer?: boolean; rawTypedOverride?: string; fromQueue?: boolean }) => boolean
   >(() => false);
 
   const sendStreamReply = (
     text: string,
-    options: { regenerating?: boolean; explicitQuote?: QuotedReply | null; fromComposer?: boolean; rawTypedOverride?: string } = {},
+    options: { regenerating?: boolean; explicitQuote?: QuotedReply | null; fromComposer?: boolean; rawTypedOverride?: string; fromQueue?: boolean } = {},
   ): boolean => {
     const currentPart = partRef.current;
     if (signedOutRef.current || currentPart.state !== "ok" || older === "busy") return false;
@@ -1159,7 +1348,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       draftTextRef.current = "";
       quoteRef.current = null;
       setQuote(null);
-      if (activeScopeRef.current && pausedDraftsRef.current.length === 0) clearCompanionDrafts(activeScopeRef.current);
+      syncThreadDraft("");
       return true;
     }
 
@@ -1175,11 +1364,26 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 
     clearDroppedWatch();
     setReplyError(null);
+    const trackUnconfirmed = fromComposer || options.fromQueue === true;
+    if (trackUnconfirmed && (rawTyped !== "" || turnQuote !== null)) {
+      const knownIds = currentPart.value.messages.slice(-COMPANION_DRAFT_MAX_KNOWN_IDS).map((m) => m.id);
+      inFlightUnconfirmedRef.current = {
+        key,
+        entry: {
+          text: rawTyped,
+          ...(turnQuote ? { quote: turnQuote.text } : {}),
+          requestId,
+          knownIds,
+        },
+      };
+    }
     if (fromComposer) {
       draftTextRef.current = "";
       quoteRef.current = null;
       setQuote(null);
       clearOrSyncSettledDraft();
+    } else if (trackUnconfirmed) {
+      syncThreadDraft(draftTextRef.current);
     }
 
     // Strict 2-event ARIA live region: Event 1 (start).
@@ -1260,6 +1464,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           fromComposer: false,
           explicitQuote: queued.quote,
           rawTypedOverride: queued.rawTyped,
+          fromQueue: true,
         });
       });
     };
@@ -1300,10 +1505,22 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         coalescer.flushNow();
         if (streamControlRef.current?.key === key) streamControlRef.current = null;
         if (signedOutRef.current || !live.current || mine !== reading.current) return;
+        let clearedInFlightUnconfirmed = false;
+        if (inFlightUnconfirmedRef.current?.key === key) {
+          inFlightUnconfirmedRef.current = null;
+          clearedInFlightUnconfirmed = true;
+        }
+        const syncSettledStorage = () => {
+          if (draftTextRef.current === "" && queuedFollowUpRef.current === null) {
+            clearOrSyncSettledDraft();
+          } else if (clearedInFlightUnconfirmed && !signedOutRef.current) {
+            syncThreadDraft(draftTextRef.current);
+          }
+        };
 
         const enterUnknownReconcile = () => {
           restoreQueuedToComposer();
-          clearOrSyncSettledDraft();
+          syncSettledStorage();
           const watch: CloudDroppedWatch = {
             key,
             mine,
@@ -1340,7 +1557,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
             return;
           }
           restoreQueuedToComposer();
-          clearOrSyncSettledDraft();
+          syncSettledStorage();
           setActiveTurn((cur) =>
             cur && cur.key === key
               ? { ...cur, phase: "stopped", stopping: false, streamText: streamedRaw, committed: false }
@@ -1376,6 +1593,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         }
 
         // Always replace streamed words with exact saved server messages.
+        syncSettledStorage();
         const trusted = result.thread === thread && result.written.length > 0;
         if (trusted) {
           mergeWritten(result.written);
@@ -1441,13 +1659,29 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const erased = erasedNow();
     setSending(true);
     setReplyError(null);
+    const bufferedKey = ++nextTurnKey.current;
     bufferedSentTextRef.current = text;
+    if (text !== "" || activeQuote !== null) {
+      const knownIds = part.value.messages.slice(-COMPANION_DRAFT_MAX_KNOWN_IDS).map((m) => m.id);
+      inFlightUnconfirmedRef.current = {
+        key: bufferedKey,
+        entry: {
+          text,
+          ...(activeQuote ? { quote: activeQuote.text } : {}),
+          knownIds,
+        },
+      };
+    }
     if (activeScopeRef.current && !signedOutRef.current) {
-      // Remove the dispatched message and quote from sessionStorage while the buffered send is in flight so reloading
-      // mid-answer never restores it as an unsent draft, while preserving surviving paused[] drafts.
+      // Remove the dispatched message and quote from active unsent text while keeping the unconfirmed entry and paused[].
       const serializedPaused = serializePausedForStorage(pausedDraftsRef.current);
-      if (serializedPaused.length > 0) {
-        writeCompanionDraft(activeScopeRef.current, { text: "", paused: serializedPaused });
+      const unconfirmed = activeUnconfirmed();
+      if (serializedPaused.length > 0 || unconfirmed) {
+        writeCompanionDraft(activeScopeRef.current, {
+          text: "",
+          ...(serializedPaused.length > 0 ? { paused: serializedPaused } : {}),
+          ...(unconfirmed ? { unconfirmed } : {}),
+        });
       } else {
         clearCompanionDrafts(activeScopeRef.current);
       }
@@ -1457,6 +1691,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       result = await replyToTask(client, workspace.id, thread, sendText);
     } finally {
       bufferedSentTextRef.current = null;
+      if (inFlightUnconfirmedRef.current?.key === bufferedKey) {
+        inFlightUnconfirmedRef.current = null;
+      }
     }
     if (signedOutRef.current || !live.current || mine !== reading.current) return false;
     if (!result.ok && result.kind === "refused") {
@@ -1477,15 +1714,16 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       setSending(false);
       applyPart({ state: "ok", value: { messages, next: part.value.next } });
       keep(messages, erased);
-      if (activeScopeRef.current && draftTextRef.current === "" && queuedFollowUpRef.current === null && pausedDraftsRef.current.length === 0) {
-        clearCompanionDrafts(activeScopeRef.current);
-      } else if (pausedDraftsRef.current.length > 0 || activeQuote !== null) {
-        syncThreadDraft(draftTextRef.current);
+      if (activeScopeRef.current && !signedOutRef.current) {
+        // Clear `unconfirmed` immediately on commit; Composer clears matching text asynchronously after returning true.
+        const nextText = draftTextRef.current === text ? "" : draftTextRef.current;
+        syncThreadDraft(nextText);
       }
       return true;
     }
     if (!result.ok) setReplyError("unknown");
     if (pausedDraftsRef.current.length > 0 || activeQuote !== null) syncThreadDraft(draftTextRef.current);
+    else if (activeScopeRef.current && !signedOutRef.current) syncThreadDraft("");
     await reconcile(mine, erased);
     if (live.current && mine === reading.current) setSending(false);
     return result.ok;
