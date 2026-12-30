@@ -185,7 +185,17 @@ describe("Nam, customer messages", () => {
     expect(charged).toBeGreaterThan(0);
     expect(agentEvents(exported)).toEqual([
       { type: "turnStarted" },
+      expect.objectContaining({ type: "toolStarted", id: "step:permissions", liveStep: expect.objectContaining({ v: 1, kind: "check_permissions" }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:permissions", update: expect.objectContaining({ status: "completed" }), liveStep: expect.objectContaining({ v: 1, kind: "check_permissions", status: "done" }) }),
+      expect.objectContaining({ type: "toolStarted", id: "step:read_message", liveStep: expect.objectContaining({ v: 1, kind: "read_message", page: "message", refId: messageId, customerMasked: true }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:read_message", update: expect.objectContaining({ status: "completed" }), liveStep: expect.objectContaining({ v: 1, kind: "read_message", status: "done", customerMasked: true }) }),
+      expect.objectContaining({ type: "toolStarted", id: "step:read_facts", liveStep: expect.objectContaining({ v: 1, kind: "read_facts", page: "facts" }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:read_facts", update: expect.objectContaining({ status: "completed" }), liveStep: expect.objectContaining({ v: 1, kind: "read_facts", status: "done" }) }),
+      expect.objectContaining({ type: "toolStarted", id: "step:call_model", liveStep: expect.objectContaining({ v: 1, kind: "call_model" }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:call_model", update: expect.objectContaining({ status: "completed" }), liveStep: expect.objectContaining({ v: 1, kind: "call_model", status: "done", costSatang: charged }) }),
       { type: "spend", tokens: expect.any(Number), model: WORKER_MODEL, costSatang: charged },
+      expect.objectContaining({ type: "toolStarted", id: "step:save_draft", liveStep: expect.objectContaining({ v: 1, kind: "save_draft", page: "draft", customerMasked: true }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:save_draft", update: expect.objectContaining({ status: "completed" }), liveStep: expect.objectContaining({ v: 1, kind: "save_draft", status: "done", customerMasked: true }) }),
       { type: "turnCompleted", status: "completed" },
     ]);
     expect(await indexed(s)).toContain(result.taskId);
@@ -260,6 +270,8 @@ describe("Nam, customer messages", () => {
       reason: "not_connected" })]);
     expect(agentEvents(exported)).toEqual([
       { type: "turnStarted" },
+      expect.objectContaining({ type: "toolStarted", id: "step:permissions", liveStep: expect.objectContaining({ v: 1, kind: "check_permissions" }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:permissions", update: expect.objectContaining({ status: "failed" }), liveStep: expect.objectContaining({ v: 1, kind: "check_permissions", status: "failed", reason: "not_connected" }) }),
       { type: "turnCompleted", status: "failed", error: "not_connected" },
     ]);
     expect((await jobAudit(s)).at(-1)).toMatchObject({ action: "attempt.ended", outcome: "failed",
@@ -362,6 +374,12 @@ describe("Ton, books", () => {
     if (!result.ok) return;
     expect(agentEvents(await taskExport(s, result.taskId))).toEqual([
       { type: "turnStarted" },
+      expect.objectContaining({ type: "toolStarted", id: "step:permissions", liveStep: expect.objectContaining({ v: 1, kind: "check_permissions" }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:permissions", liveStep: expect.objectContaining({ v: 1, kind: "check_permissions", status: "done" }) }),
+      expect.objectContaining({ type: "toolStarted", id: "step:read_payments", liveStep: expect.objectContaining({ v: 1, kind: "read_payments" }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:read_payments", liveStep: expect.objectContaining({ v: 1, kind: "read_payments", status: "done" }) }),
+      expect.objectContaining({ type: "toolStarted", id: "step:save_draft", liveStep: expect.objectContaining({ v: 1, kind: "save_draft" }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:save_draft", liveStep: expect.objectContaining({ v: 1, kind: "save_draft", status: "done" }) }),
       { type: "turnCompleted", status: "completed" },
     ]);
   });
@@ -388,6 +406,10 @@ describe("a job that is not the member's", () => {
       .map((event) => event.event);
     expect(handover).toEqual([
       { type: "turnStarted" },
+      expect.objectContaining({ type: "toolStarted", id: "step:permissions", liveStep: expect.objectContaining({ v: 1, kind: "check_permissions" }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:permissions", liveStep: expect.objectContaining({ v: 1, kind: "check_permissions", status: "done" }) }),
+      expect.objectContaining({ type: "toolStarted", id: "step:handoff", liveStep: expect.objectContaining({ v: 1, kind: "handoff", askedMember: "ton" }) }),
+      expect.objectContaining({ type: "toolUpdated", id: "step:handoff", liveStep: expect.objectContaining({ v: 1, kind: "handoff", status: "done", askedMember: "ton" }) }),
       { type: "handoffNote", from: "nam", to: "ton", job: "daily_summary" },
       { type: "turnCompleted", status: "completed" },
     ]);

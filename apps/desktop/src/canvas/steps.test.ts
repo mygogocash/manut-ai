@@ -194,4 +194,48 @@ describe("planned upcoming steps and replay steps (item 325b)", () => {
       { index: 0, tool: "invoices.list", words: "Found 3 invoices", saw: "Ploy, Mint, Tee", time: "1.0 s", cost: "฿0.10" },
     ]);
   });
+
+  it("enforces fail-closed completion and stepId deduplication on live steps (item 384b)", () => {
+    // Live step with confirmedDone=false NEVER renders done even on a finished job stage.
+    const unconfirmedOnFinished = canvasSteps({
+      stage: "checked",
+      trace: [
+        step("Preparing the draft", {
+          stepId: "a1:step:call_model",
+          result: "running",
+          confirmedDone: false,
+          live: { kind: "call_model", status: "running", customerMasked: false },
+        }),
+      ],
+    });
+    expect(unconfirmedOnFinished).toHaveLength(1);
+    expect(unconfirmedOnFinished[0].state).toBe("stopped");
+
+    // Duplicate stepId rows collapse into one canvas step, keeping confirmed terminal state.
+    const deduped = canvasSteps({
+      stage: "working",
+      trace: [
+        step("Reading confirmed facts", {
+          stepId: "a1:step:read_facts",
+          result: "running",
+          confirmedDone: false,
+          live: { kind: "read_facts", status: "running", customerMasked: false },
+        }),
+        step("3 confirmed facts", {
+          stepId: "a1:step:read_facts",
+          result: "pass",
+          confirmedDone: true,
+          live: { kind: "read_facts", status: "done", customerMasked: false },
+        }),
+        step("Reading confirmed facts", {
+          stepId: "a1:step:read_facts",
+          result: "running",
+          confirmedDone: false,
+          live: { kind: "read_facts", status: "running", customerMasked: false },
+        }),
+      ],
+    });
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]).toMatchObject({ words: "3 confirmed facts", state: "done" });
+  });
 });

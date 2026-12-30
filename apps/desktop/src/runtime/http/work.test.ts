@@ -1,6 +1,7 @@
 // How a task reads as a job, and a run as a member's work (work.ts, view.ts), as apps/api's own jobs list reads them
 // (workers.ts `jobOf`, `endingOf`): the member whose run has the job now, where it stands, and what its timing says.
 import { beforeEach, describe, expect, it } from "vitest";
+import { buildLiveStepEnd, buildLiveStepStart } from "../../../../../packages/agent-events/src/liveSteps";
 import { setLang, t } from "../../i18n";
 import type { ShopAction, ShopAttempt, ShopSnapshot, ShopTask, TeamRoutine } from "./shop";
 import { routineSchedule, memberOf, taskRunning } from "./view";
@@ -307,5 +308,88 @@ describe("activity icon for each registered shop job draft (item 399)", () => {
       ["t-unknown", "msg"],
       ["t-proto", "msg"],
     ]);
+  });
+});
+
+describe("live step contract decoding on Connected jobs (item 384b)", () => {
+  it("folds live worker step events from task.raw.events, deduplicates redeliveries, fails closed on unconfirmed steps, and masks customer words", () => {
+    const startRead = buildLiveStepStart({
+      stepId: "step:read_message",
+      kind: "read_message",
+      title: "Reading customer message",
+      member: "nam",
+      page: "message",
+      refId: "msg-42",
+      customerMasked: true,
+      startedAt: new Date(T - 9_000).toISOString(),
+    });
+    const endRead = buildLiveStepEnd({
+      stepId: "step:read_message",
+      kind: "read_message",
+      status: "done",
+      title: "Read customer message",
+      member: "nam",
+      page: "message",
+      refId: "msg-42",
+      customerMasked: true,
+      endedAt: new Date(T - 8_000).toISOString(),
+    });
+    const startModel = buildLiveStepStart({
+      stepId: "step:call_model",
+      kind: "call_model",
+      title: "Preparing draft for 081-234-5678 ploy@shop.example",
+      member: "nam",
+      startedAt: new Date(T - 7_000).toISOString(),
+    });
+
+    const liveTask = task({
+      attempts: [attempt({ id: "a1", status: "active", outcome: "", finishedAt: null })],
+      raw: {
+        events: [
+          { seq: 1, kind: "agent", at: new Date(T - 9_000).toISOString(), attemptId: "a1", event: startRead },
+          // Redelivered start and end for step:read_message must fold into ONE step.
+          { seq: 2, kind: "agent", at: new Date(T - 9_000).toISOString(), attemptId: "a1", event: startRead },
+          { seq: 3, kind: "agent", at: new Date(T - 8_000).toISOString(), attemptId: "a1", event: endRead },
+          { seq: 4, kind: "agent", at: new Date(T - 8_000).toISOString(), attemptId: "a1", event: endRead },
+          { seq: 5, kind: "agent", at: new Date(T - 7_000).toISOString(), attemptId: "a1", event: startModel },
+        ],
+      },
+    });
+
+    const job = jobOf(snap([liveTask]), "t1");
+    expect(job?.trace).toHaveLength(2);
+    expect(job?.trace[0]).toMatchObject({
+      stepId: "a1:step:read_message",
+      result: "pass",
+      confirmedDone: true,
+      ms: 1_000,
+      live: expect.objectContaining({ kind: "read_message", status: "done", page: "message", refId: "msg-42", customerMasked: true }),
+    });
+    // Unclosed model step stays running with confirmedDone: false and PII masked.
+    expect(job?.trace[1]).toMatchObject({
+      stepId: "a1:step:call_model",
+      result: "running",
+      confirmedDone: false,
+      ms: 7_000,
+      live: expect.objectContaining({ kind: "call_model", status: "running" }),
+    });
+    expect(job?.trace[1]?.found).not.toContain("081-234-5678");
+    expect(job?.trace[1]?.found).not.toContain("ploy@shop.example");
+
+    // Even when the parent attempt ends `done`, an unclosed live step NEVER shows confirmedDone/pass.
+    const endedUnclosed = task({
+      attempts: [attempt({ id: "a1", status: "done", outcome: "done" })],
+      raw: {
+        events: [
+          { seq: 1, kind: "agent", at: new Date(T - 7_000).toISOString(), attemptId: "a1", event: startModel },
+        ],
+      },
+    });
+    const endedJob = jobOf(snap([endedUnclosed]), "t1");
+    expect(endedJob?.trace).toHaveLength(1);
+    expect(endedJob?.trace[0]).toMatchObject({
+      result: "stopped",
+      confirmedDone: false,
+    });
   });
 });

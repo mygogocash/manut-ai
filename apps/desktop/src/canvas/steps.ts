@@ -8,7 +8,7 @@
 // A job that waits for the owner's yes ends with that wait, since the runtime does say so (its stage is `proposed`).
 // Money is integer satang, written by job.ts.
 import { t, type Key } from "../i18n";
-import type { Job, JobStage } from "../runtime/mission";
+import type { Job, JobStage, TraceStep } from "../runtime/mission";
 import { satangText, stepTime, tokensText } from "../pages/job";
 
 /** How a step stands. `waiting` is the owner's yes; `stopped` is a step cut short; `skipped` is a failed step the owner chose to
@@ -56,16 +56,58 @@ const CUT: ReadonlySet<JobStage> = new Set<JobStage>(["cancelled", "paused", "fa
 /** Whether the job has ended, so Stop gives way to Do it again, Something was wrong and Replay. */
 export const jobEnded = (stage: JobStage): boolean => !GOING.has(stage);
 
-function traceStepState(stage: JobStage, result: Job["trace"][number]["result"]): StepState {
-  // A run still marked running on a job that waits for the owner is waiting with it, not working: it wrote the request and
-  // holds its place until the answer, so it is never announced as the current work (CodeRabbit on #527).
+function isLiveTraceStep(step: Pick<TraceStep, "stepId" | "confirmedDone" | "live">): boolean {
+  return step.stepId !== undefined || step.confirmedDone !== undefined || step.live !== undefined;
+}
+
+/** Deduplicates live trace steps sharing a `stepId` (item 384b), keeping first-seen order and merging later updates
+ *  without regressing a confirmed terminal step back to running. Legacy steps without a `stepId` pass through untouched. */
+export function dedupeTraceSteps(trace: readonly TraceStep[]): TraceStep[] {
+  const out: TraceStep[] = [];
+  const indexById = new Map<string, number>();
+  for (const step of trace) {
+    if (!step.stepId) {
+      out.push(step);
+      continue;
+    }
+    const existingIdx = indexById.get(step.stepId);
+    if (existingIdx === undefined) {
+      indexById.set(step.stepId, out.length);
+      out.push(step);
+      continue;
+    }
+    const prev = out[existingIdx];
+    const prevTerminal = prev.confirmedDone === true || prev.result === "fail" || prev.result === "stopped" || prev.result === "skipped";
+    if (prevTerminal) continue;
+    const nextTerminal = step.confirmedDone === true || step.result === "fail" || step.result === "stopped" || step.result === "skipped";
+    if (nextTerminal || step.live?.status === "waiting" || (step.ms >= 0 && prev.ms < 0)) {
+      out[existingIdx] = { ...prev, ...step };
+    }
+  }
+  return out;
+}
+
+function traceStepState(stage: JobStage, step: Pick<TraceStep, "result" | "stepId" | "confirmedDone" | "live">): StepState {
+  if (step.live?.status === "waiting") return "waiting";
+  if (step.result === "fail") return "failed";
+  if (step.result === "stopped") return "stopped";
+  if (step.result === "skipped") return "skipped";
+  // Live service steps (item 384b) fail closed: a step NEVER shows done unless the service explicitly confirmed it.
+  if (isLiveTraceStep(step)) {
+    if (step.result === "pass" && step.confirmedDone === true) return "done";
+    if (stage === "proposed") return "waiting";
+    if (CUT.has(stage) || jobEnded(stage)) return "stopped";
+    return "current";
+  }
+  // Legacy / Practice trace steps: a run still marked running on a job that waits for the owner is waiting with it, not
+  // working: it wrote the request and holds its place until the answer (CodeRabbit on #527).
   const running: StepState = CUT.has(stage) ? "stopped" : stage === "proposed" ? "waiting" : jobEnded(stage) ? "done" : "current";
-  return result === "fail" ? "failed" : result === "stopped" ? "stopped" : result === "skipped" ? "skipped" : result === "running" ? running : "done";
+  return step.result === "running" ? running : "done";
 }
 
 export function canvasSteps(job: Pick<Job, "stage" | "trace" | "plannedSteps">): CanvasStep[] {
-  const steps = job.trace.map((s): CanvasStep => {
-    const state = traceStepState(job.stage, s.result);
+  const steps = dedupeTraceSteps(job.trace).map((s): CanvasStep => {
+    const state = traceStepState(job.stage, s);
     return { words: s.found, state, time: stepTime(s.ms), cost: s.costSatang === null ? null : satangText(s.costSatang), slow: state === "current" && s.ms >= SLOW_MS };
   });
   if (job.stage === "proposed") steps.push({ words: t("canvas.askStep"), state: "waiting", time: null, cost: null, slow: false });
@@ -90,10 +132,10 @@ export function canvasSteps(job: Pick<Job, "stage" | "trace" | "plannedSteps">):
 /** The executed trace steps of a job, in order, for step-by-step Replay scrubbing (item 325b). Planned steps that never
  *  ran are left out so every slider position corresponds to a real step the member took. */
 export function replaySteps(job: Pick<Job, "stage" | "trace">): ReplayStep[] {
-  return job.trace.map((s) => ({
+  return dedupeTraceSteps(job.trace).map((s) => ({
     tool: s.tool,
     words: s.found,
-    state: traceStepState(job.stage, s.result),
+    state: traceStepState(job.stage, s),
     time: stepTime(s.ms),
     cost: s.costSatang === null ? null : satangText(s.costSatang),
     tokens: s.tokens === null ? null : tokensText(s.tokens),
@@ -156,9 +198,10 @@ export interface PreservedStepEvidence {
 
 export function preservedStepEvidence(job: Pick<Job, "stage" | "trace">): PreservedStepEvidence[] {
   const out: PreservedStepEvidence[] = [];
-  for (let i = 0; i < job.trace.length; i++) {
-    const s = job.trace[i];
-    const state = traceStepState(job.stage, s.result);
+  const trace = dedupeTraceSteps(job.trace);
+  for (let i = 0; i < trace.length; i++) {
+    const s = trace[i];
+    const state = traceStepState(job.stage, s);
     if (state === "failed" || state === "stopped" || state === "current") break;
     if (state !== "done") continue;
     out.push({

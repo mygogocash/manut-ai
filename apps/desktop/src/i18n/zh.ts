@@ -86,6 +86,7 @@ import { later } from "./zh/later";
 import { linkcode } from "./zh/linkcode";
 import { list } from "./zh/list";
 import { live } from "./zh/live";
+import { livestep } from "./zh/livestep";
 import { lk } from "./zh/lk";
 import { local } from "./zh/local";
 import { look } from "./zh/look";
@@ -302,6 +303,7 @@ export const zh: Record<Key, string> = {
   ...linkcode,
   ...list,
   ...live,
+  ...livestep,
   ...lk,
   ...local,
   ...look,
