@@ -139,7 +139,7 @@ export function safeFormatTime(
   now: number,
   formatTime: (clampedMs: number) => string,
 ): string | null {
-  if (!Number.isFinite(ms) || ms <= 0 || !Number.isFinite(now)) return null;
+  if (!Number.isFinite(ms) || ms <= 0 || !Number.isFinite(now) || now <= 0) return null;
   const clamped = ms > now ? now : ms;
   try {
     const formatted = formatTime(clamped);
@@ -491,9 +491,11 @@ export function phoneTeamRows(input: PhoneTeamInput): PhoneTeamRow[] {
 export interface PhoneNeedsSurfaceData {
   readonly items: readonly PhoneNeedsItem[];
   readonly total: number;
+  /** Count shown on "See all N" (0 hides the link). Matches the exact number of asks reachable at the link target. */
+  readonly seeAllCount: number;
 }
 
-/** Builds oldest-first waiting items for the Home Needs a yes surface (capped at `HOME_NEEDS_MAX`). */
+/** Builds oldest-first waiting items for the Home Needs a yes surface (capped at `HOME_NEEDS_MAX`), reserving a slot for cloud asks whenever any wait. */
 export function phoneNeedsItems(input: {
   readonly chats: readonly PhoneChat[];
   readonly cloudNeeds?: { readonly count: number; readonly title: string } | null;
@@ -503,7 +505,7 @@ export function phoneNeedsItems(input: {
 }): PhoneNeedsSurfaceData {
   // Sort defensively newest-first so `waitingChats` consistently returns oldest-first.
   const waiting = waitingChats(input.chats.toSorted((a, b) => b.row.updatedAt - a.row.updatedAt));
-  const items: PhoneNeedsItem[] = waiting.map((chat) => {
+  const macItems: PhoneNeedsItem[] = waiting.map((chat) => {
     const member = chatMemberId(chat.row.chat);
     return {
       id: `mac:${chat.host}:${chat.row.chat}`,
@@ -515,8 +517,9 @@ export function phoneNeedsItems(input: {
     };
   });
   const cloudCount = input.cloudNeeds?.count ?? 0;
+  const total = waiting.length + cloudCount;
   if (cloudCount > 0) {
-    items.push({
+    const cloudItem: PhoneNeedsItem = {
       id: "cloud:needs",
       title: safeLine(input.cloudNeeds!.title) || input.words.needs.waitingLine,
       face: "manut",
@@ -524,12 +527,25 @@ export function phoneNeedsItems(input: {
       time: null,
       ...(cloudCount > 1 ? { count: cloudCount } : {}),
       go: { kind: "manut" },
-    });
+    };
+    const visibleMac = macItems.slice(0, Math.max(0, HOME_NEEDS_MAX - 1));
+    const items = [...visibleMac, cloudItem];
+    // Never send a mixed Mac+cloud count to Mac-only NeedsPage: when both wait, "See all M" only appears if Mac asks
+    // exceed the visible Mac slots (matching what NeedsPage displays), while `cloud:needs` opens the cloud asks directly.
+    const seeAllCount =
+      macItems.length > 0
+        ? macItems.length > visibleMac.length
+          ? macItems.length
+          : 0
+        : cloudCount > HOME_NEEDS_MAX
+          ? cloudCount
+          : 0;
+    return { items, total, seeAllCount };
   }
-  const total = waiting.length + cloudCount;
   return {
-    items: items.slice(0, HOME_NEEDS_MAX),
+    items: macItems.slice(0, HOME_NEEDS_MAX),
     total,
+    seeAllCount: macItems.length > HOME_NEEDS_MAX ? macItems.length : 0,
   };
 }
 

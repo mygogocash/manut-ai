@@ -34,6 +34,7 @@ import {
   type ShellWords,
 } from "../src/shell";
 import { PhoneHome } from "../src/screens/home/PhoneHome";
+import { HomeNeedsList } from "../src/screens/home/TeamChatList";
 import { phoneStrings, phoneWords } from "./words";
 
 const s = phoneStrings();
@@ -698,5 +699,184 @@ describe("PhoneHome + MobileShell integration (item 387a Part 1)", () => {
     expect(screen.getByText(f["phone.homeAsk"])).toBeTruthy();
     expect(screen.getByTestId("home-clear").textContent).toBe(f["phone.allClear"]);
     expect(screen.queryByTestId("phone-home-team")).toBeNull();
+  });
+
+  it("reserves a visible slot for cloud:needs and never sends mixed Mac+cloud counts to Mac-only NeedsPage ((1,3), (2,2), (3,1)) (R2 HIGH)", () => {
+    // (1 Mac, 3 cloud): Card 1 has Mac ask, HomeNeedsList has cloud:needs (badge 3) opening cloud.open(), no misleading "See all 4".
+    const openCloud13 = vi.fn();
+    const go13 = vi.fn();
+    const m13 = machinesOf(view({ chats: [row("nam", "needs_you", 10, "Mac ask 1")] }));
+    const r13 = render(
+      <MobileHostProvider host={{ YourMac: () => null }}>
+        <PhoneHome
+          s={s}
+          words={f}
+          machines={m13}
+          chats={chatsOf(m13)}
+          multi={false}
+          settled
+          now={NOW}
+          go={go13}
+          cloudNeeds={{ count: 3, title: "Cloud ask 1", open: openCloud13 }}
+          brief={null}
+        />
+      </MobileHostProvider>,
+    );
+    expect(screen.queryByTestId("phone-needs-see-all")).toBeNull();
+    const cloudRow13 = within(screen.getByTestId("phone-needs-surface")).getByTestId("phone-needs-row");
+    expect(cloudRow13.getAttribute("data-needs-id")).toBe("cloud:needs");
+    expect(within(cloudRow13).getByTestId("phone-needs-row-count").textContent).toBe("3");
+    fireEvent.click(cloudRow13);
+    expect(openCloud13).toHaveBeenCalledTimes(1);
+    expect(go13).not.toHaveBeenCalled();
+    r13.unmount();
+
+    // (2 Mac, 2 cloud): both Mac asks visible (Card 1 + row 1), cloud:needs visible (row 2, badge 2), no misleading "See all 4".
+    const openCloud22 = vi.fn();
+    const m22 = machinesOf(
+      view({ chats: [row("nam", "needs_you", 20, "Mac ask 1"), row("pim", "needs_you", 10, "Mac ask 2")] }),
+    );
+    const r22 = render(
+      <MobileHostProvider host={{ YourMac: () => null }}>
+        <PhoneHome
+          s={s}
+          words={f}
+          machines={m22}
+          chats={chatsOf(m22)}
+          multi={false}
+          settled
+          now={NOW}
+          go={vi.fn()}
+          cloudNeeds={{ count: 2, title: "Cloud ask 1", open: openCloud22 }}
+          brief={null}
+        />
+      </MobileHostProvider>,
+    );
+    expect(screen.queryByTestId("phone-needs-see-all")).toBeNull();
+    const rows22 = within(screen.getByTestId("phone-needs-surface")).getAllByTestId("phone-needs-row");
+    expect(rows22.map((el) => el.getAttribute("data-needs-id"))).toEqual(["mac:mac0:pim", "cloud:needs"]);
+    fireEvent.click(rows22[1]!);
+    expect(openCloud22).toHaveBeenCalledTimes(1);
+    r22.unmount();
+
+    // (3 Mac, 1 cloud): reserves slot 3 for cloud:needs AND shows "See all 3" (the exact Mac count matching NeedsPage).
+    const openCloud31 = vi.fn();
+    const go31 = vi.fn();
+    const m31 = machinesOf(
+      view({
+        chats: [
+          row("kit", "needs_you", 30, "Mac ask 1"),
+          row("pim", "needs_you", 20, "Mac ask 2"),
+          row("nam", "needs_you", 10, "Mac ask 3"),
+        ],
+      }),
+    );
+    render(
+      <MobileHostProvider host={{ YourMac: () => null }}>
+        <PhoneHome
+          s={s}
+          words={f}
+          machines={m31}
+          chats={chatsOf(m31)}
+          multi={false}
+          settled
+          now={NOW}
+          go={go31}
+          cloudNeeds={{ count: 1, title: "Cloud ask 1", open: openCloud31 }}
+          brief={null}
+        />
+      </MobileHostProvider>,
+    );
+    const rows31 = within(screen.getByTestId("phone-needs-surface")).getAllByTestId("phone-needs-row");
+    expect(rows31.map((el) => el.getAttribute("data-needs-id"))).toEqual(["mac:mac0:pim", "cloud:needs"]);
+    const seeAll31 = screen.getByTestId("phone-needs-see-all");
+    expect(seeAll31.textContent).toBe("See all 3");
+    fireEvent.click(seeAll31);
+    expect(go31).toHaveBeenCalledWith({ kind: "needs" }, true);
+    fireEvent.click(rows31[1]!);
+    expect(openCloud31).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers focus cleanly when HomeNeedsList unmounts (2 -> 1), TeamChatList unmounts (1 -> 0), or See all disappears (4 -> 3) (R2 MEDIUM + LOW)", () => {
+    const renderHome = (m: Machines) => (
+      <MobileHostProvider host={{ YourMac: () => null }}>
+        <PhoneHome s={s} words={f} machines={m} chats={chatsOf(m)} multi={false} settled now={NOW} go={vi.fn()} brief={null} />
+      </MobileHostProvider>
+    );
+
+    // 1. Waiting asks drop 2 -> 1 (HomeNeedsList unmounts while focused on follow-up row): focus moves to phone-home-needs, never body.
+    const twoAsks = machinesOf(
+      view({ chats: [row("nam", "needs_you", 20, "Ask 1"), row("pim", "needs_you", 10, "Ask 2")] }),
+    );
+    const oneAsk = machinesOf(view({ chats: [row("nam", "needs_you", 20, "Ask 1")] }));
+    const rNeeds = render(renderHome(twoAsks));
+    const followRow = within(screen.getByTestId("phone-needs-surface")).getByTestId("phone-needs-row");
+    followRow.focus();
+    expect(document.activeElement).toBe(followRow);
+    rNeeds.rerender(renderHome(oneAsk));
+    expect(screen.queryByTestId("phone-needs-surface")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("phone-home-needs"));
+    rNeeds.unmount();
+
+    // 2. TeamChatList unmounts (1 -> 0 while focused on the lone team row): focus moves to home-greeting, never body.
+    const oneMember = machinesOf(view({ chats: [row("nam", "working", 2, "Task A")] }));
+    const noMembers = machinesOf(view({ chats: [] }));
+    const rTeam = render(renderHome(oneMember));
+    const namRow = screen.getByTestId("phone-team-row-nam");
+    namRow.focus();
+    expect(document.activeElement).toBe(namRow);
+    rTeam.rerender(renderHome(noMembers));
+    expect(screen.queryByTestId("phone-home-team")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("home-greeting"));
+    rTeam.unmount();
+
+    // 3. "See all 4" disappears (4 -> 3 while focused on See all): focus moves to Needs section heading, NOT row 0.
+    const fourAsks = machinesOf(
+      view({
+        chats: [
+          row("kit", "needs_you", 40, "Ask 1"),
+          row("pim", "needs_you", 30, "Ask 2"),
+          row("nam", "needs_you", 20, "Ask 3"),
+          row("ton", "needs_you", 10, "Ask 4"),
+        ],
+      }),
+    );
+    const threeAsks = machinesOf(
+      view({
+        chats: [
+          row("kit", "needs_you", 40, "Ask 1"),
+          row("pim", "needs_you", 30, "Ask 2"),
+          row("nam", "needs_you", 20, "Ask 3"),
+        ],
+      }),
+    );
+    const rSeeAll = render(renderHome(fourAsks));
+    const seeAllBtn = screen.getByTestId("phone-needs-see-all");
+    seeAllBtn.focus();
+    expect(document.activeElement).toBe(seeAllBtn);
+    rSeeAll.rerender(renderHome(threeAsks));
+    expect(screen.queryByTestId("phone-needs-see-all")).toBeNull();
+    const needsHeading = within(screen.getByTestId("phone-needs-surface")).getByRole("heading", { name: "Needs a yes" });
+    expect(document.activeElement).toBe(needsHeading);
+  });
+
+  it("guards now <= 0 in safeFormatTime and never renders literal 0 for item.count = 0 in HomeNeedsList (R2 LOW)", () => {
+    expect(safeFormatTime(NOW - 60_000, 0, () => "should-not-run")).toBeNull();
+    expect(safeFormatTime(NOW - 60_000, -1000, () => "should-not-run")).toBeNull();
+
+    render(
+      <HomeNeedsList
+        items={[
+          { id: "mac:0:a", title: "First", face: "manut", who: "Manut", time: null, go: { kind: "manut" } },
+          { id: "cloud:needs", title: "Second", face: "manut", who: "Manut", time: null, count: 0, go: { kind: "manut" } },
+        ]}
+        total={2}
+        words={TEAM_HOME_WORDS.en}
+        open={vi.fn()}
+      />,
+    );
+    const rowEl = screen.getByTestId("phone-needs-row");
+    expect(within(rowEl).queryByTestId("phone-needs-row-count")).toBeNull();
+    expect(rowEl.textContent).not.toContain("0");
   });
 });
