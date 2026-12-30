@@ -3,11 +3,15 @@
 // - Page kinds & source attribution (item 384c): binds strictly to worker-reported `TraceStep.live.page` and
 //   `TraceStep.live.sources` (never guessed by the screen).
 // - Member-to-member asks (item 385c): extracts open peer-ask steps (`live.askedMember` / `ask_member`) with two faces.
-// - What they just found: colleague-style headline from real runtime data only (never fabricated), with true stopped words.
+// - What they just found: colleague-style headline from real runtime data only (never fabricated), with true stopped words
+//   and no verbatim repetition of the page card or visible step rows.
 // - Step deduplication: ensures one known step always renders as one step row, collapsing consecutive identical reports.
-// - True words for messages typed while a member works: distinguishes the live service ("after this job") from Practice ("next").
+// - Defense-in-depth secret masking via `@manut/mask-secrets` on every free-text field rendered by the desk.
+// - True words for messages typed while a member works: distinguishes live service ("after this job" / separate chat
+//   to `askWho`, never fabricating a read receipt) from Practice ("next", advancing to "read" ONLY on completed stages).
 //
 // Deliberately imports `dedupeTraceSteps` read-only from `steps.ts` so Lane A's live-steps contract stays untouched.
+import { maskSecrets } from "@manut/mask-secrets";
 import type { Job, JobRow, JobStage, TraceLiveMeta, TraceStep } from "../runtime/mission";
 import { dedupeTraceSteps, type CanvasStep } from "./steps";
 import { deskText, type DeskKey } from "./deskCopy";
@@ -16,6 +20,7 @@ export type LiveStepPageKind = NonNullable<TraceLiveMeta["page"]>;
 export type LiveStepSourceRef = NonNullable<TraceLiveMeta["sources"]>[number];
 
 export type DeskPageMode = "live" | "lookback" | "waiting" | "done" | "stopped";
+export type DeskPageSourceKind = "saw" | "draft" | "summary" | "goal" | "step";
 
 export interface DeskPageLine {
   readonly index: number;
@@ -47,17 +52,17 @@ export interface DeskPageView {
   readonly mode: DeskPageMode;
   /** True only while the member is actively working and we are viewing live state (never when stopped or looking back). */
   readonly busy: boolean;
-  /** Heading label above the page card (step name, draft label, or lookback indicator). */
+  /** Heading label above the page card (step lookback, draft status, or member watching). */
   readonly heading: string;
+  /** Which field populated `content`, so JobView never repeats the same goal or summary twice below the card. */
+  readonly contentKind: DeskPageSourceKind;
   /** Worker-reported page kind (message, facts, payments, draft, made, approval, member_ask), or null when legacy/unreported. */
   readonly pageKind: LiveStepPageKind | null;
   /** Localized badge label for `pageKind`, or null when unreported. */
   readonly pageKindLabel: string | null;
   /** True when the worker marked this step as customer-masked so privacy stays visible. */
   readonly customerMasked: boolean;
-  /** Optional subtitle naming the active step tool or source when looking at a trace step. */
-  readonly source: string | null;
-  /** The actual text in hand (step snapshot `saw`, draft being written, summary, or goal). Never fabricated. */
+  /** The masked text in hand (step snapshot `saw`, draft, summary, or goal). Never fabricated; raw tool IDs stay under the hood. */
   readonly content: string;
   /** Lines of `content`, with `marked: true` ONLY for lines explicitly named in worker-reported `sources[].lineIds`. */
   readonly lines: readonly DeskPageLine[];
@@ -70,12 +75,12 @@ export interface DeskPageView {
 }
 
 export interface DeskHeadlineView {
-  /** Colleague-style finding line shown under the page in hand. */
-  readonly text: string;
+  /** Colleague-style finding line shown under the page in hand, or null when all real info is already shown once. */
+  readonly text: string | null;
   /** True when the job is stopped and nothing looks busy. */
   readonly stopped: boolean;
-  /** True when the single known step already carries the exact same text as the headline (so UI avoids duplicating rows). */
-  readonly matchesSingleStep: boolean;
+  /** True when the headline came directly from `job.summary`, so JobView avoids rendering a second copy below Steps. */
+  readonly usesSummary: boolean;
 }
 
 export interface DeduplicatedStep {
@@ -100,9 +105,11 @@ export interface DeskMemberAsk {
 }
 
 const WORKING_STAGES: ReadonlySet<JobStage> = new Set<JobStage>(["working", "approved"]);
+const COMPLETED_STAGES: ReadonlySet<JobStage> = new Set<JobStage>(["sent", "checked", "drafted"]);
 const ENDED_STAGES: ReadonlySet<JobStage> = new Set<JobStage>(["sent", "checked", "drafted", "cancelled", "failed", "unconfirmed", "partly"]);
 
 export const isDeskWorking = (stage: JobStage): boolean => WORKING_STAGES.has(stage);
+export const isDeskCompleted = (stage: JobStage): boolean => COMPLETED_STAGES.has(stage);
 export const isDeskEnded = (stage: JobStage): boolean => ENDED_STAGES.has(stage);
 
 const PAGE_KIND_KEY: Record<LiveStepPageKind, DeskKey> = {
@@ -117,6 +124,12 @@ const PAGE_KIND_KEY: Record<LiveStepPageKind, DeskKey> = {
 
 export function deskPageKindLabel(kind: LiveStepPageKind): string {
   return deskText(PAGE_KIND_KEY[kind]);
+}
+
+/** Masks secrets and trims untrusted or runtime-supplied text before rendering on the auto-opened desk. */
+export function cleanDeskText(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return maskSecrets(raw).trim();
 }
 
 /** Collapses exact duplicate step rows when a runtime reports the same step twice, while preserving original indices
@@ -247,30 +260,37 @@ function toSourceChips(sources: readonly LiveStepSourceRef[], pages: readonly De
 }
 
 /** Derives the "Page in hand" shown first on the member's desk from real runtime data only.
- *  When `lookbackIndex` points to a trace step, shows that step's page (`saw` or `found`) with `mode: "lookback"`
- *  so "Back to now" returns to the live view. Source line marks come strictly from worker-reported `live.sources`. */
-export function deskPageInHand(job: Job, who: string, lookbackIndex: number | null): DeskPageView {
-  const name = who || job.bot;
+ *  When `lookbackIndex` points to a trace step, shows that step's masked page (`saw` or `found`) with `mode: "lookback"`,
+ *  uses `lookbackDisplayNumber` (visible 1-based step number after deduplication) when supplied, and marks source lines
+ *  strictly from worker-reported `live.sources`. Raw technical `step.tool` IDs stay strictly inside Under the hood. */
+export function deskPageInHand(
+  job: Job,
+  who: string,
+  lookbackIndex: number | null,
+  lookbackDisplayNumber?: number,
+): DeskPageView {
+  const name = cleanDeskText(who) || cleanDeskText(job.bot);
   const trace = dedupeTraceSteps(job.trace);
   const pages = deskJobPages({ trace });
 
   if (lookbackIndex !== null && lookbackIndex >= 0 && lookbackIndex < trace.length) {
     const step = trace[lookbackIndex];
-    const snapshot = step.saw?.trim();
+    const snapshot = cleanDeskText(step.saw);
     const pageKind = step.live?.page ?? null;
     // Include job-wide source refs that reference this step's pageKind so looking back at "message" or "facts"
     // after the draft step finishes shows the exact lines the draft step reported using (item 384c, rule 5).
     const rawSources = collectRawSources(trace, lookbackIndex, true);
     const matchingSources = pageKind ? rawSources.filter((s) => s.kind === pageKind) : collectRawSources(trace, lookbackIndex, false);
-    const content = snapshot || step.found;
+    const content = snapshot || cleanDeskText(step.found);
+    const displayNum = lookbackDisplayNumber ?? lookbackIndex + 1;
     return {
       mode: "lookback",
       busy: false,
-      heading: deskText("desk.page.lookback", { n: lookbackIndex + 1 }),
+      heading: deskText("desk.page.lookback", { n: displayNum }),
+      contentKind: snapshot ? "saw" : "step",
       pageKind,
       pageKindLabel: pageKind ? deskPageKindLabel(pageKind) : null,
       customerMasked: step.live?.customerMasked === true,
-      source: step.tool || null,
       content,
       lines: deskPageLines(content, matchingSources, pageKind),
       sources: toSourceChips(matchingSources, pages),
@@ -293,17 +313,23 @@ export function deskPageInHand(job: Job, who: string, lookbackIndex: number | nu
   const allSources = collectRawSources(trace, activeStepIdx >= 0 ? activeStepIdx : null, true);
   const activeMasked = activeStep?.live?.customerMasked === true || trace.some((s) => s.live?.customerMasked === true);
 
+  const sawText = cleanDeskText(latestWithSaw?.saw);
+  const draftText = cleanDeskText(job.draft);
+  const summaryText = cleanDeskText(job.summary);
+  const goalText = cleanDeskText(job.goal);
+
   if (job.stage === "cancelled") {
-    const content = latestWithSaw?.saw?.trim() || job.draft?.trim() || job.summary?.trim() || job.goal;
-    const pageKind = activeStep?.live?.page ?? (job.draft?.trim() ? "draft" : null);
+    const contentKind: DeskPageSourceKind = sawText ? "saw" : draftText ? "draft" : goalText ? "goal" : "summary";
+    const content = sawText || draftText || goalText || summaryText;
+    const pageKind = activeStep?.live?.page ?? (contentKind === "draft" ? "draft" : null);
     return {
       mode: "stopped",
       busy: false,
-      heading: job.unsent ? deskText("desk.finding.stoppedUnsent") : deskText("desk.finding.stopped"),
+      heading: deskText("desk.page.stopped"),
+      contentKind,
       pageKind,
       pageKindLabel: pageKind ? deskPageKindLabel(pageKind) : null,
       customerMasked: activeMasked,
-      source: latestWithSaw?.tool ?? latestTrace?.tool ?? null,
       content,
       lines: deskPageLines(content, allSources, pageKind),
       sources: toSourceChips(allSources, pages),
@@ -313,21 +339,23 @@ export function deskPageInHand(job: Job, who: string, lookbackIndex: number | nu
   }
 
   if (isDeskWorking(job.stage)) {
-    const content = latestWithSaw?.saw?.trim() || job.draft?.trim() || job.summary?.trim() || job.goal;
-    const pageKind = activeStep?.live?.page ?? (job.draft?.trim() ? "draft" : null);
-    const heading = latestWithSaw
-      ? deskText("desk.page.inHand", { who: name })
-      : job.draft?.trim()
-        ? deskText("desk.page.draft")
+    // Prefer a real step snapshot or draft in hand; otherwise show the request in hand so `job.summary` can serve as
+    // the distinct colleague-style finding headline directly beneath without repeating any paragraph twice.
+    const contentKind: DeskPageSourceKind = sawText ? "saw" : draftText ? "draft" : goalText ? "goal" : "summary";
+    const content = sawText || draftText || goalText || summaryText;
+    const pageKind = activeStep?.live?.page ?? (contentKind === "draft" ? "draft" : null);
+    const heading =
+      contentKind === "draft"
+        ? deskText("desk.page.draftWriting")
         : deskText("desk.page.inHand", { who: name });
     return {
       mode: "live",
       busy: true,
       heading,
+      contentKind,
       pageKind,
       pageKindLabel: pageKind ? deskPageKindLabel(pageKind) : null,
       customerMasked: activeMasked,
-      source: latestWithSaw?.tool ?? latestTrace?.tool ?? null,
       content,
       lines: deskPageLines(content, allSources, pageKind),
       sources: toSourceChips(allSources, pages),
@@ -337,17 +365,17 @@ export function deskPageInHand(job: Job, who: string, lookbackIndex: number | nu
   }
 
   if (job.stage === "proposed") {
-    const hasDraft = Boolean(job.draft?.trim());
-    const content = job.draft?.trim() || latestWithSaw?.saw?.trim() || job.summary?.trim() || job.goal;
-    const pageKind: LiveStepPageKind | null = hasDraft ? "draft" : (activeStep?.live?.page ?? null);
+    const contentKind: DeskPageSourceKind = draftText ? "draft" : sawText ? "saw" : goalText ? "goal" : "summary";
+    const content = draftText || sawText || goalText || summaryText;
+    const pageKind: LiveStepPageKind | null = contentKind === "draft" ? "draft" : (activeStep?.live?.page ?? null);
     return {
       mode: "waiting",
       busy: false,
-      heading: hasDraft ? deskText("desk.page.draft") : deskText("desk.finding.waiting", { who: name }),
+      heading: draftText ? deskText("desk.page.draftReady") : deskText("desk.finding.waiting", { who: name }),
+      contentKind,
       pageKind,
       pageKindLabel: pageKind ? deskPageKindLabel(pageKind) : null,
       customerMasked: activeMasked,
-      source: latestWithSaw?.tool ?? null,
       content,
       lines: deskPageLines(content, allSources, pageKind),
       sources: toSourceChips(allSources, pages),
@@ -356,18 +384,24 @@ export function deskPageInHand(job: Job, who: string, lookbackIndex: number | nu
     };
   }
 
-  // Ended or paused: lead with the draft if written, else the latest step snapshot, else the summary or goal.
-  const hasDraft = Boolean(job.draft?.trim());
-  const content = job.draft?.trim() || latestWithSaw?.saw?.trim() || job.summary?.trim() || job.goal;
-  const pageKind: LiveStepPageKind | null = hasDraft ? "draft" : (activeStep?.live?.page ?? null);
+  // Ended or paused: lead with the draft if written, else the latest step snapshot, else the request in hand.
+  const contentKind: DeskPageSourceKind = draftText ? "draft" : sawText ? "saw" : goalText ? "goal" : "summary";
+  const content = draftText || sawText || goalText || summaryText;
+  const pageKind: LiveStepPageKind | null = contentKind === "draft" ? "draft" : (activeStep?.live?.page ?? null);
+  const heading =
+    contentKind === "draft"
+      ? deskText("desk.page.draftReady")
+      : contentKind === "summary"
+        ? deskText("desk.page.summary")
+        : deskText("desk.page.goal");
   return {
     mode: "done",
     busy: false,
-    heading: hasDraft ? deskText("desk.page.draft") : deskText("desk.page.goal"),
+    heading,
+    contentKind,
     pageKind,
     pageKindLabel: pageKind ? deskPageKindLabel(pageKind) : null,
     customerMasked: activeMasked,
-    source: hasDraft ? null : (latestWithSaw?.tool ?? null),
     content,
     lines: deskPageLines(content, allSources, pageKind),
     sources: toSourceChips(allSources, pages),
@@ -395,13 +429,15 @@ export function deskMemberAsks(job: Pick<Job, "bot" | "stage" | "trace">): DeskM
     else if (live.status === "waiting") status = "waiting";
     else status = "working";
 
+    const foundText = cleanDeskText(step.found);
+    const sawText = cleanDeskText(step.saw);
     out.push({
       id: step.stepId ?? `member-ask-${i}`,
       stepIndex: i,
       fromMember: live.member || job.bot,
       toMember: live.askedMember,
-      summary: step.found,
-      detail: step.saw?.trim() || step.found,
+      summary: foundText,
+      detail: sawText || foundText,
       status,
       mailMessageId: live.mailMessageId ?? null,
       customerMasked: live.customerMasked === true,
@@ -411,64 +447,103 @@ export function deskMemberAsks(job: Pick<Job, "bot" | "stage" | "trace">): DeskM
 }
 
 /** Derives "what the member just found" directly from the job's real runtime state.
- *  Never invents findings. For a cancelled job, says "Stopped. Nothing was sent" only when `job.unsent === true`. */
-export function deskHeadline(job: Job, steps: readonly DeduplicatedStep[], who: string): DeskHeadlineView {
-  const name = who || job.bot;
+ *  Never invents findings, never repeats `page.content` or `page.heading`, and never duplicates a visible step row.
+ *  For a cancelled job, says "Stopped. Nothing was sent" ONLY when `job.unsent === true`. */
+export function deskHeadline(
+  job: Job,
+  steps: readonly DeduplicatedStep[],
+  who: string,
+  page?: Pick<DeskPageView, "content" | "heading">,
+): DeskHeadlineView {
+  const name = cleanDeskText(who) || cleanDeskText(job.bot);
   const trace = dedupeTraceSteps(job.trace);
-  const singleStepWords = steps.length === 1 ? steps[0].step.words.trim() : null;
+  const stepTexts = new Set(steps.map((s) => cleanDeskText(s.step.words)));
+  const summaryText = cleanDeskText(job.summary);
+  const latestTrace = trace.length > 0 ? cleanDeskText(trace[trace.length - 1].found) : "";
 
   if (job.stage === "cancelled") {
     const text = job.unsent ? deskText("desk.finding.stoppedUnsent") : deskText("desk.finding.stopped");
-    return { text, stopped: true, matchesSingleStep: singleStepWords !== null && singleStepWords === text };
+    return { text, stopped: true, usesSummary: false };
+  }
+
+  // Prefer the colleague-style summary when present and distinct from the page card and step rows.
+  if (summaryText && summaryText !== page?.content && !stepTexts.has(summaryText)) {
+    return { text: summaryText, stopped: false, usesSummary: true };
   }
 
   if (job.stage === "proposed") {
-    const latestTrace = trace.length > 0 ? trace[trace.length - 1].found.trim() : "";
-    const text = latestTrace || deskText("desk.finding.waiting", { who: name });
-    return { text, stopped: false, matchesSingleStep: singleStepWords !== null && singleStepWords === text };
+    const text = latestTrace && !stepTexts.has(latestTrace) ? latestTrace : deskText("desk.finding.waiting", { who: name });
+    if (text === page?.heading || text === page?.content) return { text: null, stopped: false, usesSummary: false };
+    return { text, stopped: false, usesSummary: false };
   }
 
   if (isDeskWorking(job.stage)) {
-    const latestTrace = trace.length > 0 ? trace[trace.length - 1].found.trim() : "";
-    const text = latestTrace || job.summary?.trim() || deskText("desk.finding.starting", { who: name });
-    return { text, stopped: false, matchesSingleStep: singleStepWords !== null && singleStepWords === text };
+    if (latestTrace && !stepTexts.has(latestTrace) && latestTrace !== page?.content) {
+      return { text: latestTrace, stopped: false, usesSummary: false };
+    }
+    if (steps.length === 0) {
+      return { text: deskText("desk.finding.starting", { who: name }), stopped: false, usesSummary: false };
+    }
+    // Every known step is already displayed verbatim in the steps list below, so avoid printing a duplicate row.
+    return { text: null, stopped: false, usesSummary: false };
   }
 
-  const summary = job.summary?.trim();
-  const latestTrace = trace.length > 0 ? trace[trace.length - 1].found.trim() : "";
-  const text = summary || latestTrace || job.goal;
-  return { text, stopped: false, matchesSingleStep: singleStepWords !== null && singleStepWords === text };
+  if (latestTrace && !stepTexts.has(latestTrace) && latestTrace !== page?.content) {
+    return { text: latestTrace, stopped: false, usesSummary: false };
+  }
+  return { text: null, stopped: false, usesSummary: false };
 }
 
 export type DeskTypedPhase = "idle" | "queued" | "read";
 
 /** True words for messages typed while a member works (rule 6 and item 384d):
- *  On the live service (`liveService === true`), a job reads what it was given when it starts, so new words are read
- *  after this job. In Practice (`liveService === false`), the member reads them next, then confirms once read. */
+ *  - On the live service (`liveService === true`), a job reads what it was given when it starts and desk follow-ups go
+ *    to `askWho` (Manut on Connected) in a new chat; the UI NEVER fabricates `"{who} has read this."` without backend
+ *    read confirmation.
+ *  - In Practice (`liveService === false`), idle says `"{who} reads new messages next."`, after sending says
+ *    `"{who} will read this next."`, and ONLY advances to `"{who} has read this."` when the job completes (`sent`/`checked`/`drafted`). */
 export function deskTypedNotice(opts: {
   working: boolean;
   liveService: boolean;
   who: string;
+  /** Actual recipient of the desk ask box (`job.askTo ?? job.bot`), when different from the working member `who`. */
+  askWho?: string;
   phase: DeskTypedPhase;
 }): string | null {
   const { working, liveService, who, phase } = opts;
-  if (!who) return null;
-  if (phase === "read") return deskText("desk.typed.read", { who });
-  if (phase === "queued") {
-    return deskText(liveService ? "desk.typed.liveQueued" : "desk.typed.nextQueued", { who });
+  const member = cleanDeskText(who);
+  if (!member) return null;
+  const recipient = cleanDeskText(opts.askWho) || member;
+  const differentRecipient = recipient !== member;
+
+  if (liveService) {
+    // Live service provides no read receipt for separate follow-up chats, so never claim `"{who} has read this."`.
+    if (phase === "queued") {
+      return differentRecipient
+        ? deskText("desk.typed.liveAskToQueued", { askWho: recipient, who: member })
+        : deskText("desk.typed.liveQueued", { who: member });
+    }
+    if (!working) return null;
+    return differentRecipient
+      ? deskText("desk.typed.liveAskToHint", { askWho: recipient, who: member })
+      : deskText("desk.typed.liveHint", { who: member });
   }
+
+  if (phase === "read") return deskText("desk.typed.read", { who: member });
+  if (phase === "queued") return deskText("desk.typed.nextQueued", { who: member });
   if (!working) return null;
-  return deskText(liveService ? "desk.typed.liveHint" : "desk.typed.nextHint", { who });
+  return deskText("desk.typed.nextHint", { who: member });
 }
 
 /** True words shown above a chat's composer while a member is actively working on a job in this chat (item 384d). */
 export function chatWorkingNotice(opts: { who: string; liveService: boolean }): string {
-  return deskText(opts.liveService ? "desk.chatWorking.live" : "desk.chatWorking.next", { who: opts.who });
+  const member = cleanDeskText(opts.who);
+  return deskText(opts.liveService ? "desk.chatWorking.live" : "desk.chatWorking.next", { who: member });
 }
 
-/** One-line summary detail for a completed desk run in chat (rule 9): what was read/worked on, when distinct and ended. */
+/** One-line summary detail for a completed desk run in chat (rule 9): masked title of what was worked on, when ended. */
 export function deskDoneTitle(row: Pick<JobRow, "title" | "stage"> | undefined): string | null {
   if (!row || !isDeskEnded(row.stage)) return null;
-  const trimmed = row.title.trim();
-  return trimmed || null;
+  const cleaned = cleanDeskText(row.title);
+  return cleaned || null;
 }

@@ -45,7 +45,7 @@ import { canvasSteps, canvasTag, dedupeTraceSteps, foldSteps, jobEnded, liveStep
 import { markDeskDismissed } from "./deskAutoOpen";
 import { DeskPage, DeskWorkingNotice } from "./DeskPage";
 import { MemberAskList } from "./MemberAskRow";
-import { dedupeKnownSteps, deskMemberAsks, deskTypedNotice, type DeskTypedPhase } from "./deskState";
+import { cleanDeskText, dedupeKnownSteps, deskHeadline, deskMemberAsks, deskPageInHand, deskTypedNotice, isDeskCompleted, isDeskWorking, type DeskTypedPhase } from "./deskState";
 import { jobOffers, noOfferLine, OFFER_DONE, OFFER_WORD, pressId } from "./next";
 import {
   claimStopFlight,
@@ -752,9 +752,10 @@ function Steps({
                       else {
                         const nextOpen = open ? null : i;
                         p.onStep(nextOpen);
-                        // Rule 5 (item 384a): clicking a finished step opens its page in hand, with "Back to now" returning.
-                        if (isTraceStep && s.state === "done") p.onLookbackStep?.(nextOpen);
-                        else if (nextOpen === null) p.onLookbackStep?.(null);
+                        // Rule 5 (item 384a): clicking a finished step opens its page in hand; clicking a live/waiting step clears lookback.
+                        const lookbackable = s.state === "done" || s.state === "failed" || s.state === "stopped" || s.state === "skipped";
+                        if (isTraceStep && lookbackable) p.onLookbackStep?.(nextOpen);
+                        else p.onLookbackStep?.(null);
                       }
                     }}
                   >
@@ -998,6 +999,13 @@ export function JobView(p: JobViewProps) {
       p.onStep(stepIndex);
     }
   };
+  const lookbackPos = activeLookback !== null ? dedupedSteps.findIndex((entry) => entry.rawIndex === activeLookback) : -1;
+  const pageView = deskPageInHand(j, p.who, activeLookback, lookbackPos >= 0 ? lookbackPos + 1 : undefined);
+  const headlineView = deskHeadline(j, dedupedSteps, p.who, pageView);
+  const goalText = cleanDeskText(j.goal);
+  const summaryText = cleanDeskText(j.summary);
+  const showGoalBubble = Boolean(goalText) && pageView.content !== goalText;
+  const showSummaryProse = Boolean(summaryText) && !headlineView.usesSummary && pageView.content !== summaryText && headlineView.text !== summaryText;
 
   return frame(
     <>
@@ -1065,9 +1073,8 @@ export function JobView(p: JobViewProps) {
           <>
             <DeskPage
               job={j}
-              who={p.who}
-              steps={dedupedSteps}
-              lookbackIndex={activeLookback}
+              page={pageView}
+              headline={headlineView}
               onSelectStep={selectStep}
               onBackToNow={() => {
                 if (scrubIndex !== null) p.onScrubber?.(null);
@@ -1076,9 +1083,11 @@ export function JobView(p: JobViewProps) {
               }}
             />
             <MemberAskList asks={memberAsks} nameOf={resolveMemberName} onOpenStep={selectStep} />
-            <div className="you" data-testid="job-goal">
-              {j.goal}
-            </div>
+            {showGoalBubble && (
+              <div className="you" data-testid="job-goal">
+                {goalText}
+              </div>
+            )}
             <div className="steps" data-testid="job-timeline">
               {day && <span className="mut">{day}</span>}
               {chips.map((c, i) => (
@@ -1094,9 +1103,11 @@ export function JobView(p: JobViewProps) {
             <Steps p={p} j={j} scrubIndex={scrubIndex} onScrubStep={p.onScrubber} />
             <RecoveryPanel p={p} j={j} />
             <NextOffers p={p} j={j} />
-            <div className="prose" data-testid="job-summary">
-              <p>{j.summary}</p>
-            </div>
+            {showSummaryProse && (
+              <div className="prose" data-testid="job-summary">
+                <p>{summaryText}</p>
+              </div>
+            )}
             {j.draft && (
               <button type="button" className="lk cv-switch" onClick={() => p.onKind("draft")} data-testid="canvas-see-draft">
                 {t("canvas.seeDraft")}
@@ -1433,10 +1444,14 @@ export function JobCanvas({
 
   const job = state.kind === "ready" ? state.value : null;
   const who = job ? memberName(s.bots, job.bot) : "";
+  const askWho = job ? memberName(s.bots, job.askTo ?? job.bot) : "";
   const going = job !== null && !jobEnded(job.stage);
   const working = job?.stage === "working";
+  const deskWorking = job !== null && isDeskWorking(job.stage);
   const workingRef = useRef(false);
   workingRef.current = working;
+  const deskWorkingRef = useRef(false);
+  deskWorkingRef.current = deskWorking;
   const jobLoadedRef = useRef(false);
   jobLoadedRef.current = job !== null;
   const jobAtRef = useRef(0);
@@ -1486,20 +1501,30 @@ export function JobCanvas({
     }
   }, [stopQueued]);
 
-  // Close the Replay scrubber and lookback step if the canvas switches to Draft view, or if the job has no executed trace steps left.
+  // Close the Replay scrubber and clear stale/out-of-range lookback steps when switching view or trace length shrinks.
   useEffect(() => {
-    if (canvas.kind !== "job" || !job || !jobEnded(job.stage) || job.trace.length === 0) setScrubber(null);
-    if (canvas.kind !== "job" || !job || job.trace.length === 0) setLookbackStep(null);
-  }, [canvas.kind, job]);
-
-  // Once a job finishes after the person typed a note during work, advance the truthful notice from queued to read.
-  const wasWorkingRef = useRef(working);
-  useEffect(() => {
-    if (wasWorkingRef.current && !working && typedPhase === "queued") {
-      setTypedPhase("read");
+    const traceLen = job ? dedupeTraceSteps(job.trace).length : 0;
+    if (canvas.kind !== "job" || !job || !jobEnded(job.stage) || traceLen === 0) setScrubber(null);
+    if (canvas.kind !== "job" || !job || (lookbackStep !== null && lookbackStep >= traceLen)) {
+      setLookbackStep(null);
     }
-    wasWorkingRef.current = working;
-  }, [working, typedPhase]);
+  }, [canvas.kind, job, lookbackStep]);
+
+  // Truthful typed-during-work transition (item 384d): in Practice, advance queued -> read ONLY when the job genuinely
+  // completes (`sent`, `checked`, `drafted`). On Stop (`cancelled`), failure, pause, proposed, or on the live service
+  // (`http`, where no backend read receipt exists), clear the queued status rather than falsely claiming `{who} has read this`.
+  const wasDeskWorkingRef = useRef(deskWorking);
+  useEffect(() => {
+    if (wasDeskWorkingRef.current && !deskWorking && typedPhase === "queued") {
+      const liveService = runtimeKind() === "http";
+      if (!liveService && job && isDeskCompleted(job.stage)) {
+        setTypedPhase("read");
+      } else {
+        setTypedPhase("idle");
+      }
+    }
+    wasDeskWorkingRef.current = deskWorking;
+  }, [deskWorking, job, typedPhase]);
 
   // While the job goes on, the canvas reads it again now and then, so finished steps tick and a new one shows. A read that fails
   // keeps what was shown, as the offline state promises ("this view will catch up").
@@ -1562,7 +1587,7 @@ export function JobCanvas({
     asking.current = false;
     if (!sent) setAskError(store.getState().lastError || t("card.notTaken"));
     else {
-      if (workingRef.current) setTypedPhase("queued");
+      if (deskWorkingRef.current) setTypedPhase("queued");
       // The question's thread opens behind a canvas that covers the page, where its answer and its send error could not be seen, so the
       // canvas gives the page back, as a page opened from it does; beside the chat it stays, and a thread that was not made keeps it open
       // (CodeRabbit on #527).
@@ -1967,9 +1992,9 @@ export function JobCanvas({
             onOpenJob={(jobId) => s.openJob(jobId)}
             onReturnToSource={returnToSource}
             onClose={() => {
-        markDeskDismissed(shop, id);
-        s.closeCanvas();
-      }}
+              markDeskDismissed(shop, id);
+              s.closeCanvas();
+            }}
           />
         </div>
       </div>
@@ -2064,9 +2089,10 @@ export function JobCanvas({
       lookbackStep={lookbackStep}
       onLookbackStep={setLookbackStep}
       typedNotice={deskTypedNotice({
-        working,
+        working: deskWorking,
         liveService: runtimeKind() === "http",
         who,
+        askWho,
         phase: typedPhase,
       })}
       memberNameOf={(memberId) => memberName(s.bots, memberId)}

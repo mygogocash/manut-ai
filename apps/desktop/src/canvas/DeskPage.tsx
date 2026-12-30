@@ -1,8 +1,9 @@
 // The top of a member's desk (items 384a, 384c, and 384d; docs/design/team-first, "The desk" rules 2, 3, 4, 5):
 // 1. Page in hand: what the member has in front of them right now (or a finished step when looking back), with their face
 //    on the active line, worker-reported page kind (message / facts / draft), and marked lines strictly from worker-reported
-//    `live.sources` (never guessed by the screen).
-// 2. What they just found: colleague-style headline from real runtime data only (or "Stopped. Nothing was sent" after Stop).
+//    `live.sources` (never guessed by the screen). Raw developer tool identifiers stay strictly inside Under the hood.
+// 2. What they just found: colleague-style headline from real runtime data only (or "Stopped. Nothing was sent" after Stop),
+//    never duplicating the page card or visible step rows.
 // 3. Back to now: returns to the live view whenever the person opened an earlier step's page or flipped to a source page.
 //
 // Also exports `DeskWorkingNotice`, the quiet truthful bar for words typed while a member works (item 384d).
@@ -10,24 +11,19 @@ import { Button, Tag } from "@manut/ui-kit";
 import type { Job } from "../runtime/mission";
 import { Avatar } from "../ui";
 import { deskText } from "./deskCopy";
-import { deskHeadline, deskPageInHand, type DeduplicatedStep } from "./deskState";
+import type { DeskHeadlineView, DeskPageView } from "./deskState";
 
 export interface DeskPageProps {
   job: Job;
-  who: string;
-  steps: readonly DeduplicatedStep[];
-  /** 0-based trace step index when looking back at a finished step's page; null when viewing now. */
-  lookbackIndex: number | null;
+  page: DeskPageView;
+  headline: DeskHeadlineView;
   /** Jumps to a specific worker-reported page step (item 384c). */
   onSelectStep?: (stepIndex: number) => void;
   /** Returns from a lookback step to the live/current view ("Back to now"). */
   onBackToNow: () => void;
 }
 
-export function DeskPage({ job, who, steps, lookbackIndex, onSelectStep, onBackToNow }: DeskPageProps) {
-  const name = who || job.bot;
-  const page = deskPageInHand(job, name, lookbackIndex);
-  const headline = deskHeadline(job, steps, name);
+export function DeskPage({ job, page, headline, onSelectStep, onBackToNow }: DeskPageProps) {
   const faceState = page.busy ? "work" : page.mode === "waiting" ? "ask" : undefined;
 
   return (
@@ -69,15 +65,8 @@ export function DeskPage({ job, who, steps, lookbackIndex, onSelectStep, onBackT
             <span className="dk-page-heading" data-testid="desk-page-heading">
               {page.heading}
             </span>
-            {page.pageKindLabel && (
-              <Tag testId="desk-page-kind">{page.pageKindLabel}</Tag>
-            )}
+            {page.pageKindLabel && <Tag testId="desk-page-kind">{page.pageKindLabel}</Tag>}
           </span>
-          {page.source && (
-            <span className="dk-page-source" data-testid="desk-page-source">
-              {page.source}
-            </span>
-          )}
           {page.mode === "lookback" && (
             <Button kind="quiet" onClick={onBackToNow} testId="desk-back-to-now">
               {deskText("desk.page.backToNow")}
@@ -156,9 +145,9 @@ export function DeskPage({ job, who, steps, lookbackIndex, onSelectStep, onBackT
         )}
       </div>
 
-      {/* Colleague-style finding headline under the page in hand; omitted only when the lone step below already carries
-          the exact same words, so one known step is never repeated twice on screen. */}
-      {!headline.matchesSingleStep && (
+      {/* Colleague-style finding headline under the page in hand; omitted whenever all known facts are already shown once
+          so neither a single step nor an active step row is duplicated on screen. */}
+      {headline.text && (
         <div
           className="dk-headline"
           data-stopped={headline.stopped ? "true" : undefined}

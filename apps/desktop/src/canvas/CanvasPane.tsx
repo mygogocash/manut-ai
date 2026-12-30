@@ -60,13 +60,20 @@ export function CanvasPane({ label, onClose, inert, shows, onOver, onEscape, onO
 
   // Another job shown in the same canvas replaces what had the focus (Replay's Open drops its own button), which would leave the
   // focus on the page's body, out of reach of Esc: it comes back to the canvas. The first showing is the mount's, above, and a
-  // focus still inside the canvas stays where it is.
+  // focus still inside the canvas stays where it is. When a fresh job auto-opens (`autoFocus === false`) while focus sits in
+  // the chat composer, keep keyboard focus in the composer rather than stealing it.
   const firstShows = useRef(shows);
+  const autoFocusRef = useRef(autoFocus);
+  autoFocusRef.current = autoFocus;
   useEffect(() => {
     if (shows === firstShows.current) return;
     firstShows.current = shows;
     const el = pane.current;
-    if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+    const active = document.activeElement;
+    if (!el || el.contains(active)) return;
+    if (autoFocusRef.current || !active || active === document.body) {
+      el.focus({ preventScroll: true });
+    }
   }, [shows]);
 
   // The room the chat and the canvas share is the stage around them: its width says how wide the canvas may be, and whether

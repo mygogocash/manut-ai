@@ -229,6 +229,22 @@ describe("385c member-to-member asks shown in the open", () => {
       trace: unconfirmed.trace,
     });
     expect(deskMemberAsks(stopped)[0].status).toBe("stopped");
+
+    // Defense-in-depth: secret-like tokens in member-ask summary/detail are masked before render.
+    const syntheticKey = ["sk", "proj", "9876543210abcdefghij9876543210abcd"].join("-");
+    const secretAsk = makeLiveJob({
+      stage: "working",
+      trace: [
+        {
+          ...unconfirmed.trace[0],
+          found: `Shared ${syntheticKey}`,
+          saw: `Header Authorization: Bearer ${syntheticKey}`,
+        },
+      ],
+    });
+    const maskedAsks = deskMemberAsks(secretAsk);
+    expect(maskedAsks[0].summary).not.toContain(syntheticKey);
+    expect(maskedAsks[0].detail).not.toContain(syntheticKey);
   });
 
   it("renders one line with two faces and toggles open what was said with a non-approval note", () => {

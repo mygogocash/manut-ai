@@ -87,23 +87,25 @@ export function useGiven(chat: string, items: readonly TimelineItem[], say: (wor
     });
     if (nowView?.mark === "goes") {
       workingWho = givenName(s.bots, nowView.who);
-      // Rule 1 (item 384a): a job that just started from the person's request (`fresh`) opens its desk beside the chat once.
-      if (line.fresh === true && s.ui.view === "chat") {
+      // Rule 1 (item 384a): pick the first unopened fresh working job so a later dismissed fresh job never shadows it.
+      if (line.fresh === true && s.ui.view === "chat" && s.shops.switching === null && autoOpenCandidate === null && shouldAutoOpenDesk(shop, job)) {
         autoOpenCandidate = job;
       }
     }
   }
 
-  // Auto-open the desk once when work begins in the active chat; once opened or dismissed by the person, it stays closed
-  // until Watch, See the steps, or Read the draft is explicitly pressed.
+  // Auto-open the desk once when work begins in the active chat; skip while switching workspaces, and only set the
+  // focus-preservation marker when actually opening the job so no dangling marker can suppress a later manual open.
+  const switchingShop = s.shops.switching !== null;
   useEffect(() => {
-    if (!autoOpenCandidate) return;
+    if (!autoOpenCandidate || switchingShop) return;
     if (!shouldAutoOpenDesk(shop, autoOpenCandidate)) return;
-    markDeskAutoOpened(shop, autoOpenCandidate);
-    if (s.ui.canvas?.job !== autoOpenCandidate) {
+    const needsOpen = s.ui.canvas?.job !== autoOpenCandidate;
+    markDeskAutoOpened(shop, autoOpenCandidate, needsOpen);
+    if (needsOpen) {
       getStore().actions.openJob(autoOpenCandidate);
     }
-  }, [autoOpenCandidate, shop, s.ui.canvas?.job]);
+  }, [autoOpenCandidate, shop, switchingShop, s.ui.canvas?.job]);
 
   // The next read waits for the answer to the last one (`trying`), so one that takes long is never overtaken, and starts nothing while the
   // app is out of reach: the runtime finds its own way back.

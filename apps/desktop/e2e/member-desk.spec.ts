@@ -1,8 +1,9 @@
 // Member's desk beside the chat and around-the-desk flows (items 384a and 384d):
-// - Auto-opens once when fresh work starts in the active chat; stays closed once the user closes it
-// - Page in hand, what the member just found, finished-step lookback + Back to now, and Stop
-// - One known step renders as strictly one step row
-// - Nothing moves under prefers-reduced-motion: reduce
+// - Auto-opens once when fresh work starts in the active chat WITHOUT stealing chat composer focus; stays closed once dismissed
+// - Manual Watch click moves keyboard focus into the desk canvas
+// - Page in hand (no raw developer tool strings), distinct colleague headline, finished-step lookback + Back to now,
+//   clearing lookback when clicking an active step, and Stop
+// - Nothing moves under prefers-reduced-motion: reduce (canvas, given-line, and dk-chat-working)
 // - Completed run folds to one summary line in the chat that reopens the desk
 // - DESK_MANY_ENABLED stays off (no multi-member DeskMany controls rendered)
 // - Around the desk (384d): pressable question card with Other and non-approval boundary, draft result beside chat
@@ -36,7 +37,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-/** Opens a fresh Manut chat and dispatches a newly started (`fresh: true`) job so the desk opens by itself once. */
+/** Opens a fresh Manut chat, focuses its composer, and dispatches a newly started (`fresh: true`) job so the desk opens by itself once. */
 async function startFreshDeskJob(page: Page, jobId = WORKING_JOB) {
   await page.goto("/");
   await homeOpen(page);
@@ -59,6 +60,9 @@ async function startFreshDeskJob(page: Page, jobId = WORKING_JOB) {
       now,
       res: { session_id: id, running: false, model: "", provider: "", reasoning: "", messages: [] },
     });
+    // Wait one tick so the chat composer is mounted and focused before fresh work arrives.
+    await new Promise((r) => setTimeout(r, 20));
+    document.querySelector<HTMLElement>('.pane [data-testid="composer"]')?.focus();
     s.dispatch({ type: "local.user", bot: chatKey, id: "local-ask-1", text: "Reply to the waiting clients about project dates", now });
     s.dispatch({
       type: "send.ok",
@@ -79,27 +83,37 @@ async function startFreshDeskJob(page: Page, jobId = WORKING_JOB) {
   }, jobId);
 }
 
-test("opens by itself once when work starts, stays closed after close, supports lookback and Stop, and leaves one summary line", async ({ page }) => {
+test("opens by itself once preserving composer focus, stays closed after close, supports lookback and Stop, and leaves one summary line", async ({ page }) => {
   await startFreshDeskJob(page);
 
-  // Rule 1: Desk opens automatically beside the chat once work begins.
+  // Rule 1: Desk opens automatically beside the chat once work begins, without stealing focus from the chat composer.
   const canvas = page.getByTestId("canvas");
+  const chatComposer = page.locator(".pane").getByTestId("composer");
   await expect(canvas).toBeVisible();
+  await expect(chatComposer).toBeFocused();
   await expect(page.getByTestId("desk-page")).toBeVisible();
+  await expect(page.getByTestId("desk-page")).not.toContainText("email.send");
   await expect(page.getByTestId("desk-headline")).toBeVisible();
+  await expect(page.getByTestId("job-summary")).toHaveCount(0);
+  await expect(page.getByTestId("job-goal")).toHaveCount(0);
   await expect(page.getByTestId("job-stop")).toBeVisible();
-  await expect(page.getByTestId("desk-typed-notice")).toBeVisible();
+  await expect(page.getByTestId("desk-typed-notice")).toHaveText("Nam reads new messages next.");
   await expect(page.getByTestId("chat-working-notice")).toBeVisible();
   // DESK_MANY_ENABLED stays strictly false.
   await expect(page.getByTestId("desk-many")).toHaveCount(0);
   await expect(page.getByTestId("desk-many-toggle")).toHaveCount(0);
 
-  // Rule 5: Clicking a finished step opens its page in lookback mode, and Back to now returns to live.
+  // Rule 5: Clicking a finished step opens its page in lookback mode; clicking the active step clears lookback; Back to now also returns to live.
   const steps = page.getByTestId("canvas-step");
   await expect(steps).toHaveCount(3);
   await steps.nth(1).getByRole("button").click();
   await expect(page.getByTestId("desk-back-to-now")).toBeVisible();
   await expect(page.getByTestId("desk-page")).toHaveAttribute("data-mode", "lookback");
+  await steps.nth(2).getByRole("button").click();
+  await expect(page.getByTestId("desk-back-to-now")).toHaveCount(0);
+  await expect(page.getByTestId("desk-page")).toHaveAttribute("data-mode", "live");
+  await steps.nth(0).getByRole("button").click();
+  await expect(page.getByTestId("desk-back-to-now")).toBeVisible();
   await page.getByTestId("desk-back-to-now").click();
   await expect(page.getByTestId("desk-back-to-now")).toHaveCount(0);
   await expect(page.getByTestId("desk-page")).toHaveAttribute("data-mode", "live");
@@ -117,13 +131,15 @@ test("opens by itself once when work starts, stays closed after close, supports 
   await page.waitForTimeout(250);
   await expect(canvas).toHaveCount(0);
 
-  // Pressing Watch explicitly reopens the desk, and Stop ends the job cleanly.
+  // Pressing Watch explicitly reopens the desk AND moves keyboard focus into the canvas; Stop ends the job cleanly without claiming "has read this".
   await page.getByTestId("given-way").click();
   await expect(canvas).toBeVisible();
+  await expect.poll(() => canvas.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.getByTestId("job-stop").click();
   await expect(page.getByTestId("canvas-tag")).toHaveText("Stopped");
   await expect(page.getByTestId("desk-top")).toHaveAttribute("data-busy", "false");
   await expect(page.getByTestId("job-stop")).toHaveCount(0);
+  await expect(page.getByTestId("desk-typed-notice")).toHaveCount(0);
 
   // Rule 9: Closing after the job ends leaves one completed summary line in the chat that reopens the desk.
   await page.getByTestId("canvas-close").click();
@@ -140,12 +156,14 @@ test("nothing moves under prefers-reduced-motion: reduce", async ({ page }) => {
   await startFreshDeskJob(page);
   await expect(page.getByTestId("canvas")).toBeVisible();
   await expect(page.getByTestId("desk-page")).toBeVisible();
+  await expect(page.getByTestId("chat-working-notice")).toBeVisible();
 
   const moving = await page.evaluate(() => {
     const bad: string[] = [];
     const roots = [
       document.querySelector<HTMLElement>('[data-testid="canvas"]'),
       document.querySelector<HTMLElement>('[data-testid="given-line"]'),
+      document.querySelector<HTMLElement>(".dk-chat-working"),
     ].filter((el): el is HTMLElement => el !== null);
     for (const root of roots) {
       for (const el of [root, ...root.querySelectorAll<HTMLElement>("*")]) {
@@ -201,7 +219,7 @@ test("around the desk: pressable questions with own words and non-approval bound
 
   const card = page.getByTestId("card-clarify");
   await expect(card).toBeVisible();
-  await expect(card.getByTestId("card-question-boundary")).toContainText("Anything sent, posted, or paid still asks on a card first.");
+  await expect(card.getByTestId("card-question-boundary")).toContainText("Anything sent, posted, paid, or deleted still asks on a card first.");
   await card.getByRole("button", { name: /Other/ }).click();
   await expect(card.locator(".iv-other")).toBeVisible();
 });
@@ -212,6 +230,8 @@ test("visual QA screenshots for owner review: light, dark, and Thai", async ({ p
   await expect(page.getByTestId("canvas")).toBeVisible();
   await expect(page.getByTestId("desk-page")).toBeVisible();
   await expect(page.getByTestId("desk-headline")).toBeVisible();
+  // Blur composer before neutral screenshot so the frame shows the desk cleanly at rest without a blinking cursor.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
   // Light theme (English)
   await page.emulateMedia({ colorScheme: "light" });
