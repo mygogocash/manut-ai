@@ -7,6 +7,7 @@
 // 4. Rate-limit reset time display and sanitized model-name-only attribution under answers.
 // 5. Five-language parity (en, th, ja, ko, zh) with plain Thai copy rules.
 import { useState } from "react";
+import { memoryVault, systemTimers, type MacBackend } from "@manut/machine-client";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -42,6 +43,7 @@ import {
 } from "../src/cloud/companion";
 import { companionApi } from "../src/cloud/reads";
 import { Composer, LONG_PASTE_CHARS, LONG_PASTE_LINES, PASTE_ASYNC_TIMEOUT_MS } from "../src/chat/Composer";
+import { PhoneFrame } from "../src/frame";
 import { HomeComposer } from "../src/screens/home/HomeScreen";
 import {
   COMPOSER_SAFETY_LOCALES,
@@ -49,7 +51,7 @@ import {
   composerSafetyLangOf,
   composerSafetyWordsFor,
 } from "../src/strings/composerSafety";
-import { phoneWords } from "./words";
+import { phoneStrings, phoneWords } from "./words";
 
 const NOW = Date.parse("2026-12-30T03:00:00Z"); // 10:00 Asia/Bangkok
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -371,6 +373,173 @@ describe("tab-scoped draft safety on web and phone", () => {
     });
     await waitFor(() => expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull());
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it("preserves draft when an offline phone sign-out fails, never resurrects a wiped draft when cross-tab sign-out arrives mid-send, and keeps recoverable drafts on PhoneFrame 401 signed_out expiry", async () => {
+    // 1. Offline phone sign-out failure (person remains signed in) MUST NOT eagerly wipe the draft.
+    const { api } = makeThreadApi();
+    function OfflineSignOutHarness() {
+      const session = useCloudSession();
+      const workspaces = session?.account.phase.name === "in" ? session.account.phase.workspaces : [];
+      return (
+        <>
+          <button type="button" data-testid="offline-sign-out" onClick={() => void session?.account.signOut()}>
+            Sign out
+          </button>
+          <span data-testid="offline-phase">{session?.account.phase.name ?? "none"}</span>
+          <span data-testid="offline-err">{session?.account.signOutError ?? ""}</span>
+          <ManutThread
+            s={appEn}
+            api={api}
+            shops={workspaces}
+            needs={EMPTY_NEEDS}
+            answered={new Map()}
+            busy={null}
+            live
+            onAnswer={vi.fn()}
+            onPassedOn={vi.fn()}
+            now={NOW}
+          />
+        </>
+      );
+    }
+    const offlineHost = {
+      YourMac: () => null,
+      cloud: {
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/shops") return { status: 200, body: { shops: [WS_A] } };
+          if (r.path === "/v1/web/sign-out") return { error: "offline" };
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    const offlineView = render(
+      <MobileHostProvider host={offlineHost}>
+        <CloudSessionProvider>
+          <OfflineSignOutHarness />
+        </CloudSessionProvider>
+      </MobileHostProvider>,
+    );
+    const offlineBox = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(offlineBox, { target: { value: "Keep me while offline" } });
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Keep me while offline" });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("offline-sign-out"));
+    });
+    await waitFor(() => expect(screen.getByTestId("offline-err").textContent).not.toBe(""));
+    expect(screen.getByTestId("offline-phase").textContent).toBe("in");
+    expect(offlineBox.value).toBe("Keep me while offline");
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Keep me while offline" });
+    offlineView.unmount();
+
+    // 2. Cross-tab deliberate "signed_out" arriving mid-send MUST NOT resurrect the wiped draft when the POST settles 401.
+    sessionStorage.clear();
+    let resolveMidSend!: (ans: WebAnswer) => void;
+    const midSignOutApi = makeThreadApi({
+      send: vi.fn(
+        () =>
+          new Promise<WebAnswer>((resolve) => {
+            resolveMidSend = resolve;
+          }),
+      ),
+    }).api;
+    const midView = render(
+      <ManutThread
+        s={appEn}
+        api={midSignOutApi}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={NOW}
+      />,
+    );
+    const midBox = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(midBox, { target: { value: "Must not resurrect" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Must not resurrect" });
+
+    const sender = new BroadcastChannel("manut-web-session");
+    try {
+      act(() => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin
+        sender.postMessage("signed_out");
+      });
+      await waitFor(() => expect(sessionStorage.length).toBe(0));
+
+      // Now the in-flight POST returns 401 signed_out: wiped draft MUST stay deleted in storage and composer.
+      await act(async () => {
+        resolveMidSend({ status: 401, body: { error: "signed_out" } });
+      });
+      expect(sessionStorage.length).toBe(0);
+      expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
+      expect(midBox.value).toBe("");
+    } finally {
+      sender.close();
+      midView.unmount();
+    }
+
+    // 3. PhoneFrame recoverable 401 signed_out expiry calls sessionExpired() (NOT accountDeleted()), preserving draft.
+    sessionStorage.clear();
+    const nobodyBackend: MacBackend = {
+      vault: memoryVault(),
+      timers: systemTimers,
+      now: () => NOW,
+      passkeys: { available: false, create: () => Promise.reject(new Error("none")), get: () => Promise.reject(new Error("none")) },
+      relay: async () => "on",
+      pair: async () => ({ ok: false, why: "bad_link" }),
+      connect: async () => ({ ok: false, end: { why: "refused" } }),
+    };
+    const phoneFrameHost = {
+      YourMac: () => null,
+      cloud: {
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/shops") return { status: 200, body: { shops: [WS_A] } };
+          if (r.path === "/v1/web/approvals") return { status: 200, body: { state: r.query?.state ?? "open", approvals: [] } };
+          if (r.path === "/v1/web/chat/threads") return { status: 200, body: { threads: [] } };
+          if (r.path === "/v1/web/feed") return { status: 200, body: { entries: [] } };
+          if (r.path === "/v1/web/chat/companion") {
+            return { status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } };
+          }
+          if (r.path === "/v1/web/chat/threads/cht-1") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-1", segment: 1 },
+                messages: [{ id: "m1", from: "buddy", text: "Ready.", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          if (r.path === "/v1/web/chat/messages") {
+            return { status: 401, body: { error: "signed_out" } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    const frameView = render(
+      <MobileHostProvider host={phoneFrameHost}>
+        <PhoneFrame s={phoneStrings()} words={phoneWords} backend={nobodyBackend} practice={false} clock={() => NOW} />
+      </MobileHostProvider>,
+    );
+    const frameBox = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(frameBox, { target: { value: "Survive PhoneFrame 401 expiry" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    // PhoneFrame's ended("signed_out") leaves the signed-in session via sessionExpired() while preserving the recoverable draft.
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: appEn.companion.messageLabel })).toBeNull());
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Survive PhoneFrame 401 expiry" });
+    frameView.unmount();
   });
 
   it("clears drafts and pasted chips on cross-tab signed_out via manut-web-session, preserves them on expiry ended, and handles phone accountDeleted and whitespace clearCompanionDrafts", async () => {
@@ -1069,11 +1238,17 @@ describe("long paste collapse and empty-paste race guards on web and phone", () 
     });
     expect(screen.getByTestId("composer-paste-chip")).toBeTruthy();
     expect(attachBtn.disabled).toBe(true);
+    expect(attachBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(attachBtn.getAttribute("aria-controls")).toBeNull();
     expect(screen.queryByTestId("chat-attach-sheet")).toBeNull();
 
-    // Removing the pasted chip re-enables `+`.
+    // Removing the pasted chip re-enables `+` WITHOUT spontaneously reopening AttachSheet or stealing focus from the composer.
     fireEvent.click(screen.getByTestId("composer-paste-remove"));
     expect(attachBtn.disabled).toBe(false);
+    expect(attachBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(attachBtn.getAttribute("aria-controls")).toBeNull();
+    expect(screen.queryByTestId("chat-attach-sheet")).toBeNull();
+    expect(document.activeElement).toBe(box);
 
     // Pasting again and sending delivers the full pasted text intact.
     fireEvent.paste(box, {

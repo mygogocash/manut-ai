@@ -28,9 +28,10 @@ import { returnPathOf, usePathname } from "../router";
 /// decline each request with its exact words, through that shop's own session.
 ///
 /// The session is in cookies the API sets and this page cannot read (docs/pilot-api.md, "The web app's session"), so the
-/// page holds no token, and keeps nothing at all beyond the page's own memory: no `localStorage`, `sessionStorage` or
-/// cache, and nothing in a URL. The one exception is the Your Mac tab's pairing, in IndexedDB as keys script cannot read
-/// back (src/app/mac/vault.ts, docs/web-app.md "What Your Mac keeps"); that tab needs no sign-in. What waits is read again on opening, every minute while the app is in view,
+/// page holds no token, and keeps nothing beyond memory in `localStorage`, cache, or any URL. Unsent companion drafts are
+/// kept in this browser tab's `sessionStorage` only (keyed by person and workspace, removed when empty, never storing file
+/// bytes, and cleared immediately on sign-out or account deletion); the Your Mac tab's pairing lives in IndexedDB as keys
+/// script cannot read back (src/app/mac/vault.ts, docs/web-app.md "What Your Mac keeps") and needs no sign-in. What waits is read again on opening, every minute while the app is in view,
 /// when the phone comes back online and after each answer. Offline, the app says so and offers no answer: what it read
 /// before may have changed, and an answer must go to the API to count.
 

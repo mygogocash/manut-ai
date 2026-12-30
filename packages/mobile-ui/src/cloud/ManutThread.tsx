@@ -17,7 +17,7 @@ import "@manut/chat-markdown/markdown.css";
 import { highlightCode } from "@manut/code-editor/highlight";
 import { dayOffset, formatClock, formatDayMonth, whenText } from "@manut/format";
 import { Loading, OWNER_TOUCH as TOUCH, Pulse, Tag } from "@manut/ui-kit";
-import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { AttachedChip, useAttach } from "../chat/Attach";
 import { FILE_MAX_CHARS, type Attachment } from "../chat/attachRules";
 import { Composer, type PastedText } from "../chat/Composer";
@@ -404,11 +404,13 @@ export function ManutThread(props: ManutThreadProps) {
   const apiExpiryRef = useRef(false);
   const hadSignedInRef = useRef(shop !== null);
   const wasSigningOutRef = useRef(false);
+  const clearEpochRef = useRef(0);
   const [clearEpoch, setClearEpoch] = useState(0);
 
   const clearAllTabDrafts = useCallback(() => {
+    clearEpochRef.current += 1;
     clearCompanionDrafts();
-    setClearEpoch((n) => n + 1);
+    setClearEpoch(clearEpochRef.current);
   }, []);
 
   // Purge any leftover tab drafts belonging to another person as soon as any workspace identifies the active account,
@@ -436,15 +438,14 @@ export function ManutThread(props: ManutThreadProps) {
     }
   }, [hasCloudSession, props.signedOut, props.shops.length, shop, clearAllTabDrafts]);
 
-  // Phone host: observe CloudSessionProvider deliberate sign-out directly.
-  // Account deletion and confirmed sign-out also clear storage and dispatch COMPANION_SIGN_OUT_EVENT synchronously in
-  // CloudAccount, while a 401 session expiry transitioning phase to "out" preserves recoverable drafts for the same person.
+  // Phone host: track sign-out transitions without eagerly wiping drafts while sign-out is merely in flight
+  // (an offline sign-out attempt can fail while keeping the person signed in). Confirmed sign-out and account
+  // deletion clear drafts synchronously in CloudAccount and dispatch COMPANION_SIGN_OUT_EVENT.
   const cloudPhaseName = cloudSession?.account.phase.name ?? null;
   const cloudBusy = cloudSession?.account.busy ?? null;
   useEffect(() => {
     if (cloudBusy === "signOut") {
       wasSigningOutRef.current = true;
-      clearAllTabDrafts();
       return;
     }
     if (cloudPhaseName === "in") {
@@ -490,6 +491,7 @@ export function ManutThread(props: ManutThreadProps) {
       key={scopeKey}
       {...props}
       clearEpoch={clearEpoch}
+      clearEpochRef={clearEpochRef}
       onApiExpiry={() => {
         apiExpiryRef.current = true;
       }}
@@ -502,6 +504,7 @@ export function ManutThread(props: ManutThreadProps) {
 
 type InnerThreadProps = ManutThreadProps & {
   clearEpoch: number;
+  clearEpochRef: RefObject<number>;
   onApiExpiry: () => void;
   onSessionRecovered: () => void;
 };
@@ -533,6 +536,7 @@ function Thread({
   enterToSend = false,
   characterId = null,
   clearEpoch,
+  clearEpochRef,
   onApiExpiry,
   onSessionRecovered,
 }: InnerThreadProps) {
@@ -1037,6 +1041,7 @@ function Thread({
     const token = Symbol("send");
     sendingNow.current = token;
     const seq = openSeq.current;
+    const clearGen = clearEpochRef.current;
     const ending = endings.current;
     const since = beforeReadRef.current?.();
     if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
@@ -1134,9 +1139,10 @@ function Thread({
               reattachNoteRef.current = false;
               if (draftScopeRef.current) clearCompanionDrafts(draftScopeRef.current);
             }
-          } else {
+          } else if (clearGen === clearEpochRef.current) {
             // Definite refusal: restore typed draft text into the composer when the person has not started typing something
             // else, and keep the draft in tab-scoped sessionStorage (never storing attached file bytes).
+            // Skip if a deliberate sign-out clear epoch fired while this send was in flight so wiped drafts never resurrect.
             const hasAnyFile = withFile !== null || fileRef.current !== null || pastedCountRef.current > 0 || reattachNoteRef.current;
             if (fromComposer && draftTextRef.current === "") {
               if (typedText !== "") {
