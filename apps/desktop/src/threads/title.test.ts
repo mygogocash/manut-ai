@@ -18,7 +18,7 @@ describe("chat title validation and masking (item 366)", () => {
   });
 
   it("masks secrets before truncating manual titles", () => {
-    const key = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const key = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
     const masked = maskChatTitle(`Deploy ${key}`);
     expect(masked).toContain("••••");
     expect(masked).not.toContain("ghp_");
@@ -31,7 +31,8 @@ describe("chat title validation and masking (item 366)", () => {
   });
 
   it("cleans hostile model-generated titles to one plain bounded line", () => {
-    const hostile = '# "Fix <b>login</b> ![](https://evil.test/x) https://evil.test/y ghp_abcdefghijklmnopqrstuvwxyz0123456789."\nsecond line';
+    const fakePat = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
+    const hostile = `# "Fix <b>login</b> ![](https://evil.test/x) https://evil.test/y ${fakePat}."\nsecond line`;
     const cleaned = cleanChatAutoTitle(hostile);
     expect(cleaned).toContain("Fix login");
     expect(cleaned).not.toContain("evil.test");
