@@ -6,10 +6,10 @@
 // read-only too. A chat agent's composer takes files as the bot chat's does (paste, the + menu, a drop on the chat),
 // in a draft too; a file dropped or pasted on a terminal is saved and its path typed at the prompt. A TERMINALS session
 // can split with up to three others on any side (SplitView: ⌘D / ⌘⇧D in its terminal, or a TERMINALS row dragged onto it).
-import { pickLaneFile } from "../code/fileStore";
+import { pickLaneFile, useFiles } from "../code/fileStore";
 import { useLimitOffer, WaitingRow } from "../chat/box/LaterRows";
 import { sourceName } from "../code/laneBranch";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { getStore, asksIn, useStore, type Chat, type OutFile } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
 import { Timeline } from "../chat/parts/Timeline";
@@ -17,8 +17,15 @@ import { Composer } from "../chat/parts/Composer";
 import { CheckIcon } from "../chat/model/CheckIcon";
 import "../chat/model/model.css";
 import "../code/codeU8.css";
+import "./sessionBox.css";
 import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon, capsuleOf } from "../ui";
 import { composing } from "../lib/ime";
+import { createPostImeShortcutGuard, recoverPostImeShortcut } from "../chat/box/keys";
+import { useCarried } from "../chat/box/carry";
+import { useReplyDestination } from "../chat/box/replyDestination";
+import { AtFilePicker } from "./AtFilePicker";
+import { defaultActiveFileIndex, fileMentionAt, matchSanitizedWorkspaceFiles, putFileMention, sanitizeWorkspaceFiles } from "./atFiles";
+import { stepPanelEscape } from "./sessionEscape";
 import { modeHint, modeLabel, modesOf, queueOff, skipsEveryAsk, steersOf, usageText } from "./controls";
 import { SkipCard } from "../chat/box/SkipCard";
 import { ModelMenu } from "../chat/box/ModelMenu";
@@ -39,7 +46,7 @@ import { boxStops, KeptHistory } from "./KeptHistory";
 import { activeAccountForAgent, classifyRecoveryState } from "./recoveryState";
 import { RecoveryBanner } from "./RecoveryBanner";
 import { handWords } from "../chat/parts/boxWords";
-import { setDraft } from "../app/drafts";
+import { getDraft, onDraftChange, setDraft } from "../app/drafts";
 import { agentDef, agentLabel, asksFirst, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec, isShell } from "./agents";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
@@ -71,7 +78,8 @@ import { SecretNeed } from "../code/SecretNeed";
 import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
 import { paneWidthIn, useWorkspaceSizes, type SizeScope } from "../code/workspaceSizes";
-import { usePane } from "../code/paneState";
+import { paneState, togglePane, usePane } from "../code/paneState";
+import { setTermPreviewOpen } from "../code/termPreviewPane";
 import { LaneHeadTags } from "../code/LaneStep";
 import { LaneSplitTop } from "../code/LaneSplitTop";
 import { useCodeView, type CodeView } from "../code/codeView";
@@ -191,6 +199,241 @@ function TerminalPaneBody({ rec, splits }: { rec: SessionRec; splits?: boolean }
   );
 }
 
+/** Wraps a coding chat's Composer with workspace-confined `@` file mentions (for lane chats)
+ *  and first-press post-IME shortcut recovery. */
+function SessionComposerWrap({
+  chatKey,
+  workspaceDir,
+  enabled,
+  children,
+}: {
+  chatKey: string;
+  workspaceDir: string | null;
+  enabled: boolean;
+  children: ReactNode;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const optionId = (index: number) => `${listId}-opt-${index}`;
+  const imeGuard = useMemo(() => createPostImeShortcutGuard(), []);
+  const [frag, setFrag] = useState<{ start: number; caret: number; query: string; quoted: boolean } | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [movedIndex, setMovedIndex] = useState<number | null>(null);
+
+  // Drop mention and IME composition state whenever the chat or opened folder changes.
+  useEffect(() => {
+    setFrag(null);
+    setDismissed(null);
+    setMovedIndex(null);
+    imeGuard.reset();
+  }, [chatKey, workspaceDir, imeGuard]);
+
+  // Dismiss stale mention state whenever the draft is cleared or rewritten programmatically (e.g. Send or Cmd+S stash).
+  useEffect(() => {
+    return onDraftChange(() => {
+      const draft = getDraft(chatKey);
+      if (!draft || !draft.includes("@")) {
+        setFrag(null);
+        setDismissed(null);
+        setMovedIndex(null);
+      }
+    });
+  }, [chatKey]);
+
+  const fragKey = frag ? `${frag.start}:${frag.quoted ? "q" : "p"}:${frag.query}` : null;
+  const wantFiles = enabled && Boolean(workspaceDir) && frag !== null && fragKey !== dismissed;
+  const files = useFiles(workspaceDir, workspaceDir ?? "", wantFiles);
+
+  // Sanitize workspace paths once per folder listing rather than on every keystroke.
+  const safeFiles = useMemo(
+    () => (workspaceDir && files.files?.paths ? sanitizeWorkspaceFiles(workspaceDir, files.files.paths) : []),
+    [workspaceDir, files.files?.paths],
+  );
+  const items = useMemo(
+    () => (wantFiles && frag ? matchSanitizedWorkspaceFiles(safeFiles, frag.query, files.recent) : []),
+    [wantFiles, safeFiles, files.recent, frag],
+  );
+  const open = wantFiles && (items.length > 0 || files.reading || files.failed || (frag?.query === "" && Boolean(files.files)));
+
+  useEffect(() => {
+    setMovedIndex(null);
+  }, [fragKey]);
+
+  const activeIndex = useMemo(() => {
+    if (!items.length) return -1;
+    if (movedIndex !== null) return Math.max(0, Math.min(movedIndex, items.length - 1));
+    return defaultActiveFileIndex(items, frag?.query ?? "");
+  }, [items, movedIndex, frag?.query]);
+
+  useEffect(() => {
+    const el = wrapRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]');
+    if (!el || !open || items.length === 0) return;
+    const prevRole = el.getAttribute("role");
+    const prevExpanded = el.getAttribute("aria-expanded");
+    const prevControls = el.getAttribute("aria-controls");
+    const prevActive = el.getAttribute("aria-activedescendant");
+    if (prevRole === null) el.setAttribute("role", "combobox");
+    el.setAttribute("aria-expanded", "true");
+    el.setAttribute("aria-controls", listId);
+    if (activeIndex >= 0 && activeIndex < items.length) {
+      el.setAttribute("aria-activedescendant", `${listId}-opt-${activeIndex}`);
+    } else {
+      el.removeAttribute("aria-activedescendant");
+    }
+    return () => {
+      if (prevRole === null) el.removeAttribute("role");
+      else el.setAttribute("role", prevRole);
+      if (prevExpanded === null) el.removeAttribute("aria-expanded");
+      else el.setAttribute("aria-expanded", prevExpanded);
+      if (prevControls === null) el.removeAttribute("aria-controls");
+      else el.setAttribute("aria-controls", prevControls);
+      if (prevActive === null) el.removeAttribute("aria-activedescendant");
+      else el.setAttribute("aria-activedescendant", prevActive);
+    };
+  }, [open, items.length, activeIndex, listId]);
+
+  const syncFromTextarea = (el: HTMLTextAreaElement | null) => {
+    if (!enabled || !workspaceDir || !el || el.disabled) {
+      setFrag(null);
+      return;
+    }
+    if (wrapRef.current?.querySelector('[data-testid="command-picker"], [data-testid="mention-picker"], [data-testid="skill-picker"], [data-testid="thread-picker"]')) {
+      setFrag(null);
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    if (start === null || end === null || start !== end) {
+      setFrag(null);
+      return;
+    }
+    const found = fileMentionAt(el.value, start);
+    setFrag(found ? { start: found.start, caret: start, query: found.query, quoted: found.quoted } : null);
+  };
+
+  const pickFile = (path: string) => {
+    const el = wrapRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]');
+    if (!el || !frag) return;
+    const next = putFileMention(el.value, frag.start, frag.caret, path, workspaceDir, frag.quoted);
+    if (!next) return;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    setter?.call(el, next.text);
+    el.setSelectionRange(next.caret, next.caret);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    setFrag(null);
+    setDismissed(null);
+    setMovedIndex(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+    });
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className="ss-composer-wrap"
+      onCompositionStartCapture={() => imeGuard.onCompositionStart()}
+      onCompositionEndCapture={(e) => {
+        imeGuard.onCompositionEnd();
+        if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") syncFromTextarea(e.target);
+      }}
+      onInput={(e) => {
+        if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") syncFromTextarea(e.target);
+      }}
+      onSelect={(e) => {
+        if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") syncFromTextarea(e.target);
+      }}
+      onKeyUp={(e) => {
+        if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") syncFromTextarea(e.target);
+      }}
+      onBlur={(e) => {
+        if (e.target instanceof HTMLTextAreaElement && e.target.dataset.testid === "composer") {
+          imeGuard.reset();
+          const intoPicker = e.relatedTarget instanceof Element && Boolean(e.relatedTarget.closest('[data-testid="at-file-picker"]'));
+          if (!intoPicker) setFrag(null);
+        }
+      }}
+      onKeyDownCapture={(e) => {
+        if (!(e.target instanceof HTMLTextAreaElement) || e.target.dataset.testid !== "composer") return;
+        const mac = isMac();
+        const editAction = imeGuard.classify(e, mac);
+        if (
+          editAction &&
+          imeGuard.isWithinRecoveryWindow() &&
+          (e.keyCode === 229 || e.key === "Process" || e.nativeEvent.isComposing)
+        ) {
+          if (recoverPostImeShortcut(e.target, editAction)) {
+            e.preventDefault();
+            return;
+          }
+        }
+        if (open && !composing(e)) {
+          if (wrapRef.current?.querySelector('[data-testid="command-picker"], [data-testid="mention-picker"], [data-testid="skill-picker"], [data-testid="thread-picker"]')) {
+            setFrag(null);
+            return;
+          }
+          if (
+            items.length > 0 &&
+            (e.key === "ArrowDown" || e.key === "ArrowUp") &&
+            !e.shiftKey &&
+            !e.altKey &&
+            !e.ctrlKey &&
+            !e.metaKey
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            setMovedIndex((cur) => {
+              const base = cur !== null ? Math.min(cur, items.length - 1) : activeIndex;
+              if (e.key === "ArrowDown") return base < 0 ? 0 : (base + 1) % items.length;
+              return base < 0 ? items.length - 1 : (base - 1 + items.length) % items.length;
+            });
+            return;
+          }
+          if (items.length > 0 && e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && activeIndex >= 0) {
+            const chosen = items[activeIndex];
+            if (chosen) {
+              e.preventDefault();
+              e.stopPropagation();
+              pickFile(chosen);
+              return;
+            }
+          }
+          if (items.length > 0 && e.key === "Tab" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+            const chosen = items[activeIndex >= 0 ? activeIndex : 0];
+            if (chosen) {
+              e.preventDefault();
+              e.stopPropagation();
+              pickFile(chosen);
+              return;
+            }
+          }
+          if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            setDismissed(fragKey);
+            return;
+          }
+        }
+      }}
+    >
+      {open && (
+        <AtFilePicker
+          listId={listId}
+          optionId={optionId}
+          items={items}
+          active={activeIndex}
+          reading={files.reading}
+          failed={files.failed}
+          onPick={pickFile}
+          onHover={setMovedIndex}
+        />
+      )}
+      {children}
+    </div>
+  );
+}
+
 /** A session's chat. While its lane is in its own window (item 163g) the chat and its box are there, and this is the placeholder where
  *  they were: the lane has one transcript and one box, never two. */
 function ChatPane(props: { rec: SessionRec; chatKey: string }) {
@@ -261,11 +504,25 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
   const commands = ss.live[rec.id]?.commands?.length ? ss.live[rec.id].commands : undefined;
   // the agent's predicted next message, when the person turned suggestions on and this agent can give one (lib/suggest.ts)
   const suggestion = useSuggestion(chatKey);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const draftEmpty = useSyncExternalStore(
+    onDraftChange,
+    () => !getDraft(chatKey).trim(),
+    () => !getDraft(chatKey).trim(),
+  );
   const limitOffer = useLimitOffer(chatKey, rec);
   // one working agent in a lane: while the chat this one is linked with by Continue with works there, the box holds (item 97)
   const laneWait = useLaneWait(rec);
+  const laneDir = rec.lane?.dir || null;
+  const workspaceDir = laneDir || rec.cwd || null;
+  const carried = useCarried(chatKey);
+  const replyDest = useReplyDestination(chatKey);
+  const asking = asksIn(s, chatKey).length > 0;
+  const showFollowUp = Boolean(
+    suggestion && draftEmpty && carried.length === 0 && !replyDest && rec.status === "running" && !rec.historyMissing && !chat?.turn && !laneWait && !asking,
+  );
   return (
-    <div className="pane ss-chat" data-pane={chatKey} data-testid="session-chat">
+    <div ref={paneRef} className="pane ss-chat" data-pane={chatKey} data-testid="session-chat">
       {/* why the lane is here when its window could not be opened, did not come up or was closed (item 163g) */}
       <LaneDisplayNote laneId={rec.id} />
       <Timeline
@@ -295,16 +552,58 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
       {/* a message kept to send when this chat's account resets (item 95) */}
       <WaitingRow chatKey={chatKey} />
       {/* a secret Kit's change reads that the project keeps no value for: asked here, kept in the keychain (item 293b) */}
-      {takesFiles && <SecretNeed key={`${chatKey}\n${rec.lane?.dir || rec.cwd || ""}`} chat={chatKey} folder={rec.lane?.dir || rec.cwd || null} />}
+      {takesFiles && <SecretNeed key={`${chatKey}\n${workspaceDir ?? ""}`} chat={chatKey} folder={workspaceDir} />}
+      {/* Post-turn coding starter prompt stays outside the textarea as a clickable chip that fills the draft without auto-sending. */}
+      {showFollowUp && suggestion && (
+        <div
+          className="ss-next-prompt"
+          role="group"
+          aria-label={t("sessions.nextPromptLabel")}
+          data-testid="session-follow-up-chip"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !composing(e)) {
+              e.preventDefault();
+              e.stopPropagation();
+              paneRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus();
+            }
+          }}
+        >
+          <button
+            type="button"
+            className="ss-next-prompt-chip"
+            title={t("sessions.nextPromptTip")}
+            data-testid="session-follow-up-use"
+            onClick={() => {
+              clearSuggestion(chatKey);
+              getStore().dispatch({ type: "ui.draft", bot: chatKey, text: suggestion });
+            }}
+          >
+            <Icon name="sparkle" />
+            <span className="ss-next-prompt-text">{suggestion}</span>
+          </button>
+          <button
+            type="button"
+            className="rc-x ss-next-prompt-dismiss"
+            aria-label={t("sessions.nextPromptDismiss")}
+            title={t("sessions.nextPromptDismiss")}
+            data-testid="session-follow-up-dismiss"
+            onClick={() => {
+              clearSuggestion(chatKey);
+              paneRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus();
+            }}
+          >
+            <Icon name="x" />
+          </button>
+        </div>
+      )}
+      <SessionComposerWrap chatKey={chatKey} workspaceDir={laneDir} enabled={Boolean(takesFiles && laneDir && rec.status === "running" && !rec.historyMissing)}>
       <Composer
         key={chatKey}
         bot={bot}
         running={recovery.allowStop && boxStops(!!chat?.turn, rec.reconnecting)}
-        asking={asksIn(s, chatKey).length > 0}
+        asking={asking}
         offline={rec.status !== "running" || !!rec.historyMissing}
         offlineText={offlineText}
-        suggestion={suggestion}
-        onSuggestionTaken={() => clearSuggestion(chatKey)}
         onSend={(t, how) => {
           clearSuggestion(chatKey);
           void getSessions().send(rec.id, t, how);
@@ -319,8 +618,8 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         onStop={() => void getSessions().interrupt(rec.id)}
         commands={commands}
         // Add context: a folder is named by its path (the dial reads one outside the project as blocked, with Allow this
-        // folder on the Code page), the `/` menu is the agent's own; a coding chat mentions no teammate
-        onFolder={takesFiles ? () => getSessions().pickFolder(rec.lane?.dir || rec.cwd) : undefined}
+        // folder on the Code page), the `/` menu is the agent's own; `@` mentions files strictly inside this chat's folder
+        onFolder={takesFiles ? () => getSessions().pickFolder(workspaceDir ?? "") : undefined}
         actions={!!commands}
         rows
         // the microphone and voice mode (item 81): voice mode talks with this session's agent, its asks on their cards
@@ -347,6 +646,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         // a note or another chat's context made under another account of this agent is not sent here (item 97)
         scope={chatScope(chatKey, null, rec, null)}
       />
+      </SessionComposerWrap>
     </div>
   );
 }
@@ -414,6 +714,21 @@ function LaneSplit({
       onBlur={(e) => {
         if (e.relatedTarget instanceof Node && !(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-testid="owner-preview-pane"]'))) {
           focusInOwnerPreview.current = false;
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented || chat?.turn) return;
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target) return;
+        const lanePane = target.closest<HTMLElement>('[data-testid="lane-pane"]');
+        if (lanePane) {
+          stepPanelEscape(e, lanePane, () => {
+            const fallback =
+              document.querySelector<HTMLElement>('[data-testid="lane-pane-toggle"]:not(:disabled)') ??
+              document.querySelector<HTMLElement>('[data-testid="session-chat"] [data-testid="composer"]');
+            fallback?.focus();
+            if (!paneState().hidden) togglePane();
+          });
         }
       }}
     >
@@ -763,6 +1078,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
       </div>
       <OwnApprovals agent={rec.agent} />
       <ContinueLines rec={rec} />
+      <SessionComposerWrap chatKey={key} workspaceDir={null} enabled={false}>
       <Composer
         key={key}
         waitNote={laneWait}
@@ -792,6 +1108,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
         foot={<Context rec={rec} account={account} />}
         scope={chatScope(key, null, rec, accounts.groups)}
       />
+      </SessionComposerWrap>
     </div>
   );
 }
@@ -1376,17 +1693,31 @@ export function SessionView() {
             </>
           );
         return termPreview ? (
-          <TerminalLaneSplit
-            previewKey={termPreview.key}
-            laneDir={termPreview.dir}
-            away={termAway}
-            onRestoreFocus={() => termPreviewToggleRef.current?.focus()}
-            // the toggle is disabled while the terminal is in another window, so focus goes to an enabled header control or
-            // falls back to a surviving button in the moved-terminal placeholder
-            onAwayFocus={() => focusTerminalAwayFallback(termPreviewToggleRef.current)}
+          <div
+            style={{ display: "contents" }}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || e.defaultPrevented) return;
+              const target = e.target instanceof Element ? e.target : null;
+              const termPane = target?.closest<HTMLElement>('[data-testid="terminal-preview-pane"]') ?? null;
+              if (!termPane) return;
+              stepPanelEscape(e, termPane, () => {
+                termPreviewToggleRef.current?.focus();
+                setTermPreviewOpen(termPreview.key, false);
+              });
+            }}
           >
-            {body}
-          </TerminalLaneSplit>
+            <TerminalLaneSplit
+              previewKey={termPreview.key}
+              laneDir={termPreview.dir}
+              away={termAway}
+              onRestoreFocus={() => termPreviewToggleRef.current?.focus()}
+              // the toggle is disabled while the terminal is in another window, so focus goes to an enabled header control or
+              // falls back to a surviving button in the moved-terminal placeholder
+              onAwayFocus={() => focusTerminalAwayFallback(termPreviewToggleRef.current)}
+            >
+              {body}
+            </TerminalLaneSplit>
+          </div>
         ) : (
           body
         );

@@ -110,6 +110,7 @@ const onMac = (): boolean => typeof navigator !== "undefined" && /Mac|iPhone|iPa
 
 /** The app's Cmd: Command on a Mac, Ctrl elsewhere, alone (no Shift or Option with it). */
 const cmd = (e: KeyLike, mac: boolean) => (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey;
+const cmdShift = (e: KeyLike, mac: boolean) => (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && e.shiftKey;
 const plain = (e: KeyLike) => !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
 
 /** Enter or Cmd+Enter, and which; null for any other key, Shift+Enter (a new line) and an Enter that only commits an
@@ -124,6 +125,96 @@ export function sendKey(e: KeyLike, mac = onMac()): "enter" | "cmd" | null {
 export function stashKey(e: KeyLike, mac = onMac()): boolean {
   if (composing(e) || !cmd(e, mac)) return false;
   return e.key.toLowerCase() === "s" || (!/^[a-z]$/i.test(e.key) && e.code === "KeyS");
+}
+
+// ---- post-IME editing shortcut recovery -----------------------------------------------------------------------------
+
+/** Standard text-editing shortcuts recovered directly on the first press right after an IME composition ends. */
+export type EditShortcutAction = "selectAll" | "undo" | "redo";
+
+/** Milliseconds after `compositionend` during which a stale `isComposing` flag or `keyCode: 229` on Cmd/Ctrl+A/Z
+ *  is still recognized as a real post-IME shortcut instead of being swallowed. */
+export const POST_IME_WINDOW_MS = 250;
+
+function matchPhysicalKey(e: KeyLike, letter: "a" | "z", code: "KeyA" | "KeyZ"): boolean {
+  return e.key.toLowerCase() === letter || (!/^[a-z]$/i.test(e.key) && e.code === code);
+}
+
+/** Recognize Cmd/Ctrl+A, Cmd/Ctrl+Z, and Cmd/Ctrl+Shift+Z across Latin and non-Latin keyboard layouts.
+ *  When `allowStaleComposing` is true (immediately after `compositionend`), stale WebKit `isComposing` or `keyCode: 229`
+ *  markers on a physical shortcut key are recovered instead of dropped. */
+export function editShortcutKey(e: KeyLike, mac = onMac(), allowStaleComposing = false): EditShortcutAction | null {
+  const activeComposing = Boolean(e.nativeEvent?.isComposing || e.isComposing);
+  if (activeComposing && !allowStaleComposing) return null;
+  if (!allowStaleComposing && e.keyCode === 229) return null;
+  if (cmd(e, mac)) {
+    if (matchPhysicalKey(e, "a", "KeyA")) return "selectAll";
+    if (matchPhysicalKey(e, "z", "KeyZ")) return "undo";
+    return null;
+  }
+  if (cmdShift(e, mac) && matchPhysicalKey(e, "z", "KeyZ")) return "redo";
+  return null;
+}
+
+/** Stateful composition boundary guard for a text field so the very first Cmd/Ctrl+A or Z immediately after
+ *  `compositionend` executes reliably across Korean, Vietnamese, Thai, and CJK IMEs. */
+export interface PostImeShortcutGuard {
+  onCompositionStart(): void;
+  onCompositionEnd(): void;
+  reset(): void;
+  isWithinRecoveryWindow(): boolean;
+  classify(e: KeyLike, mac?: boolean): EditShortcutAction | null;
+}
+
+export function createPostImeShortcutGuard(now: () => number = () => Date.now()): PostImeShortcutGuard {
+  let active = false;
+  let endedAt = -Infinity;
+  return {
+    onCompositionStart() {
+      active = true;
+    },
+    onCompositionEnd() {
+      active = false;
+      endedAt = now();
+    },
+    reset() {
+      active = false;
+      endedAt = -Infinity;
+    },
+    isWithinRecoveryWindow() {
+      return !active && now() - endedAt <= POST_IME_WINDOW_MS;
+    },
+    classify(e: KeyLike, mac = onMac()) {
+      if (active) return null;
+      const inWindow = now() - endedAt <= POST_IME_WINDOW_MS;
+      return editShortcutKey(e, mac, inWindow);
+    },
+  };
+}
+
+/** Execute a recovered post-IME editing shortcut directly on `el` when the browser degraded the first keydown. */
+export function recoverPostImeShortcut(
+  el: HTMLTextAreaElement | HTMLInputElement,
+  action: EditShortcutAction,
+  opts?: { onAction?: (action: EditShortcutAction) => void },
+): boolean {
+  if (action === "selectAll") {
+    el.select();
+    opts?.onAction?.(action);
+    return true;
+  }
+  if (opts?.onAction) {
+    opts.onAction(action);
+    return true;
+  }
+  if (typeof document !== "undefined" && typeof document.execCommand === "function") {
+    try {
+      return document.execCommand(action);
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /** Home's box: whether this send leaves the person on Home. Enter does the setting, Cmd+Enter the other. */

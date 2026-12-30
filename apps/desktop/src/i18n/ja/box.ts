@@ -54,4 +54,6 @@ export const box: Record<keyof typeof en, string> = {
   "box.keys.queue": "Enter でこの回答が終わってから送ります · {mod}Enter ですぐに加えます",
   "box.keys.steer": "Enter でいまの回答にすぐ加えます · {mod}Enter で終わるまで待ちます",
   "box.keys.noSteer": "{agent} はこの回答が終わってから受け取ります（Enter でも {mod}Enter でも）",
+  "box.quoteReply": "返信",
+  "box.quoteReplyTip": "選んだ部分をチャット欄の上に引用して返信します",
 };

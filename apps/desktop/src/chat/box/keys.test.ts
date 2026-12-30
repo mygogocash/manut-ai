@@ -7,7 +7,10 @@ import {
   AFTER_SEND_KEY,
   FOLLOW_UP_KEY,
   FOLLOW_UP_USUAL,
+  POST_IME_WINDOW_MS,
   afterSend,
+  createPostImeShortcutGuard,
+  editShortcutKey,
   followUp,
   followUpPlan,
   keysCaption,
@@ -188,5 +191,56 @@ describe("an open chat while its answer runs: wait for it, or add it now", () =>
     expect(noSteer.enterMode).toBe("queue");
     expect(noSteer.cmdMode).toBe("queue");
     expect(noSteer.caption).toContain("DSH");
+  });
+});
+
+describe("post-IME edit shortcut classification and recovery", () => {
+  it("recognizes Cmd/Ctrl+A, Z, and Shift+Z across Latin and non-Latin layouts", () => {
+    // Mac Command shortcuts on Korean, Thai, and Latin layouts
+    expect(editShortcutKey(key("a", { metaKey: true, code: "KeyA" }), true)).toBe("selectAll");
+    expect(editShortcutKey(key("ㅁ", { metaKey: true, code: "KeyA" }), true)).toBe("selectAll");
+    expect(editShortcutKey(key("ฟ", { metaKey: true, code: "KeyA" }), true)).toBe("selectAll");
+    expect(editShortcutKey(key("z", { metaKey: true, code: "KeyZ" }), true)).toBe("undo");
+    expect(editShortcutKey(key("ㅋ", { metaKey: true, code: "KeyZ" }), true)).toBe("undo");
+    expect(editShortcutKey(key("ผ", { metaKey: true, code: "KeyZ" }), true)).toBe("undo");
+    expect(editShortcutKey(key("ㅋ", { metaKey: true, shiftKey: true, code: "KeyZ" }), true)).toBe("redo");
+    // Non-Mac Ctrl shortcuts
+    expect(editShortcutKey(key("a", { ctrlKey: true, code: "KeyA" }), false)).toBe("selectAll");
+    expect(editShortcutKey(key("z", { ctrlKey: true, code: "KeyZ" }), false)).toBe("undo");
+    expect(editShortcutKey(key("z", { ctrlKey: true, shiftKey: true, code: "KeyZ" }), false)).toBe("redo");
+    // Rejects wrong OS modifier or extra Alt
+    expect(editShortcutKey(key("a", { ctrlKey: true, code: "KeyA" }), true)).toBeNull();
+    expect(editShortcutKey(key("a", { metaKey: true, code: "KeyA" }), false)).toBeNull();
+    expect(editShortcutKey(key("a", { metaKey: true, altKey: true, code: "KeyA" }), true)).toBeNull();
+    // Active composition or keyCode 229 outside recovery window returns null
+    expect(editShortcutKey(key("a", { metaKey: true, code: "KeyA", isComposing: true }), true)).toBeNull();
+    expect(editShortcutKey(key("a", { metaKey: true, code: "KeyA", keyCode: 229 }), true, false)).toBeNull();
+    expect(editShortcutKey(key("z", { metaKey: true, shiftKey: true, code: "KeyZ", keyCode: 229 }), true, false)).toBeNull();
+    expect(editShortcutKey(key("a", { metaKey: true, code: "KeyA", keyCode: 229 }), true, true)).toBe("selectAll");
+  });
+
+  it("recovers first-press A/Z shortcuts immediately after compositionend and resets cleanly on chat switch or blur", () => {
+    let now = 500;
+    const guard = createPostImeShortcutGuard(() => now);
+
+    guard.onCompositionStart();
+    // Still composing: never fire
+    expect(guard.classify(key("a", { metaKey: true, code: "KeyA", isComposing: true }), true)).toBeNull();
+
+    // Resetting (e.g. chat switch or blur mid-composition) clears stuck composition state
+    guard.reset();
+    expect(guard.classify(key("a", { metaKey: true, code: "KeyA" }), true)).toBe("selectAll");
+
+    guard.onCompositionStart();
+    guard.onCompositionEnd();
+    // Immediately after compositionend, even stale isComposing / keyCode 229 / Process key recovers on first press
+    expect(guard.classify(key("ㅁ", { metaKey: true, code: "KeyA", keyCode: 229, isComposing: true }), true)).toBe("selectAll");
+    expect(guard.classify(key("ㅋ", { metaKey: true, code: "KeyZ", keyCode: 229, isComposing: true }), true)).toBe("undo");
+    expect(guard.classify(key("Process", { metaKey: true, shiftKey: true, code: "KeyZ", keyCode: 229, isComposing: true }), true)).toBe("redo");
+
+    // Once past POST_IME_WINDOW_MS, a genuine isComposing event is respected again
+    now += POST_IME_WINDOW_MS + 10;
+    expect(guard.classify(key("a", { metaKey: true, code: "KeyA", isComposing: true }), true)).toBeNull();
+    expect(guard.classify(key("a", { metaKey: true, code: "KeyA" }), true)).toBe("selectAll");
   });
 });

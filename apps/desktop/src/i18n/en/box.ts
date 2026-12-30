@@ -56,4 +56,6 @@ export const box = {
   "box.keys.queue": "Enter sends it when this answer is done · {mod}Enter adds it now",
   "box.keys.steer": "Enter adds it to this answer now · {mod}Enter waits until it is done",
   "box.keys.noSteer": "{agent} takes it when this answer is done, with Enter or {mod}Enter",
+  "box.quoteReply": "Reply",
+  "box.quoteReplyTip": "Quote this selection above the box to reply",
 };

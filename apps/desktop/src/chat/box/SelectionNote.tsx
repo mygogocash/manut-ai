@@ -25,6 +25,8 @@ export const isNoteKey = (e: { key: string; code?: string; metaKey: boolean; ctr
 
 interface Picked {
   text: string;
+  /** True only when the selection is inside an assistant reply bubble (`.msg.a .b`), not a diff/test/preview source. */
+  isReply: boolean;
   /** Where the lines are, when the selection is lines of one file in a diff (item 146); then `text` is those lines as a patch. */
   at?: NoteAt;
   /** Where the selection ends on screen: the button and the popover sit just under it, or above where it starts (`top`) when
@@ -48,7 +50,8 @@ function pickedIn(root: HTMLElement | null, sel: Selection | null): Picked | nul
   const first = rects.length ? rects[0] : end;
   // lines of one file in a diff are quoted from the page's own lines, with their marks, and say where they are
   const lines = pickedFromRange(range);
-  return { text: lines?.quote ?? text, ...(lines ? { at: lines.at } : {}), x: end.right, y: end.bottom, top: first.top };
+  const isReply = Boolean(el.closest(".msg.a .b"));
+  return { text: lines?.quote ?? text, isReply, ...(lines ? { at: lines.at } : {}), x: end.right, y: end.bottom, top: first.top };
 }
 
 /** Where a note goes when it is not one chat's box (item 254: a request's diff in Tasks, whose lane may not exist yet): `within` is
@@ -76,6 +79,8 @@ export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey
   openRef.current = open;
   const selRef = useRef(sel);
   selRef.current = sel;
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
 
   const start = (p: Picked) => {
     setOpen(p);
@@ -86,7 +91,23 @@ export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey
   useEffect(() => {
     const onSel = () => setSel(pickedIn(rootRef.current(), document.getSelection()));
     const onKey = (e: KeyboardEvent) => {
-      if (composing(e) || !isNoteKey(e, isMac()) || openRef.current) return;
+      if (composing(e)) return;
+      if (e.key === "Escape" && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey && selRef.current && !openRef.current) {
+        if (
+          e.target instanceof Element &&
+          e.target.closest(
+            'input, textarea, select, [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [contenteditable]:not([contenteditable="false"]), .cm-editor, .monaco-editor, [data-code-editor]',
+          )
+        ) {
+          return;
+        }
+        e.preventDefault();
+        document.getSelection()?.removeAllRanges();
+        setSel(null);
+        onDoneRef.current?.();
+        return;
+      }
+      if (!isNoteKey(e, isMac()) || openRef.current) return;
       const p = selRef.current ?? pickedIn(rootRef.current(), document.getSelection());
       if (!p) return;
       e.preventDefault();
@@ -104,18 +125,26 @@ export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey
     setOpen(null);
     if (focusBox) onDone?.();
   };
-  const add = () => {
-    if (!open) return;
+  const commit = (picked: Picked, noteText: string) => {
     const revEl = rootRef.current()?.querySelector<HTMLElement>("[data-revision]") ?? rootRef.current()?.closest<HTMLElement>("[data-revision]");
     const anchorRev = target?.revision ?? revEl?.dataset.revision ?? undefined;
-    const meta = anchorRev || open.at ? { anchorRev: anchorRev ?? "local", anchorStatus: "valid" as const } : undefined;
-    const chip = noteChip(open.text, note, scope, undefined, open.at, meta);
+    const meta = anchorRev || picked.at ? { anchorRev: anchorRev ?? "local", anchorStatus: "valid" as const } : undefined;
+    const chip = noteChip(picked.text, noteText, scope, undefined, picked.at, meta);
     if (!chip) return close(true);
-    if ((target ? target.into(chip) : carry(chatKey, chip)) === "notes") return setFull(true);
-    if (!target && open.at) recordReviewNote(chatKey, chip, { kind: "code", rev: meta?.anchorRev });
+    if ((target ? target.into(chip) : carry(chatKey, chip)) === "notes") {
+      setOpen(picked);
+      setNote(noteText);
+      setFull(true);
+      return;
+    }
+    if (!target && picked.at) recordReviewNote(chatKey, chip, { kind: "code", rev: meta?.anchorRev });
     document.getSelection()?.removeAllRanges();
     setSel(null);
     close(true);
+  };
+  const add = () => {
+    if (!open) return;
+    commit(open, note);
   };
 
   const at = open ?? sel;
@@ -129,18 +158,44 @@ export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey
   return createPortal(
     <div className="sn-at" style={{ left, top }} data-testid="note-at" data-side={under ? "bottom" : "top"}>
       {!open && (
-        <button
-          ref={trigger}
-          type="button"
-          className="sn-add"
-          title={t("carry.addTip", { key: isMac() ? "⌘⇧N" : "Ctrl+Shift+N" })}
-          // pressing it must not drop the selection it is for
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => sel && start(sel)}
-          data-testid="note-add"
+        <span
+          style={{ display: "inline-flex", gap: "4px" }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !composing(e)) {
+              e.preventDefault();
+              e.stopPropagation();
+              document.getSelection()?.removeAllRanges();
+              setSel(null);
+              onDone?.();
+            }
+          }}
         >
-          {t("carry.add")}
-        </button>
+          {!target && sel?.isReply && (
+            <button
+              type="button"
+              className="sn-add"
+              title={t("box.quoteReplyTip")}
+              // pressing it must not drop the selection it is for
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => sel && commit(sel, "")}
+              data-testid="note-reply"
+            >
+              {t("box.quoteReply")}
+            </button>
+          )}
+          <button
+            ref={trigger}
+            type="button"
+            className="sn-add"
+            title={t("carry.addTip", { key: isMac() ? "⌘⇧N" : "Ctrl+Shift+N" })}
+            // pressing it must not drop the selection it is for
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => sel && start(sel)}
+            data-testid="note-add"
+          >
+            {t("carry.add")}
+          </button>
+        </span>
       )}
       <Popover open={!!open} onClose={(why) => close(why === "escape")} side={under ? "bottom" : "top"} align="left" width={280} label={t("carry.add")} className="sn-pop">
         <form

@@ -2,9 +2,10 @@
 // while the turn runs, this line's text slides up in place; when it ends it collapses to
 // "Worked for 2m 41s · 6 steps" and a click opens one detail row per step.
 import { useLanded } from "../parts/arrival";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { SlotProps } from "../../features";
 import type { ModelCall } from "../../lib/protocol";
+import type { Turn } from "../../state/types";
 import { liveLabel, subagentEnded, THINKING, WORKING } from "../../state/store";
 import { CapsuleGlyph, ChevronRight, Spinner, capsuleOf } from "../../ui";
 import { elapsed } from "../../app/time";
@@ -52,6 +53,82 @@ export function callTokensText(call: ModelCall): string {
   if (call.input_tokens !== undefined) return tr("act.callIn", { n: groupDigits(call.input_tokens) });
   if (call.output_tokens !== undefined) return tr("act.callOut", { n: groupDigits(call.output_tokens) });
   return "";
+}
+
+/** True once the turn has streamed visible answer text after its latest tool cut. */
+export function turnAnswerStarted(turn: Pick<Turn, "streaming" | "cut">): boolean {
+  return turn.streaming.slice(turn.cut ?? 0).trim().length > 0;
+}
+
+/** True while a live turn has an active tool step in flight. */
+export function turnToolRunning(turn: Pick<Turn, "steps">): boolean {
+  return turn.steps.some((s) => s.endedAt === undefined);
+}
+
+/** Maximum per-turn thinking lifecycle records kept in RAM across chat switches (never persisted to storage). */
+export const MAX_THINK_TRACK = 200;
+
+export interface ThinkTrack {
+  thinkingLen: number;
+  stepCount: number;
+  resumed: boolean;
+  everWaited: boolean;
+  answeredAtStep: number;
+}
+
+const thinkTrackMap = new Map<string, ThinkTrack>();
+
+export const recallThinkTrack = (key: string): ThinkTrack | undefined => thinkTrackMap.get(key);
+
+export function rememberThinkTrack(key: string, next: ThinkTrack): void {
+  thinkTrackMap.delete(key);
+  thinkTrackMap.set(key, next);
+  while (thinkTrackMap.size > MAX_THINK_TRACK) {
+    const oldest = thinkTrackMap.keys().next().value;
+    if (oldest === undefined) break;
+    thinkTrackMap.delete(oldest);
+  }
+}
+
+export const resetThinkTrack = (): void => thinkTrackMap.clear();
+export const thinkTrackCount = (): number => thinkTrackMap.size;
+
+/** Pure transition for a turn's thinking-phase tracker so Activity stays concurrent-safe and survives chat switches. */
+export function nextThinkTrack(
+  prev: ThinkTrack | undefined,
+  input: { thinkingLen: number; stepCount: number; live: boolean; waiting: boolean; toolNow: boolean; answerNow: boolean },
+): ThinkTrack {
+  const { thinkingLen, stepCount, live, waiting, toolNow, answerNow } = input;
+  if (!prev) {
+    return {
+      thinkingLen,
+      stepCount,
+      resumed: false,
+      everWaited: waiting,
+      answeredAtStep: answerNow ? stepCount : -1,
+    };
+  }
+  let resumed = prev.resumed;
+  let answeredAtStep = prev.answeredAtStep;
+  const everWaited = prev.everWaited || waiting;
+  if (stepCount !== prev.stepCount) resumed = false;
+  if (waiting || !live || toolNow) resumed = false;
+  if (answerNow) {
+    answeredAtStep = stepCount;
+    resumed = false;
+  }
+  let nextThinkingLen = prev.thinkingLen;
+  if (thinkingLen > prev.thinkingLen) {
+    nextThinkingLen = thinkingLen;
+    if (live && !waiting && !toolNow && !answerNow) resumed = true;
+  }
+  return {
+    thinkingLen: nextThinkingLen,
+    stepCount,
+    resumed,
+    everWaited,
+    answeredAtStep,
+  };
 }
 
 function LabelView({ label }: { label: Label }) {
@@ -125,6 +202,48 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
   // ended has none (capsuleOf)
   const capsule = live ? capsuleOf(t) : null;
   const canOpen = (n > 0 || calls.length > 0) && !owner;
+  // Track whether this turn's thinking phase is actively streaming in a bounded RAM-only map keyed by chat + turn id
+  // so switching chats across a pre-tool wait preserves `everWaited`, never bills wait time to thinking, and never
+  // flickers open when `message` clears `t.streaming` just before `turn.end`.
+  const thinkKey = `${bot}\0${t.id}`;
+  const thinkingLen = t.thinking?.length ?? 0;
+  const answerNow = turnAnswerStarted(t);
+  const toolNow = turnToolRunning(t);
+  const stepCountNow = t.steps.length;
+  const prevTrack = recallThinkTrack(thinkKey);
+  const track = nextThinkTrack(prevTrack, {
+    thinkingLen,
+    stepCount: stepCountNow,
+    live,
+    waiting,
+    toolNow,
+    answerNow,
+  });
+  const { thinkingLen: trackLen, stepCount: trackStep, resumed, everWaited, answeredAtStep } = track;
+  const shouldPersistTrack = live || prevTrack !== undefined;
+  useEffect(() => {
+    if (!shouldPersistTrack) return;
+    rememberThinkTrack(thinkKey, {
+      thinkingLen: trackLen,
+      stepCount: trackStep,
+      resumed,
+      everWaited,
+      answeredAtStep,
+    });
+  }, [shouldPersistTrack, thinkKey, trackLen, trackStep, resumed, everWaited, answeredAtStep]);
+
+  const answerStarted = answerNow || track.answeredAtStep === stepCountNow;
+  // Require `t.status === THINKING` (not `""`) for initial thinking because `doneWaiting` resets `t.status` to `""`
+  // when a pre-step approval/clarify card settles; only fresh thinking deltas resume it afterwards.
+  const thinkingLive =
+    live &&
+    !waiting &&
+    !!t.thinking &&
+    t.endedAt === undefined &&
+    t.outcome === undefined &&
+    !answerStarted &&
+    !toolNow &&
+    (stepCountNow === 0 ? t.status === THINKING || track.resumed : track.resumed);
   // the done mark settles only when the turn ended while the person watched, never on a line opened from history
   const landed = useLanded(state === "done");
 
@@ -197,7 +316,16 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
           </span>
         )}
       </Head>
-      {!owner && t.thinking && <ThinkingText text={t.thinking} />}
+      {!owner && t.thinking && (
+        <ThinkingText
+          key={thinkKey}
+          turnKey={thinkKey}
+          text={t.thinking}
+          live={thinkingLive}
+          now={now}
+          startedAt={stepCountNow === 0 && !track.everWaited ? t.startedAt : undefined}
+        />
+      )}
       {!owner && t.fanouts?.map((f) => (
         <FanoutCard key={f.key} fan={f} live={live || now - f.updatedAt < FANOUT_QUIET_MS} bot={bot} />
       ))}
