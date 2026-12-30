@@ -118,6 +118,10 @@ or choose a compatible agent before sending.
   summary, the allowance's answers whole and streamed, routines read from the owner's words, and spend from before features
   were counted. A month with no call says nothing was spent; a breakdown it cannot read (missing, or naming a feature this
   app does not know) says it could not tell, never zero.
+- **Where it answers.** `ChoosingBuddy` takes the allowance only when a runtime hands it a hosted Buddy. Practice hands none.
+  Connected's Buddy chat is the workspace's kept conversation on `POST /v1/chat/messages`, which already answers on Manut AI's
+  own model through the same gateway and meter; whether the allowance's route should take its place there, losing the kept
+  conversations, is the owner's call (item 304c).
 
 ## Chats kept on this computer (item 400)
 
@@ -131,17 +135,19 @@ disk.
   inside a mode `0700` folder, append-only, with a 32 MiB hard cap per chat (full is refused and offers a new chat;
   nothing is trimmed).
 - **Keychain key stays in Rust.** The 256-bit key is stored in the macOS login keychain (`xyz.manut.desktop.api`,
-  account `chat-log-key`) and never reaches the page. On platforms without keychain support yet (Windows, Linux),
-  nothing is written to disk and the chat displays a notice that it goes when the app closes.
-- **When written and cut-short recovery.** The owner's message is written before the model is called; the answer is
-  written once when the turn ends. After a restart, a message with no answer shows "This answer was cut short." and a
-  manual "Try again" control (nothing is resent automatically).
-- **Deletion.** Removing a chat deletes its `.jsonl` file. Settings › General › "Delete all chats on this computer"
-  removes every saved chat file and the keychain key.
-- **Where it answers.** `ChoosingBuddy` takes the allowance only when a runtime hands it a hosted Buddy. Practice hands none.
-  Connected's Buddy chat is the workspace's kept conversation on `POST /v1/chat/messages`, which already answers on Manut AI's
-  own model through the same gateway and meter; whether the allowance's route should take its place there, losing the kept
-  conversations, is the owner's call (item 304c).
+  account `chat-log-key`), read strictly inside the in-process and OS file locks, and never reaches the page. On
+  platforms without keychain support yet (Windows, Linux), nothing is written to disk and the chat displays a notice
+  that it goes when the app closes.
+- **When written, context across restarts, and cut-short recovery.** The owner's message is written before the model is
+  called; the answer is written once when the turn ends. Continuing a saved chat after a restart reads only what fits
+  (up to 100 recent messages within 150 KB) as context, which counts toward your own AI key usage; start a new chat to
+  start fresh. Both the main chat and saved side chats show the newest 50 messages first with "Show older" for earlier
+  pages. After a restart, a message with no answer shows "This answer was cut short." and a manual "Try again" control
+  (nothing is resent automatically).
+- **Deletion and sign-out retention.** Signing out does not remove or hide chats saved on this computer; they stay on
+  this computer account until deleted (disclosed in Settings › General › "Chats on this computer"). Individual saved
+  chats can be removed from the sidebar, chat header, or History. Settings › General › "Delete all chats on this
+  computer" aborts active streams, drains in-flight writes, and then removes the keychain key and every saved chat file.
 
 ## Approvals
 

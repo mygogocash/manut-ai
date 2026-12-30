@@ -534,6 +534,9 @@ export interface Actions {
   hideThread(bot: string, thread: string): void;
   /** Restores a pending-delete thread to its original position after Undo or a failed delete commit (item 368). */
   restoreThread(bot: string, thread: string): void;
+  /** Show older, in a bot's main chat when its runtime pages messages (local chats on this computer, item 400): reads
+   *  the page before the oldest message the chat shows, from `Chat.older`, and puts it above. */
+  chatOlder(bot: string): Promise<void>;
   /** Show older, in a conversation of a runtime that pages its messages (the connected runtime, item 102l-6): reads the page before the
    *  oldest message the chat shows, from the cursor the chat holds (`Chat.older`), and puts it above. Nothing happens when the chat holds
    *  no cursor. Rejects with the runtime's refusal in its own words, and the chat is as it was. */
@@ -1958,7 +1961,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         opts.onEvent?.(ev.session ? { ...ev, bot: folderKey(ev.bot, ev.session) } : ev, state);
         for (const fn of [...eventFns]) fn(ev);
         if (ev.event === "elsewhere.update") void loadElsewhere(ev.bot);
-        if (ev.event === "turn.end") pruneHeld(ev.session ? folderKey(ev.bot, ev.session) : ev.bot);
+        if (ev.event === "turn.end") {
+          const chatKey = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
+          pruneHeld(chatKey);
+          if (ev.outcome === "error" && typeof ev.unsent_text === "string" && ev.unsent_text.trim() && !goneThreads.has(chatKey)) {
+            const shop = shopOf();
+            const typed = getDraft(chatKey, shop).trim();
+            const back = typed ? `${ev.unsent_text}\n${typed}` : ev.unsent_text;
+            if (cutDraft(back) === back) setDraft(chatKey, back, shop);
+            else putWordsBack(chatKey, [ev.unsent_text], typed, shop);
+            dispatch({ type: "ui.draft", bot: chatKey, text: cutDraft(back) === back ? back : getDraft(chatKey, shop) });
+            if (ev.error) dispatch({ type: "error", message: ev.error });
+          }
+        }
         // After a turn the person pointed at a thread, re-read the places so the bot's new reply shows there.
         if (ev.event === "turn.end" && lastUserReplied(state, ev.bot)) void loadElsewhere(ev.bot);
         if (ev.event === "routine.ran") void loadRoutines(ev.bot);
@@ -3167,6 +3182,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     restoreThread(bot, thread) {
       dispatch({ type: "thread.restore", bot, thread });
+    },
+    async chatOlder(bot) {
+      const before = state.chats[bot]?.older;
+      if (!before) return;
+      const chatId = state.chats[bot]?.sessionId || `main-${bot}`;
+      const res = await threadReq("thread.older", { bot, thread: chatId, before });
+      if (state.chats[bot]?.older !== before) return;
+      dispatch({ type: "chat.older", bot, messages: res.messages, older: res.older });
     },
     async threadOlder(bot, thread) {
       const key = threadKey(bot, thread);

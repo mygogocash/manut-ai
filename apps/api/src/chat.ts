@@ -477,6 +477,8 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   // The thread went or filled while Buddy answered: the call is in the ledger, and the answer was not kept.
   if (kept.status !== 200) return json({ ...(await kept.json<object>()), callId: answered.callId }, kept.status);
   const exchange = await kept.json<{ thread: ThreadView; message: MessageView; answer: MessageView }>();
+  // Transitional dual payload (item 400): emit `entries` alongside `message`/`answer` while web/phone and older
+  // desktop builds still read the legacy fields; drop legacy fields once every client reads `entries` exclusively.
   const entries = [
     messageViewToHistoryEntry(exchange.thread.id, exchange.message),
     messageViewToHistoryEntry(exchange.thread.id, exchange.answer, model),
@@ -599,6 +601,8 @@ async function readThread(request: Request, url: URL, env: ChatEnv, tenant: stri
   const body = await res.json<unknown>();
   if (res.status === 200 && isRecord(body) && isRecord(body.thread) && typeof body.thread.id === "string" && Array.isArray(body.messages)) {
     const threadId = body.thread.id;
+    // Transitional dual payload (item 400): keep `messages` alongside `entries` until all web/phone/desktop readers
+    // consume `entries` alone.
     const entries = (body.messages as MessageView[])
       .map((m) => messageViewToHistoryEntry(threadId, m))
       .filter((e): e is Record<string, unknown> => e !== null);

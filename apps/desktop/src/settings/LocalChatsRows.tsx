@@ -21,6 +21,7 @@ export function LocalChatsRowsView({ host, onDeleted }: LocalChatsRowsProps) {
   const openerRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const wasConfirmingRef = useRef(false);
   const genRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -34,14 +35,16 @@ export function LocalChatsRowsView({ host, onDeleted }: LocalChatsRowsProps) {
 
   useEffect(() => {
     if (confirming) {
+      wasConfirmingRef.current = true;
       cancelRef.current?.focus();
+    } else if (wasConfirmingRef.current && !busy) {
+      wasConfirmingRef.current = false;
+      openerRef.current?.focus();
     }
-  }, [confirming]);
+  }, [confirming, busy]);
 
   const closeAndReturnFocus = () => {
     setConfirming(false);
-    // Move focus back to the trigger button after React closes the confirmation dialog.
-    queueMicrotask(() => openerRef.current?.focus());
   };
 
   const handleConfirm = async () => {
@@ -95,7 +98,11 @@ export function LocalChatsRowsView({ host, onDeleted }: LocalChatsRowsProps) {
     <>
       <div className="st-gh">{t("lchat.group")}</div>
       <div className="st-grp" data-testid="set-local-chats">
-        <Row title={t("lchat.deleteAll")} hint={t("lchat.deleteAllHint")}>
+        <Row
+          title={t("lchat.deleteAll")}
+          hint={t("lchat.deleteAllHint")}
+          hints={[t("lchat.signOutNote"), t("lchat.contextNote")]}
+        >
           <button
             ref={openerRef}
             type="button"

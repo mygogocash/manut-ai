@@ -19,15 +19,23 @@ import { t } from "../i18n";
 import { decodeHistoryEntries, historyEntriesToMsgs, isHistoryMessage, isHistoryOmit, type HistoryEntryV1 } from "./historyReader";
 import { OpError } from "./opError";
 import type { BuddyLine } from "./mock/buddy";
+import { SEND_BYTES } from "./ownKey";
 
 export const MAIN_BUDDY_CHAT_ID = "main-buddy";
 export const LOCAL_THREAD_PREFIX = "lcht-";
-/** Entries per page when loading full chat history for model context (matches `chat_log.rs` MAX_PAGE). */
+/** Entries per page when loading local chat history for model context (matches `chat_log.rs` MAX_PAGE). */
 const CONTEXT_PAGE_SIZE = 200;
 /** Hard bound on pages walked when building model context (40,000 entries covers every 32 MiB chat). */
 const MAX_CONTEXT_PAGES = 200;
+/** Maximum prior messages carried as context on a local send (newest kept, matching hosted/own-key limits). */
+export const MAX_CONTEXT_MESSAGES = 100;
 /** Maximum entry ids stored in a single `omit` line (matches `chat_log.rs`). */
 const MAX_OMIT_IDS_PER_ENTRY = 64;
+const contextEncoder = new TextEncoder();
+
+function contextJsonBytes(text: string): number {
+  return contextEncoder.encode(JSON.stringify(text)).length - 2;
+}
 
 export type LocalChatStorageStatus = "ready" | "unavailable" | "locked";
 
@@ -192,7 +200,10 @@ let uiState: LocalChatUiState = {
 };
 
 const uiListeners = new Set<() => void>();
+const beforeDeleteAllListeners = new Set<() => Promise<void> | void>();
 const deleteAllListeners = new Set<() => void>();
+/** Active barrier held while `chatLogDeleteAll()` runs on disk so new writes cannot overlap file/key removal. */
+let deleteAllBarrier: Promise<void> | null = null;
 
 function emitUi(): void {
   for (const fn of [...uiListeners]) fn();
@@ -205,6 +216,13 @@ export function getLocalChatUiState(): LocalChatUiState {
 export function subscribeLocalChatUi(fn: () => void): () => void {
   uiListeners.add(fn);
   return () => uiListeners.delete(fn);
+}
+
+/** Registers an async hook that runs BEFORE `chatLogDeleteAll()` wipes files and key: aborts active streams, bumps
+ *  runtime generations, and drains in-flight writes so no late answer can land on disk during deletion. */
+export function onBeforeLocalChatsDeleteAll(fn: () => Promise<void> | void): () => void {
+  beforeDeleteAllListeners.add(fn);
+  return () => beforeDeleteAllListeners.delete(fn);
 }
 
 export function onLocalChatsDeletedAll(fn: () => void): () => void {
@@ -239,11 +257,27 @@ export function resetLocalChatUiState(): void {
   emitUi();
 }
 
-/** Deletes every saved chat file on this computer and the keychain key, then notifies listeners to clear in-memory chats. */
+/** Aborts active local streams and drains in-flight writes, then deletes every saved chat file on this computer and
+ *  the keychain key, and finally clears in-memory state so no late write can leave text behind on disk. */
 export async function deleteAllLocalChats(host: Partial<ChatLogHost>): Promise<void> {
-  if (host.chatLogDeleteAll) {
-    await host.chatLogDeleteAll();
+  if (deleteAllBarrier) await deleteAllBarrier.catch(() => undefined);
+  // Phase 1: Abort active streams, bump hostGen, drop queues, and drain all in-flight writes BEFORE touching disk.
+  await Promise.all([...beforeDeleteAllListeners].map((fn) => Promise.resolve().then(fn)));
+  // Phase 2: Delete every saved chat file and the sealing key while blocking new enqueued writes from overlapping.
+  let releaseBarrier!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    releaseBarrier = resolve;
+  });
+  deleteAllBarrier = barrier;
+  try {
+    if (host.chatLogDeleteAll) {
+      await host.chatLogDeleteAll();
+    }
+  } finally {
+    if (deleteAllBarrier === barrier) deleteAllBarrier = null;
+    releaseBarrier();
   }
+  // Phase 3: Clear UI state and post-delete runtime folders/ephemeral rows only after disk deletion succeeded.
   uiState = { ...uiState, fullChats: new Set() };
   emitUi();
   for (const fn of [...deleteAllListeners]) fn();
@@ -346,10 +380,22 @@ export class LocalChatStore {
         this.writeTailByChat.delete(chatId);
       }
     };
-    const next = prev.catch(() => undefined).then(fn);
+    const next = prev
+      .catch(() => undefined)
+      .then(async () => {
+        if (deleteAllBarrier) await deleteAllBarrier;
+        return fn();
+      });
     settled = next.then(clear, clear);
     this.writeTailByChat.set(chatId, settled);
     return next;
+  }
+
+  /** Waits for every in-flight disk write across all chats to settle before deleting all local chat files and key. */
+  async drainAllWrites(): Promise<void> {
+    while (this.writeTailByChat.size > 0) {
+      await Promise.all([...this.writeTailByChat.values()].map((p) => p.catch(() => undefined)));
+    }
   }
 
   /** Appends an unpersisted ephemeral row (scripted demo turns, SampleBuddy, or non-keychain OS fallback). */
@@ -576,7 +622,59 @@ export class LocalChatStore {
     }
   }
 
-  private async readChronologicalRows(chatId: string): Promise<{ rows: ContextRow[]; omitted: Set<string> } | null> {
+  private sliceContextBudget(
+    rows: readonly ContextRow[],
+    omitted: ReadonlySet<string>,
+    opts?: { currentText?: string; currentEntryId?: string; maxMessages?: number; maxBytes?: number },
+  ): { lines: BuddyLine[]; filled: boolean } {
+    let slice = rows;
+    let foundCurrent = opts?.currentEntryId === undefined && opts?.currentText === undefined;
+    if (opts?.currentEntryId) {
+      let last = rows.length - 1;
+      while (last >= 0 && rows[last].id !== opts.currentEntryId) last -= 1;
+      if (last >= 0) {
+        foundCurrent = true;
+        slice = rows.slice(0, last);
+      }
+    } else if (opts?.currentText !== undefined) {
+      let last = rows.length - 1;
+      while (last >= 0 && !(rows[last].role === "user" && rows[last].text === opts.currentText && !omitted.has(rows[last].id))) {
+        last -= 1;
+      }
+      if (last >= 0) {
+        foundCurrent = true;
+        slice = rows.slice(0, last);
+      }
+    }
+    const all = buildContextLines(slice, omitted);
+    const maxMessages = opts?.maxMessages ?? MAX_CONTEXT_MESSAGES;
+    const maxBytes = opts?.maxBytes ?? SEND_BYTES;
+    const kept: BuddyLine[] = [];
+    let bytes = opts?.currentText ? contextJsonBytes(opts.currentText) : 0;
+    let hitCap = false;
+    for (let i = all.length - 1; i >= 0; i -= 1) {
+      const line = all[i];
+      if (kept.length >= maxMessages) {
+        hitCap = true;
+        break;
+      }
+      const lineBytes = contextJsonBytes(line.text);
+      if (bytes + lineBytes > maxBytes) {
+        hitCap = true;
+        break;
+      }
+      kept.unshift(line);
+      bytes += lineBytes;
+    }
+    while (kept.length > 0 && kept[0].role !== "user") kept.shift();
+    const filled = foundCurrent && (hitCap || kept.length >= maxMessages || bytes >= maxBytes);
+    return { lines: kept, filled };
+  }
+
+  private async readChronologicalRows(
+    chatId: string,
+    budget?: { currentText?: string; currentEntryId?: string; maxMessages?: number; maxBytes?: number },
+  ): Promise<{ rows: ContextRow[]; omitted: Set<string> } | null> {
     const pending = this.writeTailByChat.get(chatId);
     if (pending) await pending;
     const omitted = new Set<string>(this.omittedByChat.get(chatId) ?? []);
@@ -588,6 +686,22 @@ export class LocalChatStore {
         let beforeSeq: number | undefined;
         let useEphemeral = false;
         let failedClosed = false;
+        const collectRows = (): ContextRow[] => {
+          const out: ContextRow[] = [];
+          for (let i = pagesNewestFirst.length - 1; i >= 0; i -= 1) {
+            for (const e of pagesNewestFirst[i]) {
+              if (isHistoryMessage(e)) {
+                out.push({
+                  id: e.id,
+                  role: e.by.kind === "member" ? ("assistant" as const) : ("user" as const),
+                  text: e.what.text,
+                  ended: e.what.ended,
+                });
+              }
+            }
+          }
+          return out;
+        };
         for (let p = 0; p < MAX_CONTEXT_PAGES; p += 1) {
           const res = await b.chatLogRead(chatId, beforeSeq, CONTEXT_PAGE_SIZE);
           if (res.status === "unavailable") {
@@ -610,28 +724,28 @@ export class LocalChatStore {
             break;
           }
           pagesNewestFirst.push(entries);
-          if (res.older === null || (beforeSeq !== undefined && res.older >= beforeSeq)) {
-            break;
-          }
-          beforeSeq = res.older;
-        }
-        if (failedClosed) return null;
-        if (!useEphemeral) {
-          const chronological: HistoryEntryV1[] = [];
-          for (let p = pagesNewestFirst.length - 1; p >= 0; p -= 1) {
-            for (const e of pagesNewestFirst[p]) chronological.push(e);
-          }
-          for (const e of chronological) {
+          for (const e of entries) {
             if (isHistoryOmit(e)) {
               for (const id of e.what.ids) omitted.add(id);
             }
           }
-          rows = chronological.filter(isHistoryMessage).map((e) => ({
-            id: e.id,
-            role: e.by.kind === "member" ? ("assistant" as const) : ("user" as const),
-            text: e.what.text,
-            ended: e.what.ended,
-          }));
+          if (res.older === null || (beforeSeq !== undefined && res.older >= beforeSeq)) {
+            break;
+          }
+          // Because `omit` entries are strictly append-only (`seq(omit) > seq(user)`), any complete turn already
+          // inside the newest pages has every omission for it loaded; stop walking once those turns fill the budget.
+          if (budget) {
+            const candidate = collectRows();
+            if (this.sliceContextBudget(candidate, omitted, budget).filled) {
+              rows = candidate;
+              break;
+            }
+          }
+          beforeSeq = res.older;
+        }
+        if (failedClosed) return null;
+        if (!useEphemeral && rows === null) {
+          rows = collectRows();
         }
       } catch {
         // Fail closed on unexpected bridge read errors instead of leaking unfiltered context.
@@ -648,29 +762,20 @@ export class LocalChatStore {
 
   /** Returns filtered chronological lines safe to send to a title model (excludes omitted, unanswered, and failed turns). */
   async titleRows(chatId: string): Promise<BuddyLine[]> {
-    const loaded = await this.readChronologicalRows(chatId);
+    const loaded = await this.readChronologicalRows(chatId, { maxMessages: MAX_CONTEXT_MESSAGES, maxBytes: SEND_BYTES });
     if (!loaded) return [];
-    return buildContextLines(loaded.rows, loaded.omitted);
+    return this.sliceContextBudget(loaded.rows, loaded.omitted, { maxMessages: MAX_CONTEXT_MESSAGES, maxBytes: SEND_BYTES }).lines;
   }
 
   /** Reads conversation lines for model context before sending `currentText` (excluding the newest entry itself).
-   *  Walks across pages from newest to oldest so every sealed `omit` entry anywhere in the chat is applied before
-   *  any message can reach a model, omits both the user prompt and paired answer of an omitted turn, and fails closed
-   *  on unreadable logs, unanswered user turns, and failed/refused answers. */
+   *  Walks newest-first only as far as needed to fill up to `MAX_CONTEXT_MESSAGES` messages within `SEND_BYTES`
+   *  (150 KB), applies every sealed `omit` entry, omits both user prompt and paired answer of an omitted turn, and
+   *  fails closed on unreadable logs, unanswered user turns, and failed/refused answers. */
   async beforeLines(chatId: string, currentText: string, currentEntryId?: string): Promise<BuddyLine[]> {
-    const loaded = await this.readChronologicalRows(chatId);
+    const budget = { currentText, currentEntryId, maxMessages: MAX_CONTEXT_MESSAGES, maxBytes: SEND_BYTES };
+    const loaded = await this.readChronologicalRows(chatId, budget);
     if (!loaded) return [];
-    const { rows, omitted } = loaded;
-    let last = rows.length - 1;
-    if (currentEntryId) {
-      while (last >= 0 && rows[last].id !== currentEntryId) last -= 1;
-    } else {
-      while (last >= 0 && !(rows[last].role === "user" && rows[last].text === currentText && !omitted.has(rows[last].id))) {
-        last -= 1;
-      }
-    }
-    const slice = last >= 0 ? rows.slice(0, last) : rows;
-    return buildContextLines(slice, omitted);
+    return this.sliceContextBudget(loaded.rows, loaded.omitted, budget).lines;
   }
 
   /** Appends the owner's message BEFORE calling the model.

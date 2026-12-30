@@ -782,12 +782,17 @@ pub fn append(home: &Path, keys: &dyn KeyStore, input: AppendInput) -> Result<Va
     let is_omit = what.get("type").and_then(Value::as_str) == Some("omit");
     let model = validate_model(input.model, by_kind)?;
 
-    let key = keys.get(true)?.ok_or_else(|| "keychain".to_string())?;
+    if !keys.supported() {
+        return Err("unavailable".into());
+    }
     let file_path = file_of(home, &input.chat)?;
 
     let _guard = LOG_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let _file_lock = lock_dir(home, true, true)?;
     no_links(home, Some(&file_path))?;
+    // Read or create the sealing key strictly inside both locks so a concurrent `delete_all` can never clear the
+    // key after `append` read it and leave a file sealed with a deleted key.
+    let key = keys.get(true)?.ok_or_else(|| "keychain".to_string())?;
 
     let existed_len = fs::symlink_metadata(&file_path).ok().map(|m| m.len());
     let existed = existed_len.is_some();
@@ -1242,14 +1247,14 @@ mod tests {
 
         // 1. Even in decrypted form returned to the page, the secret was masked before keeping.
         let kept_text = kept.pointer("/what/text").and_then(Value::as_str).unwrap();
-        assert!(!kept_text.contains(canary), "decrypted entry must not hold canary");
+        assert!(!kept_text.contains(&canary), "decrypted entry must not hold canary");
         assert!(!kept_text.contains("canaryTestKey9876543210"), "partial canary must not remain");
 
         // 2. Scanning every byte under ~/.manut/chats finds nothing of the canary.
         for entry in fs::read_dir(root(&h)).unwrap().flatten() {
             let bytes = fs::read(entry.path()).unwrap();
             let text = String::from_utf8_lossy(&bytes);
-            assert!(!text.contains(canary), "raw file must not contain canary");
+            assert!(!text.contains(&canary), "raw file must not contain canary");
             assert!(!text.contains("canaryTestKey9876543210"), "raw file must not contain canary fragment");
         }
         let _ = fs::remove_dir_all(&h);
@@ -1635,7 +1640,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(saved.pointer("/what/type").and_then(Value::as_str), Some("job"));
-        assert!(!saved.pointer("/what/note").and_then(Value::as_str).unwrap().contains(canary));
+        assert!(!saved.pointer("/what/note").and_then(Value::as_str).unwrap().contains(&canary));
         let _ = fs::remove_dir_all(&h);
     }
 
@@ -1827,9 +1832,9 @@ mod tests {
     }
 
     #[test]
-    fn neon_review_regressions_chunk_boundary_headroom_locked_store_and_entry_ids() {
-        // 1. (b)#7: omit.ids accepts any valid entry id up to MAX_ENTRY_ID_LEN (128 bytes).
-        let h = temp_home("neon-regressions");
+    fn regression_chunk_boundary_headroom_locked_store_and_entry_ids() {
+        // 1. omit.ids accepts any valid entry id up to MAX_ENTRY_ID_LEN (128 bytes).
+        let h = temp_home("regressions");
         let keys = MemKeys::new();
         let long_id = format!("u-{}", "x".repeat(98)); // 100 bytes (> 64, <= 128)
         append(&h, &keys, owner_input("c-long-id", &long_id, 1000, "Private note")).unwrap();
@@ -1860,8 +1865,8 @@ mod tests {
         assert_eq!(err, "keychain");
         assert!(root(&h).join("c-long-id.jsonl").exists(), "locked delete_all must not orphan key by deleting files first");
 
-        // 3. (g)#3.3: an extra `\n` inserted at the exact 64 KiB chunk boundary from EOF is rejected as corrupt.
-        let h_chunk = temp_home("neon-chunk-nl");
+        // 3. An extra `\n` inserted at the exact 64 KiB chunk boundary from EOF is rejected as corrupt.
+        let h_chunk = temp_home("chunk-nl");
         let k_chunk = MemKeys::new();
         let chat_c = "chunk-chat";
         let key_c = k_chunk.get(true).unwrap().unwrap();
@@ -1936,9 +1941,9 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&h_chunk);
 
-        // 4. (b)#3: when a chat hits the message cap (`chat_full`), an `omit` entry for an already-answered turn
+        // 4. When a chat hits the message cap (`chat_full`), an `omit` entry for an already-answered turn
         //    still succeeds using the 64 KiB reserved headroom while keeping file size <= MAX_CHAT_BYTES.
-        let h_cap = temp_home("neon-omit-headroom");
+        let h_cap = temp_home("omit-headroom");
         let k_cap = MemKeys::new();
         let chat_cap = "cap-omit-chat";
         append(&h_cap, &k_cap, owner_input(chat_cap, "u-1", 1000, "Private prompt")).unwrap();
@@ -2003,8 +2008,8 @@ mod tests {
         assert!(fs::metadata(&path_cap).unwrap().len() <= MAX_CHAT_BYTES);
         let _ = fs::remove_dir_all(&h_cap);
 
-        // 5. (c)#6: 0-byte orphaned .jsonl files do not consume MAX_CHATS slots.
-        let h_zero = temp_home("neon-zero-slot");
+        // 5. 0-byte orphaned .jsonl files do not consume MAX_CHATS slots.
+        let h_zero = temp_home("zero-slot");
         let k_zero = MemKeys::new();
         ensure_dir(&h_zero).unwrap();
         for i in 0..MAX_CHATS {
@@ -2012,6 +2017,101 @@ mod tests {
         }
         append(&h_zero, &k_zero, owner_input("real-chat", "u-1", 1000, "Fits despite empty files")).unwrap();
         let _ = fs::remove_dir_all(&h_zero);
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn append_reads_sealing_key_strictly_inside_lock() {
+        struct LockAssertingKeys {
+            inner: MemKeys,
+            saw_write_lock: std::sync::atomic::AtomicBool,
+        }
+        impl KeyStore for LockAssertingKeys {
+            fn supported(&self) -> bool {
+                self.inner.supported()
+            }
+            fn status(&self) -> StorageStatus {
+                self.inner.status()
+            }
+            fn get(&self, create: bool) -> Result<Option<Zeroizing<[u8; KEY_BYTES]>>, String> {
+                // `append` must already hold `LOG_LOCK.write()` before reading or creating the sealing key,
+                // so `try_read()` MUST fail with `WouldBlock`.
+                assert!(
+                    LOG_LOCK.try_read().is_err(),
+                    "append read sealing key outside LOG_LOCK; concurrent delete_all could clear key first"
+                );
+                self.saw_write_lock.store(true, Ordering::SeqCst);
+                self.inner.get(create)
+            }
+            fn clear(&self) -> Result<(), String> {
+                self.inner.clear()
+            }
+        }
+
+        let h = temp_home("key-inside-lock");
+        let keys = LockAssertingKeys {
+            inner: MemKeys::new(),
+            saw_write_lock: std::sync::atomic::AtomicBool::new(false),
+        };
+        append(&h, &keys, owner_input("main-buddy", "u-1", 1000, "Locked read check")).unwrap();
+        assert!(keys.saw_write_lock.load(Ordering::SeqCst));
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn concurrent_delete_all_and_append_never_seals_with_deleted_key() {
+        use std::sync::{Arc, Barrier};
+
+        // Custom KeyStore whose `clear()` blocks inside `delete_all` until a second thread enters `append`.
+        // Because `append` reads the key strictly inside `LOG_LOCK`, `append` cannot fetch the old key before
+        // `delete_all` clears it, so any file written after `delete_all` is always readable with the live key.
+        struct CoordinatedKeys {
+            inner: MemKeys,
+            in_clear: Barrier,
+        }
+        impl KeyStore for CoordinatedKeys {
+            fn supported(&self) -> bool {
+                true
+            }
+            fn status(&self) -> StorageStatus {
+                self.inner.status()
+            }
+            fn get(&self, create: bool) -> Result<Option<Zeroizing<[u8; KEY_BYTES]>>, String> {
+                self.inner.get(create)
+            }
+            fn clear(&self) -> Result<(), String> {
+                self.in_clear.wait();
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                self.inner.clear()
+            }
+        }
+
+        let h = temp_home("concurrent-del-append");
+        let keys = Arc::new(CoordinatedKeys {
+            inner: MemKeys::new(),
+            in_clear: Barrier::new(2),
+        });
+        append(&h, keys.as_ref(), owner_input("main-buddy", "u-seed", 1000, "Before delete")).unwrap();
+
+        let h_del = h.clone();
+        let k_del = Arc::clone(&keys);
+        let t_del = std::thread::spawn(move || delete_all(&h_del, k_del.as_ref()));
+
+        // Wait until `delete_all` is inside `LOG_LOCK` and about to clear the old key.
+        keys.in_clear.wait();
+        let append_res = append(&h, keys.as_ref(), owner_input("main-buddy", "u-race", 1001, "During delete"));
+        let del_res = t_del.join().unwrap();
+
+        assert!(del_res.is_ok(), "delete_all must succeed: {del_res:?}");
+        assert!(append_res.is_ok(), "append after delete_all must succeed: {append_res:?}");
+        // Must NEVER be unreadable (would happen if `append` sealed with the cleared old key).
+        match read_page(&h, keys.as_ref(), "main-buddy", None, None).unwrap() {
+            ReadResult::Ok { entries, .. } => {
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0]["id"], "u-race");
+            }
+            other => panic!("expected readable post-delete entry, got {other:?}"),
+        }
         let _ = fs::remove_dir_all(&h);
     }
 

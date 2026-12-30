@@ -42,6 +42,8 @@ describe("LocalChatsRows and LocalChatBanners (item 400)", () => {
     });
 
     const trigger = byId("lchat-delete-btn")!;
+    expect(byId("set-local-chats")!.textContent).toContain(t("lchat.signOutNote"));
+    expect(byId("set-local-chats")!.textContent).toContain(t("lchat.contextNote"));
     trigger.focus();
     await act(async () => {
       trigger.click();

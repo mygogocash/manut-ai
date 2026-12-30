@@ -124,6 +124,8 @@ test.describe("Chats stay on this computer (item 400)", () => {
     // Open Settings › General and exercise "Delete all chats on this computer".
     await settingsFromMenu(page);
     await expect(page.getByTestId("set-local-chats")).toBeVisible();
+    await expect(page.getByTestId("set-local-chats")).toContainText("Signing out does not remove or hide chats saved on this computer.");
+    await expect(page.getByTestId("set-local-chats")).toContainText("100 recent messages");
     const deleteBtn = page.getByTestId("lchat-delete-btn");
     await deleteBtn.click();
     await expect(page.getByTestId("lchat-delete-dialog")).toBeVisible();
@@ -143,5 +145,76 @@ test.describe("Chats stay on this computer (item 400)", () => {
     await expect(page.getByTestId("timeline")).not.toContainText("Saved prompt to delete");
     await expect(page.getByTestId("timeline")).not.toContainText("Loading");
     await expect(page.getByTestId("bubble-bot").first()).toBeVisible();
+  });
+
+  test("shows Show older in the main chat and lets the person remove a single saved local chat", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as Record<string, unknown>;
+      w.__MANUT_IN_PROCESS__ = true;
+      const mainEntries: Record<string, unknown>[] = [];
+      for (let i = 1; i <= 60; i += 1) {
+        const label = String(i).padStart(2, "0");
+        mainEntries.push({
+          v: 1,
+          id: `u-main-${i}`,
+          chat: "main-buddy",
+          seq: i,
+          at: 1_735_257_600_000 + i * 1000,
+          place: "computer",
+          by: i % 2 === 1 ? { kind: "owner" } : { kind: "member", id: "buddy" },
+          what: { type: "message", text: `Main entry #${label}`, ...(i % 2 === 0 ? { ended: "whole" } : {}) },
+        });
+      }
+      w.__manutChatLogSeed = {
+        "main-buddy": mainEntries,
+        "lcht-one-saved": [
+          {
+            v: 1,
+            id: "u-side-1",
+            chat: "lcht-one-saved",
+            seq: 1,
+            at: 1_735_257_700_000,
+            place: "computer",
+            by: { kind: "owner" },
+            what: { type: "message", text: "Single local chat to remove" },
+          },
+          {
+            v: 1,
+            id: "a-side-1",
+            chat: "lcht-one-saved",
+            seq: 2,
+            at: 1_735_257_701_000,
+            place: "computer",
+            by: { kind: "member", id: "buddy" },
+            what: { type: "message", text: "Saved answer in side chat", ended: "whole" },
+          },
+        ],
+      };
+    });
+
+    await page.goto("/");
+    // Main chat loads newest 50 messages and offers Show older for messages 01..10.
+    await expect(page.getByTestId("timeline")).toContainText("Main entry #60");
+    await expect(page.getByTestId("timeline")).not.toContainText("Main entry #01");
+    const showOlder = page.getByTestId("chat-older-show");
+    await expect(showOlder).toHaveText("Show older");
+    await showOlder.click();
+    await expect(page.getByTestId("timeline")).toContainText("Main entry #01");
+    await expect(page.getByTestId("chat-older")).toHaveCount(0);
+
+    // Saved local Buddy chat in Recents offers Delete… and confirms removal without refusing.
+    const row = page.locator(".sb-recent .rec-li").filter({ hasText: "Single local chat to remove" });
+    await expect(row).toBeVisible();
+    await row.hover();
+    await row.getByTestId("row-more").click();
+    const removeItem = page.getByTestId("row-menu").getByTestId("row-remove");
+    await expect(removeItem).toHaveText("Delete…");
+    await removeItem.click();
+    const dialog = page.getByTestId("remove-conversation");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId("remove-name")).toContainText("Single local chat to remove");
+    await dialog.getByTestId("remove-yes").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row).toHaveCount(0);
   });
 });

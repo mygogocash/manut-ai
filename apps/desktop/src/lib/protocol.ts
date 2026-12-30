@@ -430,8 +430,8 @@ export interface ChatOpenResult {
   model: string;
   provider: string;
   reasoning: string;
-  /** A thread's `thread.open` says here that there are older messages than `messages`, as the cursor `thread.older` reads from (item
-   *  102l-6, threads/types.ts). A main chat's result has none. */
+  /** A chat whose runtime pages its messages (`thread.open` on Connected or local chats on this computer, items 102l-6
+   *  and 400) says here that there are older messages than `messages`, as the cursor `thread.older` reads from. */
   older?: string;
   /** item 400: true when a local sealed chat file could not be read (tampered, renamed, missing key, or newer version). */
   unreadable?: true;
@@ -1024,7 +1024,7 @@ export type BridgeEvent =
   | (EventBase & { event: "approval.delivery"; request_id: string; delivery: "sent" | "failed" | "unknown"; reason?: string; at?: number })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. `usage`: what the turn's model calls used, when the
    *  runtime knows (item 247); absent when it does not, which is never read as nothing used. */
-  | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string; usage?: TurnUsage })
+  | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string; /** Queued message text returned to the composer box when a deferred local write fails. */ unsent_text?: string; usage?: TurnUsage })
   /** What a turn the person stopped used, reported after its `turn.end` (item 247): the runtime learns the figures only once the
    *  agent's own last message arrives. It is read only for the newest turn when that turn was stopped and no turn is running. */
   | (EventBase & { event: "turn.usage"; usage: TurnUsage })

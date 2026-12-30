@@ -123,7 +123,7 @@ export function failureSaid(kind: KeyFailure | "none" | "refused" | "locked" | "
 
 /** The most of a conversation sent with each message, counted in bytes as JSON writes them, newest kept. The shell refuses a
  *  request over 200 KB, and 150 KB leaves room for the system prompt and the JSON around the lines. */
-const SEND_BYTES = 150_000;
+export const SEND_BYTES = 150_000;
 const encoder = new TextEncoder();
 /** The bytes `text` takes inside a JSON string: a control character is six of them, so counting characters is not enough. */
 function jsonBytes(text: string): number {
