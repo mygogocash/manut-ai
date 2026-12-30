@@ -300,7 +300,9 @@ describe("relay routes", () => {
       expect(body.webPush).toBeNull();
       // Nor is the iPhone app's push on (relay-apns.test.ts has its cases).
       expect(body.apns).toBe("off");
-      expect(Object.keys(body).sort()).toEqual(["apns", "families", "hooks", "ok", "relay", "service", "webPush"]);
+      // Reports are also off until the operator switch is turned on (reports.test.ts has its cases).
+      expect(body.reports).toBe("off");
+      expect(Object.keys(body).sort()).toEqual(["apns", "families", "hooks", "ok", "relay", "reports", "service", "webPush"]);
       expect(fixture.forwarded).toEqual([]);
     }
   });

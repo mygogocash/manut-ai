@@ -197,6 +197,7 @@ import { tlink } from "./ko/tlink";
 import { tm } from "./ko/tm";
 import { tmenu } from "./ko/tmenu";
 import { tray } from "./ko/tray";
+import { trp } from "./ko/trp";
 import { tshare } from "./ko/tshare";
 import { ty } from "./ko/ty";
 import { ui } from "./ko/ui";
@@ -413,6 +414,7 @@ export const ko: Record<Key, string> = {
   ...tm,
   ...tmenu,
   ...tray,
+  ...trp,
   ...tshare,
   ...ty,
   ...ui,

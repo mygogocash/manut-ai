@@ -96,3 +96,11 @@ export const SpendIcon = () => (
     <path d="M6.75 5v6M6.75 5h1.75a1.5 1.5 0 010 3H6.75M6.75 8h2a1.5 1.5 0 010 3H6.75" />
   </Icon>
 );
+
+/// An inbox tray with a folded sheet: problem reports sent to the Manut team.
+export const ReportsIcon = () => (
+  <Icon>
+    <path d="M2.5 9.5l1.5-6h8l1.5 6v3a1 1 0 01-1 1h-9a1 1 0 01-1-1v-3z" />
+    <path d="M2.5 9.5h3.2l1 1.6h2.6l1-1.6h3.2" />
+  </Icon>
+);

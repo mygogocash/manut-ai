@@ -44,6 +44,10 @@ export const switchesWords = {
       does: "Read-only copies of a chat, shared as links that anyone with the link can open for seven days." },
     { flag: "officeSharing", name: "Sharing",
       does: "Release 4's sharing (OFC-21): people scoped, invited or shown shared work. Off until the owner opens Release 4." },
+    { flag: "reports", name: "Problem reports",
+      does: "People using the app can send scrubbed problem reports to the Manut team without signing in. While it is off, " +
+        "POST /v1/reports answers 404, GET /v1/health reports it as off, and nothing is stored. Off until the owner " +
+        "approves the privacy and consent wording and opens problem reports." },
   ] as const satisfies readonly { flag: FeatureFlag; name: string; does: string }[],
   on: "On",
   off: "Off",

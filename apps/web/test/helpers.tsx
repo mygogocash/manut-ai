@@ -36,6 +36,7 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     getGate: missing("getGate"),
     setGateCohort: missing("setGateCohort"),
     listAudit: missing("listAudit"),
+    listReports: missing("listReports"),
     getMemory: missing("getMemory"),
     rememberFact: missing("rememberFact"),
     confirmFact: missing("confirmFact"),

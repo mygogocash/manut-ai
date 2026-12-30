@@ -16,6 +16,7 @@ import { ACTION_WORDS, actionHint, FIXED_WHY, fixedKeys, GROUP_OF, GROUP_WORDS, 
 import { isMacHere } from "../../app/keys";
 import { isAppStore } from "../../appStore";
 import { holdsAlphaKey } from "../../sidebar/updateChannel";
+import { isTeamReportsAvailable } from "../../report/teamReportStore";
 
 /** One row of a page, by the dictionary keys of its words. */
 export interface Entry {
@@ -111,6 +112,12 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
         ["titles.effort"],
         ["suggest.agents", "titles.agentsHint"],
       ),
+      ...under(
+        "trp.group",
+        ["trp.askTitle", "trp.askHint"],
+        ["trp.writeRow", "trp.writeHint"],
+        ["trp.sentTitle", "trp.sentHint"],
+      ).map((e) => ({ ...e, when: isTeamReportsAvailable })),
       ...under("set.system", ["win.close", mac() ? "win.closeHint" : "win.closeHintOther"], ["awake.title", "awake.hint"]),
       ...under("set.runtime", ["set.connection"]),
     ],

@@ -32,6 +32,7 @@
     "@manut/member-grants": "workspace:*",
     "@manut/notify-rules": "workspace:*",
     "@manut/people-rules": "workspace:*",
+    "@manut/report-rules": "workspace:*",
     "@manut/routine-rules": "workspace:*",
     "@manut/sheets-rows": "workspace:*",
     "@manut/shop-jobs": "workspace:*",

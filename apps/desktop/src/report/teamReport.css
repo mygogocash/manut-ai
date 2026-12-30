@@ -1,0 +1,336 @@
+/* Reports to the Manut team: modal card, inline chat offer, and Settings › General sent-copies list (item 402). */
+/* Uses only design scale variables (>= 13px floor), concentric radii, Thai-safe line-heights (>= 1.5), and zero yes-color tokens. */
+
+.trp-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--aui-backdrop, rgba(0, 0, 0, 0.45));
+}
+
+.trp-dlg {
+  width: min(640px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  color: var(--ink);
+  box-shadow: var(--pop-shadow);
+}
+
+.trp-title {
+  margin: 0;
+  font-size: var(--fs-16);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.trp-lead {
+  margin: 0;
+  font-size: var(--fs-14);
+  color: var(--aui-muted);
+  line-height: 1.5;
+}
+
+.trp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: var(--fs-14);
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.trp-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trp-count {
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.trp-area {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.trp-area:focus-visible,
+.trp-wire:focus-visible,
+.trp-details-sum:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.trp-details {
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  padding: 8px 12px;
+}
+
+.trp-details-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--fs-13);
+  color: var(--ink);
+  line-height: 1.5;
+  min-height: 36px;
+}
+
+.trp-details-title {
+  font-weight: 500;
+}
+
+.trp-details-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.trp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  padding-top: 10px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.trp-meta {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  line-height: 1.5;
+}
+
+.trp-privacy {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.trp-status {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.trp-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--aui-warning);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.trp-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trp-wire {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.trp-wire-sm {
+  max-height: 120px;
+}
+
+.trp-note {
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  line-height: 1.5;
+}
+
+.trp-badge {
+  font-size: var(--fs-13);
+  padding: 2px 10px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.trp-alert {
+  padding: 10px 12px;
+  border-radius: var(--rad);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.trp-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.trp-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+
+.trp-offer-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+  flex: 1;
+}
+
+.trp-offer-text span {
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  line-height: 1.5;
+}
+
+.trp-offer-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.trp-pref-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.trp-pref-note {
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  line-height: 1.5;
+}
+
+.trp-sent-ctl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.trp-sent-list {
+  list-style: none;
+  margin: 8px 10px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trp-sent-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+
+.trp-sent-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.trp-tag {
+  font-size: var(--fs-13);
+  padding: 2px 10px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.trp-sent-time {
+  margin-left: auto;
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  .trp-veil {
+    padding: 10px;
+  }
+  .trp-dlg {
+    padding: 14px;
+  }
+  .trp-pref-wrap {
+    align-items: flex-start;
+  }
+}

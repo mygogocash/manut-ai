@@ -116,6 +116,18 @@ describe("capability flags and kill switches", () => {
     expect(((await (await adminGet()).json()) as { stripePayments?: boolean }).stripePayments).toBe(false);
   });
 
+  it("keeps reports off by default, and only the operator turns it on", async () => {
+    // wrangler.test.json sets no REPORTS_ENABLED, and scripts/one-origin-contract.mjs checks that no deployed environment
+    // does, so POST /v1/reports answers 404 and stores nothing until the operator turns it on.
+    const initial = (await (await adminGet()).json()) as { reports?: boolean };
+    expect(initial.reports).toBe(false);
+    expect((await admin({ reports: "yes" } as unknown as Record<string, unknown>)).status).toBe(400);
+    expect((await admin({ reports: true })).status).toBe(200);
+    expect(((await (await adminGet()).json()) as { reports?: boolean }).reports).toBe(true);
+    expect((await admin({ reports: false })).status).toBe(200);
+    expect(((await (await adminGet()).json()) as { reports?: boolean }).reports).toBe(false);
+  });
+
   it("reads the var BUDDY_CHAT as buddyChat's default: exactly \"1\" is on, and \"on\" is not (item 102l-4)", async () => {
     // wrangler.jsonc's dev block sets BUDDY_CHAT to "1" by the owner's decision of 3 Dec 2026 (scripts/one-origin-contract.mjs pins
     // it). Only that string turns the switch on, as OFFICE_CLOUD and the others are read: written "on", as EMAIL_SIGN_IN and

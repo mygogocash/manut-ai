@@ -232,9 +232,9 @@ describe("the side menu", () => {
     expect(
       within(nav)
         .getAllByRole("button")
-        .slice(0, 10)
+        .slice(0, 11)
         .map((button) => button.textContent),
-    ).toEqual(["Workspaces", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines", "Switches"]);
+    ).toEqual(["Workspaces", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines", "Reports", "Switches"]);
     // The console opens on the Shops page, as the spec says, so that page is the one marked and no workspace is.
     expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("button", { name: "Northlight Studio" }).getAttribute("aria-current")).toBeNull();

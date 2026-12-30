@@ -156,8 +156,12 @@
   "services": [{"binding": "WEB", "service": "manut-web"}],
   "workers_dev": false,
   "preview_urls": false,
-  // Metadata-only logs (task id, state, duration, status) — never bodies.
-  // Sampling stays at 100% until the first production traffic is understood.
+  // Application console logs stay metadata-only (task id, state, duration, status) — never bodies.
+  // Note: Cloudflare Workers Logs (`observability.enabled: true`) also captures per-request invocation
+  // logs across the entire Worker by default (which can include request headers, sender IPs, and
+  // timestamps for Cloudflare's log retention window, up to 7 days). Disabling `invocation_logs`
+  // affects telemetry for every route on this Worker and requires an explicit owner/operator call;
+  // see docs/app-store/2.0.0-privacy.md for the disclosure.
   "observability": {
     "enabled": true
   },
@@ -397,6 +401,15 @@
             "limit": 300,
             "period": 60
           }
+        },
+        // Reports to the Manut team (reports.ts, item 402), per source group, before the body or switch is read.
+        {
+          "name": "REPORT_LIMITER",
+          "namespace_id": "2026112370",
+          "simple": {
+            "limit": 5,
+            "period": 60
+          }
         }
       ]
     },
@@ -569,6 +582,15 @@
           "namespace_id": "2026112363",
           "simple": {
             "limit": 300,
+            "period": 60
+          }
+        },
+        // Reports to the Manut team (reports.ts, item 402), per source group, before the body or switch is read.
+        {
+          "name": "REPORT_LIMITER",
+          "namespace_id": "2026112371",
+          "simple": {
+            "limit": 5,
             "period": 60
           }
         }
@@ -745,6 +767,15 @@
             "limit": 300,
             "period": 60
           }
+        },
+        // Reports to the Manut team (reports.ts, item 402), per source group, before the body or switch is read.
+        {
+          "name": "REPORT_LIMITER",
+          "namespace_id": "2026112372",
+          "simple": {
+            "limit": 5,
+            "period": 60
+          }
         }
       ]
     }
@@ -783,8 +814,11 @@
   // dev, staging and prod (stripe-payments.ts). Webhook deliveries follow
   // (2026112365 here, 66, 67 and 68 in dev, staging and prod; hooks.ts, item
   // 109), per source group, before a switch or the address's object is read;
-  // not checked against the account's limiters either. The next limiter's ids
-  // start at 2026112369.
+  // not checked against the account's limiters either. Reports to the Manut
+  // team follow (2026112369 here, 70, 71 and 72 in dev, staging and prod;
+  // reports.ts, item 402), per source group, before the body or switch is
+  // read; not checked against the account's limiters either. The next
+  // limiter's ids start at 2026112373.
   "ratelimits": [
     {
       "name": "AUTH_EXCHANGE_LIMITER",
@@ -933,6 +967,15 @@
       "namespace_id": "2026112361",
       "simple": {
         "limit": 300,
+        "period": 60
+      }
+    },
+    // Reports to the Manut team (reports.ts, item 402), per source group, before the body or switch is read.
+    {
+      "name": "REPORT_LIMITER",
+      "namespace_id": "2026112369",
+      "simple": {
+        "limit": 5,
         "period": 60
       }
     }

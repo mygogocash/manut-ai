@@ -37,6 +37,7 @@ import { FreeGeminiPiiCard } from "../chat/keyBox/FreeGeminiPiiCard";
 import { NoAiSetupButton } from "../chat/keyBox/NoAiSetupButton";
 import { KeyLimitStopCard } from "../chat/keyLimit/KeyLimitStopCard";
 import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
+import { TeamReportOffer } from "../report/TeamReportOffer";
 import { RouteStatusBar } from "../chat/RouteStatusBar";
 import { BUDDY } from "../lib/lead";
 import { chatRowActions, renameLineFor } from "../sidebar/chatActions";
@@ -152,7 +153,17 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
               </div>
             )
           }
-          after={<ChatgptInlineOffer chatKey={key} items={chat?.items} running={!!chat?.turn} />}
+          after={
+            <>
+              <ChatgptInlineOffer chatKey={key} items={chat?.items} running={!!chat?.turn} />
+              <TeamReportOffer
+                chatKey={key}
+                items={chat?.items}
+                running={!!chat?.turn}
+                model={chat?.model || bot.model || null}
+              />
+            </>
+          }
         />
         <AddFromChatBanner chatKey={key} items={chat?.items} />
         <NoAiSetupButton botName={bot.name} />

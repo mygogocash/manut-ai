@@ -27,6 +27,7 @@
       "@manut/people-rules": ["../../packages/people-rules/src/index.ts"],
       "@manut/promptpay": ["../../packages/promptpay/src/index.ts"],
       "@manut/remote-channel": ["../../packages/remote-channel/src/index.ts"],
+      "@manut/report-rules": ["../../packages/report-rules/src/index.ts"],
       "@manut/routine-rules": ["../../packages/routine-rules/src/index.ts"],
       "@manut/shop-jobs": ["../../packages/shop-jobs/src/index.ts"],
       "@manut/voice": ["../../packages/voice/src/index.ts"]
