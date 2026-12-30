@@ -19,10 +19,11 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 const QUOTED_MENTION = /(?:^|\s)@"([^"\r\n]*)$/;
 const PLAIN_MENTION = /(?:^|\s)@([\p{L}\p{M}\p{N}._/\-+[\]()]*)$/u;
 
-const BLOCKED_DIR_SEGMENTS = new Set([".git", ".ssh", ".aws", ".gnupg", ".kube", "node_modules"]);
+const BLOCKED_DIR_SEGMENTS = new Set([".git", ".ssh", ".aws", ".gnupg", ".kube", "node_modules", "secrets", "credentials"]);
 const BLOCKED_BASENAME_PREFIXES = [".env", ".dev.vars", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"] as const;
 const BLOCKED_BASENAMES = new Set([".npmrc", ".netrc", ".pypirc", ".dockercfg", ".htpasswd", ".pgpass"]);
 const BLOCKED_KEY_EXTS = [".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".ovpn", ".ppk"] as const;
+const BACKUP_SUFFIX = /(?:~|\.(?:bak|old|orig|backup|tmp|swp))+$/i;
 
 /** Normalize a POSIX (`/a/b`) or Windows (`C:\a\b`, `C:/a/b`) absolute workspace root, or return null if invalid. */
 function normalizeWorkspaceRoot(raw: string | null | undefined): string | null {
@@ -66,7 +67,8 @@ export function isSecretFilePath(path: string): boolean {
       if (seg.includes("credential") || seg.includes("secret")) return true;
       if (BLOCKED_BASENAMES.has(seg)) return true;
       if (/^service[-_]?account.*\.json$/.test(seg)) return true;
-      if (BLOCKED_KEY_EXTS.some((ext) => seg.endsWith(ext))) return true;
+      const stem = seg.replace(BACKUP_SUFFIX, "");
+      if (BLOCKED_KEY_EXTS.some((ext) => seg.endsWith(ext) || stem.endsWith(ext))) return true;
     }
   }
   return false;

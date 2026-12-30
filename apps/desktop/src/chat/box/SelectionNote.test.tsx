@@ -247,12 +247,38 @@ describe("SelectionNote 1-click Quote-to-Reply", () => {
     });
     expect(document.body.querySelector('[data-testid="note-reply"]')).not.toBeNull();
 
-    // Modified Escape (e.g. Ctrl+Escape / Cmd+Escape) leaves the toolbar untouched
+    // Escape inside a CodeMirror editor or contenteditable element does not clear reply selection or steal focus
+    const cm = document.createElement("div");
+    cm.className = "cm-editor";
+    const cmContent = document.createElement("div");
+    cmContent.setAttribute("contenteditable", "true");
+    cm.appendChild(cmContent);
+    document.body.appendChild(cm);
+    try {
+      const cmEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      act(() => {
+        cmContent.dispatchEvent(cmEsc);
+      });
+      expect(cmEsc.defaultPrevented).toBe(false);
+      expect(document.body.querySelector('[data-testid="note-reply"]')).not.toBeNull();
+      expect(onDone).not.toHaveBeenCalled();
+    } finally {
+      cm.remove();
+    }
+
+    // Modified Escape (e.g. Ctrl+Escape / Cmd+Escape) on window or toolbar button leaves the toolbar untouched
     const modEsc = new KeyboardEvent("keydown", { key: "Escape", ctrlKey: true, bubbles: true, cancelable: true });
     act(() => {
       window.dispatchEvent(modEsc);
     });
     expect(modEsc.defaultPrevented).toBe(false);
+    expect(document.body.querySelector('[data-testid="note-reply"]')).not.toBeNull();
+    const replyBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="note-reply"]')!;
+    const btnModEsc = new KeyboardEvent("keydown", { key: "Escape", metaKey: true, bubbles: true, cancelable: true });
+    act(() => {
+      replyBtn.dispatchEvent(btnModEsc);
+    });
+    expect(btnModEsc.defaultPrevented).toBe(false);
     expect(document.body.querySelector('[data-testid="note-reply"]')).not.toBeNull();
 
     const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });

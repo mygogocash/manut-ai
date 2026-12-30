@@ -688,7 +688,7 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
       data-testid="made-canvas"
       data-id={item.id}
       onKeyDown={(e) => {
-        if (e.key !== "Escape" || e.defaultPrevented || composing(e)) return;
+        if (e.key !== "Escape" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || composing(e)) return;
         const el = canvasRef.current;
         // Step one layer per Escape press: inner menu/form/ask dismisses first (handled above), then Escape from an inner
         // control focuses the panel root while keeping the panel open, and a final Escape from the panel root closes it

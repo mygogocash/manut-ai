@@ -314,29 +314,41 @@ describe("SessionView coding composer, file mentions, and layered Escape", () =>
       const box = host.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')!;
       act(() => box.focus());
 
-      // Email does not open picker
+      // Email does not open picker and leaves ARIA 1.2 combobox attributes absent
       act(() => setTextarea(box, "mail user@example.com"));
       expect(host.querySelector('[data-testid="at-file-picker"]')).toBeNull();
+      expect(box.getAttribute("role")).toBeNull();
+      expect(box.getAttribute("aria-expanded")).toBeNull();
+      expect(box.getAttribute("aria-controls")).toBeNull();
+      expect(box.getAttribute("aria-activedescendant")).toBeNull();
 
       // Non-prefix fuzzy match (@here -> src/helper-render.ts) does NOT hijack Enter; Enter sends normally
       act(() => setTextarea(box, "ping @here"));
       const fuzzyPicker = host.querySelector('[data-testid="at-file-picker"]');
       expect(fuzzyPicker).not.toBeNull();
+      expect(box.getAttribute("role")).toBe("combobox");
+      expect(box.getAttribute("aria-expanded")).toBe("true");
+      expect(box.getAttribute("aria-controls")).toBe(fuzzyPicker?.id);
       expect(box.getAttribute("aria-activedescendant")).toBeNull();
       act(() => {
         box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       });
       expect(state.sent).toEqual(["ping @here"]);
 
-      // Prefix match (@src/) pre-selects first item and exposes aria-activedescendant; Shift+ArrowDown does not move picker
+      // Prefix match (@src/) pre-selects first item and exposes valid ARIA 1.2 combobox attributes; Shift+ArrowDown does not move picker
       state.sent = [];
       act(() => setTextarea(box, "check @src/"));
-      const options = [...host.querySelectorAll<HTMLElement>('[data-testid="at-file-option"]')].map((el) => el.dataset.path);
+      const pickerEl = host.querySelector<HTMLElement>('[data-testid="at-file-picker"]')!;
+      const optionEls = [...host.querySelectorAll<HTMLElement>('[data-testid="at-file-option"]')];
+      const options = optionEls.map((el) => el.dataset.path);
       expect(options).toEqual(["src/app.ts", "src/keys.ts", "src/helper-render.ts"]);
       expect(options).not.toContain(".env");
       expect(options).not.toContain(".env-local");
       expect(options).not.toContain("../outside.ts");
-      expect(box.getAttribute("aria-activedescendant")).toBeTruthy();
+      expect(box.getAttribute("role")).toBe("combobox");
+      expect(box.getAttribute("aria-expanded")).toBe("true");
+      expect(box.getAttribute("aria-controls")).toBe(pickerEl.id);
+      expect(box.getAttribute("aria-activedescendant")).toBe(optionEls[0].id);
 
       // Shift+ArrowDown is ignored by picker (stays on index 0)
       act(() => {
@@ -344,7 +356,15 @@ describe("SessionView coding composer, file mentions, and layered Escape", () =>
       });
       expect(host.querySelectorAll<HTMLElement>('[data-testid="at-file-option"]')[0].getAttribute("aria-selected")).toBe("true");
 
-      // Plain ArrowDown moves to index 1 (src/keys.ts), Enter inserts without sending
+      // Modified Escape (Ctrl+Escape) does not dismiss the open picker
+      const modPickerEsc = new KeyboardEvent("keydown", { key: "Escape", ctrlKey: true, bubbles: true, cancelable: true });
+      act(() => {
+        box.dispatchEvent(modPickerEsc);
+      });
+      expect(modPickerEsc.defaultPrevented).toBe(false);
+      expect(host.querySelector('[data-testid="at-file-picker"]')).not.toBeNull();
+
+      // Plain ArrowDown moves to index 1 (src/keys.ts), Enter inserts without sending and cleans up ARIA combobox attributes
       act(() => {
         box.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
       });
@@ -354,6 +374,9 @@ describe("SessionView coding composer, file mentions, and layered Escape", () =>
       expect(box.value).toBe("check @src/keys.ts ");
       expect(state.sent).toEqual([]);
       expect(host.querySelector('[data-testid="at-file-picker"]')).toBeNull();
+      expect(box.getAttribute("role")).toBeNull();
+      expect(box.getAttribute("aria-expanded")).toBeNull();
+      expect(box.getAttribute("aria-controls")).toBeNull();
       expect(box.getAttribute("aria-activedescendant")).toBeNull();
 
       // Thai spaced file name inserts quoted

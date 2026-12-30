@@ -31,10 +31,13 @@ describe("stepPanelEscape", () => {
     const onClose = vi.fn();
 
     try {
-      // Layer 0: IME or defaultPrevented -> ignored
+      // Layer 0: IME, defaultPrevented, or modified Escape -> ignored
       innerBtn.focus();
       expect(stepPanelEscape(keyEvent(innerBtn, { isComposing: true }).e, panel, onClose)).toBe("ignored");
       expect(stepPanelEscape(keyEvent(innerBtn, { defaultPrevented: true }).e, panel, onClose)).toBe("ignored");
+      expect(stepPanelEscape(keyEvent(innerBtn, { ctrlKey: true }).e, panel, onClose)).toBe("ignored");
+      expect(stepPanelEscape(keyEvent(innerBtn, { metaKey: true }).e, panel, onClose)).toBe("ignored");
+      expect(stepPanelEscape(keyEvent(innerBtn, { altKey: true }).e, panel, onClose)).toBe("ignored");
 
       // ReplyChangesView active -> ignored so ReplyChangesView returns to full diff
       const replyView = document.createElement("section");

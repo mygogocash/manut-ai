@@ -13,6 +13,9 @@ const TEXT_INPUT_TYPES = new Set(["", "text", "search", "email", "url", "tel", "
 export interface EscapeKeyLike {
   key: string;
   defaultPrevented: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
   isComposing?: boolean;
   keyCode?: number;
   nativeEvent?: { isComposing?: boolean };
@@ -37,7 +40,7 @@ export function hasTypedFormText(root: HTMLElement | null): boolean {
 
 /** Step Escape back one layer inside `panelRoot` in the bubble phase. */
 export function stepPanelEscape(e: EscapeKeyLike, panelRoot: HTMLElement | null, onClose: () => void): PanelEscapeResult {
-  if (!panelRoot || e.key !== "Escape" || e.defaultPrevented || composing(e)) return "ignored";
+  if (!panelRoot || e.key !== "Escape" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || composing(e)) return "ignored";
   const target = e.target instanceof Element ? e.target : null;
   if (!target || !panelRoot.contains(target)) return "ignored";
 

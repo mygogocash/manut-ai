@@ -267,21 +267,28 @@ function SessionComposerWrap({
 
   useEffect(() => {
     const el = wrapRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]');
-    if (!el) return;
-    if (open && items.length > 0) {
-      el.setAttribute("aria-controls", listId);
-      if (activeIndex >= 0 && activeIndex < items.length) {
-        el.setAttribute("aria-activedescendant", `${listId}-opt-${activeIndex}`);
-      } else {
-        el.removeAttribute("aria-activedescendant");
-      }
+    if (!el || !open || items.length === 0) return;
+    const prevRole = el.getAttribute("role");
+    const prevExpanded = el.getAttribute("aria-expanded");
+    const prevControls = el.getAttribute("aria-controls");
+    const prevActive = el.getAttribute("aria-activedescendant");
+    if (prevRole === null) el.setAttribute("role", "combobox");
+    el.setAttribute("aria-expanded", "true");
+    el.setAttribute("aria-controls", listId);
+    if (activeIndex >= 0 && activeIndex < items.length) {
+      el.setAttribute("aria-activedescendant", `${listId}-opt-${activeIndex}`);
     } else {
-      el.removeAttribute("aria-controls");
       el.removeAttribute("aria-activedescendant");
     }
     return () => {
-      el.removeAttribute("aria-controls");
-      el.removeAttribute("aria-activedescendant");
+      if (prevRole === null) el.removeAttribute("role");
+      else el.setAttribute("role", prevRole);
+      if (prevExpanded === null) el.removeAttribute("aria-expanded");
+      else el.setAttribute("aria-expanded", prevExpanded);
+      if (prevControls === null) el.removeAttribute("aria-controls");
+      else el.setAttribute("aria-controls", prevControls);
+      if (prevActive === null) el.removeAttribute("aria-activedescendant");
+      else el.setAttribute("aria-activedescendant", prevActive);
     };
   }, [open, items.length, activeIndex, listId]);
 
@@ -401,7 +408,7 @@ function SessionComposerWrap({
               return;
             }
           }
-          if (e.key === "Escape") {
+          if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) {
             e.preventDefault();
             e.stopPropagation();
             setDismissed(fragKey);
@@ -554,7 +561,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
           aria-label={t("sessions.nextPromptLabel")}
           data-testid="session-follow-up-chip"
           onKeyDown={(e) => {
-            if (e.key === "Escape" && !composing(e)) {
+            if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !composing(e)) {
               e.preventDefault();
               e.stopPropagation();
               paneRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus();

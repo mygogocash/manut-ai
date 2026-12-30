@@ -103,6 +103,11 @@ describe("MadeList layered Escape contract", () => {
     expect(byId("made-canvas")).not.toBeNull();
     expect(document.activeElement).toBe(menuBtn);
 
+    // Modified Escape (Ctrl+Escape / Cmd+Escape) leaves focus and panel untouched
+    await pressEscape(document.activeElement!, { ctrlKey: true });
+    expect(byId("made-canvas")).not.toBeNull();
+    expect(document.activeElement).toBe(menuBtn);
+
     // Escape #2: moves focus from inner control to panel root (made-canvas), panel stays open.
     await pressEscape(document.activeElement!);
     expect(byId("made-canvas")).not.toBeNull();

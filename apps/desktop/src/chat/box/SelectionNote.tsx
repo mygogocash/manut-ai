@@ -93,7 +93,12 @@ export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey
     const onKey = (e: KeyboardEvent) => {
       if (composing(e)) return;
       if (e.key === "Escape" && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey && selRef.current && !openRef.current) {
-        if (e.target instanceof Element && e.target.closest("input, textarea, select, [role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) {
+        if (
+          e.target instanceof Element &&
+          e.target.closest(
+            'input, textarea, select, [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [contenteditable]:not([contenteditable="false"]), .cm-editor, .monaco-editor, [data-code-editor]',
+          )
+        ) {
           return;
         }
         e.preventDefault();
@@ -156,7 +161,7 @@ export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey
         <span
           style={{ display: "inline-flex", gap: "4px" }}
           onKeyDown={(e) => {
-            if (e.key === "Escape" && !composing(e)) {
+            if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !composing(e)) {
               e.preventDefault();
               e.stopPropagation();
               document.getSelection()?.removeAllRanges();
