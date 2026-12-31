@@ -103,6 +103,7 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.long.shortenNote": "会使用 1 次付费 AI 调用来总结当前聊天并打开新聊天，原聊天保持不变。",
   "chat.long.shortenTipConnected": "使用 1 次付费 AI 调用在辅助摘要聊天中总结此聊天并打开新聊天。辅助摘要聊天会留在聊天列表中，可像其他聊天一样删除。点击停止会取消显示摘要，但已发起的调用仍可能计次。仅在你点击时运行。",
   "chat.long.shortenNoteConnected": "会使用 1 次付费 AI 调用来总结当前聊天并打开新聊天。辅助摘要聊天会留在聊天列表中，可像其他聊天一样删除；点击停止会取消显示摘要但已发起的调用仍可能计次，原聊天保持不变。",
+  "chat.long.shortenTruncatedBefore": "本次摘要调用仅能包含聊天中最近的部分，更早的消息会被略过。",
   "chat.long.shortenSystem": "请用通俗简洁的语言总结这段聊天，方便在新聊天中接着聊。保留关键决定、重要事实和待办事项，不要编造内容。",
   "chat.long.shortenPrompt": "请简短总结这段聊天，方便我在新聊天中继续。保留关键决定、重要事实和未完成的事项。",
   "chat.long.shortening": "正在精简总结…",
@@ -120,5 +121,7 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.long.summaryChip": "{title} 的摘要",
   "chat.long.summaryPrefix": "上一段聊天的摘要：",
   "chat.long.summaryReady": "已带着上一段聊天的摘要打开新聊天，原来的聊天仍然保留。",
+  "chat.long.summaryReadyTruncated": "已打开包含此前聊天最近部分摘要的新聊天（为适配长度已略过更早的消息）。完整的原聊天仍保留着。",
+  "chat.long.summaryTruncatedNote": "说明：由于长度限制已略过较早的消息，此摘要仅涵盖此前聊天中最近的部分。",
   "chat.long.summaryView": "查看摘要",
 };

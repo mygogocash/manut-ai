@@ -103,6 +103,7 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.long.shortenNote": "유료 AI 호출 1회를 사용해 이 채팅을 요약하고 새 채팅을 엽니다. 원래 채팅은 그대로 유지됩니다.",
   "chat.long.shortenTipConnected": "유료 AI 호출 1회를 사용해 요약용 보조 채팅을 만들고 새 채팅을 엽니다. 보조 채팅은 채팅 목록에 남으며 일반 채팅처럼 삭제할 수 있습니다. 중지를 누르면 화면의 요약을 취소하지만 이미 시작된 호출은 횟수에 포함될 수 있습니다. 클릭할 때만 실행됩니다.",
   "chat.long.shortenNoteConnected": "유료 AI 호출 1회를 사용해 이 채팅을 요약하고 새 채팅을 엽니다. 요약용 보조 채팅은 채팅 목록에 남으며 일반 채팅처럼 삭제할 수 있고, 중지를 누르면 화면의 요약을 취소하지만 이미 시작된 호출은 횟수에 포함될 수 있으며, 원래 채팅은 그대로 유지됩니다.",
+  "chat.long.shortenTruncatedBefore": "이 채팅의 최근 부분만 요약 호출에 들어가며 오래된 메시지는 제외됩니다.",
   "chat.long.shortenSystem": "새 채팅에서 바로 이어 갈 수 있도록 이 채팅을 쉬운 말로 간결하게 요약해 주세요. 핵심 결정, 사실, 남은 할 일을 지어내지 말고 정리해 주세요.",
   "chat.long.shortenPrompt": "새 채팅에서 이어 갈 수 있도록 이 채팅을 짧게 요약해 주세요. 핵심 결정, 중요한 사실, 남은 할 일을 담아 주세요.",
   "chat.long.shortening": "짧게 요약하는 중…",
@@ -120,5 +121,7 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.long.summaryChip": "{title} 요약",
   "chat.long.summaryPrefix": "이전 채팅 요약:",
   "chat.long.summaryReady": "이전 채팅 요약을 담아 새 채팅을 시작했습니다. 이전 채팅도 그대로 저장되어 있습니다.",
+  "chat.long.summaryReadyTruncated": "이전 채팅의 최근 부분만 요약해 새 채팅을 시작했습니다(한도에 맞추느라 오래된 메시지는 제외되었습니다). 전체 이전 채팅은 그대로 저장되어 있습니다.",
+  "chat.long.summaryTruncatedNote": "참고: 이 요약은 오래된 메시지를 제외하고 이전 채팅의 최근 부분만 담고 있습니다.",
   "chat.long.summaryView": "요약 보기",
 };

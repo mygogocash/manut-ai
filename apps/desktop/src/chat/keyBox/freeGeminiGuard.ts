@@ -71,9 +71,9 @@ export function stripWorkspaceMemoryForFreeTier(prompt: string): string {
     .trim();
 }
 
-/** Removes carried workspace context/quotes, attached files and workspace memory from one chat message line on free Gemini. */
+/** Removes carried workspace context/quotes (in all 5 supported languages), attached files and workspace memory from one chat message line on free Gemini. */
 export function stripMessageForFreeTier(text: string): string {
-  const parts = splitSent(text);
+  const parts = splitSent(text, { allLanguages: true });
   const body = parts.contexts.length > 0 || parts.quotes.length > 0 ? parts.rest : text;
   return stripWorkspaceMemoryForFreeTier(body);
 }

@@ -104,6 +104,7 @@ export const chat = {
   "chat.long.shortenNote": "Uses 1 paid AI call to summarize this chat into a fresh chat. Your original chat stays untouched.",
   "chat.long.shortenTipConnected": "Uses 1 paid AI call in a helper summary chat that stays in your chat list (you can remove it like any chat). Pressing Stop discards the summary on screen, though the started call may still count. Runs only when you click.",
   "chat.long.shortenNoteConnected": "Uses 1 paid AI call to summarize this chat into a fresh chat. The helper summary chat stays in your chat list and can be removed like any chat, pressing Stop discards the summary on screen while the started call may still count, and your original chat stays untouched.",
+  "chat.long.shortenTruncatedBefore": "Only the most recent part of this chat fits in the summary call; older messages will be left out.",
   "chat.long.shortenSystem": "Summarize this chat clearly and concisely in plain language so the person can continue in a fresh chat. Include key decisions, open questions, and exact facts without inventing anything.",
   "chat.long.shortenPrompt": "Summarize this chat briefly so I can continue in a fresh chat. Keep key decisions, facts, and open tasks.",
   "chat.long.shortening": "Making a shorter summary…",
@@ -121,5 +122,7 @@ export const chat = {
   "chat.long.summaryChip": "Summary of {title}",
   "chat.long.summaryPrefix": "Summary from previous chat:",
   "chat.long.summaryReady": "Started a fresh chat with a summary of your earlier chat. Your previous chat is still saved.",
+  "chat.long.summaryReadyTruncated": "Started a fresh chat with a summary of the most recent part of your earlier chat (older messages were left out to fit). Your full previous chat is still saved.",
+  "chat.long.summaryTruncatedNote": "Note: This summary covers only the most recent part of the earlier chat because older messages were left out to fit.",
   "chat.long.summaryView": "Read summary",
 };

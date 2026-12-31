@@ -103,6 +103,7 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.long.shortenNote": "有料の AI 呼び出しを 1 回使ってこのチャットを要約し、新しいチャットを開きます。元のチャットはそのまま残ります。",
   "chat.long.shortenTipConnected": "有料の AI 呼び出しを 1 回使って要約用の補助チャットを作成し、新しいチャットを開きます。補助チャットはチャット一覧に残り、他のチャットと同じように削除できます。停止を押すと画面上の要約を破棄しますが、開始済みの呼び出しはカウントされる場合があります。クリックしたときだけ実行されます。",
   "chat.long.shortenNoteConnected": "有料の AI 呼び出しを 1 回使ってこのチャットを要約し、新しいチャットを開きます。要約用の補助チャットはチャット一覧に残り、他のチャットと同じように削除できます。停止を押すと画面上の要約を破棄しますが開始済みの呼び出しはカウントされる場合があり、元のチャットはそのまま残ります。",
+  "chat.long.shortenTruncatedBefore": "このチャットの最新部分だけが要約に入ります。古いメッセージは含まれません。",
   "chat.long.shortenSystem": "新しいチャットでそのまま続けられるように、このチャットをわかりやすい言葉で簡潔に要約してください。重要な決定事項、事実、未完了の項目を推測せずにまとめてください。",
   "chat.long.shortenPrompt": "新しいチャットで続けられるように、このチャットを短く要約してください。決定事項、重要な事実、残っている作業を含めてください。",
   "chat.long.shortening": "短くまとめています…",
@@ -120,5 +121,7 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.long.summaryChip": "{title} の要約",
   "chat.long.summaryPrefix": "前のチャットの要約:",
   "chat.long.summaryReady": "前のチャットの要約を引き継いで新しいチャットを始めました。元のチャットはそのまま保存されています。",
+  "chat.long.summaryReadyTruncated": "前のチャットの最新部分の要約付きで新しいチャットを始めました（収めるため古いメッセージは省かれています）。元のチャット全体はそのまま保存されています。",
+  "chat.long.summaryTruncatedNote": "補足: この要約は古いメッセージを省き、前のチャットの最新部分のみをまとめています。",
   "chat.long.summaryView": "要約を読む",
 };
