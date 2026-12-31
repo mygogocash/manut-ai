@@ -46,6 +46,7 @@ import {
   finalCompanionRefusal,
   findSavedCompanionAnswer,
   hasSavedUnconfirmedSend,
+  isUnconfirmedBoundaryBeyondPage,
   MAX_DATE_MS,
   MAX_RETRY_AFTER_SECONDS,
   openCompanion,
@@ -56,6 +57,7 @@ import {
   reconcileDroppedCompanion,
   sanitizeModelName,
   sendToCompanionStream,
+  UNCONFIRMED_MAX_EXTRA_PAGES,
   writeCompanionDraft,
   type CompanionApi,
   type CompanionDraft,
@@ -1256,7 +1258,7 @@ function Thread({
         }
         setReloadUnconfirmedOfflineRetry(false);
         unconfirmedRecoveredRef.current = false;
-        if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
+        const applyConfirmed = () => {
           const pendingKey = reloadUnconfirmedPendingKeyRef.current;
           dropReloadUnconfirmed(true);
           if (pendingKey !== null) {
@@ -1270,6 +1272,50 @@ function Thread({
             queueSave(targetShop, since);
             pagerNow.current = read.value;
             setPager(read.value);
+          }
+        };
+        if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
+          applyConfirmed();
+          return;
+        }
+        let scanPager = read.value;
+        let beyondBoundary = isUnconfirmedBoundaryBeyondPage(scanPager.messages, entry, !scanPager.done);
+        for (let extra = 0; beyondBoundary && extra < UNCONFIRMED_MAX_EXTRA_PAGES; extra += 1) {
+          const olderRead = await readOlder(api, targetShop, scanPager);
+          if (
+            !mounted.current ||
+            shopIdRef.current !== targetShop ||
+            seq !== openSeq.current ||
+            clearGen !== clearEpochRef.current ||
+            clearEpochRef.current !== mountClearEpoch ||
+            sessionEndedNow.current ||
+            reloadUnconfirmedRef.current !== entry
+          ) {
+            return;
+          }
+          if (!olderRead.ok) {
+            if (olderRead.why === "signed_out" || olderRead.why === "session_ended") {
+              endSession(olderRead.why);
+            } else if (olderRead.why === "owner_only") {
+              ownerOnly();
+            } else {
+              setReloadUnconfirmedOfflineRetry(true);
+            }
+            return;
+          }
+          scanPager = olderRead.value;
+          if (hasSavedUnconfirmedSend(scanPager.messages, entry)) {
+            applyConfirmed();
+            return;
+          }
+          beyondBoundary = isUnconfirmedBoundaryBeyondPage(scanPager.messages, entry, !scanPager.done);
+        }
+        if (beyondBoundary) {
+          // Pre-send boundary scrolled past all bounded pages: cannot prove absence, so drop cleanly without falsely restoring.
+          const pendingKey = reloadUnconfirmedPendingKeyRef.current;
+          dropReloadUnconfirmed(true);
+          if (pendingKey !== null) {
+            setPending((list) => list.filter((one) => one.key !== pendingKey));
           }
           return;
         }
@@ -1888,9 +1934,13 @@ function Thread({
           if (watch.unconfirmed && hasSavedUnconfirmedSend(res.pager.messages, watch.unconfirmed)) {
             if (reloadUnconfirmedRef.current === watch.unconfirmed) dropReloadUnconfirmed(true);
           } else if (watch.timerFired && watch.unconfirmed && reloadUnconfirmedRef.current === watch.unconfirmed) {
-            // The 30s second read completed cleanly and the server still does not hold the question: restore safely (never auto-send).
             clearDroppedWatch();
             setActiveTurn((cur) => (cur?.key === watch.key ? null : cur));
+            if (isUnconfirmedBoundaryBeyondPage(res.pager.messages, watch.unconfirmed, !res.pager.done)) {
+              void runReloadUnconfirmedSecondRead(watch.shopId, openSeq.current, watch.clearGen, watch.unconfirmed);
+              return;
+            }
+            // The 30s second read completed cleanly and the server still does not hold the question: restore safely (never auto-send).
             restoreUnconfirmedEntry(watch.unconfirmed);
             return;
           }
@@ -1914,7 +1964,7 @@ function Thread({
         watch.reconciling = false;
       }
     },
-    [api, clearDroppedWatch, clearEpochRef, clearOrSyncSettledDraft, dropReloadUnconfirmed, endSession, queueSave, restoreUnconfirmedEntry, s.companion],
+    [api, clearDroppedWatch, clearEpochRef, clearOrSyncSettledDraft, dropReloadUnconfirmed, endSession, queueSave, restoreUnconfirmedEntry, runReloadUnconfirmedSecondRead, s.companion],
   );
 
   useEffect(() => {

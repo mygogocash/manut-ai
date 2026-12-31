@@ -7589,4 +7589,362 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       vi.useRealTimers();
     }
   });
+
+  it("wipes unconfirmed and stops retries on 403 owner_only during delayed CloudChatPage recovery", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    try {
+      const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-oo-delayed` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      let mode: "ok" | "owner_only" = "ok";
+      let reads = 0;
+      const client = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-oo-delayed") {
+            reads += 1;
+            if (mode === "owner_only") return { status: 403, body: { error: "owner_only" } };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-oo-delayed" },
+                messages: [{ id: "co1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(scope, {
+        text: "",
+        unconfirmed: { text: "Drop on owner_only", knownIds: ["co1"] },
+      });
+      const endedSpy = vi.fn();
+      const cv = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-oo-delayed" title="OwnerOnly" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={endedSpy} />,
+      );
+      await act(flush);
+
+      mode = "owner_only";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(endedSpy).toHaveBeenCalledTimes(1);
+      expect(readCompanionDraft(scope)).toBeNull();
+
+      // Must NOT arm offline retry listeners after terminal owner_only refusal.
+      const readsAfterRefusal = reads;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(reads).toBe(readsAfterRefusal);
+      cv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves newly typed matching text after reload when CloudChatPage delayed recovery confirms an earlier send", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    try {
+      const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-same-retype` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      let serverHas = false;
+      const client = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-same-retype") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-same-retype" },
+                messages: serverHas
+                  ? [
+                      { id: "cs1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+                      { id: "cs2", from: "owner", text: "Same wording", at: iso(NOW) },
+                      { id: "cs3", from: "buddy", text: "Answered", at: iso(NOW + 50) },
+                    ]
+                  : [{ id: "cs1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(scope, {
+        text: "",
+        unconfirmed: { text: "Same wording", knownIds: ["cs1"] },
+      });
+      const cv = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-same-retype" title="SameRetype" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const box = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      expect(box.value).toBe("");
+
+      // After reload, the user newly types text identical to the earlier pending send before 30s confirms it.
+      fireEvent.change(box, { target: { value: "Same wording" } });
+      expect(box.value).toBe("Same wording");
+
+      serverHas = true;
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      // Confirming the earlier send drops `unconfirmed` WITHOUT erasing the user's newly typed draft!
+      expect(box.value).toBe("Same wording");
+      expect(readCompanionDraft(scope)).toEqual({ text: "Same wording" });
+      cv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears CloudChatPage buffered unknown replyError when delayed recovery confirms that send, without clearing a newer send's refusal error", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    try {
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      // 1. Delayed confirmation clears the owning attempt's `unknown` banner and empties box/storage.
+      const scopeA = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-err-clear` };
+      let savedA = false;
+      const clientA = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-err-clear") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-err-clear" },
+                messages: savedA
+                  ? [
+                      { id: "ec1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+                      { id: "ec2", from: "owner", text: "Confirm buffered error", at: iso(NOW) },
+                      { id: "ec3", from: "buddy", text: "Saved", at: iso(NOW + 50) },
+                    ]
+                  : [{ id: "ec1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          if (r.path === "/v1/web/chat/messages") {
+            return { status: 503, body: { error: "chat_unavailable" } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+      });
+      const vA = render(
+        <CloudChatPage client={clientA} workspace={WS_A} thread="cht-err-clear" title="ErrClear" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const boxA = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(boxA, { target: { value: "Confirm buffered error" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.replyUnknown);
+
+      savedA = true;
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.queryByTestId("cloud-reply-error")).toBeNull();
+      expect(boxA.value).toBe("");
+      expect(readCompanionDraft(scopeA)).toBeNull();
+      vA.unmount();
+
+      // 2. A newer send's refusal error (`rate_limited`) MUST NOT be cleared when an older unknown send is confirmed!
+      sessionStorage.clear();
+      let postCountB = 0;
+      let savedB = false;
+      const clientB = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-err-newer") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-err-newer" },
+                messages: savedB
+                  ? [
+                      { id: "en1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+                      { id: "en2", from: "owner", text: "First unknown", at: iso(NOW) },
+                      { id: "en3", from: "buddy", text: "Saved first", at: iso(NOW + 50) },
+                    ]
+                  : [{ id: "en1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          if (r.path === "/v1/web/chat/messages") {
+            postCountB += 1;
+            if (postCountB === 1) return { status: 503, body: { error: "chat_unavailable" } };
+            return { status: 429, body: { error: "rate_limited" } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+      });
+      const vB = render(
+        <CloudChatPage client={clientB} workspace={WS_A} thread="cht-err-newer" title="ErrNewer" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const boxB = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(boxB, { target: { value: "First unknown" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.replyUnknown);
+
+      // User writes a different message and hits 429 rate_limited.
+      fireEvent.change(boxB, { target: { value: "Second refused" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.sendFailed("rate_limited"));
+
+      // Earlier "First unknown" confirms at 30s -> must NOT wipe "Second refused" or its rate_limited banner!
+      savedB = true;
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.sendFailed("rate_limited"));
+      expect(boxB.value).toBe("Second refused");
+      vB.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("scans bounded older pages when newer messages pushed the pre-send boundary off page 1 so accepted sends are never falsely restored (ManutThread & CloudChatPage)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      // 1. CloudChatPage: page 1 holds 50 newer messages (none of knownIds); page 2 holds knownId + saved send -> drops silently, box stays empty!
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-scroll-past` };
+      const page1Cloud = Array.from({ length: 50 }, (_, idx) => ({
+        id: `p1-${idx + 1}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `Newer msg ${idx + 1}`,
+        at: iso(NOW + idx * 100),
+      }));
+      let includeSavedOnPage2 = true;
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-scroll-past") {
+            const before = r.query?.before;
+            if (!before) {
+              return { status: 200, body: { thread: { id: "cht-scroll-past" }, messages: page1Cloud, next: "p1-1" } };
+            }
+            const page2 = includeSavedOnPage2
+              ? [
+                  { id: "p0-1", from: "buddy" as const, text: "Pre-send msg", at: iso(NOW - 60_000) },
+                  { id: "p0-2", from: "owner" as const, text: "Scrolled off page 1", at: iso(NOW - 10_000) },
+                  { id: "p0-3", from: "buddy" as const, text: "Answer on page 2", at: iso(NOW - 9_000) },
+                ]
+              : [{ id: "p0-1", from: "buddy" as const, text: "Pre-send msg", at: iso(NOW - 60_000) }];
+            return { status: 200, body: { thread: { id: "cht-scroll-past" }, messages: page2, next: null } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Scrolled off page 1", knownIds: ["p0-1"] },
+      });
+      const cv1 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-scroll-past" title="ScrollPast" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      // Found on page 2 -> dropped silently, NEVER falsely restored into composer!
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cv1.unmount();
+
+      // 2. CloudChatPage: page 2 reaches knownId `p0-1` and message is genuinely absent -> restored cleanly!
+      includeSavedOnPage2 = false;
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Truly absent after scroll", knownIds: ["p0-1"] },
+      });
+      const cv2 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-scroll-past" title="ScrollPast" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("Truly absent after scroll");
+      cv2.unmount();
+
+      // 3. ManutThread: page 1 holds 30 newer messages (`m31..m60`); page 2 (`before: "m31"`) holds knownId `m1` + saved send -> drops silently, box stays empty!
+      sessionStorage.clear();
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      const page1Manut: TestMessage[] = Array.from({ length: 30 }, (_, idx) => ({
+        id: `m${31 + idx}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `Newer manut ${31 + idx}`,
+        at: iso(NOW + idx * 100),
+      }));
+      const page2Manut: TestMessage[] = [
+        { id: "m1", from: "buddy", text: "Pre-send manut", at: iso(NOW - 60_000) },
+        { id: "m2", from: "owner", text: "Manut scrolled off page 1", at: iso(NOW - 10_000) },
+        { id: "m3", from: "buddy", text: "Manut answer page 2", at: iso(NOW - 9_000) },
+      ];
+      const { api: mApi } = makeStreamingApi();
+      mApi.thread = vi.fn(async (_shop, _id, page) => {
+        if (!page?.before) {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: page1Manut, next: "m31" } };
+        }
+        return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: page2Manut, next: null } };
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Manut scrolled off page 1", knownIds: ["cht-1/m1"] },
+      });
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      expect(readCompanionDraft(mScope)).toBeNull();
+      mv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
