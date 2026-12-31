@@ -899,6 +899,7 @@ function Thread({
     reloadUnconfirmedRef.current = null;
     reloadUnconfirmedPendingKeyRef.current = null;
     inFlightUnconfirmedRef.current = null;
+    unconfirmedRecoveredRef.current = false;
     setReloadUnconfirmedOfflineRetry(false);
     setPastedCount(0);
     setAttachConflict(null);
@@ -938,6 +939,9 @@ function Thread({
   // Tracks whether the initial opening read failed with `session_ended` (so a confirmed recovery retries opening once).
   const openingRefused = useRef(false);
   const openingRecovered = useRef(false);
+  // Bounds same-mount unconfirmed recovery to once until a subsequent chat read succeeds (`ok`), preventing an infinite
+  // loop if chat reads keep returning 401 while the account check keeps answering `signedIn: true`.
+  const unconfirmedRecoveredRef = useRef(false);
   const prevShop = useRef<string | null>(null);
   // Defers a host offline-target refresh if an account-check latch is pending until recovery confirms.
   const deferredRefresh = useRef(false);
@@ -970,14 +974,11 @@ function Thread({
   const endSession = useCallback((why: SessionEndWhy = "session_ended") => {
     onApiExpiryRef.current();
     sessionEndedNow.current = true;
-    // Explicit `signed_out` wipes `unconfirmed` immediately; recoverable `session_ended` expiry stops timers only
-    // so the same person signing back in keeps their unconfirmed question under their own scoped storage key.
-    if (why === "signed_out") {
-      clearAllUnconfirmed(true);
-    } else {
-      clearReloadUnconfirmedTimer();
-      setReloadUnconfirmedOfflineRetry(false);
-    }
+    // Neither HTTP 401 answer (`session_ended` nor `signed_out`) is a deliberate sign-out: stop timers only and
+    // preserve `unconfirmed` under the person's scoped key (deliberate sign-out, cross-tab broadcast, another person
+    // signing in, and `ownerOnly` wipe it immediately).
+    clearReloadUnconfirmedTimer();
+    setReloadUnconfirmedOfflineRetry(false);
     restoreQueuedRef.current();
     // Focus moves to the composer box before the lock disables Send or a receipt's Try again, so a keyboard user whose focus was
     // on one of them is not left on a disabled control (the screens rule: move focus first, then change the state).
@@ -1021,7 +1022,13 @@ function Thread({
               }
               const pendingEntry = reloadUnconfirmedRef.current;
               const activeShop = shopIdRef.current;
-              if (pendingEntry && activeShop && reloadUnconfirmedTimerRef.current === null) {
+              if (
+                pendingEntry &&
+                activeShop &&
+                reloadUnconfirmedTimerRef.current === null &&
+                !unconfirmedRecoveredRef.current
+              ) {
+                unconfirmedRecoveredRef.current = true;
                 void resumeReloadUnconfirmedRef.current?.(activeShop, seq, clearEpochRef.current, pendingEntry);
               }
             }
@@ -1036,7 +1043,7 @@ function Thread({
     };
     checkAgain.current = run;
     run();
-  }, [clearAllUnconfirmed, clearEpochRef, clearReloadUnconfirmedTimer]);
+  }, [clearEpochRef, clearReloadUnconfirmedTimer]);
   // A refusal for a helper on an owner-only route says nothing about the session, so it latches nothing; but the role may have
   // changed, so the account is checked, and sending is offered no more until a later read says otherwise (CodeRabbit on
   // #759, the sign-out rule).
@@ -1243,6 +1250,7 @@ function Thread({
           return;
         }
         setReloadUnconfirmedOfflineRetry(false);
+        unconfirmedRecoveredRef.current = false;
         if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
           const pendingKey = reloadUnconfirmedPendingKeyRef.current;
           dropReloadUnconfirmed(true);
@@ -1312,6 +1320,7 @@ function Thread({
           return;
         }
         setReloadUnconfirmedOfflineRetry(false);
+        unconfirmedRecoveredRef.current = false;
         if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
           const pendingKey = reloadUnconfirmedPendingKeyRef.current;
           dropReloadUnconfirmed(true);
@@ -1421,6 +1430,7 @@ function Thread({
     if (prevShop.current !== shopId) {
       prevShop.current = shopId;
       openingRecovered.current = false;
+      unconfirmedRecoveredRef.current = false;
       clearDroppedWatch();
       setContinueNotice(null);
     }
@@ -1458,6 +1468,7 @@ function Thread({
       if (gone || !mounted.current) return;
       if (read.ok) {
         openingRefused.current = false;
+        unconfirmedRecoveredRef.current = false;
         const gen = since ?? 0;
         if (!sessionEndedNow.current && ending === endings.current) {
           const map = new Map<string, { erasure: number; ending: number }>();
@@ -1693,6 +1704,7 @@ function Thread({
         } else if (read.why === "owner_only") ownerOnly();
         return;
       }
+      unconfirmedRecoveredRef.current = false;
       // Hidden, the scroller reports zero height, so no place can be taken from it, and the browser keeps its old scrollTop
       // across the toggle while the page would push the content down. The page waits and goes in when the thread shows.
       if (!visibleNow.current) {
@@ -1835,6 +1847,7 @@ function Thread({
           return;
         }
         if (res.status === "landed") {
+          unconfirmedRecoveredRef.current = false;
           clearDroppedWatch();
           setActiveTurn((cur) => (cur?.key === watch.key ? null : cur));
           setPending((list) => list.filter((one) => one.key !== watch.key));
@@ -1856,6 +1869,7 @@ function Thread({
           return;
         }
         if (res.status === "not_yet") {
+          unconfirmedRecoveredRef.current = false;
           // If the owner question itself already reached the server (even without a buddy reply), drop `unconfirmed` silently.
           if (watch.unconfirmed && hasSavedUnconfirmedSend(res.pager.messages, watch.unconfirmed)) {
             if (reloadUnconfirmedRef.current === watch.unconfirmed) dropReloadUnconfirmed(true);

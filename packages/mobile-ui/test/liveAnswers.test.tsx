@@ -5586,12 +5586,12 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
       mvRetry3.unmount();
 
-      // 401 signed_out on 2nd read wipes `unconfirmed` cleanly!
+      // 401 signed_out on 2nd read stops timers and keeps `unconfirmed` scoped for same-person re-sign-in; deliberate sign-out wipes it immediately!
       sessionStorage.clear();
       const on401End = vi.fn(async () => false);
       writeCompanionDraft(mScope, {
         text: "",
-        unconfirmed: { text: "Wipe on 401", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4", "cht-1/m5", "cht-1/m6"] },
+        unconfirmed: { text: "Keep on 401 until deliberate sign-out", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4", "cht-1/m5", "cht-1/m6"] },
       });
       const mv401 = render(
         <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={on401End} now={NOW} />,
@@ -5603,6 +5603,10 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
         await flush();
       });
       expect(on401End).toHaveBeenCalledWith("signed_out");
+      expect(readCompanionDraft(mScope)?.unconfirmed?.text).toBe("Keep on 401 until deliberate sign-out");
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+      });
       expect(readCompanionDraft(mScope)).toBeNull();
       mv401.unmount();
       mReadMode = "ok";
@@ -5708,7 +5712,7 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       });
       expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
       expect(readCompanionDraft(cStreamScope)?.unconfirmed?.text).toBe("Stay in thread A");
-      // Switch back, then 401 on 2nd read wipes `unconfirmed`!
+      // Switch back, then 401 on 2nd read stops timers while preserving scoped `unconfirmed`; deliberate sign-out wipes it immediately!
       cs4.rerender(
         <CloudChatPage client={cStreamClient} workspace={WS_A} thread="cht-u-stream" title="UStream" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
       );
@@ -5719,6 +5723,10 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
         await flush();
       });
       expect(cEndedSpy).toHaveBeenCalled();
+      expect(readCompanionDraft(cStreamScope)?.unconfirmed?.text).toBe("Stay in thread A");
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+      });
       expect(readCompanionDraft(cStreamScope)).toBeNull();
       cs4.unmount();
 
@@ -6542,10 +6550,10 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     }
   });
 
-  it("wipes in-flight unconfirmed from sessionStorage when concurrent signed_out (401) or ownerOnly (403) fires in ManutThread", async () => {
+  it("preserves in-flight unconfirmed on concurrent HTTP 401 signed_out while wiping immediately on deliberate sign-out or ownerOnly (403) in ManutThread", async () => {
     const scope = { person: WS_A.you!, workspace: WS_A.id };
 
-    // (a) Concurrent 401 signed_out during an in-flight send -> wipes inFlightUnconfirmed from sessionStorage immediately!
+    // (a) Concurrent HTTP 401 signed_out during an in-flight send -> stops timers and preserves unconfirmed; deliberate sign-out wipes it immediately!
     let readModeA: "ok" | "401" = "ok";
     const { api: apiA, streams: streamsA } = makeStreamingApi({
       onThreadRead: async () => {
@@ -6580,10 +6588,20 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     await act(async () => {
       fireEvent.click(screen.getByTestId("companion-earlier"));
     });
-    await waitFor(() => expect(readCompanionDraft(scope)).toBeNull());
-    // Late stream drop on the invalidated in-flight send must NOT resurrect unconfirmed!
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "In-flight before 401" },
+    });
+    // Late stream drop after 401 preserves unconfirmed safely without restarting timers, then deliberate sign-out wipes it!
     await act(async () => {
       streamsA[0]!.finish({ kind: "stream_dropped" });
+    });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "In-flight before 401" },
+    });
+    act(() => {
+      window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
     });
     expect(readCompanionDraft(scope)).toBeNull();
     vA.unmount();
@@ -7001,11 +7019,11 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
       mv3.unmount();
 
-      // (c) Explicit `signed_out` AND another person signing in (`purgeOtherPersonCompanionDrafts`) wipe unconfirmed immediately!
+      // (c) HTTP 401 `signed_out` preserves unconfirmed under the person's scope; deliberate sign-out & another person wipe it immediately!
       sessionStorage.clear();
       writeCompanionDraft(mScope, {
         text: "",
-        unconfirmed: { text: "Wipe on signed_out", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4"] },
+        unconfirmed: { text: "Keep on 401 signed_out", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4"] },
       });
       const mv4 = render(
         <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
@@ -7015,6 +7033,13 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       await act(async () => {
         vi.advanceTimersByTime(30_000);
         await flush();
+      });
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Keep on 401 signed_out", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4"] },
+      });
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
       });
       expect(readCompanionDraft(mScope)).toBeNull();
       mv4.unmount();
@@ -7091,11 +7116,11 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       expect(cBox2.value).toBe("Cloud keep on expiry");
       cv2.unmount();
 
-      // Explicit 401 signed_out on CloudChatPage wipes unconfirmed immediately!
+      // HTTP 401 signed_out on CloudChatPage preserves unconfirmed under the person's scope; deliberate sign-out wipes it immediately!
       sessionStorage.clear();
       writeCompanionDraft(cScope, {
         text: "",
-        unconfirmed: { text: "Cloud wipe on signed_out", knownIds: ["ce1"] },
+        unconfirmed: { text: "Cloud keep on 401 signed_out", knownIds: ["ce1"] },
       });
       const cv3 = render(
         <CloudChatPage client={cClient} workspace={WS_A} thread="cht-expiry" title="Expiry" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
@@ -7105,6 +7130,13 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       await act(async () => {
         vi.advanceTimersByTime(30_000);
         await flush();
+      });
+      expect(readCompanionDraft(cScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Cloud keep on 401 signed_out", knownIds: ["ce1"] },
+      });
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
       });
       expect(readCompanionDraft(cScope)).toBeNull();
       cv3.unmount();
@@ -7120,6 +7152,275 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       await act(flush);
       expect(readCompanionDraft(cScope)).toBeNull();
       cvOther.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds same-mount unconfirmed recovery to once when chat reads keep returning 401 session_ended while account check returns signedIn true (ManutThread)", async () => {
+    const mScope = { person: WS_A.you!, workspace: WS_A.id };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async (ticks = 30) => {
+      for (let i = 0; i < ticks; i += 1) await Promise.resolve();
+    };
+    try {
+      let mMode: "ok" | "session_ended" = "ok";
+      let mServer: TestMessage[] = [
+        { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Hi there", at: iso(NOW - 60_000) },
+      ];
+      let mReads = 0;
+      const { api } = makeStreamingApi({
+        onThreadRead: async () => {
+          mReads += 1;
+          if (mMode === "session_ended") return { status: 401, body: { error: "session_ended" } };
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: mServer, next: null } };
+        },
+      });
+
+      // 1. Chat read answers 401 session_ended forever while account check answers signedIn: true ->
+      //    MUST stop after 1 bounded recovery attempt (no infinite loop!) and preserve unconfirmed in sessionStorage.
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Bounded recovery msg", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      let sessionChecks = 0;
+      const onSessionEnded = vi.fn(async () => {
+        sessionChecks += 1;
+        // Safety cap in test harness so an unbounded loop terminates cleanly instead of hanging Vitest.
+        return sessionChecks <= 10;
+      });
+      const v1 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={onSessionEnded} now={NOW} />,
+      );
+      await act(() => flush());
+      expect(mReads).toBe(1);
+
+      mMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush(60);
+      });
+      // 1 opening read + 1 30s read (401) + 1 single bounded resume read (401) = 3 total reads, 2 account checks.
+      expect(mReads).toBe(3);
+      expect(sessionChecks).toBe(2);
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Bounded recovery msg", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      v1.unmount();
+
+      // 2. A successful `ok` chat read resets the recovery allowance so a later expiry can recover once again.
+      sessionStorage.clear();
+      mReads = 0;
+      mMode = "ok";
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Reset after ok read", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      let checks2 = 0;
+      const onSessionEnded2 = vi.fn(async () => {
+        checks2 += 1;
+        if (checks2 === 1) {
+          mMode = "ok";
+        } else if (checks2 === 2) {
+          mMode = "ok";
+          mServer = [
+            ...mServer,
+            { id: "m3", from: "owner", text: "Reset after ok read", at: iso(NOW) },
+            { id: "m4", from: "buddy", text: "Saved later", at: iso(NOW + 50) },
+          ];
+        }
+        return checks2 <= 5;
+      });
+      const v2 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={onSessionEnded2} now={NOW} />,
+      );
+      await act(() => flush());
+      // First 30s expiry -> recovers once -> chat read succeeds (still absent) -> resets allowance & arms next 30s timer.
+      mMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(checks2).toBe(1);
+      expect(readCompanionDraft(mScope)?.unconfirmed?.text).toBe("Reset after ok read");
+      // Second 30s expiry -> allowance was reset by the earlier ok read -> recovers once more and drops saved unconfirmed!
+      mMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(checks2).toBe(2);
+      expect(readCompanionDraft(mScope)).toBeNull();
+      v2.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves unconfirmed across HTTP 401 signed_out in ManutThread and CloudChatPage until same-person remount, while wiping immediately on deliberate sign-out, cross-tab broadcast, ownerOnly, and another person signing in", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    try {
+      // 1. ManutThread: HTTP 401 signed_out stops timers and PRESERVES unconfirmed for same-person remount!
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      let mMode: "ok" | "signed_out" = "ok";
+      const { api: mApi } = makeStreamingApi({
+        onThreadRead: async () => {
+          if (mMode === "signed_out") return { status: 401, body: { error: "signed_out" } };
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cht-1", segment: 1 },
+              messages: [
+                { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+                { id: "m2", from: "buddy", text: "Hi there", at: iso(NOW - 60_000) },
+              ],
+              next: null,
+            },
+          };
+        },
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Keep across 401 signed_out", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      const mv1 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={vi.fn(async () => false)} now={NOW} />,
+      );
+      await act(flush);
+      mMode = "signed_out";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Keep across 401 signed_out", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      mv1.unmount();
+
+      // Same-person remount reconciles cleanly (absent after 30s -> restored into box).
+      mMode = "ok";
+      const mv2 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("Keep across 401 signed_out");
+      mv2.unmount();
+
+      // 2. CloudChatPage: HTTP 401 signed_out stops timers and PRESERVES unconfirmed for same-person remount!
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-401so` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      let cMode: "ok" | "signed_out" = "ok";
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-401so") {
+            if (cMode === "signed_out") return { status: 401, body: { error: "signed_out" } };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-401so" },
+                messages: [{ id: "cs401", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Cloud keep across 401 signed_out", knownIds: ["cs401"] },
+      });
+      const cEnded = vi.fn();
+      const cv1 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-401so" title="401SO" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEnded} />,
+      );
+      await act(flush);
+      cMode = "signed_out";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(cEnded).toHaveBeenCalledTimes(1);
+      expect(readCompanionDraft(cScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Cloud keep across 401 signed_out", knownIds: ["cs401"] },
+      });
+      cv1.unmount();
+
+      // Same-person remount reconciles cleanly -> restored after 30s if absent.
+      cMode = "ok";
+      const cv2 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-401so" title="401SO" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEnded} />,
+      );
+      await act(flush);
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("Cloud keep across 401 signed_out");
+      cv2.unmount();
+
+      // 3. Deliberate sign-out in another tab (BroadcastChannel `"signed_out"`) AND deliberate sign-out here (`COMPANION_SIGN_OUT_EVENT`) wipe unconfirmed immediately!
+      sessionStorage.clear();
+      const listeners: Array<(event: MessageEvent) => void> = [];
+      class FakeBroadcastChannel {
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        constructor(_name: string) {
+          listeners.push((event) => this.onmessage?.(event));
+        }
+        close() {}
+      }
+      vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Wipe on cross-tab sign-out", knownIds: ["cs401"] },
+      });
+      const cv3 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-401so" title="401SO" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      act(() => {
+        for (const fn of listeners) fn({ data: "signed_out" } as MessageEvent);
+      });
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cv3.unmount();
+
+      // Deliberate sign-out in this tab (`COMPANION_SIGN_OUT_EVENT`) + another person signing in (`purgeOtherPersonCompanionDrafts`):
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Wipe on local sign-out", knownIds: ["cs401"] },
+      });
+      const cv4 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-401so" title="401SO" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+      });
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cv4.unmount();
+
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Wipe on other person", knownIds: ["cht-1/m1"] },
+      });
+      purgeOtherPersonCompanionDrafts("different-person");
+      expect(readCompanionDraft(mScope)).toBeNull();
     } finally {
       vi.useRealTimers();
     }

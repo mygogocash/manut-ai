@@ -533,20 +533,6 @@ function cloudThreadDraftScope(person: string | null | undefined, workspaceId: s
   return { person, workspace: `${workspaceId}:thread:${threadId}` };
 }
 
-function endedWhyOf(result: Awaited<ReturnType<CloudClient["thread"]>>): "signed_out" | "session_ended" {
-  if (
-    result.ok &&
-    result.value.status === 401 &&
-    result.value.body &&
-    typeof result.value.body === "object" &&
-    !Array.isArray(result.value.body) &&
-    (result.value.body as { error?: unknown }).error === "signed_out"
-  ) {
-    return "signed_out";
-  }
-  return "session_ended";
-}
-
 /** Finds the buddy reply for a cloud chat exchange added strictly after `beforeIds` whose immediately preceding
  *  owner message matches `expectedOwnerText` (raw trimmed or secret-masked trimmed). Zero fallback guessing. */
 function findSavedCloudAnswer(
@@ -745,25 +731,15 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     [clearReloadUnconfirmedTimer, syncThreadDraft],
   );
 
-  const notifyEnded = useCallback(
-    (why: "signed_out" | "session_ended" = "session_ended") => {
-      clearReloadUnconfirmedTimer();
-      setReloadUnconfirmedOfflineRetry(false);
-      // Explicit `signed_out` wipes `unconfirmed` immediately; recoverable `session_ended` expiry stops timers only
-      // so same-person re-sign-in keeps the scoped unconfirmed entry while deliberate sign-out or another person wipes it.
-      if (why === "signed_out") {
-        const hadUnconfirmed = reloadUnconfirmedRef.current !== null || inFlightUnconfirmedRef.current !== null;
-        reloadUnconfirmedRef.current = null;
-        inFlightUnconfirmedRef.current = null;
-        if (hadUnconfirmed && !signedOutRef.current) {
-          syncThreadDraft(draftTextRef.current);
-        }
-      }
-      setContinueNotice(null);
-      ended();
-    },
-    [clearReloadUnconfirmedTimer, ended, syncThreadDraft],
-  );
+  const notifyEnded = useCallback(() => {
+    // Neither HTTP 401 answer (`session_ended` nor `signed_out`) is a deliberate sign-out: stop timers only and
+    // preserve `unconfirmed` under the person's scoped key (deliberate sign-out, cross-tab broadcast, or another
+    // person signing in wipes it immediately).
+    clearReloadUnconfirmedTimer();
+    setReloadUnconfirmedOfflineRetry(false);
+    setContinueNotice(null);
+    ended();
+  }, [clearReloadUnconfirmedTimer, ended]);
 
   const persistUnsentDrafts = useCallback(
     (scope: CompanionDraftScope | null) => {
@@ -1081,14 +1057,13 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       }
       reloadUnconfirmedInFlightRef.current = true;
       try {
-        const raw = await client.thread(workspace.id, thread, { limit: 50 });
-        const read = readAnswer(raw, threadPageOf);
+        const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
         if (signedOutRef.current || !live.current || mine !== reading.current || reloadUnconfirmedRef.current !== entry) {
           return;
         }
         if (!read.ok) {
           if (read.why === "ended") {
-            notifyEnded(endedWhyOf(raw));
+            notifyEnded();
           } else {
             setReloadUnconfirmedOfflineRetry(true);
           }
@@ -1202,11 +1177,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       pausedDraftsRef.current = nextPaused;
       setPausedDrafts(nextPaused);
     }
-    const raw = await client.thread(workspace.id, thread, { limit: 50 });
-    const read = readAnswer(raw, threadPageOf);
+    const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
     if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
-      if (read.why === "ended") notifyEnded(endedWhyOf(raw));
+      if (read.why === "ended") notifyEnded();
       applyPart({ state: "failed", offline: read.why === "offline" });
       return;
     }
@@ -1252,11 +1226,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const mine = reading.current;
     const erased = erasedNow();
     setOlder("busy");
-    const raw = await client.thread(workspace.id, thread, { before: part.value.next, limit: 50 });
-    const read = readAnswer(raw, threadPageOf);
+    const read = readAnswer(await client.thread(workspace.id, thread, { before: part.value.next, limit: 50 }), threadPageOf);
     if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
-      if (read.why === "ended") notifyEnded(endedWhyOf(raw));
+      if (read.why === "ended") notifyEnded();
       setOlder("failed");
       return;
     }
@@ -1281,11 +1254,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       onError?: (why: "ended" | "offline" | "failed") => void,
     ): Promise<readonly CloudMessage[] | null> => {
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
-      const raw = await client.thread(workspace.id, thread, { limit: 50 });
-      const read = readAnswer(raw, threadPageOf);
+      const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       if (!read.ok) {
-        if (read.why === "ended") notifyEnded(endedWhyOf(raw));
+        if (read.why === "ended") notifyEnded();
         onError?.(read.why);
         return null;
       }
@@ -1668,7 +1640,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           restoreQueuedToComposer();
           setAnnounce(liveWordsRef.current.announceFailed);
           setActiveTurn((cur) => (cur?.key === key ? null : cur));
-          if (replyEndsSession(result.why)) notifyEnded(result.why === "signed_out" ? "signed_out" : "session_ended");
+          if (replyEndsSession(result.why)) notifyEnded();
           setReplyError(result.why);
           preserveDraftOrPause({ text: sendText, rawTyped, quote: turnQuote }, "prepend");
           return;
@@ -1839,7 +1811,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     if (signedOutRef.current || !live.current || mine !== reading.current) return false;
     if (!result.ok && result.kind === "refused") {
       setSending(false);
-      if (replyEndsSession(result.why)) notifyEnded(result.why === "signed_out" ? "signed_out" : "session_ended");
+      if (replyEndsSession(result.why)) notifyEnded();
       setReplyError(result.why);
       syncThreadDraft(draftTextRef.current);
       return false;
