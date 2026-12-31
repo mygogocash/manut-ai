@@ -803,7 +803,11 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
     savedDraftsRef.current = null;
   }, [chatKey, record.run.since]);
   useEffect(() => {
-    if (displayed.phase !== "running") setFrameCrash(null);
+    if (displayed.phase !== "running") {
+      setFrameCrash(null);
+      setDraftsPreserved(false);
+      savedDraftsRef.current = null;
+    }
   }, [displayed.phase]);
   // The folder is read each time its Preview is looked at, so the command named is chosen from what the folder holds now.
   useEffect(() => {

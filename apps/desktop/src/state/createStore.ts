@@ -21,7 +21,7 @@ import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
 import { requestNewChat } from "../app/newChat";
 import { draftGen, draftShop, setDraftShop, shopOf } from "../app/draftScope";
-import { durableThreadId, recordDurableThread } from "../app/durableThreads";
+import { durableThreadId, isPreparedThreadId, recordDurableThread } from "../app/durableThreads";
 import { isThreadPendingDelete, notifyBeforeShopSwitch, notifyThreadGone } from "../threads/pendingDelete";
 import {
   armChatgptOffer,
@@ -519,8 +519,9 @@ export interface Actions {
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
    *  another chat's context brought into a box). */
   readThread(bot: string, thread: string): Promise<{ id?: string; role: "user" | "assistant"; text: string }[]>;
-  /** Send in a thread; the first message names it. `how` and `mayGive` as `send`'s. */
-  threadSend(bot: string, thread: string, text: string, how?: FollowUp, mayGive?: boolean): Promise<Refusal>;
+  /** Send in a thread; the first message names it. `how` and `mayGive` as `send`'s. `opts.noRehold`: never hold in the
+   *  steer queue or re-hold on 401 session expiry (used for explicit user-triggered one-off summarize calls). */
+  threadSend(bot: string, thread: string, text: string, how?: FollowUp, mayGive?: boolean, opts?: { noRehold?: boolean }): Promise<Refusal>;
   /** What one of Buddy's reach cards posts once the person pressed it (item 102l-3, src/jobs/buddyReach.ts): `wire` sent once to chat
    *  `key` (a bot's main chat, or a thread's `fold:` key), its bubble showing `shown`. `wire.text` is the message's words alone and is
    *  what names a conversation it starts; `wire.sentOnFrom`, when the words came from another conversation, is that conversation's
@@ -1058,17 +1059,46 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  workspace is shown. A switch there and back leaves the message in its own workspace again, and it may go. */
   const shopLeft = (shop: string): "switching" | "moved" | null =>
     state.shops.switching !== null ? "switching" : shopOf(shop) !== shopOf() ? "moved" : null;
+  /** Verified identity scope for an unexpected session expiry: non-null account + non-empty workspace + unchanged draftGen.
+   *  Fail closed: returns null whenever account or workspace identity cannot be proven. */
+  const verifiedExpiredScope = (): { shop: string; account: string; gen: number } | null =>
+    sessionExpired &&
+    expiredScope !== null &&
+    expiredScope.shop !== null &&
+    expiredScope.shop !== "" &&
+    expiredScope.account !== null &&
+    expiredScope.account !== "" &&
+    expiredScope.gen === draftGen()
+      ? { shop: expiredScope.shop, account: expiredScope.account, gen: expiredScope.gen }
+      : null;
+  /** Fail-closed cleanup of all held/queued messages belonging to chat `key` (e.g. deleted server thread or failed re-create). */
+  const dropChatHeld = (key: string) => {
+    const ids = new Set<string>(state.chats[key]?.queue ?? []);
+    for (const [id, p] of held) {
+      if (p.bot === key) {
+        ids.add(id);
+        held.delete(id);
+      }
+    }
+    for (const id of ids) dispatch({ type: "queue.unsent", bot: key, id });
+  };
   /** Every chat whose held head can go out now sends it (exactly once: it leaves the queue before the request). None goes while a switch is on
    *  its way, nor one held in a workspace no longer shown (`shopLeft`): the switch's `shop.switched` takes those rows, and a switch that did not
    *  happen lets them go once it has ended (item 375). */
   const flushQueues = () => {
     // Fail closed: never flush waiting messages while a workspace switch is in flight or while an expired session's returning account/workspace is unverified.
     if (state.shops.switching !== null || expiredScope !== null || sessionExpired) return;
+    const hasAccount = typeof bridge.account === "function";
     for (const bot of Object.keys(state.chats)) {
       if (threadGone(bot)) continue;
       const id = queueReady(state, bot);
       const p = id ? held.get(id) : undefined;
-      if (id && p && p.account !== null && p.account !== currentAccount) {
+      if (
+        id &&
+        p &&
+        hasAccount &&
+        (p.account === null || currentAccount === null || p.account !== currentAccount)
+      ) {
         held.delete(id);
         dispatch({ type: "queue.unsent", bot, id });
         continue;
@@ -1100,7 +1130,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // stops it (`writeAt`): the runtime lets go of a file held for the next message whenever it shows another workspace, there and back
       // included (runtime/http/host.ts `switchTo`), and the message would name a file that is gone.
       let writeAt: number | null = null;
-      const accountMismatch = () => p.account !== null && p.account !== currentAccount;
+      const hasAccount = typeof bridge.account === "function";
+      const accountMismatch = () =>
+        hasAccount
+          ? p.account === null || currentAccount === null || p.account !== currentAccount
+          : p.account !== null && p.account !== currentAccount;
       const stop = () => ended() || accountMismatch() || shopLeft(p.shop) !== null || shopSwitches !== p.sw || (writeAt !== null && shopMoves !== writeAt);
       let seq = (chatSendSeq.get(bot) ?? 0) + 1;
       chatSendSeq.set(bot, seq);
@@ -1131,13 +1165,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
           files = heldFiles(results);
         }
-        if (stop()) {
-          dispatch({ type: "queue.unsent", bot, id });
+        if (sessionExpired || expiredScope !== null) {
+          const scope = verifiedExpiredScope();
+          if (scope && p.account === scope.account && p.shop === scope.shop && !ended() && shopSwitches === p.sw) {
+            held.set(id, p);
+            dispatch({ type: "queue.rehold", bot, id, front: true });
+          } else {
+            dispatch({ type: "queue.unsent", bot, id });
+          }
           return;
         }
-        if (sessionExpired || expiredScope !== null) {
-          held.set(id, p);
-          dispatch({ type: "queue.rehold", bot, id });
+        if (stop()) {
+          dispatch({ type: "queue.unsent", bot, id });
           return;
         }
         // Nothing is awaited between this look and the request: from here the message is the bot's, and a sign-out leaves its row and this
@@ -1151,20 +1190,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         sentOk(bot, id, sent);
         idleLater(bot, id);
       } catch (e) {
-        // Unexpected session expiry (401 before server execution): re-hold in original FIFO order so verified same-person
-        // same-workspace re-sign-in delivers it cleanly, while deliberate sign-out / account / workspace change drops it.
+        // Unexpected session expiry (401 before server execution): re-hold at the FRONT of the queue so FIFO order is
+        // never reversed on a 2nd 401 during replay; fail closed whenever expiredScope identity is unverified.
+        const scope = verifiedExpiredScope();
         if (
           isBridgeError(e) &&
           e.code === "signed_out" &&
-          sessionExpired &&
+          scope !== null &&
+          p.account === scope.account &&
+          p.shop === scope.shop &&
           !ended() &&
-          !accountMismatch() &&
           shopSwitches === p.sw &&
           !goneThreads.has(bot) &&
           state.chats[bot]?.items.some((i) => i.kind === "user" && i.id === id)
         ) {
           held.set(id, p);
-          dispatch({ type: "queue.rehold", bot, id });
+          dispatch({ type: "queue.rehold", bot, id, front: true });
         } else if (stop() && !mine.handed) dispatch({ type: "queue.unsent", bot, id });
         else {
           const wrong = wrongWith(e);
@@ -1217,8 +1258,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const followUpOf = opts.followUp ?? (() => savedFollowUp("member"));
   const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[]; mayGive?: boolean }, row: Extract<Action, { type: "local.user" }>, how?: FollowUp, shop = draftShop()) => {
     if (!mustHold(state, key)) return false;
-    const account = currentAccount ?? expiredScope?.account ?? null;
-    const heldShop = shop || expiredScope?.shop || "";
+    const hasAccount = typeof bridge.account === "function";
+    const scope = verifiedExpiredScope();
+    const liveAccount = currentAccount ?? (typeof bridge.account?.() === "string" ? bridge.account() : null);
+    const account = scope ? scope.account : liveAccount;
+    const heldShop = scope ? scope.shop : shop;
+    // Fail closed on account-scoped runtimes: never hold a waiting message while disconnected/expired without a verified
+    // non-null account and workspace scope (so an unknown-identity queue entry can never leak to a different account).
+    if (hasAccount && (sessionExpired || state.conn !== "open") && (!account || !heldShop)) return false;
     held.set(id, { bot: key, ...p, gen: draftGen(), shop: heldShop, sw: shopSwitches, account });
     const c = state.chats[key];
     // only behind rows that are themselves being steered in: never ahead of one that waits
@@ -1260,19 +1307,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const gen = draftGen();
     const sw = shopSwitches;
     const atShop = shop ?? draftShop();
-    const account = currentAccount ?? expiredScope?.account ?? null;
+    const liveAccount = currentAccount ?? (typeof bridge.account?.() === "string" ? bridge.account() : null);
+    const account = verifiedExpiredScope()?.account ?? liveAccount;
     const seq = chatSendSeq.get(key) ?? 0;
     try {
       sentOk(key, id, await guardedSend(message));
       return null;
     } catch (e) {
-      // Unexpected session expiry (401 before server execution): hold in original FIFO order until verified same-person
-      // same-workspace re-sign-in delivers it cleanly; never re-hold on deliberate sign-out or uncertain/other errors.
+      // Unexpected session expiry (401 before server execution): hold in original FIFO order ONLY when a verified
+      // non-null (account, shop) expiredScope matches the originating send; fail closed otherwise.
+      const scope = verifiedExpiredScope();
       if (
         rehold &&
         isBridgeError(e) &&
         e.code === "signed_out" &&
-        sessionExpired &&
+        scope !== null &&
+        account === scope.account &&
+        (!atShop || atShop === scope.shop) &&
         draftGen() === gen &&
         shopSwitches === sw &&
         !goneThreads.has(key) &&
@@ -1282,9 +1333,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           bot: key,
           ...rehold,
           gen,
-          shop: atShop || expiredScope?.shop || "",
+          shop: scope.shop,
           sw,
-          account,
+          account: scope.account,
         });
         dispatch({ type: "queue.rehold", bot: key, id });
         return null;
@@ -1682,10 +1733,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const resync = async () => {
     // Verify workspace & account identity BEFORE reloading chats or flushing any waiting messages (fail closed).
     const swBefore = shopSwitches;
+    const genBefore = draftGen();
+    const aborted = () => shopSwitches !== swBefore || draftGen() !== genBefore || sessionExpired || expiredScope !== null;
     await loadShops();
-    if (shopSwitches !== swBefore) return;
+    if (aborted()) return;
     try {
       const r = await bridge.request("bots.list", {});
+      if (aborted()) return;
       dispatch({ type: "bots", bots: r.bots });
       ensureRoster();
       settleManut();
@@ -1702,19 +1756,73 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       .filter((t): t is { key: string; bot: string; session: string } => Boolean(t.session) && names.has(t.bot));
     const threaded = [...new Set([...Object.keys(state.threads).filter((n) => names.has(n)), ...threadKeysToReload.map((t) => t.bot)])];
     // Reload thread lists first so Connected repopulates its conversation map before thread.open reads each thread.
-    await Promise.allSettled(threaded.map(loadThreads));
+    const threadListOk = new Set<string>();
+    await Promise.allSettled(
+      threaded.map(async (b) => {
+        if (await loadThreadsChecked(b)) threadListOk.add(b);
+      }),
+    );
+    if (aborted()) return;
     const threadsToOpen: { bot: string; session: string }[] = [];
     for (const entry of threadKeysToReload) {
       const durable = durableThreadId(state.shops.current, entry.bot, entry.session);
       if (durable && durable !== entry.session) {
+        if (threadListOk.has(entry.bot) && !(state.threads[entry.bot] ?? []).some((r) => r.thread === durable)) {
+          // Server thread was deleted while expired: fail-closed drop all waiting messages on it.
+          dropChatHeld(entry.key);
+          goneThreads.add(entry.key);
+          dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
+          continue;
+        }
         const nextKey = threadRoute(entry.bot, durable);
         for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
         dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: durable });
         threadsToOpen.push({ bot: entry.bot, session: durable });
+      } else if (isPreparedThreadId(entry.session)) {
+        if ((state.threads[entry.bot] ?? []).some((r) => r.thread === entry.session)) {
+          threadsToOpen.push({ bot: entry.bot, session: entry.session });
+          continue;
+        }
+        const hasQueued = (state.chats[entry.key]?.queue?.length ?? 0) > 0;
+        if (!hasQueued) {
+          dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
+          continue;
+        }
+        // Unlinked prepared `chat-new-...` thread with waiting messages: re-register locally via `thread.create`
+        // (never calling `thread.open` which would 404), rekey, and mark open so waiting messages drain in FIFO order.
+        try {
+          const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
+          const made = await threadReq("thread.create", { bot: entry.bot, key });
+          if (aborted()) {
+            dropChatHeld(entry.key);
+            return;
+          }
+          const { model, provider, reasoning, ...row } = made;
+          dispatch({ type: "thread.upsert", bot: entry.bot, row: { ...row, last: now() / 1000 } });
+          const nextKey = threadRoute(entry.bot, row.thread);
+          for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
+          dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: row.thread });
+          dispatch({
+            type: "chat.opened",
+            bot: nextKey,
+            res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning },
+            now: now(),
+          });
+        } catch {
+          dropChatHeld(entry.key);
+          goneThreads.add(entry.key);
+          dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
+        }
+      } else if (threadListOk.has(entry.bot) && !(state.threads[entry.bot] ?? []).some((r) => r.thread === entry.session)) {
+        // Durable server thread was deleted while expired: fail-closed drop all waiting messages on it.
+        dropChatHeld(entry.key);
+        goneThreads.add(entry.key);
+        dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
       } else {
         threadsToOpen.push({ bot: entry.bot, session: entry.session });
       }
     }
+    if (aborted()) return;
     await Promise.allSettled([
       ...loaded.map(loadChat),
       ...threadsToOpen.map((t) => loadThread(t.bot, t.session)),
@@ -1849,20 +1957,29 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // mark shops.loaded = true so UI waiting on workspace discovery settles. Any other refusal keeps the list and loaded state as-is.
       const code = (e as { code?: unknown } | null)?.code;
       // A signed-out answer is the newest word on the runtime, so an older list answering after it is dropped (seq < listShown below).
-      if (code === "signed_out") listShown = seq;
-      if (
-        (code === "signed_out" && (state.shops.list.length > 0 || !state.shops.loaded)) ||
-        (code === "unknown_op" && !state.shops.loaded)
-      ) {
-        if (code === "signed_out") {
-          if (sessionExpired && !expiredScope && state.shops.current !== null && currentAccount !== null) {
+      if (code === "signed_out") {
+        listShown = seq;
+        if (sessionExpired && !expiredScope) {
+          if (state.shops.current !== null && currentAccount !== null) {
             expiredScope = { shop: state.shops.current, account: currentAccount, gen: draftGen() };
-          } else if (!sessionExpired) {
+          } else {
+            // Fail closed when identity cannot be proven at expiry.
+            sessionExpired = false;
             expiredScope = null;
             currentAccount = null;
-            if (held.size > 0) dispatch({ type: "drafts.cleared" });
+            dispatch({ type: "drafts.cleared" });
           }
+        } else if (!sessionExpired) {
+          expiredScope = null;
+          currentAccount = null;
+          if (held.size > 0) dispatch({ type: "drafts.cleared" });
         }
+        if (state.shops.list.length > 0 || !state.shops.loaded || state.shops.current !== null) {
+          dispatch({ type: "shops", list: [], current: null, left: state.shops.left });
+        }
+        return;
+      }
+      if (code === "unknown_op" && !state.shops.loaded) {
         dispatch({ type: "shops", list: [], current: null, left: state.shops.left });
       }
       return;
@@ -2005,7 +2122,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     });
     return key;
   };
-  const loadThreads = async (bot: string) => {
+  const loadThreadsChecked = async (bot: string): Promise<boolean> => {
     try {
       const r = await threadReq("thread.list", { bot });
       dispatch({ type: "threads", bot, threads: r.threads });
@@ -2015,9 +2132,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         threadRoute(bot, row.thread);
       }
+      return true;
     } catch {
       /* an offline bot, or a bridge without threads: the bot row shows none */
+      return false;
     }
+  };
+  const loadThreads = async (bot: string): Promise<void> => {
+    await loadThreadsChecked(bot);
   };
   /** Reads the lists of the online members but `first`, and ends the sidebar's quiet bars (`threadsLoading`) with them, not with the
    *  slower reads that go beside them (the members' chats, the profiles outside the list): the bars stand in for the lists alone. */
@@ -2048,7 +2170,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (goneThreads.has(key)) return false;
       dispatch({ type: "chat.failed", bot: key, message: errText(e) });
       const gone = (e as { code?: unknown }).code === "thread_not_found";
-      if (gone) missingThreads.add(key);
+      if (gone) {
+        missingThreads.add(key);
+        dropChatHeld(key);
+      }
       return !gone;
     }
     return true;
@@ -2144,9 +2269,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             currentAccount = null;
             dispatch({ type: "drafts.cleared" });
           } else if (ev.signedOut === "expired") {
-            sessionExpired = true;
-            if (!expiredScope && state.shops.current !== null && currentAccount !== null) {
+            if (expiredScope) {
+              sessionExpired = true;
+            } else if (state.shops.current !== null && currentAccount !== null) {
+              sessionExpired = true;
               expiredScope = { shop: state.shops.current, account: currentAccount, gen: draftGen() };
+            } else {
+              // Fail closed: without a verified (account, shop) scope we cannot safely preserve waiting messages.
+              sessionExpired = false;
+              expiredScope = null;
+              currentAccount = null;
+              dispatch({ type: "drafts.cleared" });
             }
           }
           void loadShops();
@@ -3309,17 +3442,25 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.thread", bot, thread });
       return state.chats[threadKey(bot, thread)]?.loaded && !missingThreads.has(threadKey(bot, thread)) ? true : await loadThread(bot, thread);
     },
-    async threadSend(bot, thread, text, how, mayGive) {
+    async threadSend(bot, thread, text, how, mayGive, sendOpts) {
       const key = threadRoute(bot, thread);
       const id = `local-${++localSeq}`;
       const t = text.trim();
+      const noRehold = sendOpts?.noRehold === true;
       // typed while the thread's turn runs: the same steer queue as the main chat (held, ↵ ↓ × buttons, sent in order)
-      if (holdIfBusy(key, id, { text: t, wire: t, mayGive }, { type: "local.user", bot: key, id, text: t, now: now() }, how)) return null;
+      if (!noRehold && holdIfBusy(key, id, { text: t, wire: t, mayGive }, { type: "local.user", bot: key, id, text: t, now: now() }, how)) return null;
       dispatch({ type: "local.user", bot: key, id, text: t, now: now() });
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       // the row reads the first words at once; Hermes' own title replaces them when it lands
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(text)), last: now() / 1000 } });
-      return handOver(key, id, { bot, session: thread, text: text.trim(), ...giving(mayGive) }, undefined, undefined, { text: t, wire: t, mayGive });
+      return handOver(
+        key,
+        id,
+        { bot, session: thread, text: text.trim(), ...giving(mayGive) },
+        undefined,
+        undefined,
+        noRehold ? undefined : { text: t, wire: t, mayGive },
+      );
     },
     async postFromCard(key, shown, wire) {
       const to = chatTarget(key);

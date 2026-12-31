@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDraftShop } from "../../app/draftScope";
 import { resetDurableThreads } from "../../app/durableThreads";
 import { setLang } from "../../i18n";
-import { createStore } from "../../state/store";
+import { createStore, type BridgeLike } from "../../state/store";
 import { CHAT_MESSAGES_PATH } from "./chat";
 import { HttpHost, HttpRuntime } from "./index";
 import { ApiSession } from "./session";
@@ -254,5 +254,259 @@ describe("unexpected session expiry with two waiting messages", () => {
     expect(posts(api)).toEqual([]);
     expect(store.getState().chats.buddy?.queue ?? []).toEqual([]);
     expect(posts(api).filter(([bearer]) => bearer === OWNER_C)).toEqual([]);
+  });
+
+  it("preserves strict [msg1, msg2] FIFO order when a 2nd 401 hits during replay of waiting messages", async () => {
+    const { api, shops, session, store } = await setupConnectedStore();
+
+    // Expiry #1
+    await expireSessionUnexpectedly(api, session);
+    await tick(10);
+
+    // Queue 2 waiting messages in order [msg1, msg2].
+    await store.actions.send("Replay first");
+    await store.actions.send("Replay second");
+    await tick(6);
+    expect(store.getState().chats.buddy.queue).toHaveLength(2);
+
+    // Re-sign-in #1, but the FIRST replay POST hits a 2nd 401 expiry!
+    let failReplayPost = true;
+    let armedExpiry = false;
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    Object.defineProperty(shops, "chatRefusal", {
+      configurable: true,
+      get() {
+        if (!failReplayPost) return null;
+        if (!armedExpiry) {
+          armedExpiry = true;
+          api
+            .on("POST", "/v1/shops/session", { status: 401, json: { error: "unauthorized" } })
+            .on("POST", "/v1/auth/refresh", { status: 401, json: { error: "invalid_grant" } });
+        }
+        return { status: 401, json: { error: "unauthorized" } };
+      },
+    });
+
+    await session.signIn("identity-token", "nonce");
+    await tick(20);
+    expect(session.state).toEqual({ kind: "signed_out", ended: "expired" });
+    expect(store.getState().chats.buddy.queue).toHaveLength(2);
+
+    // Re-sign-in #2: restore routes and sign back in as the SAME person.
+    failReplayPost = false;
+    Object.defineProperty(shops, "chatRefusal", { configurable: true, writable: true, value: null });
+    serveShops(api, [SHOP_A, SHOP_B, SHOP_C], {}, () => NOW);
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(3, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(24);
+
+    // Last 2 confirmed deliveries MUST be strictly ["Replay first", "Replay second"], never reversed!
+    const allTexts = posts(api).map(([, b]) => (b as { text: string }).text);
+    expect(allTexts.slice(-2)).toEqual(["Replay first", "Replay second"]);
+    expect(store.getState().chats.buddy.queue ?? []).toEqual([]);
+  });
+
+  it("SECURITY (FAIL CLOSED): expiry with null account/shop drops waiting messages and never leaks to another account", async () => {
+    const api = fakeApi();
+    serveShops(api, [SHOP_A], {}, () => NOW);
+    // Start with an initially expired / unverified session (shops.list fails 401 before current shop/account is ever loaded).
+    api.on("GET", "/v1/shops", { status: 401, json: { error: "unauthorized" } });
+    api.on("POST", "/v1/auth/refresh", { status: 401, json: { error: "invalid_grant" } });
+    const vault = memoryVault(storedSession(NOW, { tenant: "apple:owner-1" }));
+    const session = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault, now: () => NOW });
+    const host = new HttpHost({ session, now: () => NOW });
+    const rt = new HttpRuntime(host);
+    let clock = NOW;
+    const store = createStore(rt, {
+      now: () => (clock += 10),
+      firstRoster: "all",
+      watchSeen: { get: () => null, set: () => {} },
+    });
+    // Note: HttpRuntime.connect() waits until the host opens (after sign-in), so advance ticks without awaiting init() yet.
+    const initP = store.actions.init();
+    await tick(12);
+
+    expect(store.getState().shops.current).toBeNull();
+    // Seed a chat row and attempt to send while account/shop are unverified.
+    store.dispatch({
+      type: "chat.opened",
+      bot: "buddy",
+      res: { session_id: "s-buddy", messages: [], running: false, model: "", provider: "", reasoning: "" },
+      now: NOW,
+    });
+    await store.actions.send("Should never leak to Person B");
+    await tick(6);
+    expect(store.getState().chats.buddy.queue ?? []).toEqual([]);
+
+    // Now Person B signs in to SHOP_A: init settles and ZERO messages leak!
+    serveShops(api, [SHOP_A], {}, () => NOW);
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    await session.signIn("identity-token", "nonce");
+    await tick(24);
+    await initP;
+    expect(posts(api)).toEqual([]);
+
+    // Sub-case B: pre-existing held message on an account-scoped bridge whose account/shop are null when `expired`
+    // fires MUST be dropped fail-closed immediately and never delivered when a different account signs in.
+    let activeAccount: string | null = null;
+    let activeShops: { shops: { id: string; name: string; owner: string; role: "owner" }[]; current: string | null; left: [] } = {
+      shops: [],
+      current: null,
+      left: [],
+    };
+    const sentTexts: string[] = [];
+    const anyHandlers = new Set<(ev: unknown) => void>();
+    const statusHandlers = new Set<(s: "open" | "closed") => void>();
+    const fakeBridge: BridgeLike = {
+      account: () => activeAccount,
+      connect: async () => {
+        for (const fn of statusHandlers) fn("open");
+      },
+      onAny: (fn) => {
+        anyHandlers.add(fn as (ev: unknown) => void);
+        return () => void anyHandlers.delete(fn as (ev: unknown) => void);
+      },
+      onStatus: (fn) => {
+        statusHandlers.add(fn);
+        return () => void statusHandlers.delete(fn);
+      },
+      request: (async (op: string, params?: Record<string, unknown>) => {
+        if (op === "shops.list") return activeShops;
+        if (op === "bots.list") {
+          return {
+            bots: [
+              { name: "buddy", display_name: "Manut", description: "", is_default: true, model: "", provider: "", status: "online", running: false },
+            ],
+          };
+        }
+        if (op === "chat.open") return { session_id: "s-buddy", messages: [], running: false, model: "", provider: "", reasoning: "" };
+        if (op === "chat.send") {
+          sentTexts.push(String(params?.text ?? ""));
+          return { input_id: "in-1" };
+        }
+        if (op === "thread.list") return { threads: [] };
+        return {};
+      }) as BridgeLike["request"],
+    };
+    const storeB = createStore(fakeBridge, {
+      now: () => (clock += 10),
+      firstRoster: "all",
+      watchSeen: { get: () => null, set: () => {} },
+    });
+    await storeB.actions.init();
+    await tick(6);
+    // Start a turn so the message is held in the queue while account/shop are null.
+    for (const fn of anyHandlers) fn({ event: "turn.start", bot: "buddy" });
+    await storeB.actions.send("Pre-existing held message with null identity");
+    expect(storeB.getState().chats.buddy.queue).toHaveLength(1);
+
+    // Unexpected expiry fires with null account/shop -> MUST fail closed and clear drafts/queue immediately!
+    for (const fn of anyHandlers) fn({ event: "shops.update", signedOut: "expired" });
+    await tick(6);
+    expect(storeB.getState().chats.buddy.queue ?? []).toEqual([]);
+
+    // Account B signs in and turn ends -> ZERO leaked sends!
+    activeAccount = "apple:owner-2";
+    activeShops = { shops: [{ id: SHOP_A.id, name: SHOP_A.name, owner: SHOP_A.ownerName, role: "owner" }], current: SHOP_A.id, left: [] };
+    for (const fn of anyHandlers) fn({ event: "turn.end", bot: "buddy", outcome: "done" });
+    for (const fn of anyHandlers) fn({ event: "shops.update" });
+    await tick(12);
+    expect(sentTexts).toEqual([]);
+  });
+
+  it("delivers BOTH waiting messages on an unlinked prepared chat-new-... thread (0 confirmed messages before expiry)", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    // Create an empty prepared thread (0 confirmed messages -> no durable server thread id yet).
+    const preparedId = await store.actions.newThread("buddy");
+    expect(preparedId).toMatch(/^chat-new-/);
+    await tick(8);
+
+    // Unexpected expiry before any message was confirmed.
+    await expireSessionUnexpectedly(api, session);
+    await tick(10);
+
+    // Two messages wait on that prepared thread.
+    await store.actions.threadSend("buddy", preparedId!, "Prepared waiting 1");
+    await store.actions.threadSend("buddy", preparedId!, "Prepared waiting 2");
+    await tick(6);
+    expect(posts(api)).toHaveLength(0);
+
+    // Same person signs back in to same workspace.
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(28);
+
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual([
+      "Prepared waiting 1",
+      "Prepared waiting 2",
+    ]);
+    // Second message landed in the same server thread created by the first message.
+    const secondBody = posts(api)[1][1] as { thread?: string; text: string };
+    expect(secondBody.thread).toBeTruthy();
+  });
+
+  it("drops waiting messages fail-closed when a durable server thread was deleted while expired", async () => {
+    const { api, shops, session, store } = await setupConnectedStore();
+
+    // Create a durable thread with 1 confirmed message.
+    const made = await store.actions.newThreadWith("buddy", "Before deletion");
+    expect(made).not.toBeNull();
+    await tick(12);
+    const threadId = made!.thread;
+    expect(posts(api)).toHaveLength(1);
+
+    // Unexpected expiry.
+    await expireSessionUnexpectedly(api, session);
+    await tick(10);
+
+    // Queue 2 messages on that thread.
+    await store.actions.threadSend("buddy", threadId, "Ghost message 1");
+    await store.actions.threadSend("buddy", threadId, "Ghost message 2");
+    await tick(6);
+
+    // Delete the thread on the server while expired!
+    shops.chat[SHOP_A.id] = [];
+
+    // Same person signs back in: deleted thread's waiting messages MUST be dropped fail-closed (not sent, not stranded).
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(24);
+
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual(["Before deletion"]);
+    const remainingQueued = Object.values(store.getState().chats).flatMap((c) => c.queue ?? []);
+    expect(remainingQueued).toEqual([]);
+  });
+
+  it("never re-holds a threadSend marked noRehold: true when 401 expiry hits mid-send", async () => {
+    const { api, shops, session, store } = await setupConnectedStore();
+    const scratch = await store.actions.newThread("buddy", true);
+    expect(scratch).toBeTruthy();
+    await tick(8);
+
+    shops.chatRefusal = { status: 401, json: { error: "unauthorized" } };
+    api
+      .on("POST", "/v1/shops/session", { status: 401, json: { error: "unauthorized" } })
+      .on("POST", "/v1/auth/refresh", { status: 401, json: { error: "invalid_grant" } });
+
+    const refused = await store.actions.threadSend("buddy", scratch!, "Synthetic summarize prompt", undefined, false, { noRehold: true });
+    await tick(8);
+
+    expect(refused).not.toBeNull();
+    expect(session.state).toEqual({ kind: "signed_out", ended: "expired" });
+    const scratchKey = `fold:buddy:${scratch}`;
+    expect(store.getState().chats[scratchKey]?.queue ?? []).toEqual([]);
+
+    // Signing back in MUST NOT auto-send the failed summarize prompt.
+    shops.chatRefusal = null;
+    serveShops(api, [SHOP_A, SHOP_B, SHOP_C], {}, () => NOW);
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(20);
+    // Only the initial 401 attempt happened; zero replay posts after re-sign-in.
+    expect(posts(api)).toHaveLength(1);
   });
 });

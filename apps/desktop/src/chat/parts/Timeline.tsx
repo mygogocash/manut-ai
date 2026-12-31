@@ -125,7 +125,7 @@ export function Timeline({
    *  function that sends a typed message, so an approval it leads to is asked as ever. */
   onRegenerate?: (text: string) => void;
   /** Sends an explicit continuation prompt after a stopped answer (never auto-sent). */
-  onContinue?: () => void;
+  onContinue?: () => void | Promise<unknown>;
   /** Accessible reason disabling Continue while another turn runs or the chat is offline. */
   continueDisabled?: string;
   /** Stops the turn: the last answer's control is Stop while one runs. */
@@ -152,6 +152,35 @@ export function Timeline({
   const items = selectTimeline(s, bot.name);
   const chat = s.chats[bot.name];
   const notReady = useBotReady(bot.name).status === "not";
+  const continuingRef = useRef(false);
+  const [continuing, setContinuing] = useState(false);
+  useEffect(() => {
+    continuingRef.current = false;
+    setContinuing(false);
+  }, [bot.name]);
+  const handleContinue = useCallback(() => {
+    if (!onContinue || continuingRef.current) return;
+    continuingRef.current = true;
+    setContinuing(true);
+    let settled = false;
+    const release = () => {
+      if (settled) return;
+      settled = true;
+      continuingRef.current = false;
+      setContinuing(false);
+    };
+    try {
+      const res = onContinue();
+      if (res && typeof (res as PromiseLike<unknown>).then === "function") {
+        void Promise.resolve(res).finally(release);
+      } else {
+        queueMicrotask(release);
+      }
+    } catch (e) {
+      release();
+      throw e;
+    }
+  }, [onContinue]);
   // the answer being written, in whole lines: never word by word, never the commentary beside a tool call
   const writing = chat?.turn ? answerSoFar(chat.turn) : "";
   const typing = awaitingFirstToken(chat) || (answersOnSend && answeringOnSend(chat));
@@ -503,15 +532,17 @@ export function Timeline({
         // an answer that replaced others shows the version the person flipped to (the newest at first), in the same bubble
         const body = chain ? (items.find((x) => x.id === chain[at1]) as MessageItem | undefined) ?? it : it;
         const flip = chain && chain.length > 1 ? { n: at1 + 1, m: chain.length, onPrev: () => { const cur = recallChat(bot.name); remember({ ...cur, picks: { ...cur.picks, [it.id]: flipTo(chain.length, at1, -1) } }); }, onNext: () => { const cur = recallChat(bot.name); remember({ ...cur, picks: { ...cur.picks, [it.id]: flipTo(chain.length, at1, 1) } }); } } : undefined;
+        const hasLaterUser = items.slice(at + 1).some((x) => x.kind === "user");
         const canContinue =
           Boolean(onContinue) &&
           it.partial === "stopped" &&
           body.partial === "stopped" &&
           (regen?.answer === it.id || it.id === lastAnswer) &&
+          !hasLaterUser &&
           !lostFromView(items, it.id);
         const effectiveContinueDisabled =
           continueDisabled ||
-          (working ? t("ans.continueBusy") : bot.status === "offline" ? t("ans.continueOffline") : undefined);
+          (continuing || working ? t("ans.continueBusy") : bot.status === "offline" ? t("ans.continueOffline") : undefined);
         return (
           <Bubble
             item={body}
@@ -526,7 +557,7 @@ export function Timeline({
             last={it.id === lastAnswer}
             cost={it.id === lastAnswer && costShown}
             onRegenerate={regen?.answer === it.id ? () => regenerateAnswer(regen) : undefined}
-            onContinue={canContinue ? onContinue : undefined}
+            onContinue={canContinue ? handleContinue : undefined}
             continueDisabled={canContinue ? effectiveContinueDisabled : undefined}
             onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined}
           />

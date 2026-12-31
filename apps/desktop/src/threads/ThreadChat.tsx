@@ -151,8 +151,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           answersOnSend={answersOnSend()}
           // Regenerate sends the last message again through the same send the box uses, so its approvals are asked as ever (item 302)
           onRegenerate={(text) => void s.threadSend(bot.name, thread, text)}
-          onContinue={talks ? () => void s.threadSend(bot.name, thread, t("ans.continuePrompt")) : undefined}
-          continueDisabled={chat?.turn ? t("ans.continueBusy") : bot.status === "offline" || away ? t("ans.continueOffline") : undefined}
+          onContinue={talks ? () => s.threadSend(bot.name, thread, t("ans.continuePrompt")) : undefined}
+          continueDisabled={chat?.turn ? t("ans.continueBusy") : bot.status === "offline" || away || offline ? t("ans.continueOffline") : undefined}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // on Connected, a conversation with more than its newest 50 messages starts with Show older (item 102l-6)
           before={<ShowOlderMessages key={key} bot={bot.name} thread={thread} />}

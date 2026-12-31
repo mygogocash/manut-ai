@@ -142,7 +142,7 @@ describe("previewCrash pure helpers", () => {
     expect(inspectFrameCrash(healthyFrame, URL)).toBeNull();
   });
 
-  it("captures and restores non-password accessible form drafts while skipping passwords and cross-origin frames", () => {
+  it("captures and restores non-password accessible form drafts while skipping passwords, revealed secret fields, masking tokens, using null-proto storage, and skipping cross-origin frames", () => {
     const crossOrigin = {} as HTMLIFrameElement;
     Object.defineProperty(crossOrigin, "contentDocument", {
       get() {
@@ -153,13 +153,35 @@ describe("previewCrash pure helpers", () => {
 
     const doc = buildFormDoc("Form", {
       customer: "Suda",
-      note: "Deliver tomorrow",
+      note: `Deliver tomorrow key ${FAKE_KEY}`,
       pin: "super-secret-pin",
     });
+    // Add revealed password / secret / token / OTP text inputs (type="text") that MUST be excluded.
+    const form = doc.querySelector("form")!;
+    for (const [name, val] of [
+      ["user_password", "my-revealed-pass"],
+      ["api_key", "key-value"],
+      ["otp_code", "123456"],
+      ["card_cvv", "999"],
+    ] as const) {
+      const inp = doc.createElement("input");
+      inp.type = "text";
+      inp.name = name;
+      inp.value = val;
+      form.append(inp);
+    }
     const frame = { contentDocument: doc } as unknown as HTMLIFrameElement;
     const saved = captureAccessibleFormDrafts(frame);
-    expect(saved).toEqual({ customer: "Suda", note: "Deliver tomorrow" });
+    expect(saved).not.toBeNull();
+    expect(Object.getPrototypeOf(saved)).toBeNull();
+    expect(saved!.customer).toBe("Suda");
+    expect(saved!.note).toContain("Deliver tomorrow");
+    expect(saved!.note).not.toContain(FAKE_KEY);
     expect(saved).not.toHaveProperty("pin");
+    expect(saved).not.toHaveProperty("user_password");
+    expect(saved).not.toHaveProperty("api_key");
+    expect(saved).not.toHaveProperty("otp_code");
+    expect(saved).not.toHaveProperty("card_cvv");
 
     // Simulate reload with empty inputs
     const freshDoc = buildFormDoc("Form", {
@@ -170,7 +192,7 @@ describe("previewCrash pure helpers", () => {
     const freshFrame = { contentDocument: freshDoc } as unknown as HTMLIFrameElement;
     expect(restoreAccessibleFormDrafts(freshFrame, saved)).toBe(true);
     expect(freshDoc.querySelector<HTMLInputElement>('input[name="customer"]')!.value).toBe("Suda");
-    expect(freshDoc.querySelector<HTMLTextAreaElement>('textarea[name="note"]')!.value).toBe("Deliver tomorrow");
+    expect(freshDoc.querySelector<HTMLTextAreaElement>('textarea[name="note"]')!.value).not.toContain(FAKE_KEY);
     expect(freshDoc.querySelector<HTMLInputElement>('input[name="pin"]')!.value).toBe("");
   });
 });
@@ -212,6 +234,8 @@ describe("crashed preview banners, Reload, Try fixing, and sandbox preservation"
     );
     expect(html).toContain('data-testid="lane-preview-crash-banner"');
     expect(html).toContain('data-testid="lane-preview-try-fix"');
+    expect(html).toContain('data-testid="lane-preview-start"');
+    expect(html).not.toContain('data-testid="lane-preview-crash-reload"');
     expect(html).not.toContain(FAKE_KEY);
 
     // Frame crash also produces a secret-masked Try fixing prompt
@@ -279,6 +303,8 @@ describe("crashed preview banners, Reload, Try fixing, and sandbox preservation"
       createElement(OwnerPreviewPaneView, ownerPreviewProps({ record: crashedServerRecord() })),
     );
     expect(exitedHtml).toContain('data-testid="owner-preview-crash-banner"');
+    expect(exitedHtml).toContain('data-testid="owner-preview-start"');
+    expect(exitedHtml).not.toContain('data-testid="owner-preview-crash-reload"');
     expect(exitedHtml).not.toContain("exit 1");
     expect(exitedHtml).not.toContain(FAKE_KEY);
     expect(exitedHtml).not.toContain("pnpm");

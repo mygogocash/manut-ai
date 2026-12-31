@@ -171,7 +171,11 @@ export function TerminalPreviewPane({
     savedDraftsRef.current = null;
   }, [previewKey, record.run.since]);
   useEffect(() => {
-    if (displayed.phase !== "running") setFrameCrash(null);
+    if (displayed.phase !== "running") {
+      setFrameCrash(null);
+      setDraftsPreserved(false);
+      savedDraftsRef.current = null;
+    }
   }, [displayed.phase]);
   // Read the lane's folder when the pane mounts or becomes idle. The read carries this effect's own abort signal, so closing the
   // pane drops only this display read: a Start's read and the refresh an adoption started are not the pane's to cancel.

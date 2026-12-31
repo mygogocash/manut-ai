@@ -4,6 +4,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { draftGen, raiseDraftGen, resetDraftShop, setDraftShop, shopOf } from "../app/draftScope";
 import { setLang, t } from "../i18n";
 import type { Bot, ChatOpenResult } from "../lib/protocol";
 import * as runtime from "../runtime";
@@ -27,7 +28,7 @@ import {
   ownKeyContextFullness,
   shouldShowLongChat,
 } from "./longChat";
-import { LongChatBar } from "./LongChatBar";
+import { LongChatBar, openFreshChatWithSummary } from "./LongChatBar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -161,7 +162,7 @@ describe("pure context fullness calculations", () => {
     expect(shouldShowLongChat(atCap)).toBe(true);
   });
 
-  it("masks secrets BEFORE bounding summary input and keeps Connected prompts within MAX_CHAT_TEXT", () => {
+  it("masks secrets BEFORE bounding summary input, preserves turn boundaries (count > 1 and \\n\\n separators), and keeps Connected prompts within MAX_CHAT_TEXT", () => {
     const items: ChatItem[] = [
       { kind: "user", id: "u1", ts: S + 1, text: `Use key ${FAKE_KEY} to check orders` },
       { kind: "assistant", id: "a1", ts: S + 2, text: `Checked with ${FAKE_KEY}. ${"detail ".repeat(2000)}` },
@@ -170,12 +171,15 @@ describe("pure context fullness calculations", () => {
     ];
     const ownInput = buildShortenInput(items, { mode: "own_key" });
     expect(ownInput).not.toBeNull();
+    expect(ownInput!.count).toBe(4);
     expect(ownInput!.prompt).not.toContain(FAKE_KEY);
-    expect(ownInput!.prompt).toContain("Order #412 is packed and ready.");
+    expect(ownInput!.prompt).toContain("User: Ship order #412 tomorrow\n\nManut: Order #412 is packed and ready.");
 
     const connInput = buildShortenInput(items, { mode: "connected" });
     expect(connInput).not.toBeNull();
+    expect(connInput!.count).toBe(4);
     expect(connInput!.prompt).not.toContain(FAKE_KEY);
+    expect(connInput!.prompt).toContain("User: Ship order #412 tomorrow\n\nManut: Order #412 is packed and ready.");
     expect([...connInput!.prompt].length).toBeLessThanOrEqual(MAX_CHAT_TEXT);
 
     const ctx = buildSummaryContext("Weekly orders", `Key ${FAKE_KEY} summary: ship #412`);
@@ -204,10 +208,11 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
     act(() => root.unmount());
     host.remove();
     clearFreeGeminiPii("buddy");
-    for (const k of ["buddy", "fold:buddy:t1", "fold:buddy:fresh-1"]) {
+    for (const k of ["buddy", "fold:buddy:t1", "fold:buddy:t-orig", "fold:buddy:scratch-1", "fold:buddy:fresh-1"]) {
       store.dispatch({ type: "chat.forget", bot: k });
     }
     store.dispatch({ type: "bots", bots: [] });
+    resetDraftShop();
     setAiChoice({ runtime: "auto", provider: "openai" });
     setCarryStorage(null);
     setLang("en");
@@ -350,7 +355,9 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
     expect(ownKeyChat).not.toHaveBeenCalled();
 
     // Re-open menu and click Make shorter
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
       await flushMicrotasks();
@@ -425,7 +432,9 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
       ),
     );
 
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
       await flushMicrotasks();
@@ -501,6 +510,13 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
     renderWith(false, true);
     expect(host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.disabled).toBe(true);
 
+    const paidChecks: Record<"en" | "th" | "ja" | "ko" | "zh", RegExp> = {
+      en: /1 paid ai call/i,
+      th: /แบบมีค่าใช้จ่าย.*1 ครั้ง/,
+      ja: /有料.*1 回/,
+      ko: /유료.*1회/,
+      zh: /1 次付费 AI 调用/,
+    };
     renderWith(false, false);
     for (const lang of ["en", "th", "ja", "ko", "zh"] as const) {
       setLang(lang);
@@ -514,6 +530,335 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
       }
       expect(t("chat.long.shorten"), lang).toBeTruthy();
       expect(t("chat.long.startClean"), lang).toBeTruthy();
+      expect(t("chat.long.shortenTip"), lang).toMatch(paidChecks[lang]);
+      expect(t("chat.long.shortenNote"), lang).toMatch(paidChecks[lang]);
+      expect(host.querySelector('[data-testid="long-chat-shorten-note"]')!.textContent ?? "", lang).toMatch(paidChecks[lang]);
     }
+  });
+
+  it("blocks same-tick double-click re-entrancy, resolves active provider in auto mode, keeps single >150KB turns eligible, and restores focus on Escape", async () => {
+    vi.spyOn(runtime, "runtimeKind").mockReturnValue("mock");
+    // 1. Auto mode with active Free-Gemini route while choice.provider is "openai" must resolve "gemini" and trigger Free-Gemini PII guard!
+    setAiChoice({ runtime: "auto", provider: "openai" });
+    const chunk = "a".repeat(30_000);
+    act(() => {
+      store.dispatch({ type: "bots", bots: [makeBot("buddy", "gemini")] });
+      store.dispatch({
+        type: "chat.opened",
+        bot: "buddy",
+        res: {
+          session_id: "s-buddy",
+          messages: [
+            userRow("u1", chunk, 1),
+            botRow("a1", chunk, 2),
+            userRow("u2", `Call me at 081-234-5678 ${chunk}`, 3),
+            botRow("a2", "Noted.", 4),
+          ],
+          running: false,
+          model: "gemini-2.5-flash",
+          provider: "gemini",
+          reasoning: "",
+        },
+        now: NOW,
+      });
+    });
+    const ownKeyChat = vi.fn(async () => 77);
+    const fakeHost: Partial<OwnKeyHost> = {
+      ownKeyChat,
+      ownKeyStop: vi.fn(async () => undefined),
+      ownKeyConnections: vi.fn(async () => [
+        {
+          id: "gemini",
+          provider: "gemini",
+          label: "Gemini Free",
+          freeTier: true,
+          keyTier: "free" as const,
+          addedAt: "2026-12-01",
+          limit: { mode: "follow_key" as const },
+          tryout: null,
+          kept: true,
+        },
+      ]),
+    };
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey="buddy"
+          bot={makeBot("buddy", "gemini")}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          onOpenFreshWithSummary={vi.fn()}
+          ownKeyHost={() => fakeHost as OwnKeyHost}
+        />,
+      ),
+    );
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    // Must pause at Free-Gemini PII guard and NEVER call openai!
+    expect(ownKeyChat).not.toHaveBeenCalled();
+    clearFreeGeminiPii("buddy");
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // 2. Same-tick double-click re-entrancy guard: only 1 AI call starts.
+    setAiChoice({ runtime: "own", provider: "openai" });
+    const slowChat = vi.fn(async () => 88);
+    const slowHost: Partial<OwnKeyHost> = {
+      ownKeyChat: slowChat,
+      ownKeyStop: vi.fn(async () => undefined),
+      ownKeyConnections: vi.fn(async () => []),
+    };
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey="buddy"
+          bot={makeBot("buddy", "openai")}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          onOpenFreshWithSummary={vi.fn()}
+          ownKeyHost={() => slowHost as OwnKeyHost}
+        />,
+      ),
+    );
+    const btn = host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!;
+    await act(async () => {
+      btn.click();
+      btn.click();
+      await flushMicrotasks();
+    });
+    expect(slowChat).toHaveBeenCalledTimes(1);
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten-stop"]')!.click());
+
+    // 3. Escape while focus is inside lc-menu restores focus to toggle button.
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!;
+    const shortenInMenu = host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!;
+    shortenInMenu.focus();
+    expect(document.activeElement).toBe(shortenInMenu);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(host.querySelector('[data-testid="long-chat-menu"]')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+
+    // 4. Single >150KB turn (usedMessages === 0, totalMessages === 2, trimmed === true) keeps Make shorter enabled!
+    act(() => {
+      store.dispatch({
+        type: "chat.opened",
+        bot: "buddy",
+        res: {
+          session_id: "s-buddy",
+          messages: [userRow("u-huge", "x".repeat(160_000), 1), botRow("a-huge", "Short reply", 2)],
+          running: false,
+          model: "gpt-4.1",
+          provider: "openai",
+          reasoning: "",
+        },
+        now: NOW,
+      });
+    });
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.disabled).toBe(false);
+  });
+
+  it("Connected Make shorter never mutates original thread, interrupts on Stop, excludes 401 re-hold, surfaces atCap/create errors, and guards openFreshChatWithSummary after await", async () => {
+    vi.spyOn(runtime, "runtimeKind").mockReturnValue("http");
+    setDraftShop("shop-a");
+    store.dispatch({ type: "shops", list: [{ id: "shop-a", name: "Shop A", owner: "K", role: "owner" }], current: "shop-a", left: [] });
+    const bot = makeBot("buddy", "connected");
+    const origKey = "fold:buddy:t-orig";
+    act(() => {
+      store.dispatch({ type: "bots", bots: [bot] });
+      store.dispatch({
+        type: "chat.opened",
+        bot: origKey,
+        res: {
+          session_id: "t-orig",
+          messages: [userRow("u1", "Keep original untouched", 1), botRow("a1", "Decision: ship Friday", 2)],
+          running: false,
+          model: "",
+          provider: "",
+          reasoning: "",
+        },
+        now: NOW,
+      });
+    });
+
+    // 1. Non-cap Connected summarize: must create an isolated away thread (never call threadSend/sendAway on t-orig!)
+    let bridgeListener: ((ev: { event: string; bot: string; session?: string; text?: string }) => void) | null = null;
+    vi.spyOn(store.actions, "onBridgeEvent").mockImplementation((fn) => {
+      bridgeListener = fn as typeof bridgeListener;
+      return () => {
+        if (bridgeListener === fn) bridgeListener = null;
+      };
+    });
+    const newThreadSpy = vi.spyOn(store.actions, "newThread").mockImplementation(async (_bot, away) => {
+      return away ? "scratch-1" : "fresh-1";
+    });
+    const sendAwaySpy = vi.spyOn(store.actions, "sendAway").mockResolvedValue(null);
+    const threadSendSpy = vi.spyOn(store.actions, "threadSend").mockImplementation(async (_bot, thread, _text, _how, _mayGive, _opts) => {
+      bridgeListener?.({ event: "message", bot: "buddy", session: thread, text: "Ship Friday summary." });
+      return null;
+    });
+    const threadInterruptSpy = vi.spyOn(store.actions, "threadInterrupt").mockResolvedValue();
+    const removeThreadSpy = vi.spyOn(store.actions, "removeThread").mockResolvedValue();
+    const onOpenFresh = vi.fn(async () => "fresh-1");
+
+    const row600 = {
+      thread: "t-orig",
+      title: "Original chat",
+      cwd: "",
+      started_at: S,
+      last: S + 10,
+      running: false,
+      needs: false,
+      message_count: 600,
+      kind: "chat" as const,
+    };
+
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey={origKey}
+          bot={bot}
+          thread="t-orig"
+          threadRow={row600}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          onOpenFreshWithSummary={onOpenFresh}
+        />,
+      ),
+    );
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+
+    expect(sendAwaySpy).not.toHaveBeenCalled();
+    expect(newThreadSpy).toHaveBeenCalledWith("buddy", true);
+    expect(threadSendSpy).toHaveBeenCalledTimes(1);
+    expect(threadSendSpy.mock.calls[0][1]).toBe("scratch-1");
+    expect(threadSendSpy.mock.calls[0][1]).not.toBe("t-orig");
+    expect(threadSendSpy.mock.calls[0][5]).toEqual({ noRehold: true });
+    expect(onOpenFresh).toHaveBeenCalledWith("Ship Friday summary.");
+    expect(store.getState().chats[origKey].items).toHaveLength(2);
+
+    // 2. Stop during Connected summarize MUST call threadInterrupt on the scratch thread and leave original untouched.
+    let resolvePendingSend!: (v: { error: string } | null) => void;
+    threadSendSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePendingSend = resolve;
+        }),
+    );
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    const stopBtn = host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten-stop"]');
+    expect(stopBtn).not.toBeNull();
+    await act(async () => {
+      stopBtn!.click();
+      await flushMicrotasks();
+    });
+    expect(threadInterruptSpy).toHaveBeenCalledWith("buddy", "scratch-1");
+    resolvePendingSend(null);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // 3. atCap (1000 messages) error must surface visibly (not self-cancel by switching chatKey!) and clean up scratch thread.
+    const rowAtCap = { ...row600, message_count: MAX_THREAD_MESSAGES };
+    threadSendSpy.mockResolvedValueOnce({ error: "Too many chats right now." });
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey={origKey}
+          bot={bot}
+          thread="t-orig"
+          threadRow={rowAtCap}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          onOpenFreshWithSummary={onOpenFresh}
+        />,
+      ),
+    );
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    expect(removeThreadSpy).toHaveBeenCalledWith("buddy", "scratch-1");
+    expect(host.querySelector('[data-testid="long-chat-status"]')?.textContent).toContain("Too many chats right now.");
+
+    // 4. openFreshChatWithSummary returning null must surface an explicit error instead of silently closing.
+    newThreadSpy.mockResolvedValueOnce("scratch-1");
+    threadSendSpy.mockImplementationOnce(async (_bot, thread) => {
+      bridgeListener?.({ event: "message", bot: "buddy", session: thread, text: "Ready summary" });
+      return null;
+    });
+    newThreadSpy.mockResolvedValueOnce(null);
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey={origKey}
+          bot={bot}
+          thread="t-orig"
+          threadRow={row600}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+        />,
+      ),
+    );
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    expect(host.querySelector('[data-testid="long-chat-status"]')?.textContent).toContain(t("chat.long.shortenFailed"));
+
+    // 5. Post-await guard in openFreshChatWithSummary: sign-out or workspace switch during await newThread must abort without leaking carry or system.note!
+    let resolveNew!: (id: string | null) => void;
+    newThreadSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveNew = resolve;
+        }),
+    );
+    const beforeGen = draftGen();
+    const beforeShop = shopOf();
+    const openPromise = openFreshChatWithSummary("buddy", "Original chat", "Private summary", "t-orig", {
+      gen: beforeGen,
+      shop: beforeShop,
+    });
+    raiseDraftGen();
+    setDraftShop("shop-b");
+    resolveNew("fresh-leaked");
+    const result = await openPromise;
+    expect(result).toBeNull();
+    expect(getCarried("fold:buddy:fresh-leaked")).toHaveLength(0);
+    expect(store.getState().chats["fold:buddy:fresh-leaked"]?.items ?? []).toHaveLength(0);
   });
 });

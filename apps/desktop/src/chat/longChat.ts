@@ -82,6 +82,32 @@ export function fullnessTone(fullness: ChatContextFullness): "calm" | "warn" | "
   return "calm";
 }
 
+/** Resolves the active own-key provider/connection id for a desktop Manut/Buddy chat, or null when the chat does not
+ *  currently run through a person's own key. Shared by `Timeline`, `LongChatBar`, and `runOwnKeyShorten` so indicator,
+ *  window divider, and summary provider selection (including free-tier privacy guards in `runtime: "auto"`) always agree. */
+export function activeOwnKeyProvider(
+  botName: string,
+  botProvider: string,
+  chatProvider: string | undefined,
+  boxAgent: string | undefined,
+  buddyBoxAgent: string | undefined,
+  recentRoute: string | undefined,
+  choice: AiChoice,
+  kind: RuntimeKind | null,
+): string | null {
+  if (kind !== "mock") return null;
+  if (botName !== "buddy" && !botName.startsWith("fold:buddy:")) return null;
+  if (choice.runtime === "sample" || choice.runtime === "agent" || choice.runtime === "hosted") return null;
+  if (choice.runtime === "own") {
+    if (choice.connectionId && isOwnKeyProvider(choice.connectionId, undefined, choice.connectionId)) {
+      return choice.connectionId;
+    }
+    return isOwnKeyProvider(choice.provider) ? choice.provider : null;
+  }
+  const resolved = boxAgent || buddyBoxAgent || botProvider || chatProvider || recentRoute || "";
+  return isOwnKeyProvider(resolved, undefined, choice.connectionId) ? resolved : null;
+}
+
 /** Shared own-key route detector used by both `Timeline` (window divider) and `LongChatBar` (fullness indicator)
  *  so both always agree on whether the chat runs through a person's own key. */
 export function isOwnKeyChatActive(
@@ -94,17 +120,9 @@ export function isOwnKeyChatActive(
   choice: AiChoice,
   kind: RuntimeKind | null,
 ): boolean {
-  if (kind !== "mock") return false;
-  if (botName !== "buddy" && !botName.startsWith("fold:buddy:")) return false;
-  if (choice.runtime === "sample" || choice.runtime === "agent" || choice.runtime === "hosted") return false;
-  if (choice.runtime === "own") {
-    return (
-      isOwnKeyProvider(choice.provider) ||
-      isOwnKeyProvider(choice.connectionId, undefined, choice.connectionId)
-    );
-  }
-  const resolved = boxAgent || buddyBoxAgent || botProvider || chatProvider || recentRoute || "";
-  return isOwnKeyProvider(resolved, undefined, choice.connectionId);
+  return (
+    activeOwnKeyProvider(botName, botProvider, chatProvider, boxAgent, buddyBoxAgent, recentRoute, choice, kind) !== null
+  );
 }
 
 /** Converts timeline items into `OwnKeyWindowLine[]` with the exact same turn-exclusion rules as `Timeline.tsx`. */
@@ -304,10 +322,17 @@ export function buildShortenInput(
   }
   if (rawEntries.length === 0) return null;
 
-  // Mask across the entire joined transcript first so multi-line PEM blocks or split credentials are always caught whole.
-  const sentinel = "\u001e\u001f";
-  const maskedEntries = cleanText(rawEntries.join(sentinel))
-    .split(sentinel)
+  // Strip control characters per entry FIRST, then join with a non-control printable ASCII marker guaranteed absent
+  // from all entries so `maskSecrets` catches multi-line or cross-turn secrets whole without stripping our delimiter.
+  const stripped = rawEntries.map((entry) => entry.replace(STRIP_CONTROLS, ""));
+  let n = 0;
+  let sep = "\n<<<TURN_SEP_0>>>\n";
+  while (stripped.some((entry) => entry.includes(sep))) {
+    n += 1;
+    sep = `\n<<<TURN_SEP_${n}>>>\n`;
+  }
+  const maskedEntries = revealHidden(maskSecrets(stripped.join(sep)))
+    .split(sep)
     .map((s) => s.trim())
     .filter(Boolean);
 

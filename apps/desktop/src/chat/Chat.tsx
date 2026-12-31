@@ -11,6 +11,7 @@ import { promptsOf } from "./parts/promptHistory";
 import { wantedJump } from "./parts/jump";
 import { t } from "../i18n";
 import { answersOnSend, can, runtimeKind } from "../runtime";
+import { useShowingCache } from "../runtime/link";
 import { olderMessageWords } from "../threads/ShowOlderMessages";
 import { OLDER_IDLE, olderPress, type OlderUi } from "../pages/older";
 import { BuddyMayReach } from "../jobs/MayReach";
@@ -128,6 +129,7 @@ export function Chat() {
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
   const box = useAgentBox(bot && !s.ui.thread ? bot.name : null);
   const conn = useConnection();
+  const showingCache = useShowingCache();
   const stuck = useStuck(!bot && s.conn !== "open");
   const customChars = useCharacters(s.shops?.current ?? "");
   const customMentions = customChars.map((c) => ({ name: c.id, label: c.name }));
@@ -169,6 +171,7 @@ export function Chat() {
   // the runtime is away (its adapter reconnects by itself): the composer says so and waits, like a bot that is offline, and
   // once the app has been offline a moment a chip in the box says what it holds is kept (app/connection.ts, item 324)
   const away = !conn.open;
+  const offline = bot.status === "offline" || away || showingCache;
   const Picker = slots.modelPicker;
   return (
     <>
@@ -192,8 +195,8 @@ export function Chat() {
           bot={bot}
           answersOnSend={answersOnSend()}
           onRegenerate={(text) => void s.sendAway(bot.name, text)}
-          onContinue={() => void s.sendAway(bot.name, t("ans.continuePrompt"))}
-          continueDisabled={chat?.turn ? t("ans.continueBusy") : bot.status === "offline" || away ? t("ans.continueOffline") : undefined}
+          onContinue={() => s.sendAway(bot.name, t("ans.continuePrompt"))}
+          continueDisabled={chat?.turn ? t("ans.continueBusy") : offline ? t("ans.continueOffline") : undefined}
           onStop={() => void s.interrupt()}
           before={<ShowOlderMainMessages key={bot.name} bot={bot.name} />}
           after={
@@ -219,9 +222,9 @@ export function Chat() {
           chatKey={bot.name}
           bot={bot}
           running={!!chat?.turn}
-          offline={bot.status === "offline" || away}
+          offline={offline}
           helped={helped}
-          onStartClean={bot.host || bot.status === "offline" || away ? undefined : () => void s.newThreadWith(bot.name, "", false)}
+          onStartClean={bot.host || offline ? undefined : () => void s.newThreadWith(bot.name, "", false)}
         />
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={bot.name} bot={bot} toolRequested={attached} />}

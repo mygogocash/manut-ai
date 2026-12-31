@@ -34,13 +34,13 @@ import { detectPersonalInfo, stripMessageForFreeTier, stripWorkspaceMemoryForFre
 import { reportKeyLimitStop, reportKeyLimitWarning } from "./keyLimit/keyLimitState";
 import { turnEnds } from "./parts/turnEnd";
 import {
+  activeOwnKeyProvider,
   buildShortenInput,
   buildSummaryContext,
   chatItemsToOwnKeyLines,
   connectedContextFullness,
   countConnectedMessages,
   fullnessTone,
-  isOwnKeyChatActive,
   ownKeyContextFullness,
   shouldShowLongChat,
   type ChatContextFullness,
@@ -67,16 +67,26 @@ export interface LongChatBarProps {
 const kb = (bytes: number): string => String(Math.max(1, Math.round(bytes / 1000)));
 
 /** Default helper that opens a fresh clean thread under `botName` carrying the masked summary chip
- *  and a readable summary note without deleting or modifying the original chat. */
+ *  and a readable summary note without deleting or modifying the original chat. Re-verifies session generation
+ *  and active workspace after awaiting thread creation so sign-out or workspace switches never leak carry/notes. */
 export async function openFreshChatWithSummary(
   botName: string,
   sourceTitle: string,
   summary: string,
   sourceRef: string,
+  expected?: { gen: number; shop: string },
 ): Promise<string | null> {
+  const expectedGen = expected?.gen ?? draftGen();
+  const expectedShop = expected?.shop ?? shopOf();
+  if (draftGen() !== expectedGen || shopOf() !== expectedShop) return null;
   const store = getStore();
-  const thread = await store.actions.newThread(botName);
+  // Create away first so we never switch `ui.thread` into a new workspace if a switch/sign-out raced with `newThread`.
+  const thread = await store.actions.newThread(botName, true);
   if (!thread) return null;
+  if (draftGen() !== expectedGen || shopOf() !== expectedShop) {
+    void store.actions.removeThread(botName, thread).catch(() => undefined);
+    return null;
+  }
   const newKey = threadKey(botName, thread);
   const maskedSummary = revealHidden(maskSecrets(summary)).trim();
   const chipText = buildSummaryContext(sourceTitle, maskedSummary);
@@ -96,6 +106,7 @@ export async function openFreshChatWithSummary(
     detail: { label: t("chat.long.summaryView"), text: maskedSummary },
     now: Date.now(),
   });
+  store.dispatch({ type: "ui.thread", bot: botName, thread });
   return thread;
 }
 
@@ -118,6 +129,8 @@ export function LongChatBar({
   const [open, setOpen] = useState(false);
   const [shortening, setShortening] = useState(false);
   const [status, setStatus] = useState<{ kind: "error" | "info"; text: string } | null>(null);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const activeRun = useRef<{
     cancelled: boolean;
     stop: () => void;
@@ -137,7 +150,7 @@ export function LongChatBar({
     () => undefined,
   );
   const kind = runtimeKind();
-  const ownKeyActive = isOwnKeyChatActive(
+  const ownKeyProvider = activeOwnKeyProvider(
     chatKey,
     bot.provider,
     chat?.provider,
@@ -147,6 +160,7 @@ export function LongChatBar({
     choice,
     kind,
   );
+  const ownKeyActive = ownKeyProvider !== null;
   const connectedActive =
     kind === "http" &&
     (bot.name === BUDDY || chatKey === BUDDY || chatKey.startsWith("fold:buddy:")) &&
@@ -182,11 +196,14 @@ export function LongChatBar({
     };
   }, [chatKey, currentShop]);
 
-  // Close popover on Escape.
+  // Close popover on Escape and restore focus to the toggle button when focus was inside the menu.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      const inMenu = Boolean(menuRef.current && document.activeElement && menuRef.current.contains(document.activeElement));
+      setOpen(false);
+      if (inMenu) toggleRef.current?.focus();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -195,7 +212,7 @@ export function LongChatBar({
   if (!fullness || (!shouldShowLongChat(fullness) && !shortening && !status)) return null;
 
   const tone = fullnessTone(fullness);
-  const hasEligible = fullness.usedMessages > 0;
+  const hasEligible = (fullness.kind === "own_key" ? fullness.totalMessages : fullness.usedMessages) > 0;
   const shortenWhy = running
     ? t("chat.long.disabledBusy")
     : offline
@@ -247,14 +264,16 @@ export function LongChatBar({
       return;
     }
     if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
-    const handler =
-      onOpenFreshWithSummary ??
-      ((text: string) => openFreshChatWithSummary(BUDDY, sourceTitle, text, thread || chatKey));
-    await handler(trimmed);
-    if (!run.cancelled) {
-      setOpen(false);
-      setStatus(null);
+    const result = onOpenFreshWithSummary
+      ? await onOpenFreshWithSummary(trimmed)
+      : await openFreshChatWithSummary(BUDDY, sourceTitle, trimmed, thread || chatKey, { gen: run.gen, shop: run.shop });
+    if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
+    if (result === null || result === false) {
+      setStatus({ kind: "error", text: t("chat.long.shortenFailed") });
+      return;
     }
+    setOpen(false);
+    setStatus(null);
   };
 
   const runOwnKeyShorten = async (run: NonNullable<typeof activeRun.current>) => {
@@ -263,7 +282,7 @@ export function LongChatBar({
       setStatus({ kind: "error", text: t("chat.long.disabledEmpty") });
       return;
     }
-    const provider = choice.connectionId ?? choice.provider;
+    const provider = ownKeyProvider ?? choice.connectionId ?? choice.provider;
     const host: OwnKeyHost = (ownKeyHost ?? getHost)();
     const spec = findProvider(provider, CATALOG);
     const mayBeGemini = provider === "gemini" || !spec;
@@ -387,34 +406,41 @@ export function LongChatBar({
       return;
     }
     const store = getStore();
-    if (atCap) {
-      // At the 1,000-message server limit the current thread cannot take another message, so start a fresh thread
-      // with the bounded secret-masked transcript and summarize request (never triggering team jobs).
-      const made = await store.actions.newThreadWith(BUDDY, input.prompt, false, { shop: run.shop });
-      if (run.cancelled) return;
-      if (!made || made.refused) {
-        setStatus({ kind: "error", text: made?.refused?.error || t("chat.long.shortenFailed") });
-      } else {
-        setOpen(false);
-        setStatus(null);
-      }
+    if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
+    // Always run summarization on an isolated background thread (`away: true`) so the original Connected chat is NEVER
+    // mutated, `chatKey` never switches prematurely (preventing self-cancellation), Stop interrupts the active server
+    // turn, and a 401 expiry never re-holds the synthetic summarize prompt into any queue.
+    const scratchThread = await store.actions.newThread(BUDDY, true);
+    if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) {
+      if (scratchThread) void store.actions.removeThread(BUDDY, scratchThread).catch(() => undefined);
       return;
     }
-    // Capture the assistant summary emitted by Connected chat.send on the current thread without triggering team jobs.
+    if (!scratchThread) {
+      setStatus({ kind: "error", text: t("chat.long.shortenFailed") });
+      return;
+    }
     let captured = "";
     const off = store.actions.onBridgeEvent((ev) => {
       if (ev.event !== "message" || ev.bot !== BUDDY) return;
-      if ((thread ?? undefined) !== (ev.session ?? undefined)) return;
+      if (ev.session !== scratchThread) return;
       if (typeof ev.text === "string" && ev.text.trim()) captured = ev.text;
     });
-    run.stop = () => off();
+    let interrupted = false;
+    run.stop = () => {
+      if (interrupted) return;
+      interrupted = true;
+      off();
+      void store.actions.threadInterrupt(BUDDY, scratchThread).catch(() => undefined);
+    };
     try {
-      const refused = thread
-        ? await store.actions.threadSend(BUDDY, thread, t("chat.long.shortenPrompt"))
-        : await store.actions.sendAway(BUDDY, t("chat.long.shortenPrompt"), undefined, run.shop);
-      if (run.cancelled) return;
+      const refused = await store.actions.threadSend(BUDDY, scratchThread, input.prompt, undefined, false, { noRehold: true });
+      if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) {
+        if (refused && !refused.unsure) void store.actions.removeThread(BUDDY, scratchThread).catch(() => undefined);
+        return;
+      }
       if (refused) {
-        setStatus({ kind: "error", text: refused.error });
+        if (!refused.unsure) void store.actions.removeThread(BUDDY, scratchThread).catch(() => undefined);
+        setStatus({ kind: "error", text: refused.error || t("chat.long.shortenFailed") });
         return;
       }
       await finishWithSummary(captured, run);
@@ -424,7 +450,7 @@ export function LongChatBar({
   };
 
   const handleMakeShorter = async () => {
-    if (shortenWhy || shortening) return;
+    if (shortenWhy || shortening || activeRun.current) return;
     setStatus(null);
     setShortening(true);
     const run = {
@@ -465,6 +491,7 @@ export function LongChatBar({
     <div className="lc-bar" data-testid="long-chat-bar" data-tone={tone}>
       <div className="lc-row">
         <button
+          ref={toggleRef}
           type="button"
           className={`lc-pill ${tone}`}
           aria-expanded={open}
@@ -513,7 +540,14 @@ export function LongChatBar({
       )}
 
       {open && (
-        <div id={menuId} className="lc-menu" role="region" aria-label={t("chat.long.menuLabel")} data-testid="long-chat-menu">
+        <div
+          ref={menuRef}
+          id={menuId}
+          className="lc-menu"
+          role="region"
+          aria-label={t("chat.long.menuLabel")}
+          data-testid="long-chat-menu"
+        >
           <p className="lc-detail" data-testid="long-chat-detail">
             {detailText}
           </p>

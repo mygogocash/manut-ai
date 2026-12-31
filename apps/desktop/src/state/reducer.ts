@@ -1306,9 +1306,25 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
     case "chat.rekey": {
       const existing = state.chats[a.from];
       if (!existing || a.from === a.to) return state;
+      const target = state.chats[a.to];
       const chats = { ...state.chats };
       delete chats[a.from];
-      chats[a.to] = existing;
+      if (target && (target.items.length > 0 || (target.queue?.length ?? 0) > 0)) {
+        const seenIds = new Set(target.items.map((i) => i.id));
+        const extraItems = existing.items.filter(
+          (i) => i.kind === "user" && (i.held || i.leaving || existing.queue?.includes(i.id)) && !seenIds.has(i.id),
+        );
+        const targetQueue = target.queue ?? [];
+        const existingQueue = existing.queue ?? [];
+        const mergedQueue = [...targetQueue, ...existingQueue.filter((id) => !targetQueue.includes(id))];
+        chats[a.to] = {
+          ...withItems(target, [...target.items, ...extraItems]),
+          queue: mergedQueue,
+          stale: target.stale || existing.stale,
+        };
+      } else {
+        chats[a.to] = existing;
+      }
       const viewing = state.selectedBot === a.bot && state.ui.thread === a.fromThread;
       return {
         ...state,

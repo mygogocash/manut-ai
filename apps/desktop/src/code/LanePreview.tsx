@@ -230,13 +230,6 @@ export function LanePreviewView({
             <div className="lp-crash-inline" role="alert" data-testid="lane-preview-crash-banner" data-crash="exited">
               <p className="lp-crash-title">{t("lane.preview.crashTitle")}</p>
               <p className="mut">{t("lane.preview.crashExited")}</p>
-              {ready && (
-                <div className="lp-acts">
-                  <Button onClick={onStart} testId="lane-preview-crash-reload">
-                    {t("lane.preview.reload")}
-                  </Button>
-                </div>
-              )}
             </div>
             <Lines lines={lastLines(run)} />
             {startRow(true)}

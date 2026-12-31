@@ -8,7 +8,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { Bot } from "../../lib/protocol";
+import * as runtimeLink from "../../runtime/link";
 import { getStore } from "../../state/store";
+import { ThreadChat } from "../../threads/ThreadChat";
+import { Chat } from "../Chat";
 import { Bubble } from "./Bubble";
 import { Timeline } from "./Timeline";
 
@@ -201,5 +204,76 @@ describe("Timeline Continue wiring, disabled states, and 1/N version flipping", 
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="answer-flip-next"]')!.click());
     expect(host.querySelector('[data-testid="answer-flip-at"]')?.textContent).toBe("2 / 2");
     expect(host.textContent).toContain("Complete regenerated weekly summary.");
+  });
+
+  it("hides Continue once a newer user message exists and blocks rapid same-tick double-clicks", async () => {
+    const bot = setupStoppedTurn();
+    let releaseSend!: () => void;
+    const onContinue = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseSend = resolve;
+        }),
+    );
+
+    act(() => root.render(<Timeline bot={bot} onRegenerate={vi.fn()} onContinue={onContinue} />));
+    const btn = host.querySelector<HTMLButtonElement>('[data-testid="bubble-continue"]')!;
+    expect(btn).not.toBeNull();
+
+    // Two synchronous clicks in the same tick must only send once.
+    act(() => {
+      btn.click();
+      btn.click();
+    });
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      releaseSend();
+      await Promise.resolve();
+    });
+
+    // Adding a newer user message after the stopped assistant turn must hide Continue on the stale turn.
+    act(() => {
+      store.dispatch({ type: "local.user", bot: "buddy", id: "u-next", text: "Actually do something else", now: NOW + 9_000 });
+    });
+    act(() => root.render(<Timeline bot={bot} onRegenerate={vi.fn()} onContinue={onContinue} />));
+    expect(host.querySelector('[data-testid="bubble-continue"]')).toBeNull();
+  });
+
+  it("disables Continue in both Chat and ThreadChat when useShowingCache() is true (offline cached view)", () => {
+    vi.spyOn(runtimeLink, "useShowingCache").mockReturnValue(true);
+    const bot = setupStoppedTurn();
+    act(() => {
+      store.dispatch({ type: "select", bot: "buddy" });
+    });
+    act(() => root.render(<Chat />));
+    const chatContinue = host.querySelector<HTMLButtonElement>('[data-testid="bubble-continue"]');
+    expect(chatContinue).not.toBeNull();
+    expect(chatContinue!.disabled).toBe(true);
+    expect(chatContinue!.title).toBe(t("ans.continueOffline"));
+
+    // Same check for ThreadChat
+    act(() => {
+      store.dispatch({
+        type: "threads",
+        bot: "buddy",
+        threads: [{ thread: "t-cached", title: "Cached thread", cwd: "", started_at: NOW / 1000, last: NOW / 1000, running: false, needs: false, message_count: 2, kind: "chat" }],
+      });
+      store.dispatch({
+        type: "chat.opened",
+        bot: "fold:buddy:t-cached",
+        res: { session_id: "t-cached", messages: [], running: false, model: "gpt-4.1", provider: "openai", reasoning: "" },
+        now: NOW,
+      });
+      store.dispatch({ type: "local.user", bot: "fold:buddy:t-cached", id: "tu1", text: "Draft", now: NOW + 1_000 });
+      store.dispatch({ type: "event", now: NOW + 2_000, ev: { event: "turn.start", bot: "buddy", session: "t-cached" } });
+      store.dispatch({ type: "event", now: NOW + 3_000, ev: { event: "delta", bot: "buddy", session: "t-cached", text: "Halfway answer.\nCut" } });
+      store.dispatch({ type: "event", now: NOW + 4_000, ev: { event: "turn.end", bot: "buddy", session: "t-cached", outcome: "interrupted" } });
+    });
+    act(() => root.render(<ThreadChat bot={bot} thread="t-cached" />));
+    const threadContinue = host.querySelector<HTMLButtonElement>('[data-testid="bubble-continue"]');
+    expect(threadContinue).not.toBeNull();
+    expect(threadContinue!.disabled).toBe(true);
+    expect(threadContinue!.title).toBe(t("ans.continueOffline"));
+    store.dispatch({ type: "chat.forget", bot: "fold:buddy:t-cached" });
   });
 });

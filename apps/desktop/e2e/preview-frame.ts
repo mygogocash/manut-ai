@@ -440,7 +440,7 @@ export function previewFrameCases({ layout }: { layout: boolean }): void {
       await previewOf(page);
       await page.getByTestId("lane-preview-start").click();
 
-      // Dev server exits unexpectedly -> explicit crash banner + Reload + secret-masked Try fixing
+      // Dev server exits unexpectedly -> explicit crash banner + single Start again action + secret-masked Try fixing
       const crashBanner = page.getByTestId("lane-preview-crash-banner");
       await expect(crashBanner).toBeVisible({ timeout: 10_000 });
       await expect(crashBanner).toHaveAttribute("role", "alert");
@@ -448,8 +448,9 @@ export function previewFrameCases({ layout }: { layout: boolean }): void {
       await expect(page.getByTestId("lane-preview-try-fix")).toBeVisible();
       await expect(page.getByTestId("lane-pane")).not.toContainText(fakeKey);
 
-      // Reload starts the preview again cleanly with sandbox and referrerPolicy intact
-      await page.getByTestId("lane-preview-crash-reload").click();
+      // Start again restarts the preview cleanly with sandbox and referrerPolicy intact (no duplicate Reload button in ended state)
+      await expect(page.getByTestId("lane-preview-crash-reload")).toHaveCount(0);
+      await page.getByTestId("lane-preview-start").click();
       await expect(page.getByTestId("lane-preview-state")).toHaveText(`Running at ${STAND}`, { timeout: 10_000 });
       const el = page.getByTestId("lane-preview-frame");
       await expect(el).toHaveAttribute("sandbox", SANDBOX);

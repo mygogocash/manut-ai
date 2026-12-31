@@ -242,13 +242,6 @@ export function OwnerPreviewPaneView({
               <div className="lp-crash-inline" role="alert" data-testid="owner-preview-crash-banner" data-crash="exited">
                 <p className="lp-crash-title">{t("lane.owner.previewCrashTitle")}</p>
                 <p className="mut">{t("lane.owner.previewCrashExited")}</p>
-                {canStart && (
-                  <div className="lp-acts">
-                    <Button kind="primary" busy={starting} busyLabel={t("lane.owner.previewStarting")} onClick={onStart} testId="owner-preview-crash-reload">
-                      {t("lane.preview.reload")}
-                    </Button>
-                  </div>
-                )}
               </div>
               {startArea(true)}
             </>
@@ -411,7 +404,11 @@ export function OwnerPreviewPane({
     savedDraftsRef.current = null;
   }, [chatKey, record.run.since]);
   useEffect(() => {
-    if (display.phase !== "running") setFrameCrash(null);
+    if (display.phase !== "running") {
+      setFrameCrash(null);
+      setDraftsPreserved(false);
+      savedDraftsRef.current = null;
+    }
   }, [display.phase]);
 
   // Read the lane's folder when the pane mounts or becomes idle so Start is only offered when a safe preview command exists.
