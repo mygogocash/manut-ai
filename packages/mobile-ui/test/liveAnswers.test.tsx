@@ -47,6 +47,7 @@ import {
 import { CharacterSheet } from "../src/characters";
 import {
   COMPANION_SIGN_OUT_EVENT,
+  hasSavedUnconfirmedSend,
   openCompanion,
   purgeOtherPersonCompanionDrafts,
   readCompanionDraft,
@@ -8596,6 +8597,146 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
         unconfirmed: { text: "Buffered second B", knownIds: ["bd0"] },
       });
       v4.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops unconfirmed matching at the pre-send knownIds boundary so older identical or file-only messages never drop an unsent message (unit, ManutThread.putOlder, CloudChatPage.earlier)", async () => {
+    // 1. Unit checks: identical text or file-only message BEFORE a knownId must NOT match; identical text AFTER knownId still matches.
+    expect(
+      hasSavedUnconfirmedSend(
+        [
+          { id: "m1", from: "owner", text: "OK" },
+          { id: "m2", from: "buddy", text: "Got it" },
+        ],
+        { text: "OK", knownIds: ["m2"] },
+      ),
+    ).toBe(false);
+    expect(
+      hasSavedUnconfirmedSend(
+        [
+          { id: "m1", from: "owner", text: "", file: { name: "old.png" } },
+          { id: "m2", from: "buddy", text: "Saved old file" },
+        ],
+        { text: "", hadFile: true, knownIds: ["m2"] },
+      ),
+    ).toBe(false);
+    expect(
+      hasSavedUnconfirmedSend(
+        [
+          { id: "m1", from: "owner", text: "OK" },
+          { id: "m2", from: "buddy", text: "Got it" },
+          { id: "m3", from: "owner", text: "OK" },
+        ],
+        { text: "OK", knownIds: ["m2"] },
+      ),
+    ).toBe(true);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      // 2. ManutThread: older page loaded via Show earlier messages (`putOlder`) holds an earlier "OK" before knownId `cht-1/m60`.
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      const page1Manut: TestMessage[] = Array.from({ length: 30 }, (_, idx) => ({
+        id: `m${31 + idx}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `Recent manut ${31 + idx}`,
+        at: iso(NOW - (30 - idx) * 1000),
+      }));
+      const olderManut: TestMessage[] = [
+        { id: "m1", from: "owner", text: "OK", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Old reply", at: iso(NOW - 119_000) },
+      ];
+      const { api: mApi } = makeStreamingApi();
+      mApi.thread = vi.fn(async (_shop, _id, page) => {
+        if (!page?.before) {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: page1Manut, next: "m31" } };
+        }
+        return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: olderManut, next: null } };
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "OK", knownIds: ["cht-1/m60"] },
+      });
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+
+      // Load older page containing pre-boundary "OK" -> MUST NOT falsely drop `unconfirmed`!
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("companion-earlier"));
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "OK", knownIds: ["cht-1/m60"] },
+      });
+      // At 30s, the unsent "OK" is restored into the composer box instead of lost.
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("OK");
+      mv.unmount();
+
+      // 3. CloudChatPage: older page loaded via Show earlier messages (`earlier`) holds an earlier "OK" before knownId `c2`.
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-boundary` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-boundary") {
+            if (!r.query?.before) {
+              return {
+                status: 200,
+                body: {
+                  thread: { id: "cht-boundary" },
+                  messages: [{ id: "c2", from: "buddy", text: "Latest reply", at: iso(NOW - 10_000) }],
+                  next: "c2",
+                },
+              };
+            }
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-boundary" },
+                messages: [{ id: "c1", from: "owner", text: "OK", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "OK", knownIds: ["c2"] },
+      });
+      const cv = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-boundary" title="Boundary" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("cloud-earlier"));
+        await flush();
+      });
+      expect(readCompanionDraft(cScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "OK", knownIds: ["c2"] },
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("OK");
+      cv.unmount();
     } finally {
       vi.useRealTimers();
     }
