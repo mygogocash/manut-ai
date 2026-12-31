@@ -14,13 +14,13 @@
     "test:origin": "node scripts/one-origin-contract.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.11.3",
-    "@cloudflare/workers-types": "5.20261211.1",
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "@cloudflare/workers-types": "5.20261217.1",
     "@manut/remote-channel": "workspace:*",
     "fast-check": "4.11.0",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vitest": "5.1.2",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.177.0"
   },
   "dependencies": {
     "@manut/agent-events": "workspace:*",
@@ -38,6 +38,6 @@
     "@manut/shop-jobs": "workspace:*",
     "@manut/shop-memory": "workspace:*",
     "@manut/shop-templates": "workspace:*",
-    "posthog-node": "^6.13.1"
+    "posthog-node": "^6.13.5"
   }
 }
