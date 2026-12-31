@@ -50,4 +50,9 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.versionOf": "回答 {n} / {m}",
   "ans.versionPrev": "前の回答",
   "ans.versionNext": "次の回答",
+  "ans.continue": "続ける",
+  "ans.continueTip": "止まったところから続きを書いてもらいます",
+  "ans.continuePrompt": "すでに書いた内容は繰り返さず、止まったところから続けてください。",
+  "ans.continueBusy": "今の回答が終わるまで待ってください。",
+  "ans.continueOffline": "続きを送るには再接続してください。",
 };

@@ -388,5 +388,77 @@ export function previewFrameCases({ layout }: { layout: boolean }): void {
       await expect(page.getByTestId("lane-preview-state")).toHaveText("Stopped.");
       await expect(page.locator("iframe")).toHaveCount(0);
     });
+
+    test("crashed preview server shows an explicit crash explanation with secret-masked Try fixing and restarts cleanly without weakening sandbox", async ({ page }) => {
+      const asked = await serve(page);
+      await withAppCsp(page);
+      const fakeKey = ["sk", "FAKE0000000000000000TEST"].join("-");
+      await page.addInitScript(
+        ([root, url, secret]) => {
+          localStorage.removeItem("manut.kit.projects");
+          (window as any).__manutBranches = { [root]: "main" };
+          (window as any).__manutMockTaken = [];
+          class Channel {
+            onmessage: (m: unknown) => void = () => {};
+          }
+          let starts = 0;
+          let run: Channel | null = null;
+          (window as any).__manutPreviewShell = {
+            Channel,
+            invoke: async (cmd: string, args?: Record<string, unknown>) => {
+              if (cmd === "preview_read") {
+                return { packageJson: JSON.stringify({ scripts: { dev: "vite" } }), files: ["package.json", "pnpm-lock.yaml"], envExample: null };
+              }
+              if (cmd === "preview_start") {
+                starts += 1;
+                const currentStart = starts;
+                run = args!.onEvent as Channel;
+                setTimeout(() => {
+                  run?.onmessage({ event: "lines", lines: [`  Local:   ${url}`] });
+                  if (currentStart === 1) {
+                    setTimeout(() => {
+                      run?.onmessage({ event: "lines", lines: [`Error: dev server crashed with ${secret}`] });
+                      run?.onmessage({ event: "exit", code: 1, stopped: false });
+                    }, 250);
+                  }
+                }, 150);
+                return currentStart;
+              }
+              if (cmd === "preview_stop") {
+                setTimeout(() => run?.onmessage({ event: "exit", code: null, stopped: true }), 50);
+                return "stopping";
+              }
+              if (cmd === "preview_open") return null;
+              throw new Error(`command ${cmd} not found`);
+            },
+          };
+        },
+        [ROOT, STAND, fakeKey],
+      );
+      await page.goto("/");
+      await openCode(page);
+      await previewOf(page);
+      await page.getByTestId("lane-preview-start").click();
+
+      // Dev server exits unexpectedly -> single polite live status + visual crash banner + single Start again action + secret-masked Try fixing
+      const crashBanner = page.getByTestId("lane-preview-crash-banner");
+      await expect(crashBanner).toBeVisible({ timeout: 10_000 });
+      await expect(crashBanner).not.toHaveAttribute("role", "alert");
+      await expect(crashBanner).toContainText("Preview crashed");
+      await expect(page.getByTestId("lane-preview-state")).toContainText("It ended by itself (exit 1).");
+      await expect(page.getByTestId("lane-preview-state")).toContainText("Press Start again to restart it.");
+      await expect(page.getByTestId("lane-preview-try-fix")).toBeVisible();
+      await expect(page.getByTestId("lane-pane")).not.toContainText(fakeKey);
+
+      // Start again restarts the preview cleanly with sandbox and referrerPolicy intact
+      await page.getByTestId("lane-preview-start").click();
+      await expect(page.getByTestId("lane-preview-state")).toHaveText(`Running at ${STAND}`, { timeout: 10_000 });
+      const el = page.getByTestId("lane-preview-frame");
+      await expect(el).toHaveAttribute("sandbox", SANDBOX);
+      await expect(el).toHaveAttribute("referrerpolicy", "no-referrer");
+      await expect(frame(page).getByRole("heading", { name: "New Year gift set" })).toBeVisible();
+      expect(asked).toContain("GET /");
+      await page.getByTestId("lane-preview-stop").click();
+    });
   });
 }

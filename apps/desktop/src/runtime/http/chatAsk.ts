@@ -64,8 +64,9 @@ type Given = {
 };
 /** The API would not start the job. Which it was is there but for the press of a workspace the app is not in any more. */
 type Held = { kind: "refused"; code: string; job: JobGiven | null };
-/** Nothing was started, and nothing can go now: the person's place or session ended, or the press never left this computer. */
-type Stopped = { kind: "stopped"; answer: Refused };
+/** Nothing was started, and nothing can go now: the person's place or session ended, or the press never left this computer.
+ *  `unsent`: true ONLY on the first delivery when the server itself rejected before starting any job (e.g. direct 401). */
+type Stopped = { kind: "stopped"; answer: Refused; unsent?: true };
 
 /** What one delivery of a press says. `talk`: nothing was started, so the words are Manut's to answer, and `read` says that they were read as
  *  a request first. `unknown`: it does not say what the press came to; `retry` is whether asking again may, `away` that it never got through,
@@ -211,8 +212,11 @@ export class ChatPresses {
     const was = this.held(p.shop, p.words);
     const press: Press = was ?? { id: crypto.randomUUID(), at: this.link.now() };
     const body = { requestId: press.id, expectedShop: p.shop, words: p.words, ...(p.thread === null ? {} : { thread: p.thread }) };
-    const deliver = async (again: boolean) => {
+    const deliver = async (again: boolean): Promise<PressEnd> => {
       const end = readPress(await this.link.write(p.shop, CHAT_JOBS_PATH, body), again);
+      // Direct 401 on the first delivery provably started nothing (even though the 401 already triggered chat.forget()):
+      // return before `p.look()` with `unsent: true` so callers can distinguish direct pre-execution 401 from mid-POST expiry.
+      if (!again && end.kind === "stopped" && end.answer.kind === "signed_out") return { ...end, unsent: true };
       p.look();
       return end;
     };

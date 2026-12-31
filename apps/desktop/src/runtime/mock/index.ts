@@ -34,6 +34,7 @@ function refusal(e: unknown): BridgeError {
 export class MockRuntime implements RuntimeAdapter {
   readonly kind = "mock" as const;
   readonly capabilities = MOCK_CAPABILITIES;
+  readonly account = null;
   status: RuntimeStatus = "closed";
   private handlers = new Map<string, Set<(ev: never) => void>>();
   private statusHandlers = new Set<(s: RuntimeStatus) => void>();

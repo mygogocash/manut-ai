@@ -53,4 +53,9 @@ export const ans = {
   "ans.versionOf": "Answer {n} of {m}",
   "ans.versionPrev": "Earlier answer",
   "ans.versionNext": "Later answer",
+  "ans.continue": "Continue",
+  "ans.continueTip": "Ask to continue from where the stopped answer left off",
+  "ans.continuePrompt": "Please continue from where you stopped without repeating what you already wrote.",
+  "ans.continueBusy": "Wait for the current answer to finish.",
+  "ans.continueOffline": "Reconnect to continue this answer.",
 };

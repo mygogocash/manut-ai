@@ -83,7 +83,7 @@ import {
   answerSlot,
   applyOpened,
 } from "./helpers";
-import { folderKey, isCodingKey, isSessionChat } from "./chatKeys";
+import { folderKey, isCodingKey } from "./chatKeys";
 import { liveBeside, unsteer, consumeSteers, lastSent, markRead, ackSteer, reduceQueue, type QueueAction } from "./queue";
 import { askOpen } from "./selectors";
 import { addUsage, readModelCall, readUsage, upsertModelCall } from "./usage";
@@ -263,6 +263,8 @@ export type Action =
   | { type: "ui.restore"; ui: Pick<Ui, "panelOpen" | "panelTab" | "runId"> & { runsFull: boolean; session: string | null } }
   /** Drop a chat that is gone for good (a closed SESSIONS chat): its open asks go with it. */
   | { type: "chat.forget"; bot: string }
+  /** Re-keys a local prepared thread chat (`chat-new-...`) onto its durable API thread id after verified same-account re-sign-in. */
+  | { type: "chat.rekey"; from: string; to: string; bot: string; fromThread: string; toThread: string }
   /** A SESSIONS chat ended with `error`: its last turn, failed with that same reason, no longer repeats it (the
    *  Ended line above the composer says it once, beside Restart). */
   | { type: "turn.reasonMoved"; bot: string; error: string }
@@ -974,7 +976,10 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
     case "send.ok": {
       if (!state.chats[a.bot]) return state;
-      const read = touchChat(state, a.bot, (c) => markRead(c, a.id, a.now));
+      const read = touchChat(state, a.bot, (c) => {
+        const marked = markRead(c, a.id, a.now);
+        return a.given && marked.pendingTurn === a.id ? { ...marked, pendingTurn: null } : marked;
+      });
       return a.given ? onGiven(read, a.bot, a.id, a.given) : read;
     }
     case "send.failed":
@@ -992,6 +997,7 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
     case "queue.steered":
     case "queue.resend":
     case "queue.idle":
+    case "queue.rehold":
     case "queue.unsent":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
     case "event":
@@ -1297,6 +1303,71 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
       delete chats[a.bot];
       return { ...state, chats };
     }
+    case "chat.rekey": {
+      const existing = state.chats[a.from];
+      if (!existing || a.from === a.to) return state;
+      const target = state.chats[a.to];
+      const chats = { ...state.chats };
+      delete chats[a.from];
+      if (target && (target.items.length > 0 || (target.queue?.length ?? 0) > 0)) {
+        const targetQueue = target.queue ?? [];
+        const existingQueue = existing.queue ?? [];
+        const mergedQueueIds = [...new Set([...existingQueue, ...targetQueue])];
+        const itemById = new Map<string, ChatItem>();
+        for (const item of existing.items) itemById.set(item.id, item);
+        for (const item of target.items) itemById.set(item.id, item);
+        const existingIdx = new Map(existingQueue.map((id, idx) => [id, idx]));
+        const targetIdx = new Map(targetQueue.map((id, idx) => [id, idx]));
+        const seqOf = (id: string): number => {
+          const m = /^local-(\d+)$/.exec(id);
+          return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+        };
+        const orderKey = (id: string) => {
+          const it = itemById.get(id);
+          const ts = it && "ts" in it && typeof it.ts === "number" ? it.ts : Number.MAX_SAFE_INTEGER;
+          const seq = seqOf(id);
+          const fromExisting = existingIdx.has(id);
+          const pos = fromExisting ? existingIdx.get(id)! : (targetIdx.get(id) ?? Number.MAX_SAFE_INTEGER);
+          return { ts, seq, bucket: fromExisting ? 0 : 1, pos };
+        };
+        const compareWaiting = (x: string, y: string): number => {
+          const aKey = orderKey(x);
+          const bKey = orderKey(y);
+          if (aKey.ts !== bKey.ts) return aKey.ts - bKey.ts;
+          if (aKey.seq !== bKey.seq) return aKey.seq - bKey.seq;
+          if (aKey.bucket !== bKey.bucket) return aKey.bucket - bKey.bucket;
+          return aKey.pos - bKey.pos;
+        };
+        const mergedQueue = [...mergedQueueIds].sort(compareWaiting);
+        const waitingSet = new Set(mergedQueue);
+        for (const item of existing.items) {
+          if (item.kind === "user" && (item.held || item.leaving)) waitingSet.add(item.id);
+        }
+        for (const item of target.items) {
+          if (item.kind === "user" && (item.held || item.leaving)) waitingSet.add(item.id);
+        }
+        const stableTarget = target.items.filter((i) => !waitingSet.has(i.id));
+        const waitingItems = [...waitingSet]
+          .sort(compareWaiting)
+          .map((id) => itemById.get(id))
+          .filter((i): i is ChatItem => i !== undefined);
+        chats[a.to] = {
+          ...withItems(target, [...stableTarget, ...waitingItems]),
+          queue: mergedQueue,
+          stale: target.stale || existing.stale,
+        };
+      } else {
+        chats[a.to] = existing;
+      }
+      const viewing = state.selectedBot === a.bot && state.ui.thread === a.fromThread;
+      const movedDraft = state.ui.draft?.bot === a.from ? { ...state.ui.draft, bot: a.to } : state.ui.draft;
+      const uiChanged = viewing || movedDraft !== state.ui.draft;
+      return {
+        ...state,
+        chats,
+        ui: uiChanged ? { ...state.ui, ...(viewing ? { thread: a.toThread } : {}), draft: movedDraft } : state.ui,
+      };
+    }
     default:
       return undefined;
   }
@@ -1315,8 +1386,8 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       // agent:<id> chats run in the desktop shell, not through Hermes: a bridge outage does not touch them
       for (const [b, c] of Object.entries(state.chats)) {
         const ended = c.turn && !b.startsWith("agent:") ? endTurn(c, t, "interrupted", tr("live.lost")) : c;
-        // what Hermes runs is not known until the chat is read again: the steer queue waits for that
-        chats[b] = isSessionChat(b) ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        // what Hermes / Connected runs is not known until the chat is read again: the steer queue waits for that
+        chats[b] = isCodingKey(b) ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       }
       return { ...state, conn: a.status, chats };
     }

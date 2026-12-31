@@ -932,7 +932,7 @@ export type BridgeEvent =
     })
   | (EventBase & { event: "skill"; name: string })
   | (EventBase & { event: "delta"; text: string })
-  | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag })
+  | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag; stopReason?: string })
   /** A folder chat's name from Hermes (its titler or /title); `session` names the folder chat. */
   | (EventBase & { event: "session.title"; title: string })
   | (EventBase & {
@@ -1041,7 +1041,7 @@ export type BridgeEvent =
   /** What a bot's chat boxes offer, or one of them chose, may have changed (`agent.box` says how they stand now). */
   | (EventBase & { event: "agent.box" })
   /** The person's shops changed: one was added, left, or is now the one viewed. `shops.list` says how they stand. */
-  | (EventBase & { event: "shops.update" })
+  | (EventBase & { event: "shops.update"; signedOut?: "expired" | "manual" })
   /** A helper signed in on a new device at a shop the person owns (docs/people.md, "A helper's new device"): said once for
    *  each sign-in the app has not said yet, and never for what it found the first time it looked at the shop. `id` is the
    *  API's id for the sign-in, `helper` the name the owner gave them ("" when none), `at` seconds. */

@@ -703,6 +703,9 @@ export const COMPANION_SIGN_OUT_EVENT = "manut:sign-out";
 const COMPANION_DRAFT_ENTRY_MAX_CHARS = 8_000;
 const COMPANION_DRAFT_QUOTE_MAX_CHARS = 1_000;
 const COMPANION_DRAFT_MAX_PAUSED = 8;
+export const COMPANION_DRAFT_MAX_KNOWN_IDS = 100;
+const COMPANION_DRAFT_KNOWN_ID_MAX_CHARS = 128;
+const COMPANION_DRAFT_REQUEST_ID_MAX_CHARS = 128;
 
 function capCodePoints(value: string, max: number): string {
   const chars = [...value];
@@ -720,11 +723,23 @@ export interface CompanionPausedDraft {
   readonly hadFile?: true;
 }
 
+/** One dispatched message whose server receipt has not yet landed: kept separate from unsent composer `text` so a
+ *  mid-answer reload never puts an already-accepted question back into the box, while still recovering the words if
+ *  the request never reached the server. Never stores file bytes or filenames. */
+export interface CompanionUnconfirmedSend {
+  readonly text: string;
+  readonly quote?: string;
+  readonly hadFile?: true;
+  readonly requestId?: string;
+  readonly knownIds: readonly string[];
+}
+
 export interface CompanionDraft {
   readonly text: string;
   readonly quote?: string;
   readonly hadFile?: true;
   readonly paused?: readonly CompanionPausedDraft[];
+  readonly unconfirmed?: CompanionUnconfirmedSend;
 }
 
 function sanitizePausedEntries(raw: unknown): CompanionPausedDraft[] {
@@ -744,6 +759,118 @@ function sanitizePausedEntries(raw: unknown): CompanionPausedDraft[] {
     });
   }
   return out;
+}
+
+function sanitizeUnconfirmedSend(raw: unknown): CompanionUnconfirmedSend | undefined {
+  if (!isObj(raw) || typeof raw.text !== "string") return undefined;
+  const text = capCodePoints(raw.text, COMPANION_DRAFT_ENTRY_MAX_CHARS);
+  const quote =
+    typeof raw.quote === "string" && raw.quote.trim() !== ""
+      ? capCodePoints(raw.quote, COMPANION_DRAFT_QUOTE_MAX_CHARS)
+      : undefined;
+  const hadFile = raw.hadFile === true;
+  if (text === "" && !quote && !hadFile) return undefined;
+  const requestId =
+    typeof raw.requestId === "string" && raw.requestId.trim() !== ""
+      ? capCodePoints(raw.requestId.trim(), COMPANION_DRAFT_REQUEST_ID_MAX_CHARS)
+      : undefined;
+  const rawKnown = Array.isArray(raw.knownIds) ? raw.knownIds : [];
+  const seen = new Set<string>();
+  const knownAll: string[] = [];
+  for (const id of rawKnown) {
+    if (typeof id !== "string") continue;
+    const trimmed = id.trim();
+    if (!trimmed) continue;
+    const bounded = capCodePoints(trimmed, COMPANION_DRAFT_KNOWN_ID_MAX_CHARS);
+    if (seen.has(bounded)) continue;
+    seen.add(bounded);
+    knownAll.push(bounded);
+  }
+  const knownIds = knownAll.length <= COMPANION_DRAFT_MAX_KNOWN_IDS ? knownAll : knownAll.slice(-COMPANION_DRAFT_MAX_KNOWN_IDS);
+  return {
+    text,
+    ...(quote ? { quote } : {}),
+    ...(hadFile ? { hadFile: true as const } : {}),
+    ...(requestId ? { requestId } : {}),
+    knownIds,
+  };
+}
+
+/** Checks whether the server's loaded messages already contain the owner message for an unconfirmed in-flight send
+ *  strictly outside `unconfirmed.knownIds` (matching raw trimmed or secret-masked trimmed wire text, or a new
+ *  file-bearing owner message for file-only / quote-only-with-file sends). Zero fallback guessing. */
+export function hasSavedUnconfirmedSend(
+  messages: readonly {
+    readonly key?: string;
+    readonly id?: string;
+    readonly from: "owner" | "buddy";
+    readonly text: string;
+    readonly file?: unknown;
+  }[],
+  unconfirmed: CompanionUnconfirmedSend,
+): boolean {
+  const known = new Set(unconfirmed.knownIds);
+  const quotePrefix = unconfirmed.quote
+    ? unconfirmed.quote
+        .replace(/\r\n?/g, "\n")
+        .split("\n")
+        .map((line) => `> ${line}`)
+        .join("\n")
+    : null;
+  const expectedWire = quotePrefix
+    ? unconfirmed.text.trim() !== ""
+      ? `${quotePrefix}\n\n${unconfirmed.text}`
+      : quotePrefix
+    : unconfirmed.text;
+  const trimmedExpected = expectedWire.trim();
+  const maskedExpected = maskSecrets(trimmedExpected).trim();
+  const maskedQuotePrefix = quotePrefix ? maskSecrets(quotePrefix.trim()).trim() : null;
+
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]!;
+    const msgId = msg.key ?? msg.id ?? "";
+    if (msgId !== "" && known.has(msgId)) return false;
+    if (msg.from !== "owner") continue;
+    const msgTrimmed = msg.text.trim();
+    if (trimmedExpected !== "" && (msgTrimmed === trimmedExpected || msgTrimmed === maskedExpected)) {
+      return true;
+    }
+    if (unconfirmed.hadFile && unconfirmed.text.trim() === "") {
+      if (quotePrefix !== null) {
+        const prefixMatch =
+          msgTrimmed === quotePrefix.trim() ||
+          msgTrimmed.startsWith(`${quotePrefix.trim()}\n\n`) ||
+          (maskedQuotePrefix !== null &&
+            (msgTrimmed === maskedQuotePrefix || msgTrimmed.startsWith(`${maskedQuotePrefix}\n\n`)));
+        if (prefixMatch) return true;
+      } else if (msg.file !== undefined) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Maximum extra older pages walked beyond page 1 when newer messages scrolled the pre-send boundary off page 1
+ *  (3 pages total: up to 90 messages in ManutThread and 150 messages in CloudChatPage). */
+export const UNCONFIRMED_MAX_EXTRA_PAGES = 2;
+
+/** Returns true when older pages remain (`hasMorePages`) and either no pre-send `knownIds` exist (brand-new thread
+ *  not yet scanned to its start) or none of those `knownIds` appeared in `messages`, meaning newer messages may have
+ *  pushed an accepted send off the scanned pages. */
+export function isUnconfirmedBoundaryBeyondPage(
+  messages: readonly { readonly key?: string; readonly id?: string }[],
+  unconfirmed: CompanionUnconfirmedSend,
+  hasMorePages: boolean,
+): boolean {
+  if (!hasMorePages) return false;
+  if (unconfirmed.knownIds.length === 0) return true;
+  const known = new Set(unconfirmed.knownIds);
+  for (const msg of messages) {
+    const msgId = msg.key ?? msg.id ?? "";
+    if (msgId !== "" && known.has(msgId)) return false;
+  }
+  return true;
 }
 
 function defaultTabStorage(): Storage | null {
@@ -781,20 +908,23 @@ export function readCompanionDraft(
         : undefined;
     const hadFile = parsed.hadFile === true;
     const paused = sanitizePausedEntries(parsed.paused);
-    if (text === "" && !quote && !hadFile && paused.length === 0) return null;
+    const unconfirmed = sanitizeUnconfirmedSend(parsed.unconfirmed);
+    if (text === "" && !quote && !hadFile && paused.length === 0 && !unconfirmed) return null;
     return {
       text,
       ...(quote ? { quote } : {}),
       ...(hadFile ? { hadFile: true as const } : {}),
       ...(paused.length > 0 ? { paused } : {}),
+      ...(unconfirmed ? { unconfirmed } : {}),
     };
   } catch {
     return null;
   }
 }
 
-/// Saves typed draft text, optional quote text, optional paused entries, and only a boolean `hadFile` flag (never file bytes
-/// or names) into tab-scoped `sessionStorage`. Removes the key when empty so idle sessions write nothing to browser storage.
+/// Saves typed draft text, optional quote text, optional paused entries, an optional unconfirmed send entry, and only a
+/// boolean `hadFile` flag (never file bytes or names) into tab-scoped `sessionStorage`. Removes the key when empty so idle
+/// sessions write nothing to browser storage.
 export function writeCompanionDraft(
   scope: CompanionDraftScope | null | undefined,
   draft: CompanionDraft,
@@ -810,7 +940,8 @@ export function writeCompanionDraft(
         : undefined;
     const hadFile = draft.hadFile === true;
     const paused = sanitizePausedEntries(draft.paused);
-    if (text === "" && !quote && !hadFile && paused.length === 0) {
+    const unconfirmed = sanitizeUnconfirmedSend(draft.unconfirmed);
+    if (text === "" && !quote && !hadFile && paused.length === 0 && !unconfirmed) {
       storage.removeItem(key);
       return;
     }
@@ -819,6 +950,7 @@ export function writeCompanionDraft(
       ...(quote ? { quote } : {}),
       ...(hadFile ? { hadFile: true as const } : {}),
       ...(paused.length > 0 ? { paused } : {}),
+      ...(unconfirmed ? { unconfirmed } : {}),
     };
     storage.setItem(key, JSON.stringify(payload));
   } catch {

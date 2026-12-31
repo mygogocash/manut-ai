@@ -50,7 +50,13 @@ export function ownerNoFrameKey(no: NoFrame): Key {
 }
 
 /** Status announcement for the pane's single polite live region, or empty when idle/reading. */
-function statusText(phase: PreviewPhase, why: string | null, openFailed: boolean): { text: string; tone: "" | "ok" | "err" } {
+function statusText(
+  phase: PreviewPhase,
+  why: string | null,
+  openFailed: boolean,
+  code: number | null,
+  canRestart: boolean,
+): { text: string; tone: "" | "ok" | "err" } {
   if (phase === "starting") return { text: t("lane.owner.previewStartingNote"), tone: "" };
   if (phase === "quiet") return { text: t("lane.owner.previewQuiet"), tone: "" };
   if (phase === "running") {
@@ -58,7 +64,13 @@ function statusText(phase: PreviewPhase, why: string | null, openFailed: boolean
   }
   if (phase === "stopping") return { text: t("lane.owner.previewStoppingNote"), tone: "" };
   if (phase === "stopped") return { text: t("lane.owner.previewStopped"), tone: "" };
-  if (phase === "ended") return { text: t("lane.owner.previewEnded"), tone: "err" };
+  if (phase === "ended") {
+    if (code === 0) return { text: t("lane.owner.previewEnded"), tone: "" };
+    return {
+      text: t(canRestart ? "lane.owner.previewEndedCrash" : "lane.owner.previewEndedCrashNoRestart"),
+      tone: "err",
+    };
+  }
   if (phase === "failed") return { text: t(ownerWhyKey(why)), tone: "err" };
   return { text: "", tone: "" };
 }
@@ -108,8 +120,10 @@ export function OwnerPreviewPaneView({
   const ready = plan && !("none" in plan) ? plan : null;
   const phase = dir ? run.phase : "only";
   const frame = dir && run.phase === "running" && run.url ? framePlan(run.url, here) : null;
-  const status = dir ? statusText(run.phase, run.why, record.openFailed) : { text: "", tone: "" as const };
   const canStart = Boolean(dir && ready);
+  const status = dir
+    ? statusText(run.phase, run.why, record.openFailed, run.code, canStart)
+    : { text: "", tone: "" as const };
 
   const startArea = (again: boolean) =>
     canStart ? (
@@ -221,7 +235,20 @@ export function OwnerPreviewPaneView({
             </div>
           )}
           {dir && run.phase === "stopped" && startArea(false)}
-          {dir && (run.phase === "ended" || run.phase === "failed") && startArea(true)}
+          {dir && run.phase === "ended" && (
+            <>
+              {run.code !== 0 && (
+                <div className="lp-crash-inline" data-testid="owner-preview-crash-banner" data-crash="exited">
+                  <p className="lp-crash-title">{t("lane.owner.previewCrashTitle")}</p>
+                  <p className="mut">
+                    {t(canStart ? "lane.owner.previewCrashExited" : "lane.owner.previewCrashExitedNoRestart")}
+                  </p>
+                </div>
+              )}
+              {startArea(true)}
+            </>
+          )}
+          {dir && run.phase === "failed" && startArea(true)}
         </div>
         {frame && "src" in frame && (
           <>

@@ -99,10 +99,35 @@ test("Stop keeps the whole lines written, marks them, and says in one quiet line
   // Copy beside it, and Try again where Regenerate would be: the same send as the box's, so nothing goes round an approval
   await expect(kept.getByTestId("copy-answer")).toBeVisible();
   await expect(kept.getByTestId("bubble-regenerate")).toHaveText("Try again");
+  await expect(kept.getByTestId("bubble-continue")).toHaveText("Continue");
   // one line, after the answer, in the column
   await expect(tl(page).getByTestId("turn-stopped")).toHaveCount(1);
   await expect(page.getByTestId("answer-said")).toHaveText("You stopped this turn. Nothing was sent.");
   await shot(page, "stopped-light");
+});
+
+test("Continue after Stop sits right beside Try again, never auto-sends, and sends an explicit continuation prompt on click", async ({ page }) => {
+  await open(page);
+  await startManual(page, "Write a checklist for opening the cafe");
+  await emit(ev("delta", { text: "1. Unlock the front door.\n2. Heat the" }));
+  await expect(tl(page).getByTestId("bubble-streaming")).toContainText("Unlock the front door.");
+  const beforeUsers = await tl(page).getByTestId("bubble-user").count();
+  await page.getByTestId("stop").click();
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+
+  const kept = tl(page).locator('[data-testid="bubble-bot"][data-partial="stopped"]');
+  const tryAgain = kept.getByTestId("bubble-regenerate");
+  const cont = kept.getByTestId("bubble-continue");
+  await expect(tryAgain).toHaveText("Try again");
+  await expect(cont).toHaveText("Continue");
+  await expect(cont).toBeEnabled();
+  // Never auto-sends a follow-up after Stop
+  await expect(tl(page).getByTestId("bubble-user")).toHaveCount(beforeUsers);
+
+  // Clicking Continue sends the explicit continuation prompt
+  await cont.click();
+  await expect(tl(page).getByTestId("bubble-user")).toHaveCount(beforeUsers + 1);
+  await expect(tl(page).getByTestId("bubble-user").last()).toContainText("Please continue from where you stopped without repeating what you already wrote.");
 });
 
 test("Stop says how many actions were approved and that they may already have gone out, and the card for each stays shown", async ({ page }) => {

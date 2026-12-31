@@ -13,7 +13,7 @@
 import { t } from "../../i18n";
 import type { BridgeError, BridgeEvent, EventName, EventOf, Op, OpParams, OpResult } from "../../lib/protocol";
 import type { RuntimeAdapter, RuntimeCapabilities, RuntimeStatus } from "../adapter";
-import { OpError } from "../opError";
+import { markUnsent, OpError } from "../opError";
 import { readRuntimeSetting } from "../setting";
 import { ShopCache } from "./cache";
 import type { OwnerLink } from "./connections";
@@ -56,6 +56,10 @@ export class HttpRuntime implements RuntimeAdapter {
 
   constructor(private readonly host: HttpHost) {}
 
+  account(): string | null {
+    return this.host.accountId();
+  }
+
   /** Joins the host and resolves once the shop has been read. Signed out or offline, it keeps waiting while the host
    *  tries again; `close` refuses the wait. */
   connect(): Promise<void> {
@@ -85,11 +89,16 @@ export class HttpRuntime implements RuntimeAdapter {
   request<K extends Op>(op: K, params?: OpParams<K>): Promise<OpResult<K>> {
     if (!this.release) return Promise.reject<OpResult<K>>(REFUSAL.connecting());
     const link = this.host.link;
-    if (link !== "open" && !this.host.usable) return Promise.reject<OpResult<K>>(REFUSAL[link]());
+    if (link !== "open" && !this.host.usable) {
+      const err = REFUSAL[link]();
+      if (link === "signed_out") markUnsent(err);
+      return Promise.reject<OpResult<K>>(err);
+    }
     return this.host.handle(op, (params ?? {}) as Record<string, unknown>).then(
       (result) => result as OpResult<K>,
       (e: unknown) => {
         const error: BridgeError = e instanceof OpError ? { code: e.code, message: e.message } : { code: "internal", message: t("rt.unavailable") };
+        if (e instanceof OpError && e.unsent) markUnsent(error);
         throw error;
       },
     );

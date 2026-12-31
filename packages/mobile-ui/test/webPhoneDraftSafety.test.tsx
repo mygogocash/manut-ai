@@ -463,7 +463,17 @@ describe("tab-scoped draft safety on web and phone", () => {
     const midBox = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
     fireEvent.change(midBox, { target: { value: "Must not resurrect" } });
     fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
-    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Must not resurrect" });
+    // Already-sent message must NOT sit in unsent composer `text`, only in `unconfirmed` until settled or wiped by sign-out.
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Must not resurrect", knownIds: ["cht-1/m1", "cht-1/m2"] },
+    });
+    // A newly typed mid-turn draft DOES sync to sessionStorage alongside `unconfirmed` until sign-out clears both.
+    fireEvent.change(midBox, { target: { value: "Mid-turn follow-up" } });
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toMatchObject({
+      text: "Mid-turn follow-up",
+      unconfirmed: { text: "Must not resurrect" },
+    });
 
     const sender = new BroadcastChannel("manut-web-session");
     try {
@@ -825,7 +835,10 @@ describe("tab-scoped draft safety on web and phone", () => {
     expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.notConfirmed);
     expect(screen.queryByTestId("companion-again")).toBeNull();
     expect(box.value).toBe("");
-    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Do not double send" },
+    });
     expect(api.send).toHaveBeenCalledTimes(1);
   });
 
@@ -861,17 +874,21 @@ describe("tab-scoped draft safety on web and phone", () => {
     expect(retryBox.value).toBe("Retry safely");
     expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Retry safely" });
 
-    // Click Try again: second attempt returns unconfirmed (503 with callId) -> must clear restored box & storage.
+    // Click Try again: second attempt returns unconfirmed (503 with callId) -> clears restored box & keeps unconfirmed only until reconciled.
     await act(async () => {
       fireEvent.click(screen.getByTestId("companion-again"));
     });
     expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.notConfirmed);
     expect(screen.queryByTestId("companion-again")).toBeNull();
     expect(retryBox.value).toBe("");
-    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Retry safely" },
+    });
     retryView.unmount();
 
-    // 2. Mid-send paste clear must NOT drop hadFile: true from sessionStorage while send is in flight.
+    // 2. Mid-send paste clear must NOT keep already-sent text/file in sessionStorage while in flight,
+    //    AND definite refusal must still restore BOTH text and hadFile: true to sessionStorage!
     sessionStorage.clear();
     let resolveInFlight!: (ans: WebAnswer) => void;
     const inFlightApi = makeThreadApi({
@@ -905,8 +922,22 @@ describe("tab-scoped draft safety on web and phone", () => {
       },
     });
     fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
-    // While in-flight, Composer cleared itself; sessionStorage MUST still hold BOTH text and hadFile: true.
+    // While in-flight, unsent composer text is empty while `unconfirmed` records text + hadFile (zero file bytes or name).
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Check this log", hadFile: true },
+    });
+    // Definite refusal (503 unavailable) clears `unconfirmed` and restores BOTH text and hadFile: true as unsent draft.
+    await act(async () => {
+      resolveInFlight({ status: 503, body: { error: "unavailable" } });
+    });
     expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Check this log", hadFile: true });
+    // Clicking Try again moves the message into `unconfirmed` (empty unsent text) and clears it cleanly on commit.
+    fireEvent.click(screen.getByTestId("companion-again"));
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Check this log", hadFile: true },
+    });
     await act(async () => {
       resolveInFlight({
         status: 200,
@@ -957,6 +988,132 @@ describe("tab-scoped draft safety on web and phone", () => {
     });
     expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })?.hadFile).toBe(true);
     stagedView.unmount();
+  });
+
+  it("drops an unconfirmed send on reload when the server holds it, restores it after 30s with reattach note when absent, and wipes it on sign-out", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      let serverHasQuestion = false;
+      const messages = () =>
+        serverHasQuestion
+          ? [
+              { id: "m1", from: "owner" as const, text: "Hello", at: iso(NOW - 120_000) },
+              { id: "m2", from: "buddy" as const, text: "Hi there.", at: iso(NOW - 60_000) },
+              { id: "m3", from: "owner" as const, text: "Never lose this question", at: iso(NOW) },
+              { id: "m4", from: "buddy" as const, text: "Saved on server.", at: iso(NOW + 1000) },
+            ]
+          : [
+              { id: "m1", from: "owner" as const, text: "Hello", at: iso(NOW - 120_000) },
+              { id: "m2", from: "buddy" as const, text: "Hi there.", at: iso(NOW - 60_000) },
+            ];
+      const sendSpy = vi.fn(() => new Promise<WebAnswer>(() => {}));
+      const { api } = makeThreadApi({
+        thread: vi.fn(async () => ({ status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: messages(), next: null } })),
+        send: sendSpy,
+      });
+
+      // 1. Send with a pasted file and reload mid-flight while server does NOT hold it -> empty initially, restored after 30s with reattach note, ZERO auto-send!
+      const v1 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const box1 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.change(box1, { target: { value: "Never lose this question" } });
+      fireEvent.paste(box1, {
+        clipboardData: {
+          getData: (type: string) => (type === "text/plain" ? "P".repeat(LONG_PASTE_CHARS + 50) : ""),
+          items: [],
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      v1.unmount();
+
+      const v2 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const box2 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      // Before 30s: box stays empty and reattach note is NOT shown prematurely.
+      expect(box2.value).toBe("");
+      expect(screen.queryByTestId("companion-reattach-note")).toBeNull();
+      expect(readCompanionDraft(scope)?.unconfirmed?.text).toBe("Never lose this question");
+
+      // After 30s: second read STILL does not hold it -> restored cleanly into composer with reattach note, ZERO auto-send!
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(box2.value).toBe("Never lose this question");
+      expect(screen.getByTestId("companion-reattach-note")).toBeTruthy();
+      expect(readCompanionDraft(scope)).toEqual({ text: "Never lose this question", hadFile: true });
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      v2.unmount();
+
+      // 2. When server DOES hold it on reload -> silently dropped, box stays empty even past 30s!
+      sessionStorage.clear();
+      writeCompanionDraft(scope, {
+        text: "",
+        unconfirmed: { text: "Never lose this question", hadFile: true, knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      serverHasQuestion = true;
+      const v3 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        vi.advanceTimersByTime(30_000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const box3 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      expect(box3.value).toBe("");
+      expect(screen.queryByTestId("companion-reattach-note")).toBeNull();
+      expect(readCompanionDraft(scope)).toBeNull();
+      v3.unmount();
+
+      // 3. Sign-out while waiting for 30s check wipes `unconfirmed` immediately and cancels restoration!
+      serverHasQuestion = false;
+      sessionStorage.clear();
+      writeCompanionDraft(scope, {
+        text: "",
+        unconfirmed: { text: "Wipe me on sign-out", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      const v4 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+      });
+      expect(sessionStorage.length).toBe(0);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      expect(readCompanionDraft(scope)).toBeNull();
+      v4.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

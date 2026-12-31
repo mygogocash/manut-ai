@@ -48,4 +48,9 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.versionOf": "คำตอบที่ {n} จาก {m}",
   "ans.versionPrev": "คำตอบก่อนหน้า",
   "ans.versionNext": "คำตอบถัดไป",
+  "ans.continue": "ทำต่อ",
+  "ans.continueTip": "ขอให้ตอบต่อจากจุดที่หยุดไว้",
+  "ans.continuePrompt": "ช่วยเขียนต่อจากจุดที่หยุดไว้โดยไม่ต้องทวนส่วนที่เขียนไปแล้ว",
+  "ans.continueBusy": "รอให้คำตอบตอนนี้เสร็จก่อน",
+  "ans.continueOffline": "เชื่อมต่อใหม่อีกครั้งเพื่อทำต่อ",
 };

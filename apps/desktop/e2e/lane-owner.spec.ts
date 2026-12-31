@@ -701,7 +701,9 @@ test.describe("the owner's preview in the Simple view", () => {
       (window as any).__manutMockPreview.mode = "crash";
     });
     await previewPane.getByTestId("owner-preview-start").click();
-    await expect(previewPane.getByTestId("owner-preview-state")).toHaveText("The preview stopped on its own.");
+    await expect(previewPane.getByTestId("owner-preview-state")).toHaveText(
+      "The preview stopped unexpectedly. Press Try again to restart it, or ask Kit to check it.",
+    );
     const crashText = await previewPane.innerText();
     expect(crashText).not.toContain("exit 1");
     expect(crashText).not.toContain("Cannot find module");

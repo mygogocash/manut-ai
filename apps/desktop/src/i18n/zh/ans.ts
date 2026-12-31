@@ -50,4 +50,9 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.versionOf": "第 {n} 个回答，共 {m} 个",
   "ans.versionPrev": "上一个回答",
   "ans.versionNext": "下一个回答",
+  "ans.continue": "继续",
+  "ans.continueTip": "请从停止的地方接着写完这条回答",
+  "ans.continuePrompt": "请从停止的地方继续写，不要重复前面已经写过的内容。",
+  "ans.continueBusy": "请等当前回答完成后再继续。",
+  "ans.continueOffline": "重新连接后才能继续这条回答。",
 };
