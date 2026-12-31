@@ -48,6 +48,8 @@ import {
 } from "./longChat";
 import { findProvider, CATALOG } from "@manut/model-catalog";
 
+const INCOMPLETE_STOP_REASONS = new Set(["refusal", "stream_timeout", "stopped", "cut", "stream_error", "max_tokens"]);
+
 export interface LongChatBarProps {
   chatKey: string;
   bot: Bot;
@@ -446,9 +448,11 @@ export function LongChatBar({
       return;
     }
     let captured = "";
+    let capturedStopReason: string | undefined;
     const off = store.actions.onBridgeEvent((ev) => {
       if (ev.event !== "message" || ev.bot !== BUDDY) return;
       if (ev.session !== scratchThread) return;
+      if (typeof ev.stopReason === "string" && ev.stopReason) capturedStopReason = ev.stopReason;
       if (typeof ev.text === "string" && ev.text.trim()) captured = ev.text;
     });
     let interrupted = false;
@@ -467,6 +471,10 @@ export function LongChatBar({
       if (refused) {
         if (!refused.unsure) void store.actions.removeThread(BUDDY, scratchThread).catch(() => undefined);
         setStatus({ kind: "error", text: refused.error || t("chat.long.shortenFailed") });
+        return;
+      }
+      if (capturedStopReason && INCOMPLETE_STOP_REASONS.has(capturedStopReason)) {
+        setStatus({ kind: "error", text: t("chat.long.shortenFailed") });
         return;
       }
       await finishWithSummary(captured, run, input.truncated);

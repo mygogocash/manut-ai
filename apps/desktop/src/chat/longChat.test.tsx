@@ -6,9 +6,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { draftGen, raiseDraftGen, resetDraftShop, setDraftShop, shopOf } from "../app/draftScope";
 import { DICT, LANGS, setLang, t } from "../i18n";
-import type { Bot, ChatOpenResult } from "../lib/protocol";
+import type { Bot, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import * as runtime from "../runtime";
-import { MAX_CHAT_TEXT, MAX_THREAD_MESSAGES } from "../runtime/http/chat";
+import { answerText, MAX_CHAT_TEXT, MAX_THREAD_MESSAGES } from "../runtime/http/chat";
 import {
   failureSaid,
   SEND_BYTES,
@@ -1316,5 +1316,135 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
     setLang("en");
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.querySelector('.lc-live[role="status"][aria-live="polite"]')).not.toBeNull();
+  });
+
+  it("masks line-1 YAML secrets in both user and assistant messages before prepending speaker labels", () => {
+    const keyName = ["pass", "word"].join("");
+    const userSecret = ["User", "Yaml", "998877"].join("-");
+    const botSecret = ["Bot", "Yaml", "112233"].join("-");
+    const items: ChatItem[] = [
+      { id: "u-sec", kind: "user", text: `${keyName}: ${userSecret}\nplease keep this private`, ts: S + 1 },
+      { id: "a-sec", kind: "assistant", text: `${keyName}: ${botSecret}\nnoted`, ts: S + 2 },
+    ];
+    for (const mode of ["own_key", "connected"] as const) {
+      const built = buildShortenInput(items, { mode });
+      expect(built, mode).not.toBeNull();
+      expect(built!.prompt, mode).not.toContain(userSecret);
+      expect(built!.prompt, mode).not.toContain(botSecret);
+      expect(built!.prompt, mode).toContain("••••");
+    }
+  });
+
+  it("Connected Make shorter rejects timed-out or refused summary answers instead of opening a fresh summary chat", async () => {
+    vi.spyOn(runtime, "runtimeKind").mockReturnValue("http");
+    setDraftShop("shop-a");
+    store.dispatch({ type: "shops", list: [{ id: "shop-a", name: "Shop A", owner: "K", role: "owner" }], current: "shop-a", left: [] });
+    const bot = makeBot("buddy", "connected");
+    const origKey = "fold:buddy:t-stop-reason";
+    const row600 = {
+      thread: "t-stop-reason",
+      title: "Original chat",
+      cwd: "",
+      started_at: S,
+      last: S + 10,
+      running: false,
+      needs: false,
+      message_count: 600,
+      kind: "chat" as const,
+    };
+    act(() => {
+      store.dispatch({ type: "bots", bots: [bot] });
+      store.dispatch({ type: "threads", bot: "buddy", threads: [row600] });
+      store.dispatch({
+        type: "chat.opened",
+        bot: origKey,
+        res: {
+          session_id: "t-stop-reason",
+          messages: [userRow("u-1", "Discuss launch plan", 1), botRow("a-1", "Plan ready", 2)],
+          running: false,
+          model: "",
+          provider: "",
+          reasoning: "",
+        },
+        now: NOW,
+      });
+    });
+
+    const bridgeListeners = new Set<(ev: BridgeEvent) => void>();
+    vi.spyOn(store.actions, "onBridgeEvent").mockImplementation((fn) => {
+      bridgeListeners.add(fn);
+      return () => bridgeListeners.delete(fn);
+    });
+    let scratchSeq = 0;
+    vi.spyOn(store.actions, "newThread").mockImplementation(async () => `scratch-sr-${++scratchSeq}`);
+    vi.spyOn(store.actions, "removeThread").mockResolvedValue();
+
+    const outcomes: Array<{ text: string; stopReason: string }> = [
+      { text: answerText({ text: "", stopReason: "stream_timeout" }), stopReason: "stream_timeout" },
+      { text: answerText({ text: "", stopReason: "refusal" }), stopReason: "refusal" },
+      { text: "Clean launch summary.", stopReason: "end_turn" },
+    ];
+    let callIdx = 0;
+    vi.spyOn(store.actions, "threadSend").mockImplementation(async (_bot, thread) => {
+      const next = outcomes[callIdx++];
+      const ev: BridgeEvent = {
+        event: "message",
+        bot: "buddy",
+        session: thread,
+        id: `m-sr-${callIdx}`,
+        text: next.text,
+        stopReason: next.stopReason,
+      };
+      for (const fn of bridgeListeners) fn(ev);
+      return null;
+    });
+
+    const onOpenFresh = vi.fn(async () => "fresh-sr");
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey={origKey}
+          bot={bot}
+          thread="t-stop-reason"
+          threadRow={row600}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          onOpenFreshWithSummary={onOpenFresh}
+        />,
+      ),
+    );
+
+    // 1. Timed-out Connected summary emits nonempty answerText notice + stopReason: "stream_timeout" -> MUST reject!
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    expect(onOpenFresh).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="long-chat-status"]')?.textContent).toContain(t("chat.long.shortenFailed"));
+
+    // 2. Refused Connected summary emits nonempty answerText notice + stopReason: "refusal" -> MUST reject!
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    expect(onOpenFresh).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="long-chat-status"]')?.textContent).toContain(t("chat.long.shortenFailed"));
+
+    // 3. Normal stopReason: "end_turn" still succeeds and opens a fresh summary chat.
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    expect(onOpenFresh).toHaveBeenCalledTimes(1);
+    expect(onOpenFresh).toHaveBeenCalledWith("Clean launch summary.", false);
   });
 });

@@ -932,7 +932,7 @@ export type BridgeEvent =
     })
   | (EventBase & { event: "skill"; name: string })
   | (EventBase & { event: "delta"; text: string })
-  | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag })
+  | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag; stopReason?: string })
   /** A folder chat's name from Hermes (its titler or /title); `session` names the folder chat. */
   | (EventBase & { event: "session.title"; title: string })
   | (EventBase & {
