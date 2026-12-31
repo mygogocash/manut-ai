@@ -918,6 +918,17 @@ function Thread({
   }, [clearEpoch, clearReloadUnconfirmedTimer]);
   const pagerNow = useRef<Pager | null>(null);
   pagerNow.current = pager;
+  const historyGenRef = useRef(0);
+  const commitPager = useCallback((next: Pager | null | ((cur: Pager | null) => Pager | null)) => {
+    historyGenRef.current += 1;
+    if (typeof next === "function") {
+      pagerNow.current = next(pagerNow.current);
+      setPager(next);
+    } else {
+      pagerNow.current = next;
+      setPager(next);
+    }
+  }, []);
   const visibleNow = useRef(visible);
   visibleNow.current = visible;
   const mounted = useRef(true);
@@ -1229,6 +1240,7 @@ function Thread({
         return;
       }
       reloadUnconfirmedInFlightRef.current = true;
+      const startHistoryGen = historyGenRef.current;
       const since = beforeReadRef.current?.();
       if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
       const ending = endings.current;
@@ -1264,14 +1276,18 @@ function Thread({
           if (pendingKey !== null) {
             setPending((list) => list.filter((one) => one.key !== pendingKey));
           }
-          if (sendingNow.current === null && ending === endings.current && !sessionEndedNow.current) {
+          if (
+            sendingNow.current === null &&
+            ending === endings.current &&
+            !sessionEndedNow.current &&
+            historyGenRef.current === startHistoryGen
+          ) {
             const gen = since ?? 0;
             const map = new Map<string, { erasure: number; ending: number }>();
             for (const m of read.value.messages) map.set(m.key, { erasure: gen, ending });
             msgErasure.current = map;
             queueSave(targetShop, since);
-            pagerNow.current = read.value;
-            setPager(read.value);
+            commitPager(read.value);
           }
         };
         if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
@@ -1311,12 +1327,10 @@ function Thread({
           beyondBoundary = isUnconfirmedBoundaryBeyondPage(scanPager.messages, entry, !scanPager.done);
         }
         if (beyondBoundary) {
-          // Pre-send boundary scrolled past all bounded pages: cannot prove absence, so drop cleanly without falsely restoring.
-          const pendingKey = reloadUnconfirmedPendingKeyRef.current;
-          dropReloadUnconfirmed(true);
-          if (pendingKey !== null) {
-            setPending((list) => list.filter((one) => one.key !== pendingKey));
-          }
+          // Pre-send boundary scrolled past all bounded pages: cannot prove absence and cannot assume loss, so retain
+          // unknown state in storage (and any pending unknown card) with timers stopped instead of restoring or dropping.
+          clearReloadUnconfirmedTimer();
+          setReloadUnconfirmedOfflineRetry(false);
           return;
         }
         restoreUnconfirmedEntry(entry);
@@ -1324,7 +1338,18 @@ function Thread({
         reloadUnconfirmedInFlightRef.current = false;
       }
     },
-    [api, clearEpochRef, dropReloadUnconfirmed, endSession, mountClearEpoch, ownerOnly, queueSave, restoreUnconfirmedEntry],
+    [
+      api,
+      clearEpochRef,
+      clearReloadUnconfirmedTimer,
+      commitPager,
+      dropReloadUnconfirmed,
+      endSession,
+      mountClearEpoch,
+      ownerOnly,
+      queueSave,
+      restoreUnconfirmedEntry,
+    ],
   );
 
   /** Resumes reconciliation on same-mount session recovery so an unconfirmed entry preserved across `session_ended`
@@ -1344,6 +1369,7 @@ function Thread({
         return;
       }
       reloadUnconfirmedInFlightRef.current = true;
+      const startHistoryGen = historyGenRef.current;
       const since = beforeReadRef.current?.();
       if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
       const ending = endings.current;
@@ -1378,14 +1404,18 @@ function Thread({
           if (pendingKey !== null) {
             setPending((list) => list.filter((one) => one.key !== pendingKey));
           }
-          if (sendingNow.current === null && ending === endings.current && !sessionEndedNow.current) {
+          if (
+            sendingNow.current === null &&
+            ending === endings.current &&
+            !sessionEndedNow.current &&
+            historyGenRef.current === startHistoryGen
+          ) {
             const gen = since ?? 0;
             const map = new Map<string, { erasure: number; ending: number }>();
             for (const m of read.value.messages) map.set(m.key, { erasure: gen, ending });
             msgErasure.current = map;
             queueSave(targetShop, since);
-            pagerNow.current = read.value;
-            setPager(read.value);
+            commitPager(read.value);
           }
           return;
         }
@@ -1402,6 +1432,7 @@ function Thread({
       api,
       clearEpochRef,
       clearReloadUnconfirmedTimer,
+      commitPager,
       dropReloadUnconfirmed,
       endSession,
       mountClearEpoch,
@@ -1507,8 +1538,7 @@ function Thread({
     const since = beforeReadRef.current?.();
     if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
     const ending = endings.current;
-    pagerNow.current = null;
-    setPager(null);
+    commitPager(null);
     setProblem(null);
     setProblemResetAt(undefined);
     setSwitch(null);
@@ -1527,8 +1557,7 @@ function Thread({
           msgErasure.current = map;
           queueSave(shopId, since);
         }
-        pagerNow.current = read.value;
-        setPager(read.value);
+        commitPager(read.value);
         // Reconcile any unconfirmed in-flight send carried across reload: drop silently if the server already holds it;
         // otherwise check once more after 30s before restoring so nothing accepted by the server comes back into the box.
         const pendingReload = reloadUnconfirmedRef.current;
@@ -1564,6 +1593,7 @@ function Thread({
     clearDroppedWatch,
     clearEpochRef,
     clearReloadUnconfirmedTimer,
+    commitPager,
     dropReloadUnconfirmed,
     endSession,
     mountClearEpoch,
@@ -1593,8 +1623,7 @@ function Thread({
         for (const m of read.value.messages) map.set(m.key, { erasure: gen, ending });
         msgErasure.current = map;
         setProblem(null);
-        pagerNow.current = read.value;
-        setPager(read.value);
+        commitPager(read.value);
       }
       onMessagesRef.current?.(
         shopId,
@@ -1603,7 +1632,7 @@ function Thread({
         () => mounted.current && seq === openSeq.current && !sessionEndedNow.current && endings.current === ending,
       );
     });
-  }, [api, shopId, endSession, ownerOnly]);
+  }, [api, commitPager, shopId, endSession, ownerOnly]);
   runOfflineRefreshRef.current = runOfflineRefresh;
 
   const lastRefresh = useRef(refreshTrigger);
@@ -1722,9 +1751,15 @@ function Thread({
       const merged = [...added, ...current.messages];
       return { ...page, messages: merged, live: current.live };
     };
-    pagerNow.current = mergeOlder(pagerNow.current);
-    setPager(mergeOlder);
-  }, [shopId, queueSave]);
+    commitPager(mergeOlder);
+    if (reloadUnconfirmedRef.current !== null && hasSavedUnconfirmedSend(page.messages, reloadUnconfirmedRef.current)) {
+      const pendingKey = reloadUnconfirmedPendingKeyRef.current;
+      dropReloadUnconfirmed(true);
+      if (pendingKey !== null) {
+        setPending((list) => list.filter((one) => one.key !== pendingKey));
+      }
+    }
+  }, [commitPager, dropReloadUnconfirmed, shopId, queueSave]);
 
   const older = useCallback((fromButton = false) => {
     const was = pagerNow.current;
@@ -1924,8 +1959,7 @@ function Thread({
             msgErasure.current = map;
             queueSave(watch.shopId, watch.since);
           }
-          pagerNow.current = res.pager;
-          setPager(res.pager);
+          commitPager(res.pager);
           return;
         }
         if (res.status === "not_yet") {
@@ -1964,7 +1998,7 @@ function Thread({
         watch.reconciling = false;
       }
     },
-    [api, clearDroppedWatch, clearEpochRef, clearOrSyncSettledDraft, dropReloadUnconfirmed, endSession, queueSave, restoreUnconfirmedEntry, runReloadUnconfirmedSecondRead, s.companion],
+    [api, clearDroppedWatch, clearEpochRef, clearOrSyncSettledDraft, commitPager, dropReloadUnconfirmed, endSession, queueSave, restoreUnconfirmedEntry, runReloadUnconfirmedSecondRead, s.companion],
   );
 
   useEffect(() => {
@@ -2276,8 +2310,7 @@ function Thread({
         return { ...current, messages: merged, live: fresh.live };
       };
       // Update pagerNow synchronously so a same-tick auto-dispatched follow-up sees this exchange's committed keys.
-      pagerNow.current = mergePager(pagerNow.current);
-      setPager(mergePager);
+      commitPager(mergePager);
     };
 
     const dispatchQueuedIfClean = () => {
@@ -2753,8 +2786,7 @@ function Thread({
           msgErasure.current = map;
           queueSave(shopId, since);
         }
-        pagerNow.current = refreshed.value;
-        setPager(refreshed.value);
+        commitPager(refreshed.value);
         // Only clear the local partial and send `continuePrompt` once the refreshed history actually contains
         // the stopped exchange after `turn.beforeKeys`; otherwise surface a concise notice and keep actions intact.
         if (findSavedCompanionAnswer(refreshed.value.messages, turn.text, turn.beforeKeys) === null) {
@@ -2783,7 +2815,7 @@ function Thread({
         if (mounted.current) setContinuing(false);
       }
     }
-  }, [api, live, shopId, clearEpochRef, endSession, ownerOnly, queueSave]);
+  }, [api, commitPager, live, shopId, clearEpochRef, endSession, ownerOnly, queueSave]);
 
   // Explicit Try again after Stop (shows honestly what the server stores on reload, with `regenerating: true`).
   const tryAgainAfterStop = useCallback(() => {
