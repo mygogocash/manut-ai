@@ -6918,7 +6918,7 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     }
   });
 
-  it("preserves unconfirmed on recoverable session_ended expiry (reconciling on remount or same-mount recovery) while wiping immediately on signed_out, deliberate sign-out, ownerOnly, or another person signing in (ManutThread & CloudChatPage)", async () => {
+  it("preserves unconfirmed on HTTP 401 expiry (reconciling on remount or same-mount recovery) while wiping immediately on deliberate sign-out, ownerOnly, or another person signing in (ManutThread & CloudChatPage)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
     const flush = async () => {
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
@@ -7421,6 +7421,170 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       });
       purgeOtherPersonCompanionDrafts("different-person");
       expect(readCompanionDraft(mScope)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops active droppedWatch timers and listeners on HTTP 401 from older/earlier in ManutThread and CloudChatPage while preserving unconfirmed and avoiding dual-reconciler races on recovery", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    try {
+      // === 1. ManutThread: stream_dropped arms droppedWatch -> older() hits 401 -> stops droppedWatch timers & listeners, keeps unconfirmed, and same-mount recovery runs ONLY resumeReloadUnconfirmed ===
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      let mMode: "ok" | "401" = "ok";
+      let mServer: TestMessage[] = Array.from({ length: 30 }, (_, idx) => ({
+        id: `m${idx + 1}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: idx === 29 ? "Hi there" : `Msg ${idx + 1}`,
+        at: iso(NOW - (30 - idx) * 1000),
+      }));
+      let mReads = 0;
+      const { api: mApi, streams: mStreams } = makeStreamingApi({
+        onThreadRead: async () => {
+          mReads += 1;
+          if (mMode === "401") return { status: 401, body: { error: "session_ended" } };
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: mServer, next: "m0" } };
+        },
+      });
+      let resolveSession!: (signedIn: boolean) => void;
+      const onSessionEnded = vi.fn(() => new Promise<boolean>((r) => {
+        resolveSession = r;
+      }));
+
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={onSessionEnded} now={NOW} />,
+      );
+      await act(flush);
+      const mBox = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.change(mBox, { target: { value: "Drop before 401" } });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+
+      // Stream drops -> droppedWatch runs 1st check (not_yet), arms 30s timer + online/focus listeners, shows companion-unconfirmed-drop.
+      await act(async () => {
+        mStreams[0]!.finish({ kind: "stream_dropped" });
+        await flush();
+      });
+      expect(screen.getByTestId("companion-unconfirmed-drop")).toBeTruthy();
+      expect(readCompanionDraft(mScope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Drop before 401" },
+      });
+
+      // Concurrent older() hits 401 -> endSession MUST clear droppedWatch & its failed activeTurn while keeping unconfirmed!
+      mMode = "401";
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("companion-earlier"));
+        await flush();
+      });
+      expect(onSessionEnded).toHaveBeenCalledWith("session_ended");
+      expect(screen.queryByTestId("companion-unconfirmed-drop")).toBeNull();
+      expect(readCompanionDraft(mScope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Drop before 401" },
+      });
+
+      // While expired, online/focus events and 60s timer advance MUST fire ZERO reads!
+      const readsAfter401 = mReads;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(mReads).toBe(readsAfter401);
+
+      // Same-mount recovery (`signedIn: true`): ONLY resumeReloadUnconfirmed runs (exactly +1 thread read, no orphaned droppedWatch)!
+      mMode = "ok";
+      mServer = [
+        ...mServer,
+        { id: "m31", from: "owner", text: "Drop before 401", at: iso(NOW) },
+        { id: "m32", from: "buddy", text: "Recovered after drop", at: iso(NOW + 50) },
+      ];
+      await act(async () => {
+        resolveSession(true);
+        await flush();
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        await flush();
+      });
+      expect(mReads).toBe(readsAfter401 + 1);
+      expect(readCompanionDraft(mScope)).toBeNull();
+      mv.unmount();
+
+      // === 2. CloudChatPage: stream_dropped arms droppedWatch -> earlier() hits 401 -> stops droppedWatch timers & listeners, keeps unconfirmed ===
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-drop-401` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      let cMode: "ok" | "401" = "ok";
+      let cReads = 0;
+      let resolveCloudStream!: (reply: CloudStreamReply) => void;
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-drop-401") {
+            cReads += 1;
+            if (cMode === "401") return { status: 401, body: { error: "session_ended" } };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-drop-401" },
+                messages: [{ id: "cd401", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: "c0",
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () =>
+          new Promise<CloudStreamReply>((resolve) => {
+            resolveCloudStream = resolve;
+          }),
+      });
+      const cEnded = vi.fn();
+      const cv = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-drop-401" title="Drop401" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEnded} />,
+      );
+      await act(flush);
+      fireEvent.change(screen.getByLabelText(cloudReadsEn.replyLabel), { target: { value: "Cloud drop before 401" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+      await act(async () => {
+        resolveCloudStream({ kind: "stream_dropped" });
+        await flush();
+      });
+      expect(screen.getByTestId("cloud-chat-outgoing")).toBeTruthy();
+      expect(screen.getByTestId("cloud-chat-receipt").textContent).toBe(cloudReadsEn.replyUnknown);
+      expect(readCompanionDraft(cScope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Cloud drop before 401" },
+      });
+
+      // Concurrent earlier() hits 401 -> notifyEnded MUST stop droppedWatch & clear failed activeTurn while keeping unconfirmed!
+      cMode = "401";
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("cloud-earlier"));
+        await flush();
+      });
+      expect(cEnded).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("cloud-chat-outgoing")).toBeNull();
+      expect(screen.queryByTestId("cloud-chat-receipt")).toBeNull();
+      expect(readCompanionDraft(cScope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Cloud drop before 401" },
+      });
+
+      const cReadsAfter401 = cReads;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(cReads).toBe(cReadsAfter401);
+      cv.unmount();
     } finally {
       vi.useRealTimers();
     }

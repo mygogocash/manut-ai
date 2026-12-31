@@ -731,15 +731,27 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     [clearReloadUnconfirmedTimer, syncThreadDraft],
   );
 
+  const clearDroppedWatch = useCallback(() => {
+    if (droppedRetryTimerRef.current !== null) {
+      clearTimeout(droppedRetryTimerRef.current);
+      droppedRetryTimerRef.current = null;
+    }
+    droppedWatchRef.current = null;
+    setDroppedWatch(null);
+  }, []);
+
   const notifyEnded = useCallback(() => {
-    // Neither HTTP 401 answer (`session_ended` nor `signed_out`) is a deliberate sign-out: stop timers only and
-    // preserve `unconfirmed` under the person's scoped key (deliberate sign-out, cross-tab broadcast, or another
+    // Neither HTTP 401 answer (`session_ended` nor `signed_out`) is a deliberate sign-out: stop timers & listeners only
+    // and preserve `unconfirmed` under the person's scoped key (deliberate sign-out, cross-tab broadcast, or another
     // person signing in wipes it immediately).
     clearReloadUnconfirmedTimer();
     setReloadUnconfirmedOfflineRetry(false);
+    const activeWatchKey = droppedWatchRef.current?.key ?? null;
+    clearDroppedWatch();
+    if (activeWatchKey !== null) setActiveTurn((cur) => (cur?.key === activeWatchKey ? null : cur));
     setContinueNotice(null);
     ended();
-  }, [clearReloadUnconfirmedTimer, ended]);
+  }, [clearDroppedWatch, clearReloadUnconfirmedTimer, ended]);
 
   const persistUnsentDrafts = useCallback(
     (scope: CompanionDraftScope | null) => {
@@ -817,15 +829,6 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     },
     [activeUnconfirmed, serializePausedForStorage],
   );
-
-  const clearDroppedWatch = useCallback(() => {
-    if (droppedRetryTimerRef.current !== null) {
-      clearTimeout(droppedRetryTimerRef.current);
-      droppedRetryTimerRef.current = null;
-    }
-    droppedWatchRef.current = null;
-    setDroppedWatch(null);
-  }, []);
 
   useEffect(() => {
     if (workspace.you) purgeOtherPersonCompanionDrafts(workspace.you);

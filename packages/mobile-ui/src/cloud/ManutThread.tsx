@@ -971,14 +971,25 @@ function Thread({
   // more on this same mount (CodeRabbit on #759: recovery after an unsuccessful check).
   const [checkFailed, setCheckFailed] = useState(false);
   const checkAgain = useRef<(() => void) | null>(null);
+  const clearDroppedWatch = useCallback(() => {
+    if (droppedRetryTimerRef.current !== null) {
+      clearTimeout(droppedRetryTimerRef.current);
+      droppedRetryTimerRef.current = null;
+    }
+    droppedWatchRef.current = null;
+    setDroppedWatch(null);
+  }, []);
   const endSession = useCallback((why: SessionEndWhy = "session_ended") => {
     onApiExpiryRef.current();
     sessionEndedNow.current = true;
-    // Neither HTTP 401 answer (`session_ended` nor `signed_out`) is a deliberate sign-out: stop timers only and
-    // preserve `unconfirmed` under the person's scoped key (deliberate sign-out, cross-tab broadcast, another person
+    // Neither HTTP 401 answer (`session_ended` nor `signed_out`) is a deliberate sign-out: stop timers & listeners only
+    // and preserve `unconfirmed` under the person's scoped key (deliberate sign-out, cross-tab broadcast, another person
     // signing in, and `ownerOnly` wipe it immediately).
     clearReloadUnconfirmedTimer();
     setReloadUnconfirmedOfflineRetry(false);
+    const activeWatchKey = droppedWatchRef.current?.key ?? null;
+    clearDroppedWatch();
+    if (activeWatchKey !== null) setActiveTurn((cur) => (cur?.key === activeWatchKey ? null : cur));
     restoreQueuedRef.current();
     // Focus moves to the composer box before the lock disables Send or a receipt's Try again, so a keyboard user whose focus was
     // on one of them is not left on a disabled control (the screens rule: move focus first, then change the state).
@@ -1043,17 +1054,20 @@ function Thread({
     };
     checkAgain.current = run;
     run();
-  }, [clearEpochRef, clearReloadUnconfirmedTimer]);
+  }, [clearDroppedWatch, clearEpochRef, clearReloadUnconfirmedTimer]);
   // A refusal for a helper on an owner-only route says nothing about the session, so it latches nothing; but the role may have
   // changed, so the account is checked, and sending is offered no more until a later read says otherwise (CodeRabbit on
   // #759, the sign-out rule).
   const ownerOnly = useCallback(() => {
     clearAllUnconfirmed(true);
+    const activeWatchKey = droppedWatchRef.current?.key ?? null;
+    clearDroppedWatch();
+    if (activeWatchKey !== null) setActiveTurn((cur) => (cur?.key === activeWatchKey ? null : cur));
     setContinueNotice(null);
     refusals.current += 1;
     setSwitch(false);
     void onSessionEndedRef.current?.("session_ended");
-  }, [clearAllUnconfirmed]);
+  }, [clearAllUnconfirmed, clearDroppedWatch]);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -1079,15 +1093,6 @@ function Thread({
   // kept. A slow read that began earlier but answers after a newer one must not put back what the newer one replaced.
   const polled = useRef(0);
   const applied = useRef(0);
-
-  const clearDroppedWatch = useCallback(() => {
-    if (droppedRetryTimerRef.current !== null) {
-      clearTimeout(droppedRetryTimerRef.current);
-      droppedRetryTimerRef.current = null;
-    }
-    droppedWatchRef.current = null;
-    setDroppedWatch(null);
-  }, []);
 
   const persistQueuedOnUnmount = useCallback(() => {
     const queued = queuedFollowUpRef.current;
@@ -1828,12 +1833,21 @@ function Thread({
   // ZERO "failed" banner over an answer that is actually saved on the server, and ZERO automatic second send.
   const checkDroppedTurn = useCallback(
     async (watch: DroppedWatch) => {
-      if (watch.reconciling || !mounted.current || shopIdRef.current !== watch.shopId || watch.clearGen !== clearEpochRef.current) return;
+      if (
+        watch.reconciling ||
+        !mounted.current ||
+        sessionEndedNow.current ||
+        shopIdRef.current !== watch.shopId ||
+        watch.clearGen !== clearEpochRef.current
+      ) {
+        return;
+      }
       watch.reconciling = true;
       try {
         const res = await reconcileDroppedCompanion(api, watch.shopId, watch.text, watch.beforeKeys);
         if (
           !mounted.current ||
+          sessionEndedNow.current ||
           shopIdRef.current !== watch.shopId ||
           watch.clearGen !== clearEpochRef.current ||
           droppedWatchRef.current?.key !== watch.key
