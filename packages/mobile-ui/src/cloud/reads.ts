@@ -62,7 +62,7 @@ export function companionApi(client: CloudClient): CompanionApi {
 }
 
 /** What a read came to. */
-export type ReadOf<T> = { ok: true; value: T } | { ok: false; why: "failed" | "offline" | "ended" };
+export type ReadOf<T> = { ok: true; value: T } | { ok: false; why: "failed" | "offline" | "ended" | "owner_only" };
 
 /** Whether an answer ends the session: any 401, and a 403 other than `owner_only` (a helper on an owner's route, which the
  *  screens never ask, and which says nothing about the session). */
@@ -76,6 +76,9 @@ export function readAnswer<T>(result: CloudResult<CloudAnswer>, read: (body: Obj
   if (!result.ok) return { ok: false, why: result.refusal.kind === "offline" ? "offline" : "failed" };
   const answer = result.value;
   if (endsSession(answer)) return { ok: false, why: "ended" };
+  if (answer.status === 403 && isObj(answer.body) && answer.body.error === "owner_only") {
+    return { ok: false, why: "owner_only" };
+  }
   if (answer.status !== 200 || !isObj(answer.body)) return { ok: false, why: "failed" };
   const value = read(answer.body);
   return value === null ? { ok: false, why: "failed" } : { ok: true, value };

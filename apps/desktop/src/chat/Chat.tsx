@@ -6,11 +6,13 @@ import { asksIn, getStore, useStore } from "../state/store";
 import { Icon } from "../ui/icons";
 import { Header } from "./parts/Header";
 import { Timeline } from "./parts/Timeline";
+import { answeringOnSend } from "./parts/Typing";
 import { Composer } from "./parts/Composer";
 import { promptsOf } from "./parts/promptHistory";
 import { wantedJump } from "./parts/jump";
 import { t } from "../i18n";
 import { answersOnSend, can, runtimeKind } from "../runtime";
+import { useShowingCache } from "../runtime/link";
 import { olderMessageWords } from "../threads/ShowOlderMessages";
 import { OLDER_IDLE, olderPress, type OlderUi } from "../pages/older";
 import { BuddyMayReach } from "../jobs/MayReach";
@@ -32,6 +34,7 @@ import { NoAiSetupButton } from "./keyBox/NoAiSetupButton";
 import { KeyLimitStopCard } from "./keyLimit/KeyLimitStopCard";
 import { RouteStatusBar } from "./RouteStatusBar";
 import { LocalChatBanners } from "./LocalChatBanners";
+import { LongChatBar } from "./LongChatBar";
 import { MAIN_BUDDY_CHAT_ID } from "../runtime/localChatLog";
 import { useCharacters } from "../runtime/characters";
 import { picksTeamModel } from "./model/teamModel";
@@ -127,6 +130,7 @@ export function Chat() {
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
   const box = useAgentBox(bot && !s.ui.thread ? bot.name : null);
   const conn = useConnection();
+  const showingCache = useShowingCache();
   const stuck = useStuck(!bot && s.conn !== "open");
   const customChars = useCharacters(s.shops?.current ?? "");
   const customMentions = customChars.map((c) => ({ name: c.id, label: c.name }));
@@ -168,6 +172,7 @@ export function Chat() {
   // the runtime is away (its adapter reconnects by itself): the composer says so and waits, like a bot that is offline, and
   // once the app has been offline a moment a chip in the box says what it holds is kept (app/connection.ts, item 324)
   const away = !conn.open;
+  const offline = bot.status === "offline" || away || showingCache;
   const Picker = slots.modelPicker;
   return (
     <>
@@ -191,6 +196,8 @@ export function Chat() {
           bot={bot}
           answersOnSend={answersOnSend()}
           onRegenerate={(text) => void s.sendAway(bot.name, text)}
+          onContinue={() => s.sendAway(bot.name, t("ans.continuePrompt"))}
+          continueDisabled={chat?.turn ? t("ans.continueBusy") : offline ? t("ans.continueOffline") : undefined}
           onStop={() => void s.interrupt()}
           before={<ShowOlderMainMessages key={bot.name} bot={bot.name} />}
           after={
@@ -212,6 +219,14 @@ export function Chat() {
         <NoAiSetupButton botName={bot.name} />
         <FreeGeminiPiiCard chatKey={bot.name} />
         <KeyLimitStopCard chatKey={bot.name} />
+        <LongChatBar
+          chatKey={bot.name}
+          bot={bot}
+          running={!!chat?.turn || (answersOnSend() && answeringOnSend(chat))}
+          offline={offline}
+          helped={helped}
+          onStartClean={bot.host || offline ? undefined : () => void s.newThreadWith(bot.name, "", false)}
+        />
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={bot.name} bot={bot} toolRequested={attached} />}
           key={bot.name}

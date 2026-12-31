@@ -78,7 +78,18 @@ function StopButton({ busy, onStop }: { busy: boolean; onStop: () => void }) {
   );
 }
 
-export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen, here, reloads, onReload, design }: LanePreviewProps) {
+export function LanePreviewView({
+  dir,
+  record,
+  samples,
+  onStart,
+  onStop,
+  onOpen,
+  here,
+  reloads,
+  onReload,
+  design,
+}: LanePreviewProps) {
   if (!dir) {
     return (
       <div className="box lp-box" data-testid="lane-preview" data-phase="only">
@@ -199,15 +210,34 @@ export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen,
             {startRow(true)}
           </>
         )}
-        {run.phase === "ended" && (
-          <>
-            <div className="lp-state lp-result err" role="status" data-testid="lane-preview-state">
-              {run.code === null ? t("lane.preview.endedSignal") : t("lane.preview.ended", { code: run.code })}
-            </div>
-            <Lines lines={lastLines(run)} />
-            {startRow(true)}
-          </>
-        )}
+        {run.phase === "ended" && (() => {
+          const crashed = run.code !== 0;
+          const canRestart = Boolean(ready);
+          const endedStatus = !crashed
+            ? t("lane.preview.ended", { code: 0 })
+            : canRestart
+              ? run.code === null
+                ? t("lane.preview.endedCrashSignal")
+                : t("lane.preview.endedCrash", { code: run.code })
+              : run.code === null
+                ? t("lane.preview.endedCrashSignalNoRestart")
+                : t("lane.preview.endedCrashNoRestart", { code: run.code });
+          return (
+            <>
+              <div className={crashed ? "lp-state lp-result err" : "lp-state"} role="status" data-testid="lane-preview-state">
+                {endedStatus}
+              </div>
+              {crashed && (
+                <div className="lp-crash-inline" data-testid="lane-preview-crash-banner" data-crash="exited">
+                  <p className="lp-crash-title">{t("lane.preview.crashTitle")}</p>
+                  <p className="mut">{t(canRestart ? "lane.preview.crashExited" : "lane.preview.crashExitedNoRestart")}</p>
+                </div>
+              )}
+              <Lines lines={lastLines(run)} />
+              {startRow(true)}
+            </>
+          );
+        })()}
         {run.phase === "failed" && why && (
           <>
             <div className="lp-state lp-result err" role="status" data-testid="lane-preview-state">

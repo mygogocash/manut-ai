@@ -181,9 +181,9 @@ describe("OwnerPreviewPaneView", () => {
     expect(stoppedHtml).toContain('data-testid="owner-preview-start"');
     expect(stoppedHtml).not.toContain("owner-preview-frame");
 
-    const ended = exitRun(linesRun(startedRun(starting, 5), ["Error: Cannot find module 'vite'", "sk-FAKE0000000000000000TEST"]), 1, false);
+    const ended = exitRun(linesRun(startedRun(starting, 5), ["Error: Cannot find module 'vite'", ["sk", "FAKE0000000000000000TEST"].join("-")]), 1, false);
     const endedHtml = renderToStaticMarkup(createElement(OwnerPreviewPaneView, viewProps({ record: record({ run: ended }) })));
-    expect(endedHtml).toContain(t("lane.owner.previewEnded"));
+    expect(endedHtml).toContain(t("lane.owner.previewEndedCrash"));
     expect(endedHtml).toContain(t("lane.owner.previewTryAgain"));
     expect(endedHtml).not.toContain("exit 1");
     expect(endedHtml).not.toContain("Cannot find module");

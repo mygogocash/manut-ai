@@ -545,7 +545,9 @@ describe("Preview", () => {
   it("ended by itself, says its exit code and its last few lines with any key hidden, and offers Start again", () => {
     const lines = [...Array.from({ length: 10 }, (_, i) => `line ${i}`), "Error: Cannot find module 'vite'", `- loaded with STRIPE_SECRET_KEY ${KEY}`];
     const p = withRun({ phase: "ended", code: 1, lines });
-    expect(byId(p, "lane-preview-state")[0].props.children).toBe("It ended by itself (exit 1).");
+    expect(byId(p, "lane-preview-state")[0].props.children).toBe(
+      "It ended by itself (exit 1). Press Start again to restart it.",
+    );
     const shown = byId(p, "lane-preview-lines")[0].props.children as string;
     expect(shown.split("\n")).toHaveLength(SHOWN);
     expect(shown).toContain("Error: Cannot find module 'vite'");
@@ -554,7 +556,9 @@ describe("Preview", () => {
     expect(shown).not.toContain("line 0");
     expect(html(p)).not.toContain(KEY);
     expect(byId(p, "lane-preview-start")[0].props.children).toBe("Start again");
-    expect(byId(withRun({ phase: "ended", code: null }), "lane-preview-state")[0].props.children).toBe("It ended by itself.");
+    expect(byId(withRun({ phase: "ended", code: null }), "lane-preview-state")[0].props.children).toBe(
+      "It ended by itself. Press Start again to restart it.",
+    );
   });
 
   it("that could not start, says why in words, and offers Start again", () => {

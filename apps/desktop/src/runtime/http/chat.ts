@@ -85,7 +85,7 @@ export const chatOlderPath = (id: string, before: string) => `${chatThreadPath(i
 /** The API's limits (apps/api chat-store.ts), said in the refusals when its answer does not carry them. */
 export const MAX_CHAT_TEXT = 8_000;
 const MAX_THREADS = 500;
-const MAX_THREAD_MESSAGES = 1_000;
+export const MAX_THREAD_MESSAGES = 1_000;
 const MAX_CHATS_MESSAGES = 50_000;
 const PER_HOUR = 60;
 /** A text file to Manut (item 238d): its words at most 20,000 characters, its name 120, one a message and ten a conversation. */
@@ -527,7 +527,7 @@ export class BuddyChat {
       case "refused":
         throw this.notStarted(shop, end.code, end.job);
       case "stopped":
-        throw this.refusal(end.answer, shop, "send");
+        throw this.refusal(end.answer, shop, "send", end.unsent);
       case "unknown":
         throw new OpError(UNCONFIRMED, t("rt.chat.askUnknown"));
     }
@@ -875,15 +875,15 @@ export class BuddyChat {
   }
 
   /** Refused (`signed_out`) once the person who sent it has signed out, whoever is signed in by now: nothing that waited is sent, shown or
-   *  remembered after that. */
-  private notForgotten(sent: Sent): void {
-    if (this.forgottenGen !== sent.forgotten) throw new OpError("signed_out", t("rt.signedOut"));
+   *  remembered after that. `unsent` is passed ONLY by callers running BEFORE a POST has left (`stillTheirs`). */
+  private notForgotten(sent: Sent, unsent?: true): void {
+    if (this.forgottenGen !== sent.forgotten) throw new OpError("signed_out", t("rt.signedOut"), unsent);
   }
 
   /** Looks again, right before a message goes, at what was looked at when it was sent: the same sign-in, a live read, and `shop` still
    *  theirs. */
   private stillTheirs(sent: Sent, shop: string): void {
-    this.notForgotten(sent);
+    this.notForgotten(sent, true);
     this.link.live();
     this.owned(shop);
   }
@@ -910,6 +910,11 @@ export class BuddyChat {
       ...(read?.press ? { press: read.press } : {}),
       ...lines,
     });
+    // Direct 401 on the POST itself: provably rejected before server execution (`unsent: true`), even though the 401
+    // already triggered `forget()` before `write()` returned. Any other outcome after the POST left (including 200 where
+    // the server saved question & answer while the session expired mid-flight) throws non-unsent `signed_out` via
+    // `notForgotten(sent)` and is NEVER re-held or resent automatically.
+    if (answer.kind === "signed_out") throw this.refusal(answer, shop, "send", true);
     this.notForgotten(sent);
     if (answer.kind !== "ok") {
       // a conversation removed elsewhere: the next message to the main chat starts a new one
@@ -926,7 +931,15 @@ export class BuddyChat {
     if (place.turn) {
       // the turn is said only now, and began when the message went: its line says how long Buddy took (`since`)
       this.link.emit({ event: "turn.start", ...at, since });
-      this.link.emit({ event: "message", ...at, id: `${exchange.thread.id}/${exchange.answer.id}`, text: answerText(exchange.answer) });
+      const stopReason =
+        exchange.answer.stopReason && exchange.answer.stopReason !== "end_turn" ? exchange.answer.stopReason : undefined;
+      this.link.emit({
+        event: "message",
+        ...at,
+        id: `${exchange.thread.id}/${exchange.answer.id}`,
+        text: answerText(exchange.answer),
+        ...(stopReason ? { stopReason } : {}),
+      });
       // what the answer cost, as the API priced it (item 247), with what reading the words as a request first did; an answer whose cost
       // cannot be read says none rather than nothing
       const cost = exchange.costSatang === undefined ? undefined : exchange.costSatang + (read?.costSatang ?? 0);
@@ -1087,9 +1100,9 @@ export class BuddyChat {
   }
 
   /** The API's refusal of a message (`send`), of a read (`read`), of a rename (`rename`) or of a removal (`remove`), in the person's words. */
-  private refusal(answer: Refused, shop: ShopRow, what: "send" | "read" | "remove" | "rename"): OpError {
+  private refusal(answer: Refused, shop: ShopRow, what: "send" | "read" | "remove" | "rename", unsent?: true): OpError {
     if (answer.kind === "left") return this.link.departed(shop.id, answer.departure);
-    if (answer.kind === "signed_out") return new OpError("signed_out", t("rt.signedOut"));
+    if (answer.kind === "signed_out") return new OpError("signed_out", t("rt.signedOut"), unsent);
     if (answer.kind === "offline") {
       // A message that never left this computer did not go. One that left and got no answer may have been taken (item 383c3b).
       return what === "send" && !answer.unsent ? new OpError(UNCONFIRMED, t("rt.chat.noReply")) : new OpError("offline", t("rt.offline"));

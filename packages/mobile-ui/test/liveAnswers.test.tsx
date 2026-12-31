@@ -45,7 +45,15 @@ import {
   type WebAnswer,
 } from "../src";
 import { CharacterSheet } from "../src/characters";
-import { openCompanion, readCompanionDraft, sendToCompanionStream, writeCompanionDraft } from "../src/cloud/companion";
+import {
+  COMPANION_SIGN_OUT_EVENT,
+  hasSavedUnconfirmedSend,
+  openCompanion,
+  purgeOtherPersonCompanionDrafts,
+  readCompanionDraft,
+  sendToCompanionStream,
+  writeCompanionDraft,
+} from "../src/cloud/companion";
 import type { Ask, NeedsRead } from "../src/cloud/needs";
 import { Composer } from "../src/chat/Composer";
 import { ChatPage } from "../src/frame/ChatPage";
@@ -473,7 +481,10 @@ describe("Stop vs leaving, partial preservation, Continue & Try again", () => {
     });
     expect(streams[0]!.signal?.aborted).toBe(true);
     expect(box.value).toBe("");
-    expect(readCompanionDraft(scope)).toBeNull();
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Stopped before first delta" },
+    });
     expect(screen.getByTestId("companion-outgoing").textContent).toContain("Stopped before first delta");
     expect(screen.queryByTestId("companion-partial")).toBeNull();
     expect(screen.queryByTestId("companion-stopped-bar")).toBeNull();
@@ -488,6 +499,7 @@ describe("Stop vs leaving, partial preservation, Continue & Try again", () => {
     });
     expect(screen.getByText("Server saved masked stop output.")).toBeTruthy();
     expect(screen.queryByTestId("companion-outgoing")).toBeNull();
+    expect(readCompanionDraft(scope)).toBeNull();
     expect(api.sendStream).toHaveBeenCalledTimes(1);
 
     // Contrast: server-confirmed uncommitted Stop (`done`, `outcome: "stopped"`, `committed: false`, NO `error`) DOES restore cleanly into composer!
@@ -1000,6 +1012,8 @@ describe("5-locale parity & plain Thai rules for LIVE_ANSWERS_WORDS", () => {
       if (key === "lang") continue;
       expect(val, `th.${key}`).not.toMatch(/ครับ|ค่ะ|คะ/);
     }
+    expect(LIVE_ANSWERS_WORDS.en.continueOffline).toBe("No connection. Check your connection and try Continue again.");
+    expect(LIVE_ANSWERS_WORDS.th.continueOffline).toBe("ไม่มีการเชื่อมต่อ เช็กอินเทอร์เน็ตแล้วลองกดทำต่ออีกครั้ง");
     expect(LIVE_ANSWERS_WORDS.ja.quotedPrefix).toBe("引用：");
     expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "stopped")).toBe(LIVE_ANSWERS_WORDS.en.stopped);
     expect(stopReasonNoteFor(LIVE_ANSWERS_WORDS.en, "stream_timeout")).toBe(LIVE_ANSWERS_WORDS.en.timedOut);
@@ -3435,11 +3449,15 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       });
     });
 
-    // Clear composer quote, send "Refuse me" while "Paused P" is paused -> in-flight snapshot keeps BOTH "Refuse me" AND paused[]!
+    // Clear composer quote, send "Refuse me" while "Paused P" is paused -> in-flight storage keeps surviving paused[] + unconfirmed WITHOUT putting "Refuse me" in unsent text!
     fireEvent.click(screen.getByTestId("composer-quote-remove"));
     fireEvent.change(box, { target: { value: "Refuse me" } });
     fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
-    expect(readCompanionDraft(scope)).toEqual({ text: "Refuse me", paused: [{ text: "Paused P", quote: "Reply alpha" }] });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Paused P", quote: "Reply alpha" }],
+      unconfirmed: { text: "Refuse me" },
+    });
 
     await act(async () => {
       streams[1]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
@@ -3535,7 +3553,11 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     await act(async () => {
       streams[2]!.finish({ kind: "json", status: 503, body: { error: "chat_unavailable", callId: "call-1" } });
     });
-    expect(readCompanionDraft(scope)).toEqual({ text: "", quote: "Mid-turn quote source" });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      quote: "Mid-turn quote source",
+      unconfirmed: { text: "Turn 3 offline" },
+    });
 
     // Clear quote, then test 4. Definite refusal (429) while a mid-turn quote is attached -> refused text MUST NOT mix into composer or sessionStorage!
     fireEvent.click(screen.getByTestId("composer-quote-remove"));
@@ -3546,7 +3568,11 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       streams[3]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
     });
     expect(box.value).toBe("");
-    expect(readCompanionDraft(scope)).toEqual({ text: "", quote: "Mid-turn quote source" });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      quote: "Mid-turn quote source",
+      unconfirmed: { text: "Turn 3 offline" },
+    });
   });
 
   it("strips sent turn text while preserving paused[] across dropped, landed reconcile, and offline failures (ManutThread)", async () => {
@@ -3607,17 +3633,25 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     fireEvent.click(screen.getByTestId("composer-quote-remove"));
     fireEvent.change(box, { target: { value: "" } });
 
-    // 1. Send "Drop me" while paused[] is non-empty -> stream drops -> immediately strips "Drop me" while keeping paused[]!
+    // 1. Send "Drop me" while paused[] is non-empty -> clears sent "Drop me" from unsent text (kept only in unconfirmed while in flight) while keeping paused[]!
     fireEvent.change(box, { target: { value: "Drop me" } });
     fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
-    expect(readCompanionDraft(scope)).toEqual({ text: "Drop me", paused: [{ text: "Keep paused", quote: "Reply one" }] });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Keep paused", quote: "Reply one" }],
+      unconfirmed: { text: "Drop me" },
+    });
 
     await act(async () => {
       streams[1]!.finish({ kind: "stream_dropped" });
     });
-    expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused", quote: "Reply one" }] });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Keep paused", quote: "Reply one" }],
+      unconfirmed: { text: "Drop me" },
+    });
 
-    // 2. Reconcile resolves as landed -> text stays "" and paused[] stays preserved!
+    // 2. Reconcile resolves as landed -> text stays "", unconfirmed drops silently, and paused[] stays preserved!
     serverMessages = [
       ...serverMessages,
       { id: "m4", from: "owner", text: "Setup turn", at: iso(NOW) },
@@ -3631,14 +3665,22 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     await screen.findByText("Dropped answer landed");
     expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused", quote: "Reply one" }] });
 
-    // 3. Send "Offline me" while paused[] is non-empty -> non-dropped offline -> strips "Offline me" while keeping paused[]!
+    // 3. Send "Offline me" while paused[] is non-empty -> unsent text stays "", paused[] stays preserved, and unconfirmed stays tracked until reconciled!
     fireEvent.change(box, { target: { value: "Offline me" } });
     fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
-    expect(readCompanionDraft(scope)).toEqual({ text: "Offline me", paused: [{ text: "Keep paused", quote: "Reply one" }] });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Keep paused", quote: "Reply one" }],
+      unconfirmed: { text: "Offline me" },
+    });
     await act(async () => {
       streams[2]!.finish({ kind: "json", status: 503, body: { error: "chat_unavailable", callId: "call-2" } });
     });
-    expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused", quote: "Reply one" }] });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Keep paused", quote: "Reply one" }],
+      unconfirmed: { text: "Offline me" },
+    });
   });
 
   it("never resurrects mid-turn removed quotes or paused cards during an in-flight send on unmount/remount (ManutThread)", async () => {
@@ -3662,7 +3704,8 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     expect(readCompanionDraft(scope)?.quote).toContain("Removable quote");
     fireEvent.click(screen.getByTestId("composer-quote-remove"));
     expect(readCompanionDraft(scope)?.quote).toBeUndefined();
-    expect(readCompanionDraft(scope)?.text).toBe("In flight 1");
+    expect(readCompanionDraft(scope)?.text).toBe("");
+    expect(readCompanionDraft(scope)?.unconfirmed?.text).toBe("In flight 1");
     v1.unmount();
 
     const v2 = render(
@@ -3670,9 +3713,11 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     );
     const box2 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
     expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
-    expect(box2.value).toBe("In flight 1");
+    // Already-sent "In flight 1" must NOT come back into the composer immediately on mid-answer reload.
+    expect(box2.value).toBe("");
 
     // (b) Create a paused card, finish Turn 2, start Turn 3 from composer, then click remove on the LAST paused card while Turn 3 is in flight!
+    fireEvent.change(box2, { target: { value: "Turn 2" } });
     fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
     const qBtns = screen.getAllByTestId("reply-quote");
     fireEvent.click(qBtns[0]!);
@@ -3690,7 +3735,7 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
           committed: true,
           model: "alpha-4",
           thread: { id: "cht-1", segment: 1 },
-          message: { id: "m4", from: "owner", text: "In flight 1", at: iso(NOW) },
+          message: { id: "m4", from: "owner", text: "Turn 2", at: iso(NOW) },
           answer: { id: "m5", from: "buddy", text: "Done", at: iso(NOW + 50) },
           costSatang: 1,
         },
@@ -3699,10 +3744,15 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     fireEvent.click(screen.getByTestId("composer-quote-remove"));
     fireEvent.change(box2, { target: { value: "In flight 3" } });
     fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
-    expect(readCompanionDraft(scope)?.paused).toEqual([{ text: "Paused to delete", quote: "Removable quote" }]);
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Paused to delete", quote: "Removable quote" }],
+      unconfirmed: { text: "In flight 3" },
+    });
     fireEvent.click(screen.getByTestId("companion-paused-remove"));
     expect(readCompanionDraft(scope)?.paused).toBeUndefined();
-    expect(readCompanionDraft(scope)?.text).toBe("In flight 3");
+    expect(readCompanionDraft(scope)?.text).toBe("");
+    expect(readCompanionDraft(scope)?.unconfirmed?.text).toBe("In flight 3");
     v2.unmount();
 
     const v3 = render(
@@ -3852,8 +3902,9 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     await waitFor(() => expect(postAttempt).toBe(1));
     await waitFor(() =>
       expect(readCompanionDraft(cloudScope)).toEqual({
-        text: "Check",
+        text: "",
         paused: [{ text: "Saved paused", quote: "Prior quote" }],
+        unconfirmed: { text: "Check", quote: thaiQuote, knownIds: ["b1"] },
       }),
     );
     // Second buffered send commits cleanly -> text cleared, paused[] stays persisted!
@@ -4111,11 +4162,15 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       await Promise.resolve();
       await Promise.resolve();
     });
-    // MUST NOT restore to composer; MUST keep outgoing words visible, show checkingSaved, and strip unconfirmed text from sessionStorage while keeping paused[]!
+    // MUST NOT restore to composer; MUST keep outgoing words visible, show checkingSaved, keep paused[], and retain unconfirmed until reconciled!
     expect(mBox.value).toBe("");
     expect(screen.getByTestId("companion-outgoing").textContent).toContain("Aborted 0-char msg");
     expect(screen.getByTestId("companion-checking-saved")).toBeTruthy();
-    expect(readCompanionDraft(mScope)).toEqual({ text: "", paused: [{ text: "Keep this paused" }] });
+    expect(readCompanionDraft(mScope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Keep this paused" }],
+      unconfirmed: { text: "Aborted 0-char msg" },
+    });
 
     mSaved = true;
     await act(async () => {
@@ -4125,6 +4180,7 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     });
     expect(await screen.findByText("Masked output landed on server.")).toBeTruthy();
     expect(screen.queryByTestId("companion-outgoing")).toBeNull();
+    expect(readCompanionDraft(mScope)).toEqual({ text: "", paused: [{ text: "Keep this paused" }] });
     expect(api.sendStream).toHaveBeenCalledTimes(1);
 
     // Post-Stop server `done` with `error: "chat_unavailable"` ALSO enters unknown-outcome reconciliation (never restores to composer or shows Try again)!
@@ -4207,7 +4263,11 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     expect(cBox.value).toBe("");
     expect(screen.getByTestId("cloud-chat-outgoing").textContent).toContain("Cloud aborted 0-char");
     expect(screen.getByTestId("cloud-chat-receipt").textContent).toBe(LIVE_ANSWERS_WORDS.en.checkingSaved);
-    expect(readCompanionDraft(cScope)).toEqual({ text: "", paused: [{ text: "Cloud paused item" }] });
+    expect(readCompanionDraft(cScope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Cloud paused item" }],
+      unconfirmed: { text: "Cloud aborted 0-char" },
+    });
 
     cSaved = true;
     await act(async () => {
@@ -4217,6 +4277,7 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     });
     expect(await screen.findByText("Cloud saved after abort.")).toBeTruthy();
     expect(screen.queryByTestId("cloud-chat-outgoing")).toBeNull();
+    expect(readCompanionDraft(cScope)).toEqual({ text: "", paused: [{ text: "Cloud paused item" }] });
     expect(cloudStreams).toHaveLength(1);
 
     // Contrast: confirmed `stream_done` (`outcome: "stopped", committed: false`, NO error) restores into CloudChatPage composer cleanly!
@@ -4366,14 +4427,18 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     expect(box.value).toBe("Retry dropped msg");
     expect(readCompanionDraft(scope)).toEqual({ text: "Retry dropped msg", paused: [{ text: "Keep paused card" }] });
 
-    // 2. Click Try again on the failed row -> retried stream drops -> composer AND sessionStorage MUST clear "Retry dropped msg" while keeping paused[]!
+    // 2. Click Try again on the failed row -> retried stream drops -> composer clears "Retry dropped msg", paused[] stays intact, and unconfirmed stays until reconciled!
     fireEvent.click(await screen.findByTestId("companion-again"));
     await act(async () => {
       streams[1]!.finish({ kind: "stream_dropped" });
       await Promise.resolve();
     });
     expect(box.value).toBe("");
-    expect(readCompanionDraft(scope)).toEqual({ text: "", paused: [{ text: "Keep paused card" }] });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Keep paused card" }],
+      unconfirmed: { text: "Retry dropped msg" },
+    });
 
     // 3. Reconcile lands -> composer stays "" and sessionStorage keeps paused[] without "Retry dropped msg"!
     serverMessages = [
@@ -4453,10 +4518,13 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
 
     fireEvent.click(await screen.findByTestId("companion-again"));
     expect(streams[1]!.text).toBe("> Source reply for quoting\n\nQuoted question 1");
-    // IMMEDIATELY empty while retry is in flight (cannot be queued twice!), while sessionStorage keeps in-flight snapshot!
+    // IMMEDIATELY empty in composer & unsent draft while retry is in flight (tracked only in unconfirmed until settled!).
     expect(box.value).toBe("");
     expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
-    expect(readCompanionDraft(scope)).toEqual({ text: "Quoted question 1", quote: "Source reply for quoting" });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Quoted question 1", quote: "Source reply for quoting" },
+    });
 
     await act(async () => {
       streams[1]!.finish({
@@ -4496,7 +4564,10 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     });
     expect(box.value).toBe("");
     expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
-    expect(readCompanionDraft(scope)).toBeNull();
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Quoted drop 2", quote: "Source reply for quoting" },
+    });
 
     serverMessages = [
       ...serverMessages,
@@ -4531,6 +4602,72 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     expect(box.value).toBe("Quoted refuse twice");
     expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Source reply for quoting");
     expect(readCompanionDraft(scope)).toEqual({ text: "Quoted refuse twice", quote: "Source reply for quoting" });
+
+    // 4. Retry that settles offline (unconfirmed 503 with callId): stays cleared in composer AND sessionStorage with no Try again!
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Quoted refuse twice", quote: "Source reply for quoting" },
+    });
+    await act(async () => {
+      streams[6]!.finish({ kind: "json", status: 503, body: { error: "chat_unavailable", callId: "call-retry-off" } });
+    });
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Quoted refuse twice", quote: "Source reply for quoting" },
+    });
+    expect(screen.queryByTestId("companion-again")).toBeNull();
+    expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.notConfirmed);
+
+    // 5. Retry that ends with a committed partial Stop: stays cleared in composer AND sessionStorage while showing Continue/Try again!
+    fireEvent.click(screen.getAllByTestId("reply-quote")[0]!);
+    fireEvent.change(box, { target: { value: "Quoted partial stop" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[7]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box.value).toBe("Quoted partial stop");
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Quoted partial stop", quote: "Source reply for quoting" },
+    });
+    act(() => {
+      streams[8]!.emitStart();
+      streams[8]!.emitDelta("Halfway retried answer");
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-streaming").textContent).toContain("Halfway retried answer"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      streams[8]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "stopped",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m7", from: "owner", text: streams[8]!.text, at: iso(NOW + 200) },
+          answer: { id: "m8", from: "buddy", text: "Halfway retried answer", at: iso(NOW + 250), stopReason: "stopped" },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(box.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Quoted refuse twice", quote: "Source reply for quoting" },
+    });
+    expect(screen.getByTestId("companion-stopped-bar")).toBeTruthy();
+    expect(screen.getByTestId("companion-continue")).toBeTruthy();
+    expect(screen.getByTestId("companion-try-again")).toBeTruthy();
     mv.unmount();
 
     // 6. Unquoted retry with surviving paused item that had a file (reattachNote): box empties immediately while retry runs,
@@ -4551,9 +4688,14 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     });
     expect(box2.value).toBe("Plain retry msg");
     fireEvent.click(await screen.findByTestId("companion-again"));
-    // Immediately empty while in flight (cannot be queued twice!), sessionStorage keeps snapshot!
+    // Immediately empty while in flight; sessionStorage preserves surviving paused[] + hadFile + unconfirmed WITHOUT putting sent text in unsent draft!
     expect(box2.value).toBe("");
-    expect(readCompanionDraft(scope)?.text).toBe("Plain retry msg");
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      hadFile: true,
+      paused: [{ text: "Paused with old file" }],
+      unconfirmed: { text: "Plain retry msg" },
+    });
 
     await act(async () => {
       streams2[1]!.finish({
@@ -4603,19 +4745,29 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Quote alpha");
 
     fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(streams[1]!.text).toBe(streams[0]!.text);
+    expect(streams[1]!.text).toBe("> Quote alpha\n\npasted text");
+    expect(streams[1]!.text).not.toContain("> > ");
     expect(box.value).toBe("");
     expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
-    expect(readCompanionDraft(scope)?.quote).toBe("Quote alpha");
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "", quote: "Quote alpha", hadFile: true },
+    });
 
-    // Second definite refusal restores Quote alpha chip cleanly!
+    // Second definite refusal restores Quote alpha chip and sessionStorage cleanly!
     await act(async () => {
       streams[1]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
     });
     expect(box.value).toBe("");
     expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Quote alpha");
+    expect(readCompanionDraft(scope)).toEqual({ text: "", quote: "Quote alpha", hadFile: true });
 
-    // Third try commits cleanly -> quote chip & sessionStorage both clean!
+    // Third try commits cleanly -> no double `"> "` prefix, quote chip & sessionStorage both clean!
     fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(streams[2]!.text).toBe(streams[0]!.text);
+    expect(streams[2]!.text).toBe("> Quote alpha\n\npasted text");
+    expect(streams[2]!.text).not.toContain("> > ");
     expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
     await act(async () => {
       streams[2]!.finish({
@@ -4711,6 +4863,24 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     fireEvent.click(await screen.findByTestId("companion-again"));
     expect(box.value).toBe("Same text with new file");
     expect(screen.getByTestId("chat-attached")).toBeTruthy();
+    await act(async () => {
+      streams[8]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m10", from: "owner", text: "Same text with new file", at: iso(NOW + 300) },
+          answer: { id: "m11", from: "buddy", text: "Retried without wiping file", at: iso(NOW + 350) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(box.value).toBe("Same text with new file");
+    expect(screen.getByTestId("chat-attached")).toBeTruthy();
+    expect(readCompanionDraft(scope)).toEqual({ text: "Same text with new file", hadFile: true });
     mv.unmount();
   });
 
@@ -4727,21 +4897,42 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       expect(body, sel).toContain("margin-block: -0.35em;");
     }
     for (const parent of [".pc-queued-card", ".pc-quote-chip"]) {
-      expect(blockOf(parent), parent).not.toMatch(/overflow\s*:\s*hidden/);
+      expect(blockOf(parent), parent).not.toMatch(/overflow(?:-[a-z]+)?\s*:\s*[^;]*\b(?:hidden|clip|auto|scroll)\b/);
     }
+    // Balanced top/bottom spacing on .pc-queued-card while keeping 44px touch targets on .pc-queued-btn
+    expect(blockOf(".pc-queued-card")).toContain("padding: 12px 8px 8px 12px;");
+    expect(blockOf(".pc-queued-card")).toContain("row-gap: 6px;");
+    expect(blockOf(".pc-queued-acts")).toContain("margin-block: -6px;");
+    expect(blockOf(".pc-queued-btn")).toContain("min-height: 44px;");
+    expect(blockOf(".pc-queued-btn")).toContain("min-width: 44px;");
   });
 
-  it("shows a visible 1-line notice and announces once when Continue finds the stopped answer still saving in ManutThread, and clears it on next action", async () => {
-    let companionFail503 = false;
+  it("shows a visible 1-line notice and announces once when Continue finds the stopped answer still saving or offline in ManutThread, and clears it on next action or session end", async () => {
+    let companionMode: "ok" | "503" | "offline" | "401" = "ok";
+    const onSessionEnded = vi.fn(async () => false);
     const { api, streams } = makeStreamingApi({
       stopResult: { ok: true, delivered: false },
-      onCompanionRead: async () =>
-        companionFail503
-          ? { status: 503, body: { error: "unavailable" } }
-          : { status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } },
+      onCompanionRead: async () => {
+        if (companionMode === "offline") throw new Error("network down");
+        if (companionMode === "503") return { status: 503, body: { error: "unavailable" } };
+        if (companionMode === "401") return { status: 401, body: { error: "session_ended" } };
+        return { status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } };
+      },
     });
     const mv = render(
-      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      <ManutThread
+        s={appEn}
+        api={api}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        onSessionEnded={onSessionEnded}
+        now={NOW}
+      />,
     );
     const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
 
@@ -4774,8 +4965,18 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByTestId("companion-continue-note")).toBeNull();
 
-    // 3. Non-session-ending 503 failure on Continue also shows the notice, and clicking Try again clears it!
-    companionFail503 = true;
+    // 3. Offline network failure on Continue shows honest no-connection wording (NOT "Still saving")!
+    companionMode = "offline";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-continue"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("companion-continue-note").textContent).toBe(LIVE_ANSWERS_WORDS.en.continueOffline);
+    expect(screen.getByTestId("companion-announce").textContent).toBe(LIVE_ANSWERS_WORDS.en.continueOffline);
+
+    // 4. Non-session-ending 503 failure on Continue shows "Still saving", and clicking Try again clears it!
+    companionMode = "503";
     await act(async () => {
       fireEvent.click(screen.getByTestId("companion-continue"));
       await Promise.resolve();
@@ -4785,11 +4986,134 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     fireEvent.click(screen.getByTestId("companion-try-again"));
     expect(screen.queryByTestId("companion-continue-note")).toBeNull();
     mv.unmount();
+
+    // 5. 401 session_ended on Continue suppresses companion-continue-note on ManutThread!
+    companionMode = "ok";
+    const onSessionEnded401 = vi.fn(async () => false);
+    const { api: api401, streams: streams401 } = makeStreamingApi({
+      stopResult: { ok: true, delivered: false },
+      onCompanionRead: async () => {
+        if (companionMode === "401") return { status: 401, body: { error: "session_ended" } };
+        return { status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } };
+      },
+    });
+    const mv401 = render(
+      <ManutThread
+        s={appEn}
+        api={api401}
+        shops={[WS_A]}
+        needs={EMPTY_NEEDS}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        onSessionEnded={onSessionEnded401}
+        now={NOW}
+      />,
+    );
+    const box401 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box401, { target: { value: "Stop before 401" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    act(() => {
+      streams401[0]!.emitStart();
+      streams401[0]!.emitDelta("Partial before 401");
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-streaming").textContent).toContain("Partial before 401"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    companionMode = "401";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-continue"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onSessionEnded401).toHaveBeenCalledWith("session_ended");
+    expect(screen.queryByTestId("companion-continue-note")).toBeNull();
+    expect(screen.getByTestId<HTMLButtonElement>("companion-continue").disabled).toBe(true);
+    mv401.unmount();
+
+    // 6. Background poll triggering endSession clears an ALREADY-VISIBLE companion-continue-note!
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+    });
+    try {
+      let pollMode: "ok" | "503" | "401" = "ok";
+      const onPollEnded = vi.fn(async () => false);
+      const { api: apiPoll, streams: streamsPoll } = makeStreamingApi({
+        stopResult: { ok: true, delivered: false },
+        onCompanionRead: async () => {
+          if (pollMode === "503") return { status: 503, body: { error: "unavailable" } };
+          if (pollMode === "401") return { status: 401, body: { error: "session_ended" } };
+          return { status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } };
+        },
+      });
+      const mvPoll = render(
+        <ManutThread
+          s={appEn}
+          api={apiPoll}
+          shops={[WS_A]}
+          needs={EMPTY_NEEDS}
+          answered={new Map()}
+          busy={null}
+          live
+          onAnswer={vi.fn()}
+          onPassedOn={vi.fn()}
+          onSessionEnded={onPollEnded}
+          now={NOW}
+        />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const boxPoll = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.change(boxPoll, { target: { value: "Stop before poll end" } });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      act(() => {
+        streamsPoll[0]!.emitStart();
+        streamsPoll[0]!.emitDelta("Partial before poll");
+        vi.advanceTimersByTime(60);
+      });
+      expect(screen.getByTestId("companion-streaming").textContent).toContain("Partial before poll");
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("phone-stop"));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      pollMode = "503";
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("companion-continue"));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("companion-continue-note").textContent).toBe("Still saving. Try Continue again in a moment.");
+
+      // Background canSend poll returns 401 session_ended -> endSession MUST clear companion-continue-note!
+      pollMode = "401";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(onPollEnded).toHaveBeenCalledWith("session_ended");
+      expect(screen.queryByTestId("companion-continue-note")).toBeNull();
+      expect(screen.getByTestId<HTMLButtonElement>("companion-continue").disabled).toBe(true);
+      mvPoll.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("shows a visible 1-line notice and announces once when Continue finds the stopped answer still saving in CloudChatPage, and clears it on next action", async () => {
-    let readMode: "stale" | "503" | "401" = "stale";
+  it("shows a visible 1-line notice and announces once when Continue finds the stopped answer still saving or offline in CloudChatPage, and clears it on next action or session end", async () => {
+    let readMode: "stale" | "503" | "offline" | "401" = "stale";
     let readCalls = 0;
+    const endedSpy = vi.fn();
     const cloudStreams: Array<{ emitStart: () => void; emitDelta: (t: string) => void }> = [];
     const client = cloudClient({
       send: async (r: CloudRequest): Promise<CloudReply> => {
@@ -4798,6 +5122,7 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
           if (readCalls === 1 || readMode === "stale") {
             return { status: 200, body: { thread: { id: "cht-cnote" }, messages: [], next: null } };
           }
+          if (readMode === "offline") return { error: "offline" };
           if (readMode === "503") return { status: 503, body: { error: "unavailable" } };
           return { status: 401, body: { error: "session_ended" } };
         }
@@ -4818,7 +5143,7 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     });
     const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
     const cv = render(
-      <CloudChatPage client={client} workspace={WS_A} thread="cht-cnote" title="CNote" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      <CloudChatPage client={client} workspace={WS_A} thread="cht-cnote" title="CNote" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={endedSpy} />,
     );
     const cBox = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
     fireEvent.change(cBox, { target: { value: "Cloud long question" } });
@@ -4850,7 +5175,17 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByTestId("cloud-chat-continue-note")).toBeNull();
 
-    // 3. 503 failure shows it; 401 session_ended clears & does NOT show it; Try again clears it!
+    // 3. Offline failure shows honest no-connection wording (NOT "Still saving")!
+    readMode = "offline";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("cloud-chat-continue"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("cloud-chat-continue-note").textContent).toBe(LIVE_ANSWERS_WORDS.en.continueOffline);
+    expect(screen.getByTestId("cloud-chat-announce").textContent).toBe(LIVE_ANSWERS_WORDS.en.continueOffline);
+
+    // 4. 503 failure shows "Still saving"; 401 session_ended clears & suppresses it; Try again clears it!
     readMode = "503";
     await act(async () => {
       fireEvent.click(screen.getByTestId("cloud-chat-continue"));
@@ -4865,7 +5200,3545 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       await Promise.resolve();
       await Promise.resolve();
     });
+    expect(endedSpy).toHaveBeenCalled();
     expect(screen.queryByTestId("cloud-chat-continue-note")).toBeNull();
+
+    // Re-show 503 notice, then actually click Try again and verify cloud-chat-continue-note clears and retry starts!
+    readMode = "503";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("cloud-chat-continue"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("cloud-chat-continue-note").textContent).toBe("Still saving. Try Continue again in a moment.");
+    fireEvent.click(screen.getByTestId("cloud-chat-try-again"));
+    expect(screen.queryByTestId("cloud-chat-continue-note")).toBeNull();
+    expect(cloudStreams).toHaveLength(2);
     cv.unmount();
+  });
+
+  it("does not restore an already-sent question into the composer after a mid-answer reload in ManutThread or CloudChatPage while preserving paused drafts, mid-turn drafts, queued follow-ups, mid-turn quotes, and definite refusals", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    const { api, streams } = makeStreamingApi({
+      initialMessages: [
+        { id: "m1", from: "owner", text: "Hi", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Earlier reply", at: iso(NOW - 60_000) },
+      ],
+    });
+
+    // 1. ManutThread: submit a message and reload mid-answer -> unsent text stays empty (tracked in unconfirmed), composer opens empty!
+    const v1 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box1 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box1, { target: { value: "Already sent question" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Already sent question", knownIds: ["cht-1/m1", "cht-1/m2"] },
+    });
+    v1.unmount();
+
+    const v2 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box2 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    expect(box2.value).toBe("");
+    v2.unmount();
+
+    // 2. ManutThread: reload mid-answer WITH surviving paused[] + newly typed mid-turn draft + mid-turn quote ->
+    //    sent question stays out of composer, while paused[] + mid-turn draft + mid-turn quote DO survive!
+    sessionStorage.clear();
+    writeCompanionDraft(scope, { text: "", paused: [{ text: "Keep paused card" }] });
+    const v3 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box3 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box3, { target: { value: "Sent while paused exists" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Keep paused card" }],
+      unconfirmed: { text: "Sent while paused exists" },
+    });
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    fireEvent.change(box3, { target: { value: "Brand new mid-turn draft" } });
+    v3.unmount();
+
+    const v4 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box4 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    expect(box4.value).toBe("Brand new mid-turn draft");
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Earlier reply");
+    expect(screen.getByTestId("companion-paused").textContent).toContain("Keep paused card");
+
+    // 3. Definite refusal when tab stays open STILL restores to composer + sessionStorage; reload mid-retry keeps box empty initially!
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    fireEvent.click(screen.getByTestId("companion-paused-remove"));
+    fireEvent.change(box4, { target: { value: "Definite refusal test" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams.at(-1)!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box4.value).toBe("Definite refusal test");
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "Definite refusal test",
+      unconfirmed: { text: "Sent while paused exists" },
+    });
+
+    // Click Try again, then reload mid-retry -> stored only in unconfirmed (empty unsent text), composer opens empty!
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Definite refusal test" },
+    });
+    v4.unmount();
+
+    const v5 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box5 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    expect(box5.value).toBe("");
+    v5.unmount();
+
+    // 4. CloudChatPage (streaming AND buffered): reload mid-answer keeps box empty while preserving paused[] + unconfirmed!
+    sessionStorage.clear();
+    const cloudStreamScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-reload-s` };
+    writeCompanionDraft(cloudStreamScope, { text: "", paused: [{ text: "Cloud stream paused" }] });
+    const streamClient = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-reload-s") {
+          return { status: 200, body: { thread: { id: "cht-reload-s" }, messages: [{ id: "cs1", from: "buddy", text: "Hi", at: iso(NOW - 60_000) }], next: null } };
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+      sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+    });
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    const cs1 = render(
+      <CloudChatPage client={streamClient} workspace={WS_A} thread="cht-reload-s" title="ReloadS" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const csBox1 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(csBox1, { target: { value: "Cloud sent streaming" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(readCompanionDraft(cloudStreamScope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Cloud stream paused" }],
+      unconfirmed: { text: "Cloud sent streaming", knownIds: ["cs1"] },
+    });
+    cs1.unmount();
+
+    const cs2 = render(
+      <CloudChatPage client={streamClient} workspace={WS_A} thread="cht-reload-s" title="ReloadS" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const csBox2 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    expect(csBox2.value).toBe("");
+    expect(screen.getByTestId("cloud-chat-paused").textContent).toContain("Cloud stream paused");
+    cs2.unmount();
+
+    // Buffered CloudChatPage reload mid-answer: sent question + sent quote stay out of composer while paused[] + unconfirmed survive!
+    sessionStorage.clear();
+    const cloudBufScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-reload-b` };
+    writeCompanionDraft(cloudBufScope, { text: "", paused: [{ text: "Cloud buffered paused" }] });
+    let resolveBufPost: ((r: CloudReply) => void) | null = null;
+    const bufClient = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-reload-b") {
+          return { status: 200, body: { thread: { id: "cht-reload-b" }, messages: [{ id: "cb1", from: "buddy", text: "Buffered quote source", at: iso(NOW - 60_000) }], next: null } };
+        }
+        if (r.path === "/v1/web/chat/messages") {
+          return new Promise<CloudReply>((resolve) => {
+            resolveBufPost = resolve;
+          });
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+    });
+    const cb1 = render(
+      <CloudChatPage client={bufClient} workspace={WS_A} thread="cht-reload-b" title="ReloadB" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const cbBox1 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    fireEvent.change(cbBox1, { target: { value: "Cloud sent buffered" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(readCompanionDraft(cloudBufScope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Cloud buffered paused" }],
+      unconfirmed: { text: "Cloud sent buffered", quote: "Buffered quote source", knownIds: ["cb1"] },
+    });
+    cb1.unmount();
+    expect(readCompanionDraft(cloudBufScope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Cloud buffered paused" }],
+      unconfirmed: { text: "Cloud sent buffered", quote: "Buffered quote source", knownIds: ["cb1"] },
+    });
+
+    const cb2 = render(
+      <CloudChatPage client={bufClient} workspace={WS_A} thread="cht-reload-b" title="ReloadB" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const cbBox2 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    expect(cbBox2.value).toBe("");
+    expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+    expect(screen.getByTestId("cloud-chat-paused").textContent).toContain("Cloud buffered paused");
+
+    // Contrast: buffered CloudChatPage definite refusal while tab stays open STILL preserves refused draft in composer & storage!
+    fireEvent.change(cbBox2, { target: { value: "Cloud buffered refused" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(readCompanionDraft(cloudBufScope)).toMatchObject({
+      text: "",
+      paused: [{ text: "Cloud buffered paused" }],
+      unconfirmed: { text: "Cloud buffered refused" },
+    });
+    await act(async () => {
+      resolveBufPost?.({ status: 429, body: { error: "rate_limited" } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(cbBox2.value).toBe("Cloud buffered refused");
+    expect(readCompanionDraft(cloudBufScope)).toMatchObject({
+      text: "Cloud buffered refused",
+      paused: [{ text: "Cloud buffered paused" }],
+      unconfirmed: { text: "Cloud sent buffered", quote: "Buffered quote source" },
+    });
+    cb2.unmount();
+  });
+
+  it("reconciles unconfirmed reload sends across ManutThread, Try again, CloudChatPage streamed, and CloudChatPage buffered (server holds -> drop; absent after 30s -> restore or pause; sign-out/401 -> wipe; offline -> preserve)", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"],
+    });
+    const flush = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    try {
+      // === 1. ManutThread: server holds on 1st read -> dropped; server holds on 2nd read at 30s -> dropped; absent at 30s -> empty box vs non-empty paused card; same-text knownIds guard ===
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      let mServer: TestMessage[] = [
+        { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Quoted source", at: iso(NOW - 60_000) },
+      ];
+      let mReadMode: "ok" | "offline" | "401" = "ok";
+      const { api: mApi, streams: mStreams } = makeStreamingApi({
+        onCompanionRead: async () => {
+          if (mReadMode === "offline") throw new Error("offline");
+          if (mReadMode === "401") return { status: 401, body: { error: "signed_out" } };
+          return { status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } };
+        },
+        onThreadRead: async () => {
+          if (mReadMode === "offline") throw new Error("offline");
+          if (mReadMode === "401") return { status: 401, body: { error: "signed_out" } };
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: mServer, next: null } };
+        },
+      });
+
+      // 1a. ManutThread: send "Hello" (exact same text as older known m1!) with quote + file -> reload while server does NOT hold new send ->
+      //     must NOT falsely match known m1! Wait 30s -> restored into empty composer with quote & reattachNote, ZERO auto-send!
+      const mv1 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const mBox1 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.click(screen.getByTestId("reply-quote"));
+      fireEvent.change(mBox1, { target: { value: "Hello" } });
+      fireEvent.click(screen.getByTestId("chat-attach"));
+      fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "secret body" } });
+      fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: "secret-doc.txt" } });
+      fireEvent.click(screen.getByTestId("chat-attach-add"));
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      expect(mStreams).toHaveLength(1);
+      // Verify zero filename/bytes in unconfirmed storage
+      const rawStored = sessionStorage.getItem(sessionStorage.key(0)!) ?? "";
+      expect(rawStored).not.toContain("secret-doc.txt");
+      expect(rawStored).not.toContain("secret body");
+      mv1.unmount();
+
+      const mv2 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const mBox2 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      // Before 30s: still checking, box stays empty, quote chip absent, reattachNote absent
+      expect(mBox2.value).toBe("");
+      expect(screen.queryByTestId("composer-quote-chip")).toBeNull();
+      expect(screen.queryByTestId("companion-reattach-note")).toBeNull();
+      // Transient offline on 30s 2nd read MUST NOT discard `unconfirmed`!
+      mReadMode = "offline";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(mBox2.value).toBe("");
+      expect(readCompanionDraft(mScope)?.unconfirmed?.text).toBe("Hello");
+      // Network returns -> online event runs 2nd read cleanly -> still absent on server -> restores to empty composer with quote & reattachNote, ZERO 2nd POST!
+      mReadMode = "ok";
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        await flush();
+      });
+      expect(mBox2.value).toBe("Hello");
+      expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Quoted source");
+      expect(screen.getByTestId("companion-reattach-note")).toBeTruthy();
+      expect(readCompanionDraft(mScope)).toEqual({ text: "Hello", quote: "Quoted source", hadFile: true });
+      expect(mStreams).toHaveLength(1);
+      mv2.unmount();
+
+      // 1b. ManutThread: server DOES hold it on 2nd read (after 30s) -> dropped silently, box stays empty, saved answer appears!
+      sessionStorage.clear();
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Arrived at 20s", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      const mv3 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      mServer = [
+        ...mServer,
+        { id: "m3", from: "owner", text: "Arrived at 20s", at: iso(NOW) },
+        { id: "m4", from: "buddy", text: "Server finished saving!", at: iso(NOW + 500) },
+      ];
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByText("Server finished saving!")).toBeTruthy();
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      expect(readCompanionDraft(mScope)).toBeNull();
+      mv3.unmount();
+
+      // 1c. ManutThread: composer is NON-EMPTY when 30s 2nd read confirms absent -> added as PAUSED CARD (preserving quote & reattachNote), never clobbers new draft!
+      sessionStorage.clear();
+      writeCompanionDraft(mScope, {
+        text: "New draft in box",
+        unconfirmed: { text: "Lost while connecting", quote: "Quoted source", hadFile: true, knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4"] },
+      });
+      const mv4 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const mBox4 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      expect(mBox4.value).toBe("New draft in box");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(mBox4.value).toBe("New draft in box");
+      expect(screen.getByTestId("companion-paused").textContent).toContain("Lost while connecting");
+      expect(screen.getByTestId("companion-reattach-note")).toBeTruthy();
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "New draft in box",
+        hadFile: true,
+        paused: [{ text: "Lost while connecting", quote: "Quoted source" }],
+      });
+      mv4.unmount();
+
+      // === 2. Try again path: reload mid-retry -> server holds => dropped; absent after 30s => restored ===
+      sessionStorage.clear();
+      const mvRetry1 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const rBox1 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.change(rBox1, { target: { value: "Retry lost mid-connect" } });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      await act(async () => {
+        mStreams.at(-1)!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+      });
+      fireEvent.click(screen.getByTestId("companion-again"));
+      const postCountBeforeReload = mStreams.length;
+      mvRetry1.unmount();
+
+      const mvRetry2 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("Retry lost mid-connect");
+      expect(mStreams).toHaveLength(postCountBeforeReload);
+      mvRetry2.unmount();
+
+      // Try again where server DOES hold it on 1st read -> dropped immediately!
+      sessionStorage.clear();
+      mServer = [
+        ...mServer,
+        { id: "m5", from: "owner", text: "Retry saved on server", at: iso(NOW + 1000) },
+        { id: "m6", from: "buddy", text: "Got retry.", at: iso(NOW + 1500) },
+      ];
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Retry saved on server", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4"] },
+      });
+      const mvRetry3 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      expect(readCompanionDraft(mScope)).toBeNull();
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      mvRetry3.unmount();
+
+      // 401 signed_out on 2nd read stops timers and keeps `unconfirmed` scoped for same-person re-sign-in; deliberate sign-out wipes it immediately!
+      sessionStorage.clear();
+      const on401End = vi.fn(async () => false);
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Keep on 401 until deliberate sign-out", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4", "cht-1/m5", "cht-1/m6"] },
+      });
+      const mv401 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={on401End} now={NOW} />,
+      );
+      await act(flush);
+      mReadMode = "401";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(on401End).toHaveBeenCalledWith("signed_out");
+      expect(readCompanionDraft(mScope)?.unconfirmed?.text).toBe("Keep on 401 until deliberate sign-out");
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+      });
+      expect(readCompanionDraft(mScope)).toBeNull();
+      mv401.unmount();
+      mReadMode = "ok";
+
+      // === 3. CloudChatPage STREAMED: server holds -> dropped; absent after 30s -> empty box OR paused card; 401/sign-out -> wiped; chat switch isolates ===
+      sessionStorage.clear();
+      const cStreamScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-u-stream` };
+      let cStreamMsgs: Array<{ id: string; from: "owner" | "buddy"; text: string; at: string }> = [
+        { id: "cs1", from: "buddy", text: "Stream intro", at: iso(NOW - 60_000) },
+      ];
+      let cStreamMode: "ok" | "offline" | "401" = "ok";
+      let cStreamPosts = 0;
+      const cStreamClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-u-stream") {
+            if (cStreamMode === "offline") return { error: "offline" };
+            if (cStreamMode === "401") return { status: 401, body: { error: "signed_out" } };
+            return { status: 200, body: { thread: { id: "cht-u-stream" }, messages: cStreamMsgs, next: null } };
+          }
+          if (r.path === "/v1/web/chat/threads/cht-other") {
+            return { status: 200, body: { thread: { id: "cht-other" }, messages: [], next: null } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => {
+          cStreamPosts += 1;
+          return new Promise<CloudStreamReply>(() => {});
+        },
+      });
+
+      // 3a. Streamed send absent on server -> empty initially, paused card if user typed before 30s!
+      const cs1 = render(
+        <CloudChatPage client={cStreamClient} workspace={WS_A} thread="cht-u-stream" title="UStream" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const csBox1 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.click(screen.getByTestId("reply-quote"));
+      fireEvent.change(csBox1, { target: { value: "Cloud streamed lost" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      expect(cStreamPosts).toBe(1);
+      cs1.unmount();
+
+      const cs2 = render(
+        <CloudChatPage client={cStreamClient} workspace={WS_A} thread="cht-u-stream" title="UStream" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const csBox2 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      expect(csBox2.value).toBe("");
+      // User starts typing a new draft before 30s -> absent unconfirmed must land as a PAUSED CARD!
+      fireEvent.change(csBox2, { target: { value: "Fresh cloud draft" } });
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(csBox2.value).toBe("Fresh cloud draft");
+      expect(screen.getByTestId("cloud-chat-paused").textContent).toContain("Cloud streamed lost");
+      expect(readCompanionDraft(cStreamScope)).toEqual({
+        text: "Fresh cloud draft",
+        paused: [{ text: "Cloud streamed lost", quote: "Stream intro" }],
+      });
+      expect(cStreamPosts).toBe(1);
+      cs2.unmount();
+
+      // 3b. Streamed send present on server on 1st read -> dropped silently, box stays empty!
+      sessionStorage.clear();
+      cStreamMsgs = [
+        ...cStreamMsgs,
+        { id: "cs2", from: "owner", text: "Cloud streamed saved", at: iso(NOW) },
+        { id: "cs3", from: "buddy", text: "Saved reply", at: iso(NOW + 50) },
+      ];
+      writeCompanionDraft(cStreamScope, {
+        text: "",
+        unconfirmed: { text: "Cloud streamed saved", knownIds: ["cs1"] },
+      });
+      const cs3 = render(
+        <CloudChatPage client={cStreamClient} workspace={WS_A} thread="cht-u-stream" title="UStream" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      expect(readCompanionDraft(cStreamScope)).toBeNull();
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+      cs3.unmount();
+
+      // 3c. Switching thread cancels 30s timer so old chat's unconfirmed never leaks into new chat; 401 wipes it!
+      sessionStorage.clear();
+      writeCompanionDraft(cStreamScope, {
+        text: "",
+        unconfirmed: { text: "Stay in thread A", knownIds: ["cs1", "cs2", "cs3"] },
+      });
+      const cEndedSpy = vi.fn();
+      const cs4 = render(
+        <CloudChatPage client={cStreamClient} workspace={WS_A} thread="cht-u-stream" title="UStream" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
+      );
+      await act(flush);
+      // Switch to cht-other before 30s fires -> timer for cht-u-stream cancelled, cht-other stays empty!
+      cs4.rerender(
+        <CloudChatPage client={cStreamClient} workspace={WS_A} thread="cht-other" title="Other" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
+      );
+      await act(async () => {
+        await flush();
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+      expect(readCompanionDraft(cStreamScope)?.unconfirmed?.text).toBe("Stay in thread A");
+      // Switch back, then 401 on 2nd read stops timers while preserving scoped `unconfirmed`; deliberate sign-out wipes it immediately!
+      cs4.rerender(
+        <CloudChatPage client={cStreamClient} workspace={WS_A} thread="cht-u-stream" title="UStream" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
+      );
+      await act(flush);
+      cStreamMode = "401";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(cEndedSpy).toHaveBeenCalled();
+      expect(readCompanionDraft(cStreamScope)?.unconfirmed?.text).toBe("Stay in thread A");
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+      });
+      expect(readCompanionDraft(cStreamScope)).toBeNull();
+      cs4.unmount();
+
+      // === 4. CloudChatPage BUFFERED: server holds -> dropped; absent after 30s -> restored into empty box (ZERO auto-send); offline preserves until online ===
+      sessionStorage.clear();
+      const cBufScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-u-buf` };
+      let cBufMsgs: Array<{ id: string; from: "owner" | "buddy"; text: string; at: string }> = [
+        { id: "cb1", from: "buddy", text: "Buffered intro", at: iso(NOW - 60_000) },
+      ];
+      let cBufMode: "ok" | "offline" = "ok";
+      let cBufPosts = 0;
+      const cBufClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-u-buf") {
+            if (cBufMode === "offline") return { error: "offline" };
+            return { status: 200, body: { thread: { id: "cht-u-buf" }, messages: cBufMsgs, next: null } };
+          }
+          if (r.path === "/v1/web/chat/messages") {
+            cBufPosts += 1;
+            return new Promise<CloudReply>(() => {});
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+      });
+
+      // 4a. Buffered send absent -> reload -> offline at 30s keeps it -> online restores into empty box with quote, ZERO 2nd POST!
+      const cb1 = render(
+        <CloudChatPage client={cBufClient} workspace={WS_A} thread="cht-u-buf" title="UBuf" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const cbBox1 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.click(screen.getByTestId("reply-quote"));
+      fireEvent.change(cbBox1, { target: { value: "Buffered never arrived" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      expect(cBufPosts).toBe(1);
+      cb1.unmount();
+
+      const cb2 = render(
+        <CloudChatPage client={cBufClient} workspace={WS_A} thread="cht-u-buf" title="UBuf" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const cbBox2 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      expect(cbBox2.value).toBe("");
+      cBufMode = "offline";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(cBufScope)?.unconfirmed?.text).toBe("Buffered never arrived");
+      cBufMode = "ok";
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        await flush();
+      });
+      expect(cbBox2.value).toBe("Buffered never arrived");
+      expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Buffered intro");
+      expect(readCompanionDraft(cBufScope)).toEqual({ text: "Buffered never arrived", quote: "Buffered intro" });
+      expect(cBufPosts).toBe(1);
+      cb2.unmount();
+
+      // 4b. Buffered send present on server -> dropped silently, box stays empty!
+      sessionStorage.clear();
+      cBufMsgs = [
+        ...cBufMsgs,
+        { id: "cb2", from: "owner", text: "Buffered arrived", at: iso(NOW) },
+        { id: "cb3", from: "buddy", text: "Buffered answer", at: iso(NOW + 50) },
+      ];
+      writeCompanionDraft(cBufScope, {
+        text: "",
+        unconfirmed: { text: "Buffered arrived", knownIds: ["cb1"] },
+      });
+      const cb3 = render(
+        <CloudChatPage client={cBufClient} workspace={WS_A} thread="cht-u-buf" title="UBuf" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      expect(readCompanionDraft(cBufScope)).toBeNull();
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+      cb3.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears restoredFromRef on a new composer send so retrying an older failed row cannot clear a matching new composer draft or quote", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    const { api, streams } = makeStreamingApi({
+      initialMessages: [
+        { id: "m1", from: "owner", text: "Hi", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Quote target", at: iso(NOW - 60_000) },
+      ],
+    });
+    const mv = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // 1. Send "Repeat phrase" with quote -> 429 refusal restores both and sets restoredFromRef to key 0.
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    fireEvent.change(box, { target: { value: "Repeat phrase" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box.value).toBe("Repeat phrase");
+    expect(screen.getByTestId("composer-quote-chip")).toBeTruthy();
+
+    // 2. Intervening new composer send MUST clear restoredFromRef!
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    fireEvent.change(box, { target: { value: "Intervening send" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[1]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m3", from: "owner", text: "Intervening send", at: iso(NOW) },
+          answer: { id: "m4", from: "buddy", text: "Intervening done", at: iso(NOW + 50) },
+          costSatang: 1,
+        },
+      });
+    });
+
+    // 3. User writes a brand-new draft that happens to match the old failed row's text & quote, then retries the older failed row:
+    //    their newly typed draft & quote MUST stay untouched!
+    fireEvent.click(screen.getAllByTestId("reply-quote")[0]!);
+    fireEvent.change(box, { target: { value: "Repeat phrase" } });
+    fireEvent.click(await screen.findByTestId("companion-again"));
+    expect(box.value).toBe("Repeat phrase");
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Quote target");
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "Repeat phrase",
+      quote: "Quote target",
+      unconfirmed: { text: "Repeat phrase", quote: "Quote target" },
+    });
+
+    await act(async () => {
+      streams[2]!.finish({
+        kind: "stream_done",
+        frame: {
+          type: "done",
+          outcome: "done",
+          committed: true,
+          model: "alpha-4",
+          thread: { id: "cht-1", segment: 1 },
+          message: { id: "m5", from: "owner", text: streams[2]!.text, at: iso(NOW + 100) },
+          answer: { id: "m6", from: "buddy", text: "Older row retried", at: iso(NOW + 150) },
+          costSatang: 1,
+        },
+      });
+    });
+    expect(box.value).toBe("Repeat phrase");
+    expect(screen.getByTestId("composer-quote-chip").textContent).toContain("Quote target");
+    expect(readCompanionDraft(scope)).toEqual({ text: "Repeat phrase", quote: "Quote target" });
+    mv.unmount();
+  });
+
+  it("blocks sub-frame post-sign-out writeCompanionDraft on send, retry, and refusal in ManutThread", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    writeCompanionDraft(scope, { text: "", paused: [{ text: "Private paused draft" }] });
+    const { api, streams } = makeStreamingApi();
+    const mv = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+
+    // 1. Sub-frame sign-out BEFORE clicking Send: blocks writeCompanionDraft and never dispatches a send.
+    fireEvent.change(box, { target: { value: "Before sign-out" } });
+    const sendBtn = screen.getByRole("button", { name: appEn.companion.send });
+
+    window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+    expect(sessionStorage.length).toBe(0);
+    sendBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(sessionStorage.length).toBe(0);
+    expect(readCompanionDraft(scope)).toBeNull();
+    expect(streams).toHaveLength(0);
+    mv.unmount();
+
+    // 2. Sub-frame sign-out BEFORE clicking Try again on a refused row AND before an in-flight refusal settles:
+    //    neither Try again nor a late 429 refusal may write back to sessionStorage!
+    sessionStorage.clear();
+    const { api: api2, streams: streams2 } = makeStreamingApi();
+    const mv2 = render(
+      <ManutThread s={appEn} api={api2} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box2 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box2, { target: { value: "Refused then sign-out" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams2[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    const retryBtn = await screen.findByTestId("companion-again");
+    expect(readCompanionDraft(scope)).toEqual({ text: "Refused then sign-out" });
+
+    // Sub-frame sign-out immediately followed by native click on Try again before React flushes clearEpoch:
+    window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+    expect(sessionStorage.length).toBe(0);
+    retryBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(sessionStorage.length).toBe(0);
+    expect(readCompanionDraft(scope)).toBeNull();
+    expect(streams2).toHaveLength(1);
+    mv2.unmount();
+
+    // 3. In-flight send whose 429 refusal settles immediately after sub-frame sign-out MUST NOT write back to sessionStorage!
+    sessionStorage.clear();
+    const { api: api3, streams: streams3 } = makeStreamingApi();
+    const mv3 = render(
+      <ManutThread s={appEn} api={api3} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box3 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box3, { target: { value: "In-flight refusal after sign-out" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+    await act(async () => {
+      streams3[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(sessionStorage.length).toBe(0);
+    expect(readCompanionDraft(scope)).toBeNull();
+    mv3.unmount();
+  });
+
+  it("compares buffered sends against raw composer text on unmount and post-commit when typed text is combined with pasted chips (CloudChatPage)", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-paste` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    const pastedBody = "P".repeat(1600);
+    const expectedCombined = `Question\n\n${pastedBody}`;
+    let resolvePost: ((reply: CloudReply) => void) | null = null;
+    const postedBodies: string[] = [];
+
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-buf-paste") {
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cht-buf-paste" },
+              messages: [{ id: "bp1", from: "buddy", text: "Hello", at: iso(NOW - 60_000) }],
+              next: null,
+            },
+          };
+        }
+        if (r.path === "/v1/web/chat/messages") {
+          const text = typeof (r.body as { text?: unknown } | undefined)?.text === "string"
+            ? (r.body as { text: string }).text
+            : "";
+          postedBodies.push(text);
+          return new Promise<CloudReply>((resolve) => {
+            resolvePost = resolve;
+          });
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+    });
+
+    // 1. Unmount while buffered send with typed text + 1,600-char collapsed paste is in flight:
+    //    must NOT restore `{ text: "Question" }` as unsent text, while keeping full combined text in `unconfirmed`.
+    const v1 = render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-buf-paste"
+        title="BufPaste"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const box1 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box1, { target: { value: "Question" } });
+    fireEvent.paste(box1, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? pastedBody : ""),
+        items: [],
+      },
+    });
+    expect(screen.getByTestId("composer-paste-chip")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    expect(postedBodies).toEqual([expectedCombined]);
+    v1.unmount();
+
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      unconfirmed: { text: expectedCombined, knownIds: ["bp1"] },
+    });
+
+    // 2. Post-commit clear on buffered send with typed text + 1,600-char paste:
+    //    replyBuffered must NOT write `{ text: "Question" }` to sessionStorage on commit before Composer clears asynchronously.
+    sessionStorage.clear();
+    const v2 = render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-buf-paste"
+        title="BufPaste"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const box2 = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box2, { target: { value: "Question" } });
+    fireEvent.paste(box2, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? pastedBody : ""),
+        items: [],
+      },
+    });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    const writtenPayloads: string[] = [];
+    const origSetItem = Storage.prototype.setItem;
+    const setItemTrack = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      writtenPayloads.push(v);
+      return origSetItem.call(this, k, v);
+    });
+    try {
+      await act(async () => {
+        resolvePost!({
+          status: 200,
+          body: {
+            thread: { id: "cht-buf-paste" },
+            message: { id: "bp2", from: "owner", text: expectedCombined, at: iso(NOW) },
+            answer: { id: "bp3", from: "buddy", text: "Answered", at: iso(NOW + 50) },
+          },
+        });
+      });
+    } finally {
+      setItemTrack.mockRestore();
+    }
+
+    expect(writtenPayloads.some((raw) => raw.includes('"text":"Question"'))).toBe(false);
+    expect(readCompanionDraft(scope)).toBeNull();
+    v2.unmount();
+  });
+
+  it("keeps syncThreadDraft from writing dispatched buffered text or quote when removing a paused draft or quote chip while pending, while preserving refusal recovery (CloudChatPage)", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-sync` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    writeCompanionDraft(scope, { text: "", paused: [{ text: "Saved paused" }] });
+    let resolvePost: ((reply: CloudReply) => void) | null = null;
+
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-buf-sync") {
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cht-buf-sync" },
+              messages: [{ id: "bs1", from: "buddy", text: "Intro reply", at: iso(NOW - 60_000) }],
+              next: null,
+            },
+          };
+        }
+        if (r.path === "/v1/web/chat/messages") {
+          return new Promise<CloudReply>((resolve) => {
+            resolvePost = resolve;
+          });
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+    });
+
+    const v1 = render(
+      <CloudChatPage
+        client={client}
+        workspace={WS_A}
+        thread="cht-buf-sync"
+        title="BufSync"
+        w={cloudReadsEn}
+        s={phoneStrings()}
+        manut="Manut"
+        now={NOW}
+        offline={null}
+        keepWords={keepWords}
+        reason="open"
+        ended={vi.fn()}
+      />,
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    expect(screen.getByTestId("cloud-chat-paused").textContent).toContain("Saved paused");
+
+    // 1. Attach quote + type "Question" + send buffered (stays pending).
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    fireEvent.change(box, { target: { value: "Question" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      paused: [{ text: "Saved paused" }],
+      unconfirmed: { text: "Question", quote: "Intro reply", knownIds: ["bs1"] },
+    });
+
+    // 2. Removing the paused draft while buffered send is pending MUST NOT write "Question" or the dispatched quote back!
+    fireEvent.click(screen.getByTestId("cloud-chat-paused-remove"));
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      unconfirmed: { text: "Question", quote: "Intro reply", knownIds: ["bs1"] },
+    });
+
+    // 3. Removing the quote chip while buffered send is pending MUST NOT write "Question" back either!
+    fireEvent.click(screen.getByTestId("composer-quote-remove"));
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      unconfirmed: { text: "Question", quote: "Intro reply", knownIds: ["bs1"] },
+    });
+
+    // 4. Definite refusal clears bufferedSentRef in finally and restores the box text cleanly!
+    await act(async () => {
+      resolvePost!({ status: 429, body: { error: "rate_limited" } });
+    });
+    expect(readCompanionDraft(scope)).toEqual({ text: "Question" });
+
+    // 5. Fresh buffered send with quote that hits definite refusal restores BOTH text and quote cleanly!
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    fireEvent.change(box, { target: { value: "Refused buffered" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+    await act(async () => {
+      resolvePost!({ status: 429, body: { error: "rate_limited" } });
+    });
+    expect(readCompanionDraft(scope)).toEqual({ text: "Refused buffered", quote: "Intro reply" });
+    v1.unmount();
+  });
+
+  it("clears cached restored hadFile when dismissing the reattach reminder or removing an attached file after a definite refusal (ManutThread)", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    writeCompanionDraft(scope, { text: "Question", hadFile: true });
+    const { api, streams } = makeStreamingApi();
+
+    // 1. Restore { text: "Question", hadFile: true } -> send -> definite 429 refusal -> dismiss reattach reminder:
+    //    must persist { text: "Question" } WITHOUT hadFile: true so reload never resurrects the dismissed reminder!
+    const v1 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box1 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    expect(box1.value).toBe("Question");
+    expect(screen.getByTestId("companion-reattach-note")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(box1.value).toBe("Question");
+    expect(screen.getByTestId("companion-reattach-note")).toBeTruthy();
+    expect(readCompanionDraft(scope)).toEqual({ text: "Question", hadFile: true });
+
+    fireEvent.click(screen.getByTestId("companion-reattach-dismiss"));
+    expect(screen.queryByTestId("companion-reattach-note")).toBeNull();
+    expect(readCompanionDraft(scope)).toEqual({ text: "Question" });
+    v1.unmount();
+
+    // Reload: dismissed reattach reminder stays gone!
+    const v2 = render(
+      <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box2 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    expect(box2.value).toBe("Question");
+    expect(screen.queryByTestId("companion-reattach-note")).toBeNull();
+    v2.unmount();
+
+    // 2. Definite 429 refusal with attached file -> user attaches replacement file then explicitly removes it:
+    //    must also clear cached restored hadFile so reload does NOT resurrect reattachNote!
+    sessionStorage.clear();
+    const { api: api2, streams: streams2 } = makeStreamingApi();
+    const v3 = render(
+      <ManutThread s={appEn} api={api2} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const box3 = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(box3, { target: { value: "With file" } });
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "body" } });
+    fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: "a.txt" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await act(async () => {
+      streams2[0]!.finish({ kind: "json", status: 429, body: { error: "rate_limited", retryAfter: 10 } });
+    });
+    expect(readCompanionDraft(scope)).toEqual({ text: "With file", hadFile: true });
+
+    // Attach replacement file and explicitly remove it -> hadFile MUST be cleared!
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "body 2" } });
+    fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: "b.txt" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    fireEvent.click(screen.getByTestId("chat-attached-remove"));
+    expect(readCompanionDraft(scope)).toEqual({ text: "With file" });
+    v3.unmount();
+  });
+
+  it("preserves unconfirmed in sessionStorage across ManutThread stream drop, offline 503, and aborted 0-delta Stop until reconciled (drops on server match, restores after 30s on miss)", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+    try {
+      let serverMessages: TestMessage[] = [
+        { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Hi there", at: iso(NOW - 60_000) },
+      ];
+      let threadReads = 0;
+      const { api, streams } = makeStreamingApi({
+        initialMessages: serverMessages,
+        onThreadRead: async () => {
+          threadReads += 1;
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: serverMessages, next: null } };
+        },
+        stopResult: { ok: true, delivered: false },
+      });
+
+      // (a) Stream drop: unconfirmed stays in sessionStorage during the 30s droppedWatch window -> reload -> absent at 30s restores cleanly!
+      const v1 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const box1 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.change(box1, { target: { value: "Drop reload me" } });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      await act(async () => {
+        streams[0]!.finish({ kind: "stream_dropped" });
+        await flush();
+      });
+      expect(readCompanionDraft(scope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Drop reload me", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      v1.unmount();
+
+      // Reload while server still does not hold it -> empty before 30s, restored after 30s with ZERO auto-send!
+      const v1b = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const box1b = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      expect(box1b.value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(box1b.value).toBe("Drop reload me");
+      expect(streams).toHaveLength(1);
+      v1b.unmount();
+
+      // (b) Non-dropped offline (503 chat_unavailable with callId): unconfirmed stays in sessionStorage -> reload drops if server holds it, restores at 30s if absent!
+      sessionStorage.clear();
+      const v2 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const box2 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.change(box2, { target: { value: "Offline reload me" } });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      await act(async () => {
+        streams[1]!.finish({ kind: "json", status: 503, body: { error: "chat_unavailable", callId: "call-off-keep" } });
+        await flush();
+      });
+      expect(box2.value).toBe("");
+      expect(readCompanionDraft(scope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Offline reload me", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      v2.unmount();
+
+      // Server DOES hold "Offline reload me" on reload -> silently dropped, box stays empty!
+      serverMessages = [
+        ...serverMessages,
+        { id: "m3", from: "owner", text: "Offline reload me", at: iso(NOW) },
+        { id: "m4", from: "buddy", text: "Saved offline", at: iso(NOW + 50) },
+      ];
+      const v2b = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      expect(readCompanionDraft(scope)).toBeNull();
+      v2b.unmount();
+
+      // (c) Aborted 0-delta Stop: unconfirmed stays in sessionStorage during droppedWatch -> reload recovers after 30s if server never saved it!
+      sessionStorage.clear();
+      const v3 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const box3 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.change(box3, { target: { value: "Zero delta stop" } });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      fireEvent.click(screen.getByTestId("phone-stop"));
+      await act(async () => {
+        streams[2]!.finish({ kind: "stream_aborted" });
+        await flush();
+      });
+      expect(box3.value).toBe("");
+      expect(readCompanionDraft(scope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Zero delta stop", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4"] },
+      });
+      v3.unmount();
+
+      const v3b = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const box3b = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      expect(box3b.value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(box3b.value).toBe("Zero delta stop");
+      expect(threadReads).toBeGreaterThan(0);
+      v3b.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves unconfirmed in sessionStorage across CloudChatPage streamed drop until reconciled (drops on server match, restores after 30s on miss)", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-drop-keep` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+    try {
+      const serverMessages: Array<{ id: string; from: "owner" | "buddy"; text: string; at: string }> = [
+        { id: "cd1", from: "buddy", text: "Hello cloud", at: iso(NOW - 60_000) },
+      ];
+      let resolveStream!: (reply: CloudStreamReply) => void;
+      const client = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-drop-keep") {
+            return { status: 200, body: { thread: { id: "cht-drop-keep" }, messages: serverMessages, next: null } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () =>
+          new Promise<CloudStreamReply>((resolve) => {
+            resolveStream = resolve;
+          }),
+      });
+
+      const v1 = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-drop-keep" title="DropKeep" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const box1 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(box1, { target: { value: "Cloud drop reload" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      await act(async () => {
+        resolveStream({ kind: "stream_dropped" });
+        await flush();
+      });
+      expect(readCompanionDraft(scope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Cloud drop reload", knownIds: ["cd1"] },
+      });
+      v1.unmount();
+
+      // Reload while absent -> restored after 30s!
+      const v2 = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-drop-keep" title="DropKeep" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const box2 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      expect(box2.value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(box2.value).toBe("Cloud drop reload");
+      v2.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps unsent text empty and preserves unconfirmed on CloudChatPage replyBuffered unknown (bare and with paused/quote) and untrusted 200 until reconciled", async () => {
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+    try {
+      // (a) Buffered `unknown` (503 chat_unavailable) WITHOUT paused/quote: preserves `unconfirmed` with empty unsent text!
+      const scopeA = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-u1` };
+      const msgsA: Array<{ id: string; from: "owner" | "buddy"; text: string; at: string }> = [
+        { id: "bu1", from: "buddy", text: "Intro A", at: iso(NOW - 60_000) },
+      ];
+      let resolvePostA!: (reply: CloudReply) => void;
+      const clientA = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-buf-u1") {
+            return { status: 200, body: { thread: { id: "cht-buf-u1" }, messages: msgsA, next: null } };
+          }
+          if (r.path === "/v1/web/chat/messages") {
+            return new Promise<CloudReply>((resolve) => {
+              resolvePostA = resolve;
+            });
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+      });
+      const vA1 = render(
+        <CloudChatPage client={clientA} workspace={WS_A} thread="cht-buf-u1" title="BufU1" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      fireEvent.change(screen.getByLabelText(cloudReadsEn.replyLabel), { target: { value: "Buffered unknown bare" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      await act(async () => {
+        resolvePostA({ status: 503, body: { error: "chat_unavailable" } });
+        await flush();
+      });
+      expect(readCompanionDraft(scopeA)).toEqual({
+        text: "",
+        unconfirmed: { text: "Buffered unknown bare", knownIds: ["bu1"] },
+      });
+      vA1.unmount();
+
+      // Reload when absent -> restored after 30s!
+      const vA2 = render(
+        <CloudChatPage client={clientA} workspace={WS_A} thread="cht-buf-u1" title="BufU1" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const boxA2 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      expect(boxA2.value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(boxA2.value).toBe("Buffered unknown bare");
+      vA2.unmount();
+
+      // (b) Buffered `unknown` AND `result.ok && !trusted` (200 with empty written) WITH paused draft + quote:
+      //     unsent `sessionStorage.text` MUST stay `""` (never writes dispatched text back!), paused[] stays intact,
+      //     and `unconfirmed` stays persisted while reconcile is pending, then drops silently once reconcile confirms server holds it!
+      sessionStorage.clear();
+      const scopeB = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-u2` };
+      writeCompanionDraft(scopeB, { text: "", paused: [{ text: "Keep paused B" }] });
+      let threadReadCountB = 0;
+      let resolveReconcileB: ((reply: CloudReply) => void) | null = null;
+      let resolvePostB!: (reply: CloudReply) => void;
+      const clientB = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-buf-u2") {
+            threadReadCountB += 1;
+            if (threadReadCountB === 1) {
+              return { status: 200, body: { thread: { id: "cht-buf-u2" }, messages: [{ id: "bu2", from: "buddy", text: "Quote B", at: iso(NOW - 60_000) }], next: null } };
+            }
+            return new Promise<CloudReply>((resolve) => {
+              resolveReconcileB = resolve;
+            });
+          }
+          if (r.path === "/v1/web/chat/messages") {
+            return new Promise<CloudReply>((resolve) => {
+              resolvePostB = resolve;
+            });
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+      });
+
+      const vB1 = render(
+        <CloudChatPage client={clientB} workspace={WS_A} thread="cht-buf-u2" title="BufU2" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      fireEvent.click(screen.getByTestId("reply-quote"));
+      fireEvent.change(screen.getByLabelText(cloudReadsEn.replyLabel), { target: { value: "Buffered untrusted 200" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      // 200 OK with empty written (`!trusted`) -> triggers reconcile; before reconcile resolves, text MUST stay "" and unconfirmed MUST stay persisted!
+      await act(async () => {
+        resolvePostB({ status: 200, body: { thread: { id: "cht-buf-u2" } } });
+        await flush();
+      });
+      expect(readCompanionDraft(scopeB)).toEqual({
+        text: "",
+        paused: [{ text: "Keep paused B" }],
+        unconfirmed: { text: "Buffered untrusted 200", quote: "Quote B", knownIds: ["bu2"] },
+      });
+
+      // Reconcile resolves confirming the server holds it -> `unconfirmed` drops silently, unsent `text` stays `""`, `paused` stays intact!
+      await act(async () => {
+        resolveReconcileB!({
+          status: 200,
+          body: {
+            thread: { id: "cht-buf-u2" },
+            messages: [
+              { id: "bu2", from: "buddy", text: "Quote B", at: iso(NOW - 60_000) },
+              { id: "bu3", from: "owner", text: "> Quote B\n\nBuffered untrusted 200", at: iso(NOW) },
+              { id: "bu4", from: "buddy", text: "Confirmed saved", at: iso(NOW + 50) },
+            ],
+            next: null,
+          },
+        });
+        await flush();
+      });
+      expect(readCompanionDraft(scopeB)).toEqual({
+        text: "",
+        paused: [{ text: "Keep paused B" }],
+      });
+      vB1.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves in-flight unconfirmed on concurrent HTTP 401 signed_out while wiping immediately on deliberate sign-out or ownerOnly (403) in ManutThread", async () => {
+    const scope = { person: WS_A.you!, workspace: WS_A.id };
+
+    // (a) Concurrent HTTP 401 signed_out during an in-flight send -> stops timers and preserves unconfirmed; deliberate sign-out wipes it immediately!
+    let readModeA: "ok" | "401" = "ok";
+    const { api: apiA, streams: streamsA } = makeStreamingApi({
+      onThreadRead: async () => {
+        if (readModeA === "401") {
+          return { status: 401, body: { error: "signed_out" } };
+        }
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cht-1", segment: 1 },
+            messages: [
+              { id: "m1", from: "owner", text: "Hi", at: iso(NOW - 120_000) },
+              { id: "m2", from: "buddy", text: "Hello", at: iso(NOW - 60_000) },
+            ],
+            next: "m0",
+          },
+        };
+      },
+    });
+    const vA = render(
+      <ManutThread s={appEn} api={apiA} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const boxA = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(boxA, { target: { value: "In-flight before 401" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "In-flight before 401" },
+    });
+
+    readModeA = "401";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-earlier"));
+    });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "In-flight before 401" },
+    });
+    // Late stream drop after 401 preserves unconfirmed safely without restarting timers, then deliberate sign-out wipes it!
+    await act(async () => {
+      streamsA[0]!.finish({ kind: "stream_dropped" });
+    });
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "In-flight before 401" },
+    });
+    act(() => {
+      window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+    });
+    expect(readCompanionDraft(scope)).toBeNull();
+    vA.unmount();
+
+    // (b) Concurrent 403 owner_only during an in-flight send (clearEpoch does NOT increment) -> wipes inFlightUnconfirmed!
+    sessionStorage.clear();
+    let readModeB: "ok" | "owner_only" = "ok";
+    const { api: apiB, streams: streamsB } = makeStreamingApi({
+      onThreadRead: async () => {
+        if (readModeB === "owner_only") {
+          return { status: 403, body: { error: "owner_only" } };
+        }
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cht-1", segment: 1 },
+            messages: [
+              { id: "m1", from: "owner", text: "Hi", at: iso(NOW - 120_000) },
+              { id: "m2", from: "buddy", text: "Hello", at: iso(NOW - 60_000) },
+            ],
+            next: "m0",
+          },
+        };
+      },
+    });
+    const vB = render(
+      <ManutThread s={appEn} api={apiB} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+    );
+    const boxB = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+    fireEvent.change(boxB, { target: { value: "In-flight before ownerOnly" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    expect(readCompanionDraft(scope)).toMatchObject({
+      text: "",
+      unconfirmed: { text: "In-flight before ownerOnly" },
+    });
+
+    readModeB = "owner_only";
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-earlier"));
+    });
+    await waitFor(() => expect(readCompanionDraft(scope)).toBeNull());
+    await act(async () => {
+      streamsB[0]!.finish({ kind: "json", status: 503, body: { error: "chat_unavailable", callId: "call-late-oo" } });
+    });
+    expect(readCompanionDraft(scope)).toBeNull();
+    vB.unmount();
+  });
+
+  it("keeps bufferedUnknownDraftRef active during await reconcile on CloudChatPage replyBuffered untrusted 200 so unmount or paused removal never writes dispatched text back", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-untrusted-u` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    writeCompanionDraft(scope, { text: "", paused: [{ text: "Keep paused U" }] });
+    let reads = 0;
+    let resolvePost!: (reply: CloudReply) => void;
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-buf-untrusted-u") {
+          reads += 1;
+          if (reads === 1) {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-buf-untrusted-u" },
+                messages: [{ id: "bu-u1", from: "buddy", text: "Intro U", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          // Keep reconcile GET pending while paused card is removed and component unmounts.
+          return new Promise<CloudReply>(() => {});
+        }
+        if (r.path === "/v1/web/chat/messages") {
+          return new Promise<CloudReply>((resolve) => {
+            resolvePost = resolve;
+          });
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+    });
+
+    const v1 = render(
+      <CloudChatPage client={client} workspace={WS_A} thread="cht-buf-untrusted-u" title="BufUntrustedU" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box, { target: { value: "Untrusted unmount test" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    // Resolve POST with 200 OK but empty written (`result.ok && !trusted`) -> reconcile starts and stays pending.
+    await act(async () => {
+      resolvePost({ status: 200, body: { thread: { id: "cht-buf-untrusted-u" } } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Removing the paused card during `await reconcile` must NOT leak `"Untrusted unmount test"` into unsent text!
+    fireEvent.click(screen.getByTestId("cloud-chat-paused-remove"));
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      unconfirmed: { text: "Untrusted unmount test", knownIds: ["bu-u1"] },
+    });
+
+    // Unmounting/reloading during `await reconcile` must ALSO keep unsent text empty while preserving `unconfirmed`!
+    v1.unmount();
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      unconfirmed: { text: "Untrusted unmount test", knownIds: ["bu-u1"] },
+    });
+  });
+
+  it("preserves a draft edited during CloudChatPage replyBuffered await reconcile when reconcile confirms the sent message landed", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-mid-edit` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    writeCompanionDraft(scope, { text: "", paused: [{ text: "Follow-up B", quote: "Paused quote" }] });
+    let reads = 0;
+    let resolveReconcile!: (reply: CloudReply) => void;
+    let resolvePost!: (reply: CloudReply) => void;
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-buf-mid-edit") {
+          reads += 1;
+          if (reads === 1) {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-buf-mid-edit" },
+                messages: [{ id: "bm1", from: "buddy", text: "Hello B", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return new Promise<CloudReply>((resolve) => {
+            resolveReconcile = resolve;
+          });
+        }
+        if (r.path === "/v1/web/chat/messages") {
+          return new Promise<CloudReply>((resolve) => {
+            resolvePost = resolve;
+          });
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+    });
+
+    const v1 = render(
+      <CloudChatPage client={client} workspace={WS_A} thread="cht-buf-mid-edit" title="BufMidEdit" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box, { target: { value: "First buffered" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    // POST returns unknown 503 -> reconcile starts and stays pending.
+    await act(async () => {
+      resolvePost({ status: 503, body: { error: "chat_unavailable" } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // While reconcile is pending, user attaches a new quote and swaps paused card "Follow-up B" into the composer.
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    fireEvent.click(screen.getByTestId("cloud-chat-paused-edit"));
+    expect(box.value).toBe("Follow-up B");
+    expect(readCompanionDraft(scope)?.text).toBe("Follow-up B");
+
+    // Reconcile resolves confirming the server holds "First buffered" -> drops `unconfirmed` WITHOUT wiping "Follow-up B"!
+    await act(async () => {
+      resolveReconcile({
+        status: 200,
+        body: {
+          thread: { id: "cht-buf-mid-edit" },
+          messages: [
+            { id: "bm1", from: "buddy", text: "Hello B", at: iso(NOW - 60_000) },
+            { id: "bm2", from: "owner", text: "First buffered", at: iso(NOW) },
+            { id: "bm3", from: "buddy", text: "Saved B", at: iso(NOW + 50) },
+          ],
+          next: null,
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(box.value).toBe("Follow-up B");
+    expect(readCompanionDraft(scope)?.text).toBe("Follow-up B");
+    expect(readCompanionDraft(scope)?.unconfirmed).toBeUndefined();
+    v1.unmount();
+  });
+
+  it("preserves unconfirmed across CloudChatPage sendStreamReply !trusted reconcile and drops on confirm or restores after 30s on miss", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-stream-untrusted` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+    try {
+      let reads = 0;
+      let serverHasMsg = false;
+      let resolveReconcile: ((reply: CloudReply) => void) | null = null;
+      let resolveStream!: (reply: CloudStreamReply) => void;
+      const client = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-stream-untrusted") {
+            reads += 1;
+            if (reads === 2) {
+              return new Promise<CloudReply>((resolve) => {
+                resolveReconcile = resolve;
+              });
+            }
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-stream-untrusted" },
+                messages: serverHasMsg
+                  ? [
+                      { id: "su1", from: "buddy", text: "Hello stream", at: iso(NOW - 60_000) },
+                      { id: "su2", from: "owner", text: "Stream untrusted msg", at: iso(NOW) },
+                      { id: "su3", from: "buddy", text: "Stream saved", at: iso(NOW + 50) },
+                    ]
+                  : [{ id: "su1", from: "buddy", text: "Hello stream", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () =>
+          new Promise<CloudStreamReply>((resolve) => {
+            resolveStream = resolve;
+          }),
+      });
+
+      // 1. `!trusted` (200 JSON with empty written): keeps `unconfirmed` during `await reconcile`, and if offline + reload + absent at 30s -> restores cleanly!
+      const v1 = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-stream-untrusted" title="StreamUntrusted" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      fireEvent.change(screen.getByLabelText(cloudReadsEn.replyLabel), { target: { value: "Stream untrusted msg" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      await act(async () => {
+        resolveStream({ kind: "json", status: 200, body: { thread: { id: "cht-stream-untrusted" } } });
+        await flush();
+      });
+      // While reconcile is still pending: `unconfirmed` MUST still be in sessionStorage!
+      expect(readCompanionDraft(scope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Stream untrusted msg", knownIds: ["su1"] },
+      });
+
+      // Reconcile fails offline -> `unconfirmed` stays intact across reload -> restored after 30s when still absent!
+      await act(async () => {
+        resolveReconcile?.({ error: "offline" });
+        await flush();
+      });
+      expect(readCompanionDraft(scope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Stream untrusted msg", knownIds: ["su1"] },
+      });
+      v1.unmount();
+
+      const v2 = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-stream-untrusted" title="StreamUntrusted" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const box2 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      expect(box2.value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(box2.value).toBe("Stream untrusted msg");
+      v2.unmount();
+
+      // 2. `!trusted` where reconcile confirms server holds it -> `unconfirmed` drops silently!
+      sessionStorage.clear();
+      reads = 0;
+      serverHasMsg = false;
+      resolveReconcile = null;
+      const v3 = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-stream-untrusted" title="StreamUntrusted" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      fireEvent.change(screen.getByLabelText(cloudReadsEn.replyLabel), { target: { value: "Stream untrusted msg" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      await act(async () => {
+        resolveStream({ kind: "json", status: 200, body: { thread: { id: "cht-stream-untrusted" } } });
+        await flush();
+      });
+      expect(readCompanionDraft(scope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Stream untrusted msg", knownIds: ["su1"] },
+      });
+      serverHasMsg = true;
+      await act(async () => {
+        resolveReconcile?.({
+          status: 200,
+          body: {
+            thread: { id: "cht-stream-untrusted" },
+            messages: [
+              { id: "su1", from: "buddy", text: "Hello stream", at: iso(NOW - 60_000) },
+              { id: "su2", from: "owner", text: "Stream untrusted msg", at: iso(NOW) },
+              { id: "su3", from: "buddy", text: "Stream saved", at: iso(NOW + 50) },
+            ],
+            next: null,
+          },
+        });
+        await flush();
+      });
+      expect(readCompanionDraft(scope)).toBeNull();
+      v3.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves unconfirmed on HTTP 401 expiry (reconciling on remount or same-mount recovery) while wiping immediately on deliberate sign-out, ownerOnly, or another person signing in (ManutThread & CloudChatPage)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+    try {
+      // === 1. ManutThread: recoverable session_ended stops timers & preserves unconfirmed; same-person remount & same-mount recovery reconcile cleanly ===
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      let mMode: "ok" | "session_ended" | "signed_out" = "ok";
+      let mServer: TestMessage[] = [
+        { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Hi there", at: iso(NOW - 60_000) },
+      ];
+      let mReads = 0;
+      const { api: mApi } = makeStreamingApi({
+        onThreadRead: async () => {
+          mReads += 1;
+          if (mMode === "session_ended") return { status: 401, body: { error: "session_ended" } };
+          if (mMode === "signed_out") return { status: 401, body: { error: "signed_out" } };
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: mServer, next: null } };
+        },
+      });
+
+      // (a) 2nd read hits recoverable session_ended -> timers stop (no extra polls), unconfirmed STAYS in sessionStorage!
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Keep across expiry", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      const onEndFail = vi.fn(async () => false);
+      const mv1 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={onEndFail} now={NOW} />,
+      );
+      await act(flush);
+      mMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(onEndFail).toHaveBeenCalledWith("session_ended");
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Keep across expiry", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      const readsAfterExpiry = mReads;
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(mReads).toBe(readsAfterExpiry);
+      mv1.unmount();
+
+      // Same-person remount after re-sign-in reconciles cleanly: absent after 30s -> restored into box!
+      mMode = "ok";
+      const mv2 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const mBox2 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      expect(mBox2.value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(mBox2.value).toBe("Keep across expiry");
+      mv2.unmount();
+
+      // (b) Same-mount recovery (`onSessionEnded` resolves true): preserved unconfirmed reconciles instead of stalling!
+      sessionStorage.clear();
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Same-mount recovered", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      let resolveSessionCheck!: (signedIn: boolean) => void;
+      const onEndRecover = vi.fn(() => new Promise<boolean>((r) => {
+        resolveSessionCheck = r;
+      }));
+      const mv3 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={onEndRecover} now={NOW} />,
+      );
+      await act(flush);
+      mMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)?.unconfirmed?.text).toBe("Same-mount recovered");
+      // Session recovers on the same mount -> server now holds the message -> dropped silently!
+      mMode = "ok";
+      mServer = [
+        ...mServer,
+        { id: "m3", from: "owner", text: "Same-mount recovered", at: iso(NOW) },
+        { id: "m4", from: "buddy", text: "Recovered answer", at: iso(NOW + 50) },
+      ];
+      await act(async () => {
+        resolveSessionCheck(true);
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)).toBeNull();
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      mv3.unmount();
+
+      // (c) HTTP 401 `signed_out` preserves unconfirmed under the person's scope; deliberate sign-out & another person wipe it immediately!
+      sessionStorage.clear();
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Keep on 401 signed_out", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4"] },
+      });
+      const mv4 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      mMode = "signed_out";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Keep on 401 signed_out", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4"] },
+      });
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+      });
+      expect(readCompanionDraft(mScope)).toBeNull();
+      mv4.unmount();
+
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Wipe for other person", knownIds: ["cht-1/m1"] },
+      });
+      purgeOtherPersonCompanionDrafts("another-person");
+      expect(readCompanionDraft(mScope)).toBeNull();
+
+      // === 2. CloudChatPage: recoverable session_ended preserves unconfirmed (reconciling on remount); signed_out & other person wipe it ===
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-expiry` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      let cMode: "ok" | "session_ended" | "signed_out" = "ok";
+      const cMsgs: Array<{ id: string; from: "owner" | "buddy"; text: string; at: string }> = [
+        { id: "ce1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+      ];
+      let cReads = 0;
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-expiry") {
+            cReads += 1;
+            if (cMode === "session_ended") return { status: 401, body: { error: "session_ended" } };
+            if (cMode === "signed_out") return { status: 401, body: { error: "signed_out" } };
+            return { status: 200, body: { thread: { id: "cht-expiry" }, messages: cMsgs, next: null } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Cloud keep on expiry", knownIds: ["ce1"] },
+      });
+      const cEndedSpy = vi.fn();
+      const cv1 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-expiry" title="Expiry" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
+      );
+      await act(flush);
+      cMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(cEndedSpy).toHaveBeenCalledTimes(1);
+      expect(readCompanionDraft(cScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Cloud keep on expiry", knownIds: ["ce1"] },
+      });
+      const cReadsAfterExpiry = cReads;
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(cReads).toBe(cReadsAfterExpiry);
+      cv1.unmount();
+
+      // Same-person remount after re-sign-in reconciles cleanly -> restored after 30s if absent!
+      cMode = "ok";
+      const cv2 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-expiry" title="Expiry" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
+      );
+      await act(flush);
+      const cBox2 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      expect(cBox2.value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(cBox2.value).toBe("Cloud keep on expiry");
+      cv2.unmount();
+
+      // HTTP 401 signed_out on CloudChatPage preserves unconfirmed under the person's scope; deliberate sign-out wipes it immediately!
+      sessionStorage.clear();
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Cloud keep on 401 signed_out", knownIds: ["ce1"] },
+      });
+      const cv3 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-expiry" title="Expiry" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
+      );
+      await act(flush);
+      cMode = "signed_out";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(cScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Cloud keep on 401 signed_out", knownIds: ["ce1"] },
+      });
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+      });
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cv3.unmount();
+
+      // Another person opening CloudChatPage wipes previous person's preserved unconfirmed immediately!
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Cloud wipe other person", knownIds: ["ce1"] },
+      });
+      const cvOther = render(
+        <CloudChatPage client={cClient} workspace={{ ...WS_A, you: "other-person" }} thread="cht-expiry" title="Expiry" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cvOther.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds same-mount unconfirmed recovery to once when chat reads keep returning 401 session_ended while account check returns signedIn true (ManutThread)", async () => {
+    const mScope = { person: WS_A.you!, workspace: WS_A.id };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async (ticks = 30) => {
+      for (let i = 0; i < ticks; i += 1) await Promise.resolve();
+    };
+    try {
+      let mMode: "ok" | "session_ended" = "ok";
+      let mServer: TestMessage[] = [
+        { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Hi there", at: iso(NOW - 60_000) },
+      ];
+      let mReads = 0;
+      const { api } = makeStreamingApi({
+        onThreadRead: async () => {
+          mReads += 1;
+          if (mMode === "session_ended") return { status: 401, body: { error: "session_ended" } };
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: mServer, next: null } };
+        },
+      });
+
+      // 1. Chat read answers 401 session_ended forever while account check answers signedIn: true ->
+      //    MUST stop after 1 bounded recovery attempt (no infinite loop!) and preserve unconfirmed in sessionStorage.
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Bounded recovery msg", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      let sessionChecks = 0;
+      const onSessionEnded = vi.fn(async () => {
+        sessionChecks += 1;
+        // Safety cap in test harness so an unbounded loop terminates cleanly instead of hanging Vitest.
+        return sessionChecks <= 10;
+      });
+      const v1 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={onSessionEnded} now={NOW} />,
+      );
+      await act(() => flush());
+      expect(mReads).toBe(1);
+
+      mMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush(60);
+      });
+      // 1 opening read + 1 30s read (401) + 1 single bounded resume read (401) = 3 total reads, 2 account checks.
+      expect(mReads).toBe(3);
+      expect(sessionChecks).toBe(2);
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Bounded recovery msg", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      v1.unmount();
+
+      // 2. A successful `ok` chat read resets the recovery allowance so a later expiry can recover once again.
+      sessionStorage.clear();
+      mReads = 0;
+      mMode = "ok";
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Reset after ok read", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      let checks2 = 0;
+      const onSessionEnded2 = vi.fn(async () => {
+        checks2 += 1;
+        if (checks2 === 1) {
+          mMode = "ok";
+        } else if (checks2 === 2) {
+          mMode = "ok";
+          mServer = [
+            ...mServer,
+            { id: "m3", from: "owner", text: "Reset after ok read", at: iso(NOW) },
+            { id: "m4", from: "buddy", text: "Saved later", at: iso(NOW + 50) },
+          ];
+        }
+        return checks2 <= 5;
+      });
+      const v2 = render(
+        <ManutThread s={appEn} api={api} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={onSessionEnded2} now={NOW} />,
+      );
+      await act(() => flush());
+      // First 30s expiry -> recovers once -> chat read succeeds (still absent) -> resets allowance & arms next 30s timer.
+      mMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(checks2).toBe(1);
+      expect(readCompanionDraft(mScope)?.unconfirmed?.text).toBe("Reset after ok read");
+      // Second 30s expiry -> allowance was reset by the earlier ok read -> recovers once more and drops saved unconfirmed!
+      mMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(checks2).toBe(2);
+      expect(readCompanionDraft(mScope)).toBeNull();
+      v2.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves unconfirmed across HTTP 401 signed_out in ManutThread and CloudChatPage until same-person remount, while wiping immediately on deliberate sign-out, cross-tab broadcast, ownerOnly, and another person signing in", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    try {
+      // 1. ManutThread: HTTP 401 signed_out stops timers and PRESERVES unconfirmed for same-person remount!
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      let mMode: "ok" | "signed_out" = "ok";
+      const { api: mApi } = makeStreamingApi({
+        onThreadRead: async () => {
+          if (mMode === "signed_out") return { status: 401, body: { error: "signed_out" } };
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cht-1", segment: 1 },
+              messages: [
+                { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+                { id: "m2", from: "buddy", text: "Hi there", at: iso(NOW - 60_000) },
+              ],
+              next: null,
+            },
+          };
+        },
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Keep across 401 signed_out", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      const mv1 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={vi.fn(async () => false)} now={NOW} />,
+      );
+      await act(flush);
+      mMode = "signed_out";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Keep across 401 signed_out", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      mv1.unmount();
+
+      // Same-person remount reconciles cleanly (absent after 30s -> restored into box).
+      mMode = "ok";
+      const mv2 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("Keep across 401 signed_out");
+      mv2.unmount();
+
+      // 2. CloudChatPage: HTTP 401 signed_out stops timers and PRESERVES unconfirmed for same-person remount!
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-401so` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      let cMode: "ok" | "signed_out" = "ok";
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-401so") {
+            if (cMode === "signed_out") return { status: 401, body: { error: "signed_out" } };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-401so" },
+                messages: [{ id: "cs401", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Cloud keep across 401 signed_out", knownIds: ["cs401"] },
+      });
+      const cEnded = vi.fn();
+      const cv1 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-401so" title="401SO" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEnded} />,
+      );
+      await act(flush);
+      cMode = "signed_out";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(cEnded).toHaveBeenCalledTimes(1);
+      expect(readCompanionDraft(cScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Cloud keep across 401 signed_out", knownIds: ["cs401"] },
+      });
+      cv1.unmount();
+
+      // Same-person remount reconciles cleanly -> restored after 30s if absent.
+      cMode = "ok";
+      const cv2 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-401so" title="401SO" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEnded} />,
+      );
+      await act(flush);
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("Cloud keep across 401 signed_out");
+      cv2.unmount();
+
+      // 3. Deliberate sign-out in another tab (BroadcastChannel `"signed_out"`) AND deliberate sign-out here (`COMPANION_SIGN_OUT_EVENT`) wipe unconfirmed immediately!
+      sessionStorage.clear();
+      const listeners: Array<(event: MessageEvent) => void> = [];
+      class FakeBroadcastChannel {
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        constructor(_name: string) {
+          listeners.push((event) => this.onmessage?.(event));
+        }
+        close() {}
+      }
+      vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Wipe on cross-tab sign-out", knownIds: ["cs401"] },
+      });
+      const cv3 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-401so" title="401SO" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      act(() => {
+        for (const fn of listeners) fn({ data: "signed_out" } as MessageEvent);
+      });
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cv3.unmount();
+
+      // Deliberate sign-out in this tab (`COMPANION_SIGN_OUT_EVENT`) + another person signing in (`purgeOtherPersonCompanionDrafts`):
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Wipe on local sign-out", knownIds: ["cs401"] },
+      });
+      const cv4 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-401so" title="401SO" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      act(() => {
+        window.dispatchEvent(new Event(COMPANION_SIGN_OUT_EVENT));
+      });
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cv4.unmount();
+
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Wipe on other person", knownIds: ["cht-1/m1"] },
+      });
+      purgeOtherPersonCompanionDrafts("different-person");
+      expect(readCompanionDraft(mScope)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops active droppedWatch timers and listeners on HTTP 401 from older/earlier in ManutThread and CloudChatPage while preserving unconfirmed and avoiding dual-reconciler races on recovery", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    try {
+      // === 1. ManutThread: stream_dropped arms droppedWatch -> older() hits 401 -> stops droppedWatch timers & listeners, keeps unconfirmed, and same-mount recovery runs ONLY resumeReloadUnconfirmed ===
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      let mMode: "ok" | "401" = "ok";
+      let mServer: TestMessage[] = Array.from({ length: 30 }, (_, idx) => ({
+        id: `m${idx + 1}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: idx === 29 ? "Hi there" : `Msg ${idx + 1}`,
+        at: iso(NOW - (30 - idx) * 1000),
+      }));
+      let mReads = 0;
+      const { api: mApi, streams: mStreams } = makeStreamingApi({
+        onThreadRead: async () => {
+          mReads += 1;
+          if (mMode === "401") return { status: 401, body: { error: "session_ended" } };
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: mServer, next: "m0" } };
+        },
+      });
+      let resolveSession!: (signedIn: boolean) => void;
+      const onSessionEnded = vi.fn(() => new Promise<boolean>((r) => {
+        resolveSession = r;
+      }));
+
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={onSessionEnded} now={NOW} />,
+      );
+      await act(flush);
+      const mBox = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.change(mBox, { target: { value: "Drop before 401" } });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+
+      // Stream drops -> droppedWatch runs 1st check (not_yet), arms 30s timer + online/focus listeners, shows companion-unconfirmed-drop.
+      await act(async () => {
+        mStreams[0]!.finish({ kind: "stream_dropped" });
+        await flush();
+      });
+      expect(screen.getByTestId("companion-unconfirmed-drop")).toBeTruthy();
+      expect(readCompanionDraft(mScope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Drop before 401" },
+      });
+
+      // Concurrent older() hits 401 -> endSession MUST clear droppedWatch & its failed activeTurn while keeping unconfirmed!
+      mMode = "401";
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("companion-earlier"));
+        await flush();
+      });
+      expect(onSessionEnded).toHaveBeenCalledWith("session_ended");
+      expect(screen.queryByTestId("companion-unconfirmed-drop")).toBeNull();
+      expect(readCompanionDraft(mScope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Drop before 401" },
+      });
+
+      // While expired, online/focus events and 60s timer advance MUST fire ZERO reads!
+      const readsAfter401 = mReads;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(mReads).toBe(readsAfter401);
+
+      // Same-mount recovery (`signedIn: true`): ONLY resumeReloadUnconfirmed runs (exactly +1 thread read, no orphaned droppedWatch)!
+      mMode = "ok";
+      mServer = [
+        ...mServer,
+        { id: "m31", from: "owner", text: "Drop before 401", at: iso(NOW) },
+        { id: "m32", from: "buddy", text: "Recovered after drop", at: iso(NOW + 50) },
+      ];
+      await act(async () => {
+        resolveSession(true);
+        await flush();
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        await flush();
+      });
+      expect(mReads).toBe(readsAfter401 + 1);
+      expect(readCompanionDraft(mScope)).toBeNull();
+      mv.unmount();
+
+      // === 2. CloudChatPage: stream_dropped arms droppedWatch -> earlier() hits 401 -> stops droppedWatch timers & listeners, keeps unconfirmed ===
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-drop-401` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      let cMode: "ok" | "401" = "ok";
+      let cReads = 0;
+      let resolveCloudStream!: (reply: CloudStreamReply) => void;
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-drop-401") {
+            cReads += 1;
+            if (cMode === "401") return { status: 401, body: { error: "session_ended" } };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-drop-401" },
+                messages: [{ id: "cd401", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: "c0",
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () =>
+          new Promise<CloudStreamReply>((resolve) => {
+            resolveCloudStream = resolve;
+          }),
+      });
+      const cEnded = vi.fn();
+      const cv = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-drop-401" title="Drop401" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEnded} />,
+      );
+      await act(flush);
+      fireEvent.change(screen.getByLabelText(cloudReadsEn.replyLabel), { target: { value: "Cloud drop before 401" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+      await act(async () => {
+        resolveCloudStream({ kind: "stream_dropped" });
+        await flush();
+      });
+      expect(screen.getByTestId("cloud-chat-outgoing")).toBeTruthy();
+      expect(screen.getByTestId("cloud-chat-receipt").textContent).toBe(cloudReadsEn.replyUnknown);
+      expect(readCompanionDraft(cScope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Cloud drop before 401" },
+      });
+
+      // Concurrent earlier() hits 401 -> notifyEnded MUST stop droppedWatch & clear failed activeTurn while keeping unconfirmed!
+      cMode = "401";
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("cloud-earlier"));
+        await flush();
+      });
+      expect(cEnded).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("cloud-chat-outgoing")).toBeNull();
+      expect(screen.queryByTestId("cloud-chat-receipt")).toBeNull();
+      expect(readCompanionDraft(cScope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Cloud drop before 401" },
+      });
+
+      const cReadsAfter401 = cReads;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(cReads).toBe(cReadsAfter401);
+      cv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("wipes unconfirmed and stops retries on 403 owner_only during delayed CloudChatPage recovery", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    try {
+      const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-oo-delayed` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      let mode: "ok" | "owner_only" = "ok";
+      let reads = 0;
+      const client = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-oo-delayed") {
+            reads += 1;
+            if (mode === "owner_only") return { status: 403, body: { error: "owner_only" } };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-oo-delayed" },
+                messages: [{ id: "co1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(scope, {
+        text: "",
+        unconfirmed: { text: "Drop on owner_only", knownIds: ["co1"] },
+      });
+      const endedSpy = vi.fn();
+      const cv = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-oo-delayed" title="OwnerOnly" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={endedSpy} />,
+      );
+      await act(flush);
+
+      mode = "owner_only";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(endedSpy).toHaveBeenCalledTimes(1);
+      expect(readCompanionDraft(scope)).toBeNull();
+
+      // Must NOT arm offline retry listeners after terminal owner_only refusal.
+      const readsAfterRefusal = reads;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(reads).toBe(readsAfterRefusal);
+      cv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves newly typed matching text after reload when CloudChatPage delayed recovery confirms an earlier send", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    try {
+      const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-same-retype` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      let serverHas = false;
+      const client = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-same-retype") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-same-retype" },
+                messages: serverHas
+                  ? [
+                      { id: "cs1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+                      { id: "cs2", from: "owner", text: "Same wording", at: iso(NOW) },
+                      { id: "cs3", from: "buddy", text: "Answered", at: iso(NOW + 50) },
+                    ]
+                  : [{ id: "cs1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(scope, {
+        text: "",
+        unconfirmed: { text: "Same wording", knownIds: ["cs1"] },
+      });
+      const cv = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-same-retype" title="SameRetype" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const box = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      expect(box.value).toBe("");
+
+      // After reload, the user newly types text identical to the earlier pending send before 30s confirms it.
+      fireEvent.change(box, { target: { value: "Same wording" } });
+      expect(box.value).toBe("Same wording");
+
+      serverHas = true;
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      // Confirming the earlier send drops `unconfirmed` WITHOUT erasing the user's newly typed draft!
+      expect(box.value).toBe("Same wording");
+      expect(readCompanionDraft(scope)).toEqual({ text: "Same wording" });
+      cv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears CloudChatPage buffered unknown replyError when delayed recovery confirms that send, without clearing a newer send's refusal error", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    try {
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      // 1. Delayed confirmation clears the owning attempt's `unknown` banner and empties box/storage.
+      const scopeA = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-err-clear` };
+      let savedA = false;
+      const clientA = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-err-clear") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-err-clear" },
+                messages: savedA
+                  ? [
+                      { id: "ec1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+                      { id: "ec2", from: "owner", text: "Confirm buffered error", at: iso(NOW) },
+                      { id: "ec3", from: "buddy", text: "Saved", at: iso(NOW + 50) },
+                    ]
+                  : [{ id: "ec1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          if (r.path === "/v1/web/chat/messages") {
+            return { status: 503, body: { error: "chat_unavailable" } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+      });
+      const vA = render(
+        <CloudChatPage client={clientA} workspace={WS_A} thread="cht-err-clear" title="ErrClear" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const boxA = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(boxA, { target: { value: "Confirm buffered error" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.replyUnknown);
+
+      savedA = true;
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.queryByTestId("cloud-reply-error")).toBeNull();
+      expect(boxA.value).toBe("");
+      expect(readCompanionDraft(scopeA)).toBeNull();
+      vA.unmount();
+
+      // 2. A newer send's refusal error (`rate_limited`) MUST NOT be cleared when an older unknown send is confirmed!
+      sessionStorage.clear();
+      let postCountB = 0;
+      let savedB = false;
+      const clientB = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-err-newer") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-err-newer" },
+                messages: savedB
+                  ? [
+                      { id: "en1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+                      { id: "en2", from: "owner", text: "First unknown", at: iso(NOW) },
+                      { id: "en3", from: "buddy", text: "Saved first", at: iso(NOW + 50) },
+                    ]
+                  : [{ id: "en1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          if (r.path === "/v1/web/chat/messages") {
+            postCountB += 1;
+            if (postCountB === 1) return { status: 503, body: { error: "chat_unavailable" } };
+            return { status: 429, body: { error: "rate_limited" } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+      });
+      const vB = render(
+        <CloudChatPage client={clientB} workspace={WS_A} thread="cht-err-newer" title="ErrNewer" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const boxB = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(boxB, { target: { value: "First unknown" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.replyUnknown);
+
+      // User writes a different message and hits 429 rate_limited.
+      fireEvent.change(boxB, { target: { value: "Second refused" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.sendFailed("rate_limited"));
+
+      // Earlier "First unknown" confirms at 30s -> must NOT wipe "Second refused" or its rate_limited banner!
+      savedB = true;
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.sendFailed("rate_limited"));
+      expect(boxB.value).toBe("Second refused");
+      vB.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("scans bounded older pages when newer messages pushed the pre-send boundary off page 1 so accepted sends are never falsely restored (ManutThread & CloudChatPage)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      // 1. CloudChatPage: page 1 holds 50 newer messages (none of knownIds); page 2 holds knownId + saved send -> drops silently, box stays empty!
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-scroll-past` };
+      const page1Cloud = Array.from({ length: 50 }, (_, idx) => ({
+        id: `p1-${idx + 1}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `Newer msg ${idx + 1}`,
+        at: iso(NOW + idx * 100),
+      }));
+      let includeSavedOnPage2 = true;
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-scroll-past") {
+            const before = r.query?.before;
+            if (!before) {
+              return { status: 200, body: { thread: { id: "cht-scroll-past" }, messages: page1Cloud, next: "p1-1" } };
+            }
+            const page2 = includeSavedOnPage2
+              ? [
+                  { id: "p0-1", from: "buddy" as const, text: "Pre-send msg", at: iso(NOW - 60_000) },
+                  { id: "p0-2", from: "owner" as const, text: "Scrolled off page 1", at: iso(NOW - 10_000) },
+                  { id: "p0-3", from: "buddy" as const, text: "Answer on page 2", at: iso(NOW - 9_000) },
+                ]
+              : [{ id: "p0-1", from: "buddy" as const, text: "Pre-send msg", at: iso(NOW - 60_000) }];
+            return { status: 200, body: { thread: { id: "cht-scroll-past" }, messages: page2, next: null } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Scrolled off page 1", knownIds: ["p0-1"] },
+      });
+      const cv1 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-scroll-past" title="ScrollPast" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      // Found on page 2 -> dropped silently, NEVER falsely restored into composer!
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cv1.unmount();
+
+      // 2. CloudChatPage: page 2 reaches knownId `p0-1` and message is genuinely absent -> restored cleanly!
+      includeSavedOnPage2 = false;
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Truly absent after scroll", knownIds: ["p0-1"] },
+      });
+      const cv2 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-scroll-past" title="ScrollPast" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("Truly absent after scroll");
+      cv2.unmount();
+
+      // 3. ManutThread: page 1 holds 30 newer messages (`m31..m60`); page 2 (`before: "m31"`) holds knownId `m1` + saved send -> drops silently, box stays empty!
+      sessionStorage.clear();
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      const page1Manut: TestMessage[] = Array.from({ length: 30 }, (_, idx) => ({
+        id: `m${31 + idx}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `Newer manut ${31 + idx}`,
+        at: iso(NOW + idx * 100),
+      }));
+      const page2Manut: TestMessage[] = [
+        { id: "m1", from: "buddy", text: "Pre-send manut", at: iso(NOW - 60_000) },
+        { id: "m2", from: "owner", text: "Manut scrolled off page 1", at: iso(NOW - 10_000) },
+        { id: "m3", from: "buddy", text: "Manut answer page 2", at: iso(NOW - 9_000) },
+      ];
+      const { api: mApi } = makeStreamingApi();
+      mApi.thread = vi.fn(async (_shop, _id, page) => {
+        if (!page?.before) {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: page1Manut, next: "m31" } };
+        }
+        return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: page2Manut, next: null } };
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Manut scrolled off page 1", knownIds: ["cht-1/m1"] },
+      });
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      expect(readCompanionDraft(mScope)).toBeNull();
+      mv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not overwrite newer completed exchanges with a stale page-1 snapshot when deferred page-2 unconfirmed recovery resolves (ManutThread & CloudChatPage)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      // 1. ManutThread: page 2 is deferred while a newer send completes; resolving page 2 clears unconfirmed without erasing the newer exchange.
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      const page1Manut: TestMessage[] = Array.from({ length: 30 }, (_, idx) => ({
+        id: `m${31 + idx}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `History manut ${31 + idx}`,
+        at: iso(NOW + idx * 100),
+      }));
+      let resolveManutPage2!: (ans: WebAnswer) => void;
+      const { api: mApi, streams: mStreams } = makeStreamingApi();
+      mApi.thread = vi.fn(async (_shop, _id, page) => {
+        if (!page?.before) {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: page1Manut, next: "m31" } };
+        }
+        return new Promise<WebAnswer>((resolve) => {
+          resolveManutPage2 = resolve;
+        });
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Original manut on page 2", knownIds: ["cht-1/m1"] },
+      });
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+
+      // Trigger 30s second read -> reads page 1 (no match), then pauses awaiting deferred page 2.
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(typeof resolveManutPage2).toBe("function");
+
+      // While page 2 is still in flight, complete a different send cleanly (`m61` continues `m60`).
+      const mBox = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.change(mBox, { target: { value: "Newer send B" } });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      await act(async () => {
+        mStreams[0]!.finish({
+          kind: "stream_done",
+          frame: {
+            type: "done",
+            outcome: "done",
+            committed: true,
+            model: "alpha-4",
+            thread: { id: "cht-1", segment: 1 },
+            message: { id: "m61", from: "owner", text: "Newer send B", at: iso(NOW + 40_000) },
+            answer: { id: "m62", from: "buddy", text: "Newer answer B", at: iso(NOW + 40_100), model: "alpha-4" },
+            costSatang: 0,
+          },
+        });
+        await flush();
+      });
+      expect(screen.getByText("Newer send B")).toBeTruthy();
+      expect(screen.getByText("Newer answer B")).toBeTruthy();
+
+      // Now deferred page 2 resolves confirming the original send -> clears unconfirmed, MUST NOT wipe Newer send B / Newer answer B!
+      await act(async () => {
+        resolveManutPage2({
+          status: 200,
+          body: {
+            thread: { id: "cht-1", segment: 1 },
+            messages: [
+              { id: "m1", from: "buddy", text: "Pre-send manut", at: iso(NOW - 60_000) },
+              { id: "m2", from: "owner", text: "Original manut on page 2", at: iso(NOW - 10_000) },
+              { id: "m3", from: "buddy", text: "Original answer", at: iso(NOW - 9_000) },
+            ],
+            next: null,
+          },
+        });
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)).toBeNull();
+      expect(screen.getByText("Newer send B")).toBeTruthy();
+      expect(screen.getByText("Newer answer B")).toBeTruthy();
+      mv.unmount();
+
+      // 2. CloudChatPage: page 2 is deferred while a newer send completes; resolving page 2 clears unconfirmed without erasing the newer exchange.
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-stale-p1` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      const page1Cloud = Array.from({ length: 50 }, (_, idx) => ({
+        id: `p1-${idx + 1}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `History cloud ${idx + 1}`,
+        at: iso(NOW + idx * 100),
+      }));
+      let resolveCloudPage2!: (reply: CloudReply) => void;
+      let resolveCloudSend!: (reply: CloudStreamReply) => void;
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-stale-p1") {
+            if (!r.query?.before) {
+              return { status: 200, body: { thread: { id: "cht-stale-p1" }, messages: page1Cloud, next: "p1-1" } };
+            }
+            return new Promise<CloudReply>((resolve) => {
+              resolveCloudPage2 = resolve;
+            });
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () =>
+          new Promise<CloudStreamReply>((resolve) => {
+            resolveCloudSend = resolve;
+          }),
+      });
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Cloud original on page 2", knownIds: ["p0-1"] },
+      });
+      const cv = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-stale-p1" title="StaleP1" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(typeof resolveCloudPage2).toBe("function");
+
+      // While page 2 is still pending, complete a newer send cleanly.
+      const cBox = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(cBox, { target: { value: "Cloud newer send B" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      await act(async () => {
+        resolveCloudSend({
+          kind: "stream_done",
+          frame: {
+            type: "done",
+            outcome: "done",
+            committed: true,
+            model: "alpha-4",
+            thread: { id: "cht-stale-p1" },
+            message: { id: "c61", from: "owner", text: "Cloud newer send B", at: iso(NOW + 40_000) },
+            answer: { id: "c62", from: "buddy", text: "Cloud newer answer B", at: iso(NOW + 40_100), model: "alpha-4" },
+            costSatang: 0,
+          },
+        });
+        await flush();
+      });
+      expect(screen.getByText("Cloud newer send B")).toBeTruthy();
+      expect(screen.getByText("Cloud newer answer B")).toBeTruthy();
+
+      // Now deferred page 2 resolves confirming the original send -> clears unconfirmed, MUST NOT wipe Cloud newer send B / Cloud newer answer B!
+      await act(async () => {
+        resolveCloudPage2({
+          status: 200,
+          body: {
+            thread: { id: "cht-stale-p1" },
+            messages: [
+              { id: "p0-1", from: "buddy", text: "Pre-send cloud", at: iso(NOW - 60_000) },
+              { id: "p0-2", from: "owner", text: "Cloud original on page 2", at: iso(NOW - 10_000) },
+              { id: "p0-3", from: "buddy", text: "Cloud original answer", at: iso(NOW - 9_000) },
+            ],
+            next: null,
+          },
+        });
+        await flush();
+      });
+      expect(readCompanionDraft(cScope)).toBeNull();
+      expect(screen.getByText("Cloud newer send B")).toBeTruthy();
+      expect(screen.getByText("Cloud newer answer B")).toBeTruthy();
+      cv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("walks older pages when knownIds is empty on a brand-new thread with hasMorePages true so accepted sends on page 2 are not falsely restored", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      // 1. CloudChatPage with knownIds: [] and page 1 full (hasMorePages: true), saved send on page 2.
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-empty-known` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      const page1Cloud = Array.from({ length: 50 }, (_, idx) => ({
+        id: `ek1-${idx + 1}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `Busy newer cloud ${idx + 1}`,
+        at: iso(NOW + idx * 100),
+      }));
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-empty-known") {
+            if (!r.query?.before) {
+              return { status: 200, body: { thread: { id: "cht-empty-known" }, messages: page1Cloud, next: "ek1-1" } };
+            }
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-empty-known" },
+                messages: [
+                  { id: "ek0-1", from: "owner", text: "First message ever", at: iso(NOW - 10_000) },
+                  { id: "ek0-2", from: "buddy", text: "First answer ever", at: iso(NOW - 9_000) },
+                ],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "First message ever", knownIds: [] },
+      });
+      const cv = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-empty-known" title="EmptyKnown" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cv.unmount();
+
+      // 2. ManutThread with knownIds: [] and page 1 full (done: false), saved send on page 2.
+      sessionStorage.clear();
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      const page1Manut: TestMessage[] = Array.from({ length: 30 }, (_, idx) => ({
+        id: `m${31 + idx}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `Busy newer manut ${31 + idx}`,
+        at: iso(NOW + idx * 100),
+      }));
+      const { api: mApi } = makeStreamingApi();
+      mApi.thread = vi.fn(async (_shop, _id, page) => {
+        if (!page?.before) {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: page1Manut, next: "m31" } };
+        }
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cht-1", segment: 1 },
+            messages: [
+              { id: "m1", from: "owner", text: "First manut ever", at: iso(NOW - 10_000) },
+              { id: "m2", from: "buddy", text: "First manut reply", at: iso(NOW - 9_000) },
+            ],
+            next: null,
+          },
+        };
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "First manut ever", knownIds: [] },
+      });
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      expect(readCompanionDraft(mScope)).toBeNull();
+      mv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains unconfirmed in sessionStorage without falsely restoring or looping when 3 bounded pages still cannot prove absence (ManutThread & CloudChatPage)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      // 1. ManutThread: 3 pages all lack both the send and knownIds, with next still non-null on all 3.
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      const makeManutPage = (start: number): TestMessage[] =>
+        Array.from({ length: 30 }, (_, idx) => ({
+          id: `m${start + idx}`,
+          from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+          text: `Flood manut ${start + idx}`,
+          at: iso(NOW + (start + idx) * 100),
+        }));
+      let mThreadReads = 0;
+      const { api: mApi } = makeStreamingApi();
+      mApi.thread = vi.fn(async (_shop, _id, page) => {
+        mThreadReads += 1;
+        if (!page?.before) {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: makeManutPage(91), next: "m91" } };
+        }
+        if (page.before === "m91") {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: makeManutPage(61), next: "m61" } };
+        }
+        return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: makeManutPage(31), next: "m31" } };
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Beyond 3 pages manut", knownIds: ["cht-1/m1"] },
+      });
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      // Must retain unconfirmed in sessionStorage AND leave composer empty.
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Beyond 3 pages manut", knownIds: ["cht-1/m1"] },
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+
+      // Must NOT re-arm runaway polling timers or online/focus retry loops.
+      const mReadsAfterScan = mThreadReads;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(mThreadReads).toBe(mReadsAfterScan);
+      mv.unmount();
+
+      // 2. CloudChatPage: 3 pages all lack both the send and knownIds, with next still non-null on all 3.
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-beyond-3` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      const makeCloudPage = (prefix: string) =>
+        Array.from({ length: 50 }, (_, idx) => ({
+          id: `${prefix}-${idx + 1}`,
+          from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+          text: `Flood cloud ${prefix} ${idx + 1}`,
+          at: iso(NOW + idx * 100),
+        }));
+      let cThreadReads = 0;
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-beyond-3") {
+            cThreadReads += 1;
+            const before = r.query?.before;
+            if (!before) {
+              return { status: 200, body: { thread: { id: "cht-beyond-3" }, messages: makeCloudPage("p3"), next: "p3-1" } };
+            }
+            if (before === "p3-1") {
+              return { status: 200, body: { thread: { id: "cht-beyond-3" }, messages: makeCloudPage("p2"), next: "p2-1" } };
+            }
+            return { status: 200, body: { thread: { id: "cht-beyond-3" }, messages: makeCloudPage("p1"), next: "p1-1" } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Beyond 3 pages cloud", knownIds: ["p0-1"] },
+      });
+      const cv = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-beyond-3" title="Beyond3" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(cScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Beyond 3 pages cloud", knownIds: ["p0-1"] },
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+
+      const cReadsAfterScan = cThreadReads;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(cThreadReads).toBe(cReadsAfterScan);
+      cv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves both messages on two consecutive offline dropped sends in CloudChatPage without restoring accepted sends on ordinary reconnect or when already displayed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+
+      // 1. Two consecutive offline dropped sends (A then B) -> reconnect with neither saved -> BOTH A and B preserved, zero auto-send!
+      const scope1 = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-double-drop` };
+      let offline1 = false;
+      let streamCalls1 = 0;
+      const client1 = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-double-drop") {
+            if (offline1) return { error: "offline" };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-double-drop" },
+                messages: [{ id: "dd0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => {
+          streamCalls1 += 1;
+          return { error: "offline" };
+        },
+      });
+      const v1 = render(
+        <CloudChatPage client={client1} workspace={WS_A} thread="cht-double-drop" title="DoubleDrop" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+
+      // Phone goes offline: send A -> drops; send B -> drops.
+      offline1 = true;
+      const box1 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(box1, { target: { value: "Offline first question A" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      fireEvent.change(box1, { target: { value: "Offline second question B" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(streamCalls1).toBe(2);
+
+      // Phone comes back online with neither A nor B saved on the server; after B's 30s check, BOTH A and B are preserved!
+      offline1 = false;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        await flush();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(streamCalls1).toBe(2);
+      expect(box1.value).toBe("Offline first question A");
+      expect(screen.getByText("Offline second question B")).toBeTruthy();
+      expect(readCompanionDraft(scope1)).toEqual({
+        text: "Offline first question A",
+        paused: [{ text: "Offline second question B" }],
+      });
+      v1.unmount();
+
+      // 2. Ordinary reconnect: single dropped send A that WAS accepted by the server -> NEVER restored into box or paused cards.
+      sessionStorage.clear();
+      const scope2 = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-single-ok` };
+      let offline2 = false;
+      let saved2 = false;
+      const client2 = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-single-ok") {
+            if (offline2) return { error: "offline" };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-single-ok" },
+                messages: saved2
+                  ? [
+                      { id: "so0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+                      { id: "so1", from: "owner", text: "Accepted single A", at: iso(NOW) },
+                      { id: "so2", from: "buddy", text: "Answer for single A", at: iso(NOW + 50) },
+                    ]
+                  : [{ id: "so0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => ({ error: "offline" }),
+      });
+      const v2 = render(
+        <CloudChatPage client={client2} workspace={WS_A} thread="cht-single-ok" title="SingleOk" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      offline2 = true;
+      const box2 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(box2, { target: { value: "Accepted single A" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      offline2 = false;
+      saved2 = true;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        await flush();
+      });
+      expect(screen.getByText("Answer for single A")).toBeTruthy();
+      expect(box2.value).toBe("");
+      expect(screen.queryByTestId("cloud-chat-paused")).toBeNull();
+      expect(readCompanionDraft(scope2)).toBeNull();
+      v2.unmount();
+
+      // 3. When A is ALREADY present in displayed messages before B fails, promoting B MUST NOT restore A into box or paused cards.
+      sessionStorage.clear();
+      const scope3 = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-already-shown` };
+      let serverHasA3 = false;
+      let streamNum3 = 0;
+      let stopStreamCallbacks3: CloudStreamRequest | null = null;
+      let resolveStopStream3!: (reply: CloudStreamReply) => void;
+      const client3 = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-already-shown") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-already-shown" },
+                messages: serverHasA3
+                  ? [
+                      { id: "as0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+                      { id: "as1", from: "owner", text: "Already displayed A", at: iso(NOW - 10_000) },
+                      { id: "as2", from: "buddy", text: "Displayed reply A", at: iso(NOW - 9_000) },
+                    ]
+                  : [{ id: "as0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          if (r.path === "/v1/web/chat/stop") return { status: 200, body: { delivered: true } };
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async (req) => {
+          streamNum3 += 1;
+          if (streamNum3 === 1) {
+            stopStreamCallbacks3 = req;
+            return new Promise<CloudStreamReply>((resolve) => {
+              resolveStopStream3 = resolve;
+            });
+          }
+          return { error: "offline" };
+        },
+      });
+      writeCompanionDraft(scope3, {
+        text: "",
+        unconfirmed: { text: "Already displayed A", knownIds: ["as0"] },
+      });
+      const v3 = render(
+        <CloudChatPage client={client3} workspace={WS_A} thread="cht-already-shown" title="AlreadyShown" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+
+      // Start a turn, receive a delta, stop it uncommitted, then click Continue so `reconcile` loads `as1` ("Already displayed A") into displayed messages while `reloadUnconfirmedRef` still holds A.
+      const box3 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(box3, { target: { value: "Stop turn X" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      await act(async () => {
+        stopStreamCallbacks3?.onStart?.({ type: "start", requestId: "req-stop-x", model: "alpha-4", seenAt: iso(NOW) });
+        stopStreamCallbacks3?.onDelta?.("Partial X");
+        await flush();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("phone-stop"));
+        resolveStopStream3({ kind: "stream_aborted" });
+        await flush();
+      });
+      serverHasA3 = true;
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("cloud-chat-continue"));
+        await flush();
+      });
+      expect(screen.getByText("Already displayed A")).toBeTruthy();
+
+      // Now send B offline -> B fails/drops -> A is ALREADY displayed, so A MUST NOT be restored into composer or paused cards!
+      fireEvent.change(box3, { target: { value: "Second offline B" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(box3.value).toBe("");
+      expect(screen.queryByTestId("cloud-chat-paused")).toBeNull();
+      expect(readCompanionDraft(scope3)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Second offline B" },
+      });
+      v3.unmount();
+
+      // 4. Buffered mode: two consecutive unknown sends (A then B) preserve A as paused card while B stays in unconfirmed (without leaking B into storage.text).
+      sessionStorage.clear();
+      const scope4 = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-double` };
+      let bufOffline = false;
+      const client4 = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-buf-double") {
+            if (bufOffline) return { error: "offline" };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-buf-double" },
+                messages: [{ id: "bd0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          if (r.path === "/v1/web/chat/messages") return { status: 503, body: { error: "chat_unavailable" } };
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+      });
+      const v4 = render(
+        <CloudChatPage client={client4} workspace={WS_A} thread="cht-buf-double" title="BufDouble" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      bufOffline = true;
+      const box4 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(box4, { target: { value: "Buffered first A" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      fireEvent.change(box4, { target: { value: "Buffered second B" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(readCompanionDraft(scope4)).toEqual({
+        text: "",
+        paused: [{ text: "Buffered first A" }],
+        unconfirmed: { text: "Buffered second B", knownIds: ["bd0"] },
+      });
+      v4.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops unconfirmed matching at the pre-send knownIds boundary so older identical or file-only messages never drop an unsent message (unit, ManutThread.putOlder, CloudChatPage.earlier)", async () => {
+    // 1. Unit checks: identical text or file-only message BEFORE a knownId must NOT match; identical text AFTER knownId still matches.
+    expect(
+      hasSavedUnconfirmedSend(
+        [
+          { id: "m1", from: "owner", text: "OK" },
+          { id: "m2", from: "buddy", text: "Got it" },
+        ],
+        { text: "OK", knownIds: ["m2"] },
+      ),
+    ).toBe(false);
+    expect(
+      hasSavedUnconfirmedSend(
+        [
+          { id: "m1", from: "owner", text: "", file: { name: "old.png" } },
+          { id: "m2", from: "buddy", text: "Saved old file" },
+        ],
+        { text: "", hadFile: true, knownIds: ["m2"] },
+      ),
+    ).toBe(false);
+    expect(
+      hasSavedUnconfirmedSend(
+        [
+          { id: "m1", from: "owner", text: "OK" },
+          { id: "m2", from: "buddy", text: "Got it" },
+          { id: "m3", from: "owner", text: "OK" },
+        ],
+        { text: "OK", knownIds: ["m2"] },
+      ),
+    ).toBe(true);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      // 2. ManutThread: older page loaded via Show earlier messages (`putOlder`) holds an earlier "OK" before knownId `cht-1/m60`.
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      const page1Manut: TestMessage[] = Array.from({ length: 30 }, (_, idx) => ({
+        id: `m${31 + idx}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `Recent manut ${31 + idx}`,
+        at: iso(NOW - (30 - idx) * 1000),
+      }));
+      const olderManut: TestMessage[] = [
+        { id: "m1", from: "owner", text: "OK", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Old reply", at: iso(NOW - 119_000) },
+      ];
+      const { api: mApi } = makeStreamingApi();
+      mApi.thread = vi.fn(async (_shop, _id, page) => {
+        if (!page?.before) {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: page1Manut, next: "m31" } };
+        }
+        return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: olderManut, next: null } };
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "OK", knownIds: ["cht-1/m60"] },
+      });
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+
+      // Load older page containing pre-boundary "OK" -> MUST NOT falsely drop `unconfirmed`!
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("companion-earlier"));
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "OK", knownIds: ["cht-1/m60"] },
+      });
+      // At 30s, the unsent "OK" is restored into the composer box instead of lost.
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("OK");
+      mv.unmount();
+
+      // 3. CloudChatPage: older page loaded via Show earlier messages (`earlier`) holds an earlier "OK" before knownId `c2`.
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-boundary` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-boundary") {
+            if (!r.query?.before) {
+              return {
+                status: 200,
+                body: {
+                  thread: { id: "cht-boundary" },
+                  messages: [{ id: "c2", from: "buddy", text: "Latest reply", at: iso(NOW - 10_000) }],
+                  next: "c2",
+                },
+              };
+            }
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-boundary" },
+                messages: [{ id: "c1", from: "owner", text: "OK", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "OK", knownIds: ["c2"] },
+      });
+      const cv = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-boundary" title="Boundary" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("cloud-earlier"));
+        await flush();
+      });
+      expect(readCompanionDraft(cScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "OK", knownIds: ["c2"] },
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("OK");
+      cv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

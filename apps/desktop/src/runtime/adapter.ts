@@ -73,6 +73,9 @@ export interface RuntimeAdapter {
   /** Every event, whatever its name. */
   onAny(handler: (ev: BridgeEvent) => void): () => void;
   onStatus(handler: (s: RuntimeStatus) => void): () => void;
+  /** Process-local opaque identifier for the signed-in account (null when signed out, or null on runtimes without
+   *  accounts). Required on every RuntimeAdapter so wrappers cannot silently drop it. Never PII or a token. */
+  account: (() => string | null) | null;
 }
 
 export const ALL_CAPABILITIES: RuntimeCapabilities = { elsewhere: true, automations: true, plugins: true, restart: true, accounts: true, models: true, rename: true, memberChats: true, threadFiles: false, chatJobs: false };

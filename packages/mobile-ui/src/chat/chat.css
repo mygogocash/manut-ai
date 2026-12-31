@@ -544,8 +544,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 12px;
+  column-gap: 8px;
+  row-gap: 6px;
+  padding: 12px 8px 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--rad-lg);
   background: var(--soft);
@@ -578,6 +579,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  margin-block: -6px;
 }
 .pc-queued-btn {
   display: inline-flex;
