@@ -1447,4 +1447,105 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
     expect(onOpenFresh).toHaveBeenCalledTimes(1);
     expect(onOpenFresh).toHaveBeenCalledWith("Clean launch summary.", false);
   });
+
+  it("aborts own-key Make shorter without calling ownKeyChat if sign-out occurs while ownKeyConnections is pending", async () => {
+    vi.spyOn(runtime, "runtimeKind").mockReturnValue("mock");
+    setAiChoice({ runtime: "own", provider: "gemini" });
+    const chunk = "a".repeat(30_000);
+    act(() => {
+      store.dispatch({ type: "bots", bots: [makeBot("buddy", "gemini")] });
+      store.dispatch({
+        type: "chat.opened",
+        bot: "buddy",
+        res: {
+          session_id: "s-buddy",
+          messages: [userRow("u1", chunk, 1), botRow("a1", chunk, 2)],
+          running: false,
+          model: "gemini-2.5-flash",
+          provider: "gemini",
+          reasoning: "",
+        },
+        now: NOW,
+      });
+    });
+
+    let resolveConns!: (rows: Array<{
+      id: string;
+      provider: string;
+      label: string;
+      freeTier: boolean;
+      keyTier: "paid";
+      addedAt: string;
+      limit: { mode: "follow_key" };
+      tryout: null;
+      kept: boolean;
+    }>) => void;
+    const ownKeyConnections = vi.fn(
+      () =>
+        new Promise<Array<{
+          id: string;
+          provider: string;
+          label: string;
+          freeTier: boolean;
+          keyTier: "paid";
+          addedAt: string;
+          limit: { mode: "follow_key" };
+          tryout: null;
+          kept: boolean;
+        }>>((resolve) => {
+          resolveConns = resolve;
+        }),
+    );
+    const ownKeyChat = vi.fn(async (_p: string, _s: string, _m: readonly { text: string }[], onEvent: (ev: KeyEvent) => void) => {
+      onEvent({ event: "delta", text: "Should never send" });
+      onEvent({ event: "done" });
+      return 1;
+    });
+    const fakeHost: Partial<OwnKeyHost> = {
+      ownKeyChat,
+      ownKeyStop: vi.fn(async () => {}),
+      ownKeyConnections,
+    };
+
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey="buddy"
+          bot={makeBot("buddy", "gemini")}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          onOpenFreshWithSummary={vi.fn(async () => "fresh-signout")}
+          ownKeyHost={() => fakeHost as OwnKeyHost}
+        />,
+      ),
+    );
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click());
+    await flushMicrotasks();
+    expect(ownKeyConnections).toHaveBeenCalledTimes(1);
+
+    // Sign-out occurs while LongChatBar stays mounted behind Settings and ownKeyConnections is still pending.
+    raiseDraftGen();
+    await act(async () => {
+      resolveConns([
+        {
+          id: "gemini",
+          provider: "gemini",
+          label: "Gemini",
+          freeTier: false,
+          keyTier: "paid",
+          addedAt: "2026-12-01",
+          limit: { mode: "follow_key" },
+          tryout: null,
+          kept: true,
+        },
+      ]);
+      await flushMicrotasks();
+    });
+
+    expect(ownKeyChat).not.toHaveBeenCalled();
+  });
 });

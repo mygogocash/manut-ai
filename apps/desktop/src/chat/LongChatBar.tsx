@@ -309,11 +309,11 @@ export function LongChatBar({
     if (mayBeGemini) {
       if (!host.ownKeyConnections) throw new Error("keychain");
       const conns = await host.ownKeyConnections();
-      if (run.cancelled) return;
+      if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
       activeConn = conns.find((c) => c.id === provider) ?? conns.find((c) => c.provider === provider && c.kept);
     } else if (host.ownKeyConnections) {
       const conns = await host.ownKeyConnections().catch(() => null);
-      if (run.cancelled) return;
+      if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
       activeConn = conns?.find((c) => c.id === provider) ?? conns?.find((c) => c.provider === provider && c.kept);
     }
 
@@ -336,7 +336,7 @@ export function LongChatBar({
       if (kinds.length > 0) {
         run.stop = () => clearFreeGeminiPii(chatKey);
         const allowed = await askFreeGeminiPii(chatKey, kinds);
-        if (run.cancelled) return;
+        if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
         if (!allowed) {
           setStatus({ kind: "info", text: t("bai.pii.cancelled") });
           return;
