@@ -829,7 +829,8 @@ export function hasSavedUnconfirmedSend(
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i]!;
     const msgId = msg.key ?? msg.id ?? "";
-    if (msg.from !== "owner" || (msgId !== "" && known.has(msgId))) continue;
+    if (msgId !== "" && known.has(msgId)) return false;
+    if (msg.from !== "owner") continue;
     const msgTrimmed = msg.text.trim();
     if (trimmedExpected !== "" && (msgTrimmed === trimmedExpected || msgTrimmed === maskedExpected)) {
       return true;

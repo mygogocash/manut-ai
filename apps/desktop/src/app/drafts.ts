@@ -50,8 +50,8 @@ export function draftRev(key: string, shop?: string): number {
 
 /** Moves unsent composer text, its draft revision, prefix lineage, left-out mark, and unsent file words from `fromKey`
  *  to `toKey` within `shop` (used when `resync()` rekeys a prepared chat to its durable or recreated id so typed words
- *  and pending-send revision provenance are never lost). When `opts.foldUnsent` is set, folds moved unsent file words
- *  into `toKey`'s live draft via `wordsBack` and clears `unsent` on `toKey` so the words show immediately and never duplicate. */
+ *  and pending-send revision provenance are never lost). When `opts.foldUnsent` is set, folds `fromKey`'s unsent file
+ *  words into `toKey`'s live draft via `wordsBack` without deleting `toKey`'s own existing unsent entries. */
 export function moveDraft(fromKey: string, toKey: string, shop?: string, opts?: { foldUnsent?: boolean }): void {
   if (fromKey === toKey) return;
   const fromSlot = slotOf(fromKey, shop);
@@ -105,7 +105,6 @@ export function moveDraft(fromKey: string, toKey: string, shop?: string, opts?: 
           if (wasLeftOut || cut) leftOut.add(toSlot);
         }
       }
-      unsent.delete(toSlot);
     } else {
       const mine = unsent.get(toSlot) ?? new Map<string, string>();
       for (const [owner, words] of fromUnsent) {

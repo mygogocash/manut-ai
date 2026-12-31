@@ -4,7 +4,7 @@
 // or signing in to a DIFFERENT workspace MUST drop all waiting messages immediately and never leak them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDraftShop } from "../../app/draftScope";
-import { clearDrafts, draftRev, getDraft, setDraft, setUnsentWords, unsentWordsOf } from "../../app/drafts";
+import { clearDrafts, draftRev, getDraft, moveDraft, setDraft, setUnsentWords, unsentWordsOf } from "../../app/drafts";
 import { resetDurableThreads } from "../../app/durableThreads";
 import { setLang, t } from "../../i18n";
 import { withBuddyReach } from "../../jobs/buddyReachBridge";
@@ -12,6 +12,7 @@ import type { BridgeEvent } from "../../lib/protocol";
 import { createStore, type BridgeLike } from "../../state/store";
 import type { OutFile } from "../../state/types";
 import { canRemove, type ThreadRow } from "../../threads/types";
+import { OpError } from "../opError";
 import { CHAT_MESSAGES_PATH } from "./chat";
 import { CHAT_JOBS_PATH } from "./chatAsk";
 import { HttpHost, HttpRuntime } from "./index";
@@ -1374,5 +1375,60 @@ describe("unexpected session expiry with two waiting messages", () => {
     await tick(32);
 
     expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual(["Wait across second expiry"]);
+  });
+
+  it("transient offline failure on thread.create during post-expiry resync keeps held messages and retries cleanly on next reconnect", async () => {
+    const { api, host, rt, session, store } = await setupConnectedStore();
+
+    const p1 = await store.actions.newThread("buddy", true);
+    expect(p1).toBeTruthy();
+    api.on("GET", `/v1/chat/threads/${p1}`, { status: 404, json: { error: "thread_not_found" } });
+
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+    await store.actions.threadSend("buddy", p1!, "Survive offline create");
+    await tick(6);
+
+    // Fail the first thread.create transiently with `offline`, then allow the next reconnect's thread.create to succeed.
+    let failedOnce = false;
+    const origRequest = rt.request.bind(rt);
+    vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (String(op) === "thread.create" && !failedOnce) {
+        failedOnce = true;
+        return Promise.reject(new OpError("offline", "Offline"));
+      }
+      return origRequest(op as never, params as never);
+    });
+
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(20);
+    expect(failedOnce).toBe(true);
+    expect(posts(api)).toHaveLength(0);
+
+    // Next reconnect recovers cleanly: rekeyPreparedAfterExpiry stayed set, held message was not dropped, and it drains now!
+    api.on("GET", "/v1/shops", { status: 503, json: { error: "unavailable" } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await tick(8);
+    expect(host.link).toBe("unavailable");
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await tick(32);
+
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual(["Survive offline create"]);
+  });
+
+  it("moveDraft with foldUnsent folds source unsent file words into live draft without deleting destination's existing unsent words", () => {
+    const fromKey = "fold:buddy:chat-new-src";
+    const toKey = "fold:buddy:cht-dest";
+    setUnsentWords(fromKey, ["Source file words"], "box-src", SHOP_A.id);
+    setUnsentWords(toKey, ["Existing destination file words"], "box-dest", SHOP_A.id);
+
+    moveDraft(fromKey, toKey, SHOP_A.id, { foldUnsent: true });
+
+    expect(getDraft(toKey, SHOP_A.id)).toBe("Source file words");
+    expect(unsentWordsOf(fromKey, SHOP_A.id)).toBe("");
+    expect(unsentWordsOf(toKey, SHOP_A.id)).toBe("Existing destination file words");
   });
 });

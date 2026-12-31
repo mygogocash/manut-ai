@@ -1799,6 +1799,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       flushing.delete(fromKey);
     };
     const threadsToOpen: { bot: string; session: string; prior?: ThreadRow }[] = [];
+    let hadTransientCreateFailure = false;
     for (const entry of threadKeysToReload) {
       const listedHasSession = (state.threads[entry.bot] ?? []).some((r) => r.thread === entry.session);
       const durable = durableThreadId(state.shops.current, entry.bot, entry.session);
@@ -1844,8 +1845,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning },
             now: now(),
           });
-        } catch {
+        } catch (e) {
           if (aborted()) return;
+          const definitive =
+            isBridgeError(e) &&
+            (e.code === "not_found" ||
+              e.code === "thread_not_found" ||
+              e.code === "forbidden" ||
+              e.code === "owner_only" ||
+              e.code === "bad_request");
+          if (!definitive) {
+            hadTransientCreateFailure = true;
+            continue;
+          }
           dropChatHeld(entry.key);
           goneThreads.add(entry.key);
           dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
@@ -1857,7 +1869,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     }
     if (aborted()) return;
-    if (afterExpiry) rekeyPreparedAfterExpiry = false;
+    if (afterExpiry && !hadTransientCreateFailure) rekeyPreparedAfterExpiry = false;
     const reopenThread = async (t: { bot: string; session: string; prior?: ThreadRow }) => {
       const movesAtOpen = shopMoves;
       const shopAtOpen = state.shops.current;

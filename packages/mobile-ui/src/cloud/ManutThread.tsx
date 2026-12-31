@@ -1752,7 +1752,8 @@ function Thread({
       return { ...page, messages: merged, live: current.live };
     };
     commitPager(mergeOlder);
-    if (reloadUnconfirmedRef.current !== null && hasSavedUnconfirmedSend(page.messages, reloadUnconfirmedRef.current)) {
+    const loaded = pagerNow.current?.messages ?? page.messages;
+    if (reloadUnconfirmedRef.current !== null && hasSavedUnconfirmedSend(loaded, reloadUnconfirmedRef.current)) {
       const pendingKey = reloadUnconfirmedPendingKeyRef.current;
       dropReloadUnconfirmed(true);
       if (pendingKey !== null) {
