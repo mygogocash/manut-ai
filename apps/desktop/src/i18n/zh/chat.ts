@@ -101,6 +101,8 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.long.shorten": "精简一下",
   "chat.long.shortenTip": "使用 1 次付费 AI 调用来总结此聊天并打开新聊天。仅在你点击时运行。",
   "chat.long.shortenNote": "会使用 1 次付费 AI 调用来总结当前聊天并打开新聊天，原聊天保持不变。",
+  "chat.long.shortenTipConnected": "使用 1 次付费 AI 调用在辅助摘要聊天中总结此聊天并打开新聊天。辅助摘要聊天会留在聊天列表中，可像其他聊天一样删除。仅在你点击时运行。",
+  "chat.long.shortenNoteConnected": "会使用 1 次付费 AI 调用来总结当前聊天并打开新聊天。辅助摘要聊天会留在聊天列表中，可像其他聊天一样删除，原聊天保持不变。",
   "chat.long.shortenSystem": "请用通俗简洁的语言总结这段聊天，方便在新聊天中接着聊。保留关键决定、重要事实和待办事项，不要编造内容。",
   "chat.long.shortenPrompt": "请简短总结这段聊天，方便我在新聊天中继续。保留关键决定、重要事实和未完成的事项。",
   "chat.long.shortening": "正在精简总结…",

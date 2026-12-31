@@ -24,6 +24,7 @@ import {
 } from "../runtime/ownKey";
 import { getHost } from "../sessions/host";
 import { getStore, selectTimeline, useStore } from "../state/store";
+import { maskChatTitle } from "../threads/title";
 import type { ThreadRow } from "../threads/types";
 import { threadKey } from "../threads/types";
 import { Icon } from "../ui/icons";
@@ -407,10 +408,11 @@ export function LongChatBar({
     }
     const store = getStore();
     if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
-    // Always run summarization on an isolated background thread (`away: true`) so the original Connected chat is NEVER
-    // mutated, `chatKey` never switches prematurely (preventing self-cancellation), Stop interrupts the active server
-    // turn, and a 401 expiry never re-holds the synthetic summarize prompt into any queue.
-    const scratchThread = await store.actions.newThread(BUDDY, true);
+    // Always run summarization on an isolated background thread (`away: true`) named clearly as a summary helper chat so
+    // the original Connected chat is NEVER mutated, `chatKey` never switches prematurely (preventing self-cancellation),
+    // Stop interrupts the active server turn, and a 401 expiry never re-holds the synthetic summarize prompt.
+    const helperTitle = maskChatTitle(t("chat.long.summaryChip", { title: sourceTitle }));
+    const scratchThread = await store.actions.newThread(BUDDY, true, helperTitle || undefined);
     if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) {
       if (scratchThread) void store.actions.removeThread(BUDDY, scratchThread).catch(() => undefined);
       return;
@@ -562,7 +564,7 @@ export function LongChatBar({
                 type="button"
                 className="lc-act primary"
                 disabled={Boolean(shortenWhy)}
-                title={shortenWhy || t("chat.long.shortenTip")}
+                title={shortenWhy || t(connectedActive ? "chat.long.shortenTipConnected" : "chat.long.shortenTip")}
                 aria-describedby={shortenWhy ? shortenWhyId : undefined}
                 onClick={() => void handleMakeShorter()}
                 data-testid="long-chat-shorten"
@@ -570,7 +572,7 @@ export function LongChatBar({
                 {t("chat.long.shorten")}
               </button>
               <span className="lc-note" data-testid="long-chat-shorten-note">
-                {t("chat.long.shortenNote")}
+                {t(connectedActive ? "chat.long.shortenNoteConnected" : "chat.long.shortenNote")}
               </span>
               {shortenWhy && (
                 <span id={shortenWhyId} className="k-vh">

@@ -9,7 +9,7 @@ import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
-import { UNCONFIRMED } from "../runtime/opError";
+import { isUnsentError, UNCONFIRMED } from "../runtime/opError";
 import { workspaceNameOf } from "../runtime/workspace";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
@@ -501,8 +501,8 @@ export interface Actions {
   /** Re-read a bot's threads (`thread.list`). */
   loadThreads(bot: string): Promise<void>;
   /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). `away`: made and listed, but
-   *  not opened, so the person stays where they are (Home's Cmd+Enter). */
-  newThread(bot: string, away?: boolean): Promise<string | null>;
+   *  not opened, so the person stays where they are (Home's Cmd+Enter). `title`: optional starting title for a helper chat. */
+  newThread(bot: string, away?: boolean, title?: string): Promise<string | null>;
   /** `./chat <text>` (or `./thread <text>`): a new thread under `bot`, opened, with `first` sent as its first message (it names the
    *  thread); an empty `first` is the same as newThread. Nothing goes to the bot's main chat. `away`: the thread is not
    *  opened (Home's Cmd+Enter). `files`: attached first, so a file that cannot be sends nothing and makes no thread.
@@ -1106,8 +1106,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (id && !flushing.has(bot) && !(p && shopLeft(p.shop))) void sendHeld(bot, id);
     }
   };
-  /** What went wrong with a send that failed with `e`, as its row and whoever sent it are told. */
-  const wrongWith = (e: unknown): NonNullable<Refusal> => ({ error: errText(e), ...(isBridgeError(e) && e.code === UNCONFIRMED ? { unsure: true as const } : {}) });
+  /** What went wrong with a send that failed with `e`, as its row and whoever sent it are told. A mid-POST `signed_out`
+   *  that is NOT proven unsent (`!isUnsentError(e)`) may already have been taken by the server, so mark it `unsure`. */
+  const wrongWith = (e: unknown): NonNullable<Refusal> => ({
+    error: errText(e),
+    ...(isBridgeError(e) && (e.code === UNCONFIRMED || (e.code === "signed_out" && !isUnsentError(e)))
+      ? { unsure: true as const }
+      : {}),
+  });
   const sendHeld = async (bot: string, id: string) => {
     const p = held.get(id);
     const mine = { handed: false };
@@ -1190,12 +1196,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         sentOk(bot, id, sent);
         idleLater(bot, id);
       } catch (e) {
-        // Unexpected session expiry (401 before server execution): re-hold at the FRONT of the queue so FIFO order is
-        // never reversed on a 2nd 401 during replay; fail closed whenever expiredScope identity is unverified.
+        // Re-hold ONLY errors explicitly proven unsent before server execution (`isUnsentError(e)`: pre-POST abort or
+        // direct 401 on the POST itself). Never re-hold a `signed_out` thrown after a POST left and may have succeeded.
         const scope = verifiedExpiredScope();
         if (
           isBridgeError(e) &&
           e.code === "signed_out" &&
+          isUnsentError(e) &&
           scope !== null &&
           p.account === scope.account &&
           p.shop === scope.shop &&
@@ -1314,13 +1321,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       sentOk(key, id, await guardedSend(message));
       return null;
     } catch (e) {
-      // Unexpected session expiry (401 before server execution): hold in original FIFO order ONLY when a verified
-      // non-null (account, shop) expiredScope matches the originating send; fail closed otherwise.
+      // Re-hold ONLY errors explicitly proven unsent before server execution (`isUnsentError(e)`: pre-POST abort or
+      // direct 401 on the first write). Never re-hold a `signed_out` after a POST left and may have been billed/started.
       const scope = verifiedExpiredScope();
       if (
         rehold &&
         isBridgeError(e) &&
         e.code === "signed_out" &&
+        isUnsentError(e) &&
         scope !== null &&
         account === scope.account &&
         (!atShop || atShop === scope.shop) &&
@@ -1756,24 +1764,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       .filter((t): t is { key: string; bot: string; session: string } => Boolean(t.session) && names.has(t.bot));
     const threaded = [...new Set([...Object.keys(state.threads).filter((n) => names.has(n)), ...threadKeysToReload.map((t) => t.bot)])];
     // Reload thread lists first so Connected repopulates its conversation map before thread.open reads each thread.
-    const threadListOk = new Set<string>();
-    await Promise.allSettled(
-      threaded.map(async (b) => {
-        if (await loadThreadsChecked(b)) threadListOk.add(b);
-      }),
-    );
+    // Never treat absence from `thread.list` as deletion (a 5xx/timeout on the list route looks like `[]`): only a
+    // direct `404 thread_not_found` from `loadThread` proves a saved chat was deleted and drops its held messages.
+    await Promise.allSettled(threaded.map(loadThreads));
     if (aborted()) return;
     const threadsToOpen: { bot: string; session: string }[] = [];
     for (const entry of threadKeysToReload) {
       const durable = durableThreadId(state.shops.current, entry.bot, entry.session);
       if (durable && durable !== entry.session) {
-        if (threadListOk.has(entry.bot) && !(state.threads[entry.bot] ?? []).some((r) => r.thread === durable)) {
-          // Server thread was deleted while expired: fail-closed drop all waiting messages on it.
-          dropChatHeld(entry.key);
-          goneThreads.add(entry.key);
-          dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
-          continue;
-        }
         const nextKey = threadRoute(entry.bot, durable);
         for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
         dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: durable });
@@ -1813,11 +1811,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           goneThreads.add(entry.key);
           dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
         }
-      } else if (threadListOk.has(entry.bot) && !(state.threads[entry.bot] ?? []).some((r) => r.thread === entry.session)) {
-        // Durable server thread was deleted while expired: fail-closed drop all waiting messages on it.
-        dropChatHeld(entry.key);
-        goneThreads.add(entry.key);
-        dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
       } else {
         threadsToOpen.push({ bot: entry.bot, session: entry.session });
       }
@@ -2122,7 +2115,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     });
     return key;
   };
-  const loadThreadsChecked = async (bot: string): Promise<boolean> => {
+  const loadThreads = async (bot: string) => {
     try {
       const r = await threadReq("thread.list", { bot });
       dispatch({ type: "threads", bot, threads: r.threads });
@@ -2132,14 +2125,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         threadRoute(bot, row.thread);
       }
-      return true;
     } catch {
       /* an offline bot, or a bridge without threads: the bot row shows none */
-      return false;
     }
-  };
-  const loadThreads = async (bot: string): Promise<void> => {
-    await loadThreadsChecked(bot);
   };
   /** Reads the lists of the online members but `first`, and ends the sidebar's quiet bars (`threadsLoading`) with them, not with the
    *  slower reads that go beside them (the members' chats, the profiles outside the list): the bars stand in for the lists alone. */
@@ -2162,9 +2150,31 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (goneThreads.has(key)) return false;
       missingThreads.delete(key);
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
-      // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
+      // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there.
+      // If `thread.list` transiently failed (e.g. 503 during resync) so the row is absent from `state.threads[bot]`,
+      // restore the confirmed-alive row here so the sidebar and queue flush both see it as present.
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
-      if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
+      if (row && res.cwd && res.cwd !== row.cwd) {
+        dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
+      } else if (!row && !state.hiddenThreads?.[key]) {
+        const lastTs = res.messages.length ? res.messages[res.messages.length - 1].ts : now() / 1000;
+        const firstTs = res.messages.length ? res.messages[0].ts : lastTs;
+        dispatch({
+          type: "thread.upsert",
+          bot,
+          row: {
+            thread: res.thread,
+            title: res.title,
+            cwd: res.cwd,
+            started_at: firstTs,
+            last: lastTs,
+            running: res.running,
+            needs: false,
+            message_count: res.messages.length,
+            kind: "chat",
+          },
+        });
+      }
     } catch (e) {
       if (shopChangedSince(movesAtSend, shopAtSend)) return true;
       if (goneThreads.has(key)) return false;
@@ -2187,13 +2197,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  the answer rejects instead, outside the failure's catch, so the box that sent it says why and no banner is put up in the other workspace.
    *  A failure that came because the workspace moved is said as that move. It is the store's `newThread`, which `newThreadWith` calls through
    *  `actions` with its scope, as the store calls itself; a scope is looked at before the request too, since a caller may have waited. */
-  const makeThread = async (bot: string, away = false, scope?: SendScope): Promise<string | null> => {
+  const makeThread = async (bot: string, away = false, title?: string, scope?: SendScope): Promise<string | null> => {
     scope?.look();
     let made: ThreadOps["thread.create"]["result"];
     try {
       const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
       scope?.wrote();
-      made = await threadReq("thread.create", { bot, key });
+      made = await threadReq("thread.create", { bot, key, ...(title ? { title } : {}) });
     } catch (e) {
       scope?.look();
       fail(e);
@@ -3394,7 +3404,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // Through `actions`, as the store calls itself, so whatever stands in for `newThread` there (the browser tests hold it open, or make it
       // fail, e2e/home-box.spec.ts) makes this thread too. The scope goes with it, and is looked at once it answers, whatever answered.
       const createThread: typeof makeThread = actions.newThread;
-      const thread = await createThread(bot, away, scope);
+      const thread = await createThread(bot, away, undefined, scope);
       scope.look();
       if (!thread) return null;
       // What was picked before the thread existed is set before its first message goes, so that message is answered as picked. `agent.set`

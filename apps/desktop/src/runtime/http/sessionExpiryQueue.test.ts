@@ -8,6 +8,7 @@ import { resetDurableThreads } from "../../app/durableThreads";
 import { setLang } from "../../i18n";
 import { createStore, type BridgeLike } from "../../state/store";
 import { CHAT_MESSAGES_PATH } from "./chat";
+import { CHAT_JOBS_PATH } from "./chatAsk";
 import { HttpHost, HttpRuntime } from "./index";
 import { ApiSession } from "./session";
 import {
@@ -508,5 +509,254 @@ describe("unexpected session expiry with two waiting messages", () => {
     await tick(20);
     // Only the initial 401 attempt happened; zero replay posts after re-sign-in.
     expect(posts(api)).toHaveLength(1);
+  });
+
+  it("C1: never sends a duplicate billed POST when session expires mid-POST and the server answers 200 (direct send)", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    // Hold the chat POST open while it is already in flight on the server.
+    const holdPost = api.hold("POST", CHAT_MESSAGES_PATH);
+    const sendP = store.actions.send("Billed once on direct send");
+    await tick(4);
+    expect(posts(api)).toHaveLength(1);
+
+    // A background read observes session expiry while the 10-30s reply POST is still open.
+    await expireSessionUnexpectedly(api, session);
+    await tick(6);
+
+    // The in-flight POST answers 200 with question and answer already saved on the server.
+    holdPost.release();
+    await sendP;
+    await tick(8);
+
+    // Same person signs back in: MUST NOT send a second duplicate POST!
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(24);
+
+    const matching = posts(api).filter(([, b]) => (b as { text: string }).text === "Billed once on direct send");
+    expect(matching).toHaveLength(1);
+    expect(store.getState().chats.buddy.queue ?? []).toEqual([]);
+  });
+
+  it("C4: stillTheirs pre-POST abort behind an in-flight POST still re-holds and delivers the unsent message while never duplicating the in-flight one", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    const holdPost = api.hold("POST", CHAT_MESSAGES_PATH);
+    const p1 = store.actions.send("In-flight already sent");
+    const p2 = store.actions.send("Waiting in inTurn before POST");
+    await tick(4);
+    // Only p1 reached the server; p2 is waiting in BuddyChat.inTurn before its POST ever left.
+    expect(posts(api)).toHaveLength(1);
+
+    await expireSessionUnexpectedly(api, session);
+    await tick(6);
+    holdPost.release();
+    await Promise.all([p1, p2]);
+    await tick(8);
+
+    // p1 was NOT re-held (mid-POST expiry); p2 WAS re-held (stillTheirs pre-POST abort).
+    expect(store.getState().chats.buddy.queue).toHaveLength(1);
+
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(24);
+
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual([
+      "In-flight already sent",
+      "Waiting in inTurn before POST",
+    ]);
+    expect(store.getState().chats.buddy.queue ?? []).toEqual([]);
+  });
+
+  it("C2: never sends a duplicate billed POST when session expires mid-POST during sendHeld replay and the server answers 200", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    // Expiry #1 -> queue a waiting message.
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+    await store.actions.send("Billed once on sendHeld");
+    await tick(4);
+    expect(store.getState().chats.buddy.queue).toHaveLength(1);
+
+    // Re-sign-in #1 starts sendHeld; hold its POST open.
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    const holdPost = api.hold("POST", CHAT_MESSAGES_PATH);
+    await session.signIn("identity-token", "nonce");
+    await tick(12);
+    expect(posts(api)).toHaveLength(1);
+
+    // Expiry #2 hits while sendHeld's POST is in flight, then the POST answers 200.
+    await expireSessionUnexpectedly(api, session);
+    await tick(6);
+    holdPost.release();
+    await tick(8);
+
+    // Re-sign-in #2 as the same person: MUST NOT send a second duplicate POST!
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(3, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(24);
+
+    const matching = posts(api).filter(([, b]) => (b as { text: string }).text === "Billed once on sendHeld");
+    expect(matching).toHaveLength(1);
+    expect(store.getState().chats.buddy.queue ?? []).toEqual([]);
+  });
+
+  it("C3: never starts a duplicate team job when session expires while asked() POST /v1/chat/jobs is in flight and answers 200", async () => {
+    const { api, shops, session, store } = await setupConnectedStore();
+    shops.chatJobs = () => ({ kind: "post", member: "pim" });
+
+    // Hold POST /v1/chat/jobs open while it is in flight.
+    const holdJob = api.hold("POST", CHAT_JOBS_PATH);
+    const sendP = store.actions.send("Write a post about the rainy day sale", undefined, true);
+    await tick(4);
+    expect(api.to("POST", CHAT_JOBS_PATH)).toHaveLength(1);
+
+    // Session expires while the job-start POST is in flight, then server answers 200 (job started).
+    await expireSessionUnexpectedly(api, session);
+    await tick(6);
+    holdJob.release();
+    await sendP;
+    await tick(8);
+
+    // Same person signs back in: MUST NOT send a second /v1/chat/jobs POST or start a 2nd job!
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(24);
+
+    expect(api.to("POST", CHAT_JOBS_PATH)).toHaveLength(1);
+    expect(shops.work[SHOP_A.id].tasks).toHaveLength(1);
+    expect(store.getState().chats.buddy.queue ?? []).toEqual([]);
+  });
+
+  it("D1: wrong email code after expiry keeps waiting messages, reply chips, and draft intact, then right code delivers both in FIFO order", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+
+    // Preserve waiting messages, reply chip, and ui.draft across a wrong email code.
+    await store.actions.send("Email retry 1");
+    await store.actions.send("Email retry 2");
+    store.actions.setReplyTo({ session_id: "s-line-1", source: "line", place: "Customer Line", kind: "thread" }, "buddy");
+    store.dispatch({ type: "ui.draft", bot: "buddy", text: "Half typed note" });
+    await tick(6);
+    expect(store.getState().chats.buddy.queue).toHaveLength(2);
+    expect(store.getState().replyTo.buddy?.place).toBe("Customer Line");
+    expect(store.getState().ui.draft?.text).toBe("Half typed note");
+
+    // Enter a wrong 6-digit email code: MUST NOT dispatch drafts.cleared!
+    api.on("POST", "/v1/auth/exchange", { status: 401, json: { error: "wrong_code", triesLeft: 4 } });
+    const wrong = await session.signInWithCode("owner@shop.test", "000000");
+    expect(wrong).toEqual({ kind: "wrong_code", triesLeft: 4 });
+    await tick(10);
+
+    expect(store.getState().chats.buddy.queue).toHaveLength(2);
+    expect(store.getState().replyTo.buddy?.place).toBe("Customer Line");
+    expect(store.getState().ui.draft?.text).toBe("Half typed note");
+
+    // Now enter the right email code for the SAME person: both waiting messages deliver in FIFO order!
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    const ok = await session.signInWithCode("owner@shop.test", "123456");
+    expect(ok.kind).toBe("signed_in");
+    await tick(24);
+
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual([
+      "Email retry 1",
+      "Email retry 2",
+    ]);
+    expect(store.getState().chats.buddy.queue ?? []).toEqual([]);
+  });
+
+  it("D2: 503 from /v1/auth/exchange after expiry keeps waiting messages intact, then retry delivers both in FIFO order", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+    await store.actions.send("Exchange 503 first");
+    await store.actions.send("Exchange 503 second");
+    await tick(6);
+    expect(store.getState().chats.buddy.queue).toHaveLength(2);
+
+    // First exchange fails with 503 unavailable: MUST NOT drop waiting messages!
+    api.on("POST", "/v1/auth/exchange", { status: 503, json: { error: "unavailable" } });
+    const failed = await session.signIn("identity-token", "nonce");
+    expect(failed).toEqual({ kind: "signed_out", failure: "unavailable" });
+    await tick(10);
+    expect(store.getState().chats.buddy.queue).toHaveLength(2);
+
+    // Subsequent sign-in by the SAME person delivers both waiting messages in strict FIFO order.
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(24);
+
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual([
+      "Exchange 503 first",
+      "Exchange 503 second",
+    ]);
+    expect(store.getState().chats.buddy.queue ?? []).toEqual([]);
+  });
+
+  it("D3: after a failed sign-in attempt keeps waiting messages intact, a DIFFERENT person signing in still gets nothing", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+    await store.actions.send("Person A after wrong code 1");
+    await store.actions.send("Person A after wrong code 2");
+    await tick(6);
+
+    // Failed code attempt must NOT wipe queue prematurely...
+    api.on("POST", "/v1/auth/exchange", { status: 401, json: { error: "wrong_code", triesLeft: 4 } });
+    await session.signInWithCode("owner@shop.test", "000000");
+    await tick(10);
+    expect(store.getState().chats.buddy.queue).toHaveLength(2);
+
+    // ...and then a DIFFERENT person signing in (even owning SHOP_A) MUST drop them fail-closed!
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    await session.signIn("identity-token", "nonce");
+    await tick(24);
+
+    expect(posts(api)).toEqual([]);
+    expect(store.getState().chats.buddy?.queue ?? []).toEqual([]);
+  });
+
+  it("E1: saved chat with waiting message survives a 503 on GET /v1/chat/threads during re-sign-in and delivers cleanly", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    // Create a saved durable chat with 1 confirmed message.
+    const made = await store.actions.newThreadWith("buddy", "Saved opener");
+    expect(made).not.toBeNull();
+    await tick(12);
+    const threadId = made!.thread;
+    expect(posts(api)).toHaveLength(1);
+
+    // Unexpected expiry while viewing that saved chat; queue 1 waiting message.
+    await expireSessionUnexpectedly(api, session);
+    await tick(10);
+    await store.actions.threadSend("buddy", threadId, "Waiting across list 503");
+    await tick(6);
+    expect(posts(api)).toHaveLength(1);
+
+    // Same person signs back in while GET /v1/chat/threads answers 503 once!
+    // Only 404 thread_not_found on the chat itself proves deletion, never a failed list read.
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("GET", "/v1/chat/threads", { status: 503, json: { error: "unavailable" } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(28);
+
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual([
+      "Saved opener",
+      "Waiting across list 503",
+    ]);
   });
 });

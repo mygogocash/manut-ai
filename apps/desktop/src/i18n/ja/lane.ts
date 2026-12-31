@@ -552,9 +552,9 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.preview.crashTitle": "プレビューがクラッシュしました",
   "lane.preview.crashBody": "このプレビューページはクラッシュしたか、読み込めませんでした。再読み込みでやり直すか、「修正を試す」で原因を確認してください。",
   "lane.preview.crashBlank": "このプレビューページは読み込み後に真っ白になりました。再読み込みでやり直すか、「修正を試す」で原因を確認してください。",
-  "lane.preview.crashExited": "プレビューサーバーが予期せず停止しました。再読み込みでもう一度起動するか、「修正を試す」で原因を確認してください。",
+  "lane.preview.crashExited": "プレビューサーバーが予期せず停止しました。「もう一度開始」で再起動するか、「修正を試す」で原因を確認してください。",
   "lane.preview.crashDraftsSaved": "入力途中のフォーム内容は再読み込み後に復元されます。",
   "lane.owner.previewCrashTitle": "プレビューがクラッシュしました",
   "lane.owner.previewCrashBody": "プレビューページがクラッシュしたか、真っ白になりました。再読み込みしてもう一度試すか、Kit に確認を頼んでください。",
-  "lane.owner.previewCrashExited": "プレビューが予期せず停止しました。再読み込みしてもう一度起動するか、Kit に確認を頼んでください。",
+  "lane.owner.previewCrashExited": "プレビューが予期せず停止しました。「もう一度試す」で再起動するか、Kit に確認を頼んでください。",
 };

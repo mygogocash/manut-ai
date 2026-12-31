@@ -532,6 +532,8 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
       expect(t("chat.long.startClean"), lang).toBeTruthy();
       expect(t("chat.long.shortenTip"), lang).toMatch(paidChecks[lang]);
       expect(t("chat.long.shortenNote"), lang).toMatch(paidChecks[lang]);
+      expect(t("chat.long.shortenTipConnected"), lang).toMatch(paidChecks[lang]);
+      expect(t("chat.long.shortenNoteConnected"), lang).toMatch(paidChecks[lang]);
       expect(host.querySelector('[data-testid="long-chat-shorten-note"]')!.textContent ?? "", lang).toMatch(paidChecks[lang]);
     }
   });
@@ -749,13 +751,16 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
     });
 
     expect(sendAwaySpy).not.toHaveBeenCalled();
-    expect(newThreadSpy).toHaveBeenCalledWith("buddy", true);
+    expect(newThreadSpy).toHaveBeenCalledWith("buddy", true, "Summary of Original chat");
     expect(threadSendSpy).toHaveBeenCalledTimes(1);
     expect(threadSendSpy.mock.calls[0][1]).toBe("scratch-1");
     expect(threadSendSpy.mock.calls[0][1]).not.toBe("t-orig");
     expect(threadSendSpy.mock.calls[0][5]).toEqual({ noRehold: true });
     expect(onOpenFresh).toHaveBeenCalledWith("Ship Friday summary.");
     expect(store.getState().chats[origKey].items).toHaveLength(2);
+    // Connected shorten note discloses both the paid AI call and that the helper summary chat stays removable in the chat list.
+    expect(t("chat.long.shortenNoteConnected")).toContain("helper summary chat");
+    expect(t("chat.long.shortenNoteConnected")).toContain("remove");
 
     // 2. Stop during Connected summarize MUST call threadInterrupt on the scratch thread and leave original untouched.
     let resolvePendingSend!: (v: { error: string } | null) => void;

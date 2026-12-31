@@ -102,6 +102,8 @@ export const chat = {
   "chat.long.shorten": "Make shorter",
   "chat.long.shortenTip": "Uses 1 paid AI call to summarize this chat into a fresh chat. Runs only when you click.",
   "chat.long.shortenNote": "Uses 1 paid AI call to summarize this chat into a fresh chat. Your original chat stays untouched.",
+  "chat.long.shortenTipConnected": "Uses 1 paid AI call in a helper summary chat that stays in your chat list (you can remove it like any chat). Runs only when you click.",
+  "chat.long.shortenNoteConnected": "Uses 1 paid AI call to summarize this chat into a fresh chat. The helper summary chat stays in your chat list and can be removed like any chat, and your original chat stays untouched.",
   "chat.long.shortenSystem": "Summarize this chat clearly and concisely in plain language so the person can continue in a fresh chat. Include key decisions, open questions, and exact facts without inventing anything.",
   "chat.long.shortenPrompt": "Summarize this chat briefly so I can continue in a fresh chat. Keep key decisions, facts, and open tasks.",
   "chat.long.shortening": "Making a shorter summary…",

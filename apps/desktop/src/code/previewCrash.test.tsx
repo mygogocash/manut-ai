@@ -328,6 +328,9 @@ describe("crashed preview banners, Reload, Try fixing, and sandbox preservation"
       }
       expect(t("lane.preview.crashTitle"), lang).toBeTruthy();
       expect(t("lane.preview.crashBody"), lang).toBeTruthy();
+      // Server-exited copy names the exact real button shown in each language (Start again / Try again).
+      expect(t("lane.preview.crashExited"), lang).toContain(t("lane.preview.startAgain"));
+      expect(t("lane.owner.previewCrashExited"), lang).toContain(t("lane.owner.previewTryAgain"));
     }
   });
 });

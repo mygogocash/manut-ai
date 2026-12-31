@@ -428,6 +428,7 @@ export class HttpHost {
   /** Show older's requests on their way, by the shop whose list they read ("" for the signed-in tenant's own), so a second press
    *  while one is on its way is answered by it. */
   private readonly pressing = new Map<string, Promise<{ older: OlderState }>>();
+  private lastSessionKind: SignInState["kind"] | null = null;
 
   constructor(opts: HostOptions) {
     this.session = opts.session;
@@ -493,6 +494,7 @@ export class HttpHost {
     // A look at the disk that was on its way when the host last stopped can end after the stop and leave its answer here;
     // by now the person may have signed out and deleted what it found, so a start never trusts an earlier look.
     this.onDisk = null;
+    this.lastSessionKind = this.session.state.kind;
     this.offSession = this.session.subscribe((s) => this.onSession(s));
     this.offLang = onLangChange(() => this.onLangChange());
     void this.cycle();
@@ -507,6 +509,7 @@ export class HttpHost {
     this.offSession = null;
     this.offLang?.();
     this.offLang = null;
+    this.lastSessionKind = null;
     this.snapshot = null;
     this.onDisk = null;
     this.closings.clear();
@@ -531,6 +534,8 @@ export class HttpHost {
 
   /** Signing in starts the reading; signing out, or the API ending the session, stops it and forgets the shop. */
   private onSession(s: SignInState): void {
+    const prevKind = this.lastSessionKind;
+    this.lastSessionKind = s.kind;
     if (!this.running) return;
     if (s.kind === "signed_in") {
       if (this.link !== "open") void this.cycle();
@@ -549,10 +554,20 @@ export class HttpHost {
       this.departed = [];
       this.firstAsked = false;
       this.show("signed_out", NO_CACHE);
-      // The shops listed were the session's: the account row and the switcher stop naming them (a deleted account's shop
-      // above all, item 124). Distinguish unexpected expiry from deliberate sign-out so the store drops waiting messages
-      // immediately on manual sign-out while allowing verified same-person + same-workspace recovery on expiry.
-      this.emit({ event: "shops.update", bot: TEAM, signedOut: s.kind === "signed_out" && s.ended === "expired" ? "expired" : "manual" });
+      // A failed sign-in attempt (wrong email code, 5xx/offline /v1/auth/exchange, or invalid input) transitions
+      // `signing_in -> signed_out` (or `invalid_identity`) and is NOT a deliberate sign-out: do not emit
+      // `signedOut: "manual"` or wipe waiting messages, reply chips, and drafts preserved across an expiry.
+      const failedSignIn =
+        s.kind === "signed_out" &&
+        s.ended !== "expired" &&
+        (prevKind === "signing_in" || s.failure === "invalid_identity");
+      const signedOut =
+        s.kind === "signed_out" && s.ended === "expired"
+          ? ("expired" as const)
+          : failedSignIn
+            ? undefined
+            : ("manual" as const);
+      this.emit({ event: "shops.update", bot: TEAM, ...(signedOut ? { signedOut } : {}) });
     }
   }
 
