@@ -9,14 +9,12 @@
 // otherwise the view says why and keeps Open in browser. `LanePreviewView` takes everything it shows as props and uses no hooks,
 // so a test can draw it; LanePane.tsx reads the store (previewStore.ts) and hands it over.
 import { Button } from "@manut/ui-kit";
-import type { RefObject } from "react";
 import { listText, t, type Key } from "../i18n";
 import { previewDisplayRun, type PreviewRecord } from "./previewStore";
 import { framePlan, type FrameHere, type NoFrame } from "./previewFrame";
 import { isLive, lastLines, NONE_WORDS, whyWords } from "./previewRun";
 import { maskSecrets, revealHidden } from "../lib/secrets";
 import { PageFrame, type DesignPanel } from "./designFrame";
-import type { PreviewCrashReason } from "./previewCrash";
 
 export interface LanePreviewProps {
   /** The lane's own folder, or null when the session works in the developer's own folder (no Start there). */
@@ -33,11 +31,6 @@ export interface LanePreviewProps {
   reloads: number;
   onReload: () => void;
   design?: DesignPanel;
-  frameCrash?: PreviewCrashReason | null;
-  onFrameCrash?: (reason: PreviewCrashReason | null) => void;
-  frameRef?: RefObject<HTMLIFrameElement | null>;
-  onFrameLoad?: (iframe: HTMLIFrameElement) => void;
-  draftsPreserved?: boolean;
 }
 
 // the frame and the Design panel are one component for both windows (designFrame.tsx); it is still read from here as it was
@@ -96,11 +89,6 @@ export function LanePreviewView({
   reloads,
   onReload,
   design,
-  frameCrash,
-  onFrameCrash,
-  frameRef,
-  onFrameLoad,
-  draftsPreserved = false,
 }: LanePreviewProps) {
   if (!dir) {
     return (
@@ -225,9 +213,9 @@ export function LanePreviewView({
         {run.phase === "ended" && (
           <>
             <div className="lp-state lp-result err" role="status" data-testid="lane-preview-state">
-              {run.code === null ? t("lane.preview.endedSignal") : t("lane.preview.ended", { code: run.code })}
+              {`${run.code === null ? t("lane.preview.endedSignal") : t("lane.preview.ended", { code: run.code })} ${t("lane.preview.crashExited")}`}
             </div>
-            <div className="lp-crash-inline" role="alert" data-testid="lane-preview-crash-banner" data-crash="exited">
+            <div className="lp-crash-inline" data-testid="lane-preview-crash-banner" data-crash="exited">
               <p className="lp-crash-title">{t("lane.preview.crashTitle")}</p>
               <p className="mut">{t("lane.preview.crashExited")}</p>
             </div>
@@ -244,20 +232,7 @@ export function LanePreviewView({
           </>
         )}
       </div>
-      {frame && "src" in frame && (
-        <PageFrame
-          src={frame.src}
-          reloads={reloads}
-          here={here}
-          design={design}
-          onReload={onReload}
-          frameCrash={frameCrash}
-          onFrameCrash={onFrameCrash}
-          frameRef={frameRef}
-          onFrameLoad={onFrameLoad}
-          draftsPreserved={draftsPreserved}
-        />
-      )}
+      {frame && "src" in frame && <PageFrame src={frame.src} reloads={reloads} here={here} design={design} />}
       {samples.length > 0 && (live || ready) && (
         <p className="mut lp-samples" data-testid="lane-preview-samples">
           {t("lane.preview.samples", { names: listText(samples) })}

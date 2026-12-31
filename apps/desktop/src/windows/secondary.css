@@ -419,28 +419,9 @@
   border-radius: var(--rad-sm);
 }
 .second-pane .lp-page {
-  position: relative;
   display: flex;
   min-height: 320px;
   overflow: hidden;
-}
-.second-pane .lp-crash-banner {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 8px;
-  padding: 20px;
-  background: var(--bg);
-  color: var(--ink);
-  overflow-y: auto;
-}
-.second-pane .lp-crash-title {
-  margin: 0;
-  font-weight: 600;
-  color: var(--danger);
 }
 .second-pane .lp-frame {
   flex: 1 1 auto;

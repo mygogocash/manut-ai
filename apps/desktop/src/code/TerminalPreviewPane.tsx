@@ -9,11 +9,6 @@ import { useLanePorts } from "../running/ports";
 import type { SessionRec } from "../sessions/agents";
 import { isLaneChat } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
-import {
-  captureAccessibleFormDrafts,
-  restoreAccessibleFormDrafts,
-  type PreviewCrashReason,
-} from "./previewCrash";
 import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
 import { usePreviewVault, vaultCheck } from "./previewVault";
 import { runSamples } from "./runSamples";
@@ -157,26 +152,9 @@ export function TerminalPreviewPane({
   useLanePorts(true);
   const [asked, setAsked] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
-  const [frameCrash, setFrameCrash] = useState<PreviewCrashReason | null>(null);
-  const [draftsPreserved, setDraftsPreserved] = useState(false);
-  const savedDraftsRef = useRef<Record<string, string> | null>(null);
-  const frameElRef = useRef<HTMLIFrameElement | null>(null);
   const here = useMemo(() => frameHere(), []);
   const record = usePreviewRecord(previewKey);
-  const displayed = previewDisplayRun(record);
   const live = isLive(record.run);
-  useEffect(() => {
-    setFrameCrash(null);
-    setDraftsPreserved(false);
-    savedDraftsRef.current = null;
-  }, [previewKey, record.run.since]);
-  useEffect(() => {
-    if (displayed.phase !== "running") {
-      setFrameCrash(null);
-      setDraftsPreserved(false);
-      savedDraftsRef.current = null;
-    }
-  }, [displayed.phase]);
   // Read the lane's folder when the pane mounts or becomes idle. The read carries this effect's own abort signal, so closing the
   // pane drops only this display read: a Start's read and the refresh an adoption started are not the pane's to cancel.
   useEffect(() => {
@@ -203,33 +181,13 @@ export function TerminalPreviewPane({
     onStart: () => {
       // Not `all`: it holds names the displayed project's `.env.example` listed, which may have changed since. Start reads the
       // folder again and adds the names its fresh `.env.example` holds, as Start from Chat view does.
-      setFrameCrash(null);
       if (laneDir) void startPreview(previewKey, laneDir, chatNeeds, vaultCheck(vault));
     },
     onStop: () => void stopPreview(previewKey),
     onOpen: () => void openPreview(previewKey),
     here,
     reloads,
-    onReload: () => {
-      const drafts = captureAccessibleFormDrafts(frameElRef.current);
-      if (drafts) {
-        savedDraftsRef.current = drafts;
-        setDraftsPreserved(true);
-      }
-      setFrameCrash(null);
-      setReloads((n) => n + 1);
-    },
-    frameCrash,
-    onFrameCrash: setFrameCrash,
-    frameRef: frameElRef,
-    onFrameLoad: (iframe) => {
-      if (savedDraftsRef.current) {
-        restoreAccessibleFormDrafts(iframe, savedDraftsRef.current);
-        savedDraftsRef.current = null;
-        setDraftsPreserved(false);
-      }
-    },
-    draftsPreserved,
+    onReload: () => setReloads((n) => n + 1),
   };
   return (
     <TerminalPreviewPaneView

@@ -48,6 +48,59 @@ export function draftRev(key: string, shop?: string): number {
   return revs.get(slotOf(key, shop)) ?? 0;
 }
 
+/** Moves unsent composer text, its draft revision, prefix lineage, left-out mark, and unsent file words from `fromKey`
+ *  to `toKey` within `shop` (used when `resync()` rekeys a prepared chat to its durable or recreated id so typed words
+ *  and pending-send revision provenance are never lost). */
+export function moveDraft(fromKey: string, toKey: string, shop?: string): void {
+  if (fromKey === toKey) return;
+  const fromSlot = slotOf(fromKey, shop);
+  const toSlot = slotOf(toKey, shop);
+  if (fromSlot === toSlot) return;
+  let changed = false;
+  if (drafts.has(fromSlot)) {
+    const fromText = drafts.get(fromSlot) ?? "";
+    const fromRev = revs.get(fromSlot);
+    const fromLineage = lineage.get(fromSlot);
+    const fromLeftOut = leftOut.delete(fromSlot);
+    drafts.delete(fromSlot);
+    revs.delete(fromSlot);
+    lineage.delete(fromSlot);
+    const existing = drafts.get(toSlot);
+    if (existing) {
+      const joined = `${existing}\n\n${fromText}`;
+      const kept = cutDraft(joined);
+      drafts.set(toSlot, kept);
+      const nextRev = ++revSeq;
+      revs.set(toSlot, nextRev);
+      lineage.set(toSlot, new Map([[nextRev, kept]]));
+      if (fromLeftOut || kept !== joined) leftOut.add(toSlot);
+    } else if (fromText) {
+      drafts.set(toSlot, fromText);
+      if (fromRev !== undefined) {
+        revs.set(toSlot, fromRev);
+        lineage.set(toSlot, fromLineage ? new Map(fromLineage) : new Map([[fromRev, fromText]]));
+      } else {
+        const nextRev = ++revSeq;
+        revs.set(toSlot, nextRev);
+        lineage.set(toSlot, new Map([[nextRev, fromText]]));
+      }
+      if (fromLeftOut) leftOut.add(toSlot);
+    }
+    changed = true;
+  }
+  const fromUnsent = unsent.get(fromSlot);
+  if (fromUnsent) {
+    unsent.delete(fromSlot);
+    const mine = unsent.get(toSlot) ?? new Map<string, string>();
+    for (const [owner, words] of fromUnsent) {
+      mine.set(owner, mine.has(owner) ? `${mine.get(owner)}\n\n${words}` : words);
+    }
+    unsent.set(toSlot, mine);
+    changed = true;
+  }
+  if (changed) fns.emitSnapshot();
+}
+
 export function setDraft(key: string, text: string, shop?: string): void {
   const slot = slotOf(key, shop);
   const t = cutDraft(text);

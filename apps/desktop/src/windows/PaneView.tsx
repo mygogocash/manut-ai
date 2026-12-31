@@ -1,12 +1,7 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { PageFrame } from "../code/designFrame";
 import { designNoteText, type DesignPick } from "../code/designPick";
 import { usePaneHint } from "../code/paneHint";
-import {
-  captureAccessibleFormDrafts,
-  restoreAccessibleFormDrafts,
-  type PreviewCrashReason,
-} from "../code/previewCrash";
 import { frameHere, framePlan, type FrameHere, type NoFrame } from "../code/previewFrame";
 import { useDesignFrame } from "../code/useDesignFrame";
 import { t, type Key } from "../i18n";
@@ -68,58 +63,27 @@ function ShowMore({ pane }: { pane: PaneActions }) {
 function PreviewFrame({ src, here, scope, onNote }: { src: string; here: FrameHere; scope: string; onNote: (words: string) => boolean }) {
   const [reloads, setReloads] = useState(0);
   const [added, setAdded] = useState(false);
-  const [frameCrash, setFrameCrash] = useState<PreviewCrashReason | null>(null);
-  const [draftsPreserved, setDraftsPreserved] = useState(false);
-  const savedDraftsRef = useRef<Record<string, string> | null>(null);
   const design = useDesignFrame(scope, src, here, String(reloads), (pick: DesignPick, note: string) => {
     const taken = onNote(designNoteText(pick, note));
     if (taken) setAdded(true);
     return taken;
   });
-  useEffect(() => {
-    setFrameCrash(null);
-    setDraftsPreserved(false);
-    savedDraftsRef.current = null;
-  }, [src]);
-  const handleReload = () => {
-    const drafts = captureAccessibleFormDrafts(design.frame.current);
-    if (drafts) {
-      savedDraftsRef.current = drafts;
-      setDraftsPreserved(true);
-    }
-    setAdded(false);
-    setFrameCrash(null);
-    setReloads((n) => n + 1);
-  };
   return (
     <>
       <div className="lp-acts">
         <button
           type="button"
           className="lane-act"
-          onClick={handleReload}
+          onClick={() => {
+            setAdded(false);
+            setReloads((n) => n + 1);
+          }}
           data-testid="second-preview-reload"
         >
           {t("lane.preview.reload")}
         </button>
       </div>
-      <PageFrame
-        src={src}
-        reloads={reloads}
-        here={here}
-        design={{ ...design, onToggle: () => (setAdded(false), design.onToggle()), words: { unsent: "second.designHint", add: "second.designAdd" } }}
-        onReload={handleReload}
-        frameCrash={frameCrash}
-        onFrameCrash={setFrameCrash}
-        onFrameLoad={(iframe) => {
-          if (savedDraftsRef.current) {
-            restoreAccessibleFormDrafts(iframe, savedDraftsRef.current);
-            savedDraftsRef.current = null;
-            setDraftsPreserved(false);
-          }
-        }}
-        draftsPreserved={draftsPreserved}
-      />
+      <PageFrame src={src} reloads={reloads} here={here} design={{ ...design, onToggle: () => (setAdded(false), design.onToggle()), words: { unsent: "second.designHint", add: "second.designAdd" } }} />
       {added && (
         <p className="second-pane-note" role="status" data-testid="second-design-added">
           {t("second.designUnsent")}

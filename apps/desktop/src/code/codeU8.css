@@ -365,7 +365,6 @@
   border-radius: var(--rad-lg);
 }
 
-:root .lp-owner-pane .lp-crash-banner,
 :root .lp-owner-pane .lp-crash-inline {
   border-radius: var(--rad-lg);
   font-size: var(--fs-13-5);

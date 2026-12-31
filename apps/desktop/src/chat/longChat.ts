@@ -18,6 +18,7 @@ import {
 import type { ChatItem } from "../state/store";
 import { firstWords } from "./box/carry";
 import { CONTEXT_MAX, cutTo } from "./box/threadContext";
+import { stripMessageForFreeTier } from "./keyBox/freeGeminiGuard";
 import type { TurnEnd } from "./parts/turnEnd";
 
 /** Show the calm fullness control once a chat reaches 25% of its context window or message limit, keeping empty/short chats uncluttered. */
@@ -301,22 +302,27 @@ function tailByBytes(lines: readonly string[], maxBytes: number): string {
 }
 
 /** Builds a bounded, secret-masked summarization prompt from in-memory chat items.
- *  Secrets are masked across the entire raw transcript BEFORE slicing so multi-line secrets are never split. */
+ *  When `freeTier` is true (free/uncertain-tier Gemini key), strips carried chat context, carried quotes, workspace
+ *  memory, and attached files from each entry BEFORE prepending `User:` / `Manut:` labels (matching `ownKey.ts`) and
+ *  drops entries that become empty after stripping. Secrets are masked across the entire raw transcript BEFORE slicing
+ *  so multi-line secrets are never split. */
 export function buildShortenInput(
   items: readonly ChatItem[],
-  opts: { mode: "own_key" | "connected" },
+  opts: { mode: "own_key" | "connected"; freeTier?: boolean },
 ): ShortenInput | null {
   const rawEntries: string[] = [];
   for (const it of items) {
     if (it.kind === "user") {
       if (it.error || it.held || it.wait || it.id.startsWith("seed-")) continue;
-      const text = it.text.trim();
+      const text = (opts.freeTier ? stripMessageForFreeTier(it.text) : it.text).trim();
       if (!text) continue;
       rawEntries.push(`User: ${text}`);
     } else if (it.kind === "assistant") {
       if (it.id.startsWith("clarify-note-") || it.id.startsWith("seed-") || it.partial === "failed") continue;
-      const text = it.text.trim();
-      if (!text || isOmittedOwnKeyReply(text)) continue;
+      const raw = it.text.trim();
+      if (!raw || isOmittedOwnKeyReply(raw)) continue;
+      const text = (opts.freeTier ? stripMessageForFreeTier(raw) : raw).trim();
+      if (!text) continue;
       rawEntries.push(`Manut: ${text}`);
     }
   }

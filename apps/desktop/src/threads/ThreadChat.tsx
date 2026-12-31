@@ -10,6 +10,7 @@ import { Icon } from "../ui/icons";
 import type { Bot } from "../lib/protocol";
 import { CostLine, WorkspaceModeBadge } from "../chat/parts/Header";
 import { Timeline } from "../chat/parts/Timeline";
+import { answeringOnSend } from "../chat/parts/Typing";
 import { Composer } from "../chat/parts/Composer";
 import { promptsOf } from "../chat/parts/promptHistory";
 import { Avatar } from "../ui";
@@ -174,7 +175,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           bot={bot}
           thread={thread}
           threadRow={row}
-          running={!!chat?.turn}
+          running={!!chat?.turn || (answersOnSend() && answeringOnSend(chat))}
           offline={bot.status === "offline" || away || offline}
           helped={helped}
           onStartClean={bot.host || bot.status === "offline" || away || offline ? undefined : () => void s.newThreadWith(bot.name, "", false)}

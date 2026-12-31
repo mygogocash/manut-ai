@@ -389,7 +389,7 @@ export function previewFrameCases({ layout }: { layout: boolean }): void {
       await expect(page.locator("iframe")).toHaveCount(0);
     });
 
-    test("crashed preview shows an explicit crash explanation banner with Reload and secret-masked Try fixing without weakening sandbox", async ({ page }) => {
+    test("crashed preview server shows an explicit crash explanation with secret-masked Try fixing and restarts cleanly without weakening sandbox", async ({ page }) => {
       const asked = await serve(page);
       await withAppCsp(page);
       const fakeKey = ["sk", "FAKE0000000000000000TEST"].join("-");
@@ -440,16 +440,17 @@ export function previewFrameCases({ layout }: { layout: boolean }): void {
       await previewOf(page);
       await page.getByTestId("lane-preview-start").click();
 
-      // Dev server exits unexpectedly -> explicit crash banner + single Start again action + secret-masked Try fixing
+      // Dev server exits unexpectedly -> single polite live status + visual crash banner + single Start again action + secret-masked Try fixing
       const crashBanner = page.getByTestId("lane-preview-crash-banner");
       await expect(crashBanner).toBeVisible({ timeout: 10_000 });
-      await expect(crashBanner).toHaveAttribute("role", "alert");
+      await expect(crashBanner).not.toHaveAttribute("role", "alert");
       await expect(crashBanner).toContainText("Preview crashed");
+      await expect(page.getByTestId("lane-preview-state")).toContainText("It ended by itself (exit 1).");
+      await expect(page.getByTestId("lane-preview-state")).toContainText("Press Start again to restart it.");
       await expect(page.getByTestId("lane-preview-try-fix")).toBeVisible();
       await expect(page.getByTestId("lane-pane")).not.toContainText(fakeKey);
 
-      // Start again restarts the preview cleanly with sandbox and referrerPolicy intact (no duplicate Reload button in ended state)
-      await expect(page.getByTestId("lane-preview-crash-reload")).toHaveCount(0);
+      // Start again restarts the preview cleanly with sandbox and referrerPolicy intact
       await page.getByTestId("lane-preview-start").click();
       await expect(page.getByTestId("lane-preview-state")).toHaveText(`Running at ${STAND}`, { timeout: 10_000 });
       const el = page.getByTestId("lane-preview-frame");
@@ -457,13 +458,6 @@ export function previewFrameCases({ layout }: { layout: boolean }): void {
       await expect(el).toHaveAttribute("referrerpolicy", "no-referrer");
       await expect(frame(page).getByRole("heading", { name: "New Year gift set" })).toBeVisible();
       expect(asked).toContain("GET /");
-
-      // Frame error event also shows crash banner and Reload recovers
-      await el.dispatchEvent("error");
-      await expect(page.getByTestId("lane-preview-crash-banner")).toBeVisible();
-      await page.getByTestId("lane-preview-crash-reload").click();
-      await expect(page.getByTestId("lane-preview-crash-banner")).toHaveCount(0);
-      await expect(frame(page).getByRole("heading", { name: "New Year gift set" })).toBeVisible();
       await page.getByTestId("lane-preview-stop").click();
     });
   });

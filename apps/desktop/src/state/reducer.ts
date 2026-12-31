@@ -1326,10 +1326,12 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
         chats[a.to] = existing;
       }
       const viewing = state.selectedBot === a.bot && state.ui.thread === a.fromThread;
+      const movedDraft = state.ui.draft?.bot === a.from ? { ...state.ui.draft, bot: a.to } : state.ui.draft;
+      const uiChanged = viewing || movedDraft !== state.ui.draft;
       return {
         ...state,
         chats,
-        ui: viewing ? { ...state.ui, thread: a.toThread } : state.ui,
+        ui: uiChanged ? { ...state.ui, ...(viewing ? { thread: a.toThread } : {}), draft: movedDraft } : state.ui,
       };
     }
     default:

@@ -866,4 +866,231 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
     expect(getCarried("fold:buddy:fresh-leaked")).toHaveLength(0);
     expect(store.getState().chats["fold:buddy:fresh-leaked"]?.items ?? []).toHaveLength(0);
   });
+
+  it("K: free Gemini Make shorter strips carried context and quotes from each entry BEFORE adding labels, and refuses to send when nothing remains", async () => {
+    vi.spyOn(runtime, "runtimeKind").mockReturnValue("mock");
+    setAiChoice({ runtime: "own", provider: "gemini" });
+    const pad = "a".repeat(25_000);
+    const carriedCtx = `${t("carry.ctx.head", { title: "Secret Payroll Chat" })}\nConfidential salary numbers for Q4`;
+    const carriedQuote = `> Private quoted contract clause\n${t("carry.noteLine", { note: "Internal legal remark" })}`;
+    const combinedUserMsg = `${carriedCtx}\n\n${carriedQuote}\n\nSummarize the public roadmap ${pad}`;
+
+    act(() => {
+      store.dispatch({ type: "bots", bots: [makeBot("buddy", "gemini")] });
+      store.dispatch({
+        type: "chat.opened",
+        bot: "buddy",
+        res: {
+          session_id: "s-buddy",
+          messages: [
+            userRow("u1", combinedUserMsg, 1),
+            botRow("a1", `Roadmap notes ${pad}`, 2),
+          ],
+          running: false,
+          model: "gemini-2.5-flash",
+          provider: "gemini",
+          reasoning: "",
+        },
+        now: NOW,
+      });
+    });
+
+    const sentPrompts: string[] = [];
+    const ownKeyChat = vi.fn(async (_provider: string, _system: string, msgs: readonly { text: string }[], onEvent: (ev: KeyEvent) => void) => {
+      sentPrompts.push(msgs.map((m) => m.text).join("\n"));
+      onEvent({ event: "delta", text: "Public roadmap summary" });
+      onEvent({ event: "done" });
+      return 1;
+    });
+    const fakeHost: Partial<OwnKeyHost> = {
+      ownKeyChat,
+      ownKeyStop: vi.fn(async () => {}),
+      ownKeyConnections: vi.fn(async () => [
+        {
+          id: "gemini",
+          provider: "gemini",
+          label: "Gemini Free",
+          freeTier: true,
+          keyTier: "free" as const,
+          addedAt: "2026-12-01",
+          limit: { mode: "follow_key" as const },
+          tryout: null,
+          kept: true,
+        },
+      ]),
+    };
+
+    const onOpenFresh = vi.fn(async () => "fresh-free-1");
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey="buddy"
+          bot={makeBot("buddy", "gemini")}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          onOpenFreshWithSummary={onOpenFresh}
+          ownKeyHost={() => fakeHost as OwnKeyHost}
+        />,
+      ),
+    );
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+
+    // 1. Sent prompt MUST keep the user's own public text and MUST NOT leak carried context or quotes!
+    expect(ownKeyChat).toHaveBeenCalledTimes(1);
+    expect(sentPrompts[0]).toContain("Summarize the public roadmap");
+    expect(sentPrompts[0]).not.toContain("Secret Payroll Chat");
+    expect(sentPrompts[0]).not.toContain("Confidential salary numbers");
+    expect(sentPrompts[0]).not.toContain("Private quoted contract clause");
+    expect(sentPrompts[0]).not.toContain("Internal legal remark");
+
+    // 2. A chat whose messages consist ONLY of carried context and quotes becomes empty after free-tier stripping and sends NOTHING.
+    const onlyCarried = `${t("carry.ctx.head", { title: "Private Doc" })}\n${"b".repeat(45_000)}\n\n> Quoted secret line\n${t("carry.noteLine", { note: "Only quote" })}`;
+    act(() => {
+      store.dispatch({
+        type: "chat.opened",
+        bot: "buddy",
+        res: {
+          session_id: "s-buddy",
+          messages: [
+            userRow("u-only", onlyCarried, 3),
+            botRow("a-only", `${t("carry.ctx.head", { title: "Echo" })}\n${"c".repeat(45_000)}`, 4),
+          ],
+          running: false,
+          model: "gemini-2.5-flash",
+          provider: "gemini",
+          reasoning: "",
+        },
+        now: NOW,
+      });
+    });
+    ownKeyChat.mockClear();
+    onOpenFresh.mockClear();
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey="buddy"
+          bot={makeBot("buddy", "gemini")}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          onOpenFreshWithSummary={onOpenFresh}
+          ownKeyHost={() => fakeHost as OwnKeyHost}
+        />,
+      ),
+    );
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    expect(ownKeyChat).not.toHaveBeenCalled();
+    expect(onOpenFresh).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="long-chat-status"]')?.textContent).toBeTruthy();
+  });
+
+  it("handles cancellation while awaiting newThread, moves focus to toggle before disabling/removing buttons, and speaks honest Connected Stop copy in all 5 locales", async () => {
+    vi.spyOn(runtime, "runtimeKind").mockReturnValue("mock");
+    openLongOwnKeyChat("buddy");
+
+    // 1. Thread #3: cancellation while openFreshChatWithSummary awaits newThread cleans up thread and leaks no carry/note/ui.thread!
+    let resolveNew!: (id: string | null) => void;
+    const newThreadSpy = vi.spyOn(store.actions, "newThread").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveNew = resolve;
+        }),
+    );
+    const removeThreadSpy = vi.spyOn(store.actions, "removeThread").mockResolvedValue(undefined);
+    let stopped = false;
+    const beforeThread = store.getState().ui.thread;
+    const openP = openFreshChatWithSummary("buddy", "Original chat", "Summary text", "t-orig", {
+      gen: draftGen(),
+      shop: shopOf(),
+      isCancelled: () => stopped,
+    });
+    stopped = true;
+    resolveNew("fresh-cancelled");
+    expect(await openP).toBeNull();
+    expect(newThreadSpy).toHaveBeenCalledWith("buddy", true);
+    expect(removeThreadSpy).toHaveBeenCalledWith("buddy", "fresh-cancelled");
+    expect(getCarried("fold:buddy:fresh-cancelled")).toHaveLength(0);
+    expect(store.getState().chats["fold:buddy:fresh-cancelled"]?.items ?? []).toHaveLength(0);
+    expect(store.getState().ui.thread).toBe(beforeThread);
+
+    // 2. Thread #4: focus moves to long-chat-toggle BEFORE disabling Make shorter, removing Stop, and removing Dismiss!
+    setAiChoice({ runtime: "own", provider: "openai" });
+    const hangingHost: Partial<OwnKeyHost> = {
+      ownKeyChat: vi.fn(async () => 42) as OwnKeyHost["ownKeyChat"],
+      ownKeyStop: vi.fn(async () => {}),
+      ownKeyConnections: vi.fn(async () => []),
+    };
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey="buddy"
+          bot={makeBot("buddy", "openai")}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          onOpenFreshWithSummary={vi.fn()}
+          ownKeyHost={() => hangingHost as OwnKeyHost}
+        />,
+      ),
+    );
+    const toggleBtn = host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!;
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => toggleBtn.click());
+    }
+    const shortenBtn = host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!;
+    shortenBtn.focus();
+    expect(document.activeElement).toBe(shortenBtn);
+    await act(async () => {
+      shortenBtn.click();
+      await flushMicrotasks();
+    });
+    expect(shortenBtn.disabled).toBe(true);
+    expect(document.activeElement).toBe(toggleBtn);
+
+    const stopBtn = host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten-stop"]')!;
+    stopBtn.focus();
+    expect(document.activeElement).toBe(stopBtn);
+    await act(async () => {
+      stopBtn.click();
+      await flushMicrotasks();
+    });
+    expect(host.querySelector('[data-testid="long-chat-shorten-stop"]')).toBeNull();
+    expect(document.activeElement).toBe(toggleBtn);
+
+    const dismissBtn = host.querySelector<HTMLButtonElement>(".lc-dismiss")!;
+    dismissBtn.focus();
+    expect(document.activeElement).toBe(dismissBtn);
+    act(() => dismissBtn.click());
+    expect(host.querySelector('[data-testid="long-chat-status"]')).toBeNull();
+    expect(document.activeElement).toBe(toggleBtn);
+
+    // 3. Thread #6: honest Connected Stop notice across all 5 locales (zero Thai particles, zero em-dashes).
+    for (const lang of ["en", "th", "ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const stoppedConnected = t("chat.long.shortenStoppedConnected");
+      expect(stoppedConnected.trim().length, lang).toBeGreaterThan(0);
+      expect(stoppedConnected, lang).not.toContain("\u2014");
+      if (lang === "th") {
+        expect(stoppedConnected).not.toMatch(/(ค่ะ|คะ|ครับ)/);
+        expect(t("chat.long.shortenTipConnected")).not.toMatch(/(ค่ะ|คะ|ครับ)/);
+        expect(t("chat.long.shortenNoteConnected")).not.toMatch(/(ค่ะ|คะ|ครับ)/);
+      }
+    }
+  });
 });

@@ -35,6 +35,7 @@ function loadPracticeRuntime(): Promise<typeof import("./mock")> {
 export class PracticeRuntime implements RuntimeAdapter {
   readonly kind = "mock" as const;
   readonly capabilities = MOCK_CAPABILITIES;
+  readonly account = null;
   status: RuntimeStatus = "closed";
   private inner: RuntimeAdapter | null = null;
   private opening: Promise<void> | null = null;

@@ -14,6 +14,7 @@ export interface ReachHooks {
  *  before the store takes it and `settled` after. `hooks` is read each time, so the cards can be made after the store: until then
  *  nothing is listed, and every request and event is as it was. Every other method is `inner`'s own. */
 export function withBuddyReach(inner: RuntimeAdapter, hooks: () => ReachHooks | null): RuntimeAdapter {
+  const readAccount = inner.account;
   return {
     get kind() {
       return inner.kind;
@@ -24,6 +25,7 @@ export function withBuddyReach(inner: RuntimeAdapter, hooks: () => ReachHooks | 
     get status() {
       return inner.status;
     },
+    account: readAccount ? () => readAccount.call(inner) : null,
     connect: () => inner.connect(),
     close: () => inner.close(),
     request: (op, params) => {

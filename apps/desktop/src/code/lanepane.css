@@ -296,20 +296,7 @@
   min-height: 320px;
   overflow: hidden;
 }
-/* Explicit crash banner overlay drawn inside the preview container when the iframe fails to load or goes blank. */
-.lpane .lp-crash-banner {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 8px;
-  padding: 20px;
-  background: var(--aui-surface);
-  color: var(--ink);
-  overflow-y: auto;
-}
+/* Explicit process-exit crash notice drawn when the preview server stops unexpectedly. */
 .lpane .lp-crash-inline {
   display: flex;
   flex-direction: column;

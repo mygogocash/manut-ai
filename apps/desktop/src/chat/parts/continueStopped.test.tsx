@@ -276,4 +276,51 @@ describe("Timeline Continue wiring, disabled states, and 1/N version flipping", 
     expect(threadContinue!.title).toBe(t("ans.continueOffline"));
     store.dispatch({ type: "chat.forget", bot: "fold:buddy:t-cached" });
   });
+
+  it("moves keyboard focus to the enabled composer BEFORE calling onContinue and hides Continue on older flipped answer versions", () => {
+    const bot = setupStoppedTurn();
+
+    // 1. Thread #8: focused Continue button moves focus to the enabled composer in the pane BEFORE onContinue runs.
+    let activeDuringSend: Element | null = null;
+    const onContinue = vi.fn(() => {
+      activeDuringSend = document.activeElement;
+    });
+    act(() =>
+      root.render(
+        <div className="pane" data-pane="buddy">
+          <Timeline bot={bot} onRegenerate={vi.fn()} onContinue={onContinue} />
+          <textarea data-testid="composer" />
+        </div>,
+      ),
+    );
+    const composer = host.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')!;
+    const continueBtn = host.querySelector<HTMLButtonElement>('[data-testid="bubble-continue"]')!;
+    continueBtn.focus();
+    expect(document.activeElement).toBe(continueBtn);
+    act(() => continueBtn.click());
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(activeDuringSend).toBe(composer);
+    expect(document.activeElement).toBe(composer);
+
+    // 2. Thread #9: with two stopped versions (1/2 and 2/2), Continue shows on 2/2 (latest) and is hidden on 1/2!
+    act(() => {
+      store.dispatch({ type: "local.user", bot: "buddy", id: "u2", text: "Draft a weekly summary", now: NOW + 10_000 });
+      store.dispatch({ type: "event", now: NOW + 11_000, ev: { event: "turn.start", bot: "buddy" } });
+      store.dispatch({ type: "event", now: NOW + 12_000, ev: { event: "delta", bot: "buddy", text: "Second stopped attempt.\nHalf" } });
+      store.dispatch({ type: "event", now: NOW + 13_000, ev: { event: "turn.end", bot: "buddy", outcome: "interrupted" } });
+    });
+    act(() => root.render(<Timeline bot={bot} onRegenerate={vi.fn()} onContinue={vi.fn()} />));
+    expect(host.querySelector('[data-testid="answer-flip-at"]')?.textContent).toBe("2 / 2");
+    expect(host.querySelector('[data-testid="bubble-continue"]')).not.toBeNull();
+
+    // Flip back to version 1 / 2 -> Continue MUST be hidden on older version!
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="answer-flip-prev"]')!.click());
+    expect(host.querySelector('[data-testid="answer-flip-at"]')?.textContent).toBe("1 / 2");
+    expect(host.querySelector('[data-testid="bubble-continue"]')).toBeNull();
+
+    // Flip forward to version 2 / 2 -> Continue appears again!
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="answer-flip-next"]')!.click());
+    expect(host.querySelector('[data-testid="answer-flip-at"]')?.textContent).toBe("2 / 2");
+    expect(host.querySelector('[data-testid="bubble-continue"]')).not.toBeNull();
+  });
 });

@@ -144,7 +144,9 @@ test("one that ends by itself says its exit code and its last lines, with the ke
   await previewOf(page);
   await control(page, { mode: "crash" });
   await page.getByTestId("lane-preview-start").click();
-  await expect(page.getByTestId("lane-preview-state")).toHaveText("It ended by itself (exit 1).");
+  await expect(page.getByTestId("lane-preview-state")).toHaveText(
+    "It ended by itself (exit 1). The preview server stopped unexpectedly. Press Start again to restart it.",
+  );
   const lines = page.getByTestId("lane-preview-lines");
   await expect(lines).toContainText("Error: Cannot find module 'vite'");
   await expect(lines).toContainText("••••");

@@ -411,8 +411,17 @@ function AnswerActions({
           <button
             type="button"
             className="msg-act msg-continue"
-            onClick={() => {
-              if (!continueDisabled) onContinue?.();
+            onClick={(e) => {
+              if (continueDisabled) return;
+              // Move focus to the enabled composer BEFORE sending removes this Continue button.
+              if (document.activeElement === e.currentTarget) {
+                const pane = e.currentTarget.closest("[data-pane]");
+                const composer =
+                  pane?.querySelector<HTMLElement>('[data-testid="composer"]:not(:disabled)') ??
+                  document.querySelector<HTMLElement>('[data-testid="composer"]:not(:disabled)');
+                composer?.focus();
+              }
+              onContinue?.();
             }}
             disabled={Boolean(continueDisabled)}
             title={continueDisabled || t("ans.continueTip")}

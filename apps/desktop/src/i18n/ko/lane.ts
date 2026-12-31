@@ -550,11 +550,7 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.rerunWhy.none": "다시 실행하려면 저장된 테스트 명령을 먼저 고르세요.",
   "lane.rerunWhy.busy": "테스트 재실행을 이미 시작하는 중이에요.",
   "lane.preview.crashTitle": "미리보기가 중단되었어요",
-  "lane.preview.crashBody": "이 미리보기 페이지가 중단되었거나 불러오지 못했어요. 새로고침으로 다시 시도하거나 '고쳐 보기'로 원인을 확인하세요.",
-  "lane.preview.crashBlank": "이 미리보기 페이지가 불러온 뒤 빈 화면이 되었어요. 새로고침으로 다시 시도하거나 '고쳐 보기'로 원인을 확인하세요.",
-  "lane.preview.crashExited": "미리보기 서버가 예기치 않게 멈췄어요. '다시 시작'을 눌러 다시 켜거나 '고쳐 보기'로 원인을 확인하세요.",
-  "lane.preview.crashDraftsSaved": "입력 중이던 양식 내용은 새로고침 뒤에 복원됩니다.",
+  "lane.preview.crashExited": "미리보기 서버가 예기치 않게 멈췄어요. '다시 시작'을 눌러 다시 켜세요.",
   "lane.owner.previewCrashTitle": "미리보기가 중단되었어요",
-  "lane.owner.previewCrashBody": "미리보기 페이지가 중단되었거나 빈 화면이 되었어요. 새로고침으로 다시 시도하거나 Kit에게 확인해 달라고 하세요.",
   "lane.owner.previewCrashExited": "미리보기가 예기치 않게 멈췄어요. '다시 시도'를 눌러 다시 켜거나 Kit에게 확인해 달라고 하세요.",
 };

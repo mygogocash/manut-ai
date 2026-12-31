@@ -4,8 +4,10 @@
 // or signing in to a DIFFERENT workspace MUST drop all waiting messages immediately and never leak them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDraftShop } from "../../app/draftScope";
+import { clearDrafts, draftRev, getDraft, setDraft } from "../../app/drafts";
 import { resetDurableThreads } from "../../app/durableThreads";
 import { setLang } from "../../i18n";
+import { withBuddyReach } from "../../jobs/buddyReachBridge";
 import { createStore, type BridgeLike } from "../../state/store";
 import { canRemove, type ThreadRow } from "../../threads/types";
 import { CHAT_MESSAGES_PATH } from "./chat";
@@ -52,7 +54,7 @@ async function setupConnectedStore() {
     now: () => NOW,
   });
   const host = new HttpHost({ session, now: () => NOW });
-  const rt = new HttpRuntime(host);
+  const rt = withBuddyReach(new HttpRuntime(host), () => null);
   let clock = NOW;
   const store = createStore(rt, {
     now: () => (clock += 10),
@@ -78,11 +80,13 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   setLang("en");
   useMicrotaskCrypto();
+  clearDrafts();
   resetDraftShop();
 });
 
 afterEach(() => {
   resetDurableThreads();
+  clearDrafts();
   resetDraftShop();
   vi.useRealTimers();
 });
@@ -318,7 +322,7 @@ describe("unexpected session expiry with two waiting messages", () => {
     const vault = memoryVault(storedSession(NOW, { tenant: "apple:owner-1" }));
     const session = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault, now: () => NOW });
     const host = new HttpHost({ session, now: () => NOW });
-    const rt = new HttpRuntime(host);
+    const rt = withBuddyReach(new HttpRuntime(host), () => null);
     let clock = NOW;
     const store = createStore(rt, {
       now: () => (clock += 10),
@@ -934,5 +938,58 @@ describe("unexpected session expiry with two waiting messages", () => {
     expect(canRemove(restoredTask!)).toBe(false);
     expect(restoredTask?.title).toBe("Daily order check");
     expect(restoredTask?.link).toEqual({ workspace: "shop-1", chat: "task-9" });
+  });
+
+  it("Thread #19: moves unsent composer draft text, draft revision, and ui.draft when resync rekeys durable and unlinked prepared threads", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    // 1. Durable rekey path: prepared thread commits 1 message, user types an unsent draft in its composer,
+    // session expires, and re-sign-in rekeys prepared -> durable id.
+    const made = await store.actions.newThreadWith("buddy", "First durable msg");
+    expect(made).not.toBeNull();
+    await tick(12);
+    const preparedId = made!.thread;
+    const oldDurableKey = `fold:buddy:${preparedId}`;
+    const durableId = (store.getState().threads.buddy ?? []).find((r) => r.thread === preparedId)?.link?.chat;
+    expect(durableId).toBeTruthy();
+
+    setDraft(oldDurableKey, "Unsent typed reply in durable chat", SHOP_A.id);
+    const revBeforeDurable = draftRev(oldDurableKey, SHOP_A.id);
+    expect(revBeforeDurable).toBeGreaterThan(0);
+
+    // 2. Unlinked prepared thread re-create path: empty prepared thread with 1 waiting message + unsent composer draft.
+    const emptyPreparedId = await store.actions.newThread("buddy");
+    expect(emptyPreparedId).toBeTruthy();
+    const oldPreparedKey = `fold:buddy:${emptyPreparedId}`;
+    setDraft(oldPreparedKey, "Unsent typed reply in unlinked prepared chat", SHOP_A.id);
+    const revBeforePrepared = draftRev(oldPreparedKey, SHOP_A.id);
+    expect(revBeforePrepared).toBeGreaterThan(0);
+    store.dispatch({ type: "ui.draft", bot: oldPreparedKey, text: "Queued ui draft" });
+
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+    await store.actions.threadSend("buddy", emptyPreparedId!, "Queued msg on unlinked prepared");
+    await tick(6);
+
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(28);
+
+    // Durable rekey moved both text AND exact draft revision from old prepared key to durable key!
+    const newDurableKey = `fold:buddy:${durableId}`;
+    expect(getDraft(oldDurableKey, SHOP_A.id)).toBe("");
+    expect(getDraft(newDurableKey, SHOP_A.id)).toBe("Unsent typed reply in durable chat");
+    expect(draftRev(newDurableKey, SHOP_A.id)).toBe(revBeforeDurable);
+
+    // Unlinked prepared re-creation moved text, exact draft revision, AND ui.draft to the newly created thread key!
+    const recreatedKey = Object.keys(store.getState().chats).find(
+      (k) => k.startsWith("fold:buddy:") && k !== newDurableKey && k !== oldPreparedKey,
+    );
+    expect(recreatedKey).toBeTruthy();
+    expect(getDraft(oldPreparedKey, SHOP_A.id)).toBe("");
+    expect(getDraft(recreatedKey!, SHOP_A.id)).toBe("Unsent typed reply in unlinked prepared chat");
+    expect(draftRev(recreatedKey!, SHOP_A.id)).toBe(revBeforePrepared);
+    expect(store.getState().ui.draft?.bot).toBe(recreatedKey);
   });
 });

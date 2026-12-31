@@ -31,7 +31,7 @@ import { Icon } from "../ui/icons";
 import { carry } from "./box/carry";
 import { chatScope } from "./box/scope";
 import { askFreeGeminiPii, clearFreeGeminiPii } from "./keyBox/FreeGeminiPiiCard";
-import { detectPersonalInfo, stripMessageForFreeTier, stripWorkspaceMemoryForFreeTier } from "./keyBox/freeGeminiGuard";
+import { detectPersonalInfo, stripWorkspaceMemoryForFreeTier } from "./keyBox/freeGeminiGuard";
 import { reportKeyLimitStop, reportKeyLimitWarning } from "./keyLimit/keyLimitState";
 import { turnEnds } from "./parts/turnEnd";
 import {
@@ -68,23 +68,25 @@ export interface LongChatBarProps {
 const kb = (bytes: number): string => String(Math.max(1, Math.round(bytes / 1000)));
 
 /** Default helper that opens a fresh clean thread under `botName` carrying the masked summary chip
- *  and a readable summary note without deleting or modifying the original chat. Re-verifies session generation
- *  and active workspace after awaiting thread creation so sign-out or workspace switches never leak carry/notes. */
+ *  and a readable summary note without deleting or modifying the original chat. Re-verifies run cancellation,
+ *  session generation, and active workspace after awaiting thread creation so Stop, navigation, sign-out, or
+ *  workspace switches never leak carry/notes or switch chats. */
 export async function openFreshChatWithSummary(
   botName: string,
   sourceTitle: string,
   summary: string,
   sourceRef: string,
-  expected?: { gen: number; shop: string },
+  expected?: { gen: number; shop: string; isCancelled?: () => boolean },
 ): Promise<string | null> {
   const expectedGen = expected?.gen ?? draftGen();
   const expectedShop = expected?.shop ?? shopOf();
-  if (draftGen() !== expectedGen || shopOf() !== expectedShop) return null;
+  const aborted = () => Boolean(expected?.isCancelled?.()) || draftGen() !== expectedGen || shopOf() !== expectedShop;
+  if (aborted()) return null;
   const store = getStore();
-  // Create away first so we never switch `ui.thread` into a new workspace if a switch/sign-out raced with `newThread`.
+  // Create away first so we never switch `ui.thread` if Stop, navigation, sign-out, or a workspace switch raced with `newThread`.
   const thread = await store.actions.newThread(botName, true);
   if (!thread) return null;
-  if (draftGen() !== expectedGen || shopOf() !== expectedShop) {
+  if (aborted()) {
     void store.actions.removeThread(botName, thread).catch(() => undefined);
     return null;
   }
@@ -251,11 +253,19 @@ export function LongChatBar({
   const stopShorten = () => {
     const cur = activeRun.current;
     if (!cur) return;
+    // Move focus to the stable toggle button BEFORE state updates remove the Stop button.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.dataset.testid === "long-chat-shorten-stop") {
+      toggleRef.current?.focus();
+    }
     cur.cancelled = true;
     cur.stop();
     activeRun.current = null;
     setShortening(false);
-    setStatus({ kind: "info", text: t("chat.long.shortenStopped") });
+    setStatus({
+      kind: "info",
+      text: t(connectedActive ? "chat.long.shortenStoppedConnected" : "chat.long.shortenStopped"),
+    });
   };
 
   const finishWithSummary = async (summary: string, run: NonNullable<typeof activeRun.current>) => {
@@ -267,7 +277,11 @@ export function LongChatBar({
     if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
     const result = onOpenFreshWithSummary
       ? await onOpenFreshWithSummary(trimmed)
-      : await openFreshChatWithSummary(BUDDY, sourceTitle, trimmed, thread || chatKey, { gen: run.gen, shop: run.shop });
+      : await openFreshChatWithSummary(BUDDY, sourceTitle, trimmed, thread || chatKey, {
+          gen: run.gen,
+          shop: run.shop,
+          isCancelled: () => run.cancelled,
+        });
     if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
     if (result === null || result === false) {
       setStatus({ kind: "error", text: t("chat.long.shortenFailed") });
@@ -278,11 +292,6 @@ export function LongChatBar({
   };
 
   const runOwnKeyShorten = async (run: NonNullable<typeof activeRun.current>) => {
-    const input = buildShortenInput(items, { mode: "own_key" });
-    if (!input) {
-      setStatus({ kind: "error", text: t("chat.long.disabledEmpty") });
-      return;
-    }
     const provider = ownKeyProvider ?? choice.connectionId ?? choice.provider;
     const host: OwnKeyHost = (ownKeyHost ?? getHost)();
     const spec = findProvider(provider, CATALOG);
@@ -299,15 +308,21 @@ export function LongChatBar({
       activeConn = conns?.find((c) => c.id === provider) ?? conns?.find((c) => c.provider === provider && c.kept);
     }
 
+    const freeTier = Boolean(mayBeGemini && activeConn?.provider === "gemini" && needsFreePrivacyGuard(activeConn));
+    const input = buildShortenInput(items, { mode: "own_key", freeTier });
+    if (!input) {
+      setStatus(
+        freeTier
+          ? { kind: "info", text: t("bai.pii.cancelled") }
+          : { kind: "error", text: t("chat.long.disabledEmpty") },
+      );
+      return;
+    }
+
     let system = input.system;
-    let prompt = input.prompt;
-    if (mayBeGemini && activeConn?.provider === "gemini" && needsFreePrivacyGuard(activeConn)) {
+    const prompt = input.prompt;
+    if (freeTier) {
       system = stripWorkspaceMemoryForFreeTier(system);
-      prompt = stripMessageForFreeTier(prompt);
-      if (!prompt.trim()) {
-        setStatus({ kind: "info", text: t("bai.pii.cancelled") });
-        return;
-      }
       const kinds = [...new Set([...detectPersonalInfo(system), ...detectPersonalInfo(prompt)])];
       if (kinds.length > 0) {
         run.stop = () => clearFreeGeminiPii(chatKey);
@@ -410,7 +425,9 @@ export function LongChatBar({
     if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
     // Always run summarization on an isolated background thread (`away: true`) named clearly as a summary helper chat so
     // the original Connected chat is NEVER mutated, `chatKey` never switches prematurely (preventing self-cancellation),
-    // Stop interrupts the active server turn, and a 401 expiry never re-holds the synthetic summarize prompt.
+    // and a 401 expiry never re-holds the synthetic summarize prompt. Note that Connected `chat.interrupt` does not take
+    // back an already-sent Connected Buddy turn, so Stop discards the summary on screen while the started call may still
+    // count and the helper chat may remain in the chat list.
     const helperTitle = maskChatTitle(t("chat.long.summaryChip", { title: sourceTitle }));
     const scratchThread = await store.actions.newThread(BUDDY, true, helperTitle || undefined);
     if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) {
@@ -453,6 +470,11 @@ export function LongChatBar({
 
   const handleMakeShorter = async () => {
     if (shortenWhy || shortening || activeRun.current) return;
+    // Move focus to the enabled toggle button BEFORE state updates disable Make shorter.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.dataset.testid === "long-chat-shorten") {
+      toggleRef.current?.focus();
+    }
     setStatus(null);
     setShortening(true);
     const run = {
@@ -534,7 +556,11 @@ export function LongChatBar({
             type="button"
             className="lc-dismiss"
             aria-label={t("chat.long.dismiss")}
-            onClick={() => setStatus(null)}
+            onClick={(e) => {
+              // Move focus to the stable toggle button BEFORE state updates remove this dismiss button.
+              if (document.activeElement === e.currentTarget) toggleRef.current?.focus();
+              setStatus(null);
+            }}
           >
             <Icon name="x" size={12} />
           </button>

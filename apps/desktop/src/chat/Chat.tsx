@@ -6,6 +6,7 @@ import { asksIn, getStore, useStore } from "../state/store";
 import { Icon } from "../ui/icons";
 import { Header } from "./parts/Header";
 import { Timeline } from "./parts/Timeline";
+import { answeringOnSend } from "./parts/Typing";
 import { Composer } from "./parts/Composer";
 import { promptsOf } from "./parts/promptHistory";
 import { wantedJump } from "./parts/jump";
@@ -221,7 +222,7 @@ export function Chat() {
         <LongChatBar
           chatKey={bot.name}
           bot={bot}
-          running={!!chat?.turn}
+          running={!!chat?.turn || (answersOnSend() && answeringOnSend(chat))}
           offline={offline}
           helped={helped}
           onStartClean={bot.host || offline ? undefined : () => void s.newThreadWith(bot.name, "", false)}

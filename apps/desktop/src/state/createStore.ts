@@ -18,7 +18,7 @@ import { dropRetryFilesForChat, dropRetryFilesForWorkspace, forgetRetryFiles, ke
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { cutDraft } from "../app/draftCut";
-import { getDraft, putWordsBack, setDraft } from "../app/drafts";
+import { getDraft, moveDraft, putWordsBack, setDraft } from "../app/drafts";
 import { requestNewChat } from "../app/newChat";
 import { draftGen, draftShop, setDraftShop, shopOf } from "../app/draftScope";
 import { durableThreadId, isPreparedThreadId, recordDurableThread } from "../app/durableThreads";
@@ -1783,6 +1783,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (durable && durable !== entry.session) {
         const nextKey = threadRoute(entry.bot, durable);
         for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
+        moveDraft(entry.key, nextKey, state.shops.current ?? undefined);
         dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: durable });
         const prior = priorRows.get(entry.bot)?.get(durable) ?? priorRows.get(entry.bot)?.get(entry.session);
         threadsToOpen.push({ bot: entry.bot, session: durable, ...(prior ? { prior } : {}) });
@@ -1810,6 +1811,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           dispatch({ type: "thread.upsert", bot: entry.bot, row: { ...row, last: now() / 1000 } });
           const nextKey = threadRoute(entry.bot, row.thread);
           for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
+          moveDraft(entry.key, nextKey, state.shops.current ?? undefined);
           dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: row.thread });
           dispatch({
             type: "chat.opened",

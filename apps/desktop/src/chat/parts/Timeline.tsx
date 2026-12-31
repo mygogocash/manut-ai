@@ -535,6 +535,7 @@ export function Timeline({
         const hasLaterUser = items.slice(at + 1).some((x) => x.kind === "user");
         const canContinue =
           Boolean(onContinue) &&
+          body.id === it.id &&
           it.partial === "stopped" &&
           body.partial === "stopped" &&
           (regen?.answer === it.id || it.id === lastAnswer) &&

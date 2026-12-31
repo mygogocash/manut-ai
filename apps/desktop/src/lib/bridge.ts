@@ -54,6 +54,7 @@ export interface BridgeOptions {
 export class BridgeClient implements RuntimeAdapter {
   readonly kind = "websocket" as const;
   readonly capabilities: RuntimeCapabilities;
+  readonly account = null;
   status: BridgeStatus = "closed";
   private ws: WebSocket | null = null;
   private seq = 0;
