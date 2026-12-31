@@ -6624,4 +6624,272 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     expect(readCompanionDraft(scope)).toBeNull();
     vB.unmount();
   });
+
+  it("keeps bufferedUnknownDraftRef active during await reconcile on CloudChatPage replyBuffered untrusted 200 so unmount or paused removal never writes dispatched text back", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-untrusted-u` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    writeCompanionDraft(scope, { text: "", paused: [{ text: "Keep paused U" }] });
+    let reads = 0;
+    let resolvePost!: (reply: CloudReply) => void;
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-buf-untrusted-u") {
+          reads += 1;
+          if (reads === 1) {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-buf-untrusted-u" },
+                messages: [{ id: "bu-u1", from: "buddy", text: "Intro U", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          // Keep reconcile GET pending while paused card is removed and component unmounts.
+          return new Promise<CloudReply>(() => {});
+        }
+        if (r.path === "/v1/web/chat/messages") {
+          return new Promise<CloudReply>((resolve) => {
+            resolvePost = resolve;
+          });
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+    });
+
+    const v1 = render(
+      <CloudChatPage client={client} workspace={WS_A} thread="cht-buf-untrusted-u" title="BufUntrustedU" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box, { target: { value: "Untrusted unmount test" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    // Resolve POST with 200 OK but empty written (`result.ok && !trusted`) -> reconcile starts and stays pending.
+    await act(async () => {
+      resolvePost({ status: 200, body: { thread: { id: "cht-buf-untrusted-u" } } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Removing the paused card during `await reconcile` must NOT leak `"Untrusted unmount test"` into unsent text!
+    fireEvent.click(screen.getByTestId("cloud-chat-paused-remove"));
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      unconfirmed: { text: "Untrusted unmount test", knownIds: ["bu-u1"] },
+    });
+
+    // Unmounting/reloading during `await reconcile` must ALSO keep unsent text empty while preserving `unconfirmed`!
+    v1.unmount();
+    expect(readCompanionDraft(scope)).toEqual({
+      text: "",
+      unconfirmed: { text: "Untrusted unmount test", knownIds: ["bu-u1"] },
+    });
+  });
+
+  it("preserves a draft edited during CloudChatPage replyBuffered await reconcile when reconcile confirms the sent message landed", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-mid-edit` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    writeCompanionDraft(scope, { text: "", paused: [{ text: "Follow-up B", quote: "Paused quote" }] });
+    let reads = 0;
+    let resolveReconcile!: (reply: CloudReply) => void;
+    let resolvePost!: (reply: CloudReply) => void;
+    const client = cloudClient({
+      send: async (r: CloudRequest): Promise<CloudReply> => {
+        if (r.path === "/v1/web/chat/threads/cht-buf-mid-edit") {
+          reads += 1;
+          if (reads === 1) {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-buf-mid-edit" },
+                messages: [{ id: "bm1", from: "buddy", text: "Hello B", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return new Promise<CloudReply>((resolve) => {
+            resolveReconcile = resolve;
+          });
+        }
+        if (r.path === "/v1/web/chat/messages") {
+          return new Promise<CloudReply>((resolve) => {
+            resolvePost = resolve;
+          });
+        }
+        return { status: 200, body: {} };
+      },
+      forget: async () => true,
+    });
+
+    const v1 = render(
+      <CloudChatPage client={client} workspace={WS_A} thread="cht-buf-mid-edit" title="BufMidEdit" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+    fireEvent.change(box, { target: { value: "First buffered" } });
+    fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+
+    // POST returns unknown 503 -> reconcile starts and stays pending.
+    await act(async () => {
+      resolvePost({ status: 503, body: { error: "chat_unavailable" } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // While reconcile is pending, user attaches a new quote and swaps paused card "Follow-up B" into the composer.
+    fireEvent.click(screen.getByTestId("reply-quote"));
+    fireEvent.click(screen.getByTestId("cloud-chat-paused-edit"));
+    expect(box.value).toBe("Follow-up B");
+    expect(readCompanionDraft(scope)?.text).toBe("Follow-up B");
+
+    // Reconcile resolves confirming the server holds "First buffered" -> drops `unconfirmed` WITHOUT wiping "Follow-up B"!
+    await act(async () => {
+      resolveReconcile({
+        status: 200,
+        body: {
+          thread: { id: "cht-buf-mid-edit" },
+          messages: [
+            { id: "bm1", from: "buddy", text: "Hello B", at: iso(NOW - 60_000) },
+            { id: "bm2", from: "owner", text: "First buffered", at: iso(NOW) },
+            { id: "bm3", from: "buddy", text: "Saved B", at: iso(NOW + 50) },
+          ],
+          next: null,
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(box.value).toBe("Follow-up B");
+    expect(readCompanionDraft(scope)?.text).toBe("Follow-up B");
+    expect(readCompanionDraft(scope)?.unconfirmed).toBeUndefined();
+    v1.unmount();
+  });
+
+  it("preserves unconfirmed across CloudChatPage sendStreamReply !trusted reconcile and drops on confirm or restores after 30s on miss", async () => {
+    const scope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-stream-untrusted` };
+    const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+    try {
+      let reads = 0;
+      let serverHasMsg = false;
+      let resolveReconcile: ((reply: CloudReply) => void) | null = null;
+      let resolveStream!: (reply: CloudStreamReply) => void;
+      const client = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-stream-untrusted") {
+            reads += 1;
+            if (reads === 2) {
+              return new Promise<CloudReply>((resolve) => {
+                resolveReconcile = resolve;
+              });
+            }
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-stream-untrusted" },
+                messages: serverHasMsg
+                  ? [
+                      { id: "su1", from: "buddy", text: "Hello stream", at: iso(NOW - 60_000) },
+                      { id: "su2", from: "owner", text: "Stream untrusted msg", at: iso(NOW) },
+                      { id: "su3", from: "buddy", text: "Stream saved", at: iso(NOW + 50) },
+                    ]
+                  : [{ id: "su1", from: "buddy", text: "Hello stream", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () =>
+          new Promise<CloudStreamReply>((resolve) => {
+            resolveStream = resolve;
+          }),
+      });
+
+      // 1. `!trusted` (200 JSON with empty written): keeps `unconfirmed` during `await reconcile`, and if offline + reload + absent at 30s -> restores cleanly!
+      const v1 = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-stream-untrusted" title="StreamUntrusted" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      fireEvent.change(screen.getByLabelText(cloudReadsEn.replyLabel), { target: { value: "Stream untrusted msg" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      await act(async () => {
+        resolveStream({ kind: "json", status: 200, body: { thread: { id: "cht-stream-untrusted" } } });
+        await flush();
+      });
+      // While reconcile is still pending: `unconfirmed` MUST still be in sessionStorage!
+      expect(readCompanionDraft(scope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Stream untrusted msg", knownIds: ["su1"] },
+      });
+
+      // Reconcile fails offline -> `unconfirmed` stays intact across reload -> restored after 30s when still absent!
+      await act(async () => {
+        resolveReconcile?.({ error: "offline" });
+        await flush();
+      });
+      expect(readCompanionDraft(scope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Stream untrusted msg", knownIds: ["su1"] },
+      });
+      v1.unmount();
+
+      const v2 = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-stream-untrusted" title="StreamUntrusted" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      const box2 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      expect(box2.value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(box2.value).toBe("Stream untrusted msg");
+      v2.unmount();
+
+      // 2. `!trusted` where reconcile confirms server holds it -> `unconfirmed` drops silently!
+      sessionStorage.clear();
+      reads = 0;
+      serverHasMsg = false;
+      resolveReconcile = null;
+      const v3 = render(
+        <CloudChatPage client={client} workspace={WS_A} thread="cht-stream-untrusted" title="StreamUntrusted" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      fireEvent.change(screen.getByLabelText(cloudReadsEn.replyLabel), { target: { value: "Stream untrusted msg" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      await act(async () => {
+        resolveStream({ kind: "json", status: 200, body: { thread: { id: "cht-stream-untrusted" } } });
+        await flush();
+      });
+      expect(readCompanionDraft(scope)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Stream untrusted msg", knownIds: ["su1"] },
+      });
+      serverHasMsg = true;
+      await act(async () => {
+        resolveReconcile?.({
+          status: 200,
+          body: {
+            thread: { id: "cht-stream-untrusted" },
+            messages: [
+              { id: "su1", from: "buddy", text: "Hello stream", at: iso(NOW - 60_000) },
+              { id: "su2", from: "owner", text: "Stream untrusted msg", at: iso(NOW) },
+              { id: "su3", from: "buddy", text: "Stream saved", at: iso(NOW + 50) },
+            ],
+            next: null,
+          },
+        });
+        await flush();
+      });
+      expect(readCompanionDraft(scope)).toBeNull();
+      v3.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

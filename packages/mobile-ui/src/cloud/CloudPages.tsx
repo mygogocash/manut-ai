@@ -1661,10 +1661,28 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           syncSettledStorage();
           mergeWritten(result.written);
         } else {
+          // Keep `unconfirmed` persisted across `!trusted` reconcile until server receipt is confirmed or 30s re-check runs.
+          const promotedUnconfirmed = ownUnconfirmed !== null && !signedOutRef.current ? ownUnconfirmed : null;
+          if (promotedUnconfirmed) {
+            clearReloadUnconfirmedTimer();
+            setReloadUnconfirmedOfflineRetry(false);
+            reloadUnconfirmedRef.current = promotedUnconfirmed;
+          }
           syncSettledStorage();
           const refreshed = await reconcile(mine, erased, () => inFlightToken.current === token);
-          if (!live.current || mine !== reading.current) return;
-          if (refreshed && reloadUnconfirmedRef.current !== null && hasSavedUnconfirmedSend(refreshed, reloadUnconfirmedRef.current)) {
+          if (signedOutRef.current || !live.current || mine !== reading.current) return;
+          if (promotedUnconfirmed && reloadUnconfirmedRef.current === promotedUnconfirmed) {
+            if (refreshed !== null && hasSavedUnconfirmedSend(refreshed, promotedUnconfirmed)) {
+              dropReloadUnconfirmed(true);
+            } else if (refreshed === null) {
+              setReloadUnconfirmedOfflineRetry(true);
+            } else {
+              reloadUnconfirmedTimerRef.current = setTimeout(() => {
+                reloadUnconfirmedTimerRef.current = null;
+                void runReloadUnconfirmedSecondRead(mine, erased, promotedUnconfirmed);
+              }, CLOUD_DROPPED_RECONCILE_DELAY_MS);
+            }
+          } else if (refreshed && reloadUnconfirmedRef.current !== null && hasSavedUnconfirmedSend(refreshed, reloadUnconfirmedRef.current)) {
             dropReloadUnconfirmed(true);
           }
         }
@@ -1802,10 +1820,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       }
       return true;
     }
-    if (!result.ok) {
-      setReplyError("unknown");
-      if (rawDraftAtSend !== "") bufferedUnknownDraftRef.current = rawDraftAtSend;
-    }
+    if (!result.ok) setReplyError("unknown");
+    // Protect both `!result.ok` and `result.ok && !trusted` throughout `await reconcile` so unmount or paused/quote edits never leak rawDraftAtSend.
+    if (rawDraftAtSend !== "") bufferedUnknownDraftRef.current = rawDraftAtSend;
     // Preserve `unconfirmed` until reconcile (or the 30s follow-up read) confirms whether the server holds this send.
     if (bufferedUnconfirmed && !signedOutRef.current) {
       clearReloadUnconfirmedTimer();
@@ -1825,7 +1842,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
         }
         dropReloadUnconfirmed(false);
-        syncThreadDraft(nextText);
+        syncThreadDraft(draftTextRef.current === rawDraftAtSend ? "" : draftTextRef.current);
       } else if (refreshed === null) {
         setReloadUnconfirmedOfflineRetry(true);
       } else {

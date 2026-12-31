@@ -2313,6 +2313,7 @@ function Thread({
             // yet keep `unconfirmed` in sessionStorage and reconcile after 30s so a send that never arrived is never lost.
             if (
               ownUnconfirmed !== null &&
+              !stale &&
               !sessionEndedNow.current &&
               clearGen === clearEpochRef.current &&
               clearEpochRef.current === mountClearEpoch
@@ -2418,7 +2419,11 @@ function Thread({
         // Clear persisted draft once confirmed committed, unless the person has already begun composing a new message
         // or still has paused drafts/mid-turn quote (in which case re-sync remaining paused[]/quote without unconfirmed).
         if (reloadUnconfirmedRef.current !== null && hasSavedUnconfirmedSend(fresh.messages, reloadUnconfirmedRef.current)) {
+          const pendingKey = reloadUnconfirmedPendingKeyRef.current;
           dropReloadUnconfirmed(false);
+          if (pendingKey !== null) {
+            setPending((list) => list.filter((one) => one.key !== pendingKey));
+          }
           clearedInFlightUnconfirmed = true;
         }
         syncSettledStorage(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
