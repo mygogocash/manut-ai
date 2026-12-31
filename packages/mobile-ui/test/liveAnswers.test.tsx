@@ -45,7 +45,14 @@ import {
   type WebAnswer,
 } from "../src";
 import { CharacterSheet } from "../src/characters";
-import { COMPANION_SIGN_OUT_EVENT, openCompanion, readCompanionDraft, sendToCompanionStream, writeCompanionDraft } from "../src/cloud/companion";
+import {
+  COMPANION_SIGN_OUT_EVENT,
+  openCompanion,
+  purgeOtherPersonCompanionDrafts,
+  readCompanionDraft,
+  sendToCompanionStream,
+  writeCompanionDraft,
+} from "../src/cloud/companion";
 import type { Ask, NeedsRead } from "../src/cloud/needs";
 import { Composer } from "../src/chat/Composer";
 import { ChatPage } from "../src/frame/ChatPage";
@@ -5419,12 +5426,12 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       const { api: mApi, streams: mStreams } = makeStreamingApi({
         onCompanionRead: async () => {
           if (mReadMode === "offline") throw new Error("offline");
-          if (mReadMode === "401") return { status: 401, body: { error: "session_ended" } };
+          if (mReadMode === "401") return { status: 401, body: { error: "signed_out" } };
           return { status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [], canSend: true } };
         },
         onThreadRead: async () => {
           if (mReadMode === "offline") throw new Error("offline");
-          if (mReadMode === "401") return { status: 401, body: { error: "session_ended" } };
+          if (mReadMode === "401") return { status: 401, body: { error: "signed_out" } };
           return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: mServer, next: null } };
         },
       });
@@ -5579,7 +5586,7 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
       mvRetry3.unmount();
 
-      // 401 session_ended on 2nd read wipes `unconfirmed` cleanly!
+      // 401 signed_out on 2nd read wipes `unconfirmed` cleanly!
       sessionStorage.clear();
       const on401End = vi.fn(async () => false);
       writeCompanionDraft(mScope, {
@@ -5595,7 +5602,7 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
         vi.advanceTimersByTime(30_000);
         await flush();
       });
-      expect(on401End).toHaveBeenCalledWith("session_ended");
+      expect(on401End).toHaveBeenCalledWith("signed_out");
       expect(readCompanionDraft(mScope)).toBeNull();
       mv401.unmount();
       mReadMode = "ok";
@@ -5612,7 +5619,7 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
         send: async (r: CloudRequest): Promise<CloudReply> => {
           if (r.path === "/v1/web/chat/threads/cht-u-stream") {
             if (cStreamMode === "offline") return { error: "offline" };
-            if (cStreamMode === "401") return { status: 401, body: { error: "session_ended" } };
+            if (cStreamMode === "401") return { status: 401, body: { error: "signed_out" } };
             return { status: 200, body: { thread: { id: "cht-u-stream" }, messages: cStreamMsgs, next: null } };
           }
           if (r.path === "/v1/web/chat/threads/cht-other") {
@@ -6535,15 +6542,15 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
     }
   });
 
-  it("wipes in-flight unconfirmed from sessionStorage when concurrent endSession (401) or ownerOnly (403) fires in ManutThread", async () => {
+  it("wipes in-flight unconfirmed from sessionStorage when concurrent signed_out (401) or ownerOnly (403) fires in ManutThread", async () => {
     const scope = { person: WS_A.you!, workspace: WS_A.id };
 
-    // (a) Concurrent 401 session_ended during an in-flight send -> wipes inFlightUnconfirmed from sessionStorage immediately!
+    // (a) Concurrent 401 signed_out during an in-flight send -> wipes inFlightUnconfirmed from sessionStorage immediately!
     let readModeA: "ok" | "401" = "ok";
     const { api: apiA, streams: streamsA } = makeStreamingApi({
       onThreadRead: async () => {
         if (readModeA === "401") {
-          return { status: 401, body: { error: "session_ended" } };
+          return { status: 401, body: { error: "signed_out" } };
         }
         return {
           status: 200,
@@ -6888,6 +6895,231 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       });
       expect(readCompanionDraft(scope)).toBeNull();
       v3.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves unconfirmed on recoverable session_ended expiry (reconciling on remount or same-mount recovery) while wiping immediately on signed_out, deliberate sign-out, ownerOnly, or another person signing in (ManutThread & CloudChatPage)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+    try {
+      // === 1. ManutThread: recoverable session_ended stops timers & preserves unconfirmed; same-person remount & same-mount recovery reconcile cleanly ===
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      let mMode: "ok" | "session_ended" | "signed_out" = "ok";
+      let mServer: TestMessage[] = [
+        { id: "m1", from: "owner", text: "Hello", at: iso(NOW - 120_000) },
+        { id: "m2", from: "buddy", text: "Hi there", at: iso(NOW - 60_000) },
+      ];
+      let mReads = 0;
+      const { api: mApi } = makeStreamingApi({
+        onThreadRead: async () => {
+          mReads += 1;
+          if (mMode === "session_ended") return { status: 401, body: { error: "session_ended" } };
+          if (mMode === "signed_out") return { status: 401, body: { error: "signed_out" } };
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: mServer, next: null } };
+        },
+      });
+
+      // (a) 2nd read hits recoverable session_ended -> timers stop (no extra polls), unconfirmed STAYS in sessionStorage!
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Keep across expiry", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      const onEndFail = vi.fn(async () => false);
+      const mv1 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={onEndFail} now={NOW} />,
+      );
+      await act(flush);
+      mMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(onEndFail).toHaveBeenCalledWith("session_ended");
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Keep across expiry", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      const readsAfterExpiry = mReads;
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(mReads).toBe(readsAfterExpiry);
+      mv1.unmount();
+
+      // Same-person remount after re-sign-in reconciles cleanly: absent after 30s -> restored into box!
+      mMode = "ok";
+      const mv2 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      const mBox2 = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      expect(mBox2.value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(mBox2.value).toBe("Keep across expiry");
+      mv2.unmount();
+
+      // (b) Same-mount recovery (`onSessionEnded` resolves true): preserved unconfirmed reconciles instead of stalling!
+      sessionStorage.clear();
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Same-mount recovered", knownIds: ["cht-1/m1", "cht-1/m2"] },
+      });
+      let resolveSessionCheck!: (signedIn: boolean) => void;
+      const onEndRecover = vi.fn(() => new Promise<boolean>((r) => {
+        resolveSessionCheck = r;
+      }));
+      const mv3 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} onSessionEnded={onEndRecover} now={NOW} />,
+      );
+      await act(flush);
+      mMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)?.unconfirmed?.text).toBe("Same-mount recovered");
+      // Session recovers on the same mount -> server now holds the message -> dropped silently!
+      mMode = "ok";
+      mServer = [
+        ...mServer,
+        { id: "m3", from: "owner", text: "Same-mount recovered", at: iso(NOW) },
+        { id: "m4", from: "buddy", text: "Recovered answer", at: iso(NOW + 50) },
+      ];
+      await act(async () => {
+        resolveSessionCheck(true);
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)).toBeNull();
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      mv3.unmount();
+
+      // (c) Explicit `signed_out` AND another person signing in (`purgeOtherPersonCompanionDrafts`) wipe unconfirmed immediately!
+      sessionStorage.clear();
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Wipe on signed_out", knownIds: ["cht-1/m1", "cht-1/m2", "cht-1/m3", "cht-1/m4"] },
+      });
+      const mv4 = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      mMode = "signed_out";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)).toBeNull();
+      mv4.unmount();
+
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Wipe for other person", knownIds: ["cht-1/m1"] },
+      });
+      purgeOtherPersonCompanionDrafts("another-person");
+      expect(readCompanionDraft(mScope)).toBeNull();
+
+      // === 2. CloudChatPage: recoverable session_ended preserves unconfirmed (reconciling on remount); signed_out & other person wipe it ===
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-expiry` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      let cMode: "ok" | "session_ended" | "signed_out" = "ok";
+      const cMsgs: Array<{ id: string; from: "owner" | "buddy"; text: string; at: string }> = [
+        { id: "ce1", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+      ];
+      let cReads = 0;
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-expiry") {
+            cReads += 1;
+            if (cMode === "session_ended") return { status: 401, body: { error: "session_ended" } };
+            if (cMode === "signed_out") return { status: 401, body: { error: "signed_out" } };
+            return { status: 200, body: { thread: { id: "cht-expiry" }, messages: cMsgs, next: null } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Cloud keep on expiry", knownIds: ["ce1"] },
+      });
+      const cEndedSpy = vi.fn();
+      const cv1 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-expiry" title="Expiry" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
+      );
+      await act(flush);
+      cMode = "session_ended";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(cEndedSpy).toHaveBeenCalledTimes(1);
+      expect(readCompanionDraft(cScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Cloud keep on expiry", knownIds: ["ce1"] },
+      });
+      const cReadsAfterExpiry = cReads;
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(cReads).toBe(cReadsAfterExpiry);
+      cv1.unmount();
+
+      // Same-person remount after re-sign-in reconciles cleanly -> restored after 30s if absent!
+      cMode = "ok";
+      const cv2 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-expiry" title="Expiry" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
+      );
+      await act(flush);
+      const cBox2 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      expect(cBox2.value).toBe("");
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(cBox2.value).toBe("Cloud keep on expiry");
+      cv2.unmount();
+
+      // Explicit 401 signed_out on CloudChatPage wipes unconfirmed immediately!
+      sessionStorage.clear();
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Cloud wipe on signed_out", knownIds: ["ce1"] },
+      });
+      const cv3 = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-expiry" title="Expiry" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={cEndedSpy} />,
+      );
+      await act(flush);
+      cMode = "signed_out";
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cv3.unmount();
+
+      // Another person opening CloudChatPage wipes previous person's preserved unconfirmed immediately!
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Cloud wipe other person", knownIds: ["ce1"] },
+      });
+      const cvOther = render(
+        <CloudChatPage client={cClient} workspace={{ ...WS_A, you: "other-person" }} thread="cht-expiry" title="Expiry" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cvOther.unmount();
     } finally {
       vi.useRealTimers();
     }

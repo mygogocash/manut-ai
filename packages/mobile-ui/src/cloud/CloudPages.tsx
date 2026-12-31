@@ -533,6 +533,20 @@ function cloudThreadDraftScope(person: string | null | undefined, workspaceId: s
   return { person, workspace: `${workspaceId}:thread:${threadId}` };
 }
 
+function endedWhyOf(result: Awaited<ReturnType<CloudClient["thread"]>>): "signed_out" | "session_ended" {
+  if (
+    result.ok &&
+    result.value.status === 401 &&
+    result.value.body &&
+    typeof result.value.body === "object" &&
+    !Array.isArray(result.value.body) &&
+    (result.value.body as { error?: unknown }).error === "signed_out"
+  ) {
+    return "signed_out";
+  }
+  return "session_ended";
+}
+
 /** Finds the buddy reply for a cloud chat exchange added strictly after `beforeIds` whose immediately preceding
  *  owner message matches `expectedOwnerText` (raw trimmed or secret-masked trimmed). Zero fallback guessing. */
 function findSavedCloudAnswer(
@@ -731,18 +745,25 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     [clearReloadUnconfirmedTimer, syncThreadDraft],
   );
 
-  const notifyEnded = useCallback(() => {
-    clearReloadUnconfirmedTimer();
-    setReloadUnconfirmedOfflineRetry(false);
-    const hadUnconfirmed = reloadUnconfirmedRef.current !== null || inFlightUnconfirmedRef.current !== null;
-    reloadUnconfirmedRef.current = null;
-    inFlightUnconfirmedRef.current = null;
-    if (hadUnconfirmed && !signedOutRef.current) {
-      syncThreadDraft(draftTextRef.current);
-    }
-    setContinueNotice(null);
-    ended();
-  }, [clearReloadUnconfirmedTimer, ended, syncThreadDraft]);
+  const notifyEnded = useCallback(
+    (why: "signed_out" | "session_ended" = "session_ended") => {
+      clearReloadUnconfirmedTimer();
+      setReloadUnconfirmedOfflineRetry(false);
+      // Explicit `signed_out` wipes `unconfirmed` immediately; recoverable `session_ended` expiry stops timers only
+      // so same-person re-sign-in keeps the scoped unconfirmed entry while deliberate sign-out or another person wipes it.
+      if (why === "signed_out") {
+        const hadUnconfirmed = reloadUnconfirmedRef.current !== null || inFlightUnconfirmedRef.current !== null;
+        reloadUnconfirmedRef.current = null;
+        inFlightUnconfirmedRef.current = null;
+        if (hadUnconfirmed && !signedOutRef.current) {
+          syncThreadDraft(draftTextRef.current);
+        }
+      }
+      setContinueNotice(null);
+      ended();
+    },
+    [clearReloadUnconfirmedTimer, ended, syncThreadDraft],
+  );
 
   const persistUnsentDrafts = useCallback(
     (scope: CompanionDraftScope | null) => {
@@ -1060,13 +1081,14 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       }
       reloadUnconfirmedInFlightRef.current = true;
       try {
-        const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
+        const raw = await client.thread(workspace.id, thread, { limit: 50 });
+        const read = readAnswer(raw, threadPageOf);
         if (signedOutRef.current || !live.current || mine !== reading.current || reloadUnconfirmedRef.current !== entry) {
           return;
         }
         if (!read.ok) {
           if (read.why === "ended") {
-            notifyEnded();
+            notifyEnded(endedWhyOf(raw));
           } else {
             setReloadUnconfirmedOfflineRetry(true);
           }
@@ -1180,10 +1202,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       pausedDraftsRef.current = nextPaused;
       setPausedDrafts(nextPaused);
     }
-    const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
+    const raw = await client.thread(workspace.id, thread, { limit: 50 });
+    const read = readAnswer(raw, threadPageOf);
     if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
-      if (read.why === "ended") notifyEnded();
+      if (read.why === "ended") notifyEnded(endedWhyOf(raw));
       applyPart({ state: "failed", offline: read.why === "offline" });
       return;
     }
@@ -1229,10 +1252,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const mine = reading.current;
     const erased = erasedNow();
     setOlder("busy");
-    const read = readAnswer(await client.thread(workspace.id, thread, { before: part.value.next, limit: 50 }), threadPageOf);
+    const raw = await client.thread(workspace.id, thread, { before: part.value.next, limit: 50 });
+    const read = readAnswer(raw, threadPageOf);
     if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
-      if (read.why === "ended") notifyEnded();
+      if (read.why === "ended") notifyEnded(endedWhyOf(raw));
       setOlder("failed");
       return;
     }
@@ -1257,10 +1281,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       onError?: (why: "ended" | "offline" | "failed") => void,
     ): Promise<readonly CloudMessage[] | null> => {
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
-      const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
+      const raw = await client.thread(workspace.id, thread, { limit: 50 });
+      const read = readAnswer(raw, threadPageOf);
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       if (!read.ok) {
-        if (read.why === "ended") notifyEnded();
+        if (read.why === "ended") notifyEnded(endedWhyOf(raw));
         onError?.(read.why);
         return null;
       }
@@ -1279,9 +1304,22 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       if (signedOutRef.current || watch.reconciling || !live.current || watch.mine !== reading.current) return;
       watch.reconciling = true;
       try {
-        const refreshed = await reconcile(watch.mine, watch.erased, () => droppedWatchRef.current?.key === watch.key);
+        let reconcileWhy: "ended" | "offline" | "failed" | null = null;
+        const refreshed = await reconcile(
+          watch.mine,
+          watch.erased,
+          () => droppedWatchRef.current?.key === watch.key,
+          (why) => {
+            reconcileWhy = why;
+          },
+        );
         if (signedOutRef.current || !live.current || watch.mine !== reading.current || droppedWatchRef.current?.key !== watch.key) return;
         if (!refreshed) {
+          if (reconcileWhy === "ended") {
+            clearDroppedWatch();
+            setActiveTurn((cur) => (cur?.key === watch.key ? null : cur));
+            return;
+          }
           setActiveTurn((cur) => (cur?.key === watch.key ? { ...cur, checkingSaved: false } : cur));
           return;
         }
@@ -1630,7 +1668,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           restoreQueuedToComposer();
           setAnnounce(liveWordsRef.current.announceFailed);
           setActiveTurn((cur) => (cur?.key === key ? null : cur));
-          if (replyEndsSession(result.why)) notifyEnded();
+          if (replyEndsSession(result.why)) notifyEnded(result.why === "signed_out" ? "signed_out" : "session_ended");
           setReplyError(result.why);
           preserveDraftOrPause({ text: sendText, rawTyped, quote: turnQuote }, "prepend");
           return;
@@ -1669,13 +1707,21 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
             reloadUnconfirmedRef.current = promotedUnconfirmed;
           }
           syncSettledStorage();
-          const refreshed = await reconcile(mine, erased, () => inFlightToken.current === token);
+          let reconcileErr: "ended" | "offline" | "failed" | null = null;
+          const refreshed = await reconcile(
+            mine,
+            erased,
+            () => inFlightToken.current === token,
+            (why) => {
+              reconcileErr = why;
+            },
+          );
           if (signedOutRef.current || !live.current || mine !== reading.current) return;
           if (promotedUnconfirmed && reloadUnconfirmedRef.current === promotedUnconfirmed) {
             if (refreshed !== null && hasSavedUnconfirmedSend(refreshed, promotedUnconfirmed)) {
               dropReloadUnconfirmed(true);
             } else if (refreshed === null) {
-              setReloadUnconfirmedOfflineRetry(true);
+              if (reconcileErr !== "ended") setReloadUnconfirmedOfflineRetry(true);
             } else {
               reloadUnconfirmedTimerRef.current = setTimeout(() => {
                 reloadUnconfirmedTimerRef.current = null;
@@ -1793,7 +1839,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     if (signedOutRef.current || !live.current || mine !== reading.current) return false;
     if (!result.ok && result.kind === "refused") {
       setSending(false);
-      if (replyEndsSession(result.why)) notifyEnded();
+      if (replyEndsSession(result.why)) notifyEnded(result.why === "signed_out" ? "signed_out" : "session_ended");
       setReplyError(result.why);
       syncThreadDraft(draftTextRef.current);
       return false;
@@ -1830,7 +1876,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       reloadUnconfirmedRef.current = bufferedUnconfirmed;
     }
     syncThreadDraft(nextText);
-    const refreshed = await reconcile(mine, erased);
+    let reconcileErr: "ended" | "offline" | "failed" | null = null;
+    const refreshed = await reconcile(mine, erased, undefined, (why) => {
+      reconcileErr = why;
+    });
     if (signedOutRef.current || !live.current || mine !== reading.current) return result.ok;
     if (bufferedUnconfirmed && reloadUnconfirmedRef.current === bufferedUnconfirmed) {
       if (refreshed !== null && hasSavedUnconfirmedSend(refreshed, bufferedUnconfirmed)) {
@@ -1844,7 +1893,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         dropReloadUnconfirmed(false);
         syncThreadDraft(draftTextRef.current === rawDraftAtSend ? "" : draftTextRef.current);
       } else if (refreshed === null) {
-        setReloadUnconfirmedOfflineRetry(true);
+        if (reconcileErr !== "ended") setReloadUnconfirmedOfflineRetry(true);
       } else {
         reloadUnconfirmedTimerRef.current = setTimeout(() => {
           reloadUnconfirmedTimerRef.current = null;

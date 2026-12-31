@@ -721,6 +721,9 @@ function Thread({
   const lastClearEpochRef = useRef(clearEpoch);
   const [mountClearEpoch] = useState(clearEpoch);
   const restoreQueuedRef = useRef<() => void>(() => undefined);
+  const resumeReloadUnconfirmedRef = useRef<
+    ((targetShop: string, seq: number, clearGen: number, entry: CompanionUnconfirmedSend) => Promise<void>) | null
+  >(null);
 
   const [pager, setPager] = useState<Pager | null>(null);
   const [problem, setProblem] = useState<CompanionRefusal | null>(null);
@@ -967,7 +970,14 @@ function Thread({
   const endSession = useCallback((why: SessionEndWhy = "session_ended") => {
     onApiExpiryRef.current();
     sessionEndedNow.current = true;
-    clearAllUnconfirmed(true);
+    // Explicit `signed_out` wipes `unconfirmed` immediately; recoverable `session_ended` expiry stops timers only
+    // so the same person signing back in keeps their unconfirmed question under their own scoped storage key.
+    if (why === "signed_out") {
+      clearAllUnconfirmed(true);
+    } else {
+      clearReloadUnconfirmedTimer();
+      setReloadUnconfirmedOfflineRetry(false);
+    }
     restoreQueuedRef.current();
     // Focus moves to the composer box before the lock disables Send or a receipt's Try again, so a keyboard user whose focus was
     // on one of them is not left on a disabled control (the screens rule: move focus first, then change the state).
@@ -1004,9 +1014,16 @@ function Thread({
               openingRecovered.current = true;
               deferredRefresh.current = false;
               setAttempt((n) => n + 1);
-            } else if (deferredRefresh.current) {
-              deferredRefresh.current = false;
-              runOfflineRefreshRef.current();
+            } else {
+              if (deferredRefresh.current) {
+                deferredRefresh.current = false;
+                runOfflineRefreshRef.current();
+              }
+              const pendingEntry = reloadUnconfirmedRef.current;
+              const activeShop = shopIdRef.current;
+              if (pendingEntry && activeShop && reloadUnconfirmedTimerRef.current === null) {
+                void resumeReloadUnconfirmedRef.current?.(activeShop, seq, clearEpochRef.current, pendingEntry);
+              }
             }
           } else {
             setCheckFailed(true);
@@ -1019,7 +1036,7 @@ function Thread({
     };
     checkAgain.current = run;
     run();
-  }, [clearAllUnconfirmed]);
+  }, [clearAllUnconfirmed, clearEpochRef, clearReloadUnconfirmedTimer]);
   // A refusal for a helper on an owner-only route says nothing about the session, so it latches nothing; but the role may have
   // changed, so the account is checked, and sending is offered no more until a later read says otherwise (CodeRabbit on
   // #759, the sign-out rule).
@@ -1250,6 +1267,90 @@ function Thread({
     },
     [api, clearEpochRef, dropReloadUnconfirmed, endSession, mountClearEpoch, ownerOnly, queueSave, restoreUnconfirmedEntry],
   );
+
+  /** Resumes reconciliation on same-mount session recovery so an unconfirmed entry preserved across `session_ended`
+   *  never stalls with a stopped timer: drops silently if now on the server, or arms the 30s follow-up check. */
+  const resumeReloadUnconfirmed = useCallback(
+    async (targetShop: string, seq: number, clearGen: number, entry: CompanionUnconfirmedSend) => {
+      if (
+        reloadUnconfirmedInFlightRef.current ||
+        !mounted.current ||
+        shopIdRef.current !== targetShop ||
+        seq !== openSeq.current ||
+        clearGen !== clearEpochRef.current ||
+        clearEpochRef.current !== mountClearEpoch ||
+        sessionEndedNow.current ||
+        reloadUnconfirmedRef.current !== entry
+      ) {
+        return;
+      }
+      reloadUnconfirmedInFlightRef.current = true;
+      const since = beforeReadRef.current?.();
+      if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
+      const ending = endings.current;
+      try {
+        const read = await openCompanion(api, targetShop, COMPANION_PAGE);
+        if (
+          !mounted.current ||
+          shopIdRef.current !== targetShop ||
+          seq !== openSeq.current ||
+          clearGen !== clearEpochRef.current ||
+          clearEpochRef.current !== mountClearEpoch ||
+          sessionEndedNow.current ||
+          reloadUnconfirmedRef.current !== entry
+        ) {
+          return;
+        }
+        if (!read.ok) {
+          if (read.why === "signed_out" || read.why === "session_ended") {
+            endSession(read.why);
+          } else if (read.why === "owner_only") {
+            ownerOnly();
+          } else {
+            setReloadUnconfirmedOfflineRetry(true);
+          }
+          return;
+        }
+        setReloadUnconfirmedOfflineRetry(false);
+        if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
+          const pendingKey = reloadUnconfirmedPendingKeyRef.current;
+          dropReloadUnconfirmed(true);
+          if (pendingKey !== null) {
+            setPending((list) => list.filter((one) => one.key !== pendingKey));
+          }
+          if (sendingNow.current === null && ending === endings.current && !sessionEndedNow.current) {
+            const gen = since ?? 0;
+            const map = new Map<string, { erasure: number; ending: number }>();
+            for (const m of read.value.messages) map.set(m.key, { erasure: gen, ending });
+            msgErasure.current = map;
+            queueSave(targetShop, since);
+            pagerNow.current = read.value;
+            setPager(read.value);
+          }
+          return;
+        }
+        clearReloadUnconfirmedTimer();
+        reloadUnconfirmedTimerRef.current = setTimeout(() => {
+          reloadUnconfirmedTimerRef.current = null;
+          void runReloadUnconfirmedSecondRead(targetShop, seq, clearGen, entry);
+        }, DROPPED_RECONCILE_DELAY_MS);
+      } finally {
+        reloadUnconfirmedInFlightRef.current = false;
+      }
+    },
+    [
+      api,
+      clearEpochRef,
+      clearReloadUnconfirmedTimer,
+      dropReloadUnconfirmed,
+      endSession,
+      mountClearEpoch,
+      ownerOnly,
+      queueSave,
+      runReloadUnconfirmedSecondRead,
+    ],
+  );
+  resumeReloadUnconfirmedRef.current = resumeReloadUnconfirmed;
 
   useEffect(() => {
     if (!reloadUnconfirmedOfflineRetry || !shopId) return;
@@ -2201,10 +2302,9 @@ function Thread({
 
         const enterUnknownReconcile = () => {
           // Keep `unconfirmed` in sessionStorage across unknown/dropped/aborted-0-delta outcomes until server
-          // reconciliation confirms receipt, sign-out/401 wipes it, or the 30s absence re-check restores it.
+          // reconciliation confirms receipt, explicit sign-out/ownerOnly wipes it, or the 30s absence re-check restores it.
           const promotedUnconfirmed =
             ownUnconfirmed !== null &&
-            !sessionEndedNow.current &&
             clearGen === clearEpochRef.current &&
             clearEpochRef.current === mountClearEpoch
               ? ownUnconfirmed
@@ -2217,6 +2317,10 @@ function Thread({
           }
           restoreQueuedToComposer(clearGen);
           syncSettledStorage(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
+          if (sessionEndedNow.current) {
+            setActiveTurn((cur) => (cur?.key === key ? null : cur));
+            return;
+          }
           const watch: DroppedWatch = {
             key,
             shopId,
@@ -2314,7 +2418,6 @@ function Thread({
             if (
               ownUnconfirmed !== null &&
               !stale &&
-              !sessionEndedNow.current &&
               clearGen === clearEpochRef.current &&
               clearEpochRef.current === mountClearEpoch
             ) {
@@ -2322,10 +2425,12 @@ function Thread({
               setReloadUnconfirmedOfflineRetry(false);
               reloadUnconfirmedRef.current = ownUnconfirmed;
               reloadUnconfirmedPendingKeyRef.current = key;
-              reloadUnconfirmedTimerRef.current = setTimeout(() => {
-                reloadUnconfirmedTimerRef.current = null;
-                void runReloadUnconfirmedSecondRead(shopId, seq, clearGen, ownUnconfirmed);
-              }, DROPPED_RECONCILE_DELAY_MS);
+              if (!sessionEndedNow.current) {
+                reloadUnconfirmedTimerRef.current = setTimeout(() => {
+                  reloadUnconfirmedTimerRef.current = null;
+                  void runReloadUnconfirmedSecondRead(shopId, seq, clearGen, ownUnconfirmed);
+                }, DROPPED_RECONCILE_DELAY_MS);
+              }
             }
             syncSettledStorage(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           } else if (clearGen === clearEpochRef.current && clearEpochRef.current === mountClearEpoch) {
