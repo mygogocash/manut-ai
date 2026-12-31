@@ -835,7 +835,10 @@ describe("tab-scoped draft safety on web and phone", () => {
     expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.notConfirmed);
     expect(screen.queryByTestId("companion-again")).toBeNull();
     expect(box.value).toBe("");
-    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Do not double send" },
+    });
     expect(api.send).toHaveBeenCalledTimes(1);
   });
 
@@ -871,14 +874,17 @@ describe("tab-scoped draft safety on web and phone", () => {
     expect(retryBox.value).toBe("Retry safely");
     expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toEqual({ text: "Retry safely" });
 
-    // Click Try again: second attempt returns unconfirmed (503 with callId) -> must clear restored box & storage.
+    // Click Try again: second attempt returns unconfirmed (503 with callId) -> clears restored box & keeps unconfirmed only until reconciled.
     await act(async () => {
       fireEvent.click(screen.getByTestId("companion-again"));
     });
     expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.notConfirmed);
     expect(screen.queryByTestId("companion-again")).toBeNull();
     expect(retryBox.value).toBe("");
-    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toBeNull();
+    expect(readCompanionDraft({ person: WS_A.you!, workspace: WS_A.id })).toMatchObject({
+      text: "",
+      unconfirmed: { text: "Retry safely" },
+    });
     retryView.unmount();
 
     // 2. Mid-send paste clear must NOT keep already-sent text/file in sessionStorage while in flight,

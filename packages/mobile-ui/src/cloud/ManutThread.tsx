@@ -357,8 +357,10 @@ type DroppedWatch = {
   readonly since?: number;
   readonly ending: number;
   readonly clearGen: number;
+  readonly unconfirmed: CompanionUnconfirmedSend | null;
   reconciling: boolean;
   retriedOnce: boolean;
+  timerFired: boolean;
 };
 
 /** True only when `ms` is a valid future timestamp within ECMAScript's Date range and the 7-day retry bound. */
@@ -712,6 +714,7 @@ function Thread({
   const restoredFromRef = useRef<{ key: number; text: string; quoteText: string | null; hadFile: boolean } | null>(null);
   const inFlightUnconfirmedRef = useRef<{ key: number; entry: CompanionUnconfirmedSend } | null>(null);
   const reloadUnconfirmedRef = useRef<CompanionUnconfirmedSend | null>(initialDraft?.unconfirmed ?? null);
+  const reloadUnconfirmedPendingKeyRef = useRef<number | null>(null);
   const reloadUnconfirmedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reloadUnconfirmedInFlightRef = useRef(false);
   const [reloadUnconfirmedOfflineRetry, setReloadUnconfirmedOfflineRetry] = useState(false);
@@ -833,9 +836,25 @@ function Thread({
     (syncStorage: boolean) => {
       clearReloadUnconfirmedTimer();
       setReloadUnconfirmedOfflineRetry(false);
+      reloadUnconfirmedPendingKeyRef.current = null;
       if (reloadUnconfirmedRef.current === null) return;
       reloadUnconfirmedRef.current = null;
       if (syncStorage && clearEpochRef.current === mountClearEpoch) {
+        syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
+      }
+    },
+    [clearEpochRef, clearReloadUnconfirmedTimer, mountClearEpoch, syncDraft],
+  );
+
+  const clearAllUnconfirmed = useCallback(
+    (syncStorage: boolean) => {
+      clearReloadUnconfirmedTimer();
+      setReloadUnconfirmedOfflineRetry(false);
+      reloadUnconfirmedPendingKeyRef.current = null;
+      const hadAny = reloadUnconfirmedRef.current !== null || inFlightUnconfirmedRef.current !== null;
+      reloadUnconfirmedRef.current = null;
+      inFlightUnconfirmedRef.current = null;
+      if (hadAny && syncStorage && clearEpochRef.current === mountClearEpoch) {
         syncDraft(draftTextRef.current, fileRef.current !== null || pastedCountRef.current > 0, reattachNoteRef.current);
       }
     },
@@ -875,6 +894,7 @@ function Thread({
     }
     clearReloadUnconfirmedTimer();
     reloadUnconfirmedRef.current = null;
+    reloadUnconfirmedPendingKeyRef.current = null;
     inFlightUnconfirmedRef.current = null;
     setReloadUnconfirmedOfflineRetry(false);
     setPastedCount(0);
@@ -947,7 +967,7 @@ function Thread({
   const endSession = useCallback((why: SessionEndWhy = "session_ended") => {
     onApiExpiryRef.current();
     sessionEndedNow.current = true;
-    dropReloadUnconfirmed(true);
+    clearAllUnconfirmed(true);
     restoreQueuedRef.current();
     // Focus moves to the composer box before the lock disables Send or a receipt's Try again, so a keyboard user whose focus was
     // on one of them is not left on a disabled control (the screens rule: move focus first, then change the state).
@@ -999,17 +1019,17 @@ function Thread({
     };
     checkAgain.current = run;
     run();
-  }, [dropReloadUnconfirmed]);
+  }, [clearAllUnconfirmed]);
   // A refusal for a helper on an owner-only route says nothing about the session, so it latches nothing; but the role may have
   // changed, so the account is checked, and sending is offered no more until a later read says otherwise (CodeRabbit on
   // #759, the sign-out rule).
   const ownerOnly = useCallback(() => {
-    dropReloadUnconfirmed(true);
+    clearAllUnconfirmed(true);
     setContinueNotice(null);
     refusals.current += 1;
     setSwitch(false);
     void onSessionEndedRef.current?.("session_ended");
-  }, [dropReloadUnconfirmed]);
+  }, [clearAllUnconfirmed]);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -1112,6 +1132,11 @@ function Thread({
       clearReloadUnconfirmedTimer();
       setReloadUnconfirmedOfflineRetry(false);
       reloadUnconfirmedRef.current = null;
+      const pendingKey = reloadUnconfirmedPendingKeyRef.current;
+      reloadUnconfirmedPendingKeyRef.current = null;
+      if (pendingKey !== null) {
+        setPending((list) => list.filter((one) => one.key !== pendingKey));
+      }
       const composerEmpty =
         draftTextRef.current === "" &&
         quoteRef.current === null &&
@@ -1202,7 +1227,11 @@ function Thread({
         }
         setReloadUnconfirmedOfflineRetry(false);
         if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
+          const pendingKey = reloadUnconfirmedPendingKeyRef.current;
           dropReloadUnconfirmed(true);
+          if (pendingKey !== null) {
+            setPending((list) => list.filter((one) => one.key !== pendingKey));
+          }
           if (sendingNow.current === null && ending === endings.current && !sessionEndedNow.current) {
             const gen = since ?? 0;
             const map = new Map<string, { erasure: number; ending: number }>();
@@ -1710,6 +1739,9 @@ function Thread({
           setPending((list) => list.filter((one) => one.key !== watch.key));
           const ans = res.answer;
           setAnnounce(isGivenMessage(ans) ? s.companion.gaveTo(givenMemberName(ans.job.member)) : liveWordsRef.current.announceDone);
+          if (watch.unconfirmed && reloadUnconfirmedRef.current === watch.unconfirmed) {
+            dropReloadUnconfirmed(true);
+          }
           clearOrSyncSettledDraft(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           if (!sessionEndedNow.current && watch.ending === endings.current) {
             const gen = watch.since ?? 0;
@@ -1723,6 +1755,16 @@ function Thread({
           return;
         }
         if (res.status === "not_yet") {
+          // If the owner question itself already reached the server (even without a buddy reply), drop `unconfirmed` silently.
+          if (watch.unconfirmed && hasSavedUnconfirmedSend(res.pager.messages, watch.unconfirmed)) {
+            if (reloadUnconfirmedRef.current === watch.unconfirmed) dropReloadUnconfirmed(true);
+          } else if (watch.timerFired && watch.unconfirmed && reloadUnconfirmedRef.current === watch.unconfirmed) {
+            // The 30s second read completed cleanly and the server still does not hold the question: restore safely (never auto-send).
+            clearDroppedWatch();
+            setActiveTurn((cur) => (cur?.key === watch.key ? null : cur));
+            restoreUnconfirmedEntry(watch.unconfirmed);
+            return;
+          }
           // Server answered cleanly and the message is not saved yet: schedule ONE follow-up reconcile after 30s
           // (covering the server's 25s waitUntil save window) and keep listening for visibility/focus/online events.
           setActiveTurn((cur) => (cur?.key === watch.key ? { ...cur, checkingSaved: false } : cur));
@@ -1732,7 +1774,10 @@ function Thread({
             droppedRetryTimerRef.current = setTimeout(() => {
               droppedRetryTimerRef.current = null;
               const current = droppedWatchRef.current;
-              if (current && current.key === watch.key) void checkDroppedTurn(current);
+              if (current && current.key === watch.key) {
+                current.timerFired = true;
+                void checkDroppedTurn(current);
+              }
             }, DROPPED_RECONCILE_DELAY_MS);
           }
         }
@@ -1740,7 +1785,7 @@ function Thread({
         watch.reconciling = false;
       }
     },
-    [api, clearDroppedWatch, clearEpochRef, clearOrSyncSettledDraft, endSession, queueSave, s.companion],
+    [api, clearDroppedWatch, clearEpochRef, clearOrSyncSettledDraft, dropReloadUnconfirmed, endSession, queueSave, restoreUnconfirmedEntry, s.companion],
   );
 
   useEffect(() => {
@@ -2135,6 +2180,7 @@ function Thread({
         if (streamControlRef.current?.key === key) streamControlRef.current = null;
         if (!mounted.current || clearGen !== clearEpochRef.current) return;
         const stale = seq !== openSeq.current;
+        const ownUnconfirmed = inFlightUnconfirmedRef.current?.key === key ? inFlightUnconfirmedRef.current.entry : null;
         let clearedInFlightUnconfirmed = false;
         if (inFlightUnconfirmedRef.current?.key === key) {
           inFlightUnconfirmedRef.current = null;
@@ -2154,6 +2200,21 @@ function Thread({
         };
 
         const enterUnknownReconcile = () => {
+          // Keep `unconfirmed` in sessionStorage across unknown/dropped/aborted-0-delta outcomes until server
+          // reconciliation confirms receipt, sign-out/401 wipes it, or the 30s absence re-check restores it.
+          const promotedUnconfirmed =
+            ownUnconfirmed !== null &&
+            !sessionEndedNow.current &&
+            clearGen === clearEpochRef.current &&
+            clearEpochRef.current === mountClearEpoch
+              ? ownUnconfirmed
+              : null;
+          if (promotedUnconfirmed) {
+            clearReloadUnconfirmedTimer();
+            setReloadUnconfirmedOfflineRetry(false);
+            reloadUnconfirmedPendingKeyRef.current = null;
+            reloadUnconfirmedRef.current = promotedUnconfirmed;
+          }
           restoreQueuedToComposer(clearGen);
           syncSettledStorage(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           const watch: DroppedWatch = {
@@ -2168,8 +2229,10 @@ function Thread({
             ...(since === undefined ? {} : { since }),
             ending,
             clearGen,
+            unconfirmed: promotedUnconfirmed,
             reconciling: false,
             retriedOnce: false,
+            timerFired: false,
           };
           droppedWatchRef.current = watch;
           setDroppedWatch(watch);
@@ -2246,8 +2309,23 @@ function Thread({
             },
           ]);
           if (read.why === "offline") {
-            // Unconfirmed sends may already have committed on the server: never refill the send box or keep an auto-restorable
-            // draft that invites an accidental double-send (including when a retried message fails unconfirmed).
+            // Unconfirmed sends may already have committed on the server: never refill the send box prematurely,
+            // yet keep `unconfirmed` in sessionStorage and reconcile after 30s so a send that never arrived is never lost.
+            if (
+              ownUnconfirmed !== null &&
+              !sessionEndedNow.current &&
+              clearGen === clearEpochRef.current &&
+              clearEpochRef.current === mountClearEpoch
+            ) {
+              clearReloadUnconfirmedTimer();
+              setReloadUnconfirmedOfflineRetry(false);
+              reloadUnconfirmedRef.current = ownUnconfirmed;
+              reloadUnconfirmedPendingKeyRef.current = key;
+              reloadUnconfirmedTimerRef.current = setTimeout(() => {
+                reloadUnconfirmedTimerRef.current = null;
+                void runReloadUnconfirmedSecondRead(shopId, seq, clearGen, ownUnconfirmed);
+              }, DROPPED_RECONCILE_DELAY_MS);
+            }
             syncSettledStorage(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
           } else if (clearGen === clearEpochRef.current && clearEpochRef.current === mountClearEpoch) {
             // Definite refusal: restore typed draft text and quote into the composer when the person has not started typing or staging
@@ -2339,6 +2417,10 @@ function Thread({
 
         // Clear persisted draft once confirmed committed, unless the person has already begun composing a new message
         // or still has paused drafts/mid-turn quote (in which case re-sync remaining paused[]/quote without unconfirmed).
+        if (reloadUnconfirmedRef.current !== null && hasSavedUnconfirmedSend(fresh.messages, reloadUnconfirmedRef.current)) {
+          dropReloadUnconfirmed(false);
+          clearedInFlightUnconfirmed = true;
+        }
         syncSettledStorage(pausedDraftsRef.current.length > 0 && reattachNoteRef.current);
 
         // Drop only if a different workspace is now active.
