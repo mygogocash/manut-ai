@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { draftGen, raiseDraftGen, resetDraftShop, setDraftShop, shopOf } from "../app/draftScope";
-import { setLang, t } from "../i18n";
+import { DICT, LANGS, setLang, t } from "../i18n";
 import type { Bot, ChatOpenResult } from "../lib/protocol";
 import * as runtime from "../runtime";
 import { MAX_CHAT_TEXT, MAX_THREAD_MESSAGES } from "../runtime/http/chat";
@@ -18,8 +18,9 @@ import {
   type OwnKeyHost,
 } from "../runtime/ownKey";
 import { getStore, type ChatItem } from "../state/store";
-import { getCarried, setCarryStorage } from "./box/carry";
+import { ALL_CTX_HEAD_TEMPLATES, ALL_NOTE_LINE_PREFIXES, getCarried, setCarryStorage } from "./box/carry";
 import { clearFreeGeminiPii } from "./keyBox/FreeGeminiPiiCard";
+import { stripMessageForFreeTier } from "./keyBox/freeGeminiGuard";
 import {
   buildShortenInput,
   buildSummaryContext,
@@ -365,7 +366,7 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
 
     expect(ownKeyChat).toHaveBeenCalledTimes(1);
     expect(sentPrompts[0]).not.toContain(FAKE_KEY);
-    expect(onOpenFreshWithSummary).toHaveBeenCalledWith("Key decision: use PromptPay QR.");
+    expect(onOpenFreshWithSummary).toHaveBeenCalledWith("Key decision: use PromptPay QR.", true);
     // Original chat messages are still completely intact
     expect(store.getState().chats.buddy.items.length).toBe(4);
   });
@@ -756,7 +757,7 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
     expect(threadSendSpy.mock.calls[0][1]).toBe("scratch-1");
     expect(threadSendSpy.mock.calls[0][1]).not.toBe("t-orig");
     expect(threadSendSpy.mock.calls[0][5]).toEqual({ noRehold: true });
-    expect(onOpenFresh).toHaveBeenCalledWith("Ship Friday summary.");
+    expect(onOpenFresh).toHaveBeenCalledWith("Ship Friday summary.", false);
     expect(store.getState().chats[origKey].items).toHaveLength(2);
     // Connected shorten note discloses both the paid AI call and that the helper summary chat stays removable in the chat list.
     expect(t("chat.long.shortenNoteConnected")).toContain("helper summary chat");
@@ -1092,5 +1093,228 @@ describe("LongChatBar UI, explicit Make shorter, and Start clean", () => {
         expect(t("chat.long.shortenNoteConnected")).not.toMatch(/(ค่ะ|คะ|ครับ)/);
       }
     }
+  });
+
+  it("P: discloses truncation before paid Make shorter press and with the result, and says nothing about truncation when the whole chat fits", async () => {
+    vi.spyOn(runtime, "runtimeKind").mockReturnValue("mock");
+    setAiChoice({ runtime: "own", provider: "openai" });
+
+    // 1. Fitting chat (~45 KB total -> >25% fullness so pill shows, well under 60 KB shorten budget):
+    // MUST NOT show any truncation disclosure before pressing Make shorter OR in the resulting fresh chat.
+    const fitChunk = "a".repeat(22_000);
+    act(() => {
+      store.dispatch({ type: "bots", bots: [makeBot("buddy", "openai")] });
+      store.dispatch({
+        type: "chat.opened",
+        bot: "buddy",
+        res: {
+          session_id: "s-buddy",
+          messages: [userRow("u-fit", fitChunk, 1), botRow("a-fit", fitChunk, 2)],
+          running: false,
+          model: "gpt-4.1",
+          provider: "openai",
+          reasoning: "",
+        },
+        now: NOW,
+      });
+    });
+    const newThreadSpy = vi.spyOn(store.actions, "newThread").mockResolvedValueOnce("fresh-fit").mockResolvedValueOnce("fresh-trunc");
+    const okHost: Partial<OwnKeyHost> = {
+      ownKeyChat: vi.fn(async (_p, _s, _m, onEvent: (ev: KeyEvent) => void) => {
+        onEvent({ event: "delta", text: "Concise summary" });
+        onEvent({ event: "done" });
+        return 1;
+      }) as OwnKeyHost["ownKeyChat"],
+      ownKeyStop: vi.fn(async () => {}),
+      ownKeyConnections: vi.fn(async () => []),
+    };
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey="buddy"
+          bot={makeBot("buddy", "openai")}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          ownKeyHost={() => okHost as OwnKeyHost}
+        />,
+      ),
+    );
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    expect(host.querySelector('[data-testid="long-chat-shorten-truncated"]')).toBeNull();
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    const fitNote = store.getState().chats["fold:buddy:fresh-fit"]?.items.find((i) => i.kind === "system");
+    expect(fitNote?.kind === "system" ? fitNote.text : "").toBe(t("chat.long.summaryReady"));
+    const fitChip = getCarried("fold:buddy:fresh-fit")[0];
+    expect(fitChip?.kind === "thread" ? fitChip.text : "").not.toMatch(/recent|older|left out|truncated/i);
+
+    // 2. Truncated chat (>75 KB total -> exceeds 60 KB own-key shorten budget so older turns are omitted):
+    // MUST clearly disclose truncation BEFORE pressing Make shorter AND again with the result!
+    const bigChunk = "b".repeat(25_000);
+    act(() => {
+      store.dispatch({
+        type: "chat.opened",
+        bot: "buddy",
+        res: {
+          session_id: "s-buddy",
+          messages: [
+            userRow("u-big-1", bigChunk, 1),
+            botRow("a-big-1", bigChunk, 2),
+            userRow("u-big-2", bigChunk, 3),
+            botRow("a-big-2", bigChunk, 4),
+          ],
+          running: false,
+          model: "gpt-4.1",
+          provider: "openai",
+          reasoning: "",
+        },
+        now: NOW,
+      });
+    });
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey="buddy"
+          bot={makeBot("buddy", "openai")}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          ownKeyHost={() => okHost as OwnKeyHost}
+        />,
+      ),
+    );
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    const truncBefore = host.querySelector('[data-testid="long-chat-shorten-truncated"]');
+    expect(truncBefore).not.toBeNull();
+    expect(truncBefore!.textContent?.trim().length).toBeGreaterThan(0);
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    expect(newThreadSpy).toHaveBeenCalledTimes(2);
+    const truncNote = store.getState().chats["fold:buddy:fresh-trunc"]?.items.find((i) => i.kind === "system");
+    expect(truncNote?.kind === "system" ? truncNote.text : "").not.toBe(t("chat.long.summaryReady"));
+    expect(truncNote?.kind === "system" ? truncNote.text : "").toMatch(/recent|older|left out/i);
+    const truncChip = getCarried("fold:buddy:fresh-trunc")[0];
+    expect(truncChip?.kind === "thread" ? truncChip.text : "").toMatch(/recent|older|left out/i);
+  });
+
+  it("Q: free-tier Gemini strips carried context carried in Thai even after the app language is switched to English (both ordinary send and Make shorter)", async () => {
+    vi.spyOn(runtime, "runtimeKind").mockReturnValue("mock");
+    setAiChoice({ runtime: "own", provider: "gemini" });
+
+    // Author carried context + quote while app language is Thai.
+    setLang("th");
+    const thaiCtx = `${t("carry.ctx.head", { title: "แชตเงินเดือนลับ" })}\nข้อมูลเงินเดือนไตรมาส 4\n${t("carry.ctx.end", { title: "แชตเงินเดือนลับ" })}`;
+    const thaiQuote = `> ข้อความอ้างอิงลับ\n${t("carry.noteLine", { note: "บันทึกภายใน" })}`;
+
+    // Switch app language to English before sending / shortening!
+    setLang("en");
+    const pad = "a".repeat(25_000);
+    const combined = `${thaiCtx}\n\n${thaiQuote}\n\nSummarize public items ${pad}`;
+
+    // 1. Ordinary free-tier send path (`stripMessageForFreeTier`, used by `ownKey.ts`) MUST strip Thai carried context & quote!
+    const strippedOrdinary = stripMessageForFreeTier(combined);
+    expect(strippedOrdinary).toContain("Summarize public items");
+    expect(strippedOrdinary).not.toContain("แชตเงินเดือนลับ");
+    expect(strippedOrdinary).not.toContain("ข้อมูลเงินเดือนไตรมาส 4");
+    expect(strippedOrdinary).not.toContain("ข้อความอ้างอิงลับ");
+    expect(strippedOrdinary).not.toContain("บันทึกภายใน");
+
+    // 2. Make shorter on free Gemini while app language is English MUST also strip Thai carried context & quote!
+    act(() => {
+      store.dispatch({ type: "bots", bots: [makeBot("buddy", "gemini")] });
+      store.dispatch({
+        type: "chat.opened",
+        bot: "buddy",
+        res: {
+          session_id: "s-buddy",
+          messages: [userRow("u-th", combined, 1), botRow("a-th", `Public notes ${pad}`, 2)],
+          running: false,
+          model: "gemini-2.5-flash",
+          provider: "gemini",
+          reasoning: "",
+        },
+        now: NOW,
+      });
+    });
+    const sentPrompts: string[] = [];
+    const ownKeyChat = vi.fn(async (_p: string, _s: string, msgs: readonly { text: string }[], onEvent: (ev: KeyEvent) => void) => {
+      sentPrompts.push(msgs.map((m) => m.text).join("\n"));
+      onEvent({ event: "delta", text: "Public summary" });
+      onEvent({ event: "done" });
+      return 1;
+    });
+    const fakeHost: Partial<OwnKeyHost> = {
+      ownKeyChat,
+      ownKeyStop: vi.fn(async () => {}),
+      ownKeyConnections: vi.fn(async () => [
+        {
+          id: "gemini",
+          provider: "gemini",
+          label: "Gemini Free",
+          freeTier: true,
+          keyTier: "free" as const,
+          addedAt: "2026-12-01",
+          limit: { mode: "follow_key" as const },
+          tryout: null,
+          kept: true,
+        },
+      ]),
+    };
+    act(() =>
+      root.render(
+        <LongChatBar
+          chatKey="buddy"
+          bot={makeBot("buddy", "gemini")}
+          running={false}
+          offline={false}
+          helped={false}
+          onStartClean={vi.fn()}
+          onOpenFreshWithSummary={vi.fn(async () => "fresh-th")}
+          ownKeyHost={() => fakeHost as OwnKeyHost}
+        />,
+      ),
+    );
+    if (!host.querySelector('[data-testid="long-chat-menu"]')) {
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="long-chat-toggle"]')!.click());
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="long-chat-shorten"]')!.click();
+      await flushMicrotasks();
+    });
+    expect(ownKeyChat).toHaveBeenCalledTimes(1);
+    expect(sentPrompts[0]).toContain("Summarize public items");
+    expect(sentPrompts[0]).not.toContain("แชตเงินเดือนลับ");
+    expect(sentPrompts[0]).not.toContain("ข้อมูลเงินเดือนไตรมาส 4");
+    expect(sentPrompts[0]).not.toContain("ข้อความอ้างอิงลับ");
+    expect(sentPrompts[0]).not.toContain("บันทึกภายใน");
+
+    // 3. Keep inline all-language carry templates strictly in sync with all 5 locale dictionaries,
+    // verify truncation copy in all 5 locales, and verify LongChatBar uses polite role="status" (never role="alert").
+    for (const lang of LANGS) {
+      expect(ALL_CTX_HEAD_TEMPLATES, lang).toContain(DICT[lang]["carry.ctx.head"]);
+      expect(ALL_NOTE_LINE_PREFIXES, lang).toContain(DICT[lang]["carry.noteLine"].replace("{note}", ""));
+      setLang(lang);
+      for (const key of ["chat.long.shortenTruncatedBefore", "chat.long.summaryReadyTruncated", "chat.long.summaryTruncatedNote"] as const) {
+        const text = t(key);
+        expect(text.trim().length, `${lang}:${key}`).toBeGreaterThan(0);
+        expect(text, `${lang}:${key}`).not.toContain("\u2014");
+        if (lang === "th") expect(text, key).not.toMatch(/(ค่ะ|คะ|ครับ)/);
+      }
+    }
+    setLang("en");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('.lc-live[role="status"][aria-live="polite"]')).not.toBeNull();
   });
 });

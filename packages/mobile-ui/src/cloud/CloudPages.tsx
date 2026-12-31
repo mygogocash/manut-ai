@@ -33,9 +33,11 @@ import {
   COMPANION_DRAFT_MAX_KNOWN_IDS,
   COMPANION_SIGN_OUT_EVENT,
   hasSavedUnconfirmedSend,
+  isUnconfirmedBoundaryBeyondPage,
   purgeOtherPersonCompanionDrafts,
   readCompanionDraft,
   sanitizeModelName,
+  UNCONFIRMED_MAX_EXTRA_PAGES,
   writeCompanionDraft,
   type CompanionDraft,
   type CompanionDraftScope,
@@ -641,8 +643,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const streamControlRef = useRef<CloudStreamControl | null>(null);
   const inFlightToken = useRef<symbol | null>(null);
-  const bufferedSentRef = useRef<{ text: string; quote: string | null } | null>(null);
+  const bufferedSentRef = useRef<{ key: number; text: string; quote: string | null } | null>(null);
   const bufferedUnknownDraftRef = useRef<string | null>(null);
+  const unknownReplyErrorEntryRef = useRef<CompanionUnconfirmedSend | null>(null);
   const inFlightUnconfirmedRef = useRef<{ key: number; entry: CompanionUnconfirmedSend } | null>(null);
   const reloadUnconfirmedRef = useRef<CompanionUnconfirmedSend | null>(initialDraft?.unconfirmed ?? null);
   const reloadUnconfirmedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -753,6 +756,26 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     ended();
   }, [clearDroppedWatch, clearReloadUnconfirmedTimer, ended]);
 
+  const notifyOwnerOnly = useCallback(() => {
+    // Terminal 403 `owner_only` refusal: stop retries/timers, clear in-flight and reload unconfirmed state from storage,
+    // clear any dropped watch, and trigger an account/role check.
+    clearReloadUnconfirmedTimer();
+    setReloadUnconfirmedOfflineRetry(false);
+    const activeWatchKey = droppedWatchRef.current?.key ?? null;
+    clearDroppedWatch();
+    if (activeWatchKey !== null) setActiveTurn((cur) => (cur?.key === activeWatchKey ? null : cur));
+    const hadUnconfirmed = reloadUnconfirmedRef.current !== null || inFlightUnconfirmedRef.current !== null;
+    reloadUnconfirmedRef.current = null;
+    inFlightUnconfirmedRef.current = null;
+    unknownReplyErrorEntryRef.current = null;
+    if (hadUnconfirmed && !signedOutRef.current) {
+      syncThreadDraft(draftTextRef.current);
+    }
+    bufferedUnknownDraftRef.current = null;
+    setContinueNotice(null);
+    ended();
+  }, [clearDroppedWatch, clearReloadUnconfirmedTimer, ended, syncThreadDraft]);
+
   const persistUnsentDrafts = useCallback(
     (scope: CompanionDraftScope | null) => {
       if (!scope || signedOutRef.current) return;
@@ -858,6 +881,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       inFlightToken.current = null;
       bufferedSentRef.current = null;
       bufferedUnknownDraftRef.current = null;
+      unknownReplyErrorEntryRef.current = null;
       continuingRef.current = null;
       setContinuing(false);
       setContinueNotice(null);
@@ -909,6 +933,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       persistUnsentDrafts(activeScopeRef.current);
       bufferedSentRef.current = null;
       bufferedUnknownDraftRef.current = null;
+      unknownReplyErrorEntryRef.current = null;
       inFlightUnconfirmedRef.current = null;
       reloadUnconfirmedRef.current = null;
       // Leaving/unmounting MUST NOT call `/v1/web/chat/stop`: abort the client reader and clean up local timers only.
@@ -1013,6 +1038,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       setReloadUnconfirmedOfflineRetry(false);
       reloadUnconfirmedRef.current = null;
       bufferedUnknownDraftRef.current = null;
+      if (unknownReplyErrorEntryRef.current === entry) {
+        unknownReplyErrorEntryRef.current = null;
+      }
       const composerEmpty = draftTextRef.current === "" && quoteRef.current === null;
       const sameComposerText =
         draftTextRef.current === entry.text &&
@@ -1067,26 +1095,69 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         if (!read.ok) {
           if (read.why === "ended") {
             notifyEnded();
+          } else if (read.why === "owner_only") {
+            notifyOwnerOnly();
           } else {
             setReloadUnconfirmedOfflineRetry(true);
           }
           return;
         }
         setReloadUnconfirmedOfflineRetry(false);
-        if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
+        const applyConfirmed = () => {
           const matchedBuffered =
-            (draftTextRef.current === entry.text && entry.text !== "") ||
-            (bufferedUnknownDraftRef.current !== null && draftTextRef.current === bufferedUnknownDraftRef.current);
+            bufferedUnknownDraftRef.current !== null && draftTextRef.current === bufferedUnknownDraftRef.current;
           bufferedUnknownDraftRef.current = null;
           if (matchedBuffered) {
             draftTextRef.current = "";
             setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
+          }
+          if (unknownReplyErrorEntryRef.current === entry) {
+            unknownReplyErrorEntryRef.current = null;
+            setReplyError(null);
           }
           dropReloadUnconfirmed(true);
           if (inFlightToken.current === null && bufferedSentRef.current === null) {
             applyPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
             keep(read.value.messages, erased);
           }
+        };
+        if (hasSavedUnconfirmedSend(read.value.messages, entry)) {
+          applyConfirmed();
+          return;
+        }
+        let cursor = read.value.next;
+        let beyondBoundary = isUnconfirmedBoundaryBeyondPage(read.value.messages, entry, cursor !== null);
+        for (let extra = 0; beyondBoundary && extra < UNCONFIRMED_MAX_EXTRA_PAGES && cursor !== null; extra += 1) {
+          const olderRead = readAnswer(
+            await client.thread(workspace.id, thread, { before: cursor, limit: 50 }),
+            threadPageOf,
+          );
+          if (signedOutRef.current || !live.current || mine !== reading.current || reloadUnconfirmedRef.current !== entry) {
+            return;
+          }
+          if (!olderRead.ok) {
+            if (olderRead.why === "ended") {
+              notifyEnded();
+            } else if (olderRead.why === "owner_only") {
+              notifyOwnerOnly();
+            } else {
+              setReloadUnconfirmedOfflineRetry(true);
+            }
+            return;
+          }
+          if (hasSavedUnconfirmedSend(olderRead.value.messages, entry)) {
+            applyConfirmed();
+            return;
+          }
+          const nextCursor = olderRead.value.next !== cursor ? olderRead.value.next : null;
+          beyondBoundary = isUnconfirmedBoundaryBeyondPage(olderRead.value.messages, entry, nextCursor !== null);
+          cursor = nextCursor;
+        }
+        if (beyondBoundary) {
+          // Pre-send boundary scrolled past all bounded pages: cannot prove absence, so drop cleanly without falsely restoring.
+          if (unknownReplyErrorEntryRef.current === entry) unknownReplyErrorEntryRef.current = null;
+          dropReloadUnconfirmed(true);
+          bufferedUnknownDraftRef.current = null;
           return;
         }
         restoreUnconfirmedEntry(entry);
@@ -1094,7 +1165,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         reloadUnconfirmedInFlightRef.current = false;
       }
     },
-    [applyPart, client, dropReloadUnconfirmed, keep, notifyEnded, restoreUnconfirmedEntry, thread, workspace.id],
+    [applyPart, client, dropReloadUnconfirmed, keep, notifyEnded, notifyOwnerOnly, restoreUnconfirmedEntry, thread, workspace.id],
   );
 
   useEffect(() => {
@@ -1137,6 +1208,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     inFlightToken.current = null;
     bufferedSentRef.current = null;
     bufferedUnknownDraftRef.current = null;
+    unknownReplyErrorEntryRef.current = null;
     inFlightUnconfirmedRef.current = null;
     continuingRef.current = null;
     setContinuing(false);
@@ -1184,6 +1256,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
       if (read.why === "ended") notifyEnded();
+      else if (read.why === "owner_only") notifyOwnerOnly();
       applyPart({ state: "failed", offline: read.why === "offline" });
       return;
     }
@@ -1210,6 +1283,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     erasedNow,
     keep,
     notifyEnded,
+    notifyOwnerOnly,
     persistUnsentDrafts,
     runReloadUnconfirmedSecondRead,
     thread,
@@ -1233,6 +1307,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     if (signedOutRef.current || !live.current || mine !== reading.current) return;
     if (!read.ok) {
       if (read.why === "ended") notifyEnded();
+      else if (read.why === "owner_only") notifyOwnerOnly();
       setOlder("failed");
       return;
     }
@@ -1254,13 +1329,14 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       mine: number,
       erased: number,
       stillCurrent?: () => boolean,
-      onError?: (why: "ended" | "offline" | "failed") => void,
+      onError?: (why: "ended" | "owner_only" | "offline" | "failed") => void,
     ): Promise<readonly CloudMessage[] | null> => {
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
       if (signedOutRef.current || !live.current || mine !== reading.current) return null;
       if (!read.ok) {
         if (read.why === "ended") notifyEnded();
+        else if (read.why === "owner_only") notifyOwnerOnly();
         onError?.(read.why);
         return null;
       }
@@ -1269,7 +1345,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       keep(read.value.messages, erased);
       return read.value.messages;
     },
-    [applyPart, client, workspace.id, thread, notifyEnded, keep],
+    [applyPart, client, workspace.id, thread, notifyEnded, notifyOwnerOnly, keep],
   );
 
   // Reload thread after an unexpected dropped stream (immediately, once more after 30s if not yet saved,
@@ -1279,7 +1355,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       if (signedOutRef.current || watch.reconciling || !live.current || watch.mine !== reading.current) return;
       watch.reconciling = true;
       try {
-        let reconcileWhy: "ended" | "offline" | "failed" | null = null;
+        let reconcileWhy: "ended" | "owner_only" | "offline" | "failed" | null = null;
         const refreshed = await reconcile(
           watch.mine,
           watch.erased,
@@ -1290,7 +1366,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         );
         if (signedOutRef.current || !live.current || watch.mine !== reading.current || droppedWatchRef.current?.key !== watch.key) return;
         if (!refreshed) {
-          if (reconcileWhy === "ended") {
+          if (reconcileWhy === "ended" || reconcileWhy === "owner_only") {
             clearDroppedWatch();
             setActiveTurn((cur) => (cur?.key === watch.key ? null : cur));
             return;
@@ -1314,8 +1390,13 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         if (watch.unconfirmed && hasSavedUnconfirmedSend(refreshed, watch.unconfirmed)) {
           if (reloadUnconfirmedRef.current === watch.unconfirmed) dropReloadUnconfirmed(true);
         } else if (watch.timerFired && watch.unconfirmed && reloadUnconfirmedRef.current === watch.unconfirmed) {
+          const hasMore = partRef.current.state === "ok" && partRef.current.value.next !== null;
           clearDroppedWatch();
           setActiveTurn((cur) => (cur?.key === watch.key ? null : cur));
+          if (isUnconfirmedBoundaryBeyondPage(refreshed, watch.unconfirmed, hasMore)) {
+            void runReloadUnconfirmedSecondRead(watch.mine, watch.erased, watch.unconfirmed);
+            return;
+          }
           setReplyError(null);
           restoreUnconfirmedEntry(watch.unconfirmed);
           return;
@@ -1337,7 +1418,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         watch.reconciling = false;
       }
     },
-    [clearDroppedWatch, clearOrSyncSettledDraft, dropReloadUnconfirmed, reconcile, restoreUnconfirmedEntry],
+    [clearDroppedWatch, clearOrSyncSettledDraft, dropReloadUnconfirmed, reconcile, restoreUnconfirmedEntry, runReloadUnconfirmedSecondRead],
   );
 
   useEffect(() => {
@@ -1426,6 +1507,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const beforeIds = new Set(currentPart.value.messages.map((m) => m.id));
 
     clearDroppedWatch();
+    unknownReplyErrorEntryRef.current = null;
     setReplyError(null);
     const trackUnconfirmed = fromComposer || options.fromQueue === true;
     if (trackUnconfirmed && (rawTyped !== "" || turnQuote !== null)) {
@@ -1644,6 +1726,8 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           setAnnounce(liveWordsRef.current.announceFailed);
           setActiveTurn((cur) => (cur?.key === key ? null : cur));
           if (replyEndsSession(result.why)) notifyEnded();
+          else if (result.why === "owner_only") notifyOwnerOnly();
+          unknownReplyErrorEntryRef.current = null;
           setReplyError(result.why);
           preserveDraftOrPause({ text: sendText, rawTyped, quote: turnQuote }, "prepend");
           return;
@@ -1682,7 +1766,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
             reloadUnconfirmedRef.current = promotedUnconfirmed;
           }
           syncSettledStorage();
-          let reconcileErr: "ended" | "offline" | "failed" | null = null;
+          let reconcileErr: "ended" | "owner_only" | "offline" | "failed" | null = null;
           const refreshed = await reconcile(
             mine,
             erased,
@@ -1696,7 +1780,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
             if (refreshed !== null && hasSavedUnconfirmedSend(refreshed, promotedUnconfirmed)) {
               dropReloadUnconfirmed(true);
             } else if (refreshed === null) {
-              if (reconcileErr !== "ended") setReloadUnconfirmedOfflineRetry(true);
+              if (reconcileErr !== "ended" && reconcileErr !== "owner_only") setReloadUnconfirmedOfflineRetry(true);
             } else {
               reloadUnconfirmedTimerRef.current = setTimeout(() => {
                 reloadUnconfirmedTimerRef.current = null;
@@ -1764,11 +1848,12 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const mine = reading.current;
     const erased = erasedNow();
     setSending(true);
+    unknownReplyErrorEntryRef.current = null;
     setReplyError(null);
     const bufferedKey = ++nextTurnKey.current;
     const rawDraftAtSend = draftTextRef.current;
     bufferedUnknownDraftRef.current = null;
-    bufferedSentRef.current = { text: rawDraftAtSend, quote: activeQuote?.text ?? null };
+    bufferedSentRef.current = { key: bufferedKey, text: rawDraftAtSend, quote: activeQuote?.text ?? null };
     // If the person explicitly re-sent the exact buffered text left in the box after a prior unknown outcome,
     // supersede that prior pending unconfirmed entry with this fresh attempt.
     if (reloadUnconfirmedRef.current !== null && reloadUnconfirmedRef.current.text === text) {
@@ -1806,7 +1891,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     try {
       result = await replyToTask(client, workspace.id, thread, sendText);
     } finally {
-      bufferedSentRef.current = null;
+      if (bufferedSentRef.current?.key === bufferedKey) {
+        bufferedSentRef.current = null;
+      }
       if (inFlightUnconfirmedRef.current?.key === bufferedKey) {
         inFlightUnconfirmedRef.current = null;
       }
@@ -1815,6 +1902,8 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     if (!result.ok && result.kind === "refused") {
       setSending(false);
       if (replyEndsSession(result.why)) notifyEnded();
+      else if (result.why === "owner_only") notifyOwnerOnly();
+      unknownReplyErrorEntryRef.current = null;
       setReplyError(result.why);
       syncThreadDraft(draftTextRef.current);
       return false;
@@ -1841,7 +1930,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       }
       return true;
     }
-    if (!result.ok) setReplyError("unknown");
+    if (!result.ok) {
+      unknownReplyErrorEntryRef.current = bufferedUnconfirmed;
+      setReplyError("unknown");
+    }
     // Protect both `!result.ok` and `result.ok && !trusted` throughout `await reconcile` so unmount or paused/quote edits never leak rawDraftAtSend.
     if (rawDraftAtSend !== "") bufferedUnknownDraftRef.current = rawDraftAtSend;
     // Preserve `unconfirmed` until reconcile (or the 30s follow-up read) confirms whether the server holds this send.
@@ -1851,7 +1943,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       reloadUnconfirmedRef.current = bufferedUnconfirmed;
     }
     syncThreadDraft(nextText);
-    let reconcileErr: "ended" | "offline" | "failed" | null = null;
+    let reconcileErr: "ended" | "owner_only" | "offline" | "failed" | null = null;
     const refreshed = await reconcile(mine, erased, undefined, (why) => {
       reconcileErr = why;
     });
@@ -1865,10 +1957,14 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           draftTextRef.current = "";
           setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
         }
+        if (unknownReplyErrorEntryRef.current === bufferedUnconfirmed) {
+          unknownReplyErrorEntryRef.current = null;
+          setReplyError(null);
+        }
         dropReloadUnconfirmed(false);
         syncThreadDraft(draftTextRef.current === rawDraftAtSend ? "" : draftTextRef.current);
       } else if (refreshed === null) {
-        if (reconcileErr !== "ended") setReloadUnconfirmedOfflineRetry(true);
+        if (reconcileErr !== "ended" && reconcileErr !== "owner_only") setReloadUnconfirmedOfflineRetry(true);
       } else {
         reloadUnconfirmedTimerRef.current = setTimeout(() => {
           reloadUnconfirmedTimerRef.current = null;
@@ -1912,7 +2008,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     setContinuing(true);
     try {
       if (!turn.committed) {
-        const failure: { why: "ended" | "offline" | "failed" | null } = { why: null };
+        const failure: { why: "ended" | "owner_only" | "offline" | "failed" | null } = { why: null };
         const refreshed = await reconcile(
           mine,
           erasedNow(),
@@ -1932,7 +2028,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           return;
         }
         if (refreshed === null) {
-          if (failure.why !== "ended") {
+          if (failure.why !== "ended" && failure.why !== "owner_only") {
             const note =
               failure.why === "offline"
                 ? liveWordsRef.current.continueOffline

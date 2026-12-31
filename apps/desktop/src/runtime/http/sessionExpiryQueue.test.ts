@@ -4,7 +4,7 @@
 // or signing in to a DIFFERENT workspace MUST drop all waiting messages immediately and never leak them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDraftShop } from "../../app/draftScope";
-import { clearDrafts, draftRev, getDraft, setDraft } from "../../app/drafts";
+import { clearDrafts, draftRev, getDraft, setDraft, setUnsentWords, unsentWordsOf } from "../../app/drafts";
 import { resetDurableThreads } from "../../app/durableThreads";
 import { setLang } from "../../i18n";
 import { withBuddyReach } from "../../jobs/buddyReachBridge";
@@ -991,5 +991,172 @@ describe("unexpected session expiry with two waiting messages", () => {
     expect(getDraft(recreatedKey!, SHOP_A.id)).toBe("Unsent typed reply in unlinked prepared chat");
     expect(draftRev(recreatedKey!, SHOP_A.id)).toBe(revBeforePrepared);
     expect(store.getState().ui.draft?.bot).toBe(recreatedKey);
+  });
+
+  it("N1: ordinary reconnect (no expiry) keeps an open prepared chat working on the same conversation and shows the second answer", async () => {
+    const { api, host, store } = await setupConnectedStore();
+
+    // Start a new chat and get the first answer.
+    const made = await store.actions.newThreadWith("buddy", "First message before wifi drop");
+    expect(made).not.toBeNull();
+    await tick(12);
+    const preparedId = made!.thread;
+    expect(store.getState().ui.thread).toBe(preparedId);
+    expect(posts(api)).toHaveLength(1);
+    const firstChatId = (store.getState().threads.buddy ?? []).find((r) => r.thread === preparedId)?.link?.chat;
+    expect(firstChatId).toBeTruthy();
+
+    // Ordinary link drop (503 on poll, NO session expiry / NO forget()) -> host link drops to "unavailable" (kept read), then comes back to "open" triggering resync().
+    api.on("GET", "/v1/shops", { status: 503, json: { error: "unavailable" } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await tick(8);
+    expect(host.link).toBe("unavailable");
+
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await tick(16);
+    expect(host.link).toBe("open");
+    expect(store.getState().conn).toBe("open");
+
+    // Second message sent in the open chat MUST post to the SAME conversation and its answer MUST appear in the open chat!
+    const openThread = store.getState().ui.thread;
+    expect(openThread).toBe(preparedId);
+    const refused = await store.actions.threadSend("buddy", openThread!, "Second message after reconnect");
+    await tick(12);
+    expect(refused).toBeNull();
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual([
+      "First message before wifi drop",
+      "Second message after reconnect",
+    ]);
+    const secondBody = posts(api)[1][1] as { thread?: string; text: string };
+    expect(secondBody.thread).toBe(firstChatId);
+    const openKey = `fold:buddy:${openThread}`;
+    const assistantReplies = (store.getState().chats[openKey]?.items ?? []).filter((i) => i.kind === "assistant");
+    expect(assistantReplies.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("N2: ordinary reconnect with GET /v1/chat/threads returning 503 still keeps an open prepared chat working on the same conversation", async () => {
+    const { api, host, store } = await setupConnectedStore();
+
+    const made = await store.actions.newThreadWith("buddy", "First message before 503 reconnect");
+    expect(made).not.toBeNull();
+    await tick(12);
+    const preparedId = made!.thread;
+    expect(posts(api)).toHaveLength(1);
+    const firstChatId = (store.getState().threads.buddy ?? []).find((r) => r.thread === preparedId)?.link?.chat;
+    expect(firstChatId).toBeTruthy();
+
+    // Ordinary link drop (NO expiry).
+    api.on("GET", "/v1/shops", { status: 503, json: { error: "unavailable" } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await tick(8);
+    expect(host.link).toBe("unavailable");
+
+    // Link returns while GET /v1/chat/threads answers 503!
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("GET", "/v1/chat/threads", { status: 503, json: { error: "unavailable" } });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await tick(16);
+    expect(host.link).toBe("open");
+    expect(store.getState().conn).toBe("open");
+
+    const openThread = store.getState().ui.thread;
+    expect(openThread).toBe(preparedId);
+    const refused = await store.actions.threadSend("buddy", openThread!, "Second message across 503 reconnect");
+    await tick(12);
+    expect(refused).toBeNull();
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual([
+      "First message before 503 reconnect",
+      "Second message across 503 reconnect",
+    ]);
+    const secondBody = posts(api)[1][1] as { thread?: string; text: string };
+    expect(secondBody.thread).toBe(firstChatId);
+    const openKey = `fold:buddy:${openThread}`;
+    const assistantReplies = (store.getState().chats[openKey]?.items ?? []).filter((i) => i.kind === "assistant");
+    expect(assistantReplies.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("O: open new chat with typed draft or unsent file words (no waiting message) stays open after expiry and re-sign-in, while empty untouched chat may close", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    // 1. Empty untouched prepared chat (away) -> may close after expiry.
+    const untouchedId = await store.actions.newThread("buddy", true);
+    expect(untouchedId).toBeTruthy();
+
+    // 2. Prepared chat with unsent file words only (away, no queued message) -> MUST survive and move unsent words.
+    const fileOnlyId = await store.actions.newThread("buddy", true);
+    expect(fileOnlyId).toBeTruthy();
+    const oldFileKey = `fold:buddy:${fileOnlyId}`;
+    setUnsentWords(oldFileKey, ["Drafted words from attached file"], "box-file", SHOP_A.id);
+
+    // 3. Open new prepared chat with typed words in the composer (no waiting queued message) -> MUST stay open!
+    const typedId = await store.actions.newThread("buddy");
+    expect(typedId).toBeTruthy();
+    expect(store.getState().ui.thread).toBe(typedId);
+    const oldTypedKey = `fold:buddy:${typedId}`;
+    setDraft(oldTypedKey, "Half typed words in new chat", SHOP_A.id);
+
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+
+    // Same person signs back into the same workspace.
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(28);
+
+    // Open chat with typed words MUST remain open with the typed words in its box!
+    const currentThread = store.getState().ui.thread;
+    expect(currentThread).toBeTruthy();
+    expect(currentThread).not.toBe(typedId);
+    const openKey = `fold:buddy:${currentThread}`;
+    expect(getDraft(openKey, SHOP_A.id)).toBe("Half typed words in new chat");
+    expect(getDraft(oldTypedKey, SHOP_A.id)).toBe("");
+
+    // Prepared chat with unsent file words MUST survive and move its unsent words to its recreated thread!
+    const survivingThreads = (store.getState().threads.buddy ?? []).map((r) => r.thread);
+    const recreatedFileThread = survivingThreads.find((tid) => tid !== currentThread && unsentWordsOf(`fold:buddy:${tid}`, SHOP_A.id) === "Drafted words from attached file");
+    expect(recreatedFileThread).toBeTruthy();
+
+    // Empty untouched prepared chat closed cleanly (only the 2 surviving recreated chats exist).
+    expect(survivingThreads).not.toContain(untouchedId);
+    expect(survivingThreads).toHaveLength(2);
+  });
+
+  it("Thread #10: merging waiting queues across prepared and durable keys in chat.rekey preserves oldest-first send order (Opener, A, B)", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    // Confirm Opener on prepared chat -> gains durable id.
+    const made = await store.actions.newThreadWith("buddy", "Opener");
+    expect(made).not.toBeNull();
+    await tick(12);
+    const preparedId = made!.thread;
+    const preparedKey = `fold:buddy:${preparedId}`;
+    const durableId = (store.getState().threads.buddy ?? []).find((r) => r.thread === preparedId)?.link?.chat;
+    expect(durableId).toBeTruthy();
+    const durableKey = `fold:buddy:${durableId}`;
+
+    // Expire session, enqueue A (older) under preparedKey and B (newer) under durableKey!
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+    await store.actions.threadSend("buddy", preparedId, "Waiting A (older)");
+    await tick(4);
+    await store.actions.threadSend("buddy", durableId!, "Waiting B (newer)");
+    await tick(6);
+    expect(store.getState().chats[preparedKey]?.queue).toHaveLength(1);
+    expect(store.getState().chats[durableKey]?.queue).toHaveLength(1);
+
+    // Same person signs back in -> resync merges preparedKey into durableKey and delivers strictly [Opener, A, B]!
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(28);
+
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual([
+      "Opener",
+      "Waiting A (older)",
+      "Waiting B (newer)",
+    ]);
+    expect(store.getState().chats[durableKey]?.queue ?? []).toEqual([]);
   });
 });

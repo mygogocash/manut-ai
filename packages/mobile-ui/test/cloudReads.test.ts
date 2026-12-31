@@ -134,6 +134,7 @@ describe("reading the answers", () => {
     expect(endsSession({ status: 403, body: { error: "owner_only" } })).toBe(false);
     expect(endsSession({ status: 503, body: {} })).toBe(false);
     expect(readAnswer({ ok: true, value: { status: 401, body: {} } }, () => 1)).toEqual({ ok: false, why: "ended" });
+    expect(readAnswer({ ok: true, value: { status: 403, body: { error: "owner_only" } } }, () => 1)).toEqual({ ok: false, why: "owner_only" });
     expect(readAnswer({ ok: false, refusal: { kind: "offline" } }, () => 1)).toEqual({ ok: false, why: "offline" });
     expect(readAnswer({ ok: true, value: { status: 200, body: { x: 1 } } }, () => null)).toEqual({ ok: false, why: "failed" });
   });

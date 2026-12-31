@@ -550,14 +550,16 @@
 }
 
 .pane .lc-detail,
-.pane .lc-trimmed {
+.pane .lc-trimmed,
+.pane .lc-truncated {
   margin: 0;
   font-size: var(--fs-13);
   line-height: var(--lh-cut, 1.5);
   color: var(--aui-muted);
 }
 
-.pane .lc-trimmed {
+.pane .lc-trimmed,
+.pane .lc-truncated {
   color: var(--aui-ink);
 }
 

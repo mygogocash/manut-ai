@@ -58,7 +58,7 @@ export interface LongChatBarProps {
   helped: boolean;
   onStartClean?: () => void;
   /** Opens a fresh clean chat carrying `summary` without modifying or deleting the original chat. */
-  onOpenFreshWithSummary?: (summary: string) => Promise<unknown>;
+  onOpenFreshWithSummary?: (summary: string, truncated?: boolean) => Promise<unknown>;
   /** Test seam for own-key host; defaults to `getHost()`. */
   ownKeyHost?: () => OwnKeyHost;
   /** Test seam for Connected summarization. */
@@ -76,7 +76,7 @@ export async function openFreshChatWithSummary(
   sourceTitle: string,
   summary: string,
   sourceRef: string,
-  expected?: { gen: number; shop: string; isCancelled?: () => boolean },
+  expected?: { gen: number; shop: string; isCancelled?: () => boolean; truncated?: boolean },
 ): Promise<string | null> {
   const expectedGen = expected?.gen ?? draftGen();
   const expectedShop = expected?.shop ?? shopOf();
@@ -92,7 +92,8 @@ export async function openFreshChatWithSummary(
   }
   const newKey = threadKey(botName, thread);
   const maskedSummary = revealHidden(maskSecrets(summary)).trim();
-  const chipText = buildSummaryContext(sourceTitle, maskedSummary);
+  const truncated = Boolean(expected?.truncated);
+  const chipText = buildSummaryContext(sourceTitle, maskedSummary, truncated);
   const scope = chatScope(newKey, store.getState().shops.current, null, null);
   carry(newKey, {
     kind: "thread",
@@ -105,7 +106,7 @@ export async function openFreshChatWithSummary(
   store.dispatch({
     type: "system.note",
     bot: newKey,
-    text: t("chat.long.summaryReady"),
+    text: t(truncated ? "chat.long.summaryReadyTruncated" : "chat.long.summaryReady"),
     detail: { label: t("chat.long.summaryView"), text: maskedSummary },
     now: Date.now(),
   });
@@ -181,6 +182,11 @@ export function LongChatBar({
     }
     return null;
   }, [ownKeyActive, connectedActive, items, ends, threadRow?.message_count]);
+
+  const shortenTruncated = useMemo(() => {
+    if (!open || !fullness) return false;
+    return Boolean(buildShortenInput(items, { mode: fullness.kind === "own_key" ? "own_key" : "connected" })?.truncated);
+  }, [open, fullness, items]);
 
   const currentShop = s.shops.current ?? "";
 
@@ -268,7 +274,7 @@ export function LongChatBar({
     });
   };
 
-  const finishWithSummary = async (summary: string, run: NonNullable<typeof activeRun.current>) => {
+  const finishWithSummary = async (summary: string, run: NonNullable<typeof activeRun.current>, truncated: boolean) => {
     const trimmed = revealHidden(maskSecrets(summary)).trim();
     if (!trimmed) {
       if (!run.cancelled) setStatus({ kind: "error", text: t("chat.long.shortenEmpty") });
@@ -276,11 +282,12 @@ export function LongChatBar({
     }
     if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
     const result = onOpenFreshWithSummary
-      ? await onOpenFreshWithSummary(trimmed)
+      ? await onOpenFreshWithSummary(trimmed, truncated)
       : await openFreshChatWithSummary(BUDDY, sourceTitle, trimmed, thread || chatKey, {
           gen: run.gen,
           shop: run.shop,
           isCancelled: () => run.cancelled,
+          truncated,
         });
     if (run.cancelled || draftGen() !== run.gen || shopOf() !== run.shop) return;
     if (result === null || result === false) {
@@ -405,7 +412,7 @@ export function LongChatBar({
       }
       return;
     }
-    await finishWithSummary(res.text, run);
+    await finishWithSummary(res.text, run, input.truncated);
   };
 
   const runConnectedShorten = async (run: NonNullable<typeof activeRun.current>) => {
@@ -418,7 +425,7 @@ export function LongChatBar({
     if (connectedSummarize) {
       const summary = await connectedSummarize({ prompt: input.prompt, atCap });
       if (run.cancelled) return;
-      await finishWithSummary(summary, run);
+      await finishWithSummary(summary, run, input.truncated);
       return;
     }
     const store = getStore();
@@ -462,7 +469,7 @@ export function LongChatBar({
         setStatus({ kind: "error", text: refused.error || t("chat.long.shortenFailed") });
         return;
       }
-      await finishWithSummary(captured, run);
+      await finishWithSummary(captured, run, input.truncated);
     } finally {
       off();
     }
@@ -531,7 +538,7 @@ export function LongChatBar({
           <Icon name={open ? "chevron-up" : "chevron-down"} size={12} />
         </button>
         {shortening && (
-          <span className="lc-busy" role="status" data-testid="long-chat-shortening">
+          <span className="lc-busy" data-testid="long-chat-shortening">
             <span>{t("chat.long.shortening")}</span>
             <button
               type="button"
@@ -545,27 +552,27 @@ export function LongChatBar({
         )}
       </div>
 
-      {status && !shortening && (
-        <div
-          className={`lc-status ${status.kind}`}
-          role={status.kind === "error" ? "alert" : "status"}
-          data-testid="long-chat-status"
-        >
-          <span>{status.text}</span>
-          <button
-            type="button"
-            className="lc-dismiss"
-            aria-label={t("chat.long.dismiss")}
-            onClick={(e) => {
-              // Move focus to the stable toggle button BEFORE state updates remove this dismiss button.
-              if (document.activeElement === e.currentTarget) toggleRef.current?.focus();
-              setStatus(null);
-            }}
-          >
-            <Icon name="x" size={12} />
-          </button>
-        </div>
-      )}
+      {/* One persistent polite live region announcing shortening, status, and error changes without role="alert". */}
+      <div className="lc-live" role="status" aria-live="polite">
+        {shortening && <span className="k-vh">{t("chat.long.shortening")}</span>}
+        {status && !shortening && (
+          <div className={`lc-status ${status.kind}`} data-testid="long-chat-status">
+            <span>{status.text}</span>
+            <button
+              type="button"
+              className="lc-dismiss"
+              aria-label={t("chat.long.dismiss")}
+              onClick={(e) => {
+                // Move focus to the stable toggle button BEFORE state updates remove this dismiss button.
+                if (document.activeElement === e.currentTarget) toggleRef.current?.focus();
+                setStatus(null);
+              }}
+            >
+              <Icon name="x" size={12} />
+            </button>
+          </div>
+        )}
+      </div>
 
       {open && (
         <div
@@ -600,6 +607,11 @@ export function LongChatBar({
               <span className="lc-note" data-testid="long-chat-shorten-note">
                 {t(connectedActive ? "chat.long.shortenNoteConnected" : "chat.long.shortenNote")}
               </span>
+              {shortenTruncated && (
+                <p className="lc-truncated" data-testid="long-chat-shorten-truncated">
+                  {t("chat.long.shortenTruncatedBefore")}
+                </p>
+              )}
               {shortenWhy && (
                 <span id={shortenWhyId} className="k-vh">
                   {shortenWhy}

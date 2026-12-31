@@ -18,7 +18,7 @@ import { dropRetryFilesForChat, dropRetryFilesForWorkspace, forgetRetryFiles, ke
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { cutDraft } from "../app/draftCut";
-import { getDraft, moveDraft, putWordsBack, setDraft } from "../app/drafts";
+import { getDraft, moveDraft, putWordsBack, setDraft, unsentWordsOf } from "../app/drafts";
 import { requestNewChat } from "../app/newChat";
 import { draftGen, draftShop, setDraftShop, shopOf } from "../app/draftScope";
 import { durableThreadId, isPreparedThreadId, recordDurableThread } from "../app/durableThreads";
@@ -698,6 +698,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   let currentAccount: string | null = null;
   /** True only while a Connected session ended unexpectedly (`ended: "expired"`), never on deliberate sign-out. */
   let sessionExpired = false;
+  /** Set when `loadShops()` proves the same account & workspace signed back in after an unexpected expiry where
+   *  `HttpRuntime` cleared its in-memory prepared conversation map (`forget()`). Consumed once by `resync()` so
+   *  ordinary reconnects (Wi-Fi drops, wake, 503 list polls) NEVER rekey an open prepared chat that the runtime still knows. */
+  let rekeyPreparedAfterExpiry = false;
   /** Verified (account, shop, draftGen) active right before an unexpected session expiry, held until re-sign-in confirms identity. */
   let expiredScope: { shop: string | null; account: string | null; gen: number } | null = null;
   // The drain under way in each chat (`sendHeld`), by its own token, so an older drain's end never releases a newer one's reservation, and
@@ -783,6 +787,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       pendingFirstRunRename = null;
       deferredRestore = null;
       expiredScope = null;
+      rekeyPreparedAfterExpiry = false;
       if (a.type === "drafts.cleared") sessionExpired = false;
       if (a.type === "shop.switched") {
         shopSwitches += 1;
@@ -1777,29 +1782,35 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // direct `404 thread_not_found` from `loadThread` proves a saved chat was deleted and drops its held messages.
     await Promise.allSettled(threaded.map(loadThreads));
     if (aborted()) return;
+    const afterExpiry = rekeyPreparedAfterExpiry;
+    rekeyPreparedAfterExpiry = false;
     const threadsToOpen: { bot: string; session: string; prior?: ThreadRow }[] = [];
     for (const entry of threadKeysToReload) {
+      const listedHasSession = (state.threads[entry.bot] ?? []).some((r) => r.thread === entry.session);
       const durable = durableThreadId(state.shops.current, entry.bot, entry.session);
-      if (durable && durable !== entry.session) {
+      if (afterExpiry && !listedHasSession && durable && durable !== entry.session) {
+        // Post-expiry re-sign-in where runtime forgot the prepared id: rekey to its durable server id.
         const nextKey = threadRoute(entry.bot, durable);
         for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
         moveDraft(entry.key, nextKey, state.shops.current ?? undefined);
         dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: durable });
         const prior = priorRows.get(entry.bot)?.get(durable) ?? priorRows.get(entry.bot)?.get(entry.session);
         threadsToOpen.push({ bot: entry.bot, session: durable, ...(prior ? { prior } : {}) });
-      } else if (isPreparedThreadId(entry.session)) {
-        if ((state.threads[entry.bot] ?? []).some((r) => r.thread === entry.session)) {
-          const prior = priorRows.get(entry.bot)?.get(entry.session);
-          threadsToOpen.push({ bot: entry.bot, session: entry.session, ...(prior ? { prior } : {}) });
-          continue;
-        }
+      } else if (afterExpiry && !listedHasSession && isPreparedThreadId(entry.session)) {
         const hasQueued = (state.chats[entry.key]?.queue?.length ?? 0) > 0;
-        if (!hasQueued) {
+        const shop = state.shops.current ?? undefined;
+        const hasTypedWords = Boolean(
+          getDraft(entry.key, shop).trim() ||
+            unsentWordsOf(entry.key, shop).trim() ||
+            state.ui.draft?.bot === entry.key,
+        );
+        if (!hasQueued && !hasTypedWords) {
           dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
           continue;
         }
-        // Unlinked prepared `chat-new-...` thread with waiting messages: re-register locally via `thread.create`
-        // (never calling `thread.open` which would 404), rekey, and mark open so waiting messages drain in FIFO order.
+        // Unlinked prepared `chat-new-...` thread with waiting messages or typed/unsent draft words after expiry:
+        // re-register locally via `thread.create` (never calling `thread.open` which would 404), move drafts, rekey,
+        // and mark open so typed words remain in the open box and waiting messages drain in FIFO order.
         try {
           const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
           const made = await threadReq("thread.create", { bot: entry.bot, key });
@@ -1811,7 +1822,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           dispatch({ type: "thread.upsert", bot: entry.bot, row: { ...row, last: now() / 1000 } });
           const nextKey = threadRoute(entry.bot, row.thread);
           for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
-          moveDraft(entry.key, nextKey, state.shops.current ?? undefined);
+          moveDraft(entry.key, nextKey, shop);
           dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: row.thread });
           dispatch({
             type: "chat.opened",
@@ -1825,6 +1836,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
         }
       } else {
+        // Ordinary reconnect (runtime still knows any prepared id, even if `thread.list` returned 503) or durable thread.
         const prior = priorRows.get(entry.bot)?.get(entry.session);
         threadsToOpen.push({ bot: entry.bot, session: entry.session, ...(prior ? { prior } : {}) });
       }
@@ -2027,6 +2039,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       (prevAccount !== null && nextAccount !== null && nextAccount !== prevAccount);
     expiredScope = null;
     sessionExpired = false;
+    if (sameExpiredIdentity) rekeyPreparedAfterExpiry = true;
     const nextShops = Array.isArray(r.shops) ? r.shops : [];
     if (nextAccount !== null || nextShops.length === 0) currentAccount = nextAccount;
     dispatch({ type: "shops", list: nextShops, current: nextCurrent, left: Array.isArray(r.left) ? r.left : [] });

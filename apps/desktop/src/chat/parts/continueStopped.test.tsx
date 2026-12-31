@@ -12,6 +12,7 @@ import * as runtimeLink from "../../runtime/link";
 import { getStore } from "../../state/store";
 import { ThreadChat } from "../../threads/ThreadChat";
 import { Chat } from "../Chat";
+import { forgetAllChats } from "./answerVersions";
 import { Bubble } from "./Bubble";
 import { Timeline } from "./Timeline";
 
@@ -104,6 +105,7 @@ describe("Timeline Continue wiring, disabled states, and 1/N version flipping", 
 
   beforeEach(() => {
     setLang("en");
+    forgetAllChats();
     localStorage.clear();
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
     store.dispatch({ type: "conn", status: "open" });
@@ -117,6 +119,7 @@ describe("Timeline Continue wiring, disabled states, and 1/N version flipping", 
     host.remove();
     store.dispatch({ type: "chat.forget", bot: "buddy" });
     store.dispatch({ type: "bots", bots: [] });
+    forgetAllChats();
     setLang("en");
     localStorage.clear();
     vi.unstubAllGlobals();
@@ -302,14 +305,20 @@ describe("Timeline Continue wiring, disabled states, and 1/N version flipping", 
     expect(activeDuringSend).toBe(composer);
     expect(document.activeElement).toBe(composer);
 
-    // 2. Thread #9: with two stopped versions (1/2 and 2/2), Continue shows on 2/2 (latest) and is hidden on 1/2!
-    act(() => {
-      store.dispatch({ type: "local.user", bot: "buddy", id: "u2", text: "Draft a weekly summary", now: NOW + 10_000 });
-      store.dispatch({ type: "event", now: NOW + 11_000, ev: { event: "turn.start", bot: "buddy" } });
-      store.dispatch({ type: "event", now: NOW + 12_000, ev: { event: "delta", bot: "buddy", text: "Second stopped attempt.\nHalf" } });
-      store.dispatch({ type: "event", now: NOW + 13_000, ev: { event: "turn.end", bot: "buddy", outcome: "interrupted" } });
+    // 2. Thread #9: with two stopped versions (1/2 and 2/2) created cleanly via Try again so this test passes in isolation,
+    // Continue shows on 2/2 (latest) and is hidden on 1/2!
+    const onRegenerate = vi.fn((text: string) => {
+      act(() => {
+        store.dispatch({ type: "local.user", bot: "buddy", id: "u2", text, now: NOW + 10_000 });
+        store.dispatch({ type: "event", now: NOW + 11_000, ev: { event: "turn.start", bot: "buddy" } });
+        store.dispatch({ type: "event", now: NOW + 12_000, ev: { event: "delta", bot: "buddy", text: "Second stopped attempt.\nHalf" } });
+        store.dispatch({ type: "event", now: NOW + 13_000, ev: { event: "turn.end", bot: "buddy", outcome: "interrupted" } });
+      });
     });
-    act(() => root.render(<Timeline bot={bot} onRegenerate={vi.fn()} onContinue={vi.fn()} />));
+    act(() => root.render(<Timeline bot={bot} onRegenerate={onRegenerate} onContinue={vi.fn()} />));
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="bubble-regenerate"]')!.click());
+    expect(onRegenerate).toHaveBeenCalledWith("Draft a weekly summary");
+    act(() => root.render(<Timeline bot={bot} onRegenerate={onRegenerate} onContinue={vi.fn()} />));
     expect(host.querySelector('[data-testid="answer-flip-at"]')?.textContent).toBe("2 / 2");
     expect(host.querySelector('[data-testid="bubble-continue"]')).not.toBeNull();
 

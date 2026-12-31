@@ -546,7 +546,7 @@ describe("Preview", () => {
     const lines = [...Array.from({ length: 10 }, (_, i) => `line ${i}`), "Error: Cannot find module 'vite'", `- loaded with STRIPE_SECRET_KEY ${KEY}`];
     const p = withRun({ phase: "ended", code: 1, lines });
     expect(byId(p, "lane-preview-state")[0].props.children).toBe(
-      "It ended by itself (exit 1). The preview server stopped unexpectedly. Press Start again to restart it.",
+      "It ended by itself (exit 1). Press Start again to restart it.",
     );
     const shown = byId(p, "lane-preview-lines")[0].props.children as string;
     expect(shown.split("\n")).toHaveLength(SHOWN);
@@ -557,7 +557,7 @@ describe("Preview", () => {
     expect(html(p)).not.toContain(KEY);
     expect(byId(p, "lane-preview-start")[0].props.children).toBe("Start again");
     expect(byId(withRun({ phase: "ended", code: null }), "lane-preview-state")[0].props.children).toBe(
-      "It ended by itself. The preview server stopped unexpectedly. Press Start again to restart it.",
+      "It ended by itself. Press Start again to restart it.",
     );
   });
 

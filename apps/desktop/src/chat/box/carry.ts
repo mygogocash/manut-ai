@@ -211,6 +211,34 @@ export interface SentParts {
   rest: string;
 }
 
+/** All 5 supported locales' carried-context header templates (`carry.ctx.head` in each locale's `carry.ts`). Kept inline so
+ *  multi-language stripping works synchronously even before non-active lazy dictionary chunks are fetched. */
+export const ALL_CTX_HEAD_TEMPLATES: readonly string[] = [
+  'Context from the chat "{title}":',
+  'บริบทจากแชต "{title}":',
+  'チャット「{title}」からの文脈:',
+  '채팅 "{title}"의 맥락:',
+  '来自聊天“{title}”的上下文：',
+];
+
+/** All 5 supported locales' carried-quote note prefixes (`carry.noteLine` in each locale's `carry.ts`). */
+export const ALL_NOTE_LINE_PREFIXES: readonly string[] = [
+  "Note: ",
+  "โน้ต: ",
+  "メモ: ",
+  "메모: ",
+  "备注：",
+];
+
+const templateToPattern = (template: string, slot: string): RegExp => {
+  const marker = "\u0000";
+  const filled = template.replace(`{${slot}}`, marker);
+  const esc = filled.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(marker, "(.+)");
+  return new RegExp(`^${esc}$`);
+};
+
+const ALL_CTX_HEAD_PATTERNS: readonly RegExp[] = ALL_CTX_HEAD_TEMPLATES.map((tpl) => templateToPattern(tpl, "title"));
+
 /** The pattern of a dictionary line with one `{slot}` in it, the slot taken as (.+). */
 const linePattern = (key: "carry.ctx.head" | "carry.ctx.end", slot: string): RegExp => {
   const marker = "\u0000";
@@ -220,18 +248,25 @@ const linePattern = (key: "carry.ctx.head" | "carry.ctx.end", slot: string): Reg
 };
 
 /** `text` split into the blocks `withCarried` put in front of it and the message typed after them. A note block is found by
- *  its `>` lines in any language; a chat's context only by its first line in the language the app shows now. Anything else
- *  ends the blocks: it is the person's own text. */
-export function splitSent(text: string): SentParts {
+ *  its `>` lines in any language; a chat's context by its first line in the current language, or across all 5 supported
+ *  languages when `allLanguages` is set (used by free-tier privacy stripping so language switches never leak prior context). */
+export function splitSent(text: string, opts?: { allLanguages?: boolean }): SentParts {
   const out: SentParts = { quotes: [], contexts: [], rest: text };
   const parts = text.split(/\n\n/);
-  const head = linePattern("carry.ctx.head", "title");
+  const activeHead = linePattern("carry.ctx.head", "title");
+  const heads = opts?.allLanguages ? [activeHead, ...ALL_CTX_HEAD_PATTERNS] : [activeHead];
+  const activeLabel = t("carry.noteLine", { note: "" });
+  const labels = opts?.allLanguages ? [activeLabel, ...ALL_NOTE_LINE_PREFIXES] : [activeLabel];
   let i = 0;
   for (; i < parts.length; i++) {
     const lines = parts[i].split("\n");
-    const m = head.exec(lines[0]);
-    if (m) {
-      out.contexts.push({ title: m[1], body: lines.slice(1).join("\n") });
+    let match: RegExpExecArray | null = null;
+    for (const head of heads) {
+      match = head.exec(lines[0]);
+      if (match) break;
+    }
+    if (match) {
+      out.contexts.push({ title: match[1], body: lines.slice(1).join("\n") });
       continue;
     }
     // quoted lines, then at most one line (the note); a paragraph with more after its quote is the person's own text
@@ -239,10 +274,13 @@ export function splitSent(text: string): SentParts {
     let lead = 0;
     while (lead < lines.length && isQuote(lines[lead])) lead += 1;
     if (lead === 0 || lead < lines.length - 1) break;
-    // the note's label is taken off when it is this language's
+    // the note's label is taken off when it matches the active language (or any supported language when `allLanguages`)
     const noteLine = lead < lines.length ? lines[lead] : "";
-    const label = t("carry.noteLine", { note: "" });
-    out.quotes.push({ quote: lines.slice(0, lead).map((l) => l.slice(2)).join("\n"), note: noteLine.startsWith(label) ? noteLine.slice(label.length) : noteLine });
+    const matchedLabel = labels.find((lbl) => lbl && noteLine.startsWith(lbl));
+    out.quotes.push({
+      quote: lines.slice(0, lead).map((l) => l.slice(2)).join("\n"),
+      note: matchedLabel ? noteLine.slice(matchedLabel.length) : noteLine,
+    });
   }
   if (i === 0) return out;
   out.rest = parts.slice(i).join("\n\n");

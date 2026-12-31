@@ -248,18 +248,24 @@ export interface ShortenInput {
   system: string;
   prompt: string;
   count: number;
+  /** Number of entries kept in the prompt (fewer than `count` when truncated). */
+  includedCount: number;
+  /** True when older turns or part of an entry were omitted to fit the summarization budget. */
+  truncated: boolean;
 }
 
 const cleanText = (raw: string): string => revealHidden(maskSecrets(raw.replace(STRIP_CONTROLS, "")));
 
-function tailByChars(lines: readonly string[], maxChars: number): string {
+function tailByChars(lines: readonly string[], maxChars: number): { body: string; includedCount: number; truncated: boolean } {
   const picked: string[] = [];
   let used = 0;
+  let truncated = false;
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i];
     const len = [...line].length;
     const sep = picked.length > 0 ? 2 : 0;
     if (used + sep + len > maxChars) {
+      truncated = true;
       if (picked.length === 0 && maxChars > 40) {
         const room = Math.max(0, maxChars - 1);
         picked.unshift(`…${[...line].slice(-room).join("")}`);
@@ -269,17 +275,19 @@ function tailByChars(lines: readonly string[], maxChars: number): string {
     picked.unshift(line);
     used += sep + len;
   }
-  return picked.join("\n\n");
+  return { body: picked.join("\n\n"), includedCount: picked.length, truncated };
 }
 
-function tailByBytes(lines: readonly string[], maxBytes: number): string {
+function tailByBytes(lines: readonly string[], maxBytes: number): { body: string; includedCount: number; truncated: boolean } {
   const picked: string[] = [];
   let used = 0;
+  let truncated = false;
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i];
     const bytes = utf8.encode(line).length;
     const sep = picked.length > 0 ? 2 : 0;
     if (used + sep + bytes > maxBytes) {
+      truncated = true;
       if (picked.length === 0 && maxBytes > 128) {
         const chars = [...line];
         let acc = "";
@@ -298,7 +306,7 @@ function tailByBytes(lines: readonly string[], maxBytes: number): string {
     picked.unshift(line);
     used += sep + bytes;
   }
-  return picked.join("\n\n");
+  return { body: picked.join("\n\n"), includedCount: picked.length, truncated };
 }
 
 /** Builds a bounded, secret-masked summarization prompt from in-memory chat items.
@@ -348,15 +356,15 @@ export function buildShortenInput(
   if (opts.mode === "connected") {
     const instrChars = [...instruction].length + 2;
     const room = Math.max(0, MAX_CHAT_TEXT - instrChars);
-    const body = tailByChars(maskedEntries, room);
-    if (!body) return null;
-    const prompt = `${instruction}\n\n${body}`;
-    return { system, prompt, count: maskedEntries.length };
+    const sliced = tailByChars(maskedEntries, room);
+    if (!sliced.body) return null;
+    const prompt = `${instruction}\n\n${sliced.body}`;
+    return { system, prompt, count: maskedEntries.length, includedCount: sliced.includedCount, truncated: sliced.truncated };
   }
 
-  const body = tailByBytes(maskedEntries, OWN_KEY_SHORTEN_MAX_BYTES);
-  if (!body) return null;
-  return { system, prompt: `${instruction}\n\n${body}`, count: maskedEntries.length };
+  const sliced = tailByBytes(maskedEntries, OWN_KEY_SHORTEN_MAX_BYTES);
+  if (!sliced.body) return null;
+  return { system, prompt: `${instruction}\n\n${sliced.body}`, count: maskedEntries.length, includedCount: sliced.includedCount, truncated: sliced.truncated };
 }
 
 const tight = (text: string): string =>
@@ -368,14 +376,16 @@ const tight = (text: string): string =>
     .join("\n");
 
 /** Formats an AI-written summary into a carried context block (`carry.ts` `splitSent`-compatible)
- *  with secrets masked and length bounded to `CONTEXT_MAX`. */
-export function buildSummaryContext(sourceTitle: string, summary: string): string {
+ *  with secrets masked and length bounded to `CONTEXT_MAX`. When `truncated` is true, notes honestly that older
+ *  messages were left out to fit the summarization budget. */
+export function buildSummaryContext(sourceTitle: string, summary: string, truncated = false): string {
   const title = firstWords(cleanText(sourceTitle), SUMMARY_TITLE_MAX) || t("thread.untitled");
   const head = [t("carry.ctx.head", { title }), t("carry.ctx.fence"), t("carry.ctx.title", { v: title })];
   const end = t("carry.ctx.end", { title });
   const label = t("chat.long.summaryPrefix");
-  const fixed = [...head, end].reduce((n, l) => n + l.length + 1, 0) + label.length + 2;
+  const truncLine = truncated ? t("chat.long.summaryTruncatedNote") : "";
+  const fixed = [...head, ...(truncLine ? [truncLine] : []), end].reduce((n, l) => n + l.length + 1, 0) + label.length + 2;
   const room = Math.max(200, CONTEXT_MAX - fixed);
   const body = cutTo(tight(cleanText(summary)), room);
-  return [...head, `${label}\n${body}`, end].join("\n");
+  return [...head, ...(truncLine ? [truncLine] : []), `${label}\n${body}`, end].join("\n");
 }
