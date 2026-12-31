@@ -206,7 +206,7 @@ jobs:
       # part is the decide job's checked key and Nightly's feed. Nothing in the repository's files changes. The Tauri CLI
       # reads the key under the name TAURI_SIGNING_PRIVATE_KEY; its value is the nightly's own.
       - name: Build and add to the night's prerelease
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # action-v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.NIGHTLY_SIGNING_PRIVATE_KEY }}
