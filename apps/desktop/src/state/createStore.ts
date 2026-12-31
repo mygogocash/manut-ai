@@ -1763,22 +1763,33 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       .map(([k]) => ({ key: k, ...chatTarget(k) }))
       .filter((t): t is { key: string; bot: string; session: string } => Boolean(t.session) && names.has(t.bot));
     const threaded = [...new Set([...Object.keys(state.threads).filter((n) => names.has(n)), ...threadKeysToReload.map((t) => t.bot)])];
+    // Snapshot prior rows before `loadThreads` runs so that if `thread.list` transiently fails (e.g. 503) and drops
+    // a row that was already listed, a successful `loadThread` below restores ONLY that exact prior row (preserving
+    // original `kind`, `title`, and `link`) without ever fabricating rows or hiding unread thread lists for other callers.
+    const priorRows = new Map<string, Map<string, ThreadRow>>();
+    for (const bot of threaded) {
+      const list = state.threads[bot];
+      if (!list?.length) continue;
+      priorRows.set(bot, new Map(list.map((row) => [row.thread, row])));
+    }
     // Reload thread lists first so Connected repopulates its conversation map before thread.open reads each thread.
     // Never treat absence from `thread.list` as deletion (a 5xx/timeout on the list route looks like `[]`): only a
     // direct `404 thread_not_found` from `loadThread` proves a saved chat was deleted and drops its held messages.
     await Promise.allSettled(threaded.map(loadThreads));
     if (aborted()) return;
-    const threadsToOpen: { bot: string; session: string }[] = [];
+    const threadsToOpen: { bot: string; session: string; prior?: ThreadRow }[] = [];
     for (const entry of threadKeysToReload) {
       const durable = durableThreadId(state.shops.current, entry.bot, entry.session);
       if (durable && durable !== entry.session) {
         const nextKey = threadRoute(entry.bot, durable);
         for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
         dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: durable });
-        threadsToOpen.push({ bot: entry.bot, session: durable });
+        const prior = priorRows.get(entry.bot)?.get(durable) ?? priorRows.get(entry.bot)?.get(entry.session);
+        threadsToOpen.push({ bot: entry.bot, session: durable, ...(prior ? { prior } : {}) });
       } else if (isPreparedThreadId(entry.session)) {
         if ((state.threads[entry.bot] ?? []).some((r) => r.thread === entry.session)) {
-          threadsToOpen.push({ bot: entry.bot, session: entry.session });
+          const prior = priorRows.get(entry.bot)?.get(entry.session);
+          threadsToOpen.push({ bot: entry.bot, session: entry.session, ...(prior ? { prior } : {}) });
           continue;
         }
         const hasQueued = (state.chats[entry.key]?.queue?.length ?? 0) > 0;
@@ -1812,13 +1823,25 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           dispatch({ type: "thread.gone", bot: entry.bot, thread: entry.session });
         }
       } else {
-        threadsToOpen.push({ bot: entry.bot, session: entry.session });
+        const prior = priorRows.get(entry.bot)?.get(entry.session);
+        threadsToOpen.push({ bot: entry.bot, session: entry.session, ...(prior ? { prior } : {}) });
       }
     }
     if (aborted()) return;
+    const reopenThread = async (t: { bot: string; session: string; prior?: ThreadRow }) => {
+      const movesAtOpen = shopMoves;
+      const shopAtOpen = state.shops.current;
+      const ok = await loadThread(t.bot, t.session);
+      if (!ok || aborted() || shopChangedSince(movesAtOpen, shopAtOpen) || !t.prior) return;
+      const key = threadRoute(t.bot, t.session);
+      if (goneThreads.has(key) || state.hiddenThreads?.[key] || !state.chats[key]?.loaded || state.chats[key]?.openError) return;
+      if (!(state.threads[t.bot] ?? []).some((r) => r.thread === t.session)) {
+        dispatch({ type: "thread.upsert", bot: t.bot, row: { ...t.prior, thread: t.session } });
+      }
+    };
     await Promise.allSettled([
       ...loaded.map(loadChat),
-      ...threadsToOpen.map((t) => loadThread(t.bot, t.session)),
+      ...threadsToOpen.map(reopenThread),
       ...peekUnlisted(),
       loadElsewhere(),
       loadRoutines(),
@@ -2150,31 +2173,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (goneThreads.has(key)) return false;
       missingThreads.delete(key);
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
-      // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there.
-      // If `thread.list` transiently failed (e.g. 503 during resync) so the row is absent from `state.threads[bot]`,
-      // restore the confirmed-alive row here so the sidebar and queue flush both see it as present.
+      // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
-      if (row && res.cwd && res.cwd !== row.cwd) {
-        dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
-      } else if (!row && !state.hiddenThreads?.[key]) {
-        const lastTs = res.messages.length ? res.messages[res.messages.length - 1].ts : now() / 1000;
-        const firstTs = res.messages.length ? res.messages[0].ts : lastTs;
-        dispatch({
-          type: "thread.upsert",
-          bot,
-          row: {
-            thread: res.thread,
-            title: res.title,
-            cwd: res.cwd,
-            started_at: firstTs,
-            last: lastTs,
-            running: res.running,
-            needs: false,
-            message_count: res.messages.length,
-            kind: "chat",
-          },
-        });
-      }
+      if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
       if (shopChangedSince(movesAtSend, shopAtSend)) return true;
       if (goneThreads.has(key)) return false;

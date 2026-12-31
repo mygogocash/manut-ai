@@ -7,6 +7,7 @@ import { resetDraftShop } from "../../app/draftScope";
 import { resetDurableThreads } from "../../app/durableThreads";
 import { setLang } from "../../i18n";
 import { createStore, type BridgeLike } from "../../state/store";
+import { canRemove, type ThreadRow } from "../../threads/types";
 import { CHAT_MESSAGES_PATH } from "./chat";
 import { CHAT_JOBS_PATH } from "./chatAsk";
 import { HttpHost, HttpRuntime } from "./index";
@@ -729,7 +730,7 @@ describe("unexpected session expiry with two waiting messages", () => {
     expect(store.getState().chats.buddy?.queue ?? []).toEqual([]);
   });
 
-  it("E1: saved chat with waiting message survives a 503 on GET /v1/chat/threads during re-sign-in and delivers cleanly", async () => {
+  it("E1: saved chat with waiting message survives a 503 on GET /v1/chat/threads during re-sign-in and delivers cleanly while preserving prior row metadata", async () => {
     const { api, session, store } = await setupConnectedStore();
 
     // Create a saved durable chat with 1 confirmed message.
@@ -738,6 +739,11 @@ describe("unexpected session expiry with two waiting messages", () => {
     await tick(12);
     const threadId = made!.thread;
     expect(posts(api)).toHaveLength(1);
+    const beforeRow = (store.getState().threads.buddy ?? []).find((r) => r.thread === threadId);
+    expect(beforeRow).toBeDefined();
+    expect(beforeRow?.kind).toBe("chat");
+    expect(beforeRow?.title).toBeTruthy();
+    expect(beforeRow?.link).toEqual({ workspace: SHOP_A.id, chat: expect.any(String) });
 
     // Unexpected expiry while viewing that saved chat; queue 1 waiting message.
     await expireSessionUnexpectedly(api, session);
@@ -758,5 +764,175 @@ describe("unexpected session expiry with two waiting messages", () => {
       "Saved opener",
       "Waiting across list 503",
     ]);
+    const restoredRow = (store.getState().threads.buddy ?? []).find(
+      (r) => r.thread === beforeRow!.link!.chat || r.thread === threadId,
+    );
+    expect(restoredRow).toBeDefined();
+    expect(restoredRow?.kind).toBe(beforeRow!.kind);
+    expect(restoredRow?.title).toBe(beforeRow!.title);
+    expect(restoredRow?.link).toEqual(beforeRow!.link);
+  });
+
+  it("H1: opening a chat directly for a member whose thread list was never read does not block selectBot from loading all rows", async () => {
+    const statusHandlers = new Set<(s: "open" | "closed") => void>();
+    const threadListCalls: string[] = [];
+    const pimRows: ThreadRow[] = [
+      { thread: "thr-1", title: "First chat", cwd: "/w", started_at: 100, last: 100, running: false, needs: false, message_count: 1, kind: "chat" },
+      { thread: "thr-2", title: "Second chat", cwd: "/w", started_at: 200, last: 200, running: false, needs: false, message_count: 2, kind: "chat" },
+    ];
+    const fakeBridge: BridgeLike = {
+      connect: async () => {
+        for (const fn of statusHandlers) fn("open");
+      },
+      onAny: () => () => {},
+      onStatus: (fn) => {
+        statusHandlers.add(fn);
+        return () => void statusHandlers.delete(fn);
+      },
+      request: (async (op: string, params?: Record<string, unknown>) => {
+        if (op === "hello") return { ok: true, protocol: 1 };
+        if (op === "shops.list") return { shops: [], current: null, left: [] };
+        if (op === "bots.list") {
+          return {
+            bots: [
+              { name: "buddy", display_name: "Manut", description: "", is_default: true, model: "", provider: "", status: "online", running: false },
+              { name: "pim", display_name: "Pim", description: "", is_default: false, model: "", provider: "", status: "online", running: false },
+            ],
+          };
+        }
+        if (op === "chat.open") return { session_id: `s-${String(params?.bot ?? "")}`, messages: [], running: false, model: "", provider: "", reasoning: "" };
+        if (op === "thread.list") {
+          const bot = String(params?.bot ?? "");
+          threadListCalls.push(bot);
+          return { threads: bot === "pim" ? pimRows : [] };
+        }
+        if (op === "thread.open") {
+          const thread = String(params?.thread ?? "");
+          return { thread, session_id: thread, title: "First chat", cwd: "/w", messages: [], running: false, model: "", provider: "", reasoning: "" };
+        }
+        return {};
+      }) as BridgeLike["request"],
+    };
+
+    let clock = NOW;
+    // Only seed "buddy" into the initial roster so "pim"'s thread list has never been read at startup.
+    const store = createStore(fakeBridge, {
+      now: () => (clock += 10),
+      hiddenBots: () => ["pim"],
+      watchSeen: { get: () => null, set: () => {} },
+    });
+    await store.actions.init();
+    await tick(10);
+
+    expect(store.getState().threads.pim).toBeUndefined();
+    expect(threadListCalls.includes("pim")).toBe(false);
+
+    // Open a chat directly for "pim" (as JobCanvas, RecentWork, History, or palette do).
+    expect(await store.actions.openThread("pim", "thr-1")).toBe(true);
+    // Opening a single thread directly MUST NOT fabricate a 1-row state.threads["pim"].
+    expect(store.getState().threads.pim).toBeUndefined();
+
+    // Selecting "pim" afterwards MUST fetch thread.list and show ALL rows.
+    await store.actions.selectBot("pim");
+    await tick(8);
+    expect(threadListCalls.filter((b) => b === "pim")).toHaveLength(1);
+    expect((store.getState().threads.pim ?? []).map((r) => r.thread)).toEqual(["thr-1", "thr-2"]);
+  });
+
+  it("H2: direct Practice thread open never fabricates kind:'chat', and resync restores exact prior row kind/title/link after failed thread.list", async () => {
+    const statusHandlers = new Set<(s: "open" | "closed") => void>();
+    let listReturnsEmpty = false;
+    const pracRows: ThreadRow[] = [
+      { thread: "prac-1", title: "Practice notes", cwd: "/w", started_at: 100, last: 100, running: false, needs: false, message_count: 1 },
+      { thread: "prac-2", title: "Practice draft", cwd: "/w", started_at: 200, last: 200, running: false, needs: false, message_count: 2 },
+    ];
+    const buddyRows: ThreadRow[] = [
+      {
+        thread: "task-9",
+        title: "Daily order check",
+        cwd: "/w",
+        started_at: 300,
+        last: 300,
+        running: false,
+        needs: false,
+        message_count: 1,
+        kind: "task",
+        link: { workspace: "shop-1", chat: "task-9" },
+      },
+    ];
+    const fakeBridge: BridgeLike = {
+      connect: async () => {
+        for (const fn of statusHandlers) fn("open");
+      },
+      onAny: () => () => {},
+      onStatus: (fn) => {
+        statusHandlers.add(fn);
+        return () => void statusHandlers.delete(fn);
+      },
+      request: (async (op: string, params?: Record<string, unknown>) => {
+        if (op === "hello") return { ok: true, protocol: 1 };
+        if (op === "shops.list") return { shops: [], current: null, left: [] };
+        if (op === "bots.list") {
+          return {
+            bots: [
+              { name: "buddy", display_name: "Manut", description: "", is_default: true, model: "", provider: "", status: "online", running: false },
+              { name: "pim", display_name: "Pim", description: "", is_default: false, model: "", provider: "", status: "online", running: false },
+            ],
+          };
+        }
+        if (op === "chat.open") return { session_id: `s-${String(params?.bot ?? "")}`, messages: [], running: false, model: "", provider: "", reasoning: "" };
+        if (op === "thread.list") {
+          if (listReturnsEmpty) return { threads: [] };
+          return { threads: params?.bot === "pim" ? pracRows : buddyRows };
+        }
+        if (op === "thread.open") {
+          const thread = String(params?.thread ?? "");
+          return { thread, session_id: thread, title: "Changed or blank", cwd: "/w", messages: [], running: false, model: "", provider: "", reasoning: "" };
+        }
+        return {};
+      }) as BridgeLike["request"],
+    };
+
+    let clock = NOW;
+    const store = createStore(fakeBridge, {
+      now: () => (clock += 10),
+      hiddenBots: () => ["pim"],
+      watchSeen: { get: () => null, set: () => {} },
+    });
+    await store.actions.init();
+    await tick(10);
+
+    // 1. Direct Practice open must NOT fabricate a row with kind: "chat" (canRemove === true).
+    expect(await store.actions.openThread("pim", "prac-1")).toBe(true);
+    expect(store.getState().threads.pim).toBeUndefined();
+
+    // 2. Load pim's list via selectBot -> Practice rows keep kind === undefined (canRemove === false).
+    await store.actions.selectBot("pim");
+    await tick(8);
+    expect((store.getState().threads.pim ?? []).every((r) => r.kind === undefined && !canRemove(r))).toBe(true);
+
+    // Also open buddy's task row so both loaded threads go through resync().
+    expect(await store.actions.openThread("buddy", "task-9")).toBe(true);
+    await tick(8);
+
+    // 3. Reconnect while thread.list returns empty (transient 503 fallback): resync() restores ONLY exact prior rows
+    // with original kind, title, and link (never fabricating kind: "chat").
+    listReturnsEmpty = true;
+    for (const fn of statusHandlers) fn("closed");
+    for (const fn of statusHandlers) fn("open");
+    await tick(16);
+
+    const restoredPrac = (store.getState().threads.pim ?? []).find((r) => r.thread === "prac-1");
+    expect(restoredPrac).toBeDefined();
+    expect(restoredPrac?.kind).toBeUndefined();
+    expect(canRemove(restoredPrac!)).toBe(false);
+    expect(restoredPrac?.title).toBe("Practice notes");
+
+    const restoredTask = (store.getState().threads.buddy ?? []).find((r) => r.thread === "task-9");
+    expect(restoredTask).toBeDefined();
+    expect(restoredTask?.kind).toBe("task");
+    expect(canRemove(restoredTask!)).toBe(false);
+    expect(restoredTask?.title).toBe("Daily order check");
+    expect(restoredTask?.link).toEqual({ workspace: "shop-1", chat: "task-9" });
   });
 });
