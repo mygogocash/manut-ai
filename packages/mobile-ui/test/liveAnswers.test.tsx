@@ -7947,4 +7947,657 @@ describe("Zero-data-loss drafts, Stop gating, visible-only Escape & overlay tier
       vi.useRealTimers();
     }
   });
+
+  it("does not overwrite newer completed exchanges with a stale page-1 snapshot when deferred page-2 unconfirmed recovery resolves (ManutThread & CloudChatPage)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      // 1. ManutThread: page 2 is deferred while a newer send completes; resolving page 2 clears unconfirmed without erasing the newer exchange.
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      const page1Manut: TestMessage[] = Array.from({ length: 30 }, (_, idx) => ({
+        id: `m${31 + idx}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `History manut ${31 + idx}`,
+        at: iso(NOW + idx * 100),
+      }));
+      let resolveManutPage2!: (ans: WebAnswer) => void;
+      const { api: mApi, streams: mStreams } = makeStreamingApi();
+      mApi.thread = vi.fn(async (_shop, _id, page) => {
+        if (!page?.before) {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: page1Manut, next: "m31" } };
+        }
+        return new Promise<WebAnswer>((resolve) => {
+          resolveManutPage2 = resolve;
+        });
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Original manut on page 2", knownIds: ["cht-1/m1"] },
+      });
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+
+      // Trigger 30s second read -> reads page 1 (no match), then pauses awaiting deferred page 2.
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(typeof resolveManutPage2).toBe("function");
+
+      // While page 2 is still in flight, complete a different send cleanly (`m61` continues `m60`).
+      const mBox = screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel });
+      fireEvent.change(mBox, { target: { value: "Newer send B" } });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      await act(async () => {
+        mStreams[0]!.finish({
+          kind: "stream_done",
+          frame: {
+            type: "done",
+            outcome: "done",
+            committed: true,
+            model: "alpha-4",
+            thread: { id: "cht-1", segment: 1 },
+            message: { id: "m61", from: "owner", text: "Newer send B", at: iso(NOW + 40_000) },
+            answer: { id: "m62", from: "buddy", text: "Newer answer B", at: iso(NOW + 40_100), model: "alpha-4" },
+            costSatang: 0,
+          },
+        });
+        await flush();
+      });
+      expect(screen.getByText("Newer send B")).toBeTruthy();
+      expect(screen.getByText("Newer answer B")).toBeTruthy();
+
+      // Now deferred page 2 resolves confirming the original send -> clears unconfirmed, MUST NOT wipe Newer send B / Newer answer B!
+      await act(async () => {
+        resolveManutPage2({
+          status: 200,
+          body: {
+            thread: { id: "cht-1", segment: 1 },
+            messages: [
+              { id: "m1", from: "buddy", text: "Pre-send manut", at: iso(NOW - 60_000) },
+              { id: "m2", from: "owner", text: "Original manut on page 2", at: iso(NOW - 10_000) },
+              { id: "m3", from: "buddy", text: "Original answer", at: iso(NOW - 9_000) },
+            ],
+            next: null,
+          },
+        });
+        await flush();
+      });
+      expect(readCompanionDraft(mScope)).toBeNull();
+      expect(screen.getByText("Newer send B")).toBeTruthy();
+      expect(screen.getByText("Newer answer B")).toBeTruthy();
+      mv.unmount();
+
+      // 2. CloudChatPage: page 2 is deferred while a newer send completes; resolving page 2 clears unconfirmed without erasing the newer exchange.
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-stale-p1` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      const page1Cloud = Array.from({ length: 50 }, (_, idx) => ({
+        id: `p1-${idx + 1}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `History cloud ${idx + 1}`,
+        at: iso(NOW + idx * 100),
+      }));
+      let resolveCloudPage2!: (reply: CloudReply) => void;
+      let resolveCloudSend!: (reply: CloudStreamReply) => void;
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-stale-p1") {
+            if (!r.query?.before) {
+              return { status: 200, body: { thread: { id: "cht-stale-p1" }, messages: page1Cloud, next: "p1-1" } };
+            }
+            return new Promise<CloudReply>((resolve) => {
+              resolveCloudPage2 = resolve;
+            });
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () =>
+          new Promise<CloudStreamReply>((resolve) => {
+            resolveCloudSend = resolve;
+          }),
+      });
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Cloud original on page 2", knownIds: ["p0-1"] },
+      });
+      const cv = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-stale-p1" title="StaleP1" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(typeof resolveCloudPage2).toBe("function");
+
+      // While page 2 is still pending, complete a newer send cleanly.
+      const cBox = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(cBox, { target: { value: "Cloud newer send B" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      await act(async () => {
+        resolveCloudSend({
+          kind: "stream_done",
+          frame: {
+            type: "done",
+            outcome: "done",
+            committed: true,
+            model: "alpha-4",
+            thread: { id: "cht-stale-p1" },
+            message: { id: "c61", from: "owner", text: "Cloud newer send B", at: iso(NOW + 40_000) },
+            answer: { id: "c62", from: "buddy", text: "Cloud newer answer B", at: iso(NOW + 40_100), model: "alpha-4" },
+            costSatang: 0,
+          },
+        });
+        await flush();
+      });
+      expect(screen.getByText("Cloud newer send B")).toBeTruthy();
+      expect(screen.getByText("Cloud newer answer B")).toBeTruthy();
+
+      // Now deferred page 2 resolves confirming the original send -> clears unconfirmed, MUST NOT wipe Cloud newer send B / Cloud newer answer B!
+      await act(async () => {
+        resolveCloudPage2({
+          status: 200,
+          body: {
+            thread: { id: "cht-stale-p1" },
+            messages: [
+              { id: "p0-1", from: "buddy", text: "Pre-send cloud", at: iso(NOW - 60_000) },
+              { id: "p0-2", from: "owner", text: "Cloud original on page 2", at: iso(NOW - 10_000) },
+              { id: "p0-3", from: "buddy", text: "Cloud original answer", at: iso(NOW - 9_000) },
+            ],
+            next: null,
+          },
+        });
+        await flush();
+      });
+      expect(readCompanionDraft(cScope)).toBeNull();
+      expect(screen.getByText("Cloud newer send B")).toBeTruthy();
+      expect(screen.getByText("Cloud newer answer B")).toBeTruthy();
+      cv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("walks older pages when knownIds is empty on a brand-new thread with hasMorePages true so accepted sends on page 2 are not falsely restored", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      // 1. CloudChatPage with knownIds: [] and page 1 full (hasMorePages: true), saved send on page 2.
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-empty-known` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      const page1Cloud = Array.from({ length: 50 }, (_, idx) => ({
+        id: `ek1-${idx + 1}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `Busy newer cloud ${idx + 1}`,
+        at: iso(NOW + idx * 100),
+      }));
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-empty-known") {
+            if (!r.query?.before) {
+              return { status: 200, body: { thread: { id: "cht-empty-known" }, messages: page1Cloud, next: "ek1-1" } };
+            }
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-empty-known" },
+                messages: [
+                  { id: "ek0-1", from: "owner", text: "First message ever", at: iso(NOW - 10_000) },
+                  { id: "ek0-2", from: "buddy", text: "First answer ever", at: iso(NOW - 9_000) },
+                ],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "First message ever", knownIds: [] },
+      });
+      const cv = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-empty-known" title="EmptyKnown" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+      expect(readCompanionDraft(cScope)).toBeNull();
+      cv.unmount();
+
+      // 2. ManutThread with knownIds: [] and page 1 full (done: false), saved send on page 2.
+      sessionStorage.clear();
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      const page1Manut: TestMessage[] = Array.from({ length: 30 }, (_, idx) => ({
+        id: `m${31 + idx}`,
+        from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+        text: `Busy newer manut ${31 + idx}`,
+        at: iso(NOW + idx * 100),
+      }));
+      const { api: mApi } = makeStreamingApi();
+      mApi.thread = vi.fn(async (_shop, _id, page) => {
+        if (!page?.before) {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: page1Manut, next: "m31" } };
+        }
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cht-1", segment: 1 },
+            messages: [
+              { id: "m1", from: "owner", text: "First manut ever", at: iso(NOW - 10_000) },
+              { id: "m2", from: "buddy", text: "First manut reply", at: iso(NOW - 9_000) },
+            ],
+            next: null,
+          },
+        };
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "First manut ever", knownIds: [] },
+      });
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+      expect(readCompanionDraft(mScope)).toBeNull();
+      mv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains unconfirmed in sessionStorage without falsely restoring or looping when 3 bounded pages still cannot prove absence (ManutThread & CloudChatPage)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      // 1. ManutThread: 3 pages all lack both the send and knownIds, with next still non-null on all 3.
+      const mScope = { person: WS_A.you!, workspace: WS_A.id };
+      const makeManutPage = (start: number): TestMessage[] =>
+        Array.from({ length: 30 }, (_, idx) => ({
+          id: `m${start + idx}`,
+          from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+          text: `Flood manut ${start + idx}`,
+          at: iso(NOW + (start + idx) * 100),
+        }));
+      let mThreadReads = 0;
+      const { api: mApi } = makeStreamingApi();
+      mApi.thread = vi.fn(async (_shop, _id, page) => {
+        mThreadReads += 1;
+        if (!page?.before) {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: makeManutPage(91), next: "m91" } };
+        }
+        if (page.before === "m91") {
+          return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: makeManutPage(61), next: "m61" } };
+        }
+        return { status: 200, body: { thread: { id: "cht-1", segment: 1 }, messages: makeManutPage(31), next: "m31" } };
+      });
+      writeCompanionDraft(mScope, {
+        text: "",
+        unconfirmed: { text: "Beyond 3 pages manut", knownIds: ["cht-1/m1"] },
+      });
+      const mv = render(
+        <ManutThread s={appEn} api={mApi} shops={[WS_A]} needs={EMPTY_NEEDS} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      // Must retain unconfirmed in sessionStorage AND leave composer empty.
+      expect(readCompanionDraft(mScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Beyond 3 pages manut", knownIds: ["cht-1/m1"] },
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: appEn.companion.messageLabel }).value).toBe("");
+
+      // Must NOT re-arm runaway polling timers or online/focus retry loops.
+      const mReadsAfterScan = mThreadReads;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(mThreadReads).toBe(mReadsAfterScan);
+      mv.unmount();
+
+      // 2. CloudChatPage: 3 pages all lack both the send and knownIds, with next still non-null on all 3.
+      sessionStorage.clear();
+      const cScope = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-beyond-3` };
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+      const makeCloudPage = (prefix: string) =>
+        Array.from({ length: 50 }, (_, idx) => ({
+          id: `${prefix}-${idx + 1}`,
+          from: idx % 2 === 0 ? ("owner" as const) : ("buddy" as const),
+          text: `Flood cloud ${prefix} ${idx + 1}`,
+          at: iso(NOW + idx * 100),
+        }));
+      let cThreadReads = 0;
+      const cClient = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-beyond-3") {
+            cThreadReads += 1;
+            const before = r.query?.before;
+            if (!before) {
+              return { status: 200, body: { thread: { id: "cht-beyond-3" }, messages: makeCloudPage("p3"), next: "p3-1" } };
+            }
+            if (before === "p3-1") {
+              return { status: 200, body: { thread: { id: "cht-beyond-3" }, messages: makeCloudPage("p2"), next: "p2-1" } };
+            }
+            return { status: 200, body: { thread: { id: "cht-beyond-3" }, messages: makeCloudPage("p1"), next: "p1-1" } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => new Promise<CloudStreamReply>(() => {}),
+      });
+      writeCompanionDraft(cScope, {
+        text: "",
+        unconfirmed: { text: "Beyond 3 pages cloud", knownIds: ["p0-1"] },
+      });
+      const cv = render(
+        <CloudChatPage client={cClient} workspace={WS_A} thread="cht-beyond-3" title="Beyond3" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(readCompanionDraft(cScope)).toEqual({
+        text: "",
+        unconfirmed: { text: "Beyond 3 pages cloud", knownIds: ["p0-1"] },
+      });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel).value).toBe("");
+
+      const cReadsAfterScan = cThreadReads;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(60_000);
+        await flush();
+      });
+      expect(cThreadReads).toBe(cReadsAfterScan);
+      cv.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves both messages on two consecutive offline dropped sends in CloudChatPage without restoring accepted sends on ordinary reconnect or when already displayed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    try {
+      const keepWords = { you: "You", manut: "Manut", gaveTo: (who: string) => `Gave to ${who}` };
+
+      // 1. Two consecutive offline dropped sends (A then B) -> reconnect with neither saved -> BOTH A and B preserved, zero auto-send!
+      const scope1 = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-double-drop` };
+      let offline1 = false;
+      let streamCalls1 = 0;
+      const client1 = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-double-drop") {
+            if (offline1) return { error: "offline" };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-double-drop" },
+                messages: [{ id: "dd0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => {
+          streamCalls1 += 1;
+          return { error: "offline" };
+        },
+      });
+      const v1 = render(
+        <CloudChatPage client={client1} workspace={WS_A} thread="cht-double-drop" title="DoubleDrop" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+
+      // Phone goes offline: send A -> drops; send B -> drops.
+      offline1 = true;
+      const box1 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(box1, { target: { value: "Offline first question A" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      fireEvent.change(box1, { target: { value: "Offline second question B" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(streamCalls1).toBe(2);
+
+      // Phone comes back online with neither A nor B saved on the server; after B's 30s check, BOTH A and B are preserved!
+      offline1 = false;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        await flush();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await flush();
+      });
+      expect(streamCalls1).toBe(2);
+      expect(box1.value).toBe("Offline first question A");
+      expect(screen.getByText("Offline second question B")).toBeTruthy();
+      expect(readCompanionDraft(scope1)).toEqual({
+        text: "Offline first question A",
+        paused: [{ text: "Offline second question B" }],
+      });
+      v1.unmount();
+
+      // 2. Ordinary reconnect: single dropped send A that WAS accepted by the server -> NEVER restored into box or paused cards.
+      sessionStorage.clear();
+      const scope2 = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-single-ok` };
+      let offline2 = false;
+      let saved2 = false;
+      const client2 = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-single-ok") {
+            if (offline2) return { error: "offline" };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-single-ok" },
+                messages: saved2
+                  ? [
+                      { id: "so0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+                      { id: "so1", from: "owner", text: "Accepted single A", at: iso(NOW) },
+                      { id: "so2", from: "buddy", text: "Answer for single A", at: iso(NOW + 50) },
+                    ]
+                  : [{ id: "so0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async () => ({ error: "offline" }),
+      });
+      const v2 = render(
+        <CloudChatPage client={client2} workspace={WS_A} thread="cht-single-ok" title="SingleOk" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      offline2 = true;
+      const box2 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(box2, { target: { value: "Accepted single A" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      offline2 = false;
+      saved2 = true;
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        await flush();
+      });
+      expect(screen.getByText("Answer for single A")).toBeTruthy();
+      expect(box2.value).toBe("");
+      expect(screen.queryByTestId("cloud-chat-paused")).toBeNull();
+      expect(readCompanionDraft(scope2)).toBeNull();
+      v2.unmount();
+
+      // 3. When A is ALREADY present in displayed messages before B fails, promoting B MUST NOT restore A into box or paused cards.
+      sessionStorage.clear();
+      const scope3 = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-already-shown` };
+      let serverHasA3 = false;
+      let streamNum3 = 0;
+      let stopStreamCallbacks3: CloudStreamRequest | null = null;
+      let resolveStopStream3!: (reply: CloudStreamReply) => void;
+      const client3 = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-already-shown") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-already-shown" },
+                messages: serverHasA3
+                  ? [
+                      { id: "as0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) },
+                      { id: "as1", from: "owner", text: "Already displayed A", at: iso(NOW - 10_000) },
+                      { id: "as2", from: "buddy", text: "Displayed reply A", at: iso(NOW - 9_000) },
+                    ]
+                  : [{ id: "as0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          if (r.path === "/v1/web/chat/stop") return { status: 200, body: { delivered: true } };
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        sendStream: async (req) => {
+          streamNum3 += 1;
+          if (streamNum3 === 1) {
+            stopStreamCallbacks3 = req;
+            return new Promise<CloudStreamReply>((resolve) => {
+              resolveStopStream3 = resolve;
+            });
+          }
+          return { error: "offline" };
+        },
+      });
+      writeCompanionDraft(scope3, {
+        text: "",
+        unconfirmed: { text: "Already displayed A", knownIds: ["as0"] },
+      });
+      const v3 = render(
+        <CloudChatPage client={client3} workspace={WS_A} thread="cht-already-shown" title="AlreadyShown" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+
+      // Start a turn, receive a delta, stop it uncommitted, then click Continue so `reconcile` loads `as1` ("Already displayed A") into displayed messages while `reloadUnconfirmedRef` still holds A.
+      const box3 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(box3, { target: { value: "Stop turn X" } });
+      fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+      await act(async () => {
+        stopStreamCallbacks3?.onStart?.({ type: "start", requestId: "req-stop-x", model: "alpha-4", seenAt: iso(NOW) });
+        stopStreamCallbacks3?.onDelta?.("Partial X");
+        await flush();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("phone-stop"));
+        resolveStopStream3({ kind: "stream_aborted" });
+        await flush();
+      });
+      serverHasA3 = true;
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("cloud-chat-continue"));
+        await flush();
+      });
+      expect(screen.getByText("Already displayed A")).toBeTruthy();
+
+      // Now send B offline -> B fails/drops -> A is ALREADY displayed, so A MUST NOT be restored into composer or paused cards!
+      fireEvent.change(box3, { target: { value: "Second offline B" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(box3.value).toBe("");
+      expect(screen.queryByTestId("cloud-chat-paused")).toBeNull();
+      expect(readCompanionDraft(scope3)).toMatchObject({
+        text: "",
+        unconfirmed: { text: "Second offline B" },
+      });
+      v3.unmount();
+
+      // 4. Buffered mode: two consecutive unknown sends (A then B) preserve A as paused card while B stays in unconfirmed (without leaking B into storage.text).
+      sessionStorage.clear();
+      const scope4 = { person: WS_A.you!, workspace: `${WS_A.id}:thread:cht-buf-double` };
+      let bufOffline = false;
+      const client4 = cloudClient({
+        send: async (r: CloudRequest): Promise<CloudReply> => {
+          if (r.path === "/v1/web/chat/threads/cht-buf-double") {
+            if (bufOffline) return { error: "offline" };
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cht-buf-double" },
+                messages: [{ id: "bd0", from: "buddy", text: "Intro", at: iso(NOW - 60_000) }],
+                next: null,
+              },
+            };
+          }
+          if (r.path === "/v1/web/chat/messages") return { status: 503, body: { error: "chat_unavailable" } };
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+      });
+      const v4 = render(
+        <CloudChatPage client={client4} workspace={WS_A} thread="cht-buf-double" title="BufDouble" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={NOW} offline={null} keepWords={keepWords} reason="open" ended={vi.fn()} />,
+      );
+      await act(flush);
+      bufOffline = true;
+      const box4 = screen.getByLabelText<HTMLTextAreaElement>(cloudReadsEn.replyLabel);
+      fireEvent.change(box4, { target: { value: "Buffered first A" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      fireEvent.change(box4, { target: { value: "Buffered second B" } });
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText(cloudReadsEn.send));
+        await flush();
+      });
+      expect(readCompanionDraft(scope4)).toEqual({
+        text: "",
+        paused: [{ text: "Buffered first A" }],
+        unconfirmed: { text: "Buffered second B", knownIds: ["bd0"] },
+      });
+      v4.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

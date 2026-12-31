@@ -931,7 +931,15 @@ export class BuddyChat {
     if (place.turn) {
       // the turn is said only now, and began when the message went: its line says how long Buddy took (`since`)
       this.link.emit({ event: "turn.start", ...at, since });
-      this.link.emit({ event: "message", ...at, id: `${exchange.thread.id}/${exchange.answer.id}`, text: answerText(exchange.answer) });
+      const stopReason =
+        exchange.answer.stopReason && exchange.answer.stopReason !== "end_turn" ? exchange.answer.stopReason : undefined;
+      this.link.emit({
+        event: "message",
+        ...at,
+        id: `${exchange.thread.id}/${exchange.answer.id}`,
+        text: answerText(exchange.answer),
+        ...(stopReason ? { stopReason } : {}),
+      });
       // what the answer cost, as the API priced it (item 247), with what reading the words as a request first did; an answer whose cost
       // cannot be read says none rather than nothing
       const cost = exchange.costSatang === undefined ? undefined : exchange.costSatang + (read?.costSatang ?? 0);

@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDraftShop } from "../../app/draftScope";
 import { clearDrafts, draftRev, getDraft, setDraft, setUnsentWords, unsentWordsOf } from "../../app/drafts";
 import { resetDurableThreads } from "../../app/durableThreads";
-import { setLang } from "../../i18n";
+import { setLang, t } from "../../i18n";
 import { withBuddyReach } from "../../jobs/buddyReachBridge";
+import type { BridgeEvent } from "../../lib/protocol";
 import { createStore, type BridgeLike } from "../../state/store";
+import type { OutFile } from "../../state/types";
 import { canRemove, type ThreadRow } from "../../threads/types";
 import { CHAT_MESSAGES_PATH } from "./chat";
 import { CHAT_JOBS_PATH } from "./chatAsk";
@@ -1113,10 +1115,15 @@ describe("unexpected session expiry with two waiting messages", () => {
     expect(getDraft(openKey, SHOP_A.id)).toBe("Half typed words in new chat");
     expect(getDraft(oldTypedKey, SHOP_A.id)).toBe("");
 
-    // Prepared chat with unsent file words MUST survive and move its unsent words to its recreated thread!
+    // Prepared chat with unsent file words MUST survive and immediately show those words in the live composer's
+    // `getDraft` (while clearing `unsentWordsOf` so restart never duplicates them)!
     const survivingThreads = (store.getState().threads.buddy ?? []).map((r) => r.thread);
-    const recreatedFileThread = survivingThreads.find((tid) => tid !== currentThread && unsentWordsOf(`fold:buddy:${tid}`, SHOP_A.id) === "Drafted words from attached file");
+    const recreatedFileThread = survivingThreads.find(
+      (tid) => tid !== currentThread && getDraft(`fold:buddy:${tid}`, SHOP_A.id) === "Drafted words from attached file",
+    );
     expect(recreatedFileThread).toBeTruthy();
+    expect(unsentWordsOf(`fold:buddy:${recreatedFileThread}`, SHOP_A.id)).toBe("");
+    expect(unsentWordsOf(oldFileKey, SHOP_A.id)).toBe("");
 
     // Empty untouched prepared chat closed cleanly (only the 2 surviving recreated chats exist).
     expect(survivingThreads).not.toContain(untouchedId);
@@ -1158,5 +1165,214 @@ describe("unexpected session expiry with two waiting messages", () => {
       "Waiting B (newer)",
     ]);
     expect(store.getState().chats[durableKey]?.queue ?? []).toEqual([]);
+  });
+
+  it("Connected HttpRuntime forwards stopReason on emitted message bridge events", async () => {
+    const { shops, store } = await setupConnectedStore();
+    shops.chatAnswer = () => ({ text: "", stopReason: "stream_timeout" });
+    const seen: BridgeEvent[] = [];
+    const off = store.actions.onBridgeEvent((ev) => {
+      if (ev.event === "message") seen.push(ev);
+    });
+    try {
+      await store.actions.send("Trigger timed out reply");
+      await tick(12);
+    } finally {
+      off();
+    }
+    expect(seen).toHaveLength(1);
+    expect(seen[0].event === "message" ? seen[0].text : "").toBe(t("rt.chat.answerTimedOut"));
+    expect(seen[0].event === "message" ? seen[0].stopReason : undefined).toBe("stream_timeout");
+  });
+
+  it("preserves an active unhanded file drain when resync rekeys a prepared chat after expiry and delivers in strict FIFO order", async () => {
+    const { api, session, store } = await setupConnectedStore();
+
+    // 1. Start a prepared chat with one confirmed message so it gains a durable server id.
+    const made = await store.actions.newThreadWith("buddy", "Opener");
+    expect(made).not.toBeNull();
+    await tick(12);
+    const preparedId = made!.thread;
+    const preparedKey = `fold:buddy:${preparedId}`;
+    const durableId = (store.getState().threads.buddy ?? []).find((r) => r.thread === preparedId)?.link?.chat;
+    expect(durableId).toBeTruthy();
+    const durableKey = `fold:buddy:${durableId}`;
+
+    // 2. While a turn is running on preparedKey, queue file msg 1 (slow first f.read()) and msg 2 behind it.
+    store.dispatch({ type: "event", ev: { event: "turn.start", bot: "buddy", session: preparedId }, now: NOW });
+    let resolveFirstRead!: (data: string) => void;
+    let readCalls = 0;
+    const slowFile: OutFile = {
+      name: "notes.txt",
+      size: 18,
+      kind: "file",
+      url: null,
+      attach: "file",
+      read: () => {
+        readCalls += 1;
+        if (readCalls === 1) {
+          return new Promise<string>((resolve) => {
+            resolveFirstRead = resolve;
+          });
+        }
+        return Promise.resolve(btoa("attached file body"));
+      },
+    };
+    await store.actions.threadSendWithFiles("buddy", preparedId, "File msg 1", [slowFile], undefined, SHOP_A.id);
+    await store.actions.threadSend("buddy", preparedId, "Msg 2 behind file");
+    await tick(4);
+    expect(store.getState().chats[preparedKey]?.queue).toHaveLength(2);
+
+    // 3. End the turn so sendHeld takes "File msg 1" (leaving: true) and pauses inside slow first f.read() (unhanded).
+    store.dispatch({ type: "event", ev: { event: "turn.end", bot: "buddy", session: preparedId, outcome: "done" }, now: NOW + 10 });
+    await tick(8);
+    expect(readCalls).toBe(1);
+    expect(store.getState().chats[preparedKey]?.items.some((i) => i.kind === "user" && i.text === "File msg 1" && i.leaving)).toBe(true);
+
+    // 4. While first f.read() is still pending (unhanded), expire session and sign the same person back in so resync rekeys preparedKey -> durableKey.
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(20);
+
+    // 5. Now resolve the superseded first f.read() and let all drains settle.
+    resolveFirstRead(btoa("attached file body"));
+    await tick(32);
+
+    // File msg 1 must have drained cleanly ahead of Msg 2 in strict FIFO order on durableId (never stuck leaving or failed).
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual([
+      "Opener",
+      "File msg 1",
+      "Msg 2 behind file",
+    ]);
+    const filePost = posts(api)[1][1] as { thread?: string; text: string; file?: { name: string } };
+    const secondPost = posts(api)[2][1] as { thread?: string; text: string };
+    expect(filePost.thread).toBe(durableId);
+    expect(filePost.file?.name).toBe("notes.txt");
+    expect(secondPost.thread).toBe(durableId);
+    const finalItems = store.getState().chats[durableKey]?.items ?? [];
+    expect(finalItems.some((i) => i.kind === "user" && (i.leaving || i.error))).toBe(false);
+    expect(store.getState().chats[durableKey]?.queue ?? []).toEqual([]);
+  });
+
+  it("overlapping resync or second expiry while thread.create is in flight keeps rekeyPreparedAfterExpiry and delivers all waiting messages even when thread.list returns 503", async () => {
+    const { api, host, rt, session, store } = await setupConnectedStore();
+
+    // Create 1 durable saved chat (d1) + 2 unlinked prepared chats (p1, p2).
+    const madeD1 = await store.actions.newThreadWith("buddy", "Saved opener");
+    expect(madeD1).not.toBeNull();
+    await tick(12);
+    const d1Id = (store.getState().threads.buddy ?? []).find((r) => r.thread === madeD1!.thread)?.link?.chat;
+    expect(d1Id).toBeTruthy();
+
+    const p1 = await store.actions.newThread("buddy", true);
+    const p2 = await store.actions.newThread("buddy", true);
+    expect(p1).toBeTruthy();
+    expect(p2).toBeTruthy();
+
+    // Mirror real apps/api behavior: GET /v1/chat/threads/<unknown-prepared-id> answers 404 thread_not_found.
+    api.on("GET", `/v1/chat/threads/${p1}`, { status: 404, json: { error: "thread_not_found" } });
+    api.on("GET", `/v1/chat/threads/${p2}`, { status: 404, json: { error: "thread_not_found" } });
+
+    // Expire session and queue waiting messages on d1, p1, and p2.
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+    await store.actions.threadSend("buddy", d1Id!, "Wait D1");
+    await store.actions.threadSend("buddy", p1!, "Wait P1");
+    await store.actions.threadSend("buddy", p2!, "Wait P2");
+    await tick(6);
+
+    // Pause the FIRST `thread.create` call inside resync #1 so an overlapping resync #2 starts mid-loop.
+    let releaseFirstCreate!: () => void;
+    const firstCreateGate = new Promise<void>((resolve) => {
+      releaseFirstCreate = resolve;
+    });
+    let sawFirstCreate = false;
+    const origRequest = rt.request.bind(rt);
+    vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (String(op) === "thread.create" && !sawFirstCreate) {
+        sawFirstCreate = true;
+        return firstCreateGate.then(() => origRequest(op as never, params as never));
+      }
+      return origRequest(op as never, params as never);
+    });
+
+    // Also make GET /v1/chat/threads fail with 503 right after the new sign-in!
+    api.on("GET", "/v1/chat/threads", { status: 503, json: { error: "unavailable" } });
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(16);
+    expect(sawFirstCreate).toBe(true);
+
+    // Trigger an overlapping resync #2 (real 503 -> 200 link flicker) while resync #1 is still awaiting thread.create!
+    // Today, resync #1 cleared rekeyPreparedAfterExpiry before the loop, so resync #2 calls thread.open(p1/p2) -> 404 thread_not_found -> drops Wait P1 & Wait P2!
+    api.on("GET", "/v1/shops", { status: 503, json: { error: "unavailable" } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await tick(8);
+    expect(host.link).toBe("unavailable");
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await tick(20);
+
+    // Release resync #1's paused thread.create; resync #1 must NOT drop held messages and resync #2 must have kept rekeyPreparedAfterExpiry!
+    releaseFirstCreate();
+    await tick(32);
+
+    const sentTexts = posts(api).map(([, b]) => (b as { text: string }).text);
+    expect(sentTexts).toContain("Saved opener");
+    expect(sentTexts).toContain("Wait D1");
+    expect(sentTexts).toContain("Wait P1");
+    expect(sentTexts).toContain("Wait P2");
+  });
+
+  it("second expiry while resync awaits thread.create does not drop held messages on the aborted resync", async () => {
+    const { api, rt, session, store } = await setupConnectedStore();
+
+    const p1 = await store.actions.newThread("buddy", true);
+    expect(p1).toBeTruthy();
+    api.on("GET", `/v1/chat/threads/${p1}`, { status: 404, json: { error: "thread_not_found" } });
+
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+    await store.actions.threadSend("buddy", p1!, "Wait across second expiry");
+    await tick(6);
+
+    // Pause the FIRST `thread.create` call inside resync #1.
+    let releaseFirstCreate!: () => void;
+    const firstCreateGate = new Promise<void>((resolve) => {
+      releaseFirstCreate = resolve;
+    });
+    let sawFirstCreate = false;
+    const origRequest = rt.request.bind(rt);
+    vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (String(op) === "thread.create" && !sawFirstCreate) {
+        sawFirstCreate = true;
+        return firstCreateGate.then(() => origRequest(op as never, params as never));
+      }
+      return origRequest(op as never, params as never);
+    });
+
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(16);
+    expect(sawFirstCreate).toBe(true);
+
+    // Second expiry occurs while resync #1 is awaiting thread.create, then thread.create resolves while expired!
+    await expireSessionUnexpectedly(api, session);
+    await tick(8);
+    releaseFirstCreate();
+    await tick(12);
+
+    // Same person signs back in again -> waiting message MUST NOT have been dropped by aborted resync #1!
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: [SHOP_A, SHOP_B, SHOP_C] } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(3, "apple:owner-1") });
+    await session.signIn("identity-token", "nonce");
+    await tick(32);
+
+    expect(posts(api).map(([, b]) => (b as { text: string }).text)).toEqual(["Wait across second expiry"]);
   });
 });

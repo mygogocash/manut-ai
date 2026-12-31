@@ -312,8 +312,9 @@ function tailByBytes(lines: readonly string[], maxBytes: number): { body: string
 /** Builds a bounded, secret-masked summarization prompt from in-memory chat items.
  *  When `freeTier` is true (free/uncertain-tier Gemini key), strips carried chat context, carried quotes, workspace
  *  memory, and attached files from each entry BEFORE prepending `User:` / `Manut:` labels (matching `ownKey.ts`) and
- *  drops entries that become empty after stripping. Secrets are masked across the entire raw transcript BEFORE slicing
- *  so multi-line secrets are never split. */
+ *  drops entries that become empty after stripping. Each entry's raw body is masked BEFORE adding speaker labels (so
+ *  line-anchored rules match line 1 at column 0), and the joined transcript is masked again BEFORE slicing so
+ *  multi-line or cross-turn secrets are never split. */
 export function buildShortenInput(
   items: readonly ChatItem[],
   opts: { mode: "own_key" | "connected"; freeTier?: boolean },
@@ -324,28 +325,31 @@ export function buildShortenInput(
       if (it.error || it.held || it.wait || it.id.startsWith("seed-")) continue;
       const text = (opts.freeTier ? stripMessageForFreeTier(it.text) : it.text).trim();
       if (!text) continue;
-      rawEntries.push(`User: ${text}`);
+      const safe = revealHidden(maskSecrets(text.replace(STRIP_CONTROLS, ""))).trim();
+      if (!safe) continue;
+      rawEntries.push(`User: ${safe}`);
     } else if (it.kind === "assistant") {
       if (it.id.startsWith("clarify-note-") || it.id.startsWith("seed-") || it.partial === "failed") continue;
       const raw = it.text.trim();
       if (!raw || isOmittedOwnKeyReply(raw)) continue;
       const text = (opts.freeTier ? stripMessageForFreeTier(raw) : raw).trim();
       if (!text) continue;
-      rawEntries.push(`Manut: ${text}`);
+      const safe = revealHidden(maskSecrets(text.replace(STRIP_CONTROLS, ""))).trim();
+      if (!safe) continue;
+      rawEntries.push(`Manut: ${safe}`);
     }
   }
   if (rawEntries.length === 0) return null;
 
-  // Strip control characters per entry FIRST, then join with a non-control printable ASCII marker guaranteed absent
-  // from all entries so `maskSecrets` catches multi-line or cross-turn secrets whole without stripping our delimiter.
-  const stripped = rawEntries.map((entry) => entry.replace(STRIP_CONTROLS, ""));
+  // Join masked entries with a non-control printable ASCII marker guaranteed absent from all entries, then run a final
+  // masking pass across the whole transcript so multi-line or cross-turn secrets remain masked without stripping our delimiter.
   let n = 0;
   let sep = "\n<<<TURN_SEP_0>>>\n";
-  while (stripped.some((entry) => entry.includes(sep))) {
+  while (rawEntries.some((entry) => entry.includes(sep))) {
     n += 1;
     sep = `\n<<<TURN_SEP_${n}>>>\n`;
   }
-  const maskedEntries = revealHidden(maskSecrets(stripped.join(sep)))
+  const maskedEntries = revealHidden(maskSecrets(rawEntries.join(sep)))
     .split(sep)
     .map((s) => s.trim())
     .filter(Boolean);

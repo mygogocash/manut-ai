@@ -586,7 +586,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const [part, setPart] = useState<Part<{ messages: CloudMessage[]; next: string | null }>>({ state: "loading" });
   const partRef = useRef(part);
   partRef.current = part;
+  const historyGenRef = useRef(0);
   const applyPart = useCallback((next: Part<{ messages: CloudMessage[]; next: string | null }>) => {
+    historyGenRef.current += 1;
     partRef.current = next;
     setPart(next);
   }, []);
@@ -1075,6 +1077,19 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     [clearReloadUnconfirmedTimer, syncThreadDraft],
   );
 
+  const promoteReloadUnconfirmed = useCallback(
+    (next: CompanionUnconfirmedSend) => {
+      const prev = reloadUnconfirmedRef.current;
+      if (prev !== null && prev !== next && !(partRef.current.state === "ok" && hasSavedUnconfirmedSend(partRef.current.value.messages, prev))) {
+        restoreUnconfirmedEntry(prev);
+      }
+      clearReloadUnconfirmedTimer();
+      setReloadUnconfirmedOfflineRetry(false);
+      reloadUnconfirmedRef.current = next;
+    },
+    [clearReloadUnconfirmedTimer, restoreUnconfirmedEntry],
+  );
+
   const runReloadUnconfirmedSecondRead = useCallback(
     async (mine: number, erased: number, entry: CompanionUnconfirmedSend) => {
       if (
@@ -1087,6 +1102,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         return;
       }
       reloadUnconfirmedInFlightRef.current = true;
+      const startHistoryGen = historyGenRef.current;
       try {
         const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
         if (signedOutRef.current || !live.current || mine !== reading.current || reloadUnconfirmedRef.current !== entry) {
@@ -1116,7 +1132,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
             setReplyError(null);
           }
           dropReloadUnconfirmed(true);
-          if (inFlightToken.current === null && bufferedSentRef.current === null) {
+          if (
+            inFlightToken.current === null &&
+            bufferedSentRef.current === null &&
+            historyGenRef.current === startHistoryGen
+          ) {
             applyPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
             keep(read.value.messages, erased);
           }
@@ -1154,10 +1174,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
           cursor = nextCursor;
         }
         if (beyondBoundary) {
-          // Pre-send boundary scrolled past all bounded pages: cannot prove absence, so drop cleanly without falsely restoring.
-          if (unknownReplyErrorEntryRef.current === entry) unknownReplyErrorEntryRef.current = null;
-          dropReloadUnconfirmed(true);
-          bufferedUnknownDraftRef.current = null;
+          // Pre-send boundary scrolled past all bounded pages: cannot prove absence and cannot assume loss, so retain
+          // unknown state in storage with timers stopped instead of falsely restoring or silently dropping it.
+          clearReloadUnconfirmedTimer();
+          setReloadUnconfirmedOfflineRetry(false);
           return;
         }
         restoreUnconfirmedEntry(entry);
@@ -1165,7 +1185,18 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         reloadUnconfirmedInFlightRef.current = false;
       }
     },
-    [applyPart, client, dropReloadUnconfirmed, keep, notifyEnded, notifyOwnerOnly, restoreUnconfirmedEntry, thread, workspace.id],
+    [
+      applyPart,
+      clearReloadUnconfirmedTimer,
+      client,
+      dropReloadUnconfirmed,
+      keep,
+      notifyEnded,
+      notifyOwnerOnly,
+      restoreUnconfirmedEntry,
+      thread,
+      workspace.id,
+    ],
   );
 
   useEffect(() => {
@@ -1320,6 +1351,21 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     setOlder("idle");
     applyPart({ state: "ok", value: { messages, next: read.value.next } });
     keep(messages, erased);
+    if (reloadUnconfirmedRef.current !== null && hasSavedUnconfirmedSend(messages, reloadUnconfirmedRef.current)) {
+      const matchedEntry = reloadUnconfirmedRef.current;
+      const matchedBuffered =
+        bufferedUnknownDraftRef.current !== null && draftTextRef.current === bufferedUnknownDraftRef.current;
+      bufferedUnknownDraftRef.current = null;
+      if (matchedBuffered) {
+        draftTextRef.current = "";
+        setRestoreDraft({ seq: ++restoreSeq.current, text: "", force: true });
+      }
+      if (unknownReplyErrorEntryRef.current === matchedEntry) {
+        unknownReplyErrorEntryRef.current = null;
+        setReplyError(null);
+      }
+      dropReloadUnconfirmed(true);
+    }
   };
 
   /** Reads the chat again after a reply whose outcome is not known or not readable, without leaving the ok state: the box and
@@ -1666,11 +1712,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 
         const enterUnknownReconcile = () => {
           const promotedUnconfirmed = ownUnconfirmed !== null && !signedOutRef.current ? ownUnconfirmed : null;
-          if (promotedUnconfirmed) {
-            clearReloadUnconfirmedTimer();
-            setReloadUnconfirmedOfflineRetry(false);
-            reloadUnconfirmedRef.current = promotedUnconfirmed;
-          }
+          if (promotedUnconfirmed) promoteReloadUnconfirmed(promotedUnconfirmed);
           restoreQueuedToComposer();
           syncSettledStorage();
           const watch: CloudDroppedWatch = {
@@ -1760,11 +1802,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         } else {
           // Keep `unconfirmed` persisted across `!trusted` reconcile until server receipt is confirmed or 30s re-check runs.
           const promotedUnconfirmed = ownUnconfirmed !== null && !signedOutRef.current ? ownUnconfirmed : null;
-          if (promotedUnconfirmed) {
-            clearReloadUnconfirmedTimer();
-            setReloadUnconfirmedOfflineRetry(false);
-            reloadUnconfirmedRef.current = promotedUnconfirmed;
-          }
+          if (promotedUnconfirmed) promoteReloadUnconfirmed(promotedUnconfirmed);
           syncSettledStorage();
           let reconcileErr: "ended" | "owner_only" | "offline" | "failed" | null = null;
           const refreshed = await reconcile(
@@ -1934,15 +1972,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       unknownReplyErrorEntryRef.current = bufferedUnconfirmed;
       setReplyError("unknown");
     }
-    // Protect both `!result.ok` and `result.ok && !trusted` throughout `await reconcile` so unmount or paused/quote edits never leak rawDraftAtSend.
-    if (rawDraftAtSend !== "") bufferedUnknownDraftRef.current = rawDraftAtSend;
-    // Preserve `unconfirmed` until reconcile (or the 30s follow-up read) confirms whether the server holds this send.
-    if (bufferedUnconfirmed && !signedOutRef.current) {
-      clearReloadUnconfirmedTimer();
-      setReloadUnconfirmedOfflineRetry(false);
-      reloadUnconfirmedRef.current = bufferedUnconfirmed;
-    }
-    syncThreadDraft(nextText);
+    const boxStillDispatched = rawDraftAtSend !== "" && draftTextRef.current === rawDraftAtSend;
+    if (bufferedUnconfirmed && !signedOutRef.current) promoteReloadUnconfirmed(bufferedUnconfirmed);
+    if (boxStillDispatched && draftTextRef.current === rawDraftAtSend) bufferedUnknownDraftRef.current = rawDraftAtSend;
+    syncThreadDraft(boxStillDispatched && draftTextRef.current === rawDraftAtSend ? "" : draftTextRef.current);
     let reconcileErr: "ended" | "owner_only" | "offline" | "failed" | null = null;
     const refreshed = await reconcile(mine, erased, undefined, (why) => {
       reconcileErr = why;

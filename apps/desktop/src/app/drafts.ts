@@ -50,8 +50,9 @@ export function draftRev(key: string, shop?: string): number {
 
 /** Moves unsent composer text, its draft revision, prefix lineage, left-out mark, and unsent file words from `fromKey`
  *  to `toKey` within `shop` (used when `resync()` rekeys a prepared chat to its durable or recreated id so typed words
- *  and pending-send revision provenance are never lost). */
-export function moveDraft(fromKey: string, toKey: string, shop?: string): void {
+ *  and pending-send revision provenance are never lost). When `opts.foldUnsent` is set, folds moved unsent file words
+ *  into `toKey`'s live draft via `wordsBack` and clears `unsent` on `toKey` so the words show immediately and never duplicate. */
+export function moveDraft(fromKey: string, toKey: string, shop?: string, opts?: { foldUnsent?: boolean }): void {
   if (fromKey === toKey) return;
   const fromSlot = slotOf(fromKey, shop);
   const toSlot = slotOf(toKey, shop);
@@ -91,11 +92,27 @@ export function moveDraft(fromKey: string, toKey: string, shop?: string): void {
   const fromUnsent = unsent.get(fromSlot);
   if (fromUnsent) {
     unsent.delete(fromSlot);
-    const mine = unsent.get(toSlot) ?? new Map<string, string>();
-    for (const [owner, words] of fromUnsent) {
-      mine.set(owner, mine.has(owner) ? `${mine.get(owner)}\n\n${words}` : words);
+    if (opts?.foldUnsent) {
+      const kept = [...fromUnsent.values()].filter((w) => w.trim());
+      if (kept.length) {
+        const wasLeftOut = leftOut.has(toSlot);
+        const { text, cut } = wordsBack(kept, drafts.get(toSlot) ?? "");
+        if (text) {
+          const nextRev = ++revSeq;
+          drafts.set(toSlot, text);
+          revs.set(toSlot, nextRev);
+          lineage.set(toSlot, new Map([[nextRev, text]]));
+          if (wasLeftOut || cut) leftOut.add(toSlot);
+        }
+      }
+      unsent.delete(toSlot);
+    } else {
+      const mine = unsent.get(toSlot) ?? new Map<string, string>();
+      for (const [owner, words] of fromUnsent) {
+        mine.set(owner, mine.has(owner) ? `${mine.get(owner)}\n\n${words}` : words);
+      }
+      unsent.set(toSlot, mine);
     }
-    unsent.set(toSlot, mine);
     changed = true;
   }
   if (changed) fns.emitSnapshot();

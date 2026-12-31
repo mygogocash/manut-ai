@@ -854,14 +854,16 @@ export function hasSavedUnconfirmedSend(
  *  (3 pages total: up to 90 messages in ManutThread and 150 messages in CloudChatPage). */
 export const UNCONFIRMED_MAX_EXTRA_PAGES = 2;
 
-/** Returns true when `unconfirmed` recorded pre-send `knownIds`, older pages remain (`hasMorePages`), and none of
- *  those `knownIds` appeared in `messages`, meaning newer messages may have pushed an accepted send off page 1. */
+/** Returns true when older pages remain (`hasMorePages`) and either no pre-send `knownIds` exist (brand-new thread
+ *  not yet scanned to its start) or none of those `knownIds` appeared in `messages`, meaning newer messages may have
+ *  pushed an accepted send off the scanned pages. */
 export function isUnconfirmedBoundaryBeyondPage(
   messages: readonly { readonly key?: string; readonly id?: string }[],
   unconfirmed: CompanionUnconfirmedSend,
   hasMorePages: boolean,
 ): boolean {
-  if (!hasMorePages || unconfirmed.knownIds.length === 0) return false;
+  if (!hasMorePages) return false;
+  if (unconfirmed.knownIds.length === 0) return true;
   const known = new Set(unconfirmed.knownIds);
   for (const msg of messages) {
     const msgId = msg.key ?? msg.id ?? "";
