@@ -94,6 +94,9 @@ test("small upward scroll immediately disengages auto-follow, shows Jump to late
   await expect(pill).toHaveText("Jump to latest · 1 new");
   expect(Math.abs((await tl(page).evaluate((el) => el.scrollTop)) - before)).toBeLessThan(4);
   // Clicking the pill returns to bottom and hides it cleanly.
+  // Wait out the pill's entrance first. While it moves, Playwright calls it unstable and tries again, and from its third try on it
+  // scrolls the pill to the middle or the top of the view: this close to the end that is the bottom, where the pill has to go.
+  await pill.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
   await pill.click();
   await expect.poll(() => gap(page)).toBeLessThan(40);
   await expect(pill).toHaveCount(0);
