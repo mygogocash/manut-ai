@@ -10,5 +10,6 @@ export const given: Record<keyof typeof en, string> = {
   "given.unconfirmed": "无法确认是否已发出",
   "given.stopped": "已停止。没有发送任何内容",
   "given.lost": "现在看不到 {who} 在做什么",
+  "given.pruned": "超过 30 天的工作记录已不再保留",
   "given.why": "查看原因",
 };

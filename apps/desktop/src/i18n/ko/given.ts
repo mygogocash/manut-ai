@@ -10,5 +10,6 @@ export const given: Record<keyof typeof en, string> = {
   "given.unconfirmed": "보내졌는지 확인하지 못했어요",
   "given.stopped": "멈췄어요. 보낸 것은 없어요",
   "given.lost": "지금은 {who}이(가) 무엇을 하고 있는지 볼 수 없어요",
+  "given.pruned": "30일이 지난 작업 기록은 더 이상 보관되지 않아요",
   "given.why": "이유 보기",
 };

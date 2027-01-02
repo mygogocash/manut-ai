@@ -66,6 +66,24 @@ describe("a job that is listed", () => {
     for (const stage of ["working", "approved", "proposed", "paused"] as const) expect(now(row(stage, { older: true })), stage).toBeNull();
     expect(said(now(row("drafted", { older: true })))).toMatchObject({ say: "given.drafted", way: "draft" });
   });
+
+  it("shows plain status copy when run history older than 30 days was pruned on the service (383h)", () => {
+    for (const older of [undefined, true as const]) {
+      const n = now(row("checked", { bot: "buddy", historyPruned: true, ...(older ? { older } : {}) }));
+      expect(n).toEqual({
+        who: "nam",
+        say: "given.pruned",
+        dot: null,
+        face: null,
+        since: null,
+        took: null,
+        way: null,
+        stops: false,
+        mark: null,
+      });
+      expect(worthReading(GIVEN, row("checked", { bot: "buddy", historyPruned: true, ...(older ? { older } : {}) }), false, NOW)).toBe(false);
+    }
+  });
 });
 
 describe("a job that is not listed", () => {

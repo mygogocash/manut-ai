@@ -74,6 +74,17 @@ function attemptStage(a: ShopAttempt, task: ShopTask, nowMs: number): JobStage {
   }
 }
 
+/** True when a listed task has no attempts left because the retention prune cleared finished runs after 30 days
+ *  (docs/pilot-api.md, apps/api task-listing.ts `neverStarted`), rather than a brand-new job whose first run has not started. */
+export function runsPruned(task: ShopTask): boolean {
+  if (task.attempts.length > 0) return false;
+  if (!isObj(task.raw) || !Array.isArray(task.raw.events)) return false;
+  const events = task.raw.events;
+  const hasClaim = events.some((e) => isObj(e) && typeof e.via === "string" && e.via.startsWith("attempt:claim:"));
+  const hasCreated = events.some((e) => isObj(e) && e.kind === "created");
+  return hasClaim || !hasCreated;
+}
+
 /** Where a task stands as a job. Waiting for the owner comes first, as everywhere; then a member's run; then its actions;
  *  then the task's own state. A run that stopped to ask, whose request is no longer waiting, stands where its actions
  *  settled, or `cancelled` when none did (the request expired or was withdrawn). A failed or cancelled run or task whose action may
@@ -90,7 +101,9 @@ export function stageOf(task: ShopTask, waiting: boolean, nowMs: number): JobSta
   if (task.state === "failed" || task.state === "cancelled") return mayHaveGone(task) ? "unconfirmed" : task.state;
   const settled = actionStage(task);
   if (settled) return settled;
-  return task.state === "completed" ? "checked" : "working";
+  if (task.state === "completed") return "checked";
+  if (runsPruned(task)) return task.draft ? "drafted" : "checked";
+  return "working";
 }
 
 /** The steps a task took, oldest first, each when the API says it happened: each member's run starting, each action asked
@@ -136,9 +149,16 @@ function noneLeft(task: ShopTask): boolean {
 }
 
 function jobRowOf(task: ShopTask, s: ShopSnapshot, waiting: Set<string>): JobRow & { steps: JobStep[] } {
-  const stage = stageOf(task, waiting.has(task.id), s.readAt);
+  const isWaiting = waiting.has(task.id);
+  const stage = stageOf(task, isWaiting, s.readAt);
   const steps = stepsOf(task, stage, lastMsOf(task, s.readAt));
   const took = tookOf(task);
+  const historyPruned =
+    !isWaiting &&
+    runsPruned(task) &&
+    !task.draft &&
+    actionStage(task) === null &&
+    !["paused", "failed", "cancelled", "completed"].includes(task.state);
   return {
     id: task.id,
     title: titleOf(task),
@@ -148,6 +168,7 @@ function jobRowOf(task: ShopTask, s: ShopSnapshot, waiting: Set<string>): JobRow
     ...(task.rev != null ? { rev: task.rev } : {}),
     ...(took !== null ? { tookSeconds: took } : {}),
     ...(stage === "cancelled" && noneLeft(task) ? { unsent: true as const } : {}),
+    ...(historyPruned ? { historyPruned: true as const } : {}),
     steps,
   };
 }

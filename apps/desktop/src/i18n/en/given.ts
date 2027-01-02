@@ -12,5 +12,7 @@ export const given = {
   "given.stopped": "Stopped. Nothing was sent",
   // the connection is gone, the server is in trouble, or the jobs could not be read: true of all three
   "given.lost": "Can't see what {who} is doing right now",
+  // the service pruned finished run history older than 30 days (item 383h)
+  "given.pruned": "Work details older than 30 days are no longer kept",
   "given.why": "See why",
 };
