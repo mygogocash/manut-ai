@@ -62,7 +62,8 @@ test("shows the shop's permission in the approval link's words, given, under Wor
   await expect(page.getByTestId("consent-intro")).toHaveText(
     "Nam writes replies to Northlight Studio's customers. Before the first one goes out, Manut AI needs your permission to send messages from your LINE account.",
   );
-  await expect(page.getByTestId("consent-state")).toHaveText(/^Allowed on \d{1,2} \w+\.$/);
+  // Practice seeds consent nine days ago, so during the first nine days of a year `dayText` includes the prior year.
+  await expect(page.getByTestId("consent-state")).toHaveText(/^Allowed on \d{1,2} \w+( \d{4})?\.$/);
   // what is true only of a link is not on the page
   await expect(page.getByTestId("consent")).not.toContainText(/24 hours|tell the Manut AI team|send this reply/);
 });
