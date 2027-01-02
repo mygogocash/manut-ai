@@ -287,6 +287,44 @@ describe("383k RemainingJobsCard UI and workspace isolation", () => {
     expect(css).not.toMatch(/var\(--fs-12\b/);
     const withoutHoverMedia = css.replace(/@media\s*\(hover:\s*hover\)\s*\{[\s\S]*?\n\}/g, "");
     expect(withoutHoverMedia).not.toMatch(/:hover\b/);
+
+    // Every var(--...) token referenced in remainingJobs.css must be declared in tokens.css or ui-kit type-scale.css.
+    const tokenSources = `${readRel("../theme/tokens.css")}\n${readRel("../../../../packages/ui-kit/type-scale.css")}`;
+    const declared = new Set([...tokenSources.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
+    const referenced = [...css.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map((m) => m[1]);
+    expect(referenced.length).toBeGreaterThan(0);
+    for (const name of referenced) {
+      expect(declared.has(name), `missing token declaration for ${name}`).toBe(true);
+    }
+    expect(css).toContain("--lh-thai-wrap");
+    expect(css).toContain("--lh-cut");
+  });
+
+  it("shows distinct aria-labels and rj.lockedOther on locked sibling buttons after UNCONFIRMED", () => {
+    setPendingRemainingJobs("pilot:shop-a", "buddy", {
+      localMsgId: "local-lock",
+      bot: "buddy",
+      started: { kind: "reply", member: "nam" },
+      words: "Answer Ploy, post about rain, and sum up sales",
+      items: [
+        { kind: "post", member: "pim", status: "waiting" },
+        { kind: "daily_summary", member: "ton", status: "waiting" },
+      ],
+      unconfirmedKey: "post\0",
+    });
+
+    act(() => root.render(<RemainingJobsCard shop="pilot:shop-a" chatKey="buddy" onStart={vi.fn()} />));
+
+    const buttons = qa("remaining-job-start");
+    expect(buttons).toHaveLength(2);
+    const label0 = buttons[0].getAttribute("aria-label") ?? "";
+    const label1 = buttons[1].getAttribute("aria-label") ?? "";
+    expect(label0).not.toBe("");
+    expect(label1).not.toBe("");
+    expect(label0).not.toBe(label1);
+    expect(buttons[0].getAttribute("aria-disabled")).toBeNull();
+    expect(buttons[1].getAttribute("aria-disabled")).toBe("true");
+    expect(buttons[1].getAttribute("title")).toBe(remainingJobsText("rj.lockedOther"));
   });
 });
 
@@ -445,5 +483,90 @@ describe("383k BuddyChat + store end-to-end several-jobs flow", () => {
     // Switching shop clears remaining jobs immediately.
     store.dispatch({ type: "shop.switched" });
     expect(getPendingRemainingJobs("pilot:shop-a", "buddy")).toBeNull();
+
+    // Reducer followUp dedup: dispatching the same job.id twice only adds one given row and counts spent once.
+    let d = reduce(initialState(), { type: "local.user", bot: "buddy", id: "local-d", text: "Two jobs", now: 1_800_000_000_000 });
+    const line2 = {
+      id: "cht-1/m4",
+      role: "assistant" as const,
+      text: "",
+      ts: 1_800_000_005,
+      job: { id: TASK_2, draft: false },
+      given: { kind: "post", member: "pim" },
+    };
+    d = reduce(d, { type: "send.ok", bot: "buddy", id: "local-d", now: 1_800_000_005_000, given: { line: line2, cost_satang: 3 }, followUp: true });
+    d = reduce(d, { type: "send.ok", bot: "buddy", id: "local-d", now: 1_800_000_006_000, given: { line: line2, cost_satang: 3 }, followUp: true });
+    expect(d.chats.buddy?.items.filter((i) => i.kind === "given")).toHaveLength(1);
+    expect(d.chats.buddy?.spent).toEqual({ turns: 1, costSatang: 3 });
+  });
+
+  it("maps explicit only_job customer unclear outcomes to specific errors and forwards before_task_id with with_before", async () => {
+    const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const answers: ShopAnswer[] = [
+      ok({
+        job: { kind: "post", member: "pim" },
+        taskId: TASK_1,
+        remaining: [{ kind: "reply", member: "nam", to: "Ploy", status: "waiting" }],
+        withBefore: true,
+        costSatang: 2,
+        thread: { id: "cht-2", title: "Post and answer", createdAt: "2027-01-02T10:00:00.000Z", updatedAt: "2027-01-02T10:00:00.000Z", messageCount: 2 },
+        message: { id: "m1", from: "owner", text: "Post and answer her", at: "2027-01-02T10:00:00.000Z" },
+        answer: { id: "m2", from: "buddy", text: "", at: "2027-01-02T10:00:00.000Z", job: { kind: "post", member: "pim", taskId: TASK_1 } },
+      }),
+      ok({ unclear: "customer", found: 0 }),
+      ok({ unclear: "customer", found: 2 }),
+    ];
+    const link: ChatLink = {
+      live: () => undefined,
+      inShops: () => true,
+      viewing: () => SHOP_A.id,
+      shopRow: (id) => (id === SHOP_A.id ? SHOP_A : undefined),
+      roleAt: (id) => (id === SHOP_A.id ? "owner" : undefined),
+      read: async () => ok({}),
+      write: async (_shop, path, body) => {
+        writes.push({ path, body: body as Record<string, unknown> });
+        return answers.shift()!;
+      },
+      departed: () => new OpError("left", "left"),
+      emit: () => undefined,
+      now: () => Date.parse("2027-01-02T10:00:00.000Z"),
+      wait: async () => undefined,
+      readAgain: () => undefined,
+      called: (_shop, member) => member,
+    };
+    const chat = new BuddyChat(link);
+    chat.opened();
+
+    const first = await chat.send({ text: "Post and answer her", may_give: true });
+    expect(first.remaining_jobs).toMatchObject({
+      with_before: true,
+      before_task_id: TASK_1,
+    });
+
+    await expect(
+      chat.send({
+        text: "Post and answer her",
+        may_give: true,
+        only_job: { kind: "reply", to: "Ploy" },
+        with_before: true,
+        before_task_id: TASK_1,
+      }),
+    ).rejects.toMatchObject({ code: "customer_not_found" });
+    expect(writes[1]?.body).toMatchObject({
+      onlyJob: { kind: "reply", to: "Ploy" },
+      withBefore: true,
+      beforeTaskId: TASK_1,
+    });
+
+    await expect(
+      chat.send({
+        text: "Post and answer her",
+        may_give: true,
+        only_job: { kind: "reply", to: "Ann" },
+        with_before: true,
+        before_task_id: TASK_1,
+      }),
+    ).rejects.toMatchObject({ code: "customer_ambiguous" });
+    expect(writes.some((w) => w.path === CHAT_MESSAGES_PATH)).toBe(false);
   });
 });

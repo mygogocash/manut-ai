@@ -25,6 +25,7 @@ export type RemainingJobsKey =
   | "rj.status.customer_ambiguous"
   | "rj.start"
   | "rj.starting"
+  | "rj.lockedOther"
   | "rj.dismiss"
   | "rj.boundary"
   | "rj.never"
@@ -52,6 +53,7 @@ export const REMAINING_JOBS_COPY: Record<Lang, Record<RemainingJobsKey, string>>
     "rj.status.customer_ambiguous": "More than one LINE customer matched; name them in a new message",
     "rj.start": "Start this",
     "rj.starting": "Starting...",
+    "rj.lockedOther": "Check or retry the unconfirmed job first",
     "rj.dismiss": "Done",
     "rj.boundary": "Each button starts one job at a time. Sending or posting still asks for your yes.",
     "rj.never": "{who} is turned off for this kind of work. Change it in My team.",
@@ -75,9 +77,10 @@ export const REMAINING_JOBS_COPY: Record<Lang, Record<RemainingJobsKey, string>>
     "rj.status.member_off": "{who} ไม่ได้อยู่ในทีมของคุณ",
     "rj.status.never": "ปิดสิทธิ์งานนี้ของ {who} ไว้ในทีมของฉัน",
     "rj.status.customer_not_found": "ไม่พบลูกค้าที่ตรงกันบน LINE",
-    "rj.status.customer_ambiguous": "พบลูกค้าบน LINE มากกว่าหนึ่งคน ลองส่งข้อความใหม่พร้อมระบุลูกค้า",
+    "rj.status.customer_ambiguous": "พบลูกค้าบน LINE มากกว่าหนึ่งคน ลองส่งข้อความใหม่พร้อมระบุชื่อลูกค้า",
     "rj.start": "เริ่มงานนี้",
     "rj.starting": "กำลังเริ่ม...",
+    "rj.lockedOther": "ตรวจสอบหรือลองเริ่มงานที่ยังไม่ยืนยันก่อน",
     "rj.dismiss": "ปิด",
     "rj.boundary": "แต่ละปุ่มเริ่มงานทีละงาน การส่งหรือโพสต์จริงจะขอคำยืนยันจากคุณเสมอ",
     "rj.never": "ปิดสิทธิ์งานนี้ของ {who} ไว้ เปลี่ยนได้ที่ทีมของฉัน",
@@ -104,6 +107,7 @@ export const REMAINING_JOBS_COPY: Record<Lang, Record<RemainingJobsKey, string>>
     "rj.status.customer_ambiguous": "LINE で複数のお客様が一致しました。新しいメッセージで指定してください",
     "rj.start": "これを開始",
     "rj.starting": "開始中...",
+    "rj.lockedOther": "未確認の仕事を先に確認または再試行してください",
     "rj.dismiss": "閉じる",
     "rj.boundary": "ボタンごとに1件ずつ開始します。送信や投稿の前には必ず確認を求めます。",
     "rj.never": "{who} のこの仕事の権限がオフです。マイチームで変更できます。",
@@ -130,6 +134,7 @@ export const REMAINING_JOBS_COPY: Record<Lang, Record<RemainingJobsKey, string>>
     "rj.status.customer_ambiguous": "LINE에서 여러 고객이 일치합니다. 새 메시지로 대상을 지정해 주세요",
     "rj.start": "이 일 시작",
     "rj.starting": "시작 중...",
+    "rj.lockedOther": "확인되지 않은 일을 먼저 확인하거나 다시 시도하세요",
     "rj.dismiss": "닫기",
     "rj.boundary": "버튼마다 한 번에 하나의 일만 시작합니다. 실제 전송이나 게시는 항상 다시 확인을 요청합니다.",
     "rj.never": "{who}의 이 작업 권한이 꺼져 있습니다. 내 팀에서 바꿀 수 있습니다.",
@@ -156,6 +161,7 @@ export const REMAINING_JOBS_COPY: Record<Lang, Record<RemainingJobsKey, string>>
     "rj.status.customer_ambiguous": "LINE 上匹配到多位客户，请发一条新消息指定客户",
     "rj.start": "开始这项",
     "rj.starting": "正在开始...",
+    "rj.lockedOther": "请先检查或重试未确认的任务",
     "rj.dismiss": "关闭",
     "rj.boundary": "每个按钮每次只开始一项任务。发送或发布前仍会请你确认。",
     "rj.never": "{who} 的此项工作权限已关闭，可在我的团队中更改。",

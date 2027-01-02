@@ -276,6 +276,7 @@ const keys = {
   threads: (tenant: string) => `chat-threads:${enc(tenant)}`,
   hour: (tenant: string) => `chat-hour:${enc(tenant)}`,
   jobHour: (tenant: string) => `chat-job-hour:${enc(tenant)}`,
+  jobRemaining: (tenant: string) => `chat-job-rem:${enc(tenant)}`,
   /// Every message of the shop, for the wipe.
   messages: (tenant: string) => `chat-msg:${enc(tenant)}:`,
   /// One thread's messages. The colon after the id keeps one thread's prefix from matching another's.
@@ -566,6 +567,18 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
     if (url.pathname === "/chat/companion") return json(companionOf(storage.kv, tenant));
     if (url.pathname === "/chat/export") return json(exportChat(storage.kv, tenant));
     if (url.pathname === "/chat/model") return json({ model: storage.kv.get<string>(keys.model(tenant)) ?? null });
+    if (url.pathname === "/chat/jobs/remaining") {
+      const requestId = url.searchParams.get("requestId") ?? "";
+      const nowMs = Number(url.searchParams.get("nowMs") ?? NaN);
+      if (!isRequestKey(requestId) || !isTime(nowMs)) return json({ error: "invalid_request" }, 400);
+      const list = storage.kv.get<RemainingReplay[]>(keys.jobRemaining(tenant)) ?? [];
+      const found = list.find((one) => one.id === requestId && one.at > nowMs - HOUR_MS) ?? null;
+      return json({
+        entry: found
+          ? { remaining: found.remaining, ...(found.withBefore ? { withBefore: true as const } : {}) }
+          : null,
+      });
+    }
     return json({ error: "not_found" }, 404);
   }
   if (request.headers.get("x-chat") !== "1") return json({ error: "forbidden" }, 403);
@@ -641,6 +654,23 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       }
       const { requestId } = body as { requestId: string };
       answer = storage.transactionSync(() => endJobRead(storage.kv, tenant, requestId, end));
+      break;
+    }
+    case "/chat/jobs/remaining": {
+      const remaining = remainingReplayOf(body.remaining);
+      if (
+        !isRequestKey(body.requestId) ||
+        !isTime(body.nowMs) ||
+        remaining === null ||
+        (body.withBefore !== undefined && body.withBefore !== true) ||
+        !Object.keys(body).every((key) => ["tenant", "requestId", "remaining", "withBefore", "nowMs"].includes(key))
+      ) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      const requestId = body.requestId;
+      const nowMs = body.nowMs;
+      const withBefore = body.withBefore === true;
+      answer = storage.transactionSync(() => saveJobRemaining(storage.kv, tenant, requestId, remaining, withBefore, nowMs));
       break;
     }
     case "/chat/commit": {
@@ -892,6 +922,57 @@ function jobEndOf(value: unknown): JobEnd | null {
   if (typeof status !== "number" || !Number.isInteger(status) || status < 400 || status > 599) return null;
   if ((feature !== undefined && !code(feature)) || (kind !== undefined && !code(kind))) return null;
   return { error, status, ...(feature !== undefined ? { feature } : {}), ...(kind !== undefined ? { kind } : {}) };
+}
+
+type RemainingReplayItem = { kind: string; member: string; to?: string; status: string };
+type RemainingReplay = { id: string; at: number; remaining: RemainingReplayItem[]; withBefore?: true };
+const REMAINING_REPLAY_STATUSES = new Set([
+  "waiting",
+  "member_paused",
+  "member_off",
+  "never",
+  "customer_not_found",
+  "customer_ambiguous",
+]);
+
+function remainingReplayOf(value: unknown): RemainingReplayItem[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 4) return null;
+  const out: RemainingReplayItem[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) return null;
+    if (!Object.keys(item).every((k) => k === "kind" || k === "member" || k === "to" || k === "status")) return null;
+    if (typeof item.kind !== "string" || !END_CODE.test(item.kind)) return null;
+    if (typeof item.member !== "string" || !END_CODE.test(item.member)) return null;
+    if (typeof item.status !== "string" || !REMAINING_REPLAY_STATUSES.has(item.status)) return null;
+    let to: string | undefined;
+    if (item.to !== undefined) {
+      if (item.kind !== "reply" || typeof item.to !== "string") return null;
+      const clean = item.to.trim();
+      if (!clean || [...clean].length > 64 || TITLE_REFUSED.test(clean)) return null;
+      to = clean;
+    }
+    out.push({ kind: item.kind, member: item.member, ...(to !== undefined ? { to } : {}), status: item.status });
+  }
+  return out;
+}
+
+/// Keeps a 1-hour TTL replay snapshot of remaining parts for a multi-job press (item 383k) outside `chat-job-hour`,
+/// pruned alongside the hourly window and wiped on tenant deletion. First write wins per `requestId`.
+function saveJobRemaining(
+  kv: SyncKvStorage,
+  tenant: string,
+  requestId: string,
+  remaining: RemainingReplayItem[],
+  withBefore: boolean,
+  nowMs: number,
+): Answer {
+  const recent = (kv.get<RemainingReplay[]>(keys.jobRemaining(tenant)) ?? []).filter((one) => one.at > nowMs - HOUR_MS);
+  if (!recent.some((one) => one.id === requestId)) {
+    recent.push({ id: requestId, at: nowMs, remaining, ...(withBefore ? { withBefore: true as const } : {}) });
+    while (recent.length > JOB_READS_PER_HOUR) recent.shift();
+    kv.put(keys.jobRemaining(tenant), recent);
+  }
+  return { status: 200, body: { saved: true } };
 }
 
 /// The refusal of a full hour: it has room again once its oldest entry is an hour old.
@@ -1290,7 +1371,7 @@ export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, li
 /// Part of the TenantObject's tenant wipe: every thread, message, job's line, removal approval and the hour's two counts, a page
 /// at a time.
 export async function wipeChatTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
-  const doomed = [keys.threads(tenant), keys.hour(tenant), keys.jobHour(tenant), keys.model(tenant)];
+  const doomed = [keys.threads(tenant), keys.hour(tenant), keys.jobHour(tenant), keys.jobRemaining(tenant), keys.model(tenant)];
   for await (const page of keyPages(storage, keys.messages(tenant))) doomed.push(...page);
   for await (const page of keyPages(storage, keys.jobLines(tenant))) doomed.push(...page);
   for await (const page of keyPages(storage, `chat-removal:${enc(tenant)}:`)) doomed.push(...page);

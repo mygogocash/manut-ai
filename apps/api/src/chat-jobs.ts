@@ -70,6 +70,7 @@ import type { InboundMessage } from "./pilot-store";
 import { readRoutines } from "./routine-setup";
 import { heldFor, resolveMemberPowerState } from "./routine-store";
 import { foldQuery } from "./search-match";
+import { JOB_TASK } from "./storage-ids";
 import { readListing } from "./task-list";
 import { neverStarted } from "./task-listing";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
@@ -88,13 +89,12 @@ export const CHAT_JOBS_PATH = "/v1/chat/jobs";
 /// them come to 6,000 bytes, and this is room for them with the id and the workspace's name.
 const MAX_BODY_BYTES = 8 * 1024;
 
-/// What one reading may write. The longest answer is a reply with a customer's name of MAX_JOB_NAME_CHARS characters, which in
-/// Thai takes about three tokens each, that goes on from earlier words. One cut at this limit is no whole object, so it is read as
-/// no answer.
-export const JOB_MAX_OUTPUT_TOKENS = 240;
-/// The longest answer looked at, in UTF-16 units: far past any of the nine, so a model that goes on and on is refused before its
-/// text is parsed.
-export const MAX_JOB_ANSWER_CHARS = 400;
+/// What one reading may write. Room for up to MAX_SEVERAL_JOBS (4) Thai customer names at ~3 tokens/char plus JSON
+/// framing and `with_before`. One cut at this limit is no whole object, so it is read as no answer.
+export const JOB_MAX_OUTPUT_TOKENS = 720;
+/// The longest answer looked at, in UTF-16 units: fits 4 max-length customer names with JSON escapes and `with_before`
+/// while refusing runaway output before JSON parsing.
+export const MAX_JOB_ANSWER_CHARS = 1_024;
 /// The longest name a customer may be asked for by, in characters.
 export const MAX_JOB_NAME_CHARS = 64;
 /// Maximum distinct jobs read from one multi-job message (item 383k).
@@ -324,7 +324,7 @@ async function consentRefusal(env: ChatEnv, tenant: string): Promise<Response | 
 }
 
 type OnlyJob = { kind: ChatJobKind; to?: string };
-type Press = { requestId: string; words: string; thread: string | null; onlyJob?: OnlyJob; withBefore?: true };
+type Press = { requestId: string; words: string; thread: string | null; onlyJob?: OnlyJob; withBefore?: true; beforeTaskId?: string };
 
 /// Parses an explicit follow-up job selection (`onlyJob`, item 383k): exact `{ kind }` or `{ kind: "reply", to }`.
 function onlyJobOf(value: unknown): OnlyJob | null {
@@ -336,15 +336,16 @@ function onlyJobOf(value: unknown): OnlyJob | null {
 }
 
 /// The press the request carries, or its refusal: exactly the three fields, and the chat (`thread`), explicit single-part
-/// follow-up (`onlyJob`, item 383k), and `withBefore` flag if it names them, for the workspace the session is in, with words
-/// a job can be about. They are masked before they are measured, so a key in them goes nowhere, and what is read is at most
-/// MAX_TOPIC characters with something in it to name, which is what the team takes as a topic (`parseJob`, workers.ts).
+/// follow-up (`onlyJob`, item 383k), `withBefore`, and server-owned `beforeTaskId` if it names them, for the workspace the
+/// session is in, with words a job can be about. They are masked before they are measured, so a key in them goes nowhere, and
+/// what is read is at most MAX_TOPIC characters with something in it to name, which is what the team takes as a topic
+/// (`parseJob`, workers.ts).
 async function pressOf(request: Request, shop: string): Promise<Press | Response> {
   const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   if (!isRecord(parsed.value)) return json({ error: "invalid_request" }, 400);
   // As on the chat's own route, a request that names no chat, or null, is one for a new chat.
-  const { thread = null, onlyJob: rawOnlyJob, withBefore, ...body } = parsed.value;
+  const { thread = null, onlyJob: rawOnlyJob, withBefore, beforeTaskId, ...body } = parsed.value;
   if (!hasExactly(body, ["requestId", "expectedShop", "words"]) || !isRequestKey(body.requestId) || !isThreadTarget(thread)) {
     return json({ error: "invalid_request" }, 400);
   }
@@ -355,6 +356,12 @@ async function pressOf(request: Request, shop: string): Promise<Press | Response
     onlyJob = checked;
   }
   if (withBefore !== undefined && (typeof withBefore !== "boolean" || (withBefore === true && onlyJob === undefined))) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  if (
+    beforeTaskId !== undefined &&
+    (typeof beforeTaskId !== "string" || !JOB_TASK.test(beforeTaskId) || onlyJob === undefined || withBefore !== true)
+  ) {
     return json({ error: "invalid_request" }, 400);
   }
   const elsewhere = expectedShopRefusal(body, shop);
@@ -373,6 +380,7 @@ async function pressOf(request: Request, shop: string): Promise<Press | Response
     thread,
     ...(onlyJob !== undefined ? { onlyJob } : {}),
     ...(withBefore === true ? { withBefore: true as const } : {}),
+    ...(beforeTaskId !== undefined ? { beforeTaskId } : {}),
   };
 }
 
@@ -410,6 +418,46 @@ async function keepEnd(env: ChatEnv, tenant: string, requestId: string, end: Job
   await response?.body?.cancel();
 }
 
+/// Saves a 1-hour replay snapshot of remaining parts for a multi-job press (item 383k) so retries after lost replies
+/// or `start_unconfirmed` never drop `remaining` or `withBefore`.
+async function keepRemaining(
+  env: ChatEnv,
+  tenant: string,
+  requestId: string,
+  remaining: readonly RemainingJob[],
+  withBefore: boolean,
+  nowMs: number,
+): Promise<void> {
+  const response = await chatWrite(env, tenant, "/chat/jobs/remaining", {
+    requestId,
+    remaining,
+    ...(withBefore ? { withBefore: true } : {}),
+    nowMs,
+  }).catch(() => null);
+  await response?.body?.cancel();
+}
+
+async function readRemaining(
+  env: ChatEnv,
+  tenant: string,
+  requestId: string,
+  nowMs: number,
+): Promise<{ remaining: RemainingJob[]; withBefore?: true } | null> {
+  const response = await tenantCall(
+    env,
+    tenant,
+    `/chat/jobs/remaining?tenant=${encodeURIComponent(tenant)}&requestId=${encodeURIComponent(requestId)}&nowMs=${nowMs}`,
+  ).catch(() => null);
+  if (!response?.ok) {
+    await response?.body?.cancel();
+    return null;
+  }
+  const body = (await response.json().catch(() => null)) as {
+    entry?: { remaining: RemainingJob[]; withBefore?: true } | null;
+  } | null;
+  return body?.entry ?? null;
+}
+
 /// A press with whose it is, and the task its job is on if it started one or starts one now.
 type OwnedPress = Press & { tenant: string; actor: AuditActor; taskId: string; now: () => number };
 
@@ -438,7 +486,17 @@ async function madeBy(env: ChatJobsEnv, press: OwnedPress): Promise<{ kind: Work
 async function startedBefore(env: ChatJobsEnv, press: OwnedPress, kind: WorkerJob["kind"], words: string): Promise<Response> {
   const job = { kind, member: memberFor(kind) };
   const said = words.endsWith(`\n${press.words}`) ? press.words : words;
-  return json({ job, taskId: press.taskId, ...(await keptIn(env, press, said, job)), already: true });
+  const [kept, saved] = await Promise.all([
+    keptIn(env, press, said, job),
+    readRemaining(env, press.tenant, press.requestId, press.now()),
+  ]);
+  return json({
+    job,
+    taskId: press.taskId,
+    ...kept,
+    ...(saved ? { remaining: saved.remaining, ...(saved.withBefore ? { withBefore: true as const } : {}) } : {}),
+    already: true,
+  });
 }
 
 /// What a press that was taken before is told when nothing says how it ended: its job, which may have started by now, or 409
@@ -492,7 +550,17 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   const turnedAway = await admitRefusal(admitted);
   if (turnedAway) return turnedAway;
   const { end, sentBefore: known, before = [] } = await admitted!.json<{ end?: JobEnd; sentBefore?: true; before?: string[] }>();
-  if (end) return json({ ...toldOf(end), already: true }, statusOf(end));
+  if (end) {
+    const saved = "unclear" in end && end.unclear === "several" ? await readRemaining(env, tenant, press.requestId, now()) : null;
+    return json(
+      {
+        ...toldOf(end),
+        ...(saved ? { remaining: saved.remaining, ...(saved.withBefore ? { withBefore: true as const } : {}) } : {}),
+        already: true,
+      },
+      statusOf(end),
+    );
+  }
   // It has its task, which can be made only once, or its chat can take nothing more: another reading would be paid for nothing.
   if (known) return sentBefore(env, press);
   // The owner may have taken the consent back while the press was counted, and the next step sends their words to a model.
@@ -511,7 +579,16 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
       return json({ ...toldOf(how), ...more }, statusOf(how));
     };
     const earlier = press.withBefore ? thatFit(before, press.words) : [];
-    const maskedWhole = earlier.length > 0 ? wholeOf(earlier, press.words) : press.words;
+    let maskedWhole = earlier.length > 0 ? wholeOf(earlier, press.words) : press.words;
+    // After Job 1 committed Turn 2 into the thread (no longer marked `unstarted`), recover Turn 1's server-stored
+    // prefix safely from Job 1's own tenant-scoped chat-started task objective when it ends with `\n${press.words}`.
+    if (press.withBefore && earlier.length === 0 && press.beforeTaskId !== undefined) {
+      const prior = await readListing(env, tenant, press.beforeTaskId);
+      if (prior === undefined) return json({ error: "chat_unavailable" }, 503);
+      if (prior && !neverStarted(prior) && prior.task.asked !== undefined && prior.task.objective.endsWith(`\n${press.words}`)) {
+        maskedWhole = maskSecrets(prior.task.objective);
+      }
+    }
     const taskWords = [...maskedWhole].length > MAX_TOPIC ? [...maskedWhole].slice(0, MAX_TOPIC).join("") : maskedWhole;
     if (to !== undefined && !saidBy(taskWords, to)) {
       return noPickedJob({ error: "invalid_request", status: 400, kind });
@@ -642,6 +719,7 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
         }
       | { runnable: false; part: SingleJobReading; member: WorkerMember; status: Exclude<RemainingJobStatus, "waiting"> };
     const evaluated: Evaluated[] = [];
+    const seenReplyMessages = new Set<string>();
     for (const part of reading.jobs) {
       const member = memberFor(part.job);
       const powerState = resolveMemberPowerState(routines.team, member);
@@ -667,6 +745,9 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
           continue;
         }
         const { id: messageId, displayName } = chosen.message;
+        // Deduplicate distinct phrasings (e.g. "Ploy" + "Ploy Smith" or unnamed reply) that resolve to the exact same message.
+        if (seenReplyMessages.has(messageId)) continue;
+        seenReplyMessages.add(messageId);
         evaluated.push({
           runnable: true,
           part,
@@ -688,6 +769,7 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
         ...(e.part.to !== undefined ? { to: e.part.to } : {}),
         status: e.runnable ? "waiting" : e.status,
       }));
+      await keepRemaining(env, tenant, press.requestId, remaining, withBefore, now());
       return noJob(
         { unclear: "several", ...together(withBefore) },
         { remaining, ...(withBefore ? { withBefore: true as const } : {}) },
@@ -703,6 +785,9 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
         ...(e.part.to !== undefined ? { to: e.part.to } : {}),
         status: e.runnable ? "waiting" : e.status,
       }));
+    if (remaining.length > 0) {
+      await keepRemaining(env, tenant, press.requestId, remaining, withBefore, now());
+    }
     const started = await startRun(
       env,
       { tenant, member: chosen.member, job: chosen.job, startedBy: press.actor, fresh: { taskId }, asked: { words } },
@@ -713,8 +798,7 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
         job: { kind: chosen.part.job, member: chosen.member, ...chosen.customer },
         taskId,
         ...(await keptIn(env, press, press.words, { kind: chosen.part.job, member: chosen.member })),
-        remaining,
-        ...(withBefore ? { withBefore: true as const } : {}),
+        ...(remaining.length > 0 ? { remaining, ...(withBefore ? { withBefore: true as const } : {}) } : {}),
         ...cost,
       });
     }

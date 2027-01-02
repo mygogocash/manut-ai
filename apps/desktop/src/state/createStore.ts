@@ -1378,6 +1378,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           words: remaining_jobs.words,
           items: remaining_jobs.items,
           ...(remaining_jobs.with_before === true ? { withBefore: true as const } : {}),
+          ...(remaining_jobs.before_task_id !== undefined ? { beforeTaskId: remaining_jobs.before_task_id } : {}),
           ...(remaining_jobs.cost_satang !== undefined ? { costSatang: remaining_jobs.cost_satang } : {}),
         });
       }
@@ -1883,6 +1884,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         reholdActiveDrain(entry.key);
         for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
         moveDraft(entry.key, nextKey, state.shops.current ?? undefined, { foldUnsent: true });
+        clearPendingRemainingJobs(entry.key);
         dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: durable });
         const prior = priorRows.get(entry.bot)?.get(durable) ?? priorRows.get(entry.bot)?.get(entry.session);
         threadsToOpen.push({ bot: entry.bot, session: durable, ...(prior ? { prior } : {}) });
@@ -1912,6 +1914,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           reholdActiveDrain(entry.key);
           for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
           moveDraft(entry.key, nextKey, shop, { foldUnsent: true });
+          clearPendingRemainingJobs(entry.key);
           dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: row.thread });
           dispatch({
             type: "chat.opened",
@@ -3764,6 +3767,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           may_give: true,
           only_job: { kind: matched.kind, ...(matched.to ? { to: matched.to } : {}) },
           ...(pending.withBefore === true ? { with_before: true as const } : {}),
+          ...(pending.withBefore === true && pending.beforeTaskId !== undefined ? { before_task_id: pending.beforeTaskId } : {}),
         });
         if (draftGen() !== gen || shopSwitches !== sw || state.shops.current !== shop || goneThreads.has(chatKey)) {
           removeRemainingJobItem(shop, chatKey, pending.localMsgId, matched);

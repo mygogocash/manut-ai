@@ -25,6 +25,7 @@ export const API_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const MAX_REMAINING_JOBS = 4;
 const MAX_TO_CHARS = 64;
+const LETTER = /[\p{L}\p{N}]/u;
 const REMAINING_STATUSES = new Set<RemainingJobStatus>([
   "waiting",
   "member_paused",
@@ -95,7 +96,7 @@ type Stopped = { kind: "stopped"; answer: Refused; unsent?: true };
 export type PressEnd =
   | Given
   | SeveralBlocked
-  | { kind: "talk"; read: boolean; off?: true; costSatang?: number }
+  | { kind: "talk"; read: boolean; off?: true; unclear?: string; found?: number; costSatang?: number }
   | Held
   | Stopped
   | { kind: "unknown"; retry: boolean; away: boolean; costSatang?: number };
@@ -104,7 +105,7 @@ export type PressEnd =
 export type Asked =
   | Given
   | (SeveralBlocked & { press: string })
-  | { kind: "talk"; press: string | null; costSatang?: number }
+  | { kind: "talk"; press: string | null; unclear?: string; found?: number; costSatang?: number }
   | Held
   | Stopped
   | { kind: "unknown" };
@@ -164,7 +165,7 @@ export function isOnlyJob(v: unknown): v is OnlyJobParam {
   if (keys.length === 1 && keys[0] === "kind") return true;
   if (keys.length !== 2 || v.kind !== "reply" || typeof v.to !== "string") return false;
   const to = v.to.trim();
-  return to !== "" && [...to].length <= MAX_TO_CHARS && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(to);
+  return to !== "" && LETTER.test(to) && [...to].length <= MAX_TO_CHARS && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(to);
 }
 
 /** Decodes bounded remaining job parts from a multi-job response (item 383k); null on malformed input. */
@@ -181,10 +182,10 @@ function decodeRemainingJobs(v: unknown): RemainingJobItem[] | null {
     if (item.to !== undefined) {
       if (item.kind !== "reply" || typeof item.to !== "string") return null;
       const clean = item.to.trim();
-      if (!clean || [...clean].length > MAX_TO_CHARS || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(clean)) return null;
+      if (!clean || !LETTER.test(clean) || [...clean].length > MAX_TO_CHARS || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(clean)) return null;
       to = clean;
     }
-    const key = `${item.kind}\0${to ?? ""}`;
+    const key = `${item.kind}\0${to ? to.toLowerCase() : ""}`;
     if (seen.has(key)) return null;
     seen.add(key);
     out.push({
@@ -225,7 +226,14 @@ function readSuccess(json: unknown): PressEnd {
           };
         }
       }
-      return { kind: "talk", read: true, ...cost };
+      const found =
+        typeof json.found === "number" && Number.isSafeInteger(json.found) && json.found >= 0 ? json.found : undefined;
+      return {
+        kind: "talk",
+        read: true,
+        ...(json.unclear === "customer" && found !== undefined ? { unclear: "customer", found } : {}),
+        ...cost,
+      };
     }
   }
   // It worked, and this build cannot tell what it did. The same press would be answered the same.
@@ -264,7 +272,9 @@ interface Press {
 
 /** What names a press whose end is not known: its workspace, its words, and optionally an explicit follow-up part. */
 const keyOf = (shop: string, words: string, onlyJob?: OnlyJobParam): string =>
-  onlyJob === undefined ? JSON.stringify([shop, words]) : JSON.stringify([shop, words, onlyJob.kind, onlyJob.to ?? null]);
+  onlyJob === undefined
+    ? JSON.stringify([shop, words])
+    : JSON.stringify([shop, words, onlyJob.kind, onlyJob.to === undefined ? null : onlyJob.to.trim().toLowerCase()]);
 
 /** The presses of Send whose words are read as a request, one instance for each chat module. */
 export class ChatPresses {
@@ -298,7 +308,7 @@ export class ChatPresses {
   /** Asks about one press of Send with `words`, for the chat `thread` (null: a new one), until its end is known or nothing more can be learned.
    *  `look` is called after every answer and every wait: it throws when the press is nobody's any more, and says whether another delivery
    *  may go. Words whose press is still open are asked about under that press's id, whatever chat they are sent in now. */
-  async ask(p: { shop: string; words: string; thread: string | null; onlyJob?: OnlyJobParam; withBefore?: true; look: () => boolean }): Promise<Asked> {
+  async ask(p: { shop: string; words: string; thread: string | null; onlyJob?: OnlyJobParam; withBefore?: true; beforeTaskId?: string; look: () => boolean }): Promise<Asked> {
     const key = keyOf(p.shop, p.words, p.onlyJob);
     const was = this.held(p.shop, p.words, p.onlyJob);
     const press: Press = was ?? { id: crypto.randomUUID(), at: this.link.now() };
@@ -309,6 +319,7 @@ export class ChatPresses {
       ...(p.thread === null ? {} : { thread: p.thread }),
       ...(p.onlyJob === undefined ? {} : { onlyJob: p.onlyJob }),
       ...(p.onlyJob !== undefined && p.withBefore === true ? { withBefore: true } : {}),
+      ...(p.onlyJob !== undefined && p.withBefore === true && p.beforeTaskId !== undefined ? { beforeTaskId: p.beforeTaskId } : {}),
     };
     const deliver = async (again: boolean): Promise<PressEnd> => {
       const end = readPress(await this.link.write(p.shop, CHAT_JOBS_PATH, body), again);
@@ -347,7 +358,13 @@ export class ChatPresses {
     if (end.kind === "given") return this.keep({ ...end, ...paid }, p.look, deliver);
     if (end.kind === "several_blocked") return { ...end, press: press.id, ...paid };
     if (end.off) this.off.set(p.shop, this.link.now());
-    return { kind: "talk", press: end.read ? press.id : null, ...paid };
+    return {
+      kind: "talk",
+      press: end.read ? press.id : null,
+      ...(end.unclear !== undefined ? { unclear: end.unclear } : {}),
+      ...(end.found !== undefined ? { found: end.found } : {}),
+      ...paid,
+    };
   }
 
   /** The job has started, whatever is said from here. When its chat could not be written the same press is sent a few times more, since the

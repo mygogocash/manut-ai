@@ -582,6 +582,7 @@ function onGiven(state: AppState, bot: string, id: string, { line, note, cost_sa
   const { items, gave = [] } = state.chats[bot];
   if (!followUp && gave.includes(id)) return state;
   const row = givenRow(line);
+  if (followUp && row && items.some((i) => i.kind === "given" && i.job.id === row.job.id)) return state;
   const has = (of: string) => items.some((i) => i.id === of);
   const at = items.findIndex((i) => i.kind === "user" && i.id === id);
   // The same request sent again after its answer was lost is the same line, which the chat may show already: this message has one of its own.

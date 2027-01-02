@@ -303,4 +303,181 @@ describe("several jobs in one message (item 383k)", () => {
     await untouched(shopB.shop.tenant, provider);
     expect(CHAT_JOBS_PATH).toBe("/v1/chat/jobs");
   });
+
+  it("recovers Turn 1 context via tenant-scoped beforeTaskId after Job 1 commits, and refuses cross-shop or malformed beforeTaskId", async () => {
+    const shopA = await askingShop(true, "Shop A");
+    const shopB = await askingShop(true, "Shop B");
+    await named(shopA.shop, PLOY, "Ploy");
+    const [ployMsg] = await write(shopA.shop, [[PLOY, "Is the rainy day sale still on?"]]);
+
+    // Turn 1: unclear about -> committed to thread via /v1/chat/messages.
+    const t1Press = press(shopA, "Answer Ploy about our rainy day sale");
+    await post(shopA.headers, t1Press, scripted({ unclear: "about" }));
+    const msgRes = await chatRoute(
+      new Request("https://api.manut.test/v1/chat/messages", {
+        method: "POST",
+        headers: { ...shopA.headers, "content-type": "application/json" },
+        body: JSON.stringify({ text: "Answer Ploy about our rainy day sale", press: t1Press.requestId }),
+      }),
+      new URL("https://api.manut.test/v1/chat/messages"),
+      bindings,
+      async () => ({ buddyChat: true }),
+      { provider: scripted("Post or reply?") },
+    );
+    expect(msgRes?.status).toBe(200);
+    const { thread } = await msgRes!.json<{ thread: { id: string } }>();
+
+    // Turn 2: multi-job starts Job 1 (post) and commits Turn 2 into the thread (clearing unstarted prefix).
+    const t2Press = press(shopA, "Post and answer her", thread.id);
+    const t2 = await post(
+      shopA.headers,
+      t2Press,
+      scripted({ jobs: [{ job: "post" }, { job: "reply", to: "Ploy" }], with_before: true }),
+    );
+    expect(t2.status).toBe(200);
+    const t2Body = t2.body as SeveralBody;
+    expect(t2Body).toMatchObject({
+      job: { kind: "post", member: "pim" },
+      taskId: expect.any(String),
+      withBefore: true,
+      remaining: [{ kind: "reply", member: "nam", to: "Ploy", status: "waiting" }],
+    });
+
+    // Follow-up Job 2 (`reply` to Ploy) recovers Turn 1 context via server-stored `beforeTaskId` (zero classifier spend).
+    const noSpend = scripted({ job: "post" });
+    const job2 = await post(
+      shopA.headers,
+      {
+        ...press(shopA, "Post and answer her", thread.id),
+        onlyJob: { kind: "reply", to: "Ploy" },
+        withBefore: true,
+        beforeTaskId: t2Body.taskId,
+      },
+      noSpend,
+    );
+    expect(job2.status).toBe(200);
+    expect(job2.body).toMatchObject({
+      job: { kind: "reply", member: "nam", customer: { name: "Ploy", messageId: ployMsg } },
+      taskId: expect.any(String),
+    });
+    expect(noSpend.asked).toEqual([]);
+    const job2Doc = await jobRead(shopA.shop.tenant, job2.body.taskId!);
+    expect(job2Doc?.task.objective).toBe("Answer Ploy about our rainy day sale\nPost and answer her");
+
+    // Cross-shop `beforeTaskId` fails closed: Shop B cannot read Shop A's task objective to authorize `to: "Ploy"`.
+    const crossShop = await post(
+      shopB.headers,
+      {
+        ...press(shopB, "Post and answer her"),
+        onlyJob: { kind: "reply", to: "Ploy" },
+        withBefore: true,
+        beforeTaskId: t2Body.taskId,
+      },
+      noSpend,
+    );
+    expect(crossShop.status).toBe(400);
+    expect(crossShop.body).toMatchObject({ error: "invalid_request" });
+
+    // Malformed `beforeTaskId` or `beforeTaskId` without `withBefore: true` fails closed 400.
+    for (const bad of [
+      { onlyJob: { kind: "post" }, beforeTaskId: t2Body.taskId },
+      { onlyJob: { kind: "post" }, withBefore: true, beforeTaskId: "not-a-worker-task-id" },
+    ]) {
+      const res = await post(shopA.headers, { ...press(shopA, "Post and answer her"), ...bad }, noSpend);
+      expect(res.status, JSON.stringify(bad)).toBe(400);
+      expect(res.body).toEqual({ error: "invalid_request" });
+    }
+    expect(await tasksOf(shopB.shop.tenant)).toEqual([]);
+    expect(noSpend.asked).toEqual([]);
+  });
+
+  it("preserves remaining and withBefore on replay of started or blocked multi-job presses, parses 4 max-length Thai names, and deduplicates same-message replies", async () => {
+    const one = await askingShop();
+    await named(one.shop, PLOY, "Ploy");
+    const [ployMsg] = await write(one.shop, [[PLOY, "Are you open today?"]]);
+
+    // 4 max-length (64-char) Thai names + with_before fit within MAX_JOB_ANSWER_CHARS.
+    const thai64 = (ch: string) => ch.repeat(64);
+    const maxFour = JSON.stringify({
+      jobs: [
+        { job: "reply", to: thai64("ก") },
+        { job: "reply", to: thai64("ข") },
+        { job: "reply", to: thai64("ค") },
+        { job: "reply", to: thai64("ง") },
+      ],
+      with_before: true,
+    });
+    expect(readJobAnswer(maxFour, true)).toEqual({
+      jobs: [
+        { job: "reply", to: thai64("ก") },
+        { job: "reply", to: thai64("ข") },
+        { job: "reply", to: thai64("ค") },
+        { job: "reply", to: thai64("ง") },
+      ],
+      withBefore: true,
+    });
+
+    // Replay of a started multi-job press preserves `remaining` with `already: true` and zero extra tasks.
+    const startedReq = press(one, "Answer Ploy and write a post about rain");
+    const first = await post(one.headers, startedReq, scripted({ jobs: [{ job: "reply", to: "Ploy" }, { job: "post" }] }));
+    expect(first.status).toBe(200);
+    const replayStarted = await post(one.headers, startedReq, scripted({ job: "daily_summary" }));
+    expect(replayStarted.status).toBe(200);
+    expect(replayStarted.body as SeveralBody).toMatchObject({
+      job: { kind: "reply", member: "nam" },
+      taskId: first.body.taskId,
+      remaining: [{ kind: "post", member: "pim", status: "waiting" }],
+      already: true,
+    });
+    expect(await tasksOf(one.shop.tenant)).toHaveLength(1);
+
+    // Duplicate resolved messageId (`to: "Ploy"` + unnamed `reply` when Ploy is the sole waiting customer) collapses to 1 job with no `remaining`.
+    const dedup = await ask(
+      one,
+      "Answer Ploy and answer the waiting customer",
+      scripted({ jobs: [{ job: "reply", to: "Ploy" }, { job: "reply" }] }),
+    );
+    expect(dedup.status).toBe(200);
+    expect(dedup.body as SeveralBody).toMatchObject({
+      job: { kind: "reply", member: "nam", customer: { name: "Ploy", messageId: ployMsg } },
+    });
+    expect((dedup.body as SeveralBody).remaining).toBeUndefined();
+    expect(await tasksOf(one.shop.tenant)).toHaveLength(2);
+
+    // Replay of a zero-started `several_blocked` press preserves `remaining` with `already: true`.
+    expect(
+      (
+        await routineWrite(bindings, one.shop.tenant, "/routines/team/member", {
+          member: "pim",
+          paused: true,
+          nowMs: Date.now(),
+          actor: { kind: "owner", id: one.accountId },
+        })
+      )?.status,
+    ).toBe(200);
+    const blockedReq = press(one, "Answer Somchai and write a post about rain");
+    const blocked1 = await post(
+      one.headers,
+      blockedReq,
+      scripted({ jobs: [{ job: "reply", to: "Somchai" }, { job: "post" }] }),
+    );
+    expect(blocked1.status).toBe(200);
+    const blocked2 = await post(one.headers, blockedReq, scripted({ job: "daily_summary" }));
+    expect(blocked2.status).toBe(200);
+    expect(blocked2.body as SeveralBody).toMatchObject({
+      unclear: "several",
+      remaining: [
+        { kind: "reply", member: "nam", to: "Somchai", status: "customer_not_found" },
+        { kind: "post", member: "pim", status: "member_paused" },
+      ],
+      already: true,
+    });
+
+    // Plain `{ unclear: "several" }` replay still has no `remaining`.
+    const plainReq = press(one, "Do a few things for me");
+    await post(one.headers, plainReq, scripted({ unclear: "several" }));
+    const plainReplay = await post(one.headers, plainReq, scripted({ job: "daily_summary" }));
+    expect(plainReplay.status).toBe(200);
+    expect(plainReplay.body).toEqual({ unclear: "several", already: true });
+  });
 });

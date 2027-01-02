@@ -191,6 +191,7 @@ export interface SentRemainingJobs {
   items: RemainingJobItem[];
   thread?: string;
   with_before?: true;
+  before_task_id?: string;
   cost_satang?: number;
 }
 
@@ -519,7 +520,7 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
    *  and only for a runtime that has `chatJobs`: never on a message an app's button writes, an answer asked for again, or another chat's
    *  words. `given`: a member has the work, and no answer in words follows, so no turn starts. */
   "chat.send": {
-    params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[]; may_give?: true; only_job?: OnlyJobParam; with_before?: true };
+    params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[]; may_give?: true; only_job?: OnlyJobParam; with_before?: true; before_task_id?: string };
     result: { input_id: string; given?: SentGiven; remaining_jobs?: SentRemainingJobs };
   };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };

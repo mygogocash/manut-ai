@@ -5,9 +5,10 @@ import { useEffect, useRef, useState } from "react";
 import { jobLabelIdFor, type JobLabelId } from "@manut/shop-jobs";
 import { Button } from "@manut/ui-kit";
 import { cleanDeskText } from "../canvas/deskState";
+import { t } from "../i18n";
 import { memberName } from "../lib/lead";
-import type { RemainingJobItem, RemainingJobStatus } from "../lib/protocol";
-import { OpError } from "../runtime/opError";
+import { isBridgeError, type RemainingJobItem, type RemainingJobStatus } from "../lib/protocol";
+import { OpError, UNCONFIRMED } from "../runtime/opError";
 import { getStore, useStore } from "../state/store";
 import "./remainingJobs.css";
 import { remainingJobsText, type RemainingJobsKey } from "./remainingJobsCopy";
@@ -103,7 +104,12 @@ export function RemainingJobsCard({ shop, chatKey, onStart, onDismiss }: Remaini
         if (!mounted.current || genRef.current !== gen) return;
         startingRef.current = null;
         setStartingKey(null);
-        const msg = err instanceof OpError && err.message ? err.message : remainingJobsText("rj.startError");
+        const msg =
+          err instanceof OpError && err.message
+            ? err.message
+            : isBridgeError(err) && err.code === UNCONFIRMED
+              ? t("rt.chat.askUnknown")
+              : remainingJobsText("rj.startError");
         setError(msg);
       });
   };
@@ -146,13 +152,21 @@ export function RemainingJobsCard({ shop, chatKey, onStart, onDismiss }: Remaini
         {pending.items.map((item) => {
           const key = remainingItemKey(item);
           const who = memberName(s.bots, item.member);
+          const label = labelFor(item);
           const busy = startingKey !== null;
           const isThis = startingKey === key;
           const lockedToOther = pending.unconfirmedKey !== undefined && pending.unconfirmedKey !== key;
+          const why = !isThis
+            ? busy
+              ? remainingJobsText("rj.starting")
+              : lockedToOther
+                ? remainingJobsText("rj.lockedOther")
+                : undefined
+            : undefined;
           return (
             <li key={key} className="rj-row" data-testid="remaining-job-row" data-status={item.status}>
               <div className="rj-info">
-                <span className="rj-kind">{labelFor(item)}</span>
+                <span className="rj-kind">{label}</span>
                 <span className="rj-status">{remainingJobsText(STATUS_KEYS[item.status], { who })}</span>
               </div>
               {item.status === "waiting" && (
@@ -160,7 +174,8 @@ export function RemainingJobsCard({ shop, chatKey, onStart, onDismiss }: Remaini
                   kind="quiet"
                   busy={isThis}
                   busyLabel={remainingJobsText("rj.starting")}
-                  why={!isThis && (busy || lockedToOther) ? remainingJobsText("rj.starting") : undefined}
+                  why={why}
+                  aria-label={`${remainingJobsText("rj.start")}: ${label}`}
                   onClick={() => handleStart(item)}
                   testId="remaining-job-start"
                 >

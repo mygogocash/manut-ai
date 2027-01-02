@@ -13,6 +13,7 @@ export interface PendingRemainingJobs {
   readonly words: string;
   readonly items: readonly RemainingJobItem[];
   readonly withBefore?: true;
+  readonly beforeTaskId?: string;
   readonly costSatang?: number;
   /** Pinned when an explicit follow-up start ended UNCONFIRMED so retries stay on that single part only. */
   readonly unconfirmedKey?: string;
