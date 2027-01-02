@@ -3,18 +3,25 @@
 ///
 /// Matches the authorization and fail-closed boundaries of `GET /v1/tasks` and `POST /v1/jobs/stop`:
 /// - Requires a valid shop session (`callerOf`). Owners and helpers granted `"chats"` access may read;
-///   helpers without `"chats"` are refused `403 owner_only`.
+///   helpers without `"chats"` are refused `403 owner_only`. (Multi-job `part.title` is a masked task-level
+///   label such as "the prices" / "Promo post", never an owner-only private chat prompt.)
 /// - Enforces strict query validation (`id` alone, bounded, no session-naming parameters).
-/// - Fails closed `503 task_unavailable` on TenantObject errors rather than degrading to `{ plan: null }`.
-/// - Projects the returned plan onto an explicit allowlist, re-masking part titles (secrets + PII) and
-///   stripping any non-code reason strings before responding with `Cache-Control: no-store`.
+/// - Fails closed `503 task_unavailable` on TenantObject errors or corrupted stored plans rather than
+///   degrading to `{ plan: null }`.
+/// - Validates and projects the stored plan through the shared acyclic DAG validator (`createMultiJobPlan`),
+///   re-masking part titles (secrets + PII) and accepting only safe lowercase snake_case reason codes that
+///   never resemble secret tokens, before responding with `Cache-Control: no-store`.
 
 import { maskSecrets } from "@manut/mask-secrets";
 import { maskLiveStepText } from "../../../packages/agent-events/src/liveSteps";
 import {
+  createMultiJobPlan,
+  MULTI_JOB_VERSION,
   summarizeMultiJob,
+  type JobPartSpec,
   type JobPartState,
   type MultiJobPlan,
+  type PartStatus,
 } from "../../../packages/team-mail/src/multiJob";
 import { lookupMultiJob } from "./multi-job";
 import { callerOf, callerSees, queryNamesSession, readShop, type PeopleEnv } from "./people";
@@ -26,40 +33,102 @@ export const JOBS_MULTI_PATH = "/v1/jobs/multi";
 
 const MAX_LOOKUP_ID = 512;
 const CONTROL_CHAR = /[\p{Cc}]/u;
-const SAFE_REASON_CODE = /^[A-Za-z][A-Za-z0-9_:-]{0,63}$/;
+/// Matches `liveSteps.ts` reason code grammar strictly (lowercase snake_case) so secret-shaped tokens
+/// (`sk-proj-...`, `AKIA...`, `key:secret`) and raw technical messages (`Provider:502`) are never emitted.
+const SAFE_REASON_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+const SECRET_CODE_PREFIX = /^(?:gh[pousr]_|github_pat_|e2b_|sk_|pk_|rk_|xox[baprs]_)/;
+const SAFE_TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const VALID_STATUSES: ReadonlySet<PartStatus> = new Set<PartStatus>([
+  "pending",
+  "waiting",
+  "running",
+  "done",
+  "failed",
+  "blocked",
+  "cancelled",
+  "awaiting_owner",
+]);
+
+const maskPartTitle = (title: string): string => maskLiveStepText(title, { mask: maskSecrets, stripPii: true });
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "cache-control": "no-store" } });
 }
 
 function safeCode(value: unknown): string | undefined {
-  return typeof value === "string" && SAFE_REASON_CODE.test(value) ? value : undefined;
+  if (typeof value !== "string" || !SAFE_REASON_CODE.test(value)) return undefined;
+  if (SECRET_CODE_PREFIX.test(value)) return undefined;
+  if (maskSecrets(value) !== value) return undefined;
+  return value;
 }
 
-function projectPart(part: JobPartState): JobPartState {
-  const reason = safeCode(part.reason);
-  return {
-    partId: part.partId,
-    member: part.member,
-    title: maskLiveStepText(part.title, { mask: maskSecrets, stripPii: true }),
-    dependsOn: [...part.dependsOn],
-    status: part.status,
-    ...(part.taskId !== undefined ? { taskId: part.taskId } : {}),
-    ...(reason !== undefined ? { reason } : {}),
-    ...(part.blockedBy !== undefined ? { blockedBy: part.blockedBy } : {}),
-    ...(part.startedAt !== undefined ? { startedAt: part.startedAt } : {}),
-    ...(part.finishedAt !== undefined ? { finishedAt: part.finishedAt } : {}),
-  };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function projectPlan(plan: MultiJobPlan): MultiJobPlan {
-  const stopReason = safeCode(plan.stopReason);
+/// Validates and projects a stored `MultiJobPlan` onto an explicit allowlist. Returns `null` if the
+/// stored record violates the acyclic DAG or version/status invariants so the caller fails closed.
+function projectPlan(raw: unknown): MultiJobPlan | null {
+  if (!isRecord(raw) || raw.version !== MULTI_JOB_VERSION || typeof raw.groupId !== "string" || typeof raw.stopped !== "boolean") {
+    return null;
+  }
+  if (!Array.isArray(raw.parts) || raw.parts.length === 0) return null;
+
+  const specs: JobPartSpec[] = [];
+  const rawParts: Record<string, unknown>[] = [];
+  for (const item of raw.parts) {
+    if (
+      !isRecord(item) ||
+      typeof item.partId !== "string" ||
+      typeof item.member !== "string" ||
+      typeof item.title !== "string" ||
+      !Array.isArray(item.dependsOn) ||
+      !item.dependsOn.every((dep): dep is string => typeof dep === "string") ||
+      typeof item.status !== "string" ||
+      !VALID_STATUSES.has(item.status as PartStatus)
+    ) {
+      return null;
+    }
+    specs.push({ partId: item.partId, member: item.member, title: item.title, dependsOn: item.dependsOn });
+    rawParts.push(item);
+  }
+
+  const validated = createMultiJobPlan(raw.groupId, specs, maskPartTitle);
+  if (!validated.ok) return null;
+  const partIds = new Set(validated.plan.parts.map((p) => p.partId));
+
+  const parts: JobPartState[] = validated.plan.parts.map((clean, idx) => {
+    const src = rawParts[idx]!;
+    const status = src.status as PartStatus;
+    const taskId = typeof src.taskId === "string" && SAFE_TASK_ID.test(src.taskId) ? src.taskId : undefined;
+    const reason = safeCode(src.reason);
+    const blockedBy =
+      typeof src.blockedBy === "string" && partIds.has(src.blockedBy) && src.blockedBy !== clean.partId
+        ? src.blockedBy
+        : undefined;
+    const startedAt = typeof src.startedAt === "number" && Number.isFinite(src.startedAt) ? src.startedAt : undefined;
+    const finishedAt = typeof src.finishedAt === "number" && Number.isFinite(src.finishedAt) ? src.finishedAt : undefined;
+    return {
+      ...clean,
+      status,
+      ...(taskId !== undefined ? { taskId } : {}),
+      ...(reason !== undefined ? { reason } : {}),
+      ...(blockedBy !== undefined ? { blockedBy } : {}),
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(finishedAt !== undefined ? { finishedAt } : {}),
+    };
+  });
+
+  if (raw.stopped && parts.some((p) => p.status === "running")) return null;
+
+  const stopReason = safeCode(raw.stopReason);
+  const stoppedAt = typeof raw.stoppedAt === "number" && Number.isFinite(raw.stoppedAt) ? raw.stoppedAt : undefined;
   return {
-    version: plan.version,
-    groupId: plan.groupId,
-    parts: plan.parts.map(projectPart),
-    stopped: plan.stopped === true,
-    ...(plan.stoppedAt !== undefined ? { stoppedAt: plan.stoppedAt } : {}),
+    version: MULTI_JOB_VERSION,
+    groupId: validated.plan.groupId,
+    parts,
+    stopped: raw.stopped,
+    ...(stoppedAt !== undefined ? { stoppedAt } : {}),
     ...(stopReason !== undefined ? { stopReason } : {}),
   };
 }
@@ -98,5 +167,6 @@ export async function jobsMultiRoute(request: Request, url: URL, env: JobsMultiE
   if (!lookup.found) return json({ plan: null, summary: null });
 
   const plan = projectPlan(lookup.found.plan);
+  if (!plan) return json({ error: "task_unavailable" }, 503);
   return json({ plan, summary: summarizeMultiJob(plan) });
 }

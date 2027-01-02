@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Button } from "@manut/ui-kit";
 import { t } from "../i18n";
 import type { Job } from "../runtime/mission";
+import { OpError } from "../runtime/opError";
 import { getStore, useStore } from "../state/store";
 import { threadKey } from "../threads/types";
 import { CanvasPane } from "./CanvasPane";
@@ -43,6 +44,7 @@ export function CanvasHost({
   const [multiStopping, setMultiStopping] = useState(false);
   const [multiStopError, setMultiStopError] = useState<string | null>(null);
   const multiGen = useRef(0);
+  const multiSeq = useRef(0);
   // Whether the canvas covers the page, so what it opens (Needs you, Team) is not left hidden beneath it.
   const [over, setOver] = useState(false);
   // Stable, because CanvasPane tells the page it is free again whenever this changes.
@@ -98,6 +100,7 @@ export function CanvasHost({
     setMultiStopping(false);
     setMultiStopError(null);
     multiGen.current += 1;
+    multiSeq.current += 1;
     loadedSeqRef.current = {};
     listAppliedSeq.current = listStartSeq.current;
   }, [shop]);
@@ -203,12 +206,19 @@ export function CanvasHost({
   const stopQueueVer = useStopQueueVersion();
 
   // Loads a multi-member job plan (and its started child tasks' small-page snapshots) for the open canvas job.
+  // Bumps a monotonic `multiSeq` so out-of-order polls never overwrite newer Stop/refresh state, and preserves
+  // the last verified plan across transient poll errors instead of collapsing the desk.
   const loadMultiPlan = useCallback(
     async (lookupId: string, forShop: string | null, gen: number) => {
-      const res = await getStore()
-        .actions.missionMultiJob(lookupId)
-        .catch(() => ({ plan: null, summary: null }));
-      if (multiGen.current !== gen || getStore().getState().shops.current !== forShop) return;
+      const seq = ++multiSeq.current;
+      let res: { plan: MultiJobPlan | null; summary: unknown };
+      try {
+        res = await getStore().actions.missionMultiJob(lookupId);
+      } catch {
+        // Transient read failure (503/offline): preserve last verified multi-job desk state cleanly.
+        return;
+      }
+      if (multiGen.current !== gen || multiSeq.current !== seq || getStore().getState().shops.current !== forShop) return;
       const plan = res.plan && res.plan.parts.length >= 2 ? res.plan : null;
       setMultiPlan(plan);
       if (!plan) {
@@ -229,7 +239,7 @@ export function CanvasHost({
           return job ? ([taskId, job] as const) : null;
         }),
       );
-      if (multiGen.current !== gen || getStore().getState().shops.current !== forShop) return;
+      if (multiGen.current !== gen || multiSeq.current !== seq || getStore().getState().shops.current !== forShop) return;
       const nextMap: Record<string, Job> = {};
       for (const entry of loaded) {
         if (entry) nextMap[entry[0]] = entry[1];
@@ -243,6 +253,7 @@ export function CanvasHost({
   useEffect(() => {
     if (!activeJobId || switchingShop) {
       multiGen.current += 1;
+      multiSeq.current += 1;
       setMultiPlan(null);
       setPartJobs({});
       setFocusedPartTaskId(null);
@@ -251,11 +262,13 @@ export function CanvasHost({
       return;
     }
     const gen = ++multiGen.current;
+    multiSeq.current += 1;
     setFocusedPartTaskId(null);
     setMultiStopError(null);
     void loadMultiPlan(activeJobId, shop, gen);
     return () => {
       multiGen.current += 1;
+      multiSeq.current += 1;
     };
   }, [activeJobId, shop, switchingShop, loadMultiPlan]);
 
@@ -333,7 +346,7 @@ export function CanvasHost({
   const hasMulti = multiPlan !== null && multiPlan.parts.length >= 2;
   const showMulti = !showMany && hasMulti && focusedPartTaskId === null;
   const viewedShop = s.shops.list.find((x) => x.id === shop);
-  const isOwner = viewedShop ? viewedShop.role === "owner" : true;
+  const isOwner = viewedShop?.role === "owner";
   const displayedCanvas = hasMulti && focusedPartTaskId ? { kind: "job" as const, job: focusedPartTaskId } : canvas;
 
   const stopMulti = () => {
@@ -341,6 +354,8 @@ export function CanvasHost({
     const forShop = shop;
     const groupId = multiPlan.groupId;
     const gen = multiGen.current;
+    // Invalidate any pre-Stop in-flight poll so it can never overwrite the post-Stop state back to working.
+    multiSeq.current += 1;
     setMultiStopping(true);
     setMultiStopError(null);
     void getStore()
@@ -354,7 +369,7 @@ export function CanvasHost({
       .catch((err: unknown) => {
         if (multiGen.current !== gen || getStore().getState().shops.current !== forShop) return;
         setMultiStopping(false);
-        const msg = err instanceof Error && err.message ? err.message : multiJobText("mj.stopErrorFallback");
+        const msg = err instanceof OpError && err.message ? err.message : multiJobText("mj.stopErrorFallback");
         setMultiStopError(msg);
       });
   };
@@ -418,7 +433,7 @@ export function CanvasHost({
                   id={`cv-tab-${tab.id}`}
                   className="cv-tab"
                   aria-selected={selected}
-                  aria-controls={showMany ? undefined : "cv-tabpanel"}
+                  aria-controls={showMany || showMulti ? undefined : "cv-tabpanel"}
                   aria-label={tag ? t("canvas.tabLabel", { title: label, status: t(tag.word) }) : label}
                   tabIndex={selected || (showMany && i === 0) ? 0 : -1}
                   data-stage={tab.stage ?? undefined}

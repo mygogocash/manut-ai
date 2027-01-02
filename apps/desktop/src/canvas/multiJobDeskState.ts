@@ -123,15 +123,13 @@ function buildSmallPage(partJob: Job | undefined, memberName: string): MultiJobS
   const draftText = cleanDeskText(partJob.draft);
   const summaryText = cleanDeskText(partJob.summary);
   const latestTraceFound = partJob.trace.length > 0 ? cleanDeskText(partJob.trace[partJob.trace.length - 1]?.found) : "";
-  const raw =
-    page.contentKind === "saw" || page.contentKind === "draft"
-      ? page.content
-      : draftText || summaryText || latestTraceFound;
+  const fromDeskPage = page.contentKind === "saw" || page.contentKind === "draft";
+  const raw = fromDeskPage ? page.content : draftText || summaryText || latestTraceFound;
   if (!raw) return null;
   return {
-    kindLabel: page.contentKind === "saw" || page.contentKind === "draft" ? page.pageKindLabel : null,
+    kindLabel: fromDeskPage ? page.pageKindLabel : null,
     text: clipPreview(raw),
-    masked: page.customerMasked,
+    masked: fromDeskPage ? page.customerMasked : false,
   };
 }
 

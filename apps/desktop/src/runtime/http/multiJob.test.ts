@@ -48,9 +48,10 @@ describe("HttpRuntime jobs.multi and group Stop (item 385d)", () => {
     setLang("en");
   });
 
-  it("reads a multi-member job plan via GET /v1/jobs/multi and allows stopping by verified groupId", async () => {
+  it("reads a multi-member job plan via GET /v1/jobs/multi, enforces cross-shop Stop isolation, and clears cache on sign-out", async () => {
     const api = fakeApi();
-    serveShops(api, [SHOP_A, SHOP_B], { [SHOP_A.id]: [], [SHOP_B.id]: [] });
+    const SHOP_C = { id: "pilot:shop-c", name: "Cedar Roasters", ownerName: "Fon", role: "owner" as const };
+    serveShops(api, [SHOP_A, SHOP_B, SHOP_C], { [SHOP_A.id]: [], [SHOP_B.id]: [], [SHOP_C.id]: [] });
     const stopBodies: unknown[] = [];
 
     api.on("GET", "/v1/jobs/multi", (req) => {
@@ -63,8 +64,8 @@ describe("HttpRuntime jobs.multi and group Stop (item 385d)", () => {
             groupId: "grp-connected-1",
             stopped: false,
             parts: [
-              { partId: "prices", member: "ton", title: "the prices", dependsOn: [], status: "running", taskId: "worker-task-ton" },
-              { partId: "post", member: "pim", title: "Promo post", dependsOn: ["prices"], status: "waiting" },
+              { partId: "prices", member: "ton", title: "the prices for 081-234-5678", dependsOn: [], status: "running", taskId: "worker-task-ton" },
+              { partId: "post", member: "pim", title: "Promo post", dependsOn: ["prices"], status: "waiting", reason: "Provider:502" },
             ],
           },
           summary: {
@@ -99,30 +100,56 @@ describe("HttpRuntime jobs.multi and group Stop (item 385d)", () => {
       };
     });
 
-    const { rt } = await startRuntime(api);
+    const { rt, host } = await startRuntime(api);
     openRuntimes.push(rt);
 
     const read = await rt.request("jobs.multi", { job: "worker-task-ton" });
     expect(read.plan?.groupId).toBe("grp-connected-1");
     expect(read.plan?.parts).toHaveLength(2);
+    expect(read.plan?.parts[0]?.title).not.toContain("081-234-5678");
+    expect(read.plan?.parts[1]?.reason).toBeUndefined();
     expect(read.summary?.stage).toBe("working");
 
     const stopped = await rt.request("jobs.stop", { job: "grp-connected-1" });
     expect(stopped).toEqual({ job: "grp-connected-1", already: false });
     expect(stopBodies).toEqual([{ taskId: "grp-connected-1" }]);
 
-    // Switching to Shop B (helper) refuses Stop on Shop A's groupId (cannot leak across shops).
+    // Switching to another OWNED shop (Shop C) refuses Stop for Shop A's groupId (owner-to-owner isolation).
+    await rt.request("shops.switch", { shop: SHOP_C.id });
+    await expect(rt.request("jobs.stop", { job: "grp-connected-1" })).rejects.toMatchObject({ code: "not_found" });
+
+    // Switching to Shop B (helper) refuses Stop with owner_only.
     await rt.request("shops.switch", { shop: SHOP_B.id });
     await expect(rt.request("jobs.stop", { job: "grp-connected-1" })).rejects.toMatchObject({ code: "owner_only" });
+
+    // Signing out clears knownMultiGroups completely so a fresh sign-in cannot stop a prior session's cached group.
+    await rt.request("shops.switch", { shop: SHOP_A.id });
+    await (host as unknown as { session: ApiSession }).session.signOut();
+    expect((host as unknown as { knownMultiGroups: Map<string, Set<string>> }).knownMultiGroups.size).toBe(0);
   });
 
-  it("falls back cleanly to null on an older server returning 404 and fails closed on malformed plans", async () => {
+  it("falls back cleanly to null on 404, fails closed on malformed/contradictory plans, and throws on transient 503", async () => {
     const api = fakeApi();
     serveShops(api, [SHOP_A], { [SHOP_A.id]: [] });
-    let mode: "old_404" | "malformed" = "old_404";
+    let mode: "old_404" | "malformed" | "contradictory" | "transient_503" = "old_404";
 
     api.on("GET", "/v1/jobs/multi", () => {
       if (mode === "old_404") return { status: 404, json: { error: "not_found" } };
+      if (mode === "transient_503") return { status: 503, json: { error: "task_unavailable" } };
+      if (mode === "contradictory") {
+        return {
+          status: 200,
+          json: {
+            plan: {
+              version: 1,
+              groupId: "grp-contra",
+              stopped: true,
+              parts: [{ partId: "a", member: "ton", title: "Work", dependsOn: [], status: "running" }],
+            },
+            summary: null,
+          },
+        };
+      }
       return {
         status: 200,
         json: {
@@ -144,7 +171,12 @@ describe("HttpRuntime jobs.multi and group Stop (item 385d)", () => {
 
     mode = "malformed";
     expect(await rt.request("jobs.multi", { job: "worker-task-bad" })).toEqual({ plan: null, summary: null });
-    // Unverified groupId is never accepted by jobs.stop.
     await expect(rt.request("jobs.stop", { job: "grp-bad" })).rejects.toMatchObject({ code: "not_found" });
+
+    mode = "contradictory";
+    expect(await rt.request("jobs.multi", { job: "worker-task-contra" })).toEqual({ plan: null, summary: null });
+
+    mode = "transient_503";
+    await expect(rt.request("jobs.multi", { job: "worker-task-503" })).rejects.toMatchObject({ code: "unavailable" });
   });
 });

@@ -61,6 +61,8 @@
 // is the minute's read, with each shop's own session. A feed that is off, closed or failing leaves the minute's read as it
 // was. Signing out, the person's place in a shop ending, and the host stopping close the sockets.
 import { mayDecide } from "@manut/approval-core";
+import { maskSecrets } from "@manut/mask-secrets";
+import { maskLiveStepText } from "../../../../../packages/agent-events/src/liveSteps";
 import {
   createMultiJobPlan,
   MULTI_JOB_VERSION,
@@ -560,6 +562,7 @@ export class HttpHost {
       this.onDisk = null;
       this.closings.clear();
       this.approvedActions.clear();
+      this.knownMultiGroups.clear();
       this.chat.forget();
       this.forgotten += 1;
       for (const clear of this.onForget) clear();
@@ -1635,32 +1638,49 @@ export class HttpHost {
   }
 
   /** Reads the multi-member job plan for `job` (a groupId or child taskId, item 385d) via `GET /v1/jobs/multi`.
-   *  Fails closed on malformed or cyclic payloads, returns null cleanly on older servers (`404`) or offline cache reads,
-   *  and remembers verified groupIds per workspace so `jobs.stop` can stop a group directly. */
+   *  Fails closed on malformed/cyclic/contradictory payloads, fences session sign-out/forget across awaits, returns
+   *  null cleanly on older servers (`404`), restricted helpers (`403`), or offline cache reads, throws on transient
+   *  transport/5xx failures so live callers can preserve last verified state, and remembers verified groupIds per shop. */
   private async readMultiJob(job: unknown): Promise<{ plan: MultiJobPlan | null; summary: MultiJobSummary | null }> {
     if (this.cache.kind === "showing") return { plan: null, summary: null };
-    if (typeof job !== "string" || job.length === 0 || job.length > 512) return { plan: null, summary: null };
+    if (typeof job !== "string" || job.length === 0 || job.length > 512 || MULTI_CONTROL_CHAR.test(job)) {
+      return { plan: null, summary: null };
+    }
+    const chain = this.session.signInChain;
+    const forgotten = this.forgotten;
+    const stale = () => !this.running || chain !== this.session.signInChain || forgotten !== this.forgotten || this.cache.kind === "showing";
     const snapshot = this.snapshot ?? (await this.current());
+    if (stale()) return { plan: null, summary: null };
     const shopId = snapshot.shops ? (snapshot.viewing ?? null) : null;
     if (!shopId) return { plan: null, summary: null };
     const answer = await this.shopSessions.read(shopId, `/v1/jobs/multi?id=${encodeURIComponent(job)}`);
+    if (stale()) return { plan: null, summary: null };
     if (answer.kind === "left") {
-      this.depart([{ shop: shopId, departure: answer.departure }]);
+      if (this.snapshot?.shops?.some((p) => p.shop.id === shopId)) {
+        this.depart([{ shop: shopId, departure: answer.departure }]);
+      }
       return { plan: null, summary: null };
     }
-    if (answer.kind !== "ok" || !isObj(answer.json)) return { plan: null, summary: null };
+    if (answer.kind === "offline") throw new OpError("offline", t("rt.offline"));
+    if (answer.kind === "unavailable") throw new OpError("unavailable", t("rt.unavailable"));
+    if (answer.kind === "signed_out") return { plan: null, summary: null };
+    // Older servers (`404 not_found`) and helpers without chats access (`403 owner_only`) degrade cleanly to single-job view.
+    if (answer.kind === "refused") return { plan: null, summary: null };
+    if (!isObj(answer.json)) return { plan: null, summary: null };
     const plan = decodeMultiJobPlan(answer.json.plan);
     if (!plan) return { plan: null, summary: null };
-    let groups = this.knownMultiGroups.get(shopId);
-    if (!groups) {
-      groups = new Set<string>();
-      this.knownMultiGroups.set(shopId, groups);
+    if (this.snapshot?.shops?.some((p) => p.shop.id === shopId)) {
+      let groups = this.knownMultiGroups.get(shopId);
+      if (!groups) {
+        groups = new Set<string>();
+        this.knownMultiGroups.set(shopId, groups);
+      }
+      if (groups.size >= 100 && !groups.has(plan.groupId)) {
+        const oldest = groups.values().next().value;
+        if (oldest) groups.delete(oldest);
+      }
+      groups.add(plan.groupId);
     }
-    if (groups.size >= 100 && !groups.has(plan.groupId)) {
-      const oldest = groups.values().next().value;
-      if (oldest) groups.delete(oldest);
-    }
-    groups.add(plan.groupId);
     return { plan, summary: summarizeMultiJob(plan) };
   }
 
@@ -2763,11 +2783,23 @@ const VALID_PART_STATUSES: ReadonlySet<PartStatus> = new Set<PartStatus>([
   "cancelled",
   "awaiting_owner",
 ]);
-const SAFE_MULTI_CODE = /^[A-Za-z][A-Za-z0-9_:-]{0,63}$/;
+const SAFE_MULTI_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+const MULTI_SECRET_CODE_PREFIX = /^(?:gh[pousr]_|github_pat_|e2b_|sk_|pk_|rk_|xox[baprs]_)/;
 const SAFE_MULTI_TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const MULTI_CONTROL_CHAR = /[\p{Cc}]/u;
+
+function safeMultiCode(value: unknown): string | undefined {
+  if (typeof value !== "string" || !SAFE_MULTI_CODE.test(value)) return undefined;
+  if (MULTI_SECRET_CODE_PREFIX.test(value)) return undefined;
+  if (maskSecrets(value) !== value) return undefined;
+  return value;
+}
+
+const maskDecodedTitle = (title: string): string => maskLiveStepText(title, { mask: maskSecrets, stripPii: true });
 
 /** Strictly validates a `MultiJobPlan` received from `GET /v1/jobs/multi` (item 385d), reusing the shared acyclic DAG
- *  validator (`createMultiJobPlan`) so malformed, wrong-version, oversized, or cyclic payloads fail closed to `null`. */
+ *  validator (`createMultiJobPlan`) with title masking so malformed, wrong-version, oversized, cyclic, or contradictory
+ *  payloads fail closed to `null`. */
 function decodeMultiJobPlan(raw: unknown): MultiJobPlan | null {
   if (!isObj(raw)) return null;
   if (raw.version !== MULTI_JOB_VERSION || typeof raw.groupId !== "string" || typeof raw.stopped !== "boolean") return null;
@@ -2792,7 +2824,7 @@ function decodeMultiJobPlan(raw: unknown): MultiJobPlan | null {
     rawParts.push(item);
   }
 
-  const validated = createMultiJobPlan(raw.groupId, specs);
+  const validated = createMultiJobPlan(raw.groupId, specs, maskDecodedTitle);
   if (!validated.ok) return null;
   const partIds = new Set(validated.plan.parts.map((p) => p.partId));
 
@@ -2800,7 +2832,7 @@ function decodeMultiJobPlan(raw: unknown): MultiJobPlan | null {
     const src = rawParts[idx];
     const status = src.status as PartStatus;
     const taskId = typeof src.taskId === "string" && SAFE_MULTI_TASK_ID.test(src.taskId) ? src.taskId : undefined;
-    const reason = typeof src.reason === "string" && SAFE_MULTI_CODE.test(src.reason) ? src.reason : undefined;
+    const reason = safeMultiCode(src.reason);
     const blockedBy =
       typeof src.blockedBy === "string" && partIds.has(src.blockedBy) && src.blockedBy !== clean.partId
         ? src.blockedBy
@@ -2818,8 +2850,10 @@ function decodeMultiJobPlan(raw: unknown): MultiJobPlan | null {
     };
   });
 
+  if (raw.stopped && parts.some((p) => p.status === "running")) return null;
+
   const stoppedAt = typeof raw.stoppedAt === "number" && Number.isFinite(raw.stoppedAt) ? raw.stoppedAt : undefined;
-  const stopReason = typeof raw.stopReason === "string" && SAFE_MULTI_CODE.test(raw.stopReason) ? raw.stopReason : undefined;
+  const stopReason = safeMultiCode(raw.stopReason);
 
   return {
     version: MULTI_JOB_VERSION,

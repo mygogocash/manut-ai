@@ -316,6 +316,29 @@ describe("385d MultiJobDesk UI and CanvasHost integration", () => {
     act(() => openButtons[0].click());
     expect(onOpenPart).toHaveBeenCalledWith("worker-task-ton");
 
+    // Busy stopping state preserves focus with aria-disabled="true" + aria-busy="true" and suppresses repeat clicks.
+    onStop.mockClear();
+    act(() =>
+      root.render(
+        <MultiJobDesk
+          plan={plan}
+          partJobs={{}}
+          bots={BOTS}
+          isOwner={true}
+          stopping={true}
+          stopError={null}
+          onStop={onStop}
+          onOpenPart={onOpenPart}
+          onNeeds={onNeeds}
+        />,
+      ),
+    );
+    const busyStop = q("multi-job-stop")!;
+    expect(busyStop.getAttribute("aria-disabled")).toBe("true");
+    expect(busyStop.getAttribute("aria-busy")).toBe("true");
+    act(() => busyStop.click());
+    expect(onStop).not.toHaveBeenCalled();
+
     // Helper view hides Stop button completely.
     act(() =>
       root.render(
@@ -433,5 +456,105 @@ describe("385d MultiJobDesk UI and CanvasHost integration", () => {
     });
     await settle();
     expect(q("multi-job-desk")).toBeNull();
+  });
+
+  it("fences out-of-order polls across Stop, preserves MultiJobDesk on transient poll errors, and clears dangling tab aria-controls", async () => {
+    const store = getStore();
+    const runningPlan: MultiJobPlan = {
+      version: 1,
+      groupId: "grp-race-1",
+      stopped: false,
+      parts: [
+        { partId: "prices", member: "ton", title: "the prices", dependsOn: [], status: "running", taskId: "worker-task-ton" },
+        { partId: "post", member: "pim", title: "Promo post", dependsOn: ["prices"], status: "waiting" },
+      ],
+    };
+    const stoppedPlan: MultiJobPlan = {
+      ...runningPlan,
+      stopped: true,
+      parts: runningPlan.parts.map((p) => ({ ...p, status: "cancelled", reason: "owner_stopped" })),
+    };
+
+    // Put two jobs in the active chat so `showTabs` and `showMulti` are true simultaneously.
+    store.dispatch({
+      type: "chat.opened",
+      bot: "buddy",
+      now: NOW,
+      res: {
+        session_id: "s-multi",
+        running: false,
+        model: "m",
+        provider: "p",
+        reasoning: "",
+        messages: [
+          { id: "m1", role: "user", text: "Run launch", ts: S },
+          { id: "m2", role: "assistant", text: "", ts: S + 1, job: { id: "worker-task-ton", draft: false, who: "Ton" } },
+          { id: "m3", role: "assistant", text: "", ts: S + 2, job: { id: "worker-task-other", draft: false, who: "Nam" } },
+        ],
+      },
+    });
+    vi.spyOn(store.actions, "missionJobs").mockResolvedValue({ jobs: [] });
+    vi.spyOn(store.actions, "missionJob").mockResolvedValue(makePartJob({ id: "worker-task-ton", bot: "ton", summary: "Checking." }));
+
+    let resolveStalePoll!: (val: { plan: MultiJobPlan; summary: null }) => void;
+    let callCount = 0;
+    const multiSpy = vi.spyOn(store.actions, "missionMultiJob").mockImplementation(() => {
+      callCount += 1;
+      if (callCount === 1) return Promise.resolve({ plan: runningPlan, summary: null });
+      if (callCount === 2) {
+        return new Promise((resolve) => {
+          resolveStalePoll = resolve;
+        });
+      }
+      if (callCount === 3) return Promise.resolve({ plan: stoppedPlan, summary: null });
+      return Promise.reject(new Error("transient 503"));
+    });
+    vi.spyOn(store.actions, "missionStop").mockResolvedValue({ job: "grp-race-1", already: false });
+
+    vi.useFakeTimers();
+    try {
+      store.actions.openCanvas({ kind: "job", job: "worker-task-ton" });
+      act(() => root.render(<CanvasHost />));
+      await act(async () => {
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      });
+
+      // When both showTabs and showMulti are true, tab buttons must not hold a dangling aria-controls="cv-tabpanel".
+      expect(q("canvas-tabs")).not.toBeNull();
+      expect(q("multi-job-desk")).not.toBeNull();
+      expect(q("canvas-tab-worker-task-ton")?.getAttribute("aria-controls")).toBeNull();
+
+      // Trigger a 5s poll (callCount=2, held in flight), then click Stop (bumps multiSeq + triggers callCount=3 returning stoppedPlan).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(callCount).toBe(2);
+
+      act(() => q("multi-job-stop")!.click());
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) await Promise.resolve();
+      });
+      expect(callCount).toBe(3);
+      expect(q("multi-job-stopped-note")).not.toBeNull();
+
+      // Now resolve the stale pre-Stop poll with runningPlan: it MUST NOT overwrite stopped state!
+      await act(async () => {
+        resolveStalePoll({ plan: runningPlan, summary: null });
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      });
+      expect(q("multi-job-stopped-note")).not.toBeNull();
+      expect(q("multi-job-stop")).toBeNull();
+
+      // Transient error on a later refresh preserves the mounted MultiJobDesk rather than tearing it down.
+      multiSpy.mockRejectedValueOnce(new Error("transient 503"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+        for (let i = 0; i < 4; i += 1) await Promise.resolve();
+      });
+      expect(q("multi-job-desk")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+      store.dispatch({ type: "chat.forget", bot: "buddy" });
+    }
   });
 });

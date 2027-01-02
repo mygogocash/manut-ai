@@ -241,6 +241,7 @@ describe("GET /v1/jobs/multi (item 385d screen read route)", () => {
     for (const badPath of [
       "/v1/jobs/multi",
       "/v1/jobs/multi?id=",
+      "/v1/jobs/multi?id=a&id=b",
       "/v1/jobs/multi?id=grp-secret-shop-a&extra=1",
       "/v1/jobs/multi?id=grp-secret-shop-a&tenant=other",
       `/v1/jobs/multi?id=${"a".repeat(513)}`,
@@ -293,8 +294,9 @@ describe("GET /v1/jobs/multi (item 385d screen read route)", () => {
     expect(res?.status).toBe(503);
     expect(await res?.json()).toEqual({ error: "task_unavailable" });
 
-    // Even if a stored plan carries a raw free-text reason or unmasked token/phone, projection strips/masks it.
+    // Even if a stored plan carries a raw free-text reason, secret-shaped code, or unmasked token/phone, projection strips/masks it.
     const syntheticKey = ["sk", "proj", "9876543210abcdefghij9876543210abcd"].join("-");
+    const ghToken = ["ghp", "1234567890abcdef1234567890abcdef1234"].join("_");
     const dirtyEnv = {
       ...bindings,
       TENANT: interceptTenant(() => {
@@ -302,6 +304,7 @@ describe("GET /v1/jobs/multi (item 385d screen read route)", () => {
           version: 1,
           groupId: "grp-dirty",
           stopped: false,
+          stopReason: "Provider:502",
           parts: [
             {
               partId: "p1",
@@ -309,7 +312,16 @@ describe("GET /v1/jobs/multi (item 385d screen read route)", () => {
               title: `Call 081-234-5678 with ${syntheticKey}`,
               dependsOn: [],
               status: "failed",
-              reason: `Provider stack dump containing ${syntheticKey}`,
+              reason: syntheticKey,
+            },
+            {
+              partId: "p2",
+              member: "pim",
+              title: "Second part",
+              dependsOn: ["p1"],
+              status: "blocked",
+              blockedBy: "p1",
+              reason: ghToken,
             },
           ],
         };
@@ -327,5 +339,32 @@ describe("GET /v1/jobs/multi (item 385d screen read route)", () => {
     expect(cleanBody.plan?.parts[0]?.title).not.toContain("081-234-5678");
     expect(cleanBody.plan?.parts[0]?.title).not.toContain(syntheticKey);
     expect(cleanBody.plan?.parts[0]?.reason).toBeUndefined();
+    expect(cleanBody.plan?.parts[1]?.reason).toBeUndefined();
+    expect(cleanBody.plan?.stopReason).toBeUndefined();
+
+    // Contradictory stored plan (`stopped: true` with a `running` part) fails closed 503.
+    const contradictoryEnv = {
+      ...bindings,
+      TENANT: interceptTenant(() =>
+        Promise.resolve(
+          Response.json({
+            groupId: "grp-bad",
+            plan: {
+              version: 1,
+              groupId: "grp-bad",
+              stopped: true,
+              parts: [{ partId: "p1", member: "ton", title: "Work", dependsOn: [], status: "running" }],
+            },
+          }),
+        ),
+      ),
+    };
+    const badRes = await jobsMultiRoute(
+      new Request("https://api.manut.test/v1/jobs/multi?id=grp-bad", { method: "GET", headers: owner.headers }),
+      new URL("https://api.manut.test/v1/jobs/multi?id=grp-bad"),
+      contradictoryEnv,
+    );
+    expect(badRes?.status).toBe(503);
+    expect(await badRes?.json()).toEqual({ error: "task_unavailable" });
   });
 });

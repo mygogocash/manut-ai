@@ -74,14 +74,12 @@ export function MultiJobDesk({
           <div className="cv-acts">
             <Button
               kind="secondary"
-              aria-disabled={stopping || undefined}
-              aria-busy={stopping || undefined}
-              onClick={() => {
-                if (!stopping) onStop();
-              }}
+              busy={stopping}
+              busyLabel={multiJobText("mj.stopping")}
+              onClick={onStop}
               testId="multi-job-stop"
             >
-              {stopping ? multiJobText("mj.stopping") : multiJobText("mj.stopAll")}
+              {multiJobText("mj.stopAll")}
             </Button>
           </div>
         )}

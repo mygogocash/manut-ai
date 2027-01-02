@@ -2829,7 +2829,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),
     missionMultiJob: (job) =>
-      bridge.request("jobs.multi", { job }).catch(() => ({ plan: null, summary: null })),
+      bridge.request("jobs.multi", { job }).catch((err: unknown) => {
+        if (err && typeof err === "object" && "code" in err && (err as { code?: unknown }).code === "unknown_op") {
+          return { plan: null, summary: null };
+        }
+        throw err;
+      }),
     missionStop: (job) => bridge.request("jobs.stop", { job }),
     missionReplay: (job) => bridge.request("jobs.replay", { job }),
     missionActivity: () => bridge.request("activity.list", {}),
