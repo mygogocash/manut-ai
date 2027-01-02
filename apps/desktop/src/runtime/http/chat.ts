@@ -478,7 +478,7 @@ export class BuddyChat {
    *  sent on from (item 102l-5). Each is posted as a field of its own, `note` and `sentOnFrom`, and never joined to the words, which have
    *  all 8,000 characters; anything the API would refuse of either (a note that is not whole, a title it would not keep) is refused with
    *  nothing sent. `may_give`: the person typed the words for Buddy, so they are read as a request for the team first (`asked`). */
-  async send(p: { text?: unknown; session?: unknown; note?: unknown; sent_on_from?: unknown; files?: unknown; may_give?: unknown; message_id?: unknown }): Promise<SendResult> {
+  async send(p: { text?: unknown; session?: unknown; note?: unknown; sent_on_from?: unknown; files?: unknown; may_give?: unknown; message_id?: unknown; with_before?: unknown }): Promise<SendResult> {
     // Every held file goes with this send, whatever it comes to: posted with the message, or dropped with its refusal, so a file is
     // never posted twice nor waits for a message it was not attached to.
     const file = this.takeFile(p.files);
@@ -491,6 +491,10 @@ export class BuddyChat {
       throw new OpError("invalid_request", t("rt.chat.refused"));
     }
     const messageId = p.message_id;
+    if (p.with_before !== undefined && (typeof p.with_before !== "boolean" || (p.with_before === true && messageId === undefined))) {
+      throw new OpError("invalid_request", t("rt.chat.refused"));
+    }
+    const withBefore = p.with_before === true ? (true as const) : undefined;
     if (file && file.shop !== shop.id) throw new OpError("file_gone", t("rt.chat.fileGone"));
     const lines: Lines = { ...(p.note !== undefined ? { note: p.note } : {}), ...(p.sent_on_from !== undefined ? { sentOnFrom: p.sent_on_from.trim() } : {}),
       ...(file ? { file: isMedia(file) ? { name: file.name, mediaType: file.mediaType, data: file.data } : { name: file.name, text: file.text } } : {}) };
@@ -509,7 +513,7 @@ export class BuddyChat {
         if (getActiveCharacterId(shop.id) || !this.presses.takes(shop.id, text, messageId)) {
           throw new OpError("unavailable", customerChoiceText("cc.pickError"));
         }
-        return this.asked(shop, target, text, lines, sent, messageId);
+        return this.asked(shop, target, text, lines, sent, messageId, withBefore);
       }
       // Words for a character are answered by that character, and give nobody else work.
       const asks = mayGive && !getActiveCharacterId(shop.id) && this.presses.takes(shop.id, text);
@@ -519,7 +523,7 @@ export class BuddyChat {
 
   /** The words read as a request for the team, and what comes of that: a member has the work, or the owner picks between
    *  same-name customers (item 383l), or the words go on to Buddy as a message, or neither, and the person is told why. */
-  private async asked(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent, messageId?: string): Promise<SendResult> {
+  private async asked(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent, messageId?: string, withBefore?: true): Promise<SendResult> {
     const since = this.link.now();
     const look = () => {
       this.notForgotten(sent);
@@ -535,6 +539,7 @@ export class BuddyChat {
       words: text,
       thread: apiOf(target),
       ...(messageId === undefined ? {} : { messageId }),
+      ...(withBefore === true ? { withBefore } : {}),
       look,
     });
     switch (end.kind) {
@@ -553,6 +558,7 @@ export class BuddyChat {
             words: text,
             customers: end.customers,
             ...(target.conv ? { thread: target.conv.id } : {}),
+            ...(end.withBefore === true ? { with_before: true as const } : {}),
             ...(end.costSatang === undefined ? {} : { cost_satang: end.costSatang }),
           },
         };
@@ -1037,6 +1043,7 @@ export class BuddyChat {
     const who = this.link.called(shop.id, job?.member ?? TEAM);
     if (code === "member_paused") return new OpError(code, t("rt.chat.askMemberPaused", { who }));
     if (code === "member_off") return new OpError(code, t("rt.chat.askMemberOff", { who }));
+    if (code === "never") return new OpError(code, customerChoiceText("cc.never", { who }));
     return new OpError(code, t("rt.chat.askNotStarted", { who }));
   }
 

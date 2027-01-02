@@ -28,12 +28,14 @@ export function CustomerChoiceCard({ shop, chatKey, nowMs, onPick, onCancel }: C
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
   const genRef = useRef(0);
+  const pickingRef = useRef<string | null>(null);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       genRef.current += 1;
+      pickingRef.current = null;
     };
   }, []);
 
@@ -41,6 +43,7 @@ export function CustomerChoiceCard({ shop, chatKey, nowMs, onPick, onCancel }: C
   const pendingKey = pending ? `${pending.shop}\0${pending.chatKey}\0${pending.localMsgId}` : "";
   useEffect(() => {
     genRef.current += 1;
+    pickingRef.current = null;
     setPickingId(null);
     setError(null);
   }, [pendingKey]);
@@ -51,18 +54,22 @@ export function CustomerChoiceCard({ shop, chatKey, nowMs, onPick, onCancel }: C
   const safeAskedName = cleanDeskText(pending.name) || customerChoiceText("cc.unnamed");
 
   const handlePick = (messageId: string) => {
-    if (pickingId !== null) return;
+    if (pickingRef.current !== null) return;
+    if (pending.unconfirmedMessageId !== undefined && pending.unconfirmedMessageId !== messageId) return;
     const gen = ++genRef.current;
+    pickingRef.current = messageId;
     setPickingId(messageId);
     setError(null);
     const run = onPick ? onPick(messageId) : getStore().actions.pickCustomerChoice(chatKey, messageId);
     void run
       .then(() => {
         if (!mounted.current || genRef.current !== gen) return;
+        pickingRef.current = null;
         setPickingId(null);
       })
       .catch((err: unknown) => {
         if (!mounted.current || genRef.current !== gen) return;
+        pickingRef.current = null;
         setPickingId(null);
         const msg = err instanceof OpError && err.message ? err.message : customerChoiceText("cc.pickError");
         setError(msg);
@@ -70,7 +77,7 @@ export function CustomerChoiceCard({ shop, chatKey, nowMs, onPick, onCancel }: C
   };
 
   const handleCancel = () => {
-    if (pickingId !== null) return;
+    if (pickingRef.current !== null) return;
     if (onCancel) {
       onCancel();
     } else {
@@ -108,12 +115,15 @@ export function CustomerChoiceCard({ shop, chatKey, nowMs, onPick, onCancel }: C
           const timeText = Number.isFinite(atMs) ? dayTime(atMs, now) : "";
           const busy = pickingId !== null;
           const isThis = pickingId === customer.messageId;
+          const lockedToOther =
+            pending.unconfirmedMessageId !== undefined && pending.unconfirmedMessageId !== customer.messageId;
+          const disabled = busy || lockedToOther;
           return (
             <li key={customer.messageId}>
               <button
                 type="button"
                 className="cc-opt"
-                aria-disabled={busy || undefined}
+                aria-disabled={disabled || undefined}
                 aria-busy={isThis || undefined}
                 onClick={() => handlePick(customer.messageId)}
                 data-testid="customer-choice-option"

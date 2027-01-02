@@ -13,6 +13,7 @@ export type CustomerChoiceKey =
   | "cc.cancel"
   | "cc.picking"
   | "cc.expired"
+  | "cc.never"
   | "cc.pickError";
 
 export const CUSTOMER_CHOICE_COPY: Record<Lang, Record<CustomerChoiceKey, string>> = {
@@ -25,6 +26,7 @@ export const CUSTOMER_CHOICE_COPY: Record<Lang, Record<CustomerChoiceKey, string
     "cc.cancel": "Cancel",
     "cc.picking": "Starting...",
     "cc.expired": "That customer message is no longer available.",
+    "cc.never": "{who} is turned off for replying to customers. Change this in My team.",
     "cc.pickError": "Could not start the reply. Try again.",
   },
   th: {
@@ -36,6 +38,7 @@ export const CUSTOMER_CHOICE_COPY: Record<Lang, Record<CustomerChoiceKey, string
     "cc.cancel": "ยกเลิก",
     "cc.picking": "กำลังเริ่ม...",
     "cc.expired": "ไม่พบข้อความลูกค้ารายนี้แล้ว",
+    "cc.never": "ปิดสิทธิ์การตอบลูกค้าของ {who} ไว้ เปลี่ยนได้ที่ My team",
     "cc.pickError": "เริ่มร่างคำตอบไม่สำเร็จ ลองอีกครั้ง",
   },
   ja: {
@@ -47,6 +50,7 @@ export const CUSTOMER_CHOICE_COPY: Record<Lang, Record<CustomerChoiceKey, string
     "cc.cancel": "キャンセル",
     "cc.picking": "開始中...",
     "cc.expired": "このお客様のメッセージはもう見つかりません。",
+    "cc.never": "{who} のお客様への返信はオフになっています。My team で変更できます。",
     "cc.pickError": "返信の準備を始められませんでした。もう一度試してください。",
   },
   ko: {
@@ -58,6 +62,7 @@ export const CUSTOMER_CHOICE_COPY: Record<Lang, Record<CustomerChoiceKey, string
     "cc.cancel": "취소",
     "cc.picking": "시작 중...",
     "cc.expired": "해당 고객 메시지를 더 이상 찾을 수 없습니다.",
+    "cc.never": "{who}의 고객 답변 권한이 꺼져 있습니다. My team에서 변경할 수 있습니다.",
     "cc.pickError": "답변 준비를 시작하지 못했습니다. 다시 시도해 주세요.",
   },
   zh: {
@@ -69,6 +74,7 @@ export const CUSTOMER_CHOICE_COPY: Record<Lang, Record<CustomerChoiceKey, string
     "cc.cancel": "取消",
     "cc.picking": "正在开始...",
     "cc.expired": "已找不到该客户的消息。",
+    "cc.never": "{who} 回复客户的权限已关闭，可在 My team 中更改。",
     "cc.pickError": "无法开始起草回复，请重试。",
   },
 };

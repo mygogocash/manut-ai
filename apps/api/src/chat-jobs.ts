@@ -266,11 +266,19 @@ export function matchingCustomers(messages: readonly InboundMessage[], name: str
   return (same.length > 0 ? same : like).map((one) => one.message);
 }
 
+/// Masks and bounds a customer display name for owner-only responses (`no-store`).
+function clipMaskedName(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const clean = maskLiveStepText(raw, { mask: maskSecrets, stripPii: true });
+  if (!clean) return null;
+  const chars = [...clean];
+  return chars.length > MAX_JOB_NAME_CHARS ? `${chars.slice(0, MAX_JOB_NAME_CHARS - 1).join("").trimEnd()}…` : clean;
+}
+
 /// Projects matched customer messages onto a bounded, secret/PII-masked choice list for the owner alone (`no-store`).
 /// Never passed to a model and never stored in `chat-job-hour`.
 function customerChoicesOf(matches: readonly InboundMessage[]): CustomerChoice[] {
   return matches.slice(0, MAX_CUSTOMER_CHOICES).map((message) => {
-    const cleanName = message.displayName ? maskLiveStepText(message.displayName, { mask: maskSecrets, stripPii: true }) : "";
     const masked = maskLiveStepText(message.text, { mask: maskSecrets, stripPii: true });
     const chars = [...masked];
     const preview =
@@ -279,7 +287,7 @@ function customerChoicesOf(matches: readonly InboundMessage[]): CustomerChoice[]
         : masked;
     return {
       messageId: message.id,
-      name: cleanName || null,
+      name: clipMaskedName(message.displayName),
       receivedAt: message.receivedAt,
       preview,
     };
@@ -326,22 +334,25 @@ async function consentRefusal(env: ChatEnv, tenant: string): Promise<Response | 
   return consented ? null : json({ error: "consent_required" }, 403);
 }
 
-type Press = { requestId: string; words: string; thread: string | null; messageId?: string };
+type Press = { requestId: string; words: string; thread: string | null; messageId?: string; withBefore?: true };
 
-/// The press the request carries, or its refusal: exactly the three fields, and the chat (`thread`) and chosen customer
-/// message (`messageId`, item 383l) if it names them, for the workspace the session is in, with words a job can be about.
-/// They are masked before they are measured, so a key in them goes nowhere, and what is read is at most MAX_TOPIC characters
-/// with something in it to name, which is what the team takes as a topic (`parseJob`, workers.ts).
+/// The press the request carries, or its refusal: exactly the three fields, and the chat (`thread`), chosen customer
+/// message (`messageId`, item 383l), and follow-up flag (`withBefore`) if it names them, for the workspace the session
+/// is in, with words a job can be about. They are masked before they are measured, so a key in them goes nowhere, and
+/// what is read is at most MAX_TOPIC characters with something in it to name, which is what the team takes as a topic (`parseJob`, workers.ts).
 async function pressOf(request: Request, shop: string): Promise<Press | Response> {
   const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   if (!isRecord(parsed.value)) return json({ error: "invalid_request" }, 400);
   // As on the chat's own route, a request that names no chat, or null, is one for a new chat.
-  const { thread = null, messageId, ...body } = parsed.value;
+  const { thread = null, messageId, withBefore, ...body } = parsed.value;
   if (!hasExactly(body, ["requestId", "expectedShop", "words"]) || !isRequestKey(body.requestId) || !isThreadTarget(thread)) {
     return json({ error: "invalid_request" }, 400);
   }
   if (messageId !== undefined && (typeof messageId !== "string" || !PILOT_MESSAGE_ID.test(messageId))) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  if (withBefore !== undefined && (typeof withBefore !== "boolean" || (withBefore === true && messageId === undefined))) {
     return json({ error: "invalid_request" }, 400);
   }
   const elsewhere = expectedShopRefusal(body, shop);
@@ -350,7 +361,13 @@ async function pressOf(request: Request, shop: string): Promise<Press | Response
   const words = maskSecrets(body.words.trim());
   if (madeNameOf(words) === null) return json({ error: "invalid_text" }, 400);
   if ([...words].length > MAX_TOPIC) return json({ error: "text_too_long", maxChars: MAX_TOPIC }, 400);
-  return { requestId: body.requestId, words, thread, ...(messageId !== undefined ? { messageId } : {}) };
+  return {
+    requestId: body.requestId,
+    words,
+    thread,
+    ...(messageId !== undefined ? { messageId } : {}),
+    ...(withBefore === true ? { withBefore: true as const } : {}),
+  };
 }
 
 /// The task of the job a press starts, named by the press and the workspace together, so a second delivery can only find this one.
@@ -486,12 +503,11 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
       await keep(how);
       return json({ ...toldOf(how), ...more }, statusOf(how));
     };
-    const [still, offNow, consented, routines, messages] = await Promise.all([
+    const [still, offNow, consented, routines] = await Promise.all([
       callerOf(request, env),
       switchedOff(flags),
       shopConsented(env, tenant),
       readRoutines(env, tenant),
-      customersMessages(env, tenant),
     ]);
     if (still instanceof Response) return still;
     if (still.role !== "owner" || still.shop !== tenant) return json({ error: "owner_only" }, 403);
@@ -508,14 +524,18 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
     if (powerState.choices.never.includes(SHOP_JOBS[kind].capability)) {
       return noPickedJob({ error: "never", status: 409, kind });
     }
+    const messages = await customersMessages(env, tenant);
     if (messages === null) return noPickedJob({ error: "chat_unavailable", status: 503, kind });
     const picked = messages.find((m) => m.id === press.messageId);
     if (!picked) return noPickedJob({ error: "message_not_found", status: 404, kind });
+    const earlier = press.withBefore ? thatFit(before, press.words) : [];
+    const maskedWhole = earlier.length > 0 ? wholeOf(earlier, press.words) : press.words;
+    const taskWords = [...maskedWhole].length > MAX_TOPIC ? [...maskedWhole].slice(0, MAX_TOPIC).join("") : maskedWhole;
     const job: WorkerJob = { kind, messageId: picked.id };
-    const customer = { customer: { name: picked.displayName ?? null, messageId: picked.id } };
+    const customer = { customer: { name: clipMaskedName(picked.displayName), messageId: picked.id } };
     const started = await startRun(
       env,
-      { tenant, member, job, startedBy: press.actor, fresh: { taskId }, asked: { words: press.words } },
+      { tenant, member, job, startedBy: press.actor, fresh: { taskId }, asked: { words: taskWords } },
       options.startMs,
     );
     if (started.ok) {
@@ -580,6 +600,7 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   const [still, offNow, consented, routines, messages] = await Promise.all([callerOf(request, env), switchedOff(flags),
     shopConsented(env, tenant), readRoutines(env, tenant), kind === "reply" ? customersMessages(env, tenant) : null]);
   if (still instanceof Response) return still;
+  if (still.role !== "owner" || still.shop !== tenant) return json({ error: "owner_only" }, 403);
   if (offNow) return noJob({ error: "feature_disabled", status: 403, feature: offNow, kind });
   if (consented === null) return noJob({ error: "chat_unavailable", status: 503, kind });
   if (!consented) return noJob({ error: "consent_required", status: 403, kind });
@@ -606,7 +627,9 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
       const choices = name !== null && chosen.found >= 2 ? customerChoicesOf(matchingCustomers(messages, name)) : [];
       return noJob(
         { unclear: "customer", found: chosen.found, ...together(withBefore) },
-        name === null ? {} : { name, ...(choices.length >= 2 ? { customers: choices } : {}) },
+        name === null
+          ? {}
+          : { name, ...(choices.length >= 2 ? { customers: choices, ...(withBefore ? { withBefore: true as const } : {}) } : {}) },
       );
     }
     const { id: messageId, displayName } = chosen.message;

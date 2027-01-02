@@ -25,6 +25,8 @@ export const API_ID = /^[A-Za-z0-9._-]{1,64}$/;
 export const PILOT_MESSAGE_ID = /^msg-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
 /** Maximum masked customer choices decoded from a same-name disambiguation answer. */
 export const MAX_CUSTOMER_CHOICES = 5;
+const MAX_CHOICE_NAME_CHARS = 64;
+const MAX_CHOICE_PREVIEW_CHARS = 80;
 /** A name the API gives a kind of work or a member of the team, as its own store checks one. */
 const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
@@ -78,6 +80,7 @@ type ChooseCustomer = {
   kind: "choose_customer";
   name: string;
   customers: CustomerChoice[];
+  withBefore?: true;
   costSatang?: number;
 };
 
@@ -149,6 +152,11 @@ export function readPress(answer: ShopAnswer, again: boolean): PressEnd {
   }
 }
 
+const clipChars = (s: string, max: number): string => {
+  const chars = [...s];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("").trimEnd()}…` : s;
+};
+
 /** Decodes 2+ bounded, unique customer disambiguation choices from an `unclear: "customer"` answer; null falls back to `talk`. */
 function decodeCustomerChoices(v: unknown): CustomerChoice[] | null {
   if (!Array.isArray(v) || v.length < 2) return null;
@@ -163,9 +171,9 @@ function decodeCustomerChoices(v: unknown): CustomerChoice[] | null {
     seen.add(item.messageId);
     out.push({
       messageId: item.messageId,
-      name: item.name,
+      name: item.name === null ? null : clipChars(item.name, MAX_CHOICE_NAME_CHARS),
       receivedAt: item.receivedAt,
-      preview: item.preview,
+      preview: clipChars(item.preview, MAX_CHOICE_PREVIEW_CHARS),
     });
   }
   return out.length >= 2 ? out : null;
@@ -181,7 +189,15 @@ function readSuccess(json: unknown): PressEnd {
     if (json.job === undefined && typeof json.unclear === "string") {
       if (json.unclear === "customer" && typeof json.name === "string" && json.name.trim() !== "") {
         const customers = decodeCustomerChoices(json.customers);
-        if (customers) return { kind: "choose_customer", name: json.name.trim(), customers, ...cost };
+        if (customers) {
+          return {
+            kind: "choose_customer",
+            name: clipChars(json.name.trim(), MAX_CHOICE_NAME_CHARS),
+            customers,
+            ...(json.withBefore === true ? { withBefore: true as const } : {}),
+            ...cost,
+          };
+        }
       }
       return { kind: "talk", read: true, ...cost };
     }
@@ -256,7 +272,7 @@ export class ChatPresses {
   /** Asks about one press of Send with `words`, for the chat `thread` (null: a new one), until its end is known or nothing more can be learned.
    *  `look` is called after every answer and every wait: it throws when the press is nobody's any more, and says whether another delivery
    *  may go. Words whose press is still open are asked about under that press's id, whatever chat they are sent in now. */
-  async ask(p: { shop: string; words: string; thread: string | null; messageId?: string; look: () => boolean }): Promise<Asked> {
+  async ask(p: { shop: string; words: string; thread: string | null; messageId?: string; withBefore?: true; look: () => boolean }): Promise<Asked> {
     const key = keyOf(p.shop, p.words, p.messageId);
     const was = this.held(p.shop, p.words, p.messageId);
     const press: Press = was ?? { id: crypto.randomUUID(), at: this.link.now() };
@@ -266,6 +282,7 @@ export class ChatPresses {
       words: p.words,
       ...(p.thread === null ? {} : { thread: p.thread }),
       ...(p.messageId === undefined ? {} : { messageId: p.messageId }),
+      ...(p.messageId !== undefined && p.withBefore === true ? { withBefore: true } : {}),
     };
     const deliver = async (again: boolean): Promise<PressEnd> => {
       const end = readPress(await this.link.write(p.shop, CHAT_JOBS_PATH, body), again);

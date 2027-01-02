@@ -228,7 +228,7 @@ export function Chat() {
           helped={helped}
           onStartClean={bot.host || offline ? undefined : () => void s.newThreadWith(bot.name, "", false)}
         />
-        {bot.name === BUDDY && !helped && !showingCache && (
+        {bot.name === BUDDY && !helped && !offline && (
           <CustomerChoiceCard shop={s.shops.current} chatKey={bot.name} />
         )}
         <Composer

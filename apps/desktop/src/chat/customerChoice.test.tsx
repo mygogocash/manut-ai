@@ -14,13 +14,14 @@ import type { CustomerChoice, OpMap, ShopRow } from "../lib/protocol";
 import { BuddyChat, CHAT_MESSAGES_PATH, type ChatLink } from "../runtime/http/chat";
 import { CHAT_JOBS_PATH, ChatPresses, readPress } from "../runtime/http/chatAsk";
 import type { ShopAnswer } from "../runtime/http/shops";
-import { OpError } from "../runtime/opError";
+import { OpError, UNCONFIRMED } from "../runtime/opError";
 import { createStore, initialState, reduce, type BridgeLike } from "../state/store";
 import { CustomerChoiceCard } from "./CustomerChoiceCard";
 import { CUSTOMER_CHOICE_COPY, customerChoiceText, type CustomerChoiceKey } from "./customerChoiceCopy";
 import {
   clearPendingCustomerChoice,
   getPendingCustomerChoice,
+  pinUnconfirmedCustomerChoice,
   setPendingCustomerChoice,
 } from "./customerChoices";
 
@@ -209,8 +210,12 @@ describe("383l CustomerChoiceCard UI and workspace isolation", () => {
     expect(options[1].textContent).not.toContain(syntheticKey);
     expect(q("customer-choice-boundary")?.textContent).toContain("still asks");
 
-    // Clicking option 0 starts picking, disables both options and Cancel via aria-disabled, and blocks double-clicks.
-    act(() => options[0].click());
+    // Same-tick double-click across Option 0, Option 1, and Cancel before React re-renders still triggers only once.
+    act(() => {
+      options[0].click();
+      options[1].click();
+      q("customer-choice-dismiss")!.click();
+    });
     expect(onPick).toHaveBeenCalledTimes(1);
     expect(onPick).toHaveBeenCalledWith(MSG_2);
     expect(options[0].getAttribute("aria-disabled")).toBe("true");
@@ -458,6 +463,139 @@ describe("383l BuddyChat + store end-to-end disambiguation flow", () => {
     await store.actions.send("Answer Ploy again", undefined, true);
     expect(getPendingCustomerChoice("pilot:shop-a", "buddy")).not.toBeNull();
     store.dispatch({ type: "shop.switched" });
+    expect(getPendingCustomerChoice("pilot:shop-a", "buddy")).toBeNull();
+  });
+
+  it("blocks concurrent picks, pins UNCONFIRMED retries to one customer, fences superseded choose_customer, and clears on chat reload", async () => {
+    let releaseFirstSend!: (res: OpMap["chat.send"]["result"]) => void;
+    let releasePick!: (res: OpMap["chat.send"]["result"]) => void;
+    let pickAttempt = 0;
+    const sentParams: Array<OpMap["chat.send"]["params"]> = [];
+    const bridge: BridgeLike = {
+      capabilities: { chatJobs: true },
+      connect: async () => undefined,
+      onAny: () => () => undefined,
+      onStatus: () => () => undefined,
+      request: async (op: string, params: unknown) => {
+        if (op === "chat.send") {
+          const p = params as OpMap["chat.send"]["params"];
+          sentParams.push(p);
+          if (p.text === "Stale message 1") {
+            return new Promise<OpMap["chat.send"]["result"]>((resolve) => {
+              releaseFirstSend = resolve;
+            });
+          }
+          if (p.text === "Newer message 2") {
+            return { input_id: "cht-1/m9" } satisfies OpMap["chat.send"]["result"];
+          }
+          if (!p.message_id) {
+            return {
+              input_id: "choose-press-2",
+              choose_customer: {
+                shop: "pilot:shop-a",
+                name: "Ploy",
+                words: p.text,
+                customers: CHOICES,
+                with_before: true,
+              },
+            } satisfies OpMap["chat.send"]["result"];
+          }
+          pickAttempt += 1;
+          if (pickAttempt === 1) {
+            throw new OpError(UNCONFIRMED, "Could not confirm whether Nam started.");
+          }
+          return new Promise<OpMap["chat.send"]["result"]>((resolve) => {
+            releasePick = resolve;
+          });
+        }
+        return {};
+      },
+    };
+
+    const store = createStore(bridge, { now: () => 1_800_000_000_000 });
+    store.dispatch({
+      type: "shops",
+      list: [{ id: "pilot:shop-a", name: "Shop A", owner: "Fronk", role: "owner" }],
+      current: "pilot:shop-a",
+      left: [],
+    });
+    store.dispatch({ type: "bots", bots: [{ name: "buddy", display_name: "Manut", status: "online", model: "", is_default: true }] as never });
+    store.dispatch({ type: "select", bot: "buddy" });
+
+    // Superseded message 1 resolving with choose_customer AFTER message 2 was sent must NOT reopen a stale card.
+    const send1 = store.actions.send("Stale message 1", undefined, true);
+    await store.actions.send("Newer message 2", undefined, true);
+    releaseFirstSend({
+      input_id: "choose-stale",
+      choose_customer: { shop: "pilot:shop-a", name: "Ploy", words: "Stale message 1", customers: CHOICES },
+    });
+    await send1;
+    expect(getPendingCustomerChoice("pilot:shop-a", "buddy")).toBeNull();
+
+    // Fresh ambiguous message sets choice with `withBefore: true`.
+    await store.actions.send("Ploy", undefined, true);
+    expect(getPendingCustomerChoice("pilot:shop-a", "buddy")?.withBefore).toBe(true);
+
+    // Attempt 1 hits UNCONFIRMED -> pins choice to MSG_2, refusing switching to MSG_1.
+    await expect(store.actions.pickCustomerChoice("buddy", MSG_2)).rejects.toMatchObject({ code: UNCONFIRMED });
+    expect(getPendingCustomerChoice("pilot:shop-a", "buddy")?.unconfirmedMessageId).toBe(MSG_2);
+    await expect(store.actions.pickCustomerChoice("buddy", MSG_1)).rejects.toMatchObject({ code: UNCONFIRMED });
+
+    // Card disables MSG_1 when pinned to MSG_2 while allowing MSG_2 retry.
+    const hostEl = document.createElement("div");
+    document.body.append(hostEl);
+    const r = createRoot(hostEl);
+    const onPickSpy = vi.fn().mockResolvedValue(undefined);
+    act(() => r.render(<CustomerChoiceCard shop="pilot:shop-a" chatKey="buddy" onPick={onPickSpy} />));
+    const opts = [...hostEl.querySelectorAll<HTMLElement>('[data-testid="customer-choice-option"]')];
+    expect(opts[0].getAttribute("aria-disabled")).toBeNull();
+    expect(opts[1].getAttribute("aria-disabled")).toBe("true");
+    act(() => opts[1].click());
+    expect(onPickSpy).not.toHaveBeenCalled();
+    act(() => r.unmount());
+    hostEl.remove();
+
+    // Concurrent overlapping pickCustomerChoice calls: second call rejects `busy` and sends nothing.
+    const beforeCount = sentParams.length;
+    const retryPick = store.actions.pickCustomerChoice("buddy", MSG_2);
+    await expect(store.actions.pickCustomerChoice("buddy", MSG_2)).rejects.toMatchObject({ code: "busy" });
+    expect(sentParams).toHaveLength(beforeCount + 1);
+    expect(sentParams.at(-1)).toMatchObject({ message_id: MSG_2, with_before: true });
+
+    releasePick({
+      input_id: "cht-1/m10",
+      given: {
+        line: {
+          id: "cht-1/m11",
+          role: "assistant",
+          text: "",
+          ts: 1_800_000_010,
+          job: { id: TASK_ID, draft: false },
+          given: { kind: "reply", member: "nam" },
+        },
+      },
+    });
+    await retryPick;
+    expect(getPendingCustomerChoice("pilot:shop-a", "buddy")).toBeNull();
+
+    // Reloading chat so the server snapshot replaces the local message id clears the stale choice.
+    await store.actions.send("Ploy reload", undefined, true);
+    const pendingNow = getPendingCustomerChoice("pilot:shop-a", "buddy");
+    expect(pendingNow).not.toBeNull();
+    pinUnconfirmedCustomerChoice("pilot:shop-a", "buddy", pendingNow!.localMsgId, MSG_2);
+    store.dispatch({
+      type: "chat.opened",
+      bot: "buddy",
+      res: {
+        session_id: "cht-reloaded",
+        messages: [{ id: "cht-reloaded/m1", role: "user", text: "Ploy reload", ts: 1_800_000_000 }],
+        running: false,
+        model: "",
+        provider: "",
+        reasoning: "",
+      },
+      now: 1_800_000_020_000,
+    });
     expect(getPendingCustomerChoice("pilot:shop-a", "buddy")).toBeNull();
   });
 });

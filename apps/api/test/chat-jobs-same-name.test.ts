@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { chatRoute } from "../src/chat";
 import { CHAT_JOBS_PATH, MAX_CHOICE_PREVIEW_CHARS, MAX_CUSTOMER_CHOICES, type CustomerChoice } from "../src/chat-jobs";
 import { routineWrite } from "../src/routine-setup";
 import {
@@ -8,6 +9,7 @@ import {
   begin,
   finish,
   inItsChat,
+  jobRead,
   kept,
   named,
   PLOY,
@@ -40,6 +42,7 @@ type SameNameBody = {
   found?: number;
   name?: string;
   customers?: CustomerChoice[];
+  withBefore?: boolean;
   job?: { kind: string; member: string; customer?: { name: string | null; messageId: string } };
   taskId?: string;
   already?: boolean;
@@ -231,7 +234,72 @@ describe("two customers with the same LINE name (item 383l)", () => {
     });
     expect(offRes.status).toBe(403);
     expect(offRes.body).toEqual({ error: "feature_disabled", feature: "chatJobs" });
+
+    // `withBefore: true` without `messageId` is refused 400 invalid_request.
+    const badWithBefore = await post(shopA.headers, { ...press(shopA, "Answer Tanaka"), withBefore: true }, provider);
+    expect(badWithBefore.status).toBe(400);
+    expect(badWithBefore.body).toEqual({ error: "invalid_request" });
+
     await untouched(shopB.shop.tenant, provider);
     expect(CHAT_JOBS_PATH).toBe("/v1/chat/jobs");
+  });
+
+  it("preserves follow-up (withBefore) context in task objective and masks displayName on explicit messageId pick", async () => {
+    const one = await askingShop();
+    await named(one.shop, PLOY, "Ploy 081-234-5678");
+    await named(one.shop, PLOY_TWO, "Ploy Studio");
+    const [msgWithPhone, msgPlain] = await write(one.shop, [
+      [PLOY, "Are you open on Sunday?"],
+      [PLOY_TWO, "What time do you close tonight?"],
+    ]);
+
+    // Turn 1: unclear reply without naming which customer -> kept in chat with unstarted reason.
+    const turn1Press = press(one, "Answer the customer that we close at 8pm");
+    const turn1Read = await post(one.headers, turn1Press, scripted({ job: "reply" }));
+    expect(turn1Read.body).toMatchObject({ unclear: "customer", found: 2 });
+    const msgRes = await chatRoute(
+      new Request("https://api.manut.test/v1/chat/messages", {
+        method: "POST",
+        headers: { ...one.headers, "content-type": "application/json" },
+        body: JSON.stringify({ text: "Answer the customer that we close at 8pm", press: turn1Press.requestId }),
+      }),
+      new URL("https://api.manut.test/v1/chat/messages"),
+      bindings,
+      async () => ({ buddyChat: true }),
+      { provider: scripted("Which customer?") },
+    );
+    expect(msgRes?.status).toBe(200);
+    const { thread } = await msgRes!.json<{ thread: { id: string } }>();
+
+    // Turn 2: follow-up naming "Ploy" matches two Ploys and returns `withBefore: true`.
+    const turn2 = await post(
+      one.headers,
+      press(one, "Ploy", thread.id),
+      scripted({ job: "reply", to: "Ploy", with_before: true }),
+    );
+    const turn2Body = turn2.body as SameNameBody;
+    expect(turn2Body).toMatchObject({
+      unclear: "customer",
+      found: 2,
+      name: "Ploy",
+      withBefore: true,
+    });
+    expect(turn2Body.customers).toHaveLength(2);
+    expect(msgPlain).not.toBe(msgWithPhone);
+
+    // Explicit pick with `withBefore: true` preserves Turn 1 + Turn 2 in task objective and masks phone in customer.name.
+    const provider = scripted({ job: "reply" });
+    const picked = await post(
+      one.headers,
+      { ...press(one, "Ploy", thread.id), messageId: msgWithPhone, withBefore: true },
+      provider,
+    );
+    expect(picked.status).toBe(200);
+    expect(provider.asked).toEqual([]);
+    const pickedBody = picked.body as SameNameBody;
+    expect(pickedBody.job?.customer?.messageId).toBe(msgWithPhone);
+    expect(pickedBody.job?.customer?.name).not.toContain("081-234-5678");
+    const doc = await jobRead(one.shop.tenant, pickedBody.taskId!);
+    expect(doc?.task.objective).toBe("Answer the customer that we close at 8pm\nPloy");
   });
 });

@@ -12,7 +12,10 @@ export interface PendingCustomerChoice {
   readonly name: string;
   readonly words: string;
   readonly customers: readonly CustomerChoice[];
+  readonly withBefore?: true;
   readonly costSatang?: number;
+  /** Pinned when an explicit pick ended UNCONFIRMED so retries stay on this customer only (never starts a second customer). */
+  readonly unconfirmedMessageId?: string;
 }
 
 const byChat = new Map<string, PendingCustomerChoice>();
@@ -39,6 +42,21 @@ export function getPendingCustomerChoice(shop: string | null, chatKey: string): 
   if (!shop) return null;
   const entry = byChat.get(chatKey);
   return entry && entry.shop === shop ? entry : null;
+}
+
+export function pinUnconfirmedCustomerChoice(
+  shop: string | null,
+  chatKey: string,
+  localMsgId: string,
+  messageId: string,
+): void {
+  if (!shop) return;
+  const entry = byChat.get(chatKey);
+  if (!entry || entry.shop !== shop || entry.localMsgId !== localMsgId) return;
+  if (!entry.customers.some((c) => c.messageId === messageId)) return;
+  if (entry.unconfirmedMessageId === messageId) return;
+  byChat.set(chatKey, { ...entry, unconfirmedMessageId: messageId });
+  notify();
 }
 
 export function clearPendingCustomerChoice(chatKey?: string): void {

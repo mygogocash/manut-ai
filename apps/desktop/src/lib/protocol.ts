@@ -170,11 +170,12 @@ export interface CustomerChoice {
 
 /** Returned by `chat.send` when the owner's reply request matched multiple customers with the same LINE name (item 383l). */
 export interface SentChooseCustomer {
-  shop?: string;
+  shop: string;
   name: string;
   customers: CustomerChoice[];
   words: string;
   thread?: string;
+  with_before?: true;
   cost_satang?: number;
 }
 
@@ -503,7 +504,7 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
    *  and only for a runtime that has `chatJobs`: never on a message an app's button writes, an answer asked for again, or another chat's
    *  words. `given`: a member has the work, and no answer in words follows, so no turn starts. */
   "chat.send": {
-    params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[]; may_give?: true; message_id?: string };
+    params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[]; may_give?: true; message_id?: string; with_before?: true };
     result: { input_id: string; given?: SentGiven; choose_customer?: SentChooseCustomer };
   };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };

@@ -181,7 +181,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           helped={helped}
           onStartClean={bot.host || bot.status === "offline" || away || offline ? undefined : () => void s.newThreadWith(bot.name, "", false)}
         />
-        {bot.name === BUDDY && talks && !helped && !offline && (
+        {bot.name === BUDDY && talks && !helped && !(bot.status === "offline" || away || offline) && (
           <CustomerChoiceCard shop={s.shops.current} chatKey={key} />
         )}
         <Composer

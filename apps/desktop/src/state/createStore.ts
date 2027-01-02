@@ -11,7 +11,12 @@ import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
 import { isUnsentError, OpError, UNCONFIRMED } from "../runtime/opError";
 import { customerChoiceText } from "../chat/customerChoiceCopy";
-import { clearPendingCustomerChoice, getPendingCustomerChoice, setPendingCustomerChoice } from "../chat/customerChoices";
+import {
+  clearPendingCustomerChoice,
+  getPendingCustomerChoice,
+  pinUnconfirmedCustomerChoice,
+  setPendingCustomerChoice,
+} from "../chat/customerChoices";
 import { workspaceNameOf } from "../runtime/workspace";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
@@ -722,6 +727,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const modelReq = new Map<string, number>();
   // Per-chat send sequence: drops older refused retry files once a newer send begins or completes in the same chat.
   const chatSendSeq = new Map<string, number>();
+  // Synchronous in-flight guard for `pickCustomerChoice` so same-tick or concurrent picks never start two reply jobs.
+  const pickingCustomerChoice = new Set<string>();
   const interrupting = new Set<string>();
   // Keyed by workspace + bot + thread (Rule 5): tracks chats the user renamed by hand and chats already auto-titled once.
   const customTitleThreads = new Set<string>();
@@ -848,6 +855,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             });
           }
         }
+      }
+    }
+    if (a.type === "chat.opened") {
+      const pending = getPendingCustomerChoice(state.shops.current, a.bot);
+      const prevSession = prev.chats[a.bot]?.sessionId;
+      const nextSession = state.chats[a.bot]?.sessionId;
+      if (
+        pending &&
+        ((prevSession && nextSession !== prevSession) ||
+          !state.chats[a.bot]?.items.some((i) => i.kind === "user" && i.id === pending.localMsgId))
+      ) {
+        clearPendingCustomerChoice(a.bot);
       }
     }
     // Track local send metadata, promote held explicit dismissals into `pendingExplicit` at handoff/steer start (when chat
@@ -1215,7 +1234,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
         const sent = await guardedSend({ ...to, text: wire, ...(p.reply_to ? { reply_to: p.reply_to } : {}), queued: true, ...files, ...giving(p.mayGive) });
-        sentOk(bot, id, sent, { gen: p.gen, sw: p.sw, shop: p.shop });
+        sentOk(bot, id, sent, { gen: p.gen, sw: p.sw, shop: p.shop, seq });
         idleLater(bot, id);
       } catch (e) {
         if (mine.rekeyed) return;
@@ -1322,7 +1341,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     key: string,
     id: string,
     { given, choose_customer }: OpMap["chat.send"]["result"],
-    scope?: { gen: number; sw: number; shop: string },
+    scope?: { gen: number; sw: number; shop: string; seq: number },
   ) => {
     const chooseCustomer = choose_customer !== undefined;
     dispatch({
@@ -1338,8 +1357,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const currentShop = state.shops.current;
       const scopeOk =
         currentShop !== null &&
-        (!choose_customer.shop || choose_customer.shop === currentShop) &&
-        (!scope || (draftGen() === scope.gen && shopSwitches === scope.sw && (!scope.shop || currentShop === scope.shop))) &&
+        choose_customer.shop === currentShop &&
+        (!scope ||
+          (draftGen() === scope.gen &&
+            shopSwitches === scope.sw &&
+            (!scope.shop || currentShop === scope.shop) &&
+            (chatSendSeq.get(key) ?? 0) === scope.seq)) &&
         !goneThreads.has(key) &&
         Boolean(state.chats[key]?.items.some((i) => i.kind === "user" && i.id === id));
       if (scopeOk) {
@@ -1350,6 +1373,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           name: choose_customer.name,
           words: choose_customer.words,
           customers: choose_customer.customers,
+          ...(choose_customer.with_before === true ? { withBefore: true as const } : {}),
           ...(choose_customer.cost_satang !== undefined ? { costSatang: choose_customer.cost_satang } : {}),
         });
       }
@@ -1376,7 +1400,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const account = verifiedExpiredScope()?.account ?? liveAccount;
     const seq = chatSendSeq.get(key) ?? 0;
     try {
-      sentOk(key, id, await guardedSend(message), { gen, sw, shop: atShop });
+      sentOk(key, id, await guardedSend(message), { gen, sw, shop: atShop, seq });
       return null;
     } catch (e) {
       // Re-hold ONLY errors explicitly proven unsent before server execution (`isUnsentError(e)`: pre-POST abort or
@@ -3714,30 +3738,55 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const shop = state.shops.current;
       const gen = draftGen();
       const sw = shopSwitches;
+      const seq = chatSendSeq.get(chatKey) ?? 0;
       const choice = getPendingCustomerChoice(shop, chatKey);
       if (!shop || !choice || !choice.customers.some((c) => c.messageId === messageId)) {
         throw new OpError("message_not_found", customerChoiceText("cc.expired"));
       }
-      const sent = await guardedSend({
-        bot: choice.bot,
-        ...(choice.session ? { session: choice.session } : {}),
-        text: choice.words,
-        may_give: true,
-        message_id: messageId,
-      });
-      if (draftGen() !== gen || shopSwitches !== sw || state.shops.current !== shop || goneThreads.has(chatKey)) {
-        if (getPendingCustomerChoice(shop, chatKey)?.localMsgId === choice.localMsgId) clearPendingCustomerChoice(chatKey);
-        return;
+      if (choice.unconfirmedMessageId !== undefined && choice.unconfirmedMessageId !== messageId) {
+        throw new OpError(UNCONFIRMED, tr("rt.chat.askUnknown"));
       }
-      if (!sent.given) throw new OpError("unavailable", customerChoiceText("cc.pickError"));
-      if (getPendingCustomerChoice(shop, chatKey)?.localMsgId === choice.localMsgId) {
-        clearPendingCustomerChoice(chatKey);
+      const lockKey = `${shop}\0${chatKey}\0${choice.localMsgId}`;
+      if (pickingCustomerChoice.has(lockKey)) {
+        throw new OpError("busy", customerChoiceText("cc.picking"));
       }
-      const given =
-        choice.costSatang !== undefined && sent.given.cost_satang === undefined
-          ? { ...sent.given, cost_satang: choice.costSatang }
-          : sent.given;
-      sentOk(chatKey, choice.localMsgId, { ...sent, given }, { gen, sw, shop });
+      pickingCustomerChoice.add(lockKey);
+      try {
+        const sent = await guardedSend({
+          bot: choice.bot,
+          ...(choice.session ? { session: choice.session } : {}),
+          text: choice.words,
+          may_give: true,
+          message_id: messageId,
+          ...(choice.withBefore === true ? { with_before: true as const } : {}),
+        });
+        if (draftGen() !== gen || shopSwitches !== sw || state.shops.current !== shop || goneThreads.has(chatKey)) {
+          if (getPendingCustomerChoice(shop, chatKey)?.localMsgId === choice.localMsgId) clearPendingCustomerChoice(chatKey);
+          return;
+        }
+        if (!sent.given) throw new OpError("unavailable", customerChoiceText("cc.pickError"));
+        if (getPendingCustomerChoice(shop, chatKey)?.localMsgId === choice.localMsgId) {
+          clearPendingCustomerChoice(chatKey);
+        }
+        const given =
+          choice.costSatang !== undefined && sent.given.cost_satang === undefined
+            ? { ...sent.given, cost_satang: choice.costSatang }
+            : sent.given;
+        sentOk(chatKey, choice.localMsgId, { ...sent, given }, { gen, sw, shop, seq });
+      } catch (err) {
+        if (
+          isBridgeError(err) &&
+          err.code === UNCONFIRMED &&
+          draftGen() === gen &&
+          shopSwitches === sw &&
+          state.shops.current === shop
+        ) {
+          pinUnconfirmedCustomerChoice(shop, chatKey, choice.localMsgId, messageId);
+        }
+        throw err;
+      } finally {
+        pickingCustomerChoice.delete(lockKey);
+      }
     },
   };
 
