@@ -21,6 +21,45 @@ describe("the chat's last answer", () => {
     expect(lastAnswerOf([])).toEqual({ id: undefined, cost: false });
     expect(lastAnswerOf([u("u1")])).toEqual({ id: undefined, cost: false });
   });
+
+  it("suppresses cost-not-reported only when this turn's activity, matching turn usage, or given-work line covers cost (383o)", () => {
+    const act = (id: string, usage?: { cost_satang?: number; input_tokens?: number; output_tokens?: number }) => ({
+      id,
+      kind: "activity",
+      turn: { ...(usage ? { usage } : {}) },
+    });
+    const given = (id: string, jobId?: string) => ({ id, kind: "given", ...(jobId ? { job: { id: jobId } } : {}) });
+
+    // Activity line in this turn already reports a price or tokens -> no "cost not reported" under the answer.
+    expect(lastAnswerOf([u("u1"), act("t1", { cost_satang: 3 }), a("a1")])).toEqual({ id: "a1", cost: false });
+    expect(lastAnswerOf([u("u1"), act("t1", { input_tokens: 900, output_tokens: 100 }), a("a1")])).toEqual({ id: "a1", cost: false });
+    // Activity line with NO reported usage still reports missing cost.
+    expect(lastAnswerOf([u("u1"), act("t1"), a("a1")])).toEqual({ id: "a1", cost: true });
+    // Earlier turn reported usage, but the newest turn did NOT -> newest answer still reports missing cost even with stale lastTurn.
+    expect(
+      lastAnswerOf([u("u1"), act("t1", { cost_satang: 5 }), a("a1"), u("u2"), a("a2")], {
+        lastTurn: { id: "t1", usage: { cost_satang: 5 } },
+      }),
+    ).toEqual({ id: "a2", cost: true });
+    // Matching lastTurn covers an answer with no separate activity usage when no newer turn is running.
+    expect(lastAnswerOf([u("u1"), a("a1")], { lastTurn: { id: "t1", usage: { cost_satang: 4 } } })).toEqual({ id: "a1", cost: false });
+    expect(
+      lastAnswerOf([u("u1"), a("a1")], { lastTurn: { id: "t1", usage: { cost_satang: 4 } }, hasRunningTurn: true }),
+    ).toEqual({ id: "a1", cost: true });
+    // Given-work line in the SAME turn suppresses "cost not reported", but a given-work line in a LATER turn never hides Turn 1's missing cost.
+    expect(lastAnswerOf([u("u1"), given("g1"), a("a1")])).toEqual({ id: "a1", cost: false });
+    expect(lastAnswerOf([u("u1"), a("a1"), given("g1")])).toEqual({ id: "a1", cost: false });
+    expect(lastAnswerOf([u("u1"), a("a1"), u("u2"), given("g2")])).toEqual({ id: "a1", cost: true });
+    // Assistant bubble linked to a job whose given-work line already exists suppresses "cost not reported"; unrelated job does not.
+    expect(lastAnswerOf([u("u1"), given("g1", "j1"), u("u2"), { id: "a2", kind: "assistant", job: { id: "j1" } }])).toEqual({
+      id: "a2",
+      cost: false,
+    });
+    expect(lastAnswerOf([u("u1"), given("g1", "j1"), u("u2"), { id: "a2", kind: "assistant", job: { id: "j2" } }])).toEqual({
+      id: "a2",
+      cost: true,
+    });
+  });
 });
 
 /** Runs the watch through states of [chat, last answer, running] from a chat opened on `open`, returning what each said. */
