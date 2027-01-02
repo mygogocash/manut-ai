@@ -8,7 +8,7 @@
 // Home shows only what the store already holds. The box is the chat's own (HomeBox.tsx, item 248), so it adds files and
 // names the model as a chat's does. The side menu has the ways to the other pages and the workspace's name; a person who helps
 // still reads whose shop they are in, under the greeting.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Banner, EmptyState } from "@manut/ui-kit";
 import "./home.css";
 import "./menuPages.css";
@@ -21,9 +21,10 @@ import { HomeBox } from "./HomeBox";
 import { HomeNotifyPrompt } from "../settings/NotifyStatus";
 import { t } from "../i18n";
 import type { Bot, ShopRow } from "../lib/protocol";
+import { ownOf } from "../lib/safeKey";
 import { helpedShop } from "../lib/shops";
 import { memberName } from "../lib/lead";
-import { getStore, selectSidebarBots, useStore, viewedShopName, type Refusal } from "../state/store";
+import { chatTarget, getStore, selectSidebarBots, useStore, viewedShopName, type Refusal } from "../state/store";
 import { useNow } from "../elsewhere/useNow";
 import { useConnection } from "../app/connection";
 import { rememberHomeFocus } from "./homeFocus";
@@ -35,6 +36,8 @@ import { can } from "../runtime";
 import { setActiveCharacterId, useActiveCharacter, useCharacters } from "../runtime/characters";
 import { useMacKit } from "./macKit";
 import { useJobList } from "./jobList";
+import { getJobSourceTarget } from "../canvas/planState";
+import { jobSourcesFromChats } from "./tasksProjection";
 import { RecentWorkList, recentRows, type RecentRow } from "./RecentWork";
 import { StarterCards, type Starters } from "./StarterCards";
 import { greeting } from "./greeting";
@@ -259,6 +262,35 @@ export function HomePage() {
 
   const nameOf = (bot: string) => memberName(s.bots, bot);
   const currentShopId = s.shops.current ?? "local";
+  const jobSources = useMemo(
+    () => (!helped && s.shops.switching === null ? jobSourcesFromChats(s.chats) : {}),
+    [helped, s.shops.switching, s.chats],
+  );
+  const openRecentJob = (id: string) => {
+    if (!helped && s.shops.switching === null) {
+      const fromChat = ownOf(jobSources, id);
+      const fromPlan = !fromChat ? getJobSourceTarget(currentShopId, id) : null;
+      const target = fromChat ?? (fromPlan && !fromPlan.sourceDeleted ? fromPlan.source : null);
+      if (target) {
+        const parsed = chatTarget(target.chatKey);
+        const threadId = target.threadId ?? parsed.session;
+        if (threadId) {
+          const exists =
+            s.bots.some((b) => b.name === parsed.bot) &&
+            (s.threads[parsed.bot] ?? []).some((r) => r.thread === threadId) &&
+            !s.hiddenThreads?.[target.chatKey];
+          if (exists) {
+            void s.openThread(parsed.bot, threadId);
+            return;
+          }
+        } else if (s.bots.some((b) => b.name === parsed.bot)) {
+          void s.selectBot(parsed.bot);
+          return;
+        }
+      }
+    }
+    s.openJob(id);
+  };
 
   return (
     <HomeView
@@ -351,7 +383,7 @@ export function HomePage() {
         ) : undefined
       }
       helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
-      recent={recentRows(recent, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}
+      recent={recentRows(recent, { nameOf, nowMs: now, open: openRecentJob })}
       onSeeHistory={() => {
         rememberHomeFocus(currentShopId, "home-see-history");
         s.openPage("history");

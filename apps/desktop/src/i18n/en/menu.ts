@@ -37,6 +37,7 @@ export const menu = {
   "menu.chatsLoading": "Loading your chats",
   "menu.recents": "Recents",
   "menu.noChats": "No chats yet. New chat starts one.",
+  "menu.noChatsHelper": "No chats here. Only the workspace owner can start chats with Manut.",
   "menu.moreChats": "More chats",
   "menu.showMore": "Show {n} more",
   // the team as rows (item 381a): what waits and what went wrong are whole lines, so each language keeps its own order of words; Now is

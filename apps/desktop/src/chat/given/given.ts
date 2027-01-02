@@ -75,6 +75,10 @@ export function givenNow(o: { line: Line; row: JobRow | undefined; unseen: boole
   // The runtime lists a job under Manut until a run of it has begun, and Manut does none of the work itself.
   const begun = row !== undefined && row.bot !== BUDDY;
   const none = { who: begun ? row.bot : line.member, since: null, took: null, stops: false, mark: null };
+  // A job whose finished runs older than 30 days were pruned on the service (item 383h): show plain status copy with no clock or Stop.
+  if (row?.historyPruned) {
+    return { ...none, say: "given.pruned", dot: null, face: null, way: null };
+  }
   if (!row || moves(row.stage)) {
     if (row ? row.older : !isNew(line, o.nowMs)) return null;
     const way = row ? "watch" : null;
@@ -95,6 +99,7 @@ export function givenNow(o: { line: Line; row: JobRow | undefined; unseen: boole
  *  read of the list failed: the line then says that the work cannot be seen, which only another read takes back, however long it goes on. */
 export function worthReading(line: Line, row: JobRow | undefined, failed: boolean, nowMs: number): boolean {
   if (!row) return isNew(line, nowMs);
+  if (row.historyPruned) return false;
   return !row.older && moves(row.stage) && (failed || nowMs - row.at * 1000 < WATCHED_MS);
 }
 

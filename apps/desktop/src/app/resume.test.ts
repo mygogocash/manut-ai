@@ -674,4 +674,41 @@ describe("a chat of its own across a restart (item 383c4e)", () => {
     expect(gone.thread).toBeUndefined();
     expect(gone.drafts).toEqual({});
   });
+
+  it("round-trips per-chat characters and drops malformed, unsafe, or unlinked prepared entries (item 383m)", () => {
+    const snap = buildResume(
+      input({
+        chatCharacters: {
+          "shop-a": {
+            "fold:buddy:cht-1": "ch-sales123",
+            "fold:buddy:cht-2": null,
+            "fold:buddy:chat-new-dead-1": "ch-sales123",
+            "buddy": "ch-sales123",
+            "fold:buddy:cht-bad": "not a valid id!",
+          },
+          "shop-b": {
+            "fold:buddy:cht-9": "ch-books456",
+          },
+        },
+      }),
+      T,
+    );
+    expect(snap.chatCharacters).toEqual({
+      "shop-a": {
+        "fold:buddy:cht-1": "ch-sales123",
+        "fold:buddy:cht-2": null,
+      },
+      "shop-b": {
+        "fold:buddy:cht-9": "ch-books456",
+      },
+    });
+    expect(parseResume(JSON.stringify(snap))).toEqual(snap);
+    expect(forBots(snap, ["kami"]).chatCharacters).toEqual(snap.chatCharacters);
+
+    // Older snapshots without chatCharacters keep the field absent.
+    const { chatCharacters: _old, ...older } = snap;
+    const parsedOld = parseResume(JSON.stringify(older))!;
+    expect(parsedOld.chatCharacters).toBeUndefined();
+    expect("chatCharacters" in parsedOld).toBe(false);
+  });
 });

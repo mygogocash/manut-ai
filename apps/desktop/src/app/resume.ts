@@ -5,6 +5,7 @@
 // and each other workspace's kept apart, item 361), and the SESSIONS list (agent,
 // folder, account, view, the agent's own conversation id, whether it was running, and the last messages of its
 // chat, which manut draws itself). These functions are pure; resumeBoot.ts reads, writes and applies them.
+import { isCharacterId } from "@manut/character-agents";
 import type { PanelTabId, Ui } from "../state/store";
 import { continues, isAgentId, type AgentId } from "../sessions/agents";
 import { isLinkId } from "../sessions/termLink";
@@ -14,6 +15,7 @@ import { isObj } from "../lib/guards";
 import { isSafeKey } from "../lib/safeKey";
 import { boundWords, cutDraft, isShopId, MAX_OTHER_DRAFTS } from "./draftCut";
 import type { KeptBoxes } from "./drafts";
+import { isPreparedThreadId } from "./durableThreads";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
 import { isDaemonId } from "../sessions/term/daemon";
 import { isWorkflowLevel, type WorkflowLevel } from "../workflows/level";
@@ -158,6 +160,8 @@ interface SavedLane {
   sparseError?: string;
 }
 
+export type SavedChatCharacters = Record<string, Record<string, string | null>>;
+
 export interface ResumeSnap {
   v: typeof RESUME_VERSION;
   /** ms since epoch */
@@ -190,6 +194,9 @@ export interface ResumeSnap {
    *  was not open when the app closed is there when it opens. At most `MAX_OTHER_DRAFTS` drafts. Absent when there are none, and in older
    *  snapshots. */
   others?: Record<string, KeptBoxes>;
+  /** Selected custom character per own chat (`fold:<bot>:<thread>` -> characterId or null for default Manut), keyed by workspace id
+   *  so reopening or restarting keeps that character (item 383m). Absent when empty and in older snapshots. */
+  chatCharacters?: SavedChatCharacters;
   sessions: SavedSession[];
 }
 
@@ -255,9 +262,45 @@ function othersOf(v: unknown): Record<string, KeptBoxes> | undefined {
 }
 const str = (v: unknown, max = 4096): string | undefined => (typeof v === "string" && v && v.length <= max ? v : undefined);
 const THREAD_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+const MAX_CHAT_CHARACTER_SHOPS = 20;
+const MAX_CHAT_CHARACTERS_PER_SHOP = 200;
 /** A chat thread id kept in the snapshot, or undefined when empty, over-long, unsafe as an object key, or multi-line. */
 const threadIdOf = (v: unknown): string | undefined =>
   typeof v === "string" && v.length > 0 && v.length <= 200 && isSafeKey(v) && !THREAD_REFUSED.test(v) ? v : undefined;
+/** Whether `k` is a durable own-chat key (`fold:<bot>:<thread>`) safe for persistence in `chatCharacters`. */
+const isDurableOwnChatKey = (k: string): boolean => {
+  if (!isSafeKey(k) || !k.startsWith("fold:")) return false;
+  const colon = k.indexOf(":", 5);
+  if (colon <= 5 || colon >= k.length - 1) return false;
+  const bot = k.slice(5, colon);
+  const thread = k.slice(colon + 1);
+  return isSafeKey(bot) && !bot.includes("\0") && !!threadIdOf(thread) && !isPreparedThreadId(thread);
+};
+/** Validated per-chat character bindings by workspace id, bounded and stripped of unlinked prepared ids and unsafe keys (item 383m). */
+function chatCharactersOf(v: unknown): SavedChatCharacters | undefined {
+  if (!isObj(v)) return undefined;
+  const out: SavedChatCharacters = {};
+  let shops = 0;
+  for (const [rawShop, rawMap] of Object.entries(v)) {
+    if (shops >= MAX_CHAT_CHARACTER_SHOPS) break;
+    const shop = shopIdOf(rawShop);
+    if (!shop || !isObj(rawMap)) continue;
+    const entries: Record<string, string | null> = {};
+    let count = 0;
+    for (const [chatKey, charId] of Object.entries(rawMap)) {
+      if (count >= MAX_CHAT_CHARACTERS_PER_SHOP) break;
+      if (!isDurableOwnChatKey(chatKey)) continue;
+      if (charId !== null && !isCharacterId(charId)) continue;
+      entries[chatKey] = charId;
+      count += 1;
+    }
+    if (count > 0) {
+      out[shop] = entries;
+      shops += 1;
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 /** Whether a draft key is an own-chat key (`fold:<bot>:<thread>`) belonging to a listed member in `bots`. */
 const ownChatDraftFor = (k: string, bots: readonly string[]): boolean => {
   if (!k.startsWith("fold:")) return false;
@@ -391,6 +434,7 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   const leftOut = shortOf(v.leftOut, drafts);
   const shop = shopIdOf(v.shop);
   const others = othersOf(v.others);
+  const chatCharacters = chatCharactersOf(v.chatCharacters);
   // A snapshot whose sessions the core holds (item 218) names the session shown without listing it: the store reads the view from
   // here alone, and the core's list was saved with it in the same write.
   const inCore = v.sessionsIn === SESSIONS_IN_CORE && sessions.length === 0;
@@ -414,6 +458,7 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
     ...withUnsent(wordsOf(v.unsent, () => true)),
     ...(shop ? { shop } : {}),
     ...(others ? { others } : {}),
+    ...(chatCharacters ? { chatCharacters } : {}),
     sessions: sessions.map((s, n) => (n < MAX_CHATS ? s : withoutMessages(s))),
   };
 }
@@ -502,6 +547,8 @@ export interface ResumeInput {
   /** What the other workspaces keep in their boxes (drafts.ts `otherDrafts`). The open workspace's members are the only ones whose team is
    *  known, so these are kept as they are, and a member that has left is left out when that workspace is open and the snapshot is built. */
   others?: Record<string, KeptBoxes>;
+  /** Selected character per own chat by workspace id (`characters.ts` `exportAllChatCharacters`), canonicalized to durable thread ids. */
+  chatCharacters?: SavedChatCharacters;
   sessions: Omit<SavedSession, "messages">[];
   /** A session chat's messages by session id. */
   messages: (id: string) => SavedMsg[] | undefined;
@@ -524,6 +571,7 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
   const leftOut = shortOf(i.leftOut, drafts);
   const shop = shopIdOf(i.shop);
   const others = othersOf(i.others);
+  const chatCharacters = chatCharactersOf(i.chatCharacters);
   // Settings and the other menu pages are places you pass through: a restart opens the chat (or session) behind
   // them. Home is where the app starts, so a restart that left it open comes back to it.
   const view = session ? "session" : i.view === "home" ? "home" : "chat";
@@ -544,6 +592,7 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
     ...withUnsent(wordsOf(i.unsent, keep)),
     ...(shop ? { shop } : {}),
     ...(others ? { others } : {}),
+    ...(chatCharacters ? { chatCharacters } : {}),
     sessions,
   };
 }

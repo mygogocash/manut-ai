@@ -3,6 +3,7 @@
 // out of store.ts (item 125d); the reducer and the steer queue read them, and the store re-exports what it
 // exported before.
 import type { Away, ClarifyAnswers, EventOf, ChatOpenResult, Msg, ReplyRef, SubagentState, TurnUsage } from "../lib/protocol";
+import { maskSecrets } from "../lib/secrets";
 import { UNKEPT_LINE } from "../threads/types";
 import type { Turn, SubagentRow, MessageItem, GivenItem, ActivityItem, ApprovalItem, ChatItem, Chat, ReplyChip, AppState } from "./types";
 import { WORKING } from "./activity";
@@ -310,8 +311,9 @@ function matchLocalTwins<T extends { role?: string; kind?: string; id: string; t
   }
 
   for (const [sent, groupLocals] of groups) {
+    const masked = maskSecrets(sent);
     const candidates = server.filter(
-      (s) => (s.role === "user" || s.kind === "user") && !claimed.has(s.id) && s.text === sent,
+      (s) => (s.role === "user" || s.kind === "user") && !claimed.has(s.id) && (s.text === sent || s.text === masked),
     );
     if (candidates.length === 0) continue;
 

@@ -3,11 +3,12 @@ import { beginMachineInput, clearMachineInputs, inputKey, machineUpdateHeld } fr
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
 import { changes } from "../lib/changes";
-import { memberName } from "../lib/lead";
+import { BUDDY, memberName } from "../lib/lead";
 import { errText } from "../lib/errText";
 import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
+import { deleteChatCharacter, getActiveCharacterId, rekeyChatCharacter, setChatCharacterId } from "../runtime/characters";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
 import { isUnsentError, UNCONFIRMED } from "../runtime/opError";
 import { workspaceNameOf } from "../runtime/workspace";
@@ -1809,6 +1810,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         reholdActiveDrain(entry.key);
         for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
         moveDraft(entry.key, nextKey, state.shops.current ?? undefined, { foldUnsent: true });
+        if (state.shops.current) rekeyChatCharacter(state.shops.current, entry.key, nextKey);
         dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: durable });
         const prior = priorRows.get(entry.bot)?.get(durable) ?? priorRows.get(entry.bot)?.get(entry.session);
         threadsToOpen.push({ bot: entry.bot, session: durable, ...(prior ? { prior } : {}) });
@@ -1838,6 +1840,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           reholdActiveDrain(entry.key);
           for (const [, p] of held) if (p.bot === entry.key) p.bot = nextKey;
           moveDraft(entry.key, nextKey, shop, { foldUnsent: true });
+          if (shop) rekeyChatCharacter(shop, entry.key, nextKey);
           dispatch({ type: "chat.rekey", from: entry.key, to: nextKey, bot: entry.bot, fromThread: entry.session, toThread: row.thread });
           dispatch({
             type: "chat.opened",
@@ -2244,6 +2247,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  `actions` with its scope, as the store calls itself; a scope is looked at before the request too, since a caller may have waited. */
   const makeThread = async (bot: string, away = false, title?: string, scope?: SendScope): Promise<string | null> => {
     scope?.look();
+    const charShop = state.shops.current ?? shopOf();
+    const activeChar = charShop ? getActiveCharacterId(charShop) : null;
+    const isDefaultBot = bot === BUDDY || state.bots.some((b) => b.name === bot && b.is_default);
     let made: ThreadOps["thread.create"]["result"];
     try {
       const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
@@ -2259,6 +2265,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const { model, provider, reasoning, ...row } = made;
       dispatch({ type: "thread.upsert", bot, row: { ...row, last: now() / 1000 } });
       const ck = threadRoute(bot, row.thread);
+      if (charShop && isDefaultBot) {
+        setChatCharacterId(charShop, ck, activeChar);
+      }
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning }, now: now() });
       if (!away) dispatch({ type: "ui.thread", bot, thread: row.thread });
       return row.thread;
@@ -2347,6 +2356,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             goneThreads.add(key);
             for (const [id, p] of held) if (p.bot === key) held.delete(id);
             notifyThreadGone(tev.bot, tev.thread);
+            const removedShop = state.shops.current ?? shopOf();
+            if (removedShop) deleteChatCharacter(removedShop, key);
             dispatch({ type: "thread.gone", bot: tev.bot, thread: tev.thread });
           } else if (tev.event === "thread.renamed") {
             if (tev.error) customTitleThreads.delete(titleScopeKey(shopOf(), tev.bot, tev.thread));
@@ -3632,6 +3643,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         throw e;
       }
       setChatRoute(key, null);
+      if (shop) deleteChatCharacter(shop, key);
       dispatch({ type: "thread.gone", bot, thread });
     },
     async renameThread(bot, thread, title) {

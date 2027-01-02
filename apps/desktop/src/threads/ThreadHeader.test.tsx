@@ -12,7 +12,7 @@ import type { Bot, ModelOptions } from "../lib/protocol";
 import { activeSpecialistOrigin, clearAllSpecialistPaths, returnToSource } from "../pages/specialistPath";
 import * as runtime from "../runtime";
 import type { RuntimeKind } from "../runtime/adapter";
-import { clearCharactersCache, draftFromPreset, saveCharacter, setActiveCharacterId } from "../runtime/characters";
+import { clearCharactersCache, draftFromPreset, saveCharacter, setActiveCharacterId, setChatCharacterId } from "../runtime/characters";
 import { getRowMarks, resetRowMarks, threadRowKey } from "../sidebar/rows";
 import { getStore, setChatRoute } from "../state/store";
 import { chatParticipants, MAX_HEADER_FACES } from "./faces";
@@ -321,5 +321,73 @@ describe("chat header layout, faces and menu (item 383c4d)", () => {
       ["ton", false, "j4"],
     ]);
     expect(res.overflow.map((p) => [p.id, p.owner, p.jobId])).toEqual([["kit", false, "j5"]]);
+  });
+
+  it("shows each own chat's bound character independently of the workspace active character (item 383m)", async () => {
+    const mali = await saveCharacter(SHOP, { ...draftFromPreset("sales_closer"), name: "Mali" });
+    const fah = await saveCharacter(SHOP, { ...draftFromPreset("bookkeeper"), name: "Fah" });
+    if (!mali.ok || !fah.ok) throw new Error("save failed");
+
+    const chatA = "cht-char-a";
+    const chatB = "cht-char-b";
+    const chatManut = "cht-char-manut";
+    setChatCharacterId(SHOP, threadKey("buddy", chatA), mali.character.id);
+    setChatCharacterId(SHOP, threadKey("buddy", chatB), fah.character.id);
+    setChatCharacterId(SHOP, threadKey("buddy", chatManut), null);
+    // Reset active character (as after a restart) and verify each chat keeps its own pill.
+    setActiveCharacterId(SHOP, null);
+
+    try {
+      store.dispatch({ type: "conn", status: "open" });
+      store.dispatch({ type: "bots", bots: [MANUT, NAM, PIM, TON, KIT] });
+      store.dispatch({ type: "shops", list: [{ id: SHOP, name: "Ban Khanom", owner: "Fon", role: "owner" }], current: SHOP, left: [] });
+      for (const [id, title] of [
+        [chatA, "Chat with Mali"],
+        [chatB, "Chat with Fah"],
+        [chatManut, "Chat with Manut"],
+      ] as const) {
+        store.dispatch({
+          type: "thread.upsert",
+          bot: "buddy",
+          row: { thread: id, title, cwd: "", started_at: 1, running: false, needs: false, message_count: 2, kind: "chat" },
+        });
+      }
+
+      await act(async () => {
+        store.dispatch({ type: "ui.thread", bot: "buddy", thread: chatA });
+        root.render(<ThreadChat bot={MANUT} thread={chatA} />);
+      });
+      expect(at("head-char-badge")?.textContent).toBe("Mali");
+
+      // Switching workspace active character to Fah must not change chatA or chatManut.
+      await act(async () => setActiveCharacterId(SHOP, fah.character.id));
+      expect(at("head-char-badge")?.textContent).toBe("Mali");
+
+      await act(async () => {
+        store.dispatch({ type: "ui.thread", bot: "buddy", thread: chatB });
+        root.render(<ThreadChat bot={MANUT} thread={chatB} />);
+      });
+      expect(at("head-char-badge")?.textContent).toBe("Fah");
+
+      await act(async () => {
+        store.dispatch({ type: "ui.thread", bot: "buddy", thread: chatManut });
+        root.render(<ThreadChat bot={MANUT} thread={chatManut} />);
+      });
+      expect(at("head-char-badge")).toBeNull();
+
+      // Reopening chatA after switching away keeps Mali.
+      await act(async () => {
+        store.dispatch({ type: "ui.thread", bot: "buddy", thread: chatA });
+        root.render(<ThreadChat bot={MANUT} thread={chatA} />);
+      });
+      expect(at("head-char-badge")?.textContent).toBe("Mali");
+    } finally {
+      await act(async () => {
+        for (const id of [chatA, chatB, chatManut]) {
+          store.dispatch({ type: "chat.forget", bot: threadKey("buddy", id) });
+          store.dispatch({ type: "thread.gone", bot: "buddy", thread: id });
+        }
+      });
+    }
   });
 });

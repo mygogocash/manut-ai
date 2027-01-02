@@ -39,6 +39,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.chatsLoading": "チャットを読み込んでいます",
   "menu.recents": "最近のチャット",
   "menu.noChats": "チャットはまだありません。「新しいチャット」で始められます。",
+  "menu.noChatsHelper": "ここにはまだチャットがありません。Manut とのチャットはワークスペースのオーナーのみ開始できます。",
   "menu.moreChats": "ほかのチャット",
   "menu.showMore": "さらに {n} 件表示",
   // the team as rows (item 381a): what waits and what went wrong are whole lines, so each language keeps its own order of words; Now is

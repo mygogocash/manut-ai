@@ -1016,6 +1016,53 @@ describe("words that may be a request for the team (item 383c3c)", () => {
     }
   });
 
+  it("keeps each own chat's characterId and may_give routing independent of the workspace active character (item 383m)", async () => {
+    const { clearCharactersCache, draftFromPreset, loadAllChatCharacters, saveCharacter, setActiveCharacterId, setChatCharacterId } = await import("../characters");
+    clearCharactersCache();
+    try {
+      const { api, req } = await asking(() => ({ unclear: "none" }));
+      const mali = await saveCharacter(SHOP_A.id, { ...draftFromPreset("sales_closer"), name: "Mali" });
+      const fah = await saveCharacter(SHOP_A.id, { ...draftFromPreset("bookkeeper"), name: "Fah" });
+      if (!mali.ok || !fah.ok) throw new Error("save failed");
+
+      const chatMali = await req("thread.create", { bot: "buddy", key: "k-char-mali" });
+      const chatManut = await req("thread.create", { bot: "buddy", key: "k-char-manut" });
+      setChatCharacterId(SHOP_A.id, `fold:buddy:${chatMali.thread}`, mali.character.id);
+      setChatCharacterId(SHOP_A.id, `fold:buddy:${chatManut.thread}`, null);
+
+      // Even with active character reset to null (as after a restart), chatMali sends characterId and skips team routing.
+      setActiveCharacterId(SHOP_A.id, null);
+      await req("chat.send", { bot: "buddy", session: chatMali.thread, text: ASK, may_give: true });
+      expect(presses(api)).toEqual([]);
+      expect(posts(api)[0]).toEqual([OWNER_A, { text: ASK, characterId: mali.character.id }]);
+
+      // Even with active character switched to Fah, chatManut omits characterId and still routes team requests.
+      setActiveCharacterId(SHOP_A.id, fah.character.id);
+      await req("chat.send", { bot: "buddy", session: chatManut.thread, text: ASK, may_give: true });
+      expect(presses(api)).toHaveLength(1);
+      expect(posts(api)[1]).toEqual([OWNER_A, { text: ASK, press: presses(api)[0][1].requestId }]);
+
+      // A new conversation created from Manut's main chat binds that character so reopening it later keeps Fah.
+      await req("chat.open", { bot: "buddy" });
+      await req("chat.send", { bot: "buddy", text: "Close the books" });
+      const mainCreatedId = chatId(3);
+      setActiveCharacterId(SHOP_A.id, null);
+      await req("thread.open", { bot: "buddy", thread: mainCreatedId });
+      await req("chat.send", { bot: "buddy", session: mainCreatedId, text: "Check receipts too" });
+      expect(posts(api)[3]).toEqual([OWNER_A, { thread: mainCreatedId, text: "Check receipts too", characterId: fah.character.id }]);
+
+      // When a restored characterId cannot be resolved to a loaded profile (e.g. non-Tauri browser reload or failed disk read),
+      // wire payload and may_give routing fail closed to Manut so they always match CharacterPill.
+      clearCharactersCache();
+      loadAllChatCharacters({ [SHOP_A.id]: { [`fold:buddy:${mainCreatedId}`]: fah.character.id } });
+      await req("chat.send", { bot: "buddy", session: mainCreatedId, text: ASK, may_give: true });
+      expect(presses(api)).toHaveLength(2);
+      expect(posts(api)[4]).toEqual([OWNER_A, { thread: mainCreatedId, text: ASK, press: presses(api)[1][1].requestId }]);
+    } finally {
+      clearCharactersCache();
+    }
+  });
+
   it("leave Manut's own note out of the request, and carry it with the message", async () => {
     const { api, req } = await asking(() => ({ unclear: "none" }));
     const note = buddyNote([{ n: 1, title: "Yesterday" }], BUDDY_GRAMMAR);
@@ -2276,5 +2323,201 @@ describe("a text file to Manut (item 238d)", () => {
     const mine = store.getState().chats.buddy.items.find((i) => i.kind === "user") as { text: string; files?: { name: string }[] };
     expect(mine.text).toBe("How much rice is left?");
     expect(mine.files?.map((f) => f.name)).toEqual(["stock.txt"]);
+  });
+});
+
+describe("looking for a message whose answer was lost before saying it is not known (item 383j)", () => {
+  it("recovers calmly from the reloaded existing chat when Wi-Fi drops after the server saved the exchange, with zero duplicate POSTs", async () => {
+    const { api, shops, req, events } = await opened();
+    const created = await req("thread.create", { bot: "buddy", key: "k-wifi-1" });
+    await req("chat.send", { bot: "buddy", session: created.thread, text: "First question" });
+    const thread = shops.chat[SHOP_A.id][0];
+    await req("thread.open", { bot: "buddy", thread: created.thread });
+    events.length = 0;
+
+    // Simulate the server saving the second exchange right before Wi-Fi drops the POST response.
+    api.on("POST", CHAT_MESSAGES_PATH, () => {
+      thread.messages.push(
+        { id: "msg-saved-2", from: "owner", text: "Second question", at: new Date(NOW + 1_000).toISOString() },
+        { id: "ans-saved-2", from: "buddy", text: "Saved answer after drop", at: new Date(NOW + 2_000).toISOString() },
+      );
+      thread.updatedAt = new Date(NOW + 2_000).toISOString();
+      return "offline";
+    });
+
+    const result = await req("chat.send", { bot: "buddy", session: created.thread, text: "Second question" });
+    expect(result).toEqual({ input_id: `${thread.id}/msg-saved-2` });
+    expect(posts(api)).toHaveLength(2); // 1 initial + 1 dropped (zero duplicate resends)
+    expect(turn(events)).toEqual([
+      expect.objectContaining({ event: "turn.start", bot: "buddy", session: created.thread }),
+      expect.objectContaining({ event: "message", bot: "buddy", session: created.thread, id: `${thread.id}/ans-saved-2`, text: "Saved answer after drop" }),
+      expect.objectContaining({ event: "turn.end", bot: "buddy", session: created.thread, outcome: "done" }),
+    ]);
+  });
+
+  it("recovers calmly for a brand-new chat when a 502 drops after the server created the thread", async () => {
+    const { api, shops, req, events } = await opened();
+    await req("thread.list", { bot: "buddy" });
+    const created = await req("thread.create", { bot: "buddy", key: "k-wifi-new" });
+    events.length = 0;
+
+    api.on("POST", CHAT_MESSAGES_PATH, () => {
+      const id = chatId(99);
+      const iso = new Date(NOW + 500).toISOString();
+      shops.seedChat(SHOP_A.id, {
+        id,
+        title: "Fresh question",
+        createdAt: iso,
+        updatedAt: iso,
+        messages: [
+          { id: "msg-new-1", from: "owner", text: "Fresh question", at: iso },
+          { id: "ans-new-1", from: "buddy", text: "Recovered new chat answer", at: new Date(NOW + 1_000).toISOString() },
+        ],
+      });
+      return { status: 502, text: "<html>bad gateway</html>" };
+    });
+
+    const result = await req("chat.send", { bot: "buddy", session: created.thread, text: "Fresh question" });
+    expect(result).toEqual({ input_id: `${chatId(99)}/msg-new-1` });
+    expect(posts(api)).toHaveLength(1);
+    expect(turn(events)).toEqual([
+      expect.objectContaining({ event: "turn.start", bot: "buddy", session: created.thread }),
+      expect.objectContaining({ event: "message", bot: "buddy", session: created.thread, id: `${chatId(99)}/ans-new-1`, text: "Recovered new chat answer" }),
+      expect.objectContaining({ event: "turn.end", bot: "buddy", session: created.thread, outcome: "done" }),
+      expect.objectContaining({ event: "thread.added", bot: "buddy", session: created.thread, thread: created.thread }),
+    ]);
+  });
+
+  it("fails closed for brand-new chat recovery before threads are listed, on ambiguous matches, and on media sends", async () => {
+    // 1. Before thread.list has populated beforeThreads, brand-new recovery fails closed to UNCONFIRMED.
+    {
+      const { api, shops, req } = await opened();
+      const created = await req("thread.create", { bot: "buddy", key: "k-wifi-unlisted" });
+      api.on("POST", CHAT_MESSAGES_PATH, () => {
+        const iso = new Date(NOW + 500).toISOString();
+        shops.seedChat(SHOP_A.id, {
+          id: chatId(70),
+          title: "Hi",
+          createdAt: iso,
+          updatedAt: iso,
+          messages: [
+            { id: "m-70", from: "owner", text: "Hi", at: iso },
+            { id: "a-70", from: "buddy", text: "Hello", at: new Date(NOW + 1_000).toISOString() },
+          ],
+        });
+        return "offline";
+      });
+      expect(await refusal(req("chat.send", { bot: "buddy", session: created.thread, text: "Hi" }))).toEqual({
+        code: "unconfirmed",
+        message: t("rt.chat.noReply"),
+      });
+    }
+
+    // 2. When two brand-new threads match the same text, recovery fails closed rather than guessing.
+    {
+      const { api, shops, req } = await opened();
+      await req("thread.list", { bot: "buddy" });
+      const created = await req("thread.create", { bot: "buddy", key: "k-wifi-ambig" });
+      api.on("POST", CHAT_MESSAGES_PATH, () => {
+        const iso = new Date(NOW + 500).toISOString();
+        for (const n of [71, 72]) {
+          shops.seedChat(SHOP_A.id, {
+            id: chatId(n),
+            title: "Hi",
+            createdAt: iso,
+            updatedAt: iso,
+            messages: [
+              { id: `m-${n}`, from: "owner", text: "Hi", at: iso },
+              { id: `a-${n}`, from: "buddy", text: `Reply ${n}`, at: new Date(NOW + 1_000).toISOString() },
+            ],
+          });
+        }
+        return "offline";
+      });
+      expect(await refusal(req("chat.send", { bot: "buddy", session: created.thread, text: "Hi" }))).toEqual({
+        code: "unconfirmed",
+        message: t("rt.chat.noReply"),
+      });
+    }
+
+    // 3. Media sends fail closed on dropped POST so they never match a plain-text message.
+    {
+      const { api, shops, req } = await opened();
+      const created = await req("thread.create", { bot: "buddy", key: "k-wifi-media" });
+      await req("chat.send", { bot: "buddy", session: created.thread, text: "Start" });
+      const thread = shops.chat[SHOP_A.id][0];
+      await req("thread.open", { bot: "buddy", thread: created.thread });
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString("base64");
+      const media = await req("chat.attach", { bot: "buddy", kind: "image", name: "photo.png", data_base64: pngBytes });
+      api.on("POST", CHAT_MESSAGES_PATH, () => {
+        thread.messages.push(
+          { id: "m-plain", from: "owner", text: "Check this", at: new Date(NOW + 1_000).toISOString() },
+          { id: "a-plain", from: "buddy", text: "Plain reply", at: new Date(NOW + 2_000).toISOString() },
+        );
+        return "offline";
+      });
+      expect(
+        await refusal(req("chat.send", { bot: "buddy", session: created.thread, text: "Check this", files: [media.id] })),
+      ).toEqual({
+        code: "unconfirmed",
+        message: t("rt.chat.noReply"),
+      });
+    }
+  });
+
+  it("does not false-match an earlier identical message when the dropped POST never reached the server", async () => {
+    const { api, req, events } = await opened();
+    const created = await req("thread.create", { bot: "buddy", key: "k-wifi-dup" });
+    await req("chat.send", { bot: "buddy", session: created.thread, text: "Check stock" });
+    await req("thread.open", { bot: "buddy", thread: created.thread });
+    events.length = 0;
+
+    // Second identical send drops offline WITHOUT saving on the server.
+    api.on("POST", CHAT_MESSAGES_PATH, "offline");
+    expect(await refusal(req("chat.send", { bot: "buddy", session: created.thread, text: "Check stock" }))).toEqual({
+      code: "unconfirmed",
+      message: t("rt.chat.noReply"),
+    });
+    expect(turn(events)).toEqual([]);
+    expect(posts(api)).toHaveLength(2);
+  });
+
+  it("drops recovery cleanly on sign-out mid-check and emits nothing", async () => {
+    const { api, host, shops, req, events } = await opened();
+    const created = await req("thread.create", { bot: "buddy", key: "k-wifi-signout" });
+    await req("chat.send", { bot: "buddy", session: created.thread, text: "Before drop" });
+    const thread = shops.chat[SHOP_A.id][0];
+    await req("thread.open", { bot: "buddy", thread: created.thread });
+    events.length = 0;
+
+    api.on("POST", CHAT_MESSAGES_PATH, () => {
+      thread.messages.push(
+        { id: "msg-so-2", from: "owner", text: "After drop", at: new Date(NOW + 1_000).toISOString() },
+        { id: "ans-so-2", from: "buddy", text: "Should never show", at: new Date(NOW + 2_000).toISOString() },
+      );
+      return "offline";
+    });
+    let releaseRead!: () => void;
+    const readWait = new Promise<void>((r) => {
+      releaseRead = r;
+    });
+    api.on("GET", `/v1/chat/threads/${thread.id}`, async () => {
+      await readWait;
+      return {
+        status: 200,
+        json: {
+          thread: { id: thread.id, title: thread.title, createdAt: thread.createdAt, updatedAt: thread.updatedAt, messageCount: thread.messages.length },
+          messages: thread.messages,
+          next: null,
+        },
+      };
+    });
+
+    const sending = req("chat.send", { bot: "buddy", session: created.thread, text: "After drop" });
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    host.stop();
+    releaseRead();
+    expect(await refusal(sending)).toMatchObject({ code: "signed_out" });
+    expect(turn(events)).toEqual([]);
   });
 });

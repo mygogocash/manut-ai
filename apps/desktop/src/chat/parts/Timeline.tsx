@@ -244,8 +244,11 @@ export function Timeline({
   // the answer that carries Regenerate, or Try again when it was cut short (regenerate.ts); not one whose turn was lost from view
   const regen = onRegenerate ? replayTarget(items) : null;
   // the chat's last answer: its row of Copy, Regenerate and the cost stays shown (item 324), the cost only under an answer to
-  // something the person sent (answered.ts)
-  const { id: lastAnswer, cost: costShown } = lastAnswerOf(items);
+  // something the person sent whose cost was not already reported by this turn's activity, usage, or given-work line (item 383o)
+  const { id: lastAnswer, cost: costShown } = lastAnswerOf(items, {
+    lastTurn: chat?.lastTurn ? { id: chat.lastTurn.id, usage: chat.lastTurn.usage } : undefined,
+    hasRunningTurn: Boolean(chat?.turn),
+  });
   // the turns that ended stopped or failed, each with the line that goes after its last row (turnEnd.ts)
   const ends = useMemo(() => turnEnds(items), [items]);
   // a member's chat can say "Nothing was sent"; a coding chat's agent has modes that never ask, so its line says only what the asks show

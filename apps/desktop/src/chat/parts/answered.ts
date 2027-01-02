@@ -1,6 +1,8 @@
 // The chat's polite word when an answer is in (the flow's "The finished answer is announced", item 324). A screen reader
 // hears once per turn that the member answered, not each line as it is written. Answers that were already there are never
 // news: the chat's history, history that loads after the chat opened, and the answers of a chat switched to.
+import type { TurnUsage } from "../../lib/protocol";
+import { usageWords } from "./costWords";
 
 /** What the watch keeps between renders: the chat it watches, the chat's last answer before the turn began, and whether a
  *  turn has run since that answer. */
@@ -13,12 +15,60 @@ export interface AnswerWatch {
 /** What the polite region does now: say the member answered, go quiet so the next "answered" is news again, or stay. */
 export type AnswerSay = "answered" | "quiet" | null;
 
+type AnswerItemLike = {
+  readonly id: string;
+  readonly kind: string;
+  readonly turn?: { readonly usage?: TurnUsage };
+  readonly job?: { readonly id?: string };
+};
+
+export interface LastAnswerCostContext {
+  /** Newest completed turn in this chat, when any; applied only when it belongs to this answer's turn. */
+  readonly lastTurn?: { readonly id: string; readonly usage?: TurnUsage };
+  /** True while a newer turn is running in this chat. */
+  readonly hasRunningTurn?: boolean;
+}
+
 /** The chat's last answer, whose row stays shown, and whether that row says the turn's cost: only when the answer answers
- *  something the person sent, since an opening greeting is no turn and cost nothing to report. */
-export function lastAnswerOf(items: readonly { id: string; kind: string }[]): { id: string | undefined; cost: boolean } {
+ *  something the person sent, and no activity line, matching turn usage, or given-work line already covers its cost (item 383o). */
+export function lastAnswerOf(
+  items: readonly AnswerItemLike[],
+  context?: LastAnswerCostContext,
+): { id: string | undefined; cost: boolean } {
   for (let at = items.length - 1; at >= 0; at--) {
-    if (items[at].kind !== "assistant") continue;
-    return { id: items[at].id, cost: items.slice(0, at).some((i) => i.kind === "user") };
+    const answer = items[at];
+    if (answer.kind !== "assistant") continue;
+    let userAt = -1;
+    for (let i = at - 1; i >= 0; i--) {
+      if (items[i].kind === "user") {
+        userAt = i;
+        break;
+      }
+    }
+    if (userAt < 0) return { id: answer.id, cost: false };
+    let nextUserAt = items.length;
+    for (let i = at + 1; i < items.length; i++) {
+      if (items[i].kind === "user") {
+        nextUserAt = i;
+        break;
+      }
+    }
+    const turnSlice = items.slice(userAt + 1, at);
+    const sameTurn = items.slice(userAt + 1, nextUserAt);
+    const activityHasCost = turnSlice.some((i) => i.kind === "activity" && usageWords(i.turn?.usage) !== "");
+    const hasGiven = sameTurn.some((i) => i.kind === "given");
+    const answerJobId = answer.job?.id;
+    const sameJobGiven = Boolean(answerJobId) && items.some((i) => i.kind === "given" && i.job?.id === answerJobId);
+    const lt = context?.lastTurn;
+    const lastTurnCovers =
+      lt !== undefined &&
+      usageWords(lt.usage) !== "" &&
+      nextUserAt === items.length &&
+      !context?.hasRunningTurn &&
+      (turnSlice.some((i) => i.kind === "activity" && i.id === lt.id) ||
+        (!turnSlice.some((i) => i.kind === "activity") && !items.some((i) => i.kind === "activity" && i.id === lt.id)));
+    const cost = !(activityHasCost || hasGiven || sameJobGiven || lastTurnCovers);
+    return { id: answer.id, cost };
   }
   return { id: undefined, cost: false };
 }

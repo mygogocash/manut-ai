@@ -57,6 +57,9 @@ export interface JobRow {
   /** On a stopped job: none of it went out, and the runtime knows that for certain. Left out when something did, may have or still can,
    *  and by a runtime that cannot tell, so no screen says "Nothing was sent" on a guess. */
   unsent?: true;
+  /** The service still lists this job, but its finished runs older than 30 days were pruned and no draft or settled action remains
+   *  to tell how it ended (item 383h). */
+  historyPruned?: true;
 }
 
 /** How a message to one customer stands. `waiting` has not gone out yet. */

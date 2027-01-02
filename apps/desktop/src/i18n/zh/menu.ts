@@ -39,6 +39,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.chatsLoading": "正在加载聊天",
   "menu.recents": "最近聊天",
   "menu.noChats": "还没有聊天。用“新聊天”开始一个。",
+  "menu.noChatsHelper": "这里还没有聊天。只有工作区所有者可以开始与 Manut 的聊天。",
   "menu.moreChats": "更多聊天",
   "menu.showMore": "再显示 {n} 个",
   // the team as rows (item 381a): what waits and what went wrong are whole lines, so each language keeps its own order of words; Now is

@@ -6,8 +6,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { clearCharactersCache, draftFromPreset, saveCharacter, setActiveCharacterId } from "../runtime/characters";
+import { clearCharactersCache, draftFromPreset, getChatCharacterId, saveCharacter, setActiveCharacterId } from "../runtime/characters";
 import { getStore } from "../state/store";
+import { threadKey } from "../threads/types";
 import { Sidebar } from "./Sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -76,4 +77,27 @@ it("lights the open chat's own row under Recents and nobody's in the team, until
   await act(async () => store.actions.openThread("buddy", first));
   await act(async () => store.actions.selectBot("buddy"));
   expect(lit()).toEqual(["menu-manut"]);
+});
+
+it("binds each new Manut own chat to the active character at creation and keeps it when switching characters (item 383m)", async () => {
+  const store = getStore();
+  await store.actions.init();
+  store.actions.firstRunEnd();
+  const shop = store.getState().shops.current!;
+  const fah = await saveCharacter(shop, { ...draftFromPreset("sales_closer"), name: "Fah" });
+  const mali = await saveCharacter(shop, { ...draftFromPreset("bookkeeper"), name: "Mali" });
+  if (!fah.ok || !mali.ok) throw new Error("save failed");
+
+  setActiveCharacterId(shop, fah.character.id);
+  const fahThread = (await store.actions.newThread("buddy"))!;
+  setActiveCharacterId(shop, mali.character.id);
+  const maliThread = (await store.actions.newThread("buddy"))!;
+  setActiveCharacterId(shop, null);
+  const manutThread = (await store.actions.newThread("buddy"))!;
+
+  // Changing active character afterwards leaves each own chat bound to the character it started with.
+  setActiveCharacterId(shop, mali.character.id);
+  expect(getChatCharacterId(shop, threadKey("buddy", fahThread))).toBe(fah.character.id);
+  expect(getChatCharacterId(shop, threadKey("buddy", maliThread))).toBe(mali.character.id);
+  expect(getChatCharacterId(shop, threadKey("buddy", manutThread))).toBeNull();
 });

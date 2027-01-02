@@ -16,6 +16,7 @@ import {
   applyTasksSnapshot,
   deferJob,
   JOB_BUCKETS,
+  jobSourcesFromChats,
   projectTasks,
   undeferJob,
   useTasksProjectionVersion,
@@ -307,17 +308,28 @@ export function WorkProjectionPanel() {
   const helped = helpedShop(s.shops);
   const role: "owner" | "helper" = helped ? "helper" : "owner";
   const existingChatKeys = useMemo(() => {
-    const keys = new Set<string>(Object.keys(s.chats));
+    const keys = new Set<string>();
     for (const bot of s.bots) keys.add(bot.name);
     for (const [bot, rows] of Object.entries(s.threads)) {
-      for (const row of rows ?? []) keys.add(`fold:${bot}:${row.thread}`);
+      for (const row of rows ?? []) {
+        const k = `fold:${bot}:${row.thread}`;
+        if (!s.hiddenThreads?.[k]) keys.add(k);
+      }
+    }
+    for (const k of Object.keys(s.chats)) {
+      if (!k.startsWith("fold:")) keys.add(k);
     }
     return keys;
-  }, [s.chats, s.bots, s.threads]);
+  }, [s.chats, s.bots, s.threads, s.hiddenThreads]);
 
   useEffect(() => {
     setRefreshSeq((n) => n + 1);
   }, [shopId, role, jobs, asks, unreadVer, projVer]);
+
+  const jobSources = useMemo(
+    () => (role === "owner" && s.shops.switching === null ? jobSourcesFromChats(s.chats) : {}),
+    [role, s.shops.switching, s.chats],
+  );
 
   const projection = useMemo(() => {
     const next = projectTasks({
@@ -331,10 +343,11 @@ export function WorkProjectionPanel() {
       offline: conn.offline,
       jobs,
       asks,
+      jobSources,
       existingChatKeys,
     });
     return applyTasksSnapshot(prevSnapshot.current, next);
-  }, [shopId, shopName, role, refreshSeq, unreadVer, projVer, jobs, asks, existingChatKeys, conn.trouble, conn.offline, s.botsRead]);
+  }, [shopId, shopName, role, refreshSeq, unreadVer, projVer, jobs, asks, jobSources, existingChatKeys, conn.trouble, conn.offline, s.botsRead]);
 
   useEffect(() => {
     prevSnapshot.current = projection;

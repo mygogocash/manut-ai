@@ -565,3 +565,66 @@ it("preserves a saved own chat in snapshot() while startup lookup is inconclusiv
   expect(boot.snapshot(homeState)).toMatchObject({ view: "home" });
   expect(boot.snapshot(homeState).thread).toBeUndefined();
 });
+
+it("persists, canonicalizes, restores, and clears per-chat characters across restarts and sign-out (item 383m)", async () => {
+  vi.useFakeTimers();
+  try {
+    const scope = await import("./draftScope");
+    const durable = await import("./durableThreads");
+    const chars = await import("../runtime/characters");
+    const boot = await import("./resumeBoot");
+
+    scope.setDraftShop("shop-a");
+    chars.setChatCharacterId("shop-a", "fold:buddy:chat-new-unlinked-1", "ch-sales123");
+    chars.setChatCharacterId("shop-a", "fold:buddy:chat-new-linked-1", "ch-sales123");
+    chars.setChatCharacterId("shop-a", "fold:buddy:cht-manut", null);
+    durable.recordDurableThread("shop-a", "buddy", "chat-new-linked-1", "cht-1");
+
+    f.getState.mockReturnValue({
+      selectedBot: "buddy",
+      bots: [{ name: "buddy" }],
+      chats: {},
+      ui: { view: "chat", back: "chat", thread: "cht-1", session: null, panelOpen: false, panelTab: "details", panelMax: false, runId: null },
+    });
+    void boot.bootResume();
+    await Promise.resolve();
+
+    // Unlinked prepared id is dropped; linked prepared id is canonicalized; explicit null (Manut) is preserved.
+    expect(parseResume(values.get(RESUME_KEY) ?? null)?.chatCharacters).toEqual({
+      "shop-a": {
+        "fold:buddy:cht-1": "ch-sales123",
+        "fold:buddy:cht-manut": null,
+      },
+    });
+
+    // Updating a chat's character schedules a snapshot rewrite.
+    chars.setChatCharacterId("shop-a", "fold:buddy:cht-2", "ch-books456");
+    vi.advanceTimersByTime(500);
+    expect(parseResume(values.get(RESUME_KEY) ?? null)?.chatCharacters).toEqual({
+      "shop-a": {
+        "fold:buddy:cht-1": "ch-sales123",
+        "fold:buddy:cht-manut": null,
+        "fold:buddy:cht-2": "ch-books456",
+      },
+    });
+
+    // Simulate restart: wipe in-memory character cache and reboot from stored snapshot.
+    chars.clearCharactersCache();
+    expect(chars.getChatCharacterId("shop-a", "fold:buddy:cht-1")).toBeNull();
+    vi.resetModules();
+    const charsAfter = await import("../runtime/characters");
+    const bootAfter = await import("./resumeBoot");
+    void bootAfter.bootResume();
+    await Promise.resolve();
+    expect(charsAfter.getChatCharacterId("shop-a", "fold:buddy:cht-1")).toBe("ch-sales123");
+    expect(charsAfter.getChatCharacterId("shop-a", "fold:buddy:cht-2")).toBe("ch-books456");
+    expect(charsAfter.getChatCharacterId("shop-a", "fold:buddy:cht-manut")).toBeNull();
+
+    // Deliberate sign-out clears chatCharacters from memory and stored snapshot.
+    bootAfter.forgetResumeDrafts();
+    expect(charsAfter.exportAllChatCharacters()).toEqual({});
+    expect(parseResume(values.get(RESUME_KEY) ?? null)?.chatCharacters).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});

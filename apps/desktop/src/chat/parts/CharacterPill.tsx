@@ -1,10 +1,10 @@
 // The character Manut talks as (runtime/characters.ts), beside the name of the chat: their face and name, and a card that says what they are
-// good at. Which character it is belongs to the workspace and goes with every message to Manut, whichever of his chats it is typed in
-// (`characterId`, runtime/http/chat.ts), so his main chat's header and the header of a chat of its own both name them.
+// good at. In Manut's main chat it tracks the workspace's active character; in an own chat (`chatKey`, item 383m) it shows that chat's own
+// bound character so reopening or restarting keeps it instead of resetting to the default.
 import { useCallback, useRef, useState } from "react";
 import { lookOf } from "@manut/faces";
 import { t } from "../../i18n";
-import { requestOpenStudio, useActiveCharacter, type CharacterProfile } from "../../runtime/characters";
+import { requestOpenStudio, useChatCharacter, type CharacterProfile } from "../../runtime/characters";
 import { useStore } from "../../state/store";
 import { DrawnFace, Popover } from "../../ui";
 
@@ -18,8 +18,8 @@ function Said({ of, children }: { of: string; children: string }) {
   );
 }
 
-export function CharacterPill() {
-  const character = useActiveCharacter(useStore().shops.current ?? "");
+export function CharacterPill({ chatKey }: { chatKey?: string } = {}) {
+  const character = useChatCharacter(useStore().shops.current ?? "", chatKey);
   // keyed by the character, so a card left open for one is never open for the next
   return character ? <Pill key={character.id} character={character} /> : null;
 }

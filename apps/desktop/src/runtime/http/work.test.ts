@@ -199,6 +199,50 @@ describe("what a listed job says for the line in the chat that gave it out (item
     expect("unsent" in row({ attempts: [attempt({ outcome: "failed", reason: "budget" })] })).toBe(false);
     expect("unsent" in row({ attempts: [attempt({ status: "active", outcome: "", finishedAt: null })] })).toBe(false);
   });
+
+  it("marks listed tasks whose finished runs were pruned after 30 days as historyPruned instead of working (383h)", () => {
+    // Pruned task with a surviving claim log entry: not working, flagged historyPruned.
+    const prunedClaim = row({
+      state: "draft",
+      attempts: [],
+      actions: [],
+      draft: null,
+      raw: { events: [{ kind: "created" }, { kind: "agent", via: "attempt:claim:a1" }] },
+    });
+    expect(prunedClaim).toMatchObject({ stage: "checked", historyPruned: true });
+
+    // Pruned task whose log compacted past the created entry: also flagged historyPruned.
+    const prunedCompacted = row({
+      state: "draft",
+      attempts: [],
+      actions: [],
+      draft: null,
+      raw: { events: [] },
+    });
+    expect(prunedCompacted).toMatchObject({ stage: "checked", historyPruned: true });
+
+    // Pruned task that still holds a draft reads as drafted rather than historyPruned.
+    const prunedWithDraft = row({
+      state: "draft",
+      attempts: [],
+      actions: [],
+      draft: { member: "nam", job: "reply", text: "Hello", at: T - 1_000 },
+      raw: { events: [{ kind: "created" }, { kind: "agent", via: "attempt:claim:a1" }] },
+    });
+    expect(prunedWithDraft.stage).toBe("drafted");
+    expect("historyPruned" in prunedWithDraft).toBe(false);
+
+    // Brand-new task whose first run has not started yet (created, zero claims): stays working without historyPruned.
+    const brandNew = row({
+      state: "draft",
+      attempts: [],
+      actions: [],
+      draft: null,
+      raw: { events: [{ kind: "created" }] },
+    });
+    expect(brandNew.stage).toBe("working");
+    expect("historyPruned" in brandNew).toBe(false);
+  });
 });
 
 describe("what a member's job offers next (item 237o2)", () => {

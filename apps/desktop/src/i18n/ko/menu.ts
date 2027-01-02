@@ -39,6 +39,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.chatsLoading": "채팅을 불러오는 중",
   "menu.recents": "최근 채팅",
   "menu.noChats": "아직 채팅이 없습니다. 새 채팅으로 시작하세요.",
+  "menu.noChatsHelper": "여기에 채팅이 아직 없습니다. Manut와의 채팅은 워크스페이스 소유자만 시작할 수 있습니다.",
   "menu.moreChats": "다른 채팅",
   "menu.showMore": "{n}개 더 보기",
   // the team as rows (item 381a): what waits and what went wrong are whole lines, so each language keeps its own order of words; Now is

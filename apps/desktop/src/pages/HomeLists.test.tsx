@@ -444,6 +444,49 @@ describe("Recent work, under them", () => {
     expect(at("home-working")).toBeNull();
     expect(recent()).toEqual(["runs", "waits", "held"]);
   });
+
+  it("opens the originating chat when tapping a Recent work job that came from a chat, and falls back to the job canvas otherwise (383i)", async () => {
+    const thread = await store().actions.newThread("buddy", true);
+    expect(thread).toBeTruthy();
+    const chatKey = `fold:buddy:${thread}`;
+    await dispatch({
+      type: "chat.opened",
+      bot: chatKey,
+      now: NOW,
+      res: {
+        session_id: thread!,
+        messages: [
+          { id: "m1", role: "user", text: "Reply to Somchai", ts: NOW / 1000 - 20 },
+          { id: "m2", role: "assistant", text: "", ts: NOW / 1000 - 19, job: { id: "sent", draft: false }, given: { kind: "reply", member: "nam" } },
+        ],
+        running: false,
+        model: "",
+        provider: "",
+        reasoning: "",
+      },
+    });
+    await withJobs(job("sent", "sent", 6), job("orphan", "checked", 5));
+    expect(recent()).toEqual(["sent", "orphan"]);
+
+    // Tapping "sent" opens the originating own chat.
+    await press(all("recent-row")[0]);
+    expect(ui().view).toBe("chat");
+    expect(store().getState().selectedBot).toBe("buddy");
+    expect(ui().thread).toBe(thread);
+
+    // Return to Home and tap "orphan" (no originating chat): falls back to opening the job canvas.
+    await act(async () => store().actions.openPage("home"));
+    await draw("after-return");
+    await press(all("recent-row")[1]);
+    expect(ui().canvas?.job).toBe("orphan");
+
+    // Soft-deleted (hidden) originating chat must also fall back to opening the job canvas instead of reopening the deleted thread.
+    await act(async () => store().actions.closeCanvas());
+    await dispatch({ type: "thread.hide", bot: "buddy", thread: thread! });
+    await draw("after-hide");
+    await press(all("recent-row")[0]);
+    expect(ui().canvas?.job).toBe("sent");
+  });
 });
 
 describe("the keyboard", () => {
