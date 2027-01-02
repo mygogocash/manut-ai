@@ -44,6 +44,7 @@ import { ownerCardOnProposal, ownerLineRoute, OWNER_LINE_WEBHOOK, pruneOwnerLine
 import { pilotRoute } from "./pilot";
 import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
+import { jobsMultiRoute } from "./jobs-multi";
 import { jobsStopRoute } from "./jobs-stop";
 import { jobsRedoRoute } from "./jobs-redo";
 import { jobsNextRoute } from "./jobs-next";
@@ -1135,6 +1136,10 @@ export default {
     // runs nothing; each run reads the switches and the owner's consent again.
     const routines = await routinesRoute(request, url, env, ctx);
     if (routines) return routines;
+    // Reading a multi-member job plan for the desk screen (jobs-multi.ts, item 385d): session-scoped read by groupId
+    // or any child taskId, with helper "chats" enforcement and fail-closed 503 on TenantObject errors.
+    const multiJob = await jobsMultiRoute(request, url, env);
+    if (multiJob) return multiJob;
     // The owner stopping a member's running job (jobs-stop.ts): the task's newest attempt ended by the owner, with no
     // approval, since it ends work and sends nothing. Its requests close only by approval-core's own rule.
     const stopped = await jobsStopRoute(request, url, env);

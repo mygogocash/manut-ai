@@ -11,6 +11,7 @@ import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
 import { isUnsentError, UNCONFIRMED } from "../runtime/opError";
 import { workspaceNameOf } from "../runtime/workspace";
+import type { MultiJobPlan, MultiJobSummary } from "../../../../packages/team-mail/src/multiJob";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
@@ -232,6 +233,8 @@ export interface Actions {
    *  (the signed-in tenant's) and "only the owner" for a shop the person helps at. */
   missionJobs(): Promise<{ jobs: JobRow[]; older?: OlderState }>;
   missionJob(job: string): Promise<Job>;
+  /** Reads the multi-member job plan that `job` belongs to (item 385d), or null when single-member or unsupported. */
+  missionMultiJob(job: string): Promise<{ plan: MultiJobPlan | null; summary: MultiJobSummary | null }>;
   /** Stops one running job at its next safe point (`jobs.stop`). Rejects with the runtime's own error (`owner_only`, `offline`, `not_yet`). */
   missionStop(job: string): Promise<{ job: string; already: boolean }>;
   /** Replay as a test (`jobs.replay`): the job done again as a new one that drafts and sends nothing, which it answers. */
@@ -2825,6 +2828,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     openActivity: () => dispatch({ type: "ui.activity" }),
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),
+    missionMultiJob: (job) =>
+      bridge.request("jobs.multi", { job }).catch((err: unknown) => {
+        if (err && typeof err === "object" && "code" in err && (err as { code?: unknown }).code === "unknown_op") {
+          return { plan: null, summary: null };
+        }
+        throw err;
+      }),
     missionStop: (job) => bridge.request("jobs.stop", { job }),
     missionReplay: (job) => bridge.request("jobs.replay", { job }),
     missionActivity: () => bridge.request("activity.list", {}),
