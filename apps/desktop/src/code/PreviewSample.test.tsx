@@ -85,6 +85,8 @@ describe("a preview on a sample", () => {
     expect(out).toContain('type="password"');
     expect(out).toContain('autoComplete="off"');
     expect(out).toContain("It goes into this Mac&#x27;s keychain, never a file.");
+    expect(out).toContain("only the preview gets it.");
+    expect(out).not.toContain("allowed lane commands");
     expect(out).toContain("Keep in keychain");
     // the submit reads the field, empties it at once and hands the value on; a blank field hands nothing
     const form = byId(p, "kit-sample-form")[0];

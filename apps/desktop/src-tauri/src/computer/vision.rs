@@ -11,7 +11,7 @@
 #[cfg(any(target_os = "macos", test))]
 use super::privacy::mask_text;
 #[cfg(any(target_os = "macos", test))]
-use super::room::{hide_links, link_full_spans};
+use super::room::{clean, fold_latin_confusables, hide_links, link_full_spans};
 
 /// Hard cap on the Vision link/barcode scan: if it takes longer than one second, send no picture.
 pub const VISION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
@@ -31,6 +31,10 @@ pub(crate) fn vision_text_has_link(text: &str, at_left_edge: bool) -> bool {
     if text.trim().is_empty() {
         return false;
     }
+    // Strip invisible format characters and fold single-character Latin lookalikes (e.g. Cyrillic/Greek OCR
+    // confusables) before checking link paths and clipped stems so neither hides an approval link.
+    let folded = fold_latin_confusables(&clean(text));
+    let text = folded.as_str();
     if hide_links(text) != text || !link_full_spans(text).is_empty() {
         return true;
     }
@@ -88,6 +92,15 @@ pub(crate) fn vision_text_has_link(text: &str, at_left_edge: bool) -> bool {
         }
     }
     false
+}
+
+/// True when a barcode payload holds an approval link or a sensitive number (card, bank account, national ID, phone),
+/// checking both raw text and invisible-char-cleaned / Latin-lookalike-folded text.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn barcode_payload_sensitive(payload: &str) -> bool {
+    vision_text_has_link(payload, false)
+        || mask_text(payload).1
+        || mask_text(&fold_latin_confusables(&clean(payload))).1
 }
 
 /// Converts a Vision normalized bottom-left `CGRect` `(vx, vy, vw, vh)` into a padded global Quartz rect inside
@@ -342,7 +355,7 @@ pub mod macos {
 
     use super::super::capture::macos::{with_rgba_cgimage, ScRect};
     use super::super::capture::RgbaFrame;
-    use super::{link_rects_from_observations, vision_box_to_global, vision_text_has_link};
+    use super::{barcode_payload_sensitive, link_rects_from_observations, vision_box_to_global};
 
     const TEXT_PAD_PT: f64 = 5.0;
     const BARCODE_PAD_PT: f64 = 8.0;
@@ -468,7 +481,13 @@ pub mod macos {
                                     }
                                     let ns: *mut AnyObject = msg_send![first, string];
                                     if let Some(s) = nsstring_to_rust(ns) {
-                                        texts.push((s, [bbox.origin.x, bbox.origin.y, bbox.size.width, bbox.size.height]));
+                                        // Even with `en-US` requested and language correction off, Apple Vision can
+                                        // return Cyrillic or Greek visual lookalikes (such as `Х` for `X`) on isolated
+                                        // uppercase token fragments; fold them to ASCII Latin here as well.
+                                        texts.push((
+                                            super::fold_latin_confusables(&s),
+                                            [bbox.origin.x, bbox.origin.y, bbox.size.width, bbox.size.height],
+                                        ));
                                     }
                                 }
                             }
@@ -543,7 +562,7 @@ pub mod macos {
 
         let mut rects = link_rects_from_observations(&texts, region, TEXT_PAD_PT);
         for (payload, [vx, vy, vw, vh]) in &barcodes {
-            if vision_text_has_link(payload, false) || super::mask_text(payload).1 {
+            if barcode_payload_sensitive(payload) {
                 rects.push(vision_box_to_global(*vx, *vy, *vw, *vh, region, BARCODE_PAD_PT));
             }
         }
@@ -788,6 +807,53 @@ mod tests {
         ];
         let rects = link_rects_from_observations(&obs, region, 4.0);
         assert_eq!(rects.len(), 2, "must paint ONLY the two split link boxes, got {rects:?}");
+    }
+
+    #[test]
+    fn vision_masks_split_and_clipped_links_with_cross_script_lookalikes() {
+        let region = [100.0, 80.0, 600.0, 400.0];
+
+        // Direct, left-clipped, and inset-clipped links with Cyrillic/Greek/fullwidth lookalikes are caught.
+        assert!(vision_text_has_link("https://app.manut.xyz/\u{0430}pprove/K37M9\u{0425}9H74", false));
+        assert!(vision_text_has_link("https://app.manut.xyz/app\u{200B}rove/S3cr3t", false));
+        assert!(vision_text_has_link("\u{0440}prove/\u{0425}9H74", true));
+        assert!(vision_text_has_link("\u{043E}in/\u{041A}37M9", false));
+        assert!(vision_text_has_link("\u{FF41}pprove/CLIPPED99", true));
+        assert!(!vision_text_has_link("\u{0430}pprove/reject", false));
+
+        // Exact split-token OCR case: right box begins with Cyrillic Х (U+0425) instead of ASCII X.
+        let split_cyrillic_token = vec![
+            ("Safe summary line".to_string(), [0.05, 0.80, 0.35, 0.06]),
+            ("https://app.manut.xyz/join/K37M9".to_string(), [0.05, 0.50, 0.45, 0.06]),
+            ("\u{0425}9H74".to_string(), [0.51, 0.50, 0.15, 0.06]),
+            ("Safe footer".to_string(), [0.05, 0.20, 0.25, 0.06]),
+        ];
+        let rects = link_rects_from_observations(&split_cyrillic_token, region, 4.0);
+        assert_eq!(rects.len(), 2, "must paint BOTH split link boxes when OCR returns Cyrillic Х: {rects:?}");
+
+        // Split inside path and token with Cyrillic lookalikes on both sides.
+        let split_cyrillic_path = vec![
+            ("https://app.manut.xyz/\u{0430}pp".to_string(), [0.05, 0.50, 0.35, 0.06]),
+            ("r\u{043E}ve/\u{0425}9H74".to_string(), [0.41, 0.50, 0.25, 0.06]),
+        ];
+        let rects_path = link_rects_from_observations(&split_cyrillic_path, region, 4.0);
+        assert_eq!(rects_path.len(), 2, "must paint both split path boxes with Cyrillic lookalikes: {rects_path:?}");
+
+        // Split + left-clipped boxes with lookalike path and token.
+        let split_clipped = vec![
+            ("\u{0430}pprove/".to_string(), [0.01, 0.50, 0.14, 0.06]),
+            ("\u{0425}9H74".to_string(), [0.16, 0.50, 0.16, 0.06]),
+            ("Unrelated note".to_string(), [0.10, 0.20, 0.30, 0.06]),
+        ];
+        let rects_clip = link_rects_from_observations(&split_clipped, region, 4.0);
+        assert_eq!(rects_clip.len(), 2, "must paint both split+clipped lookalike boxes: {rects_clip:?}");
+
+        // Barcode payloads with lookalike links, math-alphanumeric card digits, or format-char-interleaved card digits are flagged.
+        assert!(barcode_payload_sensitive("https://app.manut.xyz/\u{0430}pprove/K37M9\u{0425}9H74"));
+        assert!(barcode_payload_sensitive("\u{1D7D2}\u{1D7D3}\u{1D7D1}\u{1D7D0} \u{1D7CF}\u{1D7D0}\u{1D7D1}\u{1D7D2} \u{1D7D3}\u{1D7D4}\u{1D7D5}\u{1D7D6} \u{1D7D7}\u{1D7CE}\u{1D7CF}\u{1D7CE}"));
+        assert!(barcode_payload_sensitive("4532\u{200B}1234\u{200B}5678\u{200B}9014"));
+        assert!(barcode_payload_sensitive("4532 \u{200B}1234 \u{200B}5678 \u{200B}9010"));
+        assert!(!barcode_payload_sensitive("Order #1042 confirmed"));
     }
 
     #[test]

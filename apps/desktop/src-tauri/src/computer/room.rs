@@ -161,6 +161,154 @@ pub fn clean(t: &str) -> String {
     t.chars().filter(|c| !format_char(*c)).collect()
 }
 
+/// Maps single-character visual lookalikes of ASCII Latin letters, digits, slashes, and dots (Cyrillic, Greek,
+/// Armenian, dotted/dotless Latin, BMP Letterlike Symbols, Mathematical Alphanumeric letters/digits, Roman numerals,
+/// fullwidth ASCII, and fraction/division slash / ideographic dot) into their ASCII equivalents so cross-script
+/// lookalikes cannot leave a split link box readable or disguise a stopped window title, app name, menu, or address.
+/// Scripts without 1:1 Latin lookalikes (such as Thai and CJK) pass through unchanged.
+pub(crate) fn fold_latin_confusable(c: char) -> char {
+    match c {
+        // Fullwidth ASCII (U+FF01..=U+FF5E), matching `tidy_address_str`.
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
+        // Slash and dot lookalikes (fraction slash, division slash, ideographic/halfwidth full stop).
+        '\u{2044}' | '\u{2215}' => '/',
+        '\u{3002}' | '\u{FF61}' => '.',
+        // Dotted / dotless Latin and BMP Letterlike Symbol variants (U+2102..=U+2149).
+        '\u{0130}' => 'I',                               // İ
+        '\u{0131}' => 'i',                               // ı
+        '\u{017F}' => 's',                               // ſ
+        '\u{212C}' => 'B',                               // ℬ
+        '\u{2102}' | '\u{212D}' => 'C',                  // ℂ, ℭ
+        '\u{2145}' => 'D',                               // ⅅ
+        '\u{2130}' => 'E',                               // ℰ
+        '\u{2131}' => 'F',                               // ℱ
+        '\u{210B}' | '\u{210C}' | '\u{210D}' => 'H',     // ℋ, ℌ, ℍ
+        '\u{2110}' | '\u{2111}' => 'I',                  // ℐ, ℑ
+        '\u{212A}' => 'K',                               // K (Kelvin sign)
+        '\u{2112}' => 'L',                               // ℒ
+        '\u{2133}' => 'M',                               // ℳ
+        '\u{2115}' => 'N',                               // ℕ
+        '\u{2119}' => 'P',                               // ℙ
+        '\u{211A}' => 'Q',                               // ℚ
+        '\u{211B}' | '\u{211C}' | '\u{211D}' => 'R',     // ℛ, ℜ, ℝ
+        '\u{2124}' | '\u{2128}' => 'Z',                  // ℤ, ℨ
+        '\u{2146}' => 'd',                               // ⅆ
+        '\u{212F}' | '\u{2147}' => 'e',                  // ℯ, ⅇ
+        '\u{210A}' => 'g',                               // ℊ
+        '\u{210E}' => 'h',                               // ℎ
+        '\u{2139}' | '\u{2148}' => 'i',                  // ℹ, ⅈ
+        '\u{2149}' => 'j',                               // ⅉ
+        '\u{2113}' => 'l',                               // ℓ
+        '\u{2134}' => 'o',                               // ℴ
+        // Mathematical Alphanumeric Latin letters (13 blocks of 26 upper + 26 lower) and digits (5 blocks of 10).
+        '\u{1D400}'..='\u{1D6A3}' => {
+            let off = (u32::from(c) - 0x1D400) % 52;
+            if off < 26 { (b'A' + off as u8) as char } else { (b'a' + (off - 26) as u8) as char }
+        }
+        '\u{1D6A4}' => 'i', // 𝚤 (mathematical italic small dotless i)
+        '\u{1D6A5}' => 'j', // 𝚥 (mathematical italic small dotless j)
+        '\u{1D7CE}'..='\u{1D7FF}' => (b'0' + ((u32::from(c) - 0x1D7CE) % 10) as u8) as char,
+        // Cyrillic uppercase lookalikes.
+        '\u{0410}' => 'A',                           // А
+        '\u{0412}' => 'B',                           // В
+        '\u{0421}' => 'C',                           // С
+        '\u{0415}' => 'E',                           // Е
+        '\u{041D}' | '\u{04BA}' => 'H',              // Н, Һ
+        '\u{0406}' | '\u{0407}' | '\u{04C0}' => 'I', // І, Ї, Ӏ
+        '\u{0408}' => 'J',                           // Ј
+        '\u{041A}' => 'K',                           // К
+        '\u{041C}' => 'M',                           // М
+        '\u{041E}' => 'O',                           // О
+        '\u{0420}' => 'P',                           // Р
+        '\u{051A}' => 'Q',                           // Ԛ
+        '\u{0405}' => 'S',                           // Ѕ
+        '\u{0422}' => 'T',                           // Т
+        '\u{0474}' => 'V',                           // Ѵ
+        '\u{051C}' => 'W',                           // Ԝ
+        '\u{0425}' => 'X',                           // Х
+        '\u{0423}' | '\u{04AE}' => 'Y',              // У, Ү
+        // Cyrillic & script lowercase lookalikes.
+        '\u{0430}' => 'a',              // а
+        '\u{0441}' => 'c',              // с
+        '\u{0501}' => 'd',              // ԁ
+        '\u{0435}' => 'e',              // е
+        '\u{0261}' => 'g',              // ɡ
+        '\u{04BB}' => 'h',              // һ
+        '\u{0456}' | '\u{0457}' => 'i', // і, ї
+        '\u{0458}' => 'j',              // ј
+        '\u{043A}' => 'k',              // к
+        '\u{04CF}' => 'l',              // ӏ
+        '\u{043C}' => 'm',              // м
+        '\u{043E}' => 'o',              // о
+        '\u{0440}' => 'p',              // р
+        '\u{051B}' => 'q',              // ԛ
+        '\u{0455}' => 's',              // ѕ
+        '\u{0442}' => 't',              // т
+        '\u{0475}' => 'v',              // ѵ
+        '\u{051D}' => 'w',              // ԝ
+        '\u{0445}' => 'x',              // х
+        '\u{0443}' | '\u{04AF}' => 'y', // у, ү
+        // Greek uppercase lookalikes.
+        '\u{0391}' => 'A', // Α
+        '\u{0392}' => 'B', // Β
+        '\u{03F9}' => 'C', // Ϲ
+        '\u{0395}' => 'E', // Ε
+        '\u{0396}' => 'Z', // Ζ
+        '\u{0397}' => 'H', // Η
+        '\u{0399}' => 'I', // Ι
+        '\u{037F}' => 'J', // Ϳ
+        '\u{039A}' => 'K', // Κ
+        '\u{039C}' => 'M', // Μ
+        '\u{039D}' => 'N', // Ν
+        '\u{039F}' => 'O', // Ο
+        '\u{03A1}' => 'P', // Ρ
+        '\u{03A4}' => 'T', // Τ
+        '\u{03A5}' => 'Y', // Υ
+        '\u{03A7}' => 'X', // Χ
+        // Greek lowercase lookalikes.
+        '\u{03B1}' => 'a',              // α
+        '\u{03C2}' | '\u{03F2}' => 'c', // ς, ϲ
+        '\u{03B5}' => 'e',              // ε
+        '\u{03B9}' => 'i',              // ι
+        '\u{03F3}' => 'j',              // ϳ
+        '\u{03BA}' => 'k',              // κ
+        '\u{03B7}' => 'n',              // η
+        '\u{03BD}' => 'v',              // ν
+        '\u{03BF}' => 'o',              // ο
+        '\u{03C1}' => 'p',              // ρ
+        '\u{03C4}' => 't',              // τ
+        '\u{03C5}' => 'u',              // υ
+        '\u{03C7}' => 'x',              // χ
+        // Armenian & Roman-numeral single-character Latin lookalikes.
+        '\u{0555}' => 'O', // Օ
+        '\u{054D}' => 'U', // Ս
+        '\u{0570}' => 'h', // հ
+        '\u{0578}' => 'n', // ո
+        '\u{0585}' => 'o', // օ
+        '\u{057D}' => 'u', // ս
+        '\u{2160}' => 'I', // Ⅰ
+        '\u{2164}' => 'V', // Ⅴ
+        '\u{2169}' => 'X', // Ⅹ
+        '\u{216C}' => 'L', // Ⅼ
+        '\u{216D}' => 'C', // Ⅽ
+        '\u{216E}' => 'D', // Ⅾ
+        '\u{216F}' => 'M', // Ⅿ
+        '\u{2170}' => 'i', // ⅰ
+        '\u{2174}' => 'v', // ⅴ
+        '\u{2179}' => 'x', // ⅹ
+        '\u{217C}' => 'l', // ⅼ
+        '\u{217D}' => 'c', // ⅽ
+        '\u{217E}' => 'd', // ⅾ
+        '\u{217F}' => 'm', // ⅿ
+        _ => c,
+    }
+}
+
+/// `s` with single-character Latin lookalikes folded to ASCII Latin ([`fold_latin_confusable`]).
+pub(crate) fn fold_latin_confusables(s: &str) -> String {
+    s.chars().map(fold_latin_confusable).collect()
+}
+
 /// Apple's `kAXSecureTextFieldSubrole`.
 pub const SECURE: &str = "AXSecureTextField";
 
@@ -415,12 +563,12 @@ pub const REFUSED_KEY_TERMINALS: [&str; 11] = [
 
 /// True when `(bundle, path)` identifies a terminal emulator that refuses raw key / paste delivery.
 pub(crate) fn is_key_refused_terminal(bundle: &str, path: &str) -> bool {
-    let b = bundle.trim().to_ascii_lowercase();
+    let b = fold_latin_confusables(&clean(bundle)).trim().to_ascii_lowercase();
     if !b.is_empty() && REFUSED_KEY_TERMINALS.iter().any(|&t| b == t || b.starts_with(&format!("{t}."))) {
         return true;
     }
     if b.is_empty() {
-        let exe = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+        let exe = fold_latin_confusables(&clean(path.rsplit('/').next().unwrap_or(""))).trim().to_ascii_lowercase();
         return matches!(exe.as_str(), "terminal" | "iterm2" | "alacritty" | "kitty" | "ghostty" | "wezterm" | "wezterm-gui" | "warp");
     }
     false
@@ -432,9 +580,9 @@ const OWN: &str = "Manut AI's own windows and pages, where you are asked before 
 /// Another copy of Manut AI, which shows asks as this one does: a bundle identifier of Manut AI's (`xyz.manut.`), a
 /// name that is Manut AI's, or its program (`manut`, as a build that is not a bundle runs it).
 fn own_program(app: &App) -> bool {
-    let bundle = app.bundle.to_ascii_lowercase();
-    let name = clean(&app.name).trim().to_lowercase();
-    let program = app.path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    let bundle = fold_latin_confusables(&clean(&app.bundle)).trim().to_ascii_lowercase();
+    let name = fold_latin_confusables(&clean(&app.name)).trim().to_lowercase();
+    let program = fold_latin_confusables(&clean(app.path.rsplit('/').next().unwrap_or(""))).trim().to_ascii_lowercase();
     bundle == OWN_BUNDLE || bundle.starts_with("xyz.manut.") || name == "manut" || name.contains("manut ai") || program == "manut"
 }
 
@@ -472,7 +620,7 @@ fn escape_at(s: &[u8]) -> Option<(u8, usize)> {
         }
         [b'\\', b'u' | b'U', a, b, c, d, ..] => {
             let v = [a, b, c, d].iter().try_fold(0u32, |acc, x| Some(acc << 4 | u32::from(hex_value(**x)?)))?;
-            (v < 0x80).then_some((v as u8, 6))
+            char::from_u32(v).map(fold_latin_confusable).filter(char::is_ascii).map(|ch| (ch as u8, 6))
         }
         [b'&', b's', b'o', b'l', b';', ..] => Some((b'/', 5)),
         [b'&', b'b', b's', b'o', b'l', b';', ..] => Some((b'\\', 6)),
@@ -487,8 +635,22 @@ fn escape_at(s: &[u8]) -> Option<(u8, usize)> {
             }
             let v = u32::from_str_radix(std::str::from_utf8(&digits[..n]).ok()?, if hex { 16 } else { 10 }).ok()?;
             let semicolon = usize::from(digits.get(n) == Some(&b';'));
-            (v < 0x80).then_some((v as u8, 2 + usize::from(hex) + n + semicolon))
+            char::from_u32(v)
+                .map(fold_latin_confusable)
+                .filter(char::is_ascii)
+                .map(|ch| (ch as u8, 2 + usize::from(hex) + n + semicolon))
         }
+        _ => None,
+    }
+}
+
+/// Decodes a UTF-8 fullwidth ASCII character (`U+FF01..=U+FF5E`) to its ASCII byte (`0x21..=0x7E`) so fullwidth
+/// percent-escapes (such as `％61` or `%EF%BC%8561` decoded to `％` in round 1) are folded and decoded within
+/// `DECODE_ROUNDS` while keeping exact `from` offsets into the original bytes.
+fn fullwidth_ascii_at(s: &[u8]) -> Option<(u8, usize)> {
+    match s {
+        [0xEF, 0xBC, b @ 0x81..=0xBF, ..] => Some((b - 0x60, 3)),
+        [0xEF, 0xBD, b @ 0x80..=0x9E, ..] => Some((b - 0x20, 3)),
         _ => None,
     }
 }
@@ -498,7 +660,10 @@ fn escape_at(s: &[u8]) -> Option<(u8, usize)> {
 fn decode_once(bytes: &[u8], from: &[usize]) -> (Vec<u8>, Vec<usize>, bool) {
     let (mut out, mut at, mut changed, mut i) = (Vec::with_capacity(bytes.len()), Vec::with_capacity(bytes.len()), false, 0);
     while i < bytes.len() {
-        let (byte, taken) = escape_at(&bytes[i..]).inspect(|_| changed = true).unwrap_or((bytes[i], 1));
+        let (byte, taken) = escape_at(&bytes[i..])
+            .or_else(|| fullwidth_ascii_at(&bytes[i..]))
+            .inspect(|_| changed = true)
+            .unwrap_or((bytes[i], 1));
         out.push(byte);
         at.push(from[i]);
         i += taken;
@@ -551,14 +716,15 @@ fn split_host_and_path(a: &str) -> (&str, &str) {
     (host, path)
 }
 
-/// Strips invisible format characters and WHATWG URL tab/newline characters, and folds Unicode dot separators and
-/// fullwidth ASCII characters into their ASCII equivalents.
+/// Strips invisible format characters and WHATWG URL tab/newline characters, and folds Unicode dot/slash separators
+/// and fullwidth ASCII characters into their ASCII equivalents.
 pub(crate) fn tidy_address_str(s: &str) -> String {
     clean(s)
         .chars()
         .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
         .map(|c| match c {
             '\u{3002}' | '\u{FF0E}' | '\u{FF61}' => '.',
+            '\u{2044}' | '\u{2215}' => '/',
             '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
             _ => c,
         })
@@ -583,8 +749,10 @@ pub(crate) fn decoded_address(address: &str) -> Option<DecodedAddress> {
         }
     };
     push_host(full_host);
-    // Also read hosts as WHATWG URL parsing sees them (handles `https:/host/`, `https:///host/`, etc.).
-    for candidate in [cleaned.as_str(), full.as_str()] {
+    // Also read hosts as WHATWG URL parsing sees them (handles `https:/host/`, `https:///host/`, and literal
+    // lookalike slashes in userinfo such as `https://a⁄b@host/` before slash folding).
+    let stripped_only: String = clean(address).chars().filter(|c| !matches!(c, '\t' | '\r' | '\n')).collect();
+    for candidate in [stripped_only.as_str(), cleaned.as_str(), full.as_str()] {
         if let Ok(url) = tauri::Url::parse(candidate) {
             if let Some(h) = url.host_str() {
                 push_host(h);
@@ -626,27 +794,97 @@ pub(crate) fn host_matches(host: &str, domain: &str) -> bool {
 /// `DECODE_ROUNDS` counts as Manut AI's own.
 pub fn own_address(address: &str) -> bool {
     let Some(decoded) = decoded_address(address) else { return true };
-    if decoded.hosts.iter().any(|h| host_matches(h, OWN_HOST)) {
+    if decoded
+        .hosts
+        .iter()
+        .any(|h| host_matches(h, OWN_HOST) || host_matches(&fold_latin_confusables(h).to_ascii_lowercase(), OWN_HOST))
+    {
         return true;
     }
-    LINK_PATHS.iter().any(|p| decoded.path.starts_with(p) && decoded.path.len() > p.len())
+    let folded_path = fold_latin_confusables(&decoded.path).to_ascii_lowercase();
+    let path_has_link = |p: &str| {
+        p.starts_with('/') && {
+            let stripped = p.trim_start_matches('/');
+            LINK_PATHS.iter().any(|lp| {
+                let want = &lp[1..];
+                stripped.starts_with(want) && stripped.len() > want.len()
+            })
+        }
+    };
+    path_has_link(&decoded.path) || path_has_link(&folded_path)
 }
 
 /// Whether a window shows one of Manut AI's own windows or pages, where the person answers what agents ask: by a page
 /// address it shows, or, for a browser that gives no address, by the title those pages set.
 pub fn own_window(title: &str, addresses: &[String]) -> bool {
-    let t = clean(title).to_lowercase().replace('\u{2019}', "'");
+    let t = fold_latin_confusables(&clean(title)).to_lowercase().replace('\u{2019}', "'");
     OWN_TITLES.iter().any(|o| t.contains(o)) || addresses.iter().any(|a| own_address(a))
 }
 
+/// Normalizes `decoded` for link detection (backslash to slash, Latin lookalikes folded to ASCII, ASCII lowercased)
+/// while keeping each output byte's inclusive-start and exclusive-end byte offsets in the original `word` (`raw`).
+fn normalize_with_bounds(decoded: &[u8], from: &[usize], raw_len: usize) -> (Vec<u8>, Vec<usize>, Vec<usize>) {
+    let mut norm = Vec::with_capacity(decoded.len());
+    let mut starts = Vec::with_capacity(decoded.len());
+    let mut ends = Vec::with_capacity(decoded.len());
+    let mut base = 0usize;
+    for chunk in decoded.utf8_chunks() {
+        let valid = chunk.valid();
+        for (rel, ch) in valid.char_indices() {
+            if format_char(ch) {
+                continue;
+            }
+            let char_start = base + rel;
+            let char_end = char_start + ch.len_utf8();
+            let orig_start = from[char_start];
+            let orig_end = from.get(char_end).copied().unwrap_or(raw_len);
+            let folded = fold_latin_confusable(ch);
+            if folded == '\\' {
+                norm.push(b'/');
+                starts.push(orig_start);
+                ends.push(orig_end);
+            } else if folded.is_ascii() {
+                norm.push((folded as u8).to_ascii_lowercase());
+                starts.push(orig_start);
+                ends.push(orig_end);
+            } else {
+                let mut buf = [0u8; 4];
+                for &b in folded.encode_utf8(&mut buf).as_bytes() {
+                    norm.push(b);
+                    starts.push(orig_start);
+                    ends.push(orig_end);
+                }
+            }
+        }
+        base += valid.len();
+        for &b in chunk.invalid() {
+            let orig_start = from[base];
+            let orig_end = from.get(base + 1).copied().unwrap_or(raw_len);
+            norm.push(b);
+            starts.push(orig_start);
+            ends.push(orig_end);
+            base += 1;
+        }
+    }
+    (norm, starts, ends)
+}
+
+fn is_link_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"-._~%".contains(&b)
+}
+
+fn is_link_token_char(c: char) -> bool {
+    let fc = fold_latin_confusable(c);
+    fc.is_ascii() && is_link_token_byte(fc as u8)
+}
+
 /// The byte ranges of `word` for every link to a page that answers an ask by itself (`LINK_PATHS`), found in `word`
-/// decoded (`decode_all`). Each entry is `(full_start, secret_start, end)` in `word`'s raw byte offsets; when `word`
-/// is still encoded past `DECODE_ROUNDS`, covers the entire word `(0, 0, raw.len())`.
+/// decoded (`decode_all`) and lookalike-folded (`normalize_with_bounds`). Each entry is `(full_start, secret_start, end)`
+/// in `word`'s raw byte offsets; when `word` is still encoded past `DECODE_ROUNDS`, covers the entire word `(0, 0, raw.len())`.
 fn link_matches_in_word(word: &str) -> Vec<(usize, usize, usize)> {
     let raw = word.as_bytes();
     let Some((decoded, from)) = decode_all(raw) else { return vec![(0, 0, raw.len())] };
-    let norm = normalized(&decoded);
-    let token = |b: u8| b.is_ascii_alphanumeric() || b"-._~%".contains(&b);
+    let (norm, raw_starts, raw_ends) = normalize_with_bounds(&decoded, &from, raw.len());
     // Guard slice bounds and non-empty path length so `windows` can never panic even on edge offsets.
     let find = |at: usize, path: &str| {
         if path.is_empty() {
@@ -663,17 +901,28 @@ fn link_matches_in_word(word: &str) -> Vec<(usize, usize, usize)> {
             start += 1;
         }
         let mut end = start;
-        while end < norm.len() && token(norm[end]) {
+        while end < norm.len() && is_link_token_byte(norm[end]) {
             end += 1;
         }
         if end > start {
-            let full_start = from[p];
-            let first = from[start];
+            let full_start = raw_starts[p];
+            let first = raw_starts[start];
             let mut written = first;
-            while written < raw.len() && token(raw[written]) {
-                written += 1;
+            if let Some(tail) = word.get(first..) {
+                let mut cur = first;
+                for ch in tail.chars() {
+                    if format_char(ch) {
+                        cur += ch.len_utf8();
+                        continue;
+                    }
+                    if !is_link_token_char(ch) {
+                        break;
+                    }
+                    cur += ch.len_utf8();
+                    written = cur;
+                }
             }
-            let stop = from.get(end).copied().unwrap_or(raw.len()).max(written);
+            let stop = raw_ends[end - 1].max(written);
             spans.push((full_start, first, stop));
         }
         at = end.max(p + 1);
@@ -798,7 +1047,9 @@ pub fn refused(app: &App, own_pid: i32) -> Option<String> {
     if app.pid == own_pid || own_program(app) {
         return Some(OWN.into());
     }
-    if let Some((_, why)) = REFUSED.iter().find(|(b, _)| app.bundle.eq_ignore_ascii_case(b)) {
+    let bundle = fold_latin_confusables(&clean(&app.bundle));
+    let bundle = bundle.trim();
+    if let Some((_, why)) = REFUSED.iter().find(|(b, _)| bundle.eq_ignore_ascii_case(b)) {
         return Some((*why).to_string());
     }
     if !app.mine {
@@ -1224,8 +1475,25 @@ fn typed_ok(t: &str) -> Result<(), String> {
 
 /// The apple menu's own title, as accessibility names it (the Apple logo, U+F8FF), and its name in words.
 pub(crate) fn apple_menu(item: &str) -> bool {
-    let t = item.trim();
-    t == "\u{F8FF}" || t.eq_ignore_ascii_case("apple")
+    let cleaned = clean(item);
+    let t = cleaned.trim();
+    t == "\u{F8FF}" || fold_latin_confusables(t).eq_ignore_ascii_case("apple")
+}
+
+/// Checks whether menu item `path` names a blocked action (quit, force quit, log out, lock screen, or empty Trash),
+/// cleaning invisible format characters and folding single-character Latin lookalikes on sub-menu and leaf titles
+/// only (never `want[0]`, so a spoofed `"Wіndow"` top menu cannot claim the Window-menu document exemption).
+fn blocked_menu_name_folded(path: &[String]) -> Option<&'static str> {
+    let want: Vec<String> = path.iter().map(|p| clean(p).trim().to_string()).collect();
+    keys::blocked_menu_name(&want).or_else(|| {
+        if want.len() < 2 {
+            return None;
+        }
+        let mut folded = Vec::with_capacity(want.len());
+        folded.push(want[0].clone());
+        folded.extend(want[1..].iter().map(|p| fold_latin_confusables(p)));
+        keys::blocked_menu_name(&folded)
+    })
 }
 
 /// Checks whether choosing menu item `path` in `pid` is blocked either by its own AX shortcut (`BLOCKED`, looked up
@@ -1238,7 +1506,7 @@ fn blocked_menu_item_on(desk: &dyn Desk, pid: i32, path: &[String]) -> Option<&'
             return Some(effect);
         }
     }
-    keys::blocked_menu_name(&want)
+    blocked_menu_name_folded(&want)
 }
 
 impl Room {
@@ -1652,7 +1920,7 @@ impl Room {
                         if m.path.first().is_some_and(|p| apple_menu(p)) {
                             return Err("Computer use never triggers items from the Apple menu. The person can do it themselves.".into());
                         }
-                        if let Some(effect) = keys::blocked_menu_name(&m.path) {
+                        if let Some(effect) = blocked_menu_name_folded(&m.path) {
                             return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
                         }
                     }
@@ -2834,7 +3102,7 @@ impl Room {
                                         if m.path.first().is_some_and(|p| apple_menu(p)) {
                                             return Err("Computer use never triggers items from the Apple menu. The person can do it themselves.".into());
                                         }
-                                        if let Some(effect) = keys::blocked_menu_name(&m.path) {
+                                        if let Some(effect) = blocked_menu_name_folded(&m.path) {
                                             return Err(format!("“{}” would {effect}, so computer use never chooses it. The person can do it themselves.", m.path.join(" › ")));
                                         }
                                     }
@@ -4877,6 +5145,110 @@ mod tests {
         for other in ["https://pages-preview.example/%61pproved/tok", "https://example.com/?next=%2Fapprove%2Fx"] {
             assert!(!own_address(other), "{other}");
         }
+    }
+
+    /// Lookalike letters from Cyrillic, Greek, Armenian, dotted/dotless Latin, or fullwidth ASCII cannot disguise an
+    /// approval link, leave a split link token readable, or bypass Manut AI's own window/app/address refusals.
+    #[test]
+    fn lookalike_letters_cannot_expose_links_or_bypass_stopped_words() {
+        // Approval links whose path or token contains Cyrillic, Greek, or fullwidth lookalikes are hidden whole.
+        for text in [
+            "https://app.manut.xyz/join/K37M9\u{0425}9H74",
+            "https://app.manut.xyz/\u{0430}pprove/K37M9\u{0425}9H74",
+            "https://app.manut.xyz/j\u{043E}in/S3cr3t",
+            "https://app.manut.xyz/d\u{0435}lete/S3cr3t",
+            "https://app.manut.xyz/\u{03B1}pprove/S3cr3t",
+            "https://app.manut.xyz/\u{FF41}pprove/S3cr3t",
+            "https://app.manut.xyz/%D0%B0pprove/K37M9%D0%A59H74",
+            "https://app.manut.xyz/\u{FF05}61pprove/S3cr3t",
+            "\u{FF05}\u{FF12}\u{FF26}approve\u{FF05}\u{FF12}\u{FF26}S3cr3t",
+            "https://app.manut.xyz/%EF%BC%8561pprove/S3cr3t",
+            "https://app.manut.xyz\u{2044}approve\u{2215}\u{212A}37M9\u{2169}9H74",
+            "https://app.manut.xyz/\u{1D41A}\u{1D429}\u{1D429}\u{1D42B}\u{1D428}\u{1D42F}\u{1D41E}/S3cr3t",
+            "https://app.manut.xyz/app%E2%80%8Brove/S3cr3t",
+            "https://app.manut.xyz/approve/S3c\u{200B}r3t",
+            r"https://app.manut.xyz/\u0430pprove/S3cr3t",
+            "https://app.manut.xyz/&#x0430;pprove/S3cr3t",
+        ] {
+            let out = hide_links(&format!("Open {text} now"));
+            assert!(!out.contains("K37M9") && !out.contains("37M9") && !out.contains("9H74") && !out.contains("S3cr3t") && !out.contains("r3t"), "{text} -> {out}");
+            assert!(out.contains('…') && out.starts_with("Open ") && out.ends_with(" now"), "{text} -> {out}");
+            let spans = link_full_spans(text);
+            assert_eq!(spans.len(), 1, "{text} -> {spans:?}");
+            assert_eq!(spans[0].1, text.len(), "full span must reach end of token for {text}: {spans:?}");
+        }
+        // Multi-byte lookalikes at start/end, format chars, invalid UTF-8 percent-escapes, empty/bare paths, and trailing Thai stay safe.
+        assert_eq!(hide_links("/approve/\u{200B}S3cr3t"), "/approve/\u{200B}…");
+        assert_eq!(hide_links("/approve/\u{0425}9H74"), "/approve/…");
+        assert_eq!(hide_links("/approve/abc\u{0425}"), "/approve/…");
+        assert_eq!(hide_links("/approve/abcไทย"), "/approve/…ไทย");
+        assert_eq!(hide_links("/approve/abc\u{0425}ไทย"), "/approve/…ไทย");
+        assert_eq!(hide_links("/approve/abc%D0%A5ไทย"), "/approve/…ไทย");
+        assert_eq!(hide_links("/approve/abc%D0def"), "/approve/…");
+        assert_eq!(hide_links("/approve/a%FF%FEb"), "/approve/…");
+        assert_eq!(hide_links(""), "");
+        assert_eq!(hide_links("/\u{0430}pprove/"), "/\u{0430}pprove/");
+        // Ordinary non-Latin prose and near misses stay untouched.
+        for plain in ["Привет мир", "สวัสดีครับ", "/\u{0430}pproved/S3cr3t", "approve \u{0425}9H74"] {
+            assert_eq!(hide_links(plain), plain, "{plain}");
+        }
+        // Stopped titles, app names, bundles, terminals, and addresses still match with lookalike letters.
+        for title in [
+            "M\u{0430}nut AI",
+            "M\u{0410}NUT AI",
+            "\u{0391}pprove a reply",
+            "J\u{043E}in a workspace",
+            "D\u{0435}lete your shop's data",
+            "\u{FF2D}\u{FF41}\u{FF4E}\u{FF55}\u{FF54} AI",
+            "\u{1D40C}\u{1D41A}\u{1D427}\u{1D42E}\u{1D42D} \u{1D400}\u{1D408}",
+        ] {
+            assert!(own_window(title, &[]), "{title}");
+        }
+        for addr in [
+            "https://m\u{0430}nut.xyz/",
+            "https://M\u{0410}NUT.XYZ/app",
+            "https://m%D0%B0nut.xyz/",
+            "https://manut.xyz\u{2044}account",
+            "https://a\u{2044}b@manut.xyz/",
+            "https://a\u{2215}b@manut.xyz/",
+            "\u{2044}approve\u{2044}tok",
+            "https://example.com/\u{0430}pprove/tok",
+            "https://example.com/\u{FF0F}\u{0430}pprove/tok",
+            "https://example.com/%EF%BC%8561pprove/tok",
+            "https://example.com\u{2044}approve\u{2215}tok",
+            "https://example.com%E2%81%84approve%E2%88%95tok",
+            "https://example.com/j\u{03BF}in/tok",
+        ] {
+            assert!(own_address(addr), "{addr}");
+        }
+        assert!(super::refused(&App { pid: 999, name: "M\u{0430}nut AI".into(), bundle: "com.other.app".into(), path: "/Applications/Other.app/Contents/MacOS/Other".into(), mine: true }, 1).is_some());
+        assert!(super::refused(&App { pid: 999, name: "Other".into(), bundle: "xyz\u{3002}m\u{0430}nut\u{3002}desktop".into(), path: "/Applications/Other.app/Contents/MacOS/Other".into(), mine: true }, 1).is_some());
+        assert!(super::refused(&App { pid: 999, name: "Other".into(), bundle: "com.other.app".into(), path: "/usr/local/bin/m\u{0430}nut".into(), mine: true }, 1).is_some());
+        assert!(super::refused(&App { pid: 999, name: "Keychain".into(), bundle: "com.\u{0430}pple.\u{212A}eychainaccess".into(), path: "/Applications/Other.app/Contents/MacOS/Other".into(), mine: true }, 1).is_some());
+        assert!(is_key_refused_terminal("com\u{3002}\u{0430}pple\u{3002}terminal", ""));
+        assert!(apple_menu("\u{0410}pple"));
+        let (s, r) = room();
+        assert_eq!(blocked_menu_item_on(s.as_ref(), TEXTEDIT, &["File".into(), "Qu\u{0456}t TextEdit".into()]), Some("quit the app"));
+        assert_eq!(blocked_menu_item_on(s.as_ref(), TEXTEDIT, &["File".into(), "\u{051A}uit TextEdit".into()]), Some("quit the app"));
+        assert_eq!(blocked_menu_item_on(s.as_ref(), TEXTEDIT, &["File".into(), "\u{1D410}\u{1D42E}\u{1D422}\u{1D42D}".into()]), Some("quit the app"));
+        assert_eq!(blocked_menu_item_on(s.as_ref(), TEXTEDIT, &["W\u{0456}ndow".into(), "Qu\u{0456}t".into()]), Some("quit the app"));
+        // KEY ask and Target::Key run refuse a chord bound to a lookalike blocked menu item even when duplicate paths skip Menu conversion.
+        let key_args = json!({"app": "TextEdit", "key": "Cmd+K"});
+        let ask_key = card(&r, KEY, &key_args);
+        r.answered(KEY, &key_args, &ask_key);
+        let lookalike_quit = MenuShortcut {
+            path: vec!["File".into(), "Qu\u{0456}t TextEdit".into()],
+            enabled: true,
+            cmd_char: Some("K".into()),
+            virtual_key: None,
+            modifiers: 0,
+        };
+        s.set_menu_shortcuts(TEXTEDIT, vec![lookalike_quit.clone(), lookalike_quit]);
+        assert!(r.run(KEY, &key_args).error);
+        assert!(s.acts().is_empty());
+        assert!(matches!(r.ask(KEY, &key_args), Decision::Refuse(_)));
+        assert!(!own_window("Shopee Seller Centre", &[]));
+        assert!(!own_address("https://evilm\u{0430}nut.xyz/"));
     }
 
     /// The titles the room knows are the ones Manut AI's own pages set, read from their sources, so a renamed page is not
