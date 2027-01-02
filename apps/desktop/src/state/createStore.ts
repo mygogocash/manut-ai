@@ -9,7 +9,16 @@ import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
-import { isUnsentError, UNCONFIRMED } from "../runtime/opError";
+import { isUnsentError, OpError, UNCONFIRMED } from "../runtime/opError";
+import { remainingJobsText } from "../chat/remainingJobsCopy";
+import {
+  clearPendingRemainingJobs,
+  getPendingRemainingJobs,
+  pinUnconfirmedRemainingJob,
+  remainingItemKey,
+  removeRemainingJobItem,
+  setPendingRemainingJobs,
+} from "../chat/remainingJobs";
 import { workspaceNameOf } from "../runtime/workspace";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
@@ -554,6 +563,8 @@ export interface Actions {
   /** A route card's answer: `send` sends the person's message to the card's thread (and adds a link line); `keep`
    *  only closes the card. */
   answerRoute(bot: string, id: string, choice: "send" | "keep"): Promise<void>;
+  /** Starts one waiting remaining part from a multi-job chat message on the owner's explicit click (item 383k). */
+  startRemainingJob(chatKey: string, item: { kind: string; to?: string }): Promise<void>;
 }
 
 /** What the store needs of a runtime adapter (`src/runtime`); tests hand in a fake with just these. One that says nothing of what it can do
@@ -668,8 +679,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const sent = await bridge.request("chat.send", params);
       // The turn it starts takes the reservation, which may be a while after this. Once another workspace was shown, its chat has gone from every
       // page and no turn there takes it (Connected tells none of a late answer, runtime/http/chat.ts `placeOf`), so it ends with the request. So
-      // does one that a member has the work of now: nobody answers it in words.
-      if (sent.given || shopSwitches !== switches) release();
+      // does one that a member has the work of now, or a multi-job message whose blocked parts are explained inline (item 383k).
+      if (sent.given || sent.remaining_jobs || shopSwitches !== switches) release();
       return sent;
     } catch (error) { release(); throw error; }
   };
@@ -718,6 +729,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const modelReq = new Map<string, number>();
   // Per-chat send sequence: drops older refused retry files once a newer send begins or completes in the same chat.
   const chatSendSeq = new Map<string, number>();
+  // Synchronous in-flight guard for `startRemainingJob` so concurrent clicks never start two parts at once.
+  const startingRemainingJob = new Set<string>();
   const interrupting = new Set<string>();
   // Keyed by workspace + bot + thread (Rule 5): tracks chats the user renamed by hand and chats already auto-titled once.
   const customTitleThreads = new Set<string>();
@@ -797,17 +810,24 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         forgetRetryFiles();
       }
       held.clear();
+      clearPendingRemainingJobs();
       chatSnapshotSinceMs.clear();
       for (const [bot, drain] of flushing) if (!drain.handed) flushing.delete(bot);
     } else if (a.type === "chat.forget") {
+      clearPendingRemainingJobs(a.bot);
       dropRetryFilesForChat(a.bot);
     } else if (a.type === "thread.gone") {
+      clearPendingRemainingJobs(threadKey(a.bot, a.thread));
       dropRetryFilesForChat(threadKey(a.bot, a.thread));
     } else if (a.type === "local.user") {
-      if (!a.held) chatSendSeq.set(a.bot, (chatSendSeq.get(a.bot) ?? 0) + 1);
+      if (!a.held) {
+        chatSendSeq.set(a.bot, (chatSendSeq.get(a.bot) ?? 0) + 1);
+        clearPendingRemainingJobs(a.bot);
+      }
       dropRetryFilesForChat(a.bot);
     } else if (a.type === "local.handoff") {
       chatSendSeq.set(a.bot, (chatSendSeq.get(a.bot) ?? 0) + 1);
+      clearPendingRemainingJobs(a.bot);
       dropRetryFilesForChat(a.bot);
     }
     const next = reduce(state, a);
@@ -821,6 +841,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "shops") {
       setDraftShop(state.shops.current);
       clearChatgptAutoOfferOnScopeChange(state.shops.current);
+      if (state.shops.current !== prev.shops.current) clearPendingRemainingJobs();
       if (state.shops.current !== null && (!prev.shops.loaded || prev.shops.current === state.shops.current)) {
         // Reconcile any pre-hydration explicit ChatGPT dismissals for chats that hydrated before shops.list resolved on startup
         // (or on a same-workspace refresh). On an actual workspace switch, state.chats still holds the previous workspace's chats
@@ -836,6 +857,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             });
           }
         }
+      }
+    }
+    if (a.type === "chat.opened") {
+      const pending = getPendingRemainingJobs(state.shops.current, a.bot);
+      const prevSession = prev.chats[a.bot]?.sessionId;
+      const nextSession = state.chats[a.bot]?.sessionId;
+      if (
+        pending &&
+        ((prevSession !== undefined && nextSession !== prevSession) ||
+          (prevSession === undefined && nextSession !== undefined && pending.started === null) ||
+          !state.chats[a.bot]?.items.some((i) => i.kind === "user" && i.id === pending.localMsgId))
+      ) {
+        clearPendingRemainingJobs(a.bot);
       }
     }
     // Track local send metadata, promote held explicit dismissals into `pendingExplicit` at handoff/steer start (when chat
@@ -1203,7 +1237,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
         const sent = await guardedSend({ ...to, text: wire, ...(p.reply_to ? { reply_to: p.reply_to } : {}), queued: true, ...files, ...giving(p.mayGive) });
-        sentOk(bot, id, sent);
+        sentOk(bot, id, sent, { gen: p.gen, sw: p.sw, shop: p.shop, seq });
         idleLater(bot, id);
       } catch (e) {
         if (mine.rekeyed) return;
@@ -1304,10 +1338,50 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** What a message says when a person typed it for Manut (`mayGive`), on a runtime whose Manut can give work out; nothing on any other. */
   const giving = (mayGive: boolean | undefined): { may_give?: true } => (mayGive && bridge.capabilities?.chatJobs ? { may_give: true } : {});
   /** Row `id` of chat `key` was taken. When a member of the team has the work it asked for, no turn follows whose events would move the chat up
-   *  in the list, so that is done here. */
-  const sentOk = (key: string, id: string, { given }: OpMap["chat.send"]["result"]) => {
-    dispatch({ type: "send.ok", bot: key, id, now: now(), ...(given ? { given } : {}) });
+   *  in the list, so that is done here. When a multi-job message leaves remaining parts (item 383k), hold them in memory scoped strictly to
+   *  the current workspace, chat, and send sequence. */
+  const sentOk = (
+    key: string,
+    id: string,
+    { given, remaining_jobs }: OpMap["chat.send"]["result"],
+    scope?: { gen: number; sw: number; shop: string; seq: number; followUp?: true },
+  ) => {
+    const remainingOnly = !given && remaining_jobs !== undefined;
+    dispatch({
+      type: "send.ok",
+      bot: key,
+      id,
+      now: now(),
+      ...(given ? { given } : {}),
+      ...(remainingOnly ? { remainingOnly: true as const } : {}),
+      ...(scope?.followUp ? { followUp: true as const } : {}),
+    });
     const { bot, session } = chatTarget(key);
+    if (remaining_jobs) {
+      const currentShop = state.shops.current;
+      const scopeOk =
+        currentShop !== null &&
+        remaining_jobs.shop === currentShop &&
+        (!scope ||
+          (draftGen() === scope.gen &&
+            shopSwitches === scope.sw &&
+            (!scope.shop || currentShop === scope.shop) &&
+            (chatSendSeq.get(key) ?? 0) === scope.seq)) &&
+        !goneThreads.has(key) &&
+        Boolean(state.chats[key]?.items.some((i) => i.kind === "user" && i.id === id));
+      if (scopeOk) {
+        setPendingRemainingJobs(currentShop, key, {
+          localMsgId: id,
+          bot,
+          ...(session ? { session } : {}),
+          started: remaining_jobs.started,
+          words: remaining_jobs.words,
+          items: remaining_jobs.items,
+          ...(remaining_jobs.with_before === true ? { withBefore: true as const } : {}),
+          ...(remaining_jobs.cost_satang !== undefined ? { costSatang: remaining_jobs.cost_satang } : {}),
+        });
+      }
+    }
     const row = given && session ? (state.threads[bot] ?? []).find((r) => r.thread === session) : undefined;
     if (row) dispatch({ type: "thread.upsert", bot, row: { ...row, last: now() / 1000 } });
   };
@@ -1329,7 +1403,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const account = verifiedExpiredScope()?.account ?? liveAccount;
     const seq = chatSendSeq.get(key) ?? 0;
     try {
-      sentOk(key, id, await guardedSend(message));
+      sentOk(key, id, await guardedSend(message), { gen, sw, shop: atShop, seq });
       return null;
     } catch (e) {
       // Re-hold ONLY errors explicitly proven unsent before server execution (`isUnsentError(e)`: pre-POST abort or
@@ -3662,6 +3736,62 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "local.user", bot: key, id: local, text: card.text, now: now() });
       dispatch({ type: "thread.routed", bot, id, done: "sent" });
       dispatch({ type: "thread.note", bot, message: id, item: { kind: "threadLink", id: `${id}-link`, ts: now() / 1000, bot, thread: card.thread, title: card.title } });
+    },
+    async startRemainingJob(chatKey, item) {
+      const shop = state.shops.current;
+      const gen = draftGen();
+      const sw = shopSwitches;
+      const seq = chatSendSeq.get(chatKey) ?? 0;
+      const pending = getPendingRemainingJobs(shop, chatKey);
+      const targetKey = remainingItemKey(item);
+      const matched = pending?.items.find((i) => remainingItemKey(i) === targetKey && i.status === "waiting");
+      if (!shop || !pending || !matched) {
+        throw new OpError("not_found", remainingJobsText("rj.startError"));
+      }
+      if (pending.unconfirmedKey !== undefined && pending.unconfirmedKey !== targetKey) {
+        throw new OpError(UNCONFIRMED, tr("rt.chat.askUnknown"));
+      }
+      const lockKey = `${shop}\0${chatKey}\0${pending.localMsgId}`;
+      if (startingRemainingJob.has(lockKey)) {
+        throw new OpError("busy", remainingJobsText("rj.starting"));
+      }
+      startingRemainingJob.add(lockKey);
+      try {
+        const sent = await guardedSend({
+          bot: pending.bot,
+          ...(pending.session ? { session: pending.session } : {}),
+          text: pending.words,
+          may_give: true,
+          only_job: { kind: matched.kind, ...(matched.to ? { to: matched.to } : {}) },
+          ...(pending.withBefore === true ? { with_before: true as const } : {}),
+        });
+        if (draftGen() !== gen || shopSwitches !== sw || state.shops.current !== shop || goneThreads.has(chatKey)) {
+          removeRemainingJobItem(shop, chatKey, pending.localMsgId, matched);
+          return;
+        }
+        if (!sent.given) throw new OpError("unavailable", remainingJobsText("rj.startError"));
+        removeRemainingJobItem(shop, chatKey, pending.localMsgId, matched);
+        sentOk(chatKey, pending.localMsgId, { input_id: sent.input_id, given: sent.given }, {
+          gen,
+          sw,
+          shop,
+          seq,
+          followUp: true,
+        });
+      } catch (err) {
+        if (
+          isBridgeError(err) &&
+          err.code === UNCONFIRMED &&
+          draftGen() === gen &&
+          shopSwitches === sw &&
+          state.shops.current === shop
+        ) {
+          pinUnconfirmedRemainingJob(shop, chatKey, pending.localMsgId, matched);
+        }
+        throw err;
+      } finally {
+        startingRemainingJob.delete(lockKey);
+      }
     },
   };
 

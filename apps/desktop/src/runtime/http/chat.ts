@@ -58,9 +58,10 @@ import { UNKEPT_LINE, type RemovalApproval, type ThreadEvent, type ThreadOpenRes
 import { chatTitleProblemWords, chatTitleToSend, maskChatTitle, MAX_CHAT_TITLE } from "../../threads/title";
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
+import { remainingJobsText } from "../../chat/remainingJobsCopy";
 import { getActiveCharacterId } from "../characters";
 import { OpError, UNCONFIRMED } from "../opError";
-import { API_ID, characters, ChatPresses, jobGiven, type Asked, type JobGiven, type Refused } from "./chatAsk";
+import { API_ID, characters, ChatPresses, isOnlyJob, jobGiven, type Asked, type JobGiven, type Refused } from "./chatAsk";
 import type { Departure, ShopAnswer } from "./shops";
 import { TEAM } from "./view";
 
@@ -477,7 +478,7 @@ export class BuddyChat {
    *  sent on from (item 102l-5). Each is posted as a field of its own, `note` and `sentOnFrom`, and never joined to the words, which have
    *  all 8,000 characters; anything the API would refuse of either (a note that is not whole, a title it would not keep) is refused with
    *  nothing sent. `may_give`: the person typed the words for Buddy, so they are read as a request for the team first (`asked`). */
-  async send(p: { text?: unknown; session?: unknown; note?: unknown; sent_on_from?: unknown; files?: unknown; may_give?: unknown }): Promise<SendResult> {
+  async send(p: { text?: unknown; session?: unknown; note?: unknown; sent_on_from?: unknown; files?: unknown; may_give?: unknown; only_job?: unknown; with_before?: unknown }): Promise<SendResult> {
     // Every held file goes with this send, whatever it comes to: posted with the message, or dropped with its refusal, so a file is
     // never posted twice nor waits for a message it was not attached to.
     const file = this.takeFile(p.files);
@@ -486,26 +487,41 @@ export class BuddyChat {
     const shop = this.owned(target.main ? target.main.shop : target.conv.shop);
     if (p.note !== undefined && !isBuddyNote(p.note)) throw new OpError("invalid_request", t("rt.chat.refused"));
     if (p.sent_on_from !== undefined && !isMarkTitle(p.sent_on_from)) throw new OpError("invalid_request", t("rt.chat.refused"));
+    if (p.only_job !== undefined && !isOnlyJob(p.only_job)) throw new OpError("invalid_request", t("rt.chat.refused"));
+    const onlyJob = p.only_job;
+    if (p.with_before !== undefined && (typeof p.with_before !== "boolean" || (p.with_before === true && onlyJob === undefined))) {
+      throw new OpError("invalid_request", t("rt.chat.refused"));
+    }
+    const withBefore = p.with_before === true ? (true as const) : undefined;
     if (file && file.shop !== shop.id) throw new OpError("file_gone", t("rt.chat.fileGone"));
     const lines: Lines = { ...(p.note !== undefined ? { note: p.note } : {}), ...(p.sent_on_from !== undefined ? { sentOnFrom: p.sent_on_from.trim() } : {}),
       ...(file ? { file: isMedia(file) ? { name: file.name, mediaType: file.mediaType, data: file.data } : { name: file.name, text: file.text } } : {}) };
     const text = this.words(p.text);
-    if (target.main) this.mainSent += 1;
-    const sent: Sent = { forgotten: this.forgottenGen, moves: this.moves };
     // A request is only ever the person's own words, with nothing of another chat's or of a file's beside them.
     const mayGive = p.may_give === true && !file && p.sent_on_from === undefined;
+    if (onlyJob !== undefined && (!mayGive || getActiveCharacterId(shop.id))) {
+      throw new OpError("invalid_request", t("rt.chat.refused"));
+    }
+    if (target.main) this.mainSent += 1;
+    const sent: Sent = { forgotten: this.forgottenGen, moves: this.moves };
     return this.inTurn(target.main ?? target.conv, () => {
       // It may have waited for the answers before it, and the person may have signed out, gone offline or lost the workspace meanwhile.
       this.stillTheirs(sent, shop.id);
+      if (onlyJob !== undefined) {
+        if (getActiveCharacterId(shop.id) || !this.presses.takes(shop.id, text, onlyJob)) {
+          throw new OpError("unavailable", remainingJobsText("rj.startError"));
+        }
+        return this.asked(shop, target, text, lines, sent, onlyJob, withBefore);
+      }
       // Words for a character are answered by that character, and give nobody else work.
       const asks = mayGive && !getActiveCharacterId(shop.id) && this.presses.takes(shop.id, text);
       return asks ? this.asked(shop, target, text, lines, sent) : this.post(shop, target, text, lines, sent, this.link.now());
     }).finally(() => spent(file, lines));
   }
 
-  /** The words read as a request for the team, and what comes of that: a member has the work, or the words go on to Buddy as a message, or
-   *  neither, and the person is told why. */
-  private async asked(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent): Promise<SendResult> {
+  /** The words read as a request for the team, and what comes of that: a member has the work, or several blocked parts
+   *  are explained (item 383k), or the words go on to Buddy as a message, or neither, and the person is told why. */
+  private async asked(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent, onlyJob?: { kind: string; to?: string }, withBefore?: true): Promise<SendResult> {
     const since = this.link.now();
     const look = () => {
       this.notForgotten(sent);
@@ -516,11 +532,37 @@ export class BuddyChat {
         return false;
       }
     };
-    const end = await this.presses.ask({ shop: shop.id, words: text, thread: apiOf(target), look });
+    const end = await this.presses.ask({
+      shop: shop.id,
+      words: text,
+      thread: apiOf(target),
+      ...(onlyJob === undefined ? {} : { onlyJob }),
+      ...(withBefore === true ? { withBefore } : {}),
+      look,
+    });
     switch (end.kind) {
       case "given":
-        return this.gave(shop, target, end, sent);
+        return this.gave(shop, target, text, end, sent);
+      case "several_blocked": {
+        if (onlyJob !== undefined) throw new OpError("unavailable", remainingJobsText("rj.startError"));
+        this.stillTheirs(sent, shop.id);
+        const stillShown = this.link.viewing() === shop.id && (target.conv !== undefined || this.moves === sent.moves);
+        if (!stillShown) return { input_id: `several-${end.press}` };
+        return {
+          input_id: `several-${end.press}`,
+          remaining_jobs: {
+            shop: shop.id,
+            started: null,
+            words: text,
+            items: end.remaining,
+            ...(target.conv ? { thread: target.conv.id } : {}),
+            ...(end.withBefore === true ? { with_before: true as const } : {}),
+            ...(end.costSatang === undefined ? {} : { cost_satang: end.costSatang }),
+          },
+        };
+      }
       case "talk":
+        if (onlyJob !== undefined) throw new OpError("unavailable", remainingJobsText("rj.startError"));
         // the reading took a while
         this.stillTheirs(sent, shop.id);
         return this.post(shop, target, text, lines, sent, since, end);
@@ -953,16 +995,31 @@ export class BuddyChat {
   /** A member of the team has the work the words asked for. The API kept the words in the chat with the line that says so, and that line is the
    *  answer: nobody answers in words, so no turn is told. What the chat could not keep is said beside it (`note`), and never as a request
    *  that was not taken: the job has started, whatever is missing here. */
-  private async gave(shop: ShopRow, target: Target, end: Given, sent: Sent): Promise<SendResult> {
+  private async gave(shop: ShopRow, target: Target, text: string, end: Given, sent: Sent): Promise<SendResult> {
     this.link.readAgain();
     const cost = end.costSatang === undefined ? {} : { cost_satang: end.costSatang };
     const line = (id: string, ms: number): Msg => ({ id, role: "assistant", text: "", ts: ms / 1000, job: { id: end.taskId, draft: false }, given: end.job });
     const unkept = `${UNKEPT_LINE}${end.taskId}`;
+    const stillShown = this.link.viewing() === shop.id && (target.conv !== undefined || this.moves === sent.moves);
+    const remainingField =
+      end.remaining && end.remaining.length > 0 && stillShown
+        ? {
+            remaining_jobs: {
+              shop: shop.id,
+              started: end.job,
+              words: text,
+              items: end.remaining,
+              ...(target.conv ? { thread: target.conv.id } : {}),
+              ...(end.withBefore === true ? { with_before: true as const } : {}),
+              ...cost,
+            },
+          }
+        : {};
     const exchange = decodeExchange(end.json);
     if (!exchange || this.gone.has(exchange.thread.id)) {
       // a conversation removed elsewhere: the next message to the main chat starts a new one
       if (end.notKept === "thread_not_found" && target.main) target.main.api = null;
-      return { input_id: unkept, given: { line: line(unkept, this.link.now()), note: t("rt.chat.askNotKept"), ...cost } };
+      return { input_id: unkept, given: { line: line(unkept, this.link.now()), note: t("rt.chat.askNotKept"), ...cost }, ...remainingField };
     }
     const { thread, message, answer } = exchange;
     const input = { input_id: `${thread.id}/${message.id}` };
@@ -976,7 +1033,7 @@ export class BuddyChat {
         other.titleGenerated = true;
         if (this.link.viewing() === shop.id) this.toldOf(other, { bot: TEAM, session: other.id });
       }
-      return { ...input, given: { line: line(unkept, answer.at), note: t("rt.chat.askNotKept"), ...cost } };
+      return { ...input, given: { line: line(unkept, answer.at), note: t("rt.chat.askNotKept"), ...cost }, ...remainingField };
     }
     const { conv, renamed } = await this.goOnIn(shop, target, thread, sent);
     // nobody has answered in it yet, so there is nothing for a model to name it by but the person's own words, which do
@@ -986,7 +1043,7 @@ export class BuddyChat {
       if (api === null) this.toldOf(conv, place.at);
       if (renamed) this.link.emit(renamed);
     }
-    return { ...input, given: { line: line(`${thread.id}/${answer.id}`, answer.at), ...cost } };
+    return { ...input, given: { line: line(`${thread.id}/${answer.id}`, answer.at), ...cost }, ...remainingField };
   }
 
   /** Why nobody started on what the words asked for, in the person's words. Nothing was done, and the words are not sent on: Buddy would
@@ -998,6 +1055,7 @@ export class BuddyChat {
     const who = this.link.called(shop.id, job?.member ?? TEAM);
     if (code === "member_paused") return new OpError(code, t("rt.chat.askMemberPaused", { who }));
     if (code === "member_off") return new OpError(code, t("rt.chat.askMemberOff", { who }));
+    if (code === "never") return new OpError(code, remainingJobsText("rj.never", { who }));
     return new OpError(code, t("rt.chat.askNotStarted", { who }));
   }
 

@@ -279,7 +279,7 @@ describe("JobSheetV1 on worker tasks (item 399)", () => {
         '"price_sheet": make a price list.',
         '"daily_summary": sum up yesterday\'s sales, and never another day\'s.',
         "The team only prepares the work, and the person is asked before anything is sent or posted. So words that ask to answer a customer, or to post something, do ask for that job.",
-        'If the words ask for two or more jobs, answer {"unclear": "several"}.',
+        'If the words ask for two or more of these jobs, answer {"jobs": [JOB1, JOB2, ...]} in the order asked (at most 4, each {"job": KIND} or {"job": "reply", "to": NAME}). If the parts cannot be separated into those jobs, answer {"unclear": "several"}.',
         'If they ask for a post or a page and name no subject, answer {"unclear": "about"}.',
         'If they ask for the work at a later time, or again and again, answer {"unclear": "later"}.',
         'For everything else, answer {"unclear": "none"}: a question, a greeting, talk about work that asks for none, work that is not one of these jobs, and anything that asks to pay, refund or delete.',

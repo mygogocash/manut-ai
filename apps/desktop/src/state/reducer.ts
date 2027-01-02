@@ -175,8 +175,9 @@ export type Action =
   /** The runtime did not take the message, or (`unsure`) nobody knows whether it did (the row's `unsure`). */
   | { type: "send.failed"; bot: string; id: string; error: string; unsure?: true }
   /** chat.send went through: the bot has the message (its "Read" mark). `given`: a member of the team has the work it asked for, and nobody
-   *  answers it in words (item 383c3c). */
-  | { type: "send.ok"; bot: string; id: string; now: number; given?: SentGiven }
+   *  answers it in words (item 383c3c). `remainingOnly`: multi-job message with all parts blocked, explained on the card (item 383k).
+   *  `followUp`: explicit Start of a remaining part from the same owner message (item 383k). */
+  | { type: "send.ok"; bot: string; id: string; now: number; given?: SentGiven; remainingOnly?: true; followUp?: true }
   | { type: "event"; ev: BridgeEvent; now: number }
   | {
       type: "approval.resolved";
@@ -577,9 +578,9 @@ const GAVE_KEPT = 50;
  *  message that is answered in words: the chat no longer waits for one, what it cost is counted, and it is unread in a chat that is not open.
  *  A chat that does not have the message any more gets nothing of it (its workspace is not the one shown, it was closed), and one that was
  *  read again meanwhile has both rows by now. Told a second time, the same answer changes nothing. */
-function onGiven(state: AppState, bot: string, id: string, { line, note, cost_satang }: SentGiven): AppState {
+function onGiven(state: AppState, bot: string, id: string, { line, note, cost_satang }: SentGiven, followUp = false): AppState {
   const { items, gave = [] } = state.chats[bot];
-  if (gave.includes(id)) return state;
+  if (!followUp && gave.includes(id)) return state;
   const row = givenRow(line);
   const has = (of: string) => items.some((i) => i.id === of);
   const at = items.findIndex((i) => i.kind === "user" && i.id === id);
@@ -590,12 +591,19 @@ function onGiven(state: AppState, bot: string, id: string, { line, note, cost_sa
   const next = touchChat(state, bot, (c) => {
     const free = c.pendingTurn === id ? { ...c, pendingTurn: null } : c;
     if (!told) return free;
-    const counted = { ...free, gave: [...gave, id].slice(-GAVE_KEPT), ...(cost_satang === undefined ? {} : { spent: addUsage(free.spent, { cost_satang }) }) };
+    const nextGave = gave.includes(id) ? gave : [...gave, id].slice(-GAVE_KEPT);
+    const counted = { ...free, gave: nextGave, ...(cost_satang === undefined ? {} : { spent: addUsage(free.spent, { cost_satang }) }) };
     if (!puts) return counted;
     // two clocks: the message has this computer's time and the line the service's, and a line is never older than its message
+    let insertAt = at + 1;
+    if (followUp) {
+      while (insertAt < items.length && (items[insertAt].kind === "given" || items[insertAt].kind === "system")) {
+        insertAt += 1;
+      }
+    }
     const ts = Math.max(row.ts, items[at].ts);
     const said: SystemItem[] = note ? [{ kind: "system", id: givenNoteId(own), ts, text: note }] : [];
-    return withItems(counted, [...items.slice(0, at + 1), { ...row, id: own, ts, fresh: true }, ...said, ...items.slice(at + 1)]);
+    return withItems(counted, [...items.slice(0, insertAt), { ...row, id: own, ts, fresh: true }, ...said, ...items.slice(insertAt)]);
   });
   return puts ? bumpUnread(next, bot) : next;
 }
@@ -978,9 +986,9 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
       if (!state.chats[a.bot]) return state;
       const read = touchChat(state, a.bot, (c) => {
         const marked = markRead(c, a.id, a.now);
-        return a.given && marked.pendingTurn === a.id ? { ...marked, pendingTurn: null } : marked;
+        return (a.given || a.remainingOnly) && marked.pendingTurn === a.id ? { ...marked, pendingTurn: null } : marked;
       });
-      return a.given ? onGiven(read, a.bot, a.id, a.given) : read;
+      return a.given ? onGiven(read, a.bot, a.id, a.given, a.followUp === true) : read;
     }
     case "send.failed":
       return touchChat(state, a.bot, (c) => ({
