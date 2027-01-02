@@ -117,8 +117,8 @@ describe("ci.yml's result job, the check main requires (item 194)", () => {
 // The script keeps a table of the area each job waits on; these hold it to the conditions of the jobs, so a job added
 // without a row fails this file, and run the check once for every area.
 describe("ci.yml's result job reads each area's flag beside its job's state (item 197)", () => {
-  /** Every job that waits on an area: all but What changed, which answers them. */
-  const gated = others.filter((id) => id !== "changes");
+  /** Every job that waits on an area in AREAS: all but What changed and rust-macos-check (which has its own flag). */
+  const gated = others.filter((id) => id !== "changes" && id !== "rust-macos-check");
 
   /** A job's text, up to the next job or the end of the jobs map. */
   function jobText(id) {
@@ -139,12 +139,26 @@ describe("ci.yml's result job reads each area's flag beside its job's state (ite
   /** `needs` as GitHub gives it to a run where What changed answered true for the areas in `on` and false for the
    *  rest, and each job went as it should: passed when any of its areas is on, skipped when all are off. `results`
    *  changes single jobs. */
-  const answered = (on, results = {}) => ({
-    changes: { result: "success", outputs: Object.fromEntries(AREAS.map((area) => [area, String(on.includes(area))])) },
-    ...Object.fromEntries(gated.map((id) => [id, { result: results[id] ?? (areaOf[id].some((area) => on.includes(area)) ? "success" : "skipped"), outputs: {} }])),
-  });
+  const answered = (on, results = {}, opts = {}) => {
+    const hasMacosFlag = Object.prototype.hasOwnProperty.call(opts, "rustMacosCheck");
+    const rustMacosCheck = hasMacosFlag ? opts.rustMacosCheck : false;
+    return {
+      changes: {
+        result: "success",
+        outputs: {
+          ...Object.fromEntries(AREAS.map((area) => [area, String(on.includes(area))])),
+          ...(rustMacosCheck === undefined ? {} : { rust_macos_check: String(rustMacosCheck) }),
+        },
+      },
+      ...Object.fromEntries(gated.map((id) => [id, { result: results[id] ?? (areaOf[id].some((area) => on.includes(area)) ? "success" : "skipped"), outputs: {} }])),
+      "rust-macos-check": {
+        result: results["rust-macos-check"] ?? (rustMacosCheck === true ? "success" : "skipped"),
+        outputs: {},
+      },
+    };
+  };
 
-  it("has each job wait on valid area flag(s), each area waited on, and each flag passed on from the script by its own name", () => {
+  it("has each area job wait on valid area flag(s), each area waited on, and rust-macos-check wired to its own flag", () => {
     assert.deepEqual(areaOf["static-and-unit"], ["typecheck", "packages", "web"]);
     for (const id of gated) {
       const read = areaOf[id];
@@ -163,6 +177,14 @@ describe("ci.yml's result job reads each area's flag beside its job's state (ite
       // the flag the jobs and the result read from What changed's outputs is the one changed-areas.mjs printed for it
       assert.match(changes, new RegExp(`^ {6}${area}: \\$\\{\\{ steps\\.areas\\.outputs\\.${area} \\}\\}$`, "m"), `What changed passes ${area} on as ${area}`);
     }
+    // rust-macos-check sits outside AREAS and is verified separately with its own fail-closed contract.
+    assert.ok(others.includes("rust-macos-check"), "ci.yml has rust-macos-check");
+    const macosCheck = jobText("rust-macos-check");
+    assert.match(macosCheck, /^ {4}needs: changes$/m);
+    assert.match(macosCheck, /^ {4}if: needs\.changes\.outputs\.rust_macos_check == 'true'$/m);
+    assert.match(macosCheck, /^ {4}runs-on: macos-latest$/m);
+    assert.match(macosCheck, /^ {10}save-if: false$/m);
+    assert.match(changes, /^ {6}rust_macos_check: \$\{\{ steps\.areas\.outputs\.rust_macos_check \}\}$/m);
   });
 
   for (const area of AREAS) {
@@ -183,12 +205,43 @@ describe("ci.yml's result job reads each area's flag beside its job's state (ite
     });
   }
 
+  it("fails closed for rust-macos-check under EVERY_JOB === true and on any run where rust_macos_check is true", () => {
+    // Into main: rust-macos-check skipped passes strictly when rust_macos_check === "false" AND rust === "success".
+    assert.equal(run(answered(AREAS, { "rust-macos-check": "skipped" }, { rustMacosCheck: false }), true).status, 0);
+    // Unset, empty, or unexpected flag values under EVERY_JOB === true must fail closed (never !== "true").
+    for (const [label, value] of [["unset", undefined], ["empty string", ""], ["unexpected string", "maybe"], ["uppercase FALSE", "FALSE"]]) {
+      const out = run(answered(AREAS, { "rust-macos-check": "skipped" }, { rustMacosCheck: value }), true);
+      assert.equal(out.status, 1, label);
+      assert.match(out.stdout, /^::error::rust-macos-check skipped$/m, label);
+    }
+    // rust_macos_check === "true" and skipped fails on both main and non-main runs.
+    for (const intoMain of [false, true]) {
+      const out = run(answered(AREAS, { "rust-macos-check": "skipped" }, { rustMacosCheck: true }), intoMain);
+      assert.equal(out.status, 1, `intoMain=${intoMain}`);
+      assert.match(out.stdout, /^::error::rust-macos-check skipped although rust_macos_check is true$/m, `intoMain=${intoMain}`);
+    }
+    // Under EVERY_JOB === true, rust_macos_check === "false" cannot pass when rust did not succeed.
+    for (const rustResult of ["failure", "cancelled", "skipped"]) {
+      const out = run(answered(AREAS, { rust: rustResult, "rust-macos-check": "skipped" }, { rustMacosCheck: false }), true);
+      assert.equal(out.status, 1, `rust=${rustResult}`);
+      assert.match(out.stdout, /rust-macos-check skipped/, `rust=${rustResult}`);
+    }
+    // On non-main runs, rust-macos-check passes when skipped with false or succeeded with true, and fails on failure/cancel.
+    assert.equal(run(answered(["rust"], { "rust-macos-check": "skipped" }, { rustMacosCheck: false }), false).status, 0);
+    assert.equal(run(answered(["rust"], { "rust-macos-check": "success" }, { rustMacosCheck: true }), false).status, 0);
+    for (const bad of ["failure", "cancelled"]) {
+      const out = run(answered(["rust"], { "rust-macos-check": bad }, { rustMacosCheck: true }), false);
+      assert.equal(out.status, 1, bad);
+      assert.match(out.stdout, new RegExp(`^::error::rust-macos-check ${bad}$`, "m"), bad);
+    }
+  });
+
   it("fails in a run into main too, and names the missed job beside any that failed", () => {
-    // every job runs into main, so a skip fails there with or without the flag (item 194); with it, it says why
+    // every job runs into main (except rust-macos-check with explicit "false" + passing rust), so a skip fails there
     assert.equal(run(answered(AREAS), true).status, 0);
     const main = run(answered(AREAS, { rust: "skipped" }), true);
     assert.equal(main.status, 1);
-    assert.match(main.stdout, /^::error::rust skipped although rust is true$/m);
+    assert.match(main.stdout, /^::error::rust skipped although rust is true/m);
     const multi = run(answered(["typecheck", "web"], { "static-and-unit": "skipped" }));
     assert.equal(multi.status, 1);
     assert.match(multi.stdout, /^::error::static-and-unit skipped although typecheck, web is true$/m);

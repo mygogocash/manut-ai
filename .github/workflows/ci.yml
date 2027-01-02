@@ -68,6 +68,7 @@ jobs:
       rust: ${{ steps.areas.outputs.rust }}
       packages: ${{ steps.areas.outputs.packages }}
       rust_matrix: ${{ steps.areas.outputs.rust_matrix }}
+      rust_macos_check: ${{ steps.areas.outputs.rust_macos_check }}
     steps:
       # Only the scripts, the workflows and the desktop's spec folder: the decisions need nothing else, and the job
       # stays a few seconds long.
@@ -256,9 +257,10 @@ jobs:
     # hash:2/2 and fails closed unless the two halves are disjoint and cover the full runnable set exactly once.
     # Because cargo-nextest does not run doc-tests, `cargo test --doc --locked` runs explicitly on Linux and half 1.
     #
-    # Which legs run is What changed's answer (changed-areas.mjs `rustLegs`, item 201). Every leg runs on a push to
-    # main or alpha, on a pull request into main, and on a run started by hand; Linux alone runs on an item's run.
-    # GitHub often never gave the macOS halves a runner, and a Mac-only break still shows on alpha before it reaches main.
+    # Which legs run is What changed's answer (changed-areas.mjs `rustLegs`, item 201). Every leg runs on a push or
+    # hand-started run on main (or a pilot branch) and on a pull request into main; Linux alone runs on alpha pushes
+    # and item runs. Ready-for-review pull requests and manual runs touching macOS-facing Rust files get an early
+    # compile check from `rust-macos-check`, while full macOS test halves run once on the release pull request into main.
     name: Desktop Rust (${{ matrix.label }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
@@ -297,6 +299,7 @@ jobs:
       # use after one helper branch's first runs). A helper's branch restores main's.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: desktop-rust
           workspaces: apps/desktop/src-tauri -> target
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/alpha' || startsWith(github.ref, 'refs/heads/pilot/')) }}
       - name: Install cargo-nextest
@@ -378,6 +381,44 @@ jobs:
         env:
           RUSTFLAGS: ""
         run: cargo test --doc --locked
+
+  rust-macos-check:
+    # Early-warning macOS compile check (no test execution) for ready-for-review pull requests into non-main branches
+    # and manual runs that touch macOS-facing Rust files, build/config files, or Rust-included data while `rust` runs
+    # Linux alone. Full macOS test halves run on the release pull request into main.
+    name: Desktop Rust macOS check
+    needs: changes
+    if: needs.changes.outputs.rust_macos_check == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop-rust
+          workspaces: apps/desktop/src-tauri -> target
+          save-if: false
+      # Metadata-only warning check covering both the library and the manut binary (src/main.rs).
+      - name: cargo check
+        working-directory: apps/desktop/src-tauri
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo check --locked
+      # Compile test targets without -D warnings so macOS-only test compile errors surface early without warning masking.
+      - name: cargo check --tests
+        working-directory: apps/desktop/src-tauri
+        env:
+          RUSTFLAGS: ""
+        run: cargo check --locked --tests
 
   e2e:
     # The desktop's Playwright suite (apps/desktop/e2e, about 270 spec files) as eight shards side by side, each of three
@@ -528,7 +569,7 @@ jobs:
     # pull request moved to main has no "CI result" until a push, or closing and reopening it, runs it into main: it
     # waits, and never passes on an older check (CodeRabbit's second review of #145).
     name: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'CI result' || 'CI result (not main)' }}
-    needs: [changes, static-and-unit, api, web-phones, desktop, rust, e2e, e2e-summary]
+    needs: [changes, static-and-unit, api, web-phones, desktop, rust, rust-macos-check, e2e, e2e-summary]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -536,9 +577,10 @@ jobs:
       - name: Every job that ran passed
         env:
           RESULTS: ${{ toJSON(needs) }}
-          # Into main every job runs (changed-areas.mjs), so there a skipped job fails it too: a cancel arriving after
-          # the shards passed skips the Playwright summary, whose report check must not be lost (CodeRabbit's third
-          # review of #145). The same condition as the job's name: this is the run named "CI result".
+          # Into main every job runs (changed-areas.mjs), except rust-macos-check which is skipped because rust runs
+          # full macOS halves there. Every other skipped job fails it too: a cancel arriving after the shards passed
+          # skips the Playwright summary, whose report check must not be lost. The same condition as the job's name:
+          # this is the run named "CI result".
           EVERY_JOB: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
         run: |
           node -e '
@@ -554,17 +596,27 @@ jobs:
               "web-phones": ["phones"],
               desktop: ["desktop"],
               rust: ["rust"],
+              "rust-macos-check": ["rust_macos_check"],
               e2e: ["e2e"],
               "e2e-summary": ["e2e"],
             };
+            const everyJob = process.env.EVERY_JOB === "true";
             const jobs = Object.entries(needs).map(([job, { result }]) => {
               const expected = (areas[job] ?? []).filter((area) => flags[area] === "true");
               const missed = result === "skipped" && expected.length > 0;
               return [job, { result: missed ? `skipped although ${expected.join(", ")} is true` : result }];
             });
-            const passed = process.env.EVERY_JOB === "true" ? ["success"] : ["success", "skipped"];
             for (const [job, { result }] of jobs) console.log(`${job}: ${result}`);
-            const bad = jobs.filter(([, { result }]) => !passed.includes(result));
+            const bad = jobs.filter(([job, { result }]) => {
+              if (result === "success") return false;
+              if (!everyJob) return result !== "skipped";
+              // Into main, rust-macos-check is intentionally skipped because rust already runs full macOS halves.
+              // Fail closed: require an explicit "false" flag and a passing rust job (never !== "true").
+              if (job === "rust-macos-check" && result === "skipped" && flags.rust_macos_check === "false" && needs.rust?.result === "success") {
+                return false;
+              }
+              return true;
+            });
             if (bad.length) {
               console.log(`::error::${bad.map(([job, { result }]) => `${job} ${result}`).join(", ")}`);
               process.exit(1);
