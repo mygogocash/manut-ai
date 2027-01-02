@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { wf as en } from "../en/wf";
 
 export const wf: Record<keyof typeof en, string> = {
@@ -57,7 +58,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.why.app_closed": "실행 중에 앱이 닫혔습니다.",
   "wf.why.resume_asked": "무언가를 하기 전에 확인을 요청한 단계 도중에 앱이 닫혀서, 그 단계는 다시 보내지 않았습니다. 레인을 확인한 뒤 계속하려면 이 실행 아래의 \"Go on from the next step\"을 누르세요.",
   "wf.why.resume_unsure": "단계 도중에 앱이 닫혀 끝났는지 알 수 없어서, 다시 보내지 않았습니다. 레인을 확인하세요.",
-  "wf.goOn": "Go on from the next step",
+  "wf.goOn": "다음 단계부터 계속",
   "wf.resumed": "앱을 다시 연 뒤 이어서 진행",
   "wf.why.closed": "앱이 열려 있지 않았습니다.",
   "wf.why.asleep": "Mac이 잠자기 상태였거나 앱이 시계를 확인할 수 없었습니다.",

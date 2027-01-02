@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { rm as en } from "../en/rm";
 
 export const rm: Record<keyof typeof en, string> = {
@@ -13,8 +14,8 @@ export const rm: Record<keyof typeof en, string> = {
   "rm.state.noOrigin": "请先在设置的开发者中把这个应用连接到你的工作区。",
   "rm.state.noKeychain": "这台 Mac 的钥匙串无法保存密钥，因此没有开启任何功能。",
   // item 274b: the webhook-only link, shown here so it can be turned off from Sharing and access too
-  "rm.hooks.on": "This Mac's link to the server is on for webhooks only. No phone can reach this Mac over it.",
-  "rm.hooks.off": "Turn off",
+  "rm.hooks.on": "这台 Mac 与服务器的连接仅对 Webhook 开启，手机无法通过它访问这台 Mac。",
+  "rm.hooks.off": "关闭",
   "rm.connected": "{name} 已连接。",
   "rm.connectedMany": "已有 {n} 部手机连接。",
   "rm.consent.title": "要从手机访问这台 Mac 吗？",
@@ -53,27 +54,27 @@ export const rm: Record<keyof typeof en, string> = {
   "rm.pairedAt": "配对于 {paired}",
   "rm.pairedSeen": "配对于 {paired}，最后连接 {seen}",
   "rm.unpair": "取消配对",
-  // item 78f-2b: the Tailscale road under the main switch; English first (the owner, 27 Nov 2026), the same English in every language until translated
-  "rm.ts.title": "Reach it over Tailscale too",
-  "rm.ts.off": "Off. Phones on your tailnet would reach this Mac at {name}, without the relay.",
-  "rm.ts.starting": "Starting: Tailscale is serving this Mac's door.",
-  "rm.ts.on": "On. Phones on your tailnet reach this Mac at {name}, port {port}.",
-  "rm.ts.failed": "It did not start: {why}",
-  "rm.ts.consent.title": "Reach this Mac over Tailscale",
-  "rm.ts.consent.serve": "Manut AI adds one entry to your Tailscale's serve settings, on port 47100 under {name}, and removes it when you turn this off. Your other serve entries are not touched.",
-  "rm.ts.consent.who": "Any device on your tailnet can reach the door, and only a paired phone gets in. Pairing, the encryption and Face ID for each Allow are the same as on the relay.",
-  "rm.ts.consent.tls": "Tailscale holds the certificate for this Mac's name and ends the connection's TLS; what crosses it is still sealed end to end, so Tailscale cannot read it.",
-  "rm.ts.consent.public": "Turning on HTTPS for your tailnet published this Mac's name in public certificate logs.",
-  "rm.ts.consent.accept": "Turn on",
-  "rm.ts.consent.decline": "Not now",
-  // item 78d: a phone that turned on "Tell me when my Mac needs me"; English first (the owner, 27 Nov 2026), the same English in every language until translated
-  "rm.pushOn": "{line}. It gets a notification when this Mac needs you.",
-  // item 108b: what each paired phone may do from afar; English first (the owner, 27 Nov 2026), the same English in every language until translated
-  "rm.level": "What {name} can do",
+  // item 78f-2b: the Tailscale road under the main switch (AI-translated, item 383p; not yet read by a native speaker)
+  "rm.ts.title": "也通过 Tailscale 访问",
+  "rm.ts.off": "已关闭。开启后，你 tailnet 上的手机可直接通过 {name} 访问这台 Mac，无需经过中继。",
+  "rm.ts.starting": "正在启动：Tailscale 正在为这台 Mac 开启入口。",
+  "rm.ts.on": "已开启。你 tailnet 上的手机可通过 {name} 的 {port} 端口访问这台 Mac。",
+  "rm.ts.failed": "未能启动：{why}",
+  "rm.ts.consent.title": "通过 Tailscale 访问这台 Mac",
+  "rm.ts.consent.serve": "Manut AI 会在你的 Tailscale serve 设置中添加一条位于 {name} 端口 47100 的条目，并在关闭时将其移除，不会改动其他 serve 条目。",
+  "rm.ts.consent.who": "你 tailnet 上的设备都能访问此入口，但只有已配对的手机才能进入。配对、加密以及每次允许时的 Face ID 验证与中继方式相同。",
+  "rm.ts.consent.tls": "Tailscale 会持有这台 Mac 名称的证书并终止连接层 TLS；其中传输的数据仍全程端到端加密，Tailscale 无法读取。",
+  "rm.ts.consent.public": "为你的 tailnet 开启 HTTPS 会将这台 Mac 的名称记录到公开证书日志中。",
+  "rm.ts.consent.accept": "开启",
+  "rm.ts.consent.decline": "暂不",
+  // item 78d: a phone that turned on "Tell me when my Mac needs me" (AI-translated, item 383p; not yet read by a native speaker)
+  "rm.pushOn": "{line}。当这台 Mac 需要你处理时会收到通知。",
+  // item 108b: what each paired phone may do from afar (AI-translated, item 383p; not yet read by a native speaker)
+  "rm.level": "{name} 可以执行的操作",
   "rm.level.watch": "Watch",
   "rm.level.answer": "Answer",
   "rm.level.work": "Work",
-  "rm.levels": "Watch: the phone sees your chats and their asks, can say No and can stop a turn. Answer: it can also allow once and answer questions, each with Face ID or its passcode. Work: it can also start lanes in Ask mode and send messages, after its passkey. A change applies to the phone's next request.",
-  "rm.work.machine": "This Mac",
-  "rm.work.notStarted": "This connection no longer permits starting the lane. Start it again from this Mac.",
+  "rm.levels": "Watch：手机可查看聊天和确认请求，可选择拒绝或停止当前回复。Answer：还可通过 Face ID 或设备密码进行单次允许及回答问题。Work：还可在通过通行密钥验证后以 Ask 模式启动泳道并发送消息。更改将从手机的下一次请求起生效。",
+  "rm.work.machine": "这台 Mac",
+  "rm.work.notStarted": "此连接不再允许启动泳道。请在这台 Mac 上重新启动。",
 };

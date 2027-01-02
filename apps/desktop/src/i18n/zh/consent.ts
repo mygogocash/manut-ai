@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { consent as en } from "../en/consent";
 
 export const consent: Record<keyof typeof en, string> = {
@@ -14,17 +15,16 @@ export const consent: Record<keyof typeof en, string> = {
   "consent.err.unavailable": "无法读取许可。请稍后重试。",
   "consent.err.unknown": "API 没有回复，也无法再次读取许可，因此它可能已经更改。请稍后重试。",
   "consent.err.unreadable": "此版本的应用无法读取该答复，因此不显示许可。",
-  // The approval link's own words (apps/web/src/approve/strings.ts), as the owner decided on 3 Dec 2026. The link has them in
-  // English only, so every language has them in English until the owner has them translated.
-  "consent.title": "Allow Manut AI to send messages for {shop} on LINE",
-  "consent.intro": "{member} writes replies to {shop}'s customers. Before the first one goes out, Manut AI needs your permission to send messages from your LINE account.",
-  "consent.pointApproved": "Only replies you approve are sent, from {shop}'s LINE account.",
-  "consent.pointOnce": "You give this permission once.",
-  "consent.allowing": "Allowing",
-  "consent.notNow": "Not now",
-  "consent.takeBack": "Take it back",
+  // The approval link's own words (apps/web/src/approve/strings.ts); AI-translated below (item 383p; not yet read by a native speaker).
+  "consent.title": "允许 Manut AI 代表 {shop} 在 LINE 上发送消息",
+  "consent.intro": "{member} 会为 {shop} 的顾客起草回复。在发出第一条回复之前，Manut AI 需要你的许可，才能通过你的 LINE 账号发送消息。",
+  "consent.pointApproved": "只有你批准的回复才会通过 {shop} 的 LINE 账号发送。",
+  "consent.pointOnce": "此许可只需授予一次。",
+  "consent.allowing": "正在允许…",
+  "consent.notNow": "暂不",
+  "consent.takeBack": "撤回许可",
   // a workspace the runtime lists with no name (Practice's own, before the first-run setup names it), inside the words above
   "consent.yourShop": "你的工作区",
   // The one sentence the link does not have: what taking the permission back does, as the API does it (item 232, for the owner)
-  "consent.takeBackEffect": "If you take it back, Manut AI stops working for {shop} in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.",
+  "consent.takeBackEffect": "撤回后，Manut AI 将停止在云端为 {shop} 工作：不会启动新任务，进行中的任务会在下一步停止，待你确认的回复在重新允许前无法发送，但已在发送途中的回复仍会送达。",
 };

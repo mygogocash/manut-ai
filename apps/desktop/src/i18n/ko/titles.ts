@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { titles as en } from "../en/titles";
 
 export const titles: Record<keyof typeof en, string> = {
@@ -20,12 +21,12 @@ export const titles: Record<keyof typeof en, string> = {
   "titles.agentsHint": "지금은 Claude Code만 쓸 수 있습니다. Codex와 다른 코딩 에이전트는 도구와 프로젝트 없이 실행되는지 확인하지 않았으므로 실행하지 않습니다.",
   "titles.again": "제목 다시 쓰기",
   "titles.suggest": "제안",
-  "titles.commit.title": "Commit message",
-  "titles.commit.hint": "A proposal written from the changes not committed yet. Nothing is committed for you: change it, then copy it into your own commit.",
-  "titles.commit.label": "Proposed commit message",
-  "titles.commit.copy": "Copy",
-  "titles.commit.copied": "Copied",
-  "titles.commit.copyFailed": "Could not copy. Select the message and copy it yourself.",
+  "titles.commit.title": "커밋 메시지",
+  "titles.commit.hint": "아직 커밋하지 않은 변경 사항을 바탕으로 만든 초안입니다. 대신 커밋하지 않으니 직접 다듬어 커밋에 복사해 사용하세요.",
+  "titles.commit.label": "제안된 커밋 메시지",
+  "titles.commit.copy": "복사",
+  "titles.commit.copied": "복사됨",
+  "titles.commit.copyFailed": "복사하지 못했습니다. 메시지를 직접 선택해 복사해 주세요.",
   "titles.suggesting": "쓰는 중...",
   "titles.why.off": "먼저 설정 › 일반 › 제목과 문구를 켜세요.",
   "titles.why.busy": "다른 제목을 쓰는 중입니다. 잠시 뒤에 다시 시도하세요.",

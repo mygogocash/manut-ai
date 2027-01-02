@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { tm as en } from "../en/tm";
 
 export const tm: Record<keyof typeof en, string> = {
@@ -41,11 +42,11 @@ export const tm: Record<keyof typeof en, string> = {
   "tm.send.no": "보내지 않기",
   "tm.from": "Manut AI 밖의 {name}에게서, 당신이 전달함",
   // item 103d: English first (the owner, 27 Nov 2026); the same English in every language until translated
-  "tm.open.title": "{name} asks to start a lane in the project of “{title}”",
-  "tm.open.lane": "“{title}” on {agent}, made from {folder}",
-  "tm.open.what": "It would be an ordinary lane on a branch of its own, in {agent}'s Ask mode, with this brief as its first message, marked as from the program. Every step it takes asks you.",
-  "tm.open.yes": "Start lane",
-  "tm.open.no": "Not now",
-  "tm.opened.note": "Opened by {name}, outside Manut AI, after you pressed Start lane on its card.",
-  "tm.add.team": "{title} is a team thread. Other programs may reach coding chats only, so it was not added.",
+  "tm.open.title": "{name}이(가) “{title}”의 프로젝트에서 레인을 시작하려 합니다",
+  "tm.open.lane": "{folder}에서 만드는 {agent}의 “{title}”",
+  "tm.open.what": "전용 브랜치와 {agent}의 Ask 모드로 실행되는 일반 레인이 되며, 이 요청문이 프로그램에서 온 첫 메시지로 들어갑니다. 모든 단계에서 먼저 확인을 받습니다.",
+  "tm.open.yes": "레인 시작",
+  "tm.open.no": "나중에",
+  "tm.opened.note": "카드에서 레인 시작을 누른 뒤 Manut AI 외부의 {name}이(가) 열었습니다.",
+  "tm.add.team": "“{title}”은(는) 팀 채팅입니다. 다른 프로그램은 코딩 채팅에만 접근할 수 있어 추가하지 않았습니다.",
 };

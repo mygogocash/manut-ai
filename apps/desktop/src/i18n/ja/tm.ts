@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { tm as en } from "../en/tm";
 
 export const tm: Record<keyof typeof en, string> = {
@@ -41,11 +42,11 @@ export const tm: Record<keyof typeof en, string> = {
   "tm.send.no": "送らない",
   "tm.from": "Manut AI の外の {name} から、あなたが転送",
   // item 103d: English first (the owner, 27 Nov 2026); the same English in every language until translated
-  "tm.open.title": "{name} asks to start a lane in the project of “{title}”",
-  "tm.open.lane": "“{title}” on {agent}, made from {folder}",
-  "tm.open.what": "It would be an ordinary lane on a branch of its own, in {agent}'s Ask mode, with this brief as its first message, marked as from the program. Every step it takes asks you.",
-  "tm.open.yes": "Start lane",
-  "tm.open.no": "Not now",
-  "tm.opened.note": "Opened by {name}, outside Manut AI, after you pressed Start lane on its card.",
-  "tm.add.team": "{title} is a team thread. Other programs may reach coding chats only, so it was not added.",
+  "tm.open.title": "{name} が「{title}」のプロジェクトでレーン開始を求めています",
+  "tm.open.lane": "{folder} から作成する {agent} 上の「{title}」",
+  "tm.open.what": "専用ブランチと {agent} の Ask モードで動く通常のレーンになり、この指示文がプログラムからの最初のメッセージとして送られます。すべての手順であなたに確認します。",
+  "tm.open.yes": "レーンを開始",
+  "tm.open.no": "今はしない",
+  "tm.opened.note": "カードで「レーンを開始」を押した後、Manut AI の外部にある {name} によって開かれました。",
+  "tm.add.team": "「{title}」はチーム用のチャットです。外部プログラムが参照できるのはコーディングチャットだけなので追加されませんでした。",
 };

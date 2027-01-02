@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { act as en } from "../en/act";
 
 export const act: Record<keyof typeof en, string> = {
@@ -121,7 +122,7 @@ export const act: Record<keyof typeof en, string> = {
   "act.exp.cancel": "취소",
   "act.exp.go": "CSV 다운로드",
   "act.exp.notYet": "아직 안 돼요. 이 버전에서는 여기서 파일을 저장할 수 없어서 아무것도 내보내지 않았어요.",
-  "act.exp.failed": "The file could not be saved, so nothing was exported. Try another folder.",
+  "act.exp.failed": "파일을 저장할 수 없어 내보내지 않았습니다. 다른 폴더로 다시 시도해 주세요.",
   "act.exp.downloaded": "다운로드됨",
   "act.csv.date": "날짜",
   "act.csv.time": "시간",

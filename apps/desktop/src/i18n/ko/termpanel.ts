@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { termpanel as en } from "../en/termpanel";
 
 export const termpanel: Record<keyof typeof en, string> = {
@@ -15,7 +16,7 @@ export const termpanel: Record<keyof typeof en, string> = {
   "termpanel.divider": "창 크기 조절 (더블클릭: 같은 크기로)",
   "termpanel.rang": "벨이 울렸어요",
   "termpanel.splitRight": "오른쪽으로 나누기 ({keys})",
-  "termpanel.splitRightAction": "Split right",
-  "termpanel.splitDownAction": "Split down",
-  "termpanel.shellReturn": "Press {key} to start a new shell.",
+  "termpanel.splitRightAction": "오른쪽으로 분할",
+  "termpanel.splitDownAction": "아래로 분할",
+  "termpanel.shellReturn": "{key}를 눌러 새 셸을 시작하세요.",
 };

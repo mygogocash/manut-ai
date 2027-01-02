@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { prov as en } from "../en/prov";
 
 export const prov: Record<keyof typeof en, string> = {
@@ -73,8 +74,8 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.varKeep": "{what} 已保存的值不见了，请重新输入。",
   "prov.why.varNone": "{agent} 在这里不使用环境变量。",
   "prov.why.file": "Manut AI 读不了它的提供方文件，所以保持原样。",
-  "prov.issueTemplate.title": "Issue prompt template",
-  "prov.issueTemplate.hint": "Used for Start in thread and Start lanes. Slots: {title}, {number}, {link}, {body}. Saved for this agent on this Mac. The result is masked before it is sent.",
-  "prov.issueTemplate.reset": "Use default template",
-  "prov.issueTemplate.failed": "The template could not be saved on this Mac. Try again.",
+  "prov.issueTemplate.title": "议题提示词模板",
+  "prov.issueTemplate.hint": "用于“在新会话中开始”和“启动泳道”。可用占位符：{title}、{number}、{link}、{body}。保存在这台 Mac 的此智能体设置中，发送前会自动脱敏。",
+  "prov.issueTemplate.reset": "使用默认模板",
+  "prov.issueTemplate.failed": "无法在这台 Mac 上保存此模板。请重试。",
 };

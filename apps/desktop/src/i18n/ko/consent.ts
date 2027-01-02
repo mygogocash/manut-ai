@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { consent as en } from "../en/consent";
 
 export const consent: Record<keyof typeof en, string> = {
@@ -14,17 +15,16 @@ export const consent: Record<keyof typeof en, string> = {
   "consent.err.unavailable": "권한을 읽지 못했습니다. 잠시 후 다시 시도하세요.",
   "consent.err.unknown": "API에서 답이 없고 권한을 다시 읽지도 못해서 바뀌었을 수 있습니다. 잠시 후 다시 시도하세요.",
   "consent.err.unreadable": "이 버전의 앱이 읽을 수 없는 응답이라 권한을 표시하지 않습니다.",
-  // The approval link's own words (apps/web/src/approve/strings.ts), as the owner decided on 3 Dec 2026. The link has them in
-  // English only, so every language has them in English until the owner has them translated.
-  "consent.title": "Allow Manut AI to send messages for {shop} on LINE",
-  "consent.intro": "{member} writes replies to {shop}'s customers. Before the first one goes out, Manut AI needs your permission to send messages from your LINE account.",
-  "consent.pointApproved": "Only replies you approve are sent, from {shop}'s LINE account.",
-  "consent.pointOnce": "You give this permission once.",
-  "consent.allowing": "Allowing",
-  "consent.notNow": "Not now",
-  "consent.takeBack": "Take it back",
+  // The approval link's own words (apps/web/src/approve/strings.ts); AI-translated below (item 383p; not yet read by a native speaker).
+  "consent.title": "Manut AI가 LINE에서 {shop}의 메시지를 보낼 수 있도록 허용",
+  "consent.intro": "{member}이(가) {shop} 고객에게 보낼 답장을 작성합니다. 첫 메시지를 보내기 전에 Manut AI가 회원님의 LINE 계정으로 메시지를 보낼 수 있도록 허용해 주세요.",
+  "consent.pointApproved": "승인한 답장만 {shop}의 LINE 계정에서 전송됩니다.",
+  "consent.pointOnce": "이 권한은 한 번만 허용하면 됩니다.",
+  "consent.allowing": "허용 중…",
+  "consent.notNow": "나중에",
+  "consent.takeBack": "권한 철회",
   // a workspace the runtime lists with no name (Practice's own, before the first-run setup names it), inside the words above
   "consent.yourShop": "내 워크스페이스",
   // The one sentence the link does not have: what taking the permission back does, as the API does it (item 232, for the owner)
-  "consent.takeBackEffect": "If you take it back, Manut AI stops working for {shop} in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.",
+  "consent.takeBackEffect": "권한을 철회하면 Manut AI는 클라우드에서 {shop}의 작업을 중단합니다. 새 작업은 시작되지 않고 진행 중인 작업은 다음 단계에서 멈추며, 대기 중인 답장은 다시 허용할 때까지 보낼 수 없습니다. 이미 전송 중인 답장은 그대로 도착합니다.",
 };

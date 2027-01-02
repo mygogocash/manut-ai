@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { needs as en } from "../en/needs";
 
 export const needs: Record<keyof typeof en, string> = {
@@ -12,9 +13,9 @@ export const needs: Record<keyof typeof en, string> = {
   "needs.emptyText": "团队要发送、付款或公开发布内容时，会先在这里问你。",
   // Needs you says since when an ask waits; History's chips and kinds
   "needs.since": "自 {when} 起等待",
-  "needs.workflow": "Workflow",
-  "needs.workflowAsk": "Step {step} of {steps} asks you: {text} Open its lane to read it; Go on or End the run is on the workflow's card in Settings › Workflows.",
-  "needs.terminal": "{agent} is waiting for you in its terminal. Open it to read and answer there.",
+  "needs.workflow": "工作流",
+  "needs.workflowAsk": "第 {step}/{steps} 步询问你：{text} 请打开对应泳道查看；“继续”或“结束运行”在 设置 › 工作流 的卡片上。",
+  "needs.terminal": "{agent} 正在终端里等你回复。请打开终端查看并在那里回答。",
   // Needs you's states (item 362): while it loads, when it could not load, many waiting at once, a deleted chat, and the day's count
   "needs.loading": "正在加载待处理的事项。",
   "needs.loadError": "无法加载待处理的事项。",

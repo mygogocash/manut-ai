@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { consent as en } from "../en/consent";
 
 export const consent: Record<keyof typeof en, string> = {
@@ -14,17 +15,16 @@ export const consent: Record<keyof typeof en, string> = {
   "consent.err.unavailable": "許可を読み取れませんでした。少し待ってからもう一度試してください。",
   "consent.err.unknown": "API から返事がなく、許可をもう一度読み取ることもできなかったため、変わっている可能性があります。少し待ってからもう一度試してください。",
   "consent.err.unreadable": "このバージョンのアプリでは読めない応答だったため、許可は表示していません。",
-  // The approval link's own words (apps/web/src/approve/strings.ts), as the owner decided on 3 Dec 2026. The link has them in
-  // English only, so every language has them in English until the owner has them translated.
-  "consent.title": "Allow Manut AI to send messages for {shop} on LINE",
-  "consent.intro": "{member} writes replies to {shop}'s customers. Before the first one goes out, Manut AI needs your permission to send messages from your LINE account.",
-  "consent.pointApproved": "Only replies you approve are sent, from {shop}'s LINE account.",
-  "consent.pointOnce": "You give this permission once.",
-  "consent.allowing": "Allowing",
-  "consent.notNow": "Not now",
-  "consent.takeBack": "Take it back",
+  // The approval link's own words (apps/web/src/approve/strings.ts); AI-translated below (item 383p; not yet read by a native speaker).
+  "consent.title": "Manut AI に {shop} の LINE メッセージ送信を許可する",
+  "consent.intro": "{member} は {shop} のお客さまへの返信を作成します。最初の 1 通を送る前に、あなたの LINE アカウントからメッセージを送信する許可が Manut AI に必要です。",
+  "consent.pointApproved": "あなたが承認した返信だけが、{shop} の LINE アカウントから送信されます。",
+  "consent.pointOnce": "この許可は 1 回だけ行えば十分です。",
+  "consent.allowing": "許可しています…",
+  "consent.notNow": "今はしない",
+  "consent.takeBack": "許可を取り消す",
   // a workspace the runtime lists with no name (Practice's own, before the first-run setup names it), inside the words above
   "consent.yourShop": "あなたのワークスペース",
   // The one sentence the link does not have: what taking the permission back does, as the API does it (item 232, for the owner)
-  "consent.takeBackEffect": "If you take it back, Manut AI stops working for {shop} in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.",
+  "consent.takeBackEffect": "許可を取り消すと、Manut AI は {shop} のクラウドでの作業を停止します。新しい作業は開始されず、進行中の作業は次のステップで止まります。承認待ちの返信は再び許可するまで送信できず、すでに送信中の返信はそのまま届きます。",
 };

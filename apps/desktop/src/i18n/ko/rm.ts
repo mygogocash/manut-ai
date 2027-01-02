@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { rm as en } from "../en/rm";
 
 export const rm: Record<keyof typeof en, string> = {
@@ -13,8 +14,8 @@ export const rm: Record<keyof typeof en, string> = {
   "rm.state.noOrigin": "먼저 설정의 개발자에서 이 앱을 워크스페이스에 연결하세요.",
   "rm.state.noKeychain": "이 Mac의 키체인에 키를 보관할 수 없어 아무것도 켜지 않았습니다.",
   // item 274b: the webhook-only link, shown here so it can be turned off from Sharing and access too
-  "rm.hooks.on": "This Mac's link to the server is on for webhooks only. No phone can reach this Mac over it.",
-  "rm.hooks.off": "Turn off",
+  "rm.hooks.on": "이 Mac과 서버의 연결은 웹훅 전용으로 켜져 있습니다. 휴대폰에서는 이 Mac에 연결할 수 없습니다.",
+  "rm.hooks.off": "끄기",
   "rm.connected": "{name}이(가) 연결되어 있습니다.",
   "rm.connectedMany": "휴대폰 {n}대가 연결되어 있습니다.",
   "rm.consent.title": "휴대폰에서 이 Mac에 접속할까요?",
@@ -53,27 +54,27 @@ export const rm: Record<keyof typeof en, string> = {
   "rm.pairedAt": "{paired}에 페어링",
   "rm.pairedSeen": "{paired}에 페어링, 마지막 접속 {seen}",
   "rm.unpair": "페어링 해제",
-  // item 78f-2b: the Tailscale road under the main switch; English first (the owner, 27 Nov 2026), the same English in every language until translated
-  "rm.ts.title": "Reach it over Tailscale too",
-  "rm.ts.off": "Off. Phones on your tailnet would reach this Mac at {name}, without the relay.",
-  "rm.ts.starting": "Starting: Tailscale is serving this Mac's door.",
-  "rm.ts.on": "On. Phones on your tailnet reach this Mac at {name}, port {port}.",
-  "rm.ts.failed": "It did not start: {why}",
-  "rm.ts.consent.title": "Reach this Mac over Tailscale",
-  "rm.ts.consent.serve": "Manut AI adds one entry to your Tailscale's serve settings, on port 47100 under {name}, and removes it when you turn this off. Your other serve entries are not touched.",
-  "rm.ts.consent.who": "Any device on your tailnet can reach the door, and only a paired phone gets in. Pairing, the encryption and Face ID for each Allow are the same as on the relay.",
-  "rm.ts.consent.tls": "Tailscale holds the certificate for this Mac's name and ends the connection's TLS; what crosses it is still sealed end to end, so Tailscale cannot read it.",
-  "rm.ts.consent.public": "Turning on HTTPS for your tailnet published this Mac's name in public certificate logs.",
-  "rm.ts.consent.accept": "Turn on",
-  "rm.ts.consent.decline": "Not now",
-  // item 78d: a phone that turned on "Tell me when my Mac needs me"; English first (the owner, 27 Nov 2026), the same English in every language until translated
-  "rm.pushOn": "{line}. It gets a notification when this Mac needs you.",
-  // item 108b: what each paired phone may do from afar; English first (the owner, 27 Nov 2026), the same English in every language until translated
-  "rm.level": "What {name} can do",
+  // item 78f-2b: the Tailscale road under the main switch (AI-translated, item 383p; not yet read by a native speaker)
+  "rm.ts.title": "Tailscale로도 연결하기",
+  "rm.ts.off": "꺼짐. tailnet에 있는 휴대폰이 릴레이 없이 {name} 주소로 이 Mac에 연결할 수 있습니다.",
+  "rm.ts.starting": "시작 중: Tailscale이 이 Mac의 연결 통로를 열고 있습니다.",
+  "rm.ts.on": "켜짐. tailnet에 있는 휴대폰이 {name}, 포트 {port}로 이 Mac에 연결합니다.",
+  "rm.ts.failed": "시작하지 못했습니다: {why}",
+  "rm.ts.consent.title": "Tailscale로 이 Mac에 연결",
+  "rm.ts.consent.serve": "Manut AI가 Tailscale serve 설정에 {name} 포트 47100 항목 1개를 추가하고, 끄면 삭제합니다. 다른 serve 설정은 건드리지 않습니다.",
+  "rm.ts.consent.who": "tailnet의 모든 기기가 연결 통로에 닿을 수 있지만, 실제로 들어올 수 있는 것은 페어링된 휴대폰뿐입니다. 페어링, 암호화 및 허용할 때마다의 Face ID 확인은 릴레이와 같습니다.",
+  "rm.ts.consent.tls": "Tailscale이 이 Mac 이름의 인증서를 보관하고 연결의 TLS를 종단하지만, 내부 데이터는 종단 간 암호화가 유지되므로 Tailscale이 읽을 수 없습니다.",
+  "rm.ts.consent.public": "tailnet에서 HTTPS를 켜면 이 Mac의 이름이 공개 인증서 로그에 게시됩니다.",
+  "rm.ts.consent.accept": "켜기",
+  "rm.ts.consent.decline": "나중에",
+  // item 78d: a phone that turned on "Tell me when my Mac needs me" (AI-translated, item 383p; not yet read by a native speaker)
+  "rm.pushOn": "{line}. 이 Mac에 확인이 필요할 때 알림을 받습니다.",
+  // item 108b: what each paired phone may do from afar (AI-translated, item 383p; not yet read by a native speaker)
+  "rm.level": "{name}이(가) 할 수 있는 작업",
   "rm.level.watch": "Watch",
   "rm.level.answer": "Answer",
   "rm.level.work": "Work",
-  "rm.levels": "Watch: the phone sees your chats and their asks, can say No and can stop a turn. Answer: it can also allow once and answer questions, each with Face ID or its passcode. Work: it can also start lanes in Ask mode and send messages, after its passkey. A change applies to the phone's next request.",
-  "rm.work.machine": "This Mac",
-  "rm.work.notStarted": "This connection no longer permits starting the lane. Start it again from this Mac.",
+  "rm.levels": "Watch: 채팅과 요청을 보고 거절하거나 턴을 멈출 수 있습니다. Answer: Face ID나 암호로 한 번 허용하고 질문에 답할 수도 있습니다. Work: 패스키 확인 후 Ask 모드로 레인을 시작하고 메시지를 보낼 수도 있습니다. 변경 사항은 휴대폰의 다음 요청부터 적용됩니다.",
+  "rm.work.machine": "이 Mac",
+  "rm.work.notStarted": "이 연결에서는 더 이상 레인을 시작할 수 없습니다. 이 Mac에서 다시 시작해 주세요.",
 };

@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { tasks as en } from "../en/tasks";
 
 export const tasks: Record<keyof typeof en, string> = {
@@ -95,10 +96,10 @@ export const tasks: Record<keyof typeof en, string> = {
   "tasks.chip.conflict": "⚠ 충돌",
   "tasks.chip.waiting": "{age} 대기",
   "tasks.scope.pulls": "풀 리퀘스트",
-  "tasks.lanes.agent": "Agent for these lanes",
-  "tasks.lanes.all": "Select all",
-  "tasks.lanes.select": "Select issue #{n}",
-  "tasks.lanes.start": "Start {n} lanes",
-  "tasks.lanes.counts": "{now} start now; {waiting} wait their turn.",
-  "tasks.lanes.emptyPrompt": "The issue template made an empty message. Edit it in Settings > Providers and try again.",
+  "tasks.lanes.agent": "이 레인들에 사용할 에이전트",
+  "tasks.lanes.all": "모두 선택",
+  "tasks.lanes.select": "이슈 #{n} 선택",
+  "tasks.lanes.start": "레인 {n}개 시작",
+  "tasks.lanes.counts": "{now}개는 지금 시작하고 {waiting}개는 차례를 기다립니다.",
+  "tasks.lanes.emptyPrompt": "이슈 템플릿으로 빈 메시지가 만들어졌습니다. 설정 > 프로바이더에서 편집한 뒤 다시 시도해 주세요.",
 };

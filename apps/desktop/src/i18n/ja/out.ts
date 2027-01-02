@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { out as en } from "../en/out";
 
 export const out: Record<keyof typeof en, string> = {
@@ -42,14 +43,14 @@ export const out: Record<keyof typeof en, string> = {
   "out.reading": "読み取り中",
   "out.failed": "読み取れませんでした: {error}",
   "out.none": "過去 30 日間に Manut AI の外での使用はありません。",
-  "out.compressed": "Its compressed sessions on this Mac could not be unpacked.",
+  "out.compressed": "この Mac 上の圧縮されたセッションを展開できませんでした。",
   "out.day": "日付",
   "out.folder": "フォルダ",
   "out.tokens": "トークン",
   "out.noFolder": "フォルダ名なし",
   "out.note": "この Mac にある各ツール自身のファイルから読んだトークンです。プランの割合は、ツール自身が報告した値だけです。",
   "out.read": "最終読み取り {when}。",
-  "out.skipped": "{n} files skipped: links, too large, not readable, or compressed files that could not be unpacked.",
+  "out.skipped": "{n} 件のファイルをスキップしました（リンク、サイズ超過、読み取り不可、または展開できない圧縮ファイル）。",
   "out.partial": "処理を速くするため、古いファイルは読んでいません。",
   "out.switch": "Manut AI の外での使用を数える",
   "out.switchLine": "ほかの場所で実行したセッションのトークンを、この Mac にある Claude Code と Codex 自身のファイルから読みます。残すのは数字、日付、フォルダ名だけです。何も変更せず、何も送りません。",

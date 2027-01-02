@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { titles as en } from "../en/titles";
 
 export const titles: Record<keyof typeof en, string> = {
@@ -20,12 +21,12 @@ export const titles: Record<keyof typeof en, string> = {
   "titles.agentsHint": "今のところ Claude Code だけが書けます。Codex など他のコーディングエージェントは、ツールもプロジェクトもない実行を確かめていないため、実行しません。",
   "titles.again": "タイトルを書き直す",
   "titles.suggest": "提案",
-  "titles.commit.title": "Commit message",
-  "titles.commit.hint": "A proposal written from the changes not committed yet. Nothing is committed for you: change it, then copy it into your own commit.",
-  "titles.commit.label": "Proposed commit message",
-  "titles.commit.copy": "Copy",
-  "titles.commit.copied": "Copied",
-  "titles.commit.copyFailed": "Could not copy. Select the message and copy it yourself.",
+  "titles.commit.title": "コミットメッセージ",
+  "titles.commit.hint": "未コミットの変更から作成した案です。自動でコミットはされません。必要に応じて編集し、ご自身のコミットにコピーしてください。",
+  "titles.commit.label": "提案されたコミットメッセージ",
+  "titles.commit.copy": "コピー",
+  "titles.commit.copied": "コピーしました",
+  "titles.commit.copyFailed": "コピーできませんでした。メッセージを選択して手動でコピーしてください。",
   "titles.suggesting": "書いています...",
   "titles.why.off": "先に 設定 › 一般 › タイトルと文面 をオンにしてください。",
   "titles.why.busy": "別のタイトルを書いています。少ししてからもう一度お試しください。",
