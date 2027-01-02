@@ -82,7 +82,7 @@ import { readWorkspaceAnswerStyle } from "./answer-style";
 import { madeNameOf, pageFromAnswer, sheetFromAnswer, titleOfPage } from "./made-jobs";
 import type { MadeBody } from "./made-store";
 import { usableFacts } from "./memory";
-import { operatorIdentity } from "./pilot";
+import { isPriorReplyOpen, operatorIdentity } from "./pilot";
 import { bangkokDay } from "./pilot-gate";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import { effectiveActionState, type ActionProposalJSON, type AttemptJSON, type DraftJSON, type TaskDocJSON, type TaskEventJSON } from "./task-object";
@@ -599,6 +599,21 @@ async function work(
   let about: Record<string, string> | undefined = undefined;
   switch (job.kind) {
     case "reply": {
+      // For a live chat-started reply that will open an approval card in Needs you (item 383g), refuse fast before
+      // spending model tokens when another reply for this customer message is already pending or in flight.
+      if (inputs.asked !== undefined && decision.answer === "ask" && inputs.message?.replyActionId) {
+        const prior = await isPriorReplyOpen(env, tenant, inputs.shop.taskId, inputs.message.replyActionId);
+        if (!prior.ok) {
+          const permClosed = await port.report([permDone]);
+          if (!permClosed.ok) return fail(permClosed.error, permClosed);
+          return fail(prior.error);
+        }
+        if (prior.open) {
+          const permClosed = await port.report([permDone]);
+          if (!permClosed.ok) return fail(permClosed.error, permClosed);
+          return fail("reply_pending");
+        }
+      }
       // Only the message it answers, for now. The conversation's earlier turns need the shop's replies with them,
       // which live on the pilot's own task; without them a model would answer old questions again.
       // Never embed raw customer words into step metadata: reference the message id and mark it customerMasked.
@@ -768,6 +783,12 @@ async function work(
   if (job.kind === "page" || job.kind === "price_sheet") {
     return keepWhatWasMade(port, job, inputs.asked !== undefined, answered.value, { fail, keep, passOn, stepStart, stepEnd });
   }
+  // A reply drafted by a job started from chat, once the LINE connection is past its 3-day practice mode, opens one
+  // approval-core `reply` card in Needs you and waits for the owner's decision (item 383g). Practice-mode replies
+  // (`draft_only`) and non-chat replies stay draft-only.
+  if (job.kind === "reply" && inputs.asked !== undefined && decision.answer === "ask") {
+    return askReplyApproval(port, member, job.messageId, answered.value.text, send, { fail, keep, passOn, stepStart, stepEnd });
+  }
   return keep(answered.value.text, { ...(about ? { about } : {}), ...(send ? { send } : {}) });
 }
 
@@ -916,6 +937,103 @@ async function appendBooks(port: WorkerPort, month: string, steps: Steps): Promi
     const finished = await port.finish("done");
     if (!finished.ok) return { outcome: "failed", reason: finished.error };
     return { outcome: "done", draft: asked.value.draft };
+  }
+  const waited = await port.waitForOwner();
+  if (!waited.ok) return { outcome: "failed", reason: waited.error };
+  return { outcome: "asked", requestId: asked.value.requestId, kind: asked.value.kind };
+}
+
+/// A chat-started LINE reply once past practice mode (item 383g): keeps the draft on the task, asks the control plane
+/// to open one approval-core `reply` request in Needs you bound to the customer's message, and stops the attempt
+/// `awaiting_owner`. Approving through the service sends that exact text once; declining or removing the member ends it
+/// with nothing sent. If live re-checking finds the connection is in practice mode (`draft_only`), the saved draft
+/// finishes `done` without opening an approval card.
+async function askReplyApproval(
+  port: WorkerPort,
+  member: WorkerMember,
+  messageId: string,
+  text: string,
+  send: DraftJSON["send"],
+  steps: Steps,
+): Promise<Worked> {
+  if (text.trim().length === 0) return steps.fail("empty_draft");
+  const startedDraft = await port.report([
+    steps.stepStart({
+      stepId: "step:save_draft",
+      kind: "save_draft",
+      title: "Saving the draft",
+      page: "draft",
+      customerMasked: true,
+    }),
+  ]);
+  if (!startedDraft.ok) return steps.fail(startedDraft.error, startedDraft);
+  const drafted = await port.draft({
+    member,
+    job: "reply",
+    text,
+    about: { messageId },
+    ...(send ? { send } : {}),
+  });
+  if (!drafted.ok) {
+    return steps.fail(drafted.error, drafted, { stepId: "step:save_draft", kind: "save_draft", page: "draft" });
+  }
+  const openedAsk = await port.report([
+    steps.stepEnd({
+      stepId: "step:save_draft",
+      kind: "save_draft",
+      status: "done",
+      title: "Saved the draft",
+      page: "draft",
+      customerMasked: true,
+    }),
+    steps.stepStart({
+      stepId: "step:ask_approval",
+      kind: "ask_approval",
+      title: "Preparing reply approval",
+      page: "approval",
+      refId: messageId,
+      customerMasked: true,
+    }),
+  ]);
+  if (!openedAsk.ok) return steps.fail(openedAsk.error, openedAsk);
+  const asked = await port.askReply({ messageId, text });
+  if (!asked.ok) {
+    if ("member" in asked) {
+      return steps.passOn(asked.member, {
+        stepId: "step:ask_approval",
+        kind: "ask_approval",
+        title: "Checked permissions",
+        page: "approval",
+        refId: messageId,
+      });
+    }
+    return steps.fail(asked.error, asked, {
+      stepId: "step:ask_approval",
+      kind: "ask_approval",
+      page: "approval",
+      refId: messageId,
+    });
+  }
+  const closed = await port.report([
+    steps.stepEnd({
+      stepId: "step:ask_approval",
+      kind: "ask_approval",
+      status: asked.value.outcome === "draft_only" ? "done" : "waiting",
+      title: asked.value.outcome === "draft_only" ? "Saved reply draft" : "Waiting for your approval",
+      page: "approval",
+      refId: asked.value.outcome === "draft_only" ? messageId : asked.value.requestId,
+      customerMasked: true,
+    }),
+    { type: "turnCompleted", status: "completed" },
+  ]);
+  // Preserve an already-stored approval card if a pause landed right after `port.askReply` (same rule as `appendBooks`).
+  const pausedWithRequest = !closed.ok && !closed.ended && asked.value.outcome !== "draft_only" &&
+    (closed.error === "team_paused" || closed.error === "member_paused");
+  if (!closed.ok && !pausedWithRequest) return steps.fail(closed.error, closed);
+  if (asked.value.outcome === "draft_only") {
+    const finished = await port.finish("done");
+    if (!finished.ok) return { outcome: "failed", reason: finished.error };
+    return { outcome: "done", draft: drafted.value };
   }
   const waited = await port.waitForOwner();
   if (!waited.ok) return { outcome: "failed", reason: waited.error };

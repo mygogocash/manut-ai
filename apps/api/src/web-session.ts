@@ -596,7 +596,9 @@ export async function webSessionRoute(request: Request, url: URL, env: WebSessio
       return await shopWrite(request, url, env, jar, {
         method: "POST",
         innerPath: `/v1/approvals/${approval[1]}/${leaf}`,
-        keys: leaf === "decision" ? { exact: ["optionId", "seenRevision"] } : { exact: ["note"] },
+        keys: leaf === "decision"
+          ? { allowed: ["optionId", "seenRevision", "seenPayloadHash"], required: ["optionId", "seenRevision"] }
+          : { exact: ["note"] },
         target: callApprovals,
       }, ctx, flags);
     }

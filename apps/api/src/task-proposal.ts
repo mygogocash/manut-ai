@@ -28,6 +28,8 @@ const ACTION_ALLOWLIST = new Set(["linear.issue.create", LINE_PUSH_OPERATION]);
 /// Maximum number of replies that may share one `batchId` on a task (item 383d).
 export const MAX_REPLY_BATCH_SIZE = 3;
 const REPLY_BATCH_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/// Canonical lowercase hex SHA-256 digest used for immutable action `payloadHash` binding (item 383g).
+export const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /// Validates a grouped-reply `batchId` (item 383d), or returns null for anything else.
 export function replyBatchIdOf(value: unknown): string | null {
@@ -215,6 +217,52 @@ export function isReply(action: Pick<ActionProposalJSON, "operationType">): bool
 /// older decisions would be refused as changed, never applied to something nobody saw.
 export const REPLY_REVISION = 1;
 
+/// Canonical approval-core `detail` object for a LINE reply proposal, shared by operator/routine replies
+/// (`openReply`) and chat-started worker reply asks (`TaskObject.askReply`, item 383g) so every approval card
+/// displays and hashes the exact same fields.
+export function replyRequestDetail(action: ActionProposalJSON): Record<string, unknown> {
+  return {
+    actionId: action.id,
+    operationType: action.operationType,
+    targetResourceId: action.targetResourceId,
+    recipient: action.recipients?.[0] ?? null,
+    text: lineReplyText(action.payload),
+    payloadHash: action.payloadHash,
+    // Optional batch id for up to three replies prepared together by one member for different customers (item 383d).
+    ...(action.batchId ? { batchId: action.batchId } : {}),
+    // The runner's claim, when it made one, beside the exact text it is about (item 237j).
+    ...action.claim,
+  };
+}
+
+/// Verifies that the detail shown on an approval-core request still agrees with the stored action it decides
+/// (item 383g). Fails closed whenever a stored reply's text, recipient, operation, or payloadHash diverges from
+/// what the approval card presented.
+export function requestDetailMatchesAction(record: ApprovalRecord, action: ActionProposalJSON): boolean {
+  const raw = record.request.detail;
+  const detail = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : null;
+  if (detail && typeof detail.payloadHash === "string" && detail.payloadHash !== action.payloadHash) {
+    return false;
+  }
+  if (isReply(action)) {
+    if (!detail) return false;
+    const text = lineReplyText(action.payload);
+    const recipient = action.recipients?.[0] ?? null;
+    if (
+      text === null ||
+      detail.operationType !== LINE_PUSH_OPERATION ||
+      detail.text !== text ||
+      detail.recipient !== recipient ||
+      detail.payloadHash !== action.payloadHash
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// What a reply's approval-core request asks: approve or decline that exact reply, its draft and the one customer it
 /// goes to, until the reply's own expiry, which is its link's. It is built from the stored reply alone, so a reply
 /// stored before replies carried requests reads as the very request it would have opened (`decidingRecordSync`).
@@ -224,18 +272,7 @@ function replyRequest(action: ActionProposalJSON): NewApprovalRequest {
     kind: "reply",
     options: JOB_REQUEST_OPTIONS,
     expiresAt: Date.parse(action.expiresAt),
-    detail: {
-      actionId: action.id,
-      operationType: action.operationType,
-      targetResourceId: action.targetResourceId,
-      recipient: action.recipients?.[0] ?? null,
-      text: lineReplyText(action.payload),
-      payloadHash: action.payloadHash,
-      // Optional batch id for up to three replies prepared together by one member for different customers (item 383d).
-      ...(action.batchId ? { batchId: action.batchId } : {}),
-      // The runner's claim, when it made one, beside the exact text it is about (item 237j).
-      ...action.claim,
-    },
+    detail: replyRequestDetail(action),
   };
 }
 

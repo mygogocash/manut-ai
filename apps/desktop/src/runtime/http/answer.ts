@@ -172,6 +172,7 @@ export function outcomeOf(answer: Answer, ctx: AnswerContext): Outcome {
     case "already_decided":
       return over(code, decidedWords(decodeDecision(result.decision), ctx.names, ctx.now, ctx.owner), "resolved");
     case "changed":
+    case "payload_changed":
       return over(code, t("rt.ask.changed"), "cancelled");
     case "superseded": {
       // Ended because its member was removed (item 373), which the refusal names: the card says who.

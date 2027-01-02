@@ -21,7 +21,10 @@
 /// owner's link names exactly that confirmation, and the wipe starts only once
 /// the owner's yes is settled there.
 
-import type { ApprovalRecord, DecideResult } from "@manut/approval-core";
+import type { ApprovalKind, ApprovalRecord, DecideResult } from "@manut/approval-core";
+import { isCharacterId, sanitizeCharacter, type CharacterProfile } from "@manut/character-agents";
+import { decide, newConnection } from "@manut/member-grants";
+import { canCustomMemberWork } from "@manut/shop-jobs";
 import {
   APPROVAL_LINK_TTL_MS,
   checkApprovalToken,
@@ -58,6 +61,7 @@ import {
   approvedDeletion,
   confirmationOpen,
   isDeletionDetail,
+  readReplyBindingStrict,
   type ConfirmedDeletion,
   type DecidedConfirmation,
   type DeletionDetail,
@@ -75,7 +79,8 @@ import {
   type WithdrawnConfirmation,
 } from "./pilot-store";
 import type { ShopTemplate } from "@manut/shop-templates";
-import { checkedTemplate, newShopSetup } from "./routine-setup";
+import { checkedTemplate, newShopSetup, readRoutines } from "./routine-setup";
+import { resolveMemberPowerState } from "./routine-store";
 import { beginMake, twice } from "./shops-store";
 import { REPLY_REVISION, type ActionProposalJSON, type ReplyClaim } from "./task-object";
 import { replyBatchIdOf } from "./task-proposal";
@@ -227,6 +232,221 @@ export async function readAction(env: PilotEnv, tenant: string, taskId: string, 
     throw new Error(`action_read_${response.status}`);
   }
   return await response.json<ActionProposalJSON>();
+}
+
+/// Checks fail-closed whether a prior reply recorded on a customer's message is still open (waiting for a decision,
+/// approved, or dispatching), whether that prior reply lives on the shop's pilot task or on a chat-started worker task
+/// (item 383g). Resolves the task through the reply's binding record so operator proposals and worker jobs share one
+/// duplicate-reply guard. A pending worker-attempt reply whose attempt already ended (`standing.state !== "open"`) is
+/// not open. Any storage error fails closed with `reply_unavailable`.
+export async function isPriorReplyOpen(
+  env: Pick<TenantDataEnv, "TASK" | "TENANT">,
+  tenant: string,
+  shopTaskId: string,
+  priorActionId: string,
+): Promise<{ ok: true; open: boolean } | { ok: false; error: "reply_unavailable" }> {
+  const binding = await readReplyBindingStrict(env, tenant, priorActionId);
+  if (binding === undefined) return { ok: false, error: "reply_unavailable" };
+  const targetTaskId = binding ? binding.taskId : shopTaskId;
+  try {
+    const reqRes = await env.TASK.get(env.TASK.idFromName(targetTaskId)).fetch(
+      new Request(`https://task/requests/${encodeURIComponent(priorActionId)}`, { headers: { "x-tenant": tenant } }),
+    );
+    if (reqRes.ok) {
+      const body = (await reqRes.json().catch(() => null)) as {
+        standing?: { state?: unknown };
+        action?: ActionProposalJSON;
+      } | null;
+      if (!body?.action || typeof body.standing?.state !== "string") return { ok: false, error: "reply_unavailable" };
+      if (body.action.state === "proposed") return { ok: true, open: body.standing.state === "open" };
+      return { ok: true, open: OPEN_STATES.has(viewState(body.action, Date.now())) };
+    }
+    await reqRes.body?.cancel().catch(() => undefined);
+    if (reqRes.status !== 404) return { ok: false, error: "reply_unavailable" };
+    // Fall back to the action record for legacy replies stored before approval-core requests existed.
+    const priorAction = await readAction(env, tenant, targetTaskId, priorActionId);
+    if (!priorAction) return { ok: true, open: false };
+    return { ok: true, open: OPEN_STATES.has(viewState(priorAction, Date.now())) };
+  } catch {
+    return { ok: false, error: "reply_unavailable" };
+  }
+}
+
+/// Prepared payload and metadata for opening a chat-started LINE reply approval on a worker task (item 383g), keeping
+/// LINE-specific validation and connection checks inside the pilot boundary (`borders.mjs` `line-module-import`).
+export type PreparedReplyAsk =
+  | {
+      ok: true;
+      answer: "ask";
+      kind: ApprovalKind;
+      messageId: string;
+      priorReplyActionId: string | null;
+      action: {
+        connectionId: string;
+        providerAccountId: string;
+        operationType: string;
+        targetResourceId: string;
+        resourceScope: string[];
+        payload: { text: string };
+        recipients: string[];
+        grantRevision: number;
+      };
+    }
+  | { ok: true; answer: "draft_only"; kind: ApprovalKind }
+  | { ok: false; error: string; member?: string };
+
+/// Validates and prepares one chat-started LINE reply ask against live shop, message, vault connection, member powers,
+/// custom member allowlist, `decide("reply_customers")`, and duplicate-reply state (item 383g). Every storage read
+/// fails closed.
+export async function prepareReplyAsk(
+  env: Pick<TenantDataEnv, "TASK" | "TENANT" | "CRED">,
+  attempt: { tenant: string; member: string },
+  reply: { messageId: string; text: string },
+  nowMs: number,
+): Promise<PreparedReplyAsk> {
+  const enc = encodeURIComponent;
+  const text = lineReplyText({ text: reply.text });
+  if (typeof reply.messageId !== "string" || reply.messageId.length === 0 || reply.messageId.length > 128 || text === null) {
+    return { ok: false, error: "invalid_request" };
+  }
+  const shopRes = await tenantCall(env, attempt.tenant, `/pilot/shop?tenant=${enc(attempt.tenant)}`).catch(() => null);
+  if (!shopRes) return { ok: false, error: "shop_unavailable" };
+  if (shopRes.status === 404) {
+    await shopRes.body?.cancel().catch(() => undefined);
+    return { ok: false, error: "shop_not_found" };
+  }
+  if (!shopRes.ok) {
+    await shopRes.body?.cancel().catch(() => undefined);
+    return { ok: false, error: "shop_unavailable" };
+  }
+  const shopBody = (await shopRes.json().catch(() => null)) as { shop?: PilotShopRecord } | null;
+  const shop = shopBody?.shop;
+  if (!shop || typeof shop.taskId !== "string") return { ok: false, error: "shop_unavailable" };
+
+  const msgRes = await tenantCall(
+    env,
+    attempt.tenant,
+    `/pilot/message?tenant=${enc(attempt.tenant)}&id=${enc(reply.messageId)}`,
+  ).catch(() => null);
+  if (!msgRes) return { ok: false, error: "message_unavailable" };
+  if (msgRes.status === 404) {
+    await msgRes.body?.cancel().catch(() => undefined);
+    return { ok: false, error: "message_not_found" };
+  }
+  if (!msgRes.ok) {
+    await msgRes.body?.cancel().catch(() => undefined);
+    return { ok: false, error: "message_unavailable" };
+  }
+  const msgBody = (await msgRes.json().catch(() => null)) as { message?: InboundMessage } | null;
+  const message = msgBody?.message;
+  if (!message || typeof message.connectionId !== "string" || !LINE_USER_ID.test(message.lineUserId)) {
+    return { ok: false, error: "message_unavailable" };
+  }
+  if (!shop.lineConnectionId || message.connectionId !== shop.lineConnectionId) {
+    return { ok: false, error: "connection_changed" };
+  }
+
+  const metaRes = await credStub(env, attempt.tenant).fetch(
+    new Request(`https://cred/connections/${enc(message.connectionId)}`, { headers: { "x-tenant": attempt.tenant } }),
+  ).catch(() => null);
+  if (!metaRes) return { ok: false, error: "vault_unavailable" };
+  if (metaRes.status === 404) {
+    await metaRes.body?.cancel().catch(() => undefined);
+    return { ok: false, error: "not_connected" };
+  }
+  if (!metaRes.ok) {
+    await metaRes.body?.cancel().catch(() => undefined);
+    return { ok: false, error: "vault_unavailable" };
+  }
+  const meta = (await metaRes.json().catch(() => null)) as {
+    provider?: unknown;
+    accountId?: unknown;
+    resourceIds?: unknown;
+    grantRevision?: unknown;
+    createdAt?: unknown;
+    allowsActions?: unknown;
+    brokenAt?: unknown;
+  } | null;
+  const botUserId = Array.isArray(meta?.resourceIds) ? meta.resourceIds[0] : undefined;
+  if (!meta || meta.provider !== "line" || meta.brokenAt !== undefined || meta.allowsActions !== true ||
+      typeof meta.accountId !== "string" || meta.accountId.length === 0 || meta.accountId.length > 256 ||
+      typeof botUserId !== "string" || !LINE_USER_ID.test(botUserId) ||
+      typeof meta.grantRevision !== "number" || !Number.isSafeInteger(meta.grantRevision) || meta.grantRevision < 1) {
+    return { ok: false, error: "connection_unavailable" };
+  }
+
+  const routines = await readRoutines(env, attempt.tenant);
+  if (!routines) return { ok: false, error: "powers_unavailable" };
+  let activeCharacter: CharacterProfile | undefined;
+  if (isCharacterId(attempt.member)) {
+    if (routines.team.characters !== undefined && !Array.isArray(routines.team.characters)) {
+      return { ok: false, error: "powers_unavailable" };
+    }
+    const raw = (routines.team.characters ?? []).find((c) => c !== null && typeof c === "object" && c.id === attempt.member);
+    if (!raw) return { ok: false, error: "character_not_found" };
+    const clean = sanitizeCharacter(raw);
+    if (!clean) return { ok: false, error: "invalid_character" };
+    if (!canCustomMemberWork(clean)) return { ok: false, error: "member_cannot_work" };
+    if (clean.jobKind !== "reply") return { ok: false, error: "job_not_allowed" };
+    if (clean.connectors.length > 0 &&
+        !clean.connectors.some((c) => c.kind === "channel" && c.id === message.connectionId)) {
+      return { ok: false, error: "connector_not_allowed" };
+    }
+    activeCharacter = clean;
+  }
+  const powerState = resolveMemberPowerState(routines.team, attempt.member, activeCharacter);
+  if (!powerState.ok) return { ok: false, error: powerState.reason };
+
+  const createdAtMs = typeof meta.createdAt === "string" ? Date.parse(meta.createdAt) : Number.NaN;
+  const decided = decide(
+    attempt.member,
+    "reply_customers",
+    newConnection(createdAtMs),
+    nowMs,
+    powerState.roster,
+    powerState.choices,
+  );
+  switch (decided.answer) {
+    case "not_my_job":
+      return activeCharacter
+        ? { ok: false, error: "job_not_allowed" }
+        : { ok: false, error: "not_my_job", member: decided.member };
+    case "not_connected":
+      return { ok: false, error: "not_connected" };
+    case "refused":
+      return { ok: false, error: decided.reason };
+    case "allowed":
+      return { ok: false, error: "kind_mismatch" };
+    case "draft_only":
+      return { ok: true, answer: "draft_only", kind: decided.kind };
+    case "ask":
+      if (decided.kind !== "reply") return { ok: false, error: "kind_mismatch" };
+      break;
+  }
+
+  const prior = message.replyActionId ?? null;
+  if (prior) {
+    const priorCheck = await isPriorReplyOpen(env, attempt.tenant, shop.taskId, prior);
+    if (!priorCheck.ok) return { ok: false, error: priorCheck.error };
+    if (priorCheck.open) return { ok: false, error: "reply_pending" };
+  }
+  return {
+    ok: true,
+    answer: "ask",
+    kind: decided.kind,
+    messageId: message.id,
+    priorReplyActionId: prior,
+    action: {
+      connectionId: message.connectionId,
+      providerAccountId: meta.accountId,
+      operationType: LINE_PUSH_OPERATION,
+      targetResourceId: botUserId,
+      resourceScope: [botUserId],
+      payload: { text },
+      recipients: [message.lineUserId],
+      grantRevision: meta.grantRevision,
+    },
+  };
 }
 
 type SettledBy = { decidedBy: string; role: string; decidedAt: number };
@@ -601,7 +821,8 @@ async function decideByLink(
     return json({ error: "link_invalid" }, 404);
   }
   if (decided.status === 409) {
-    await decided.body?.cancel().catch(() => undefined);
+    const errBody = (await decided.json().catch(() => null)) as { error?: unknown } | null;
+    if (errBody?.error === "payload_changed") return json({ error: "payload_changed" }, 409);
     return raced(env, claim);
   }
   if (!decided.ok) {
@@ -1814,8 +2035,9 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
   }
   const prior = message.replyActionId ?? null;
   if (prior) {
-    const priorAction = await readAction(env, tenant, shop.taskId, prior).catch(() => null);
-    if (priorAction && OPEN_STATES.has(viewState(priorAction, Date.now()))) return json({ error: "reply_pending" }, 409);
+    const check = await isPriorReplyOpen(env, tenant, shop.taskId, prior);
+    if (!check.ok) return json({ error: check.error }, 503);
+    if (check.open) return json({ error: "reply_pending" }, 409);
   }
   if (!(await ensureShopTask(env, shop))) return json({ error: "task_unavailable" }, 503);
 

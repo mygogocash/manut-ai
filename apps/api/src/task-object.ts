@@ -50,7 +50,7 @@ import { isRosterMember } from "./team-roster";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 import { tallyOutcome } from "@manut/member-grants";
 import { refuseMemberApproval } from "../../../packages/team-mail/src/service";
-import { actionHashable, payloadHash, requestHash } from "./task-hash";
+import { actionHashable, payloadHash, requestHash, stableStringify } from "./task-hash";
 import {
   ALLOWANCE_ID,
   DEFAULT_MAX_ACTIVE_SECONDS,
@@ -91,8 +91,11 @@ import {
   proposalFields,
   replyBatchIdOf,
   replyClaimOf,
+  replyRequestDetail,
   REPLY_REVISION,
   REQUEST_KINDS,
+  requestDetailMatchesAction,
+  SHA256_HEX,
   standingAllowanceOf,
   WORKER_OPERATIONS,
 } from "./task-proposal";
@@ -169,7 +172,7 @@ function withdrawnBy(action: ActionProposalJSON, removal: Removal): boolean {
 /// when one was withdrawn (`withdrawForRemoval`, `decideReplyByAction`), since the sweep asks again about requests it
 /// already ended.
 const FEED_ROUTES =
-  /^(PUT \/|POST \/commands|POST \/attempts|POST \/attempts\/sweep|POST \/attempts\/[^/]+\/(finish|end|ask|ask-submit|ask-books|draft)|POST \/actions|POST \/actions\/[^/]+\/(decision|begin|settle)|POST \/requests\/[^/]+\/(decision|allowance))$/;
+  /^(PUT \/|POST \/commands|POST \/attempts|POST \/attempts\/sweep|POST \/attempts\/[^/]+\/(finish|end|ask|ask-submit|ask-books|ask-reply|draft)|POST \/actions|POST \/actions\/[^/]+\/(decision|begin|settle)|POST \/requests\/[^/]+\/(decision|allowance))$/;
 
 /// Whether a write to this route, once it succeeded, tells the shop's live feed (`FEED_ROUTES`).
 export function touchesFeed(method: string, pathname: string): boolean {
@@ -525,7 +528,7 @@ export class TaskObject extends DurableObject {
       return this.sweepAttempts(request);
     }
     const attemptJob = url.pathname.match(
-      /^\/attempts\/([^/]+)\/(events|ask|ask-submit|ask-books|draft|end|outpost-events|outpost-close)$/);
+      /^\/attempts\/([^/]+)\/(events|ask|ask-submit|ask-books|ask-reply|draft|end|outpost-events|outpost-close)$/);
     if (request.method === "POST" && attemptJob) {
       const attemptId = attemptJob[1];
       if (!attemptId) return Response.json({ error: "invalid_request" }, { status: 400 });
@@ -535,6 +538,7 @@ export class TaskObject extends DurableObject {
       if (attemptJob[2] === "ask") return this.askApproval(request, attemptId);
       if (attemptJob[2] === "ask-submit") return this.askSubmit(request, attemptId);
       if (attemptJob[2] === "ask-books") return this.askBooks(request, attemptId);
+      if (attemptJob[2] === "ask-reply") return this.askReply(request, attemptId);
       if (attemptJob[2] === "draft") return this.storeDraft(request, attemptId);
       return this.endAttempt(request, attemptId);
     }
@@ -1029,6 +1033,32 @@ export class TaskObject extends DurableObject {
     }));
   }
 
+  /// `POST /attempts/:attemptId/ask-reply` with `{ fence, action }` (item 383g): a chat-started reply worker asks for
+  /// approval of one exact LINE reply (`line.message.push`), after the control plane verified switches, consent, the
+  /// customer's message, live LINE connection metadata, member-grants `decide`, and no prior open reply. The proposal is
+  /// checked and hashed by `proposalFields`, restricted strictly to `LINE_PUSH_OPERATION`, and stored atomically with an
+  /// approval-core `reply` request carrying `replyRequestDetail(proposal)` (including exact text, recipient, and
+  /// `payloadHash`). Only the attempt that holds the task may ask.
+  private async askReply(request: Request, attemptId: string): Promise<Response> {
+    const parsed = await readJsonBody<Record<string, unknown>>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const body = parsed.value;
+    const keys = isPlainObject(body) ? Object.keys(body) : [];
+    if (keys.length !== 2 || !keys.includes("fence") || !keys.includes("action")) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const checked = await proposalFields(body.action);
+    if (!checked.ok) return Response.json({ error: checked.error }, { status: 400 });
+    if (!isReply(checked.fields)) {
+      return Response.json({ error: "unsupported_operation" }, { status: 400 });
+    }
+    if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
+    return this.openAsked(request, attemptId, body.fence, checked.fields, (proposal) => ({
+      kind: "reply",
+      detail: replyRequestDetail(proposal),
+    }));
+  }
+
   /// A worker's ask, in one transaction: the exact action stored as a proposal bound to its request, and the request
   /// opened through approval-core with the two options, an expiry with the action's, and the stamp of the asking
   /// attempt. Only the attempt that holds the task may ask, since a request from any other would be superseded the
@@ -1227,17 +1257,29 @@ export class TaskObject extends DurableObject {
     }));
   }
 
-  /// `POST /requests/:id/decision` with approval-core's `{ optionId, seenRevision, decidedBy, role }`, the role set
-  /// by the control plane from who is deciding, never by a client: the job flow's person deciding a worker's request,
-  /// or the owner's link deciding a reply (pilot.ts). approval-core settles the request once and the action moves with
-  /// it (`settleSync`). Every refusal answers 200 with approval-core's result and writes nothing.
+  /// `POST /requests/:id/decision` with approval-core's `{ optionId, seenRevision, decidedBy, role }` and optional
+  /// `seenPayloadHash` (item 383g), the role set by the control plane from who is deciding, never by a client: the job
+  /// flow's person deciding a worker's request, or the owner's link deciding a reply (pilot.ts). Before settling, this
+  /// recomputes the stored action's `payloadHash` and checks that it matches `action.payloadHash`, `request.detail`, and
+  /// any caller-supplied `seenPayloadHash` (refusing `409 payload_changed` without settling on any mismatch).
+  /// approval-core then settles the request once and the action moves with it (`settleSync`). Every approval-core
+  /// refusal answers 200 with approval-core's result and writes nothing.
   private async decideRequest(request: Request, requestId: string): Promise<Response> {
     const parsed = await readJsonBody<Record<string, unknown>>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
-    const { optionId, seenRevision, decidedBy, role } = parsed.value;
-    if (typeof optionId !== "string" || !optionId || optionId.length > 64 || typeof seenRevision !== "number" ||
+    const body = parsed.value;
+    if (!isPlainObject(body)) return Response.json({ error: "invalid_request" }, { status: 400 });
+    const keys = Object.keys(body);
+    const hasHash = "seenPayloadHash" in body;
+    const allowed = hasHash
+      ? ["optionId", "seenRevision", "decidedBy", "role", "seenPayloadHash"]
+      : ["optionId", "seenRevision", "decidedBy", "role"];
+    const { optionId, seenRevision, decidedBy, role, seenPayloadHash } = body;
+    if (keys.length !== allowed.length || !allowed.every((k) => keys.includes(k)) ||
+        typeof optionId !== "string" || !optionId || optionId.length > 64 || typeof seenRevision !== "number" ||
         !Number.isSafeInteger(seenRevision) || seenRevision < 1 || typeof decidedBy !== "string" || !decidedBy ||
-        decidedBy.length > 128 || !isRole(role)) {
+        decidedBy.length > 128 || !isRole(role) ||
+        (seenPayloadHash !== undefined && (typeof seenPayloadHash !== "string" || !SHA256_HEX.test(seenPayloadHash)))) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     // Defense-in-depth at the authoritative DO boundary (item 385b): a team member, worker, or
@@ -1248,6 +1290,14 @@ export class TaskObject extends DurableObject {
     if (!loaded) return Response.json({ error: "not_found" }, { status: 404 });
     const removals = await this.removalsFor(request, loaded, requestId);
     if (removals === "unavailable") return Response.json({ error: "approvals_unavailable" }, { status: 503 });
+    // Snapshot and verify the action's cryptographic content hash before entering the synchronous settle transaction.
+    const preAction = this.ctx.storage.kv.get<ActionProposalJSON>(`action:${requestId}`);
+    if (!preAction || this.foreignAction(preAction, request)) {
+      return Response.json({ error: "not_found" }, { status: 404 });
+    }
+    const verifyHash = isReply(preAction) || seenPayloadHash !== undefined || SHA256_HEX.test(preAction.payloadHash);
+    const snapshot = stableStringify(actionHashable(preAction));
+    const verifiedHash = verifyHash ? await payloadHash(actionHashable(preAction)) : null;
     return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
       const kv = this.ctx.storage.kv;
       const doc = kv.get<TaskDocJSON>("task");
@@ -1258,6 +1308,21 @@ export class TaskObject extends DurableObject {
       const action = kv.get<ActionProposalJSON>(`action:${requestId}`);
       if (!action || this.foreignAction(action, request)) {
         return { status: 404, body: { error: "not_found" } };
+      }
+      const record = this.decidingRecordSync(kv, action);
+      if (record?.status === "pending") {
+        if (stableStringify(actionHashable(action)) !== snapshot) {
+          return { status: 409, body: { error: "payload_changed" } };
+        }
+        if (verifyHash && verifiedHash !== action.payloadHash) {
+          return { status: 409, body: { error: "payload_changed" } };
+        }
+        if (seenPayloadHash !== undefined && seenPayloadHash !== action.payloadHash) {
+          return { status: 409, body: { error: "payload_changed" } };
+        }
+        if (!requestDetailMatchesAction(record, action)) {
+          return { status: 409, body: { error: "payload_changed" } };
+        }
       }
       const settled = this.settleSync(kv, doc, action, { requestId, optionId, seenRevision, decidedBy, role }, now);
       if (!settled.asked) return { status: settled.status, body: { error: settled.error } };
@@ -2402,12 +2467,13 @@ export class TaskObject extends DurableObject {
     // An action a worker asked for is decided only through its approval-core
     // request (`/requests/:id/decision`), which checks who may decide and that
     // the attempt that asked still runs. This route checks neither, so it
-    // refuses before touching the action, expiry included. A reply is decided
-    // through its request here too (`decideReplyByAction`): approval-core lets
-    // any role decide a reply, and a reply is never asked in an attempt, so
-    // nothing approval-core checks depends on what this route does not know.
+    // refuses before touching the action, expiry included. A pilot reply that
+    // is NOT bound to a worker attempt is decided through its request here too
+    // (`decideReplyByAction`); any attempt-bound reply (item 383g) MUST go
+    // through `/requests/:id/decision`.
     const reply = isReply(action);
-    if (action.requestId !== undefined && !reply) {
+    const storedRecord = this.ctx.storage.kv.get<ApprovalRecord>(`request:${id}`);
+    if (action.requestId !== undefined && (!reply || storedRecord?.request.attemptId !== undefined)) {
       return Response.json({ error: "decide_by_request" }, { status: 409 });
     }
     if (action.state !== "proposed") {
@@ -2436,7 +2502,11 @@ export class TaskObject extends DurableObject {
     if (reply) {
       const removals = await this.removalsFor(request, doc, id);
       if (removals === "unavailable") return Response.json({ error: "approvals_unavailable" }, { status: 503 });
-      return this.reportTallies(this.decideReplyByAction(request, id, body.approve, approver, removals));
+      const snapshot = stableStringify(actionHashable(action));
+      const verifiedHash = await payloadHash(actionHashable(action));
+      return this.reportTallies(
+        this.decideReplyByAction(request, id, body.approve, approver, removals, snapshot, verifiedHash),
+      );
     }
     const decided: ActionProposalJSON = body.approve
       ? { ...action, state: "approved", approval: { by: approver, at: new Date().toISOString() } }
@@ -2456,7 +2526,7 @@ export class TaskObject extends DurableObject {
   /// call stamped with the reply's own tenant is the shop deciding, which is its owner; any other caller is at most a
   /// helper, whom approval-core lets decide a reply and nothing owner-only. The answers stay this route's own.
   private decideReplyByAction(request: Request, id: string, approve: boolean, approver: string,
-    removals: readonly Removal[]): Response {
+    removals: readonly Removal[], snapshot: string, verifiedHash: string): Response {
     // Whether this decision's transaction withdrew the reply. Its refusal is a 409, which the feed's generic ping skips,
     // so the shop's screens are told here, once the withdrawal is stored.
     let withdrew = false;
@@ -2470,6 +2540,14 @@ export class TaskObject extends DurableObject {
       withdrew = this.endForRemovalsSync(kv, doc, request, id, removals, now);
       const action = kv.get<ActionProposalJSON>(`action:${id}`);
       if (!action || this.foreignAction(action, request)) return { status: 404, body: { error: "not_found" } };
+      const record = this.decidingRecordSync(kv, action);
+      if (record?.request.attemptId !== undefined) return { status: 409, body: { error: "decide_by_request" } };
+      if (record?.status === "pending") {
+        if (stableStringify(actionHashable(action)) !== snapshot || verifiedHash !== action.payloadHash ||
+            !requestDetailMatchesAction(record, action)) {
+          return { status: 409, body: { error: "payload_changed" } };
+        }
+      }
       const tenant = request.headers.get("x-tenant") ?? "";
       const role: Role = tenant !== "" && tenant === action.tenant ? "owner" : "helper";
       const settled = this.settleSync(kv, doc, action, { requestId: id, optionId: approve ? "approve" : "decline",

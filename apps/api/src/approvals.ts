@@ -54,6 +54,7 @@ import {
   type PeopleEnv,
 } from "./people";
 import { MAX_NAMED_REQUESTS, type AskWithdrawal } from "./task-object";
+import { SHA256_HEX } from "./task-proposal";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 /// How many recent approvals one answer holds when the query does not say, and the most it may ask for.
@@ -117,20 +118,28 @@ const REFUSAL_STATUS: Readonly<Record<string, number>> = {
   not_offered: 400,
 };
 
-/// `POST /v1/approvals/{requestId}/decision` with exactly `{ optionId, seenRevision }`. The role and who decided come
-/// from the caller: `owner` as `owner-session` for the shop's own session, `helper` as their id for a helper session.
-/// A body with any other field, a role above all, is refused. Then it is the job flow's `decideRequest`, as for a
-/// worker's request: the switches and consent before anything is recorded (`officeCloud`; for an approval
-/// `officeExternalWrites` and the shop's consent), approval-core's settle once in the task object, the audit entry, and on
-/// approval the broker's one-use begin gate, the same gate the owner's link sends a reply through.
+/// `POST /v1/approvals/{requestId}/decision` with `{ optionId, seenRevision }` and optional `seenPayloadHash`
+/// (item 383g). The role and who decided come from the caller: `owner` as `owner-session` for the shop's own
+/// session, `helper` as their id for a helper session. A body with any other field (a role, text override, or
+/// payload) is refused. Then it is the job flow's `decideRequest`, as for a worker's request: the switches and
+/// consent before anything is recorded (`officeCloud`; for an approval `officeExternalWrites` and the shop's
+/// consent), approval-core's settle once in the task object (with payloadHash and detail verification), the
+/// audit entry, and on approval the broker's one-use begin gate, the same gate the owner's link sends a reply
+/// through.
 async function decideFromSession(request: Request, env: ApprovalsEnv, flags: JobFlags, caller: Caller,
   requestId: string): Promise<Response> {
   const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   const body = parsed.value;
-  if (!isRecord(body) || !hasExactly(body, ["optionId", "seenRevision"]) || typeof body.optionId !== "string" ||
+  const hasHash = isRecord(body) && "seenPayloadHash" in body;
+  const keysOk = isRecord(body) && (hasHash
+    ? hasExactly(body, ["optionId", "seenRevision", "seenPayloadHash"])
+    : hasExactly(body, ["optionId", "seenRevision"]));
+  const seenPayloadHash = hasHash ? body.seenPayloadHash : undefined;
+  if (!keysOk || typeof body.optionId !== "string" ||
       body.optionId.length === 0 || body.optionId.length > 64 || typeof body.seenRevision !== "number" ||
-      !Number.isSafeInteger(body.seenRevision) || body.seenRevision < 1) {
+      !Number.isSafeInteger(body.seenRevision) || body.seenRevision < 1 ||
+      (seenPayloadHash !== undefined && (typeof seenPayloadHash !== "string" || !SHA256_HEX.test(seenPayloadHash)))) {
     return json({ error: "invalid_request" }, 400);
   }
   const found = await findRequest(env, caller.shop, requestId);
@@ -141,6 +150,7 @@ async function decideFromSession(request: Request, env: ApprovalsEnv, flags: Job
     requestId,
     optionId: body.optionId,
     seenRevision: body.seenRevision,
+    ...(seenPayloadHash !== undefined ? { seenPayloadHash } : {}),
     decidedBy: caller.role === "owner" ? (caller.accountId ?? OWNER_SESSION) : caller.helperId,
     role: caller.role,
   }, { flags });

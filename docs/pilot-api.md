@@ -2257,16 +2257,22 @@ type ReplyDetail = {
 
 ## Deciding from a session
 
-`POST /v1/approvals/{requestId}/decision`, with a signed-in session and the body `{ optionId, seenRevision }`, decides
-one of the shop's approval-core requests: the path the desktop's answering slice and a helper's app both use. The
-request id is the one the listing above gives (`record.request.id`).
+`POST /v1/approvals/{requestId}/decision`, with a signed-in session and the body `{ optionId, seenRevision }` (plus
+optional `seenPayloadHash`), decides one of the shop's approval-core requests: the path the desktop's answering slice
+and a helper's app both use. The request id is the one the listing above gives (`record.request.id`).
 
 - **Who decides comes from the session, never from the body.** The shop's own session decides as the owner (role
   `owner`, `decidedBy: "owner-session"`); an owner session ("Several shops", below) as the owner too, with `decidedBy`
   the id of the account linked to the shop (`owner-<uuid>`); a helper session as that helper (role `helper`, `decidedBy`
   the helper's id).
-  The body is exactly `optionId` (1 to 64 characters) and `seenRevision` (a whole number from 1); a body with any other
-  field, a `role` or a `decidedBy` above all, answers 400 `invalid_request` and decides nothing.
+  The body is `optionId` (1 to 64 characters), `seenRevision` (a whole number from 1), and optionally `seenPayloadHash`
+  (64 lowercase hex characters matching the shown action's `payloadHash`); a body with any other field, a `role`,
+  `decidedBy`, `text`, or `payload` above all, answers 400 `invalid_request` and decides nothing.
+- **Exact-content integrity before settling (item 383g).** Before settling a pending request, the task object recomputes
+  `payloadHash(actionHashable(action))`, checks that the request's shown `detail` still matches the stored action (text,
+  recipient, operation, and `payloadHash` for replies), and checks any caller-supplied `seenPayloadHash`. Any mismatch
+  answers 409 `payload_changed` without settling or sending. A reply opened by a chat-started job (`attemptId` set) can
+  only be settled through this request route; the legacy action-decision route refuses it with 409 `decide_by_request`.
 - **approval-core decides the rest**, in the request's own task object, as for a worker's request and the owner's
   link: whether that role may decide the request's kind (a helper decides `message` and `reply` only, approving or
   declining), that it is decided once, at the revision the person saw, before it expires, and while the attempt that
@@ -2292,7 +2298,7 @@ Answers:
 | Status | Body | When |
 | --- | --- | --- |
 | 200 | `{ result: { ok: true, decision }, action }` | Decided. `decision` is approval-core's `SettledDecision`; `action` is the action's state after it (`approved`, `rejected`, `dispatching`, `confirmed`, `failed`, `unknown`) |
-| 400 | `{ error: "invalid_request" }` | The body is not exactly `{ optionId, seenRevision }`, or the request id is not one |
+| 400 | `{ error: "invalid_request" }` | The body is not `{ optionId, seenRevision, seenPayloadHash? }`, or the request id is not one |
 | 400 | `{ error: "not_offered", result }` | The request offers no such option |
 | 401 | `{ error: "unauthorized" }` | No session, an ended one, or the operator key |
 | 401 | `{ error: "removed", removedAt }` | A helper session of a helper the owner removed |
@@ -2304,6 +2310,7 @@ Answers:
 | 405 | `{ error: "method_not_allowed" }` | Anything but `POST` |
 | 409 | `{ error: "already_decided", result, action }` | Someone decided first: `result.decision` says who (`decidedBy`, `role`) and when |
 | 409 | `{ error: "changed", result }` | The request moved on: `result.currentRevision` is the one to show |
+| 409 | `{ error: "payload_changed" }` | The stored action's content, shown detail, or supplied `seenPayloadHash` no longer matches; nothing was decided or sent |
 | 409 | `{ error: "superseded", result }` | `result.reason`: `attempt_ended`, `turn_ended` or `withdrawn`; with `withdrawal` (`AskWithdrawal`, above) when the request was withdrawn because the owner removed its member (item 373) |
 | 410 | `{ error: "expired", result }` | Past the request's expiry: `result.expiredAt` |
 | 503 | `{ error: "approvals_unavailable" }` and others | The shop's approval lookup or index, a task or the shop's people could not be read, or, for a request a team member asked, the lookup's record of removed members' asks (nothing is decided then) |
@@ -4288,7 +4295,7 @@ settle-once rules run identically to the desktop.
 | Method and path | Body or query | Inner route |
 | --- | --- | --- |
 | `GET /v1/web/approvals` | `?shop=&state=open\|recent[&limit=]` | `GET /v1/approvals` |
-| `POST /v1/web/approvals/{requestId}/decision` | `{ shop, optionId, seenRevision }` | `POST /v1/approvals/{requestId}/decision` |
+| `POST /v1/web/approvals/{requestId}/decision` | `{ shop, optionId, seenRevision, seenPayloadHash? }` | `POST /v1/approvals/{requestId}/decision` |
 | `POST /v1/web/approvals/{requestId}/pass-on` | `{ shop, note }` | `POST /v1/approvals/{requestId}/pass-on` (helper only) |
 | `GET /v1/web/feed` | `?shop=[&before=&limit=]` | `GET /v1/feed` without an upgrade: Manut's updates (item 333a), a helper's as the owner's switches allow |
 | `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
