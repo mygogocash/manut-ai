@@ -587,7 +587,7 @@ describe("Manut's chat box (item 80)", () => {
     await vi.advanceTimersByTimeAsync(10);
     agent.emit(1, { event: "session.commands", commands: [{ name: "price-check", description: "Check a price (user)", hint: "", kind: "skill", prefix: "/" }, { name: "approve", description: "not the demo's", hint: "", kind: "command", prefix: "/" }] });
     const names = (await rt.request("commands.list", { bot: "buddy" })).commands.map((c) => c.name);
-    expect(names).toEqual(["approve", "clarify", "interview", "delegate", "shops", "price-check"]);
+    expect(names).toEqual(["approve", "clarify", "interview", "delegate", "shops", "give", "price-check"]);
     expect((await rt.request("commands.list", { bot: "nam" })).commands.map((c) => c.name)).not.toContain("price-check");
   });
 
