@@ -38,6 +38,7 @@ import { LongChatBar } from "./LongChatBar";
 import { MAIN_BUDDY_CHAT_ID } from "../runtime/localChatLog";
 import { useCharacters } from "../runtime/characters";
 import { picksTeamModel } from "./model/teamModel";
+import { CustomerChoiceCard } from "./CustomerChoiceCard";
 import { ThreadChat } from "../threads/ThreadChat";
 import "./chatU3.css";
 
@@ -227,6 +228,9 @@ export function Chat() {
           helped={helped}
           onStartClean={bot.host || offline ? undefined : () => void s.newThreadWith(bot.name, "", false)}
         />
+        {bot.name === BUDDY && !helped && !showingCache && (
+          <CustomerChoiceCard shop={s.shops.current} chatKey={bot.name} />
+        )}
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={bot.name} bot={bot} toolRequested={attached} />}
           key={bot.name}

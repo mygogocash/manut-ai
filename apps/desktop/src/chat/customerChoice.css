@@ -1,0 +1,122 @@
+/* Inline same-name LINE customer disambiguation card (item 383l). */
+.cc-card {
+  width: 100%;
+  max-width: 736px;
+  margin: 0 auto 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+.cc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cc-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cc-title {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+  overflow-wrap: anywhere;
+}
+.cc-lead {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}
+.cc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cc-opt {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad);
+  background: var(--main);
+  color: var(--aui-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--tr-hover), border-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .cc-opt:not([aria-disabled="true"]):hover {
+    background: var(--hov);
+    border-color: var(--aui-border-strong);
+  }
+}
+.cc-opt:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.cc-opt[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+.cc-opt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cc-opt-name {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-ink);
+}
+.cc-opt-time {
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+  white-space: nowrap;
+}
+.cc-opt-preview {
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}
+.cc-err {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--rad);
+  background: var(--errbg);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+}
+.cc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cc-boundary {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-cut, 1.5);
+  color: var(--aui-muted);
+}

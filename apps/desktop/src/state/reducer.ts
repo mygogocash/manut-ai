@@ -175,8 +175,8 @@ export type Action =
   /** The runtime did not take the message, or (`unsure`) nobody knows whether it did (the row's `unsure`). */
   | { type: "send.failed"; bot: string; id: string; error: string; unsure?: true }
   /** chat.send went through: the bot has the message (its "Read" mark). `given`: a member of the team has the work it asked for, and nobody
-   *  answers it in words (item 383c3c). */
-  | { type: "send.ok"; bot: string; id: string; now: number; given?: SentGiven }
+   *  answers it in words (item 383c3c). `chooseCustomer`: waiting for the owner to pick one of several same-name LINE customers (item 383l). */
+  | { type: "send.ok"; bot: string; id: string; now: number; given?: SentGiven; chooseCustomer?: true }
   | { type: "event"; ev: BridgeEvent; now: number }
   | {
       type: "approval.resolved";
@@ -978,7 +978,7 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
       if (!state.chats[a.bot]) return state;
       const read = touchChat(state, a.bot, (c) => {
         const marked = markRead(c, a.id, a.now);
-        return a.given && marked.pendingTurn === a.id ? { ...marked, pendingTurn: null } : marked;
+        return (a.given || a.chooseCustomer) && marked.pendingTurn === a.id ? { ...marked, pendingTurn: null } : marked;
       });
       return a.given ? onGiven(read, a.bot, a.id, a.given) : read;
     }

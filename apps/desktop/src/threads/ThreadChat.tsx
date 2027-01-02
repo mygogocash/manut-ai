@@ -49,6 +49,7 @@ import { MoreButton, useRowMenu } from "../sidebar/RowMenu";
 import { threadRowKey, useRowMarks } from "../sidebar/rows";
 import { shareLine } from "../sidebar/ShareChat";
 import { useChatRename } from "../sidebar/useChatRename";
+import { CustomerChoiceCard } from "../chat/CustomerChoiceCard";
 import "../chat/chatU3.css";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
@@ -180,6 +181,9 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           helped={helped}
           onStartClean={bot.host || bot.status === "offline" || away || offline ? undefined : () => void s.newThreadWith(bot.name, "", false)}
         />
+        {bot.name === BUDDY && talks && !helped && !offline && (
+          <CustomerChoiceCard shop={s.shops.current} chatKey={key} />
+        )}
         <Composer
           routeStatus={(attached) => <RouteStatusBar chatKey={key} bot={bot} toolRequested={attached} />}
           key={key}

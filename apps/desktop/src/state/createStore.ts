@@ -9,7 +9,9 @@ import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
-import { isUnsentError, UNCONFIRMED } from "../runtime/opError";
+import { isUnsentError, OpError, UNCONFIRMED } from "../runtime/opError";
+import { customerChoiceText } from "../chat/customerChoiceCopy";
+import { clearPendingCustomerChoice, getPendingCustomerChoice, setPendingCustomerChoice } from "../chat/customerChoices";
 import { workspaceNameOf } from "../runtime/workspace";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
@@ -554,6 +556,8 @@ export interface Actions {
   /** A route card's answer: `send` sends the person's message to the card's thread (and adds a link line); `keep`
    *  only closes the card. */
   answerRoute(bot: string, id: string, choice: "send" | "keep"): Promise<void>;
+  /** Picks one customer from an inline same-name disambiguation card (item 383l) and starts Nam's reply draft. */
+  pickCustomerChoice(chatKey: string, messageId: string): Promise<void>;
 }
 
 /** What the store needs of a runtime adapter (`src/runtime`); tests hand in a fake with just these. One that says nothing of what it can do
@@ -668,8 +672,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const sent = await bridge.request("chat.send", params);
       // The turn it starts takes the reservation, which may be a while after this. Once another workspace was shown, its chat has gone from every
       // page and no turn there takes it (Connected tells none of a late answer, runtime/http/chat.ts `placeOf`), so it ends with the request. So
-      // does one that a member has the work of now: nobody answers it in words.
-      if (sent.given || shopSwitches !== switches) release();
+      // does one that a member has the work of now, or one waiting for an inline customer pick (item 383l): nobody answers it in words.
+      if (sent.given || sent.choose_customer || shopSwitches !== switches) release();
       return sent;
     } catch (error) { release(); throw error; }
   };
@@ -797,17 +801,24 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         forgetRetryFiles();
       }
       held.clear();
+      clearPendingCustomerChoice();
       chatSnapshotSinceMs.clear();
       for (const [bot, drain] of flushing) if (!drain.handed) flushing.delete(bot);
     } else if (a.type === "chat.forget") {
+      clearPendingCustomerChoice(a.bot);
       dropRetryFilesForChat(a.bot);
     } else if (a.type === "thread.gone") {
+      clearPendingCustomerChoice(threadKey(a.bot, a.thread));
       dropRetryFilesForChat(threadKey(a.bot, a.thread));
     } else if (a.type === "local.user") {
-      if (!a.held) chatSendSeq.set(a.bot, (chatSendSeq.get(a.bot) ?? 0) + 1);
+      if (!a.held) {
+        chatSendSeq.set(a.bot, (chatSendSeq.get(a.bot) ?? 0) + 1);
+        clearPendingCustomerChoice(a.bot);
+      }
       dropRetryFilesForChat(a.bot);
     } else if (a.type === "local.handoff") {
       chatSendSeq.set(a.bot, (chatSendSeq.get(a.bot) ?? 0) + 1);
+      clearPendingCustomerChoice(a.bot);
       dropRetryFilesForChat(a.bot);
     }
     const next = reduce(state, a);
@@ -821,6 +832,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "shops") {
       setDraftShop(state.shops.current);
       clearChatgptAutoOfferOnScopeChange(state.shops.current);
+      if (state.shops.current !== prev.shops.current) clearPendingCustomerChoice();
       if (state.shops.current !== null && (!prev.shops.loaded || prev.shops.current === state.shops.current)) {
         // Reconcile any pre-hydration explicit ChatGPT dismissals for chats that hydrated before shops.list resolved on startup
         // (or on a same-workspace refresh). On an actual workspace switch, state.chats still holds the previous workspace's chats
@@ -1203,7 +1215,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
         const sent = await guardedSend({ ...to, text: wire, ...(p.reply_to ? { reply_to: p.reply_to } : {}), queued: true, ...files, ...giving(p.mayGive) });
-        sentOk(bot, id, sent);
+        sentOk(bot, id, sent, { gen: p.gen, sw: p.sw, shop: p.shop });
         idleLater(bot, id);
       } catch (e) {
         if (mine.rekeyed) return;
@@ -1304,10 +1316,45 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** What a message says when a person typed it for Manut (`mayGive`), on a runtime whose Manut can give work out; nothing on any other. */
   const giving = (mayGive: boolean | undefined): { may_give?: true } => (mayGive && bridge.capabilities?.chatJobs ? { may_give: true } : {});
   /** Row `id` of chat `key` was taken. When a member of the team has the work it asked for, no turn follows whose events would move the chat up
-   *  in the list, so that is done here. */
-  const sentOk = (key: string, id: string, { given }: OpMap["chat.send"]["result"]) => {
-    dispatch({ type: "send.ok", bot: key, id, now: now(), ...(given ? { given } : {}) });
+   *  in the list, so that is done here. When the API asks the owner to pick among same-name customers (item 383l), store the bounded choice in
+   *  memory scoped strictly to the active workspace and chat. */
+  const sentOk = (
+    key: string,
+    id: string,
+    { given, choose_customer }: OpMap["chat.send"]["result"],
+    scope?: { gen: number; sw: number; shop: string },
+  ) => {
+    const chooseCustomer = choose_customer !== undefined;
+    dispatch({
+      type: "send.ok",
+      bot: key,
+      id,
+      now: now(),
+      ...(given ? { given } : {}),
+      ...(chooseCustomer ? { chooseCustomer: true as const } : {}),
+    });
     const { bot, session } = chatTarget(key);
+    if (choose_customer) {
+      const currentShop = state.shops.current;
+      const scopeOk =
+        currentShop !== null &&
+        (!choose_customer.shop || choose_customer.shop === currentShop) &&
+        (!scope || (draftGen() === scope.gen && shopSwitches === scope.sw && (!scope.shop || currentShop === scope.shop))) &&
+        !goneThreads.has(key) &&
+        Boolean(state.chats[key]?.items.some((i) => i.kind === "user" && i.id === id));
+      if (scopeOk) {
+        setPendingCustomerChoice(currentShop, key, {
+          localMsgId: id,
+          bot,
+          ...(session ? { session } : {}),
+          name: choose_customer.name,
+          words: choose_customer.words,
+          customers: choose_customer.customers,
+          ...(choose_customer.cost_satang !== undefined ? { costSatang: choose_customer.cost_satang } : {}),
+        });
+      }
+      return;
+    }
     const row = given && session ? (state.threads[bot] ?? []).find((r) => r.thread === session) : undefined;
     if (row) dispatch({ type: "thread.upsert", bot, row: { ...row, last: now() / 1000 } });
   };
@@ -1329,7 +1376,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const account = verifiedExpiredScope()?.account ?? liveAccount;
     const seq = chatSendSeq.get(key) ?? 0;
     try {
-      sentOk(key, id, await guardedSend(message));
+      sentOk(key, id, await guardedSend(message), { gen, sw, shop: atShop });
       return null;
     } catch (e) {
       // Re-hold ONLY errors explicitly proven unsent before server execution (`isUnsentError(e)`: pre-POST abort or
@@ -3662,6 +3709,35 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "local.user", bot: key, id: local, text: card.text, now: now() });
       dispatch({ type: "thread.routed", bot, id, done: "sent" });
       dispatch({ type: "thread.note", bot, message: id, item: { kind: "threadLink", id: `${id}-link`, ts: now() / 1000, bot, thread: card.thread, title: card.title } });
+    },
+    async pickCustomerChoice(chatKey, messageId) {
+      const shop = state.shops.current;
+      const gen = draftGen();
+      const sw = shopSwitches;
+      const choice = getPendingCustomerChoice(shop, chatKey);
+      if (!shop || !choice || !choice.customers.some((c) => c.messageId === messageId)) {
+        throw new OpError("message_not_found", customerChoiceText("cc.expired"));
+      }
+      const sent = await guardedSend({
+        bot: choice.bot,
+        ...(choice.session ? { session: choice.session } : {}),
+        text: choice.words,
+        may_give: true,
+        message_id: messageId,
+      });
+      if (draftGen() !== gen || shopSwitches !== sw || state.shops.current !== shop || goneThreads.has(chatKey)) {
+        if (getPendingCustomerChoice(shop, chatKey)?.localMsgId === choice.localMsgId) clearPendingCustomerChoice(chatKey);
+        return;
+      }
+      if (!sent.given) throw new OpError("unavailable", customerChoiceText("cc.pickError"));
+      if (getPendingCustomerChoice(shop, chatKey)?.localMsgId === choice.localMsgId) {
+        clearPendingCustomerChoice(chatKey);
+      }
+      const given =
+        choice.costSatang !== undefined && sent.given.cost_satang === undefined
+          ? { ...sent.given, cost_satang: choice.costSatang }
+          : sent.given;
+      sentOk(chatKey, choice.localMsgId, { ...sent, given }, { gen, sw, shop });
     },
   };
 
