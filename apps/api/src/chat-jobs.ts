@@ -45,6 +45,7 @@
 /// anything is asked, and the owner has not said whether Manut may (docs/design/team-first/README.md, section 4).
 
 import { maskSecrets } from "@manut/mask-secrets";
+import { maskLiveStepText } from "../../../packages/agent-events/src/liveSteps";
 import { CHAT_JOB_KINDS, chatJobFromWords, SHOP_JOBS, type ChatJobKind as ShopChatJobKind } from "@manut/shop-jobs";
 import type { AuditActor } from "./audit-log";
 import { sha256Hex } from "./auth";
@@ -97,6 +98,20 @@ export const JOB_MAX_OUTPUT_TOKENS = 240;
 export const MAX_JOB_ANSWER_CHARS = 400;
 /// The longest name a customer may be asked for by, in characters.
 export const MAX_JOB_NAME_CHARS = 64;
+/// Maximum disambiguation choices returned when multiple customers match one LINE display name (item 383l).
+export const MAX_CUSTOMER_CHOICES = 5;
+/// Maximum characters kept in a masked customer message preview for owner disambiguation (item 383l).
+export const MAX_CHOICE_PREVIEW_CHARS = 80;
+/// Exact shape of an `InboundMessage.id` minted by `pilot-store.ts` (`sortableId("msg", ...)`).
+export const PILOT_MESSAGE_ID = /^msg-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
+
+/// One masked candidate returned to the authenticated shop owner when two or more customers match the same LINE name.
+export type CustomerChoice = {
+  messageId: string;
+  name: string | null;
+  receivedAt: string;
+  preview: string;
+};
 /// How long the reading is waited for: the person is looking at an empty chat meanwhile, and with the start's own limit
 /// (job-run-object.ts, `START_MS`) it fits in the 30 seconds Cloudflare gives a request whose app has gone.
 const READ_MS = 15_000;
@@ -236,6 +251,49 @@ function isWordOf(name: string, part: string): boolean {
   return name.includes(part) && holds(name, part, new Set([...SPLITTER.segment(name)].map((word) => word.index)));
 }
 
+/// All customers whose newest message matches `name`, newest first (item 383l). Uses the exact same exact-before-word
+/// matching rules as `messageToAnswer`.
+export function matchingCustomers(messages: readonly InboundMessage[], name: string): InboundMessage[] {
+  const newest = new Map<string, InboundMessage>();
+  for (const message of messages) {
+    const customer = JSON.stringify([message.connectionId, message.lineUserId]);
+    if (!newest.has(customer)) newest.set(customer, message);
+  }
+  const asked = fold(name);
+  const onRecord = [...newest.values()].map((message) => ({ message, name: fold(message.displayName ?? "") }));
+  const same = onRecord.filter((one) => one.name === asked);
+  const like = onRecord.filter((one) => isWordOf(one.name, asked) || isWordOf(asked, one.name));
+  return (same.length > 0 ? same : like).map((one) => one.message);
+}
+
+/// Masks and bounds a customer display name for owner-only responses (`no-store`).
+function clipMaskedName(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const clean = maskLiveStepText(raw, { mask: maskSecrets, stripPii: true });
+  if (!clean) return null;
+  const chars = [...clean];
+  return chars.length > MAX_JOB_NAME_CHARS ? `${chars.slice(0, MAX_JOB_NAME_CHARS - 1).join("").trimEnd()}…` : clean;
+}
+
+/// Projects matched customer messages onto a bounded, secret/PII-masked choice list for the owner alone (`no-store`).
+/// Never passed to a model and never stored in `chat-job-hour`.
+function customerChoicesOf(matches: readonly InboundMessage[]): CustomerChoice[] {
+  return matches.slice(0, MAX_CUSTOMER_CHOICES).map((message) => {
+    const masked = maskLiveStepText(message.text, { mask: maskSecrets, stripPii: true });
+    const chars = [...masked];
+    const preview =
+      chars.length > MAX_CHOICE_PREVIEW_CHARS
+        ? `${chars.slice(0, MAX_CHOICE_PREVIEW_CHARS - 1).join("").trimEnd()}…`
+        : masked;
+    return {
+      messageId: message.id,
+      name: clipMaskedName(message.displayName),
+      receivedAt: message.receivedAt,
+      preview,
+    };
+  });
+}
+
 /// The one message a reply is for, or how many customers there are to choose from when that is not one. `messages` are the
 /// workspace's kept ones, newest first, as its object lists them (pilot-store.ts: at most 500, none older than seven days). A
 /// customer is one LINE account on one connection, and what is answered is always their newest message.
@@ -245,18 +303,16 @@ function isWordOf(name: string, part: string): boolean {
 ///   part (`isWordOf`), so a title on either does no harm. The owner named them, so it does not matter whether they were
 ///   answered already.
 export function messageToAnswer(messages: readonly InboundMessage[], name: string | null): { message: InboundMessage } | { found: number } {
-  const newest = new Map<string, InboundMessage>();
-  for (const message of messages) {
-    const customer = JSON.stringify([message.connectionId, message.lineUserId]);
-    if (!newest.has(customer)) newest.set(customer, message);
-  }
   const only = (found: InboundMessage[]) => found.length === 1 ? { message: found[0]! } : { found: found.length };
-  if (name === null) return only([...newest.values()].filter((message) => message.replyActionId === undefined));
-  const asked = fold(name);
-  const onRecord = [...newest.values()].map((message) => ({ message, name: fold(message.displayName ?? "") }));
-  const same = onRecord.filter((one) => one.name === asked);
-  const like = onRecord.filter((one) => isWordOf(one.name, asked) || isWordOf(asked, one.name));
-  return only((same.length > 0 ? same : like).map((one) => one.message));
+  if (name === null) {
+    const newest = new Map<string, InboundMessage>();
+    for (const message of messages) {
+      const customer = JSON.stringify([message.connectionId, message.lineUserId]);
+      if (!newest.has(customer)) newest.set(customer, message);
+    }
+    return only([...newest.values()].filter((message) => message.replyActionId === undefined));
+  }
+  return only(matchingCustomers(messages, name));
 }
 
 /// The customers' messages the workspace holds, newest first, or null when they cannot be read, which is never the same as
@@ -278,19 +334,25 @@ async function consentRefusal(env: ChatEnv, tenant: string): Promise<Response | 
   return consented ? null : json({ error: "consent_required" }, 403);
 }
 
-type Press = { requestId: string; words: string; thread: string | null };
+type Press = { requestId: string; words: string; thread: string | null; messageId?: string; withBefore?: true };
 
-/// The press the request carries, or its refusal: exactly the three fields, and the chat if it names one, for the workspace the
-/// session is in, with words a job can be about. They are masked before they are measured, so a key in them goes nowhere, and
-/// what is read is at most MAX_TOPIC characters with something in it to name, which is what the team takes as a topic
-/// (`parseJob`, workers.ts).
+/// The press the request carries, or its refusal: exactly the three fields, and the chat (`thread`), chosen customer
+/// message (`messageId`, item 383l), and follow-up flag (`withBefore`) if it names them, for the workspace the session
+/// is in, with words a job can be about. They are masked before they are measured, so a key in them goes nowhere, and
+/// what is read is at most MAX_TOPIC characters with something in it to name, which is what the team takes as a topic (`parseJob`, workers.ts).
 async function pressOf(request: Request, shop: string): Promise<Press | Response> {
   const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   if (!isRecord(parsed.value)) return json({ error: "invalid_request" }, 400);
   // As on the chat's own route, a request that names no chat, or null, is one for a new chat.
-  const { thread = null, ...body } = parsed.value;
+  const { thread = null, messageId, withBefore, ...body } = parsed.value;
   if (!hasExactly(body, ["requestId", "expectedShop", "words"]) || !isRequestKey(body.requestId) || !isThreadTarget(thread)) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  if (messageId !== undefined && (typeof messageId !== "string" || !PILOT_MESSAGE_ID.test(messageId))) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  if (withBefore !== undefined && (typeof withBefore !== "boolean" || (withBefore === true && messageId === undefined))) {
     return json({ error: "invalid_request" }, 400);
   }
   const elsewhere = expectedShopRefusal(body, shop);
@@ -299,7 +361,13 @@ async function pressOf(request: Request, shop: string): Promise<Press | Response
   const words = maskSecrets(body.words.trim());
   if (madeNameOf(words) === null) return json({ error: "invalid_text" }, 400);
   if ([...words].length > MAX_TOPIC) return json({ error: "text_too_long", maxChars: MAX_TOPIC }, 400);
-  return { requestId: body.requestId, words, thread };
+  return {
+    requestId: body.requestId,
+    words,
+    thread,
+    ...(messageId !== undefined ? { messageId } : {}),
+    ...(withBefore === true ? { withBefore: true as const } : {}),
+  };
 }
 
 /// The task of the job a press starts, named by the press and the workspace together, so a second delivery can only find this one.
@@ -425,6 +493,64 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   const withdrawn = await consentRefusal(env, tenant);
   if (withdrawn) return withdrawn;
 
+  const keep = (how: JobEnd) => keepEnd(env, tenant, press.requestId, how);
+
+  // Explicit customer pick (item 383l): owner chose one customer message after a same-name match.
+  // Skips the classifier model call (zero extra spend, zero prompt injection) and starts Nam's reply draft
+  // for that exact message ONLY if it belongs to this shop and every pause/switch/consent/power check passes.
+  if (press.messageId !== undefined) {
+    const noPickedJob = async (how: JobEnd, more: Record<string, unknown> = {}): Promise<Response> => {
+      await keep(how);
+      return json({ ...toldOf(how), ...more }, statusOf(how));
+    };
+    const [still, offNow, consented, routines] = await Promise.all([
+      callerOf(request, env),
+      switchedOff(flags),
+      shopConsented(env, tenant),
+      readRoutines(env, tenant),
+    ]);
+    if (still instanceof Response) return still;
+    if (still.role !== "owner" || still.shop !== tenant) return json({ error: "owner_only" }, 403);
+    const kind: ChatJobKind = "reply";
+    if (offNow) return noPickedJob({ error: "feature_disabled", status: 403, feature: offNow, kind });
+    if (consented === null) return noPickedJob({ error: "chat_unavailable", status: 503, kind });
+    if (!consented) return noPickedJob({ error: "consent_required", status: 403, kind });
+    if (!routines) return noPickedJob({ error: "team_unavailable", status: 503, kind });
+    const member = memberFor(kind);
+    const held = heldFor(routines.team, member);
+    if (held) return noPickedJob({ error: held, status: 409, kind });
+    const powerState = resolveMemberPowerState(routines.team, member);
+    if (!powerState.ok) return noPickedJob({ error: powerState.reason, status: 503, kind });
+    if (powerState.choices.never.includes(SHOP_JOBS[kind].capability)) {
+      return noPickedJob({ error: "never", status: 409, kind });
+    }
+    const messages = await customersMessages(env, tenant);
+    if (messages === null) return noPickedJob({ error: "chat_unavailable", status: 503, kind });
+    const picked = messages.find((m) => m.id === press.messageId);
+    if (!picked) return noPickedJob({ error: "message_not_found", status: 404, kind });
+    const earlier = press.withBefore ? thatFit(before, press.words) : [];
+    const maskedWhole = earlier.length > 0 ? wholeOf(earlier, press.words) : press.words;
+    const taskWords = [...maskedWhole].length > MAX_TOPIC ? [...maskedWhole].slice(0, MAX_TOPIC).join("") : maskedWhole;
+    const job: WorkerJob = { kind, messageId: picked.id };
+    const customer = { customer: { name: clipMaskedName(picked.displayName), messageId: picked.id } };
+    const started = await startRun(
+      env,
+      { tenant, member, job, startedBy: press.actor, fresh: { taskId }, asked: { words: taskWords } },
+      options.startMs,
+    );
+    if (started.ok) {
+      return json({
+        job: { kind, member, ...customer },
+        taskId,
+        ...(await keptIn(env, press, press.words, { kind, member })),
+      });
+    }
+    if (started.error === "start_unconfirmed") {
+      return json({ error: started.error, job: { kind, member }, taskId }, started.status);
+    }
+    return noPickedJob({ error: started.error, status: started.status, ...(started.feature ? { feature: started.feature } : {}), kind });
+  }
+
   const earlier = thatFit(before, press.words);
   const goesOn = earlier.length > 0;
   // The chat's cheapest model whatever the owner chose for their chat: sorting a request needs no better one, and it is paid for
@@ -438,7 +564,6 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   // A call that outlasts the wait is still let end, so what it cost is settled rather than left held.
   options.waitUntil?.(call.catch(() => undefined));
   const answered = await within(options.readMs ?? READ_MS, call);
-  const keep = (how: JobEnd) => keepEnd(env, tenant, press.requestId, how);
   if (answered === null) {
     // Nothing looks at an answer that comes after this, so it starts nothing.
     await keep({ error: "provider_error", status: 503 });
@@ -475,6 +600,7 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
   const [still, offNow, consented, routines, messages] = await Promise.all([callerOf(request, env), switchedOff(flags),
     shopConsented(env, tenant), readRoutines(env, tenant), kind === "reply" ? customersMessages(env, tenant) : null]);
   if (still instanceof Response) return still;
+  if (still.role !== "owner" || still.shop !== tenant) return json({ error: "owner_only" }, 403);
   if (offNow) return noJob({ error: "feature_disabled", status: 403, feature: offNow, kind });
   if (consented === null) return noJob({ error: "chat_unavailable", status: 503, kind });
   if (!consented) return noJob({ error: "consent_required", status: 403, kind });
@@ -494,8 +620,18 @@ async function answerPress(request: Request, url: URL, env: ChatJobsEnv, flags: 
     // The reading was made and paid for, so its call is named, as the chat names one whose answer it could not keep.
     if (messages === null) return noJob({ error: "chat_unavailable", status: 503, kind }, { callId: answered.callId });
     const chosen = messageToAnswer(messages, name);
-    // The name goes back too, so the app can say whom it could not find. It stands in the owner's own words.
-    if ("found" in chosen) return noJob({ unclear: "customer", found: chosen.found, ...together(withBefore) }, name === null ? {} : { name });
+    // The name goes back too, so the app can say whom it could not find. When two or more customers match a named
+    // request (item 383l), include bounded, masked `customers` choices for the owner to pick from (`no-store`; never
+    // written into `chat-job-hour` or shown to any model).
+    if ("found" in chosen) {
+      const choices = name !== null && chosen.found >= 2 ? customerChoicesOf(matchingCustomers(messages, name)) : [];
+      return noJob(
+        { unclear: "customer", found: chosen.found, ...together(withBefore) },
+        name === null
+          ? {}
+          : { name, ...(choices.length >= 2 ? { customers: choices, ...(withBefore ? { withBefore: true as const } : {}) } : {}) },
+      );
+    }
     const { id: messageId, displayName } = chosen.message;
     job = { kind, messageId };
     customer = { customer: { name: displayName ?? null, messageId } };

@@ -58,9 +58,10 @@ import { UNKEPT_LINE, type RemovalApproval, type ThreadEvent, type ThreadOpenRes
 import { chatTitleProblemWords, chatTitleToSend, maskChatTitle, MAX_CHAT_TITLE } from "../../threads/title";
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
+import { customerChoiceText } from "../../chat/customerChoiceCopy";
 import { getActiveCharacterId } from "../characters";
 import { OpError, UNCONFIRMED } from "../opError";
-import { API_ID, characters, ChatPresses, jobGiven, type Asked, type JobGiven, type Refused } from "./chatAsk";
+import { API_ID, characters, ChatPresses, jobGiven, PILOT_MESSAGE_ID, type Asked, type JobGiven, type Refused } from "./chatAsk";
 import type { Departure, ShopAnswer } from "./shops";
 import { TEAM } from "./view";
 
@@ -477,7 +478,7 @@ export class BuddyChat {
    *  sent on from (item 102l-5). Each is posted as a field of its own, `note` and `sentOnFrom`, and never joined to the words, which have
    *  all 8,000 characters; anything the API would refuse of either (a note that is not whole, a title it would not keep) is refused with
    *  nothing sent. `may_give`: the person typed the words for Buddy, so they are read as a request for the team first (`asked`). */
-  async send(p: { text?: unknown; session?: unknown; note?: unknown; sent_on_from?: unknown; files?: unknown; may_give?: unknown }): Promise<SendResult> {
+  async send(p: { text?: unknown; session?: unknown; note?: unknown; sent_on_from?: unknown; files?: unknown; may_give?: unknown; message_id?: unknown; with_before?: unknown }): Promise<SendResult> {
     // Every held file goes with this send, whatever it comes to: posted with the message, or dropped with its refusal, so a file is
     // never posted twice nor waits for a message it was not attached to.
     const file = this.takeFile(p.files);
@@ -486,26 +487,43 @@ export class BuddyChat {
     const shop = this.owned(target.main ? target.main.shop : target.conv.shop);
     if (p.note !== undefined && !isBuddyNote(p.note)) throw new OpError("invalid_request", t("rt.chat.refused"));
     if (p.sent_on_from !== undefined && !isMarkTitle(p.sent_on_from)) throw new OpError("invalid_request", t("rt.chat.refused"));
+    if (p.message_id !== undefined && (typeof p.message_id !== "string" || !PILOT_MESSAGE_ID.test(p.message_id))) {
+      throw new OpError("invalid_request", t("rt.chat.refused"));
+    }
+    const messageId = p.message_id;
+    if (p.with_before !== undefined && (typeof p.with_before !== "boolean" || (p.with_before === true && messageId === undefined))) {
+      throw new OpError("invalid_request", t("rt.chat.refused"));
+    }
+    const withBefore = p.with_before === true ? (true as const) : undefined;
     if (file && file.shop !== shop.id) throw new OpError("file_gone", t("rt.chat.fileGone"));
     const lines: Lines = { ...(p.note !== undefined ? { note: p.note } : {}), ...(p.sent_on_from !== undefined ? { sentOnFrom: p.sent_on_from.trim() } : {}),
       ...(file ? { file: isMedia(file) ? { name: file.name, mediaType: file.mediaType, data: file.data } : { name: file.name, text: file.text } } : {}) };
     const text = this.words(p.text);
-    if (target.main) this.mainSent += 1;
-    const sent: Sent = { forgotten: this.forgottenGen, moves: this.moves };
     // A request is only ever the person's own words, with nothing of another chat's or of a file's beside them.
     const mayGive = p.may_give === true && !file && p.sent_on_from === undefined;
+    if (messageId !== undefined && (!mayGive || getActiveCharacterId(shop.id))) {
+      throw new OpError("invalid_request", t("rt.chat.refused"));
+    }
+    if (target.main) this.mainSent += 1;
+    const sent: Sent = { forgotten: this.forgottenGen, moves: this.moves };
     return this.inTurn(target.main ?? target.conv, () => {
       // It may have waited for the answers before it, and the person may have signed out, gone offline or lost the workspace meanwhile.
       this.stillTheirs(sent, shop.id);
+      if (messageId !== undefined) {
+        if (getActiveCharacterId(shop.id) || !this.presses.takes(shop.id, text, messageId)) {
+          throw new OpError("unavailable", customerChoiceText("cc.pickError"));
+        }
+        return this.asked(shop, target, text, lines, sent, messageId, withBefore);
+      }
       // Words for a character are answered by that character, and give nobody else work.
       const asks = mayGive && !getActiveCharacterId(shop.id) && this.presses.takes(shop.id, text);
       return asks ? this.asked(shop, target, text, lines, sent) : this.post(shop, target, text, lines, sent, this.link.now());
     }).finally(() => spent(file, lines));
   }
 
-  /** The words read as a request for the team, and what comes of that: a member has the work, or the words go on to Buddy as a message, or
-   *  neither, and the person is told why. */
-  private async asked(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent): Promise<SendResult> {
+  /** The words read as a request for the team, and what comes of that: a member has the work, or the owner picks between
+   *  same-name customers (item 383l), or the words go on to Buddy as a message, or neither, and the person is told why. */
+  private async asked(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent, messageId?: string, withBefore?: true): Promise<SendResult> {
     const since = this.link.now();
     const look = () => {
       this.notForgotten(sent);
@@ -516,11 +534,37 @@ export class BuddyChat {
         return false;
       }
     };
-    const end = await this.presses.ask({ shop: shop.id, words: text, thread: apiOf(target), look });
+    const end = await this.presses.ask({
+      shop: shop.id,
+      words: text,
+      thread: apiOf(target),
+      ...(messageId === undefined ? {} : { messageId }),
+      ...(withBefore === true ? { withBefore } : {}),
+      look,
+    });
     switch (end.kind) {
       case "given":
         return this.gave(shop, target, end, sent);
+      case "choose_customer": {
+        if (messageId !== undefined) throw new OpError("unavailable", customerChoiceText("cc.pickError"));
+        this.stillTheirs(sent, shop.id);
+        const stillShown = this.link.viewing() === shop.id && (target.conv !== undefined || this.moves === sent.moves);
+        if (!stillShown) return { input_id: `choose-${end.press}` };
+        return {
+          input_id: `choose-${end.press}`,
+          choose_customer: {
+            shop: shop.id,
+            name: end.name,
+            words: text,
+            customers: end.customers,
+            ...(target.conv ? { thread: target.conv.id } : {}),
+            ...(end.withBefore === true ? { with_before: true as const } : {}),
+            ...(end.costSatang === undefined ? {} : { cost_satang: end.costSatang }),
+          },
+        };
+      }
       case "talk":
+        if (messageId !== undefined) throw new OpError("unavailable", customerChoiceText("cc.pickError"));
         // the reading took a while
         this.stillTheirs(sent, shop.id);
         return this.post(shop, target, text, lines, sent, since, end);
@@ -993,11 +1037,13 @@ export class BuddyChat {
    *  answer them as if nobody had been asked. */
   private notStarted(shop: ShopRow, code: string, job: JobGiven | null): OpError {
     if (code === "shop_mismatch") return new OpError(code, t("chat.notSentMoved"));
+    if (code === "message_not_found") return new OpError(code, customerChoiceText("cc.expired"));
     if (code === "team_paused") return new OpError(code, t("rt.chat.askTeamPaused"));
     if (code === "consent_required") return new OpError(code, t("rt.chat.consent"));
     const who = this.link.called(shop.id, job?.member ?? TEAM);
     if (code === "member_paused") return new OpError(code, t("rt.chat.askMemberPaused", { who }));
     if (code === "member_off") return new OpError(code, t("rt.chat.askMemberOff", { who }));
+    if (code === "never") return new OpError(code, customerChoiceText("cc.never", { who }));
     return new OpError(code, t("rt.chat.askNotStarted", { who }));
   }
 

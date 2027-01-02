@@ -14,12 +14,19 @@
 // - The words of a press whose end is not known are held in memory with its id for as long as the API keeps how it ended, so sending them
 //   again asks about the same press. Nothing is kept on disk, and a sign-out forgets it all (`forget`).
 import { isObj } from "../../lib/guards";
+import type { CustomerChoice } from "../../lib/protocol";
 import type { ShopAnswer } from "./shops";
 
 export const CHAT_JOBS_PATH = "/v1/chat/jobs";
 
 /** An id of the API's, to send back: short and plain. */
 export const API_ID = /^[A-Za-z0-9._-]{1,64}$/;
+/** Exact shape of an inbound LINE message id minted by the API (`sortableId("msg", ...)`), for item 383l disambiguation. */
+export const PILOT_MESSAGE_ID = /^msg-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
+/** Maximum masked customer choices decoded from a same-name disambiguation answer. */
+export const MAX_CUSTOMER_CHOICES = 5;
+const MAX_CHOICE_NAME_CHARS = 64;
+const MAX_CHOICE_PREVIEW_CHARS = 80;
 /** A name the API gives a kind of work or a member of the team, as its own store checks one. */
 const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
@@ -68,18 +75,34 @@ type Held = { kind: "refused"; code: string; job: JobGiven | null };
  *  `unsent`: true ONLY on the first delivery when the server itself rejected before starting any job (e.g. direct 401). */
 type Stopped = { kind: "stopped"; answer: Refused; unsent?: true };
 
+/** Multiple customers in this workspace matched the same LINE name (item 383l); the owner picks which message to answer. */
+type ChooseCustomer = {
+  kind: "choose_customer";
+  name: string;
+  customers: CustomerChoice[];
+  withBefore?: true;
+  costSatang?: number;
+};
+
 /** What one delivery of a press says. `talk`: nothing was started, so the words are Manut's to answer, and `read` says that they were read as
  *  a request first. `unknown`: it does not say what the press came to; `retry` is whether asking again may, `away` that it never got through,
  *  and `costSatang` what the reading cost, when it was paid for already, which no later answer says. */
 export type PressEnd =
   | Given
+  | ChooseCustomer
   | { kind: "talk"; read: boolean; off?: true; costSatang?: number }
   | Held
   | Stopped
   | { kind: "unknown"; retry: boolean; away: boolean; costSatang?: number };
 
 /** What a press came to in the end. `press` names it for the message that follows, when its words were read (docs/pilot-api.md, `press`). */
-export type Asked = Given | { kind: "talk"; press: string | null; costSatang?: number } | Held | Stopped | { kind: "unknown" };
+export type Asked =
+  | Given
+  | (ChooseCustomer & { press: string })
+  | { kind: "talk"; press: string | null; costSatang?: number }
+  | Held
+  | Stopped
+  | { kind: "unknown" };
 
 /** How many characters `s` has as the API counts them: by code point, so Thai counts as any other and an emoji as one. */
 export function characters(s: string): number {
@@ -129,6 +152,33 @@ export function readPress(answer: ShopAnswer, again: boolean): PressEnd {
   }
 }
 
+const clipChars = (s: string, max: number): string => {
+  const chars = [...s];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("").trimEnd()}…` : s;
+};
+
+/** Decodes 2+ bounded, unique customer disambiguation choices from an `unclear: "customer"` answer; null falls back to `talk`. */
+function decodeCustomerChoices(v: unknown): CustomerChoice[] | null {
+  if (!Array.isArray(v) || v.length < 2) return null;
+  const out: CustomerChoice[] = [];
+  const seen = new Set<string>();
+  for (const item of v.slice(0, MAX_CUSTOMER_CHOICES)) {
+    if (!isObj(item)) return null;
+    if (typeof item.messageId !== "string" || !PILOT_MESSAGE_ID.test(item.messageId) || seen.has(item.messageId)) return null;
+    if (item.name !== null && typeof item.name !== "string") return null;
+    if (typeof item.receivedAt !== "string" || Number.isNaN(Date.parse(item.receivedAt))) return null;
+    if (typeof item.preview !== "string") return null;
+    seen.add(item.messageId);
+    out.push({
+      messageId: item.messageId,
+      name: item.name === null ? null : clipChars(item.name, MAX_CHOICE_NAME_CHARS),
+      receivedAt: item.receivedAt,
+      preview: clipChars(item.preview, MAX_CHOICE_PREVIEW_CHARS),
+    });
+  }
+  return out.length >= 2 ? out : null;
+}
+
 function readSuccess(json: unknown): PressEnd {
   if (isObj(json)) {
     const cost = costOf(json);
@@ -136,7 +186,21 @@ function readSuccess(json: unknown): PressEnd {
     if (job && typeof json.taskId === "string" && API_ID.test(json.taskId)) {
       return { kind: "given", job, taskId: json.taskId, notKept: typeof json.notKept === "string" ? json.notKept : null, json, ...cost };
     }
-    if (json.job === undefined && typeof json.unclear === "string") return { kind: "talk", read: true, ...cost };
+    if (json.job === undefined && typeof json.unclear === "string") {
+      if (json.unclear === "customer" && typeof json.name === "string" && json.name.trim() !== "") {
+        const customers = decodeCustomerChoices(json.customers);
+        if (customers) {
+          return {
+            kind: "choose_customer",
+            name: clipChars(json.name.trim(), MAX_CHOICE_NAME_CHARS),
+            customers,
+            ...(json.withBefore === true ? { withBefore: true as const } : {}),
+            ...cost,
+          };
+        }
+      }
+      return { kind: "talk", read: true, ...cost };
+    }
   }
   // It worked, and this build cannot tell what it did. The same press would be answered the same.
   return { kind: "unknown", retry: false, away: false };
@@ -172,8 +236,9 @@ interface Press {
   costSatang?: number;
 }
 
-/** What names a press whose end is not known: its workspace and its words. */
-const keyOf = (shop: string, words: string): string => JSON.stringify([shop, words]);
+/** What names a press whose end is not known: its workspace, its words, and optionally the chosen customer message id. */
+const keyOf = (shop: string, words: string, messageId?: string): string =>
+  messageId === undefined ? JSON.stringify([shop, words]) : JSON.stringify([shop, words, messageId]);
 
 /** The presses of Send whose words are read as a request, one instance for each chat module. */
 export class ChatPresses {
@@ -185,15 +250,15 @@ export class ChatPresses {
   constructor(private readonly link: PressLink) {}
 
   /** The press of these words whose end is not known, for as long as the API keeps how it ended. */
-  private held(shop: string, words: string): Press | undefined {
-    const press = this.open.get(keyOf(shop, words));
+  private held(shop: string, words: string, messageId?: string): Press | undefined {
+    const press = this.open.get(keyOf(shop, words, messageId));
     return press && this.link.now() - press.at < OPEN_MS ? press : undefined;
   }
 
   /** Whether the route would take these words, and is worth asking at `shop` now. Words whose press may have started a job are asked about
    *  even at a workspace that is left alone: they would go on as a message otherwise, beside the job they may have started. */
-  takes(shop: string, words: string): boolean {
-    if (this.held(shop, words)) return true;
+  takes(shop: string, words: string, messageId?: string): boolean {
+    if (this.held(shop, words, messageId)) return true;
     const since = this.off.get(shop);
     return (since === undefined || this.link.now() - since >= OFF_MS) && characters(words) <= MAX_REQUEST_CHARS;
   }
@@ -207,11 +272,18 @@ export class ChatPresses {
   /** Asks about one press of Send with `words`, for the chat `thread` (null: a new one), until its end is known or nothing more can be learned.
    *  `look` is called after every answer and every wait: it throws when the press is nobody's any more, and says whether another delivery
    *  may go. Words whose press is still open are asked about under that press's id, whatever chat they are sent in now. */
-  async ask(p: { shop: string; words: string; thread: string | null; look: () => boolean }): Promise<Asked> {
-    const key = keyOf(p.shop, p.words);
-    const was = this.held(p.shop, p.words);
+  async ask(p: { shop: string; words: string; thread: string | null; messageId?: string; withBefore?: true; look: () => boolean }): Promise<Asked> {
+    const key = keyOf(p.shop, p.words, p.messageId);
+    const was = this.held(p.shop, p.words, p.messageId);
     const press: Press = was ?? { id: crypto.randomUUID(), at: this.link.now() };
-    const body = { requestId: press.id, expectedShop: p.shop, words: p.words, ...(p.thread === null ? {} : { thread: p.thread }) };
+    const body = {
+      requestId: press.id,
+      expectedShop: p.shop,
+      words: p.words,
+      ...(p.thread === null ? {} : { thread: p.thread }),
+      ...(p.messageId === undefined ? {} : { messageId: p.messageId }),
+      ...(p.messageId !== undefined && p.withBefore === true ? { withBefore: true } : {}),
+    };
     const deliver = async (again: boolean): Promise<PressEnd> => {
       const end = readPress(await this.link.write(p.shop, CHAT_JOBS_PATH, body), again);
       // Direct 401 on the first delivery provably started nothing (even though the 401 already triggered chat.forget()):
@@ -240,13 +312,14 @@ export class ChatPresses {
   }
 
   private async settle(p: { shop: string; look: () => boolean }, press: Press, end: Exclude<PressEnd, { kind: "unknown" }>, deliver: (again: boolean) => Promise<PressEnd>): Promise<Asked> {
-    if (end.kind !== "given" && end.kind !== "talk") return end;
+    if (end.kind !== "given" && end.kind !== "talk" && end.kind !== "choose_customer") return end;
     // An answer that says how a press ended has a cost only when its own delivery was paid for. One paid for before is told with it, once: two
     // chats may ask about one press at the same time.
     const costSatang = end.costSatang ?? press.costSatang;
     delete press.costSatang;
     const paid = costSatang === undefined ? {} : { costSatang };
     if (end.kind === "given") return this.keep({ ...end, ...paid }, p.look, deliver);
+    if (end.kind === "choose_customer") return { ...end, press: press.id, ...paid };
     if (end.off) this.off.set(p.shop, this.link.now());
     return { kind: "talk", press: end.read ? press.id : null, ...paid };
   }

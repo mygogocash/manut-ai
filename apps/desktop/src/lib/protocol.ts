@@ -160,6 +160,25 @@ export interface SentGiven {
   cost_satang?: number;
 }
 
+/** One masked customer candidate returned when a named chat reply matches 2+ customers with the same LINE name (item 383l). */
+export interface CustomerChoice {
+  messageId: string;
+  name: string | null;
+  receivedAt: string;
+  preview: string;
+}
+
+/** Returned by `chat.send` when the owner's reply request matched multiple customers with the same LINE name (item 383l). */
+export interface SentChooseCustomer {
+  shop: string;
+  name: string;
+  customers: CustomerChoice[];
+  words: string;
+  thread?: string;
+  with_before?: true;
+  cost_satang?: number;
+}
+
 export interface MsgJob {
   id: string;
   draft: boolean;
@@ -485,8 +504,8 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
    *  and only for a runtime that has `chatJobs`: never on a message an app's button writes, an answer asked for again, or another chat's
    *  words. `given`: a member has the work, and no answer in words follows, so no turn starts. */
   "chat.send": {
-    params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[]; may_give?: true };
-    result: { input_id: string; given?: SentGiven };
+    params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[]; may_give?: true; message_id?: string; with_before?: true };
+    result: { input_id: string; given?: SentGiven; choose_customer?: SentChooseCustomer };
   };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Steer the main chat's running turn (Hermes' `session.steer`): `queued` = taken, `rejected` = not (no turn runs,
