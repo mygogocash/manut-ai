@@ -1,6 +1,6 @@
 [package]
 name = "manut"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 
 # Release builds drop the symbol table: it is 29 percent of the binary (41.5 MB to about 29 MB), so every installer and
