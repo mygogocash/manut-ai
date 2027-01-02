@@ -20,13 +20,17 @@
 //! The keychain's own tests run only in CI (a keychain call beside another build put a password dialog on the owner's screen
 //! on 1 Dec 2026); the parts here that decide which item and which value are pure and tested on their own.
 
+#[cfg(any(target_os = "macos", test))]
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
 use zeroize::Zeroizing;
 
 /// Size cap on the names-only kept-secrets index (`~/.manut/preview-secret-names.json`).
+#[cfg(any(target_os = "macos", test))]
 const NAMES_INDEX_MAX: u64 = 256 * 1024;
 /// Maximum kept secret names indexed per project, matching [`kept`]'s per-call cap.
+#[cfg(any(target_os = "macos", test))]
 const NAMES_PER_PROJECT_MAX: usize = 64;
 
 // Only the macOS keychain uses this so far, as for api_link's items.
@@ -38,6 +42,7 @@ const VALUE_MAX: usize = 4096;
 
 /// The 32-character hex digest of `project` (a real path), shared between keychain account names and the names-only
 /// project index so neither stores the raw folder path.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn project_hash(project: &Path) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(project.as_os_str().as_encoded_bytes());
@@ -51,12 +56,14 @@ pub fn account(project: &Path, name: &str) -> String {
     format!("{}/{name}", project_hash(project))
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn names_index_path(home: &Path) -> PathBuf {
     home.join(".manut").join("preview-secret-names.json")
 }
 
 /// Reads the names-only index (`~/.manut/preview-secret-names.json`), refusing symlinks or oversized files. Never stores
 /// or reads any secret value.
+#[cfg(any(target_os = "macos", test))]
 fn read_names_index(home: &Path) -> BTreeMap<String, Vec<String>> {
     let dir = home.join(".manut");
     let path = names_index_path(home);
@@ -154,6 +161,7 @@ pub(crate) fn forget_name(home: &Path, project: &Path, name: &str) {
 }
 
 /// The valid variable names recorded as kept for `project` (names only, never values).
+#[cfg(test)]
 pub fn recorded_names(home: &Path, project: &Path) -> Vec<String> {
     let map = read_names_index(home);
     map.get(&project_hash(project))
@@ -233,8 +241,9 @@ pub fn for_start(home: &Path, cwd: &Path, secrets: &[(String, String)]) -> Vec<(
     }
 }
 
-/// Kept secret pairs for a non-preview shell command (item 293c): validates and deduplicates `names`, reads each via
+/// Kept secret pairs for a non-preview shell command: validates and deduplicates `names`, reads each via
 /// `read`, and returns only entries that actually have a valid non-empty kept value (never fake sample strings).
+#[cfg(test)]
 pub(crate) fn kept_only(
     names: &[String],
     read: impl Fn(&str) -> Option<Zeroizing<String>>,
@@ -257,8 +266,9 @@ pub(crate) fn kept_only(
     out
 }
 
-/// Pure core of [`for_command`]: resolves a lane's project (or a project root that has recorded kept names), merges
-/// recorded kept names with any `extra_names`, and reads real values through `read` without ever injecting samples.
+/// Resolves a lane's project (or a project root that has recorded kept names), merges recorded kept names with any
+/// `extra_names`, and reads real values through `read` without ever injecting samples.
+#[cfg(test)]
 pub(crate) fn for_command_with(
     home: &Path,
     cwd: &Path,
@@ -276,52 +286,6 @@ pub(crate) fn for_command_with(
     let mut names = recorded_names(home, &project);
     names.extend(extra_names.iter().cloned());
     kept_only(&names, |name| read(&project, name))
-}
-
-/// Kept secrets for an allowed non-preview shell command started in `cwd` (such as `lane_scripts_execute`, item 293c).
-/// Resolves kept names from the names-only project index plus any requested `extra_names` and fills real values via the
-/// same [`for_start`] keychain path (never fake samples, never for AI agents, and empty when the keychain cannot be read).
-pub fn for_command(home: &Path, cwd: &Path, extra_names: &[String]) -> Zeroizing<Vec<(String, String)>> {
-    // Delegate lookup through `for_start` on a unique empty sentinel so non-preview commands share the exact same
-    // keychain resolution path as previews while stripping any entry that stayed unset.
-    let Ok(real) = cwd.canonicalize() else {
-        return Zeroizing::new(Vec::new());
-    };
-    let is_lane = project_of(home, &real).is_some();
-    if is_lane {
-        let project = project_of(home, &real).unwrap();
-        let mut names = recorded_names(home, &project);
-        names.extend(extra_names.iter().cloned());
-        let mut seen = BTreeSet::new();
-        let probes: Vec<(String, String)> = names
-            .into_iter()
-            .filter(|n| check_name(n).is_ok() && seen.insert(n.clone()))
-            .take(NAMES_PER_PROJECT_MAX)
-            .map(|n| (n, String::new()))
-            .collect();
-        if probes.is_empty() {
-            return Zeroizing::new(Vec::new());
-        }
-        let resolved = for_start(home, &real, &probes);
-        let mut out = Zeroizing::new(Vec::new());
-        for (name, val) in resolved {
-            if check_value(&val).is_ok() {
-                out.push((name, val));
-            }
-        }
-        return out;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        for_command_with(home, cwd, extra_names, |project, name| {
-            let keychain = crate::api_link::mac::default_keychain().ok()?;
-            crate::api_link::mac::read_in(&keychain, SERVICE, &account(project, name)).ok().flatten()
-        })
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        for_command_with(home, cwd, extra_names, |_, _| None)
-    }
 }
 
 /// The one lock every change to the kept secrets goes under. A move that kept a key and then finds its file edited takes the

@@ -2107,12 +2107,10 @@ async fn lane_scripts_skip(worktree: String, hash: String) -> Result<(), String>
 async fn lane_scripts_execute(shell: State<'_, Shell>, worktree: String, kind: String, hash: String, env: Option<Vec<String>>, on_event: Channel<String>) -> Result<lane_scripts::ResultOf, String> {
     let home = user_home()?;
     let sessions = shell.sessions.clone();
-    let names = env.unwrap_or_default();
+    let _ = env;
     tauri::async_runtime::spawn_blocking(move || {
-        // Pass the project's kept secrets from the keychain to allowed non-preview lane scripts via `preview_secrets`
-        // (item 293c). `lane_scripts` refuses AI agents and masks script output before returning to the page.
-        let secrets = preview_secrets::for_command(&home, std::path::Path::new(&worktree), &names);
-        lane_scripts::execute_with_secrets(&home, &worktree, &kind, &hash, &secrets, sessions, move |text| {
+        // Kept project secrets stay preview-only (`preview_secrets::for_start`); setup and teardown scripts receive none.
+        lane_scripts::execute(&home, &worktree, &kind, &hash, sessions, move |text| {
             let _ = on_event.send(text);
         })
     })

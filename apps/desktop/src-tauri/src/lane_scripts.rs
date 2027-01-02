@@ -392,7 +392,6 @@ pub struct ResultOf {
     pub timed_out: bool,
 }
 
-#[cfg(test)]
 pub fn execute(
     home: &Path,
     worktree: &str,
@@ -404,9 +403,9 @@ pub fn execute(
     execute_with_secrets(home, worktree, kind, digest, &[], sessions, sink)
 }
 
-/// Executes an allowed lane `setup` or `teardown` script with transient project secrets injected only into the child
-/// environment (item 293c). Any secret values printed by the script are masked before leaving the shell.
-pub fn execute_with_secrets(
+/// Executes an allowed lane `setup` or `teardown` script with transient secrets injected only into the child
+/// environment. Any secret values printed by the script are masked before leaving the shell.
+fn execute_with_secrets(
     home: &Path,
     worktree: &str,
     kind: &str,
@@ -1114,6 +1113,25 @@ mod tests {
         assert!(seen.trim_end() == format!("{custom_secret}|{expected_root}"), "script did not receive secret or lane root was overridden");
         let output = captured.lock().unwrap().clone();
         assert!(!output.contains(custom_secret), "script output leaked injected secret value to page sink");
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn execute_runs_setup_and_teardown_without_project_keychain_secrets() {
+        let (home, project, made) = fixture(
+            "script-no-secrets",
+            r#"{"setup":["printf '%s|%s\\n' \"$STRIPE_KEY\" \"$MANUT_ROOT_PATH\" > seen-setup"],"teardown":["printf '%s|%s\\n' \"$STRIPE_KEY\" \"$MANUT_ROOT_PATH\" > seen-teardown"]}"#,
+        );
+        let real_project = project.canonicalize().unwrap();
+        crate::preview_secrets::record_name(&home, &real_project, "STRIPE_KEY");
+        let scripts = read(&home, &made.worktree).unwrap();
+        for (kind, list) in [("setup", scripts.setup.unwrap()), ("teardown", scripts.teardown.unwrap())] {
+            allow(&home, &made.worktree, kind, &list.hash).unwrap();
+            let result = execute(&home, &made.worktree, kind, &list.hash, Sessions::new(), |_| {}).unwrap();
+            assert_eq!(result.code, Some(0));
+            let seen = fs::read_to_string(Path::new(&made.dir).join(format!("seen-{kind}"))).unwrap();
+            assert_eq!(seen.trim_end(), format!("|{}", real_project.to_string_lossy()));
+        }
         fs::remove_dir_all(home).unwrap();
     }
 }

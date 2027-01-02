@@ -3,8 +3,7 @@
 // change of Kit's reads a secret by name (`preview.ts`, the reads the Sample row counts). So the chat asks then, itself,
 // above the chat box: the names this chat's changes read (or moved out and later removed) that the project does not keep
 // yet, each with a password field whose value goes once into this Mac's keychain through `usePreviewVault`, the one the
-// Sample row uses. Kit is sent nothing and never sees the value: only the processes the shell starts (a preview and
-// allowed lane commands) get it.
+// Sample row uses. Kit is sent nothing and never sees the value: only the preview the shell starts gets it.
 //
 // Not now hides a name in that chat until the app starts again; the Code page's Sample row still offers it. `SecretNeedView`
 // uses no hooks and takes all it shows as props, so a test can draw it; `SecretNeed` reads the chat's reads and the keychain.

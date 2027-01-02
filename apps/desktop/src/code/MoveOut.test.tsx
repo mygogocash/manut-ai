@@ -63,6 +63,8 @@ describe("Move it out", () => {
     expect(html).toContain("Move the key in src/pay.ts, line 12, into this Mac&#x27;s keychain as STRIPE_KEY?");
     expect(html).toContain("process.env.STRIPE_KEY");
     expect(html).toContain("Kit never sees the key");
+    expect(html).toContain("only the preview runs with it.");
+    expect(html).not.toContain("allowed lane commands");
     expect(moveId(move({ ask: ASK }), "kit-move-start")).toHaveLength(0);
   });
 
@@ -102,6 +104,8 @@ describe("Move it out", () => {
     const p = move({ file: ".env", ask: multiAsk });
     const html = moveHtml(p);
     expect(html).toContain("Move 2 keys in .env into this Mac&#x27;s keychain?");
+    expect(html).toContain("only the preview runs with them.");
+    expect(html).not.toContain("allowed lane commands");
     expect(html).toContain("Line 1 as STRIPE_KEY");
     expect(html).toContain("Line 2 as WEBHOOK_SECRET");
     expect(html).toContain("Move 2 out");
@@ -135,6 +139,8 @@ describe("Kit needing a secret, in the chat", () => {
     const html = renderToString(createElement(SecretNeedView, need()));
     expect(html).toContain("Kit&#x27;s change reads STRIPE_SECRET_KEY.");
     expect(html).toContain("Kit never sees it, and nothing is sent to Kit.");
+    expect(html).toContain("Only the preview runs with it");
+    expect(html).not.toContain("allowed lane commands");
     const [input] = needId(need(), "secret-need-input");
     expect(input.props).toMatchObject({ type: "password", autoComplete: "off" });
   });

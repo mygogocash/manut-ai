@@ -11,12 +11,24 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use super::nfc::nfc;
-use super::room::{clean, decoded_address, host_matches, tidy_address_str, App};
+use super::room::{clean, decoded_address, host_matches, tidy_address_str, App, DecodedAddress};
 
 const PLACES_JSON: &str = include_str!("places.json");
 
 /// Why a window whose address stays encoded past `DECODE_ROUNDS` is refused even when called through `places` directly.
 const OVER_ENCODED: &str = "Computer use never touches a window whose address stays encoded after decoding.";
+
+const DEVTOOLS_REASON: &str =
+    "Computer use never touches browser developer tools windows. Ask the person to do this step themselves.";
+
+const UNTITLED_EXTENSION_REASON: &str =
+    "Computer use never touches untitled browser extension windows. Ask the person to do this step themselves.";
+
+// Chromium InspectorFrontendHost.ts, Safari WebInspectorUI / Apple User Guide, Firefox toolbox.properties (EN + TH).
+const DEVTOOLS_TITLE_PREFIXES: [&str; 9] = [
+    "devtools", "web inspector", "developer tools", "web developer tools", "browser toolbox",
+    "browser console", "ตัวตรวจสอบเว็บ", "เครื่องมือสำหรับนักพัฒนาเว็บ", "เครื่องมือสำหรับนักพัฒนา",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +51,10 @@ struct Entry {
     group: Group,
     #[serde(default)]
     hosts: Vec<String>,
+    #[serde(default)]
+    host_paths: Vec<String>,
+    #[serde(default)]
+    addresses: Vec<String>,
     #[serde(default)]
     bundles: Vec<String>,
     #[serde(default)]
@@ -66,6 +82,8 @@ struct Spec {
 
 struct CompiledEntry {
     hosts: Vec<String>,
+    host_paths: Vec<(String, String)>,
+    addresses: Vec<String>,
     bundles: Vec<String>,
     programs: Vec<String>,
     titles: Vec<String>,
@@ -97,6 +115,11 @@ fn spec() -> &'static Compiled {
                 let reason = template.replace("{name}", &e.name);
                 CompiledEntry {
                     hosts: e.hosts.into_iter().map(|h| h.to_ascii_lowercase()).collect(),
+                    host_paths: e.host_paths.into_iter().filter_map(|hp| {
+                        let (h, p) = hp.split_once('/')?;
+                        Some((h.to_ascii_lowercase(), canonical_path(&format!("/{p}"))))
+                    }).collect(),
+                    addresses: e.addresses.into_iter().map(|a| a.to_ascii_lowercase()).collect(),
                     bundles: e.bundles.into_iter().map(|b| b.to_ascii_lowercase()).collect(),
                     programs: e.programs.into_iter().map(|p| squash(&p)).collect(),
                     titles: e.titles.into_iter().map(|t| normalize_title(&t)).collect(),
@@ -195,14 +218,145 @@ pub fn refused_app(app: &App) -> Option<String> {
     None
 }
 
-/// Whether `address` points to a listed host (or a subdomain of one), using `room::decoded_address`. An address still
-/// encoded past `DECODE_ROUNDS` is refused as well.
+fn decode_percent(raw: &str) -> String {
+    let mut s = tidy_address_str(raw);
+    for _ in 0..8 {
+        let (b, mut out, mut i, mut changed) = (s.as_bytes(), Vec::with_capacity(s.len()), 0, false);
+        while i < b.len() {
+            if b[i] == b'%' && i + 2 < b.len() {
+                if let (Some(h), Some(l)) = ((b[i + 1] as char).to_digit(16), (b[i + 2] as char).to_digit(16)) {
+                    out.push(((h << 4) | l) as u8);
+                    i += 3;
+                    changed = true;
+                    continue;
+                }
+            }
+            out.push(b[i]);
+            i += 1;
+        }
+        if !changed { break; }
+        s = tidy_address_str(&String::from_utf8_lossy(&out));
+    }
+    s.replace('\\', "/").to_ascii_lowercase()
+}
+
+fn canonical_path(raw: &str) -> String {
+    let mut parts = Vec::new();
+    for seg in raw.split('/') {
+        if seg == ".." { parts.pop(); } else if !seg.is_empty() && seg != "." { parts.push(seg); }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+fn unwrap_prefixes(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        let Some(p) = ["view-source:", "blob:"].iter().find(|p| {
+            s.len() >= p.len() && s.is_char_boundary(p.len()) && s[..p.len()].eq_ignore_ascii_case(p)
+        }) else { return s };
+        s = &s[p.len()..];
+    }
+}
+
+fn parse_unwrapped_url(address: &str) -> Option<tauri::Url> {
+    let cleaned = tidy_address_str(address);
+    tauri::Url::parse(unwrap_prefixes(cleaned.trim()))
+        .ok()
+        .or_else(|| tauri::Url::parse(unwrap_prefixes(decode_percent(&cleaned).trim())).ok())
+}
+
+fn is_devtools_address(address: &str, decoded: &DecodedAddress) -> bool {
+    let Some(url) = parse_unwrapped_url(address) else {
+        return false;
+    };
+    match url.scheme() {
+        "devtools" | "chrome-devtools" | "edge-devtools" | "web-inspector" | "inspector" => true,
+        "about" => {
+            let path = canonical_path(&decode_percent(url.path()));
+            matches!(path.trim_matches('/').split('/').next().unwrap_or(""), "devtools-toolbox" | "debugging")
+        }
+        "chrome" | "brave" | "edge" | "vivaldi" | "opera" | "arc" => {
+            decoded.hosts.iter().any(|h| matches!(h.as_str(), "devtools" | "inspect"))
+                || url.host_str().is_some_and(|h| matches!(h.to_ascii_lowercase().as_str(), "devtools" | "inspect"))
+        }
+        "file" => decoded.path.contains("/webinspectorui.framework/") || canonical_path(&decode_percent(url.path())).contains("/webinspectorui.framework/"),
+        _ => false,
+    }
+}
+
+fn is_devtools_title(norm: &str) -> bool {
+    DEVTOOLS_TITLE_PREFIXES.iter().any(|prefix| {
+        norm.strip_prefix(prefix).is_some_and(|r| {
+            r.is_empty()
+                || r.starts_with(" -")
+                || r.starts_with(" —")
+                || r.starts_with(" –")
+                || r.starts_with(" |")
+                || r.starts_with([':', '—', '–', '|'])
+        })
+    })
+}
+
+fn prefix_boundary(s: &str, prefix: &str) -> bool {
+    s.strip_prefix(prefix).is_some_and(|r| r.is_empty() || r.starts_with(['/', '?', '#']))
+}
+
+fn host_path_matches(path: &str, rule: &str) -> bool {
+    prefix_boundary(path, rule)
+        || path.strip_prefix("/u/").and_then(|r| r.split_once('/')).is_some_and(|(n, tail)| {
+            !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && prefix_boundary(&format!("/{tail}"), rule)
+        })
+}
+
+fn matches_internal(url: &tauri::Url, decoded: &DecodedAddress, dec_path: &str, url_path: &str, rules: &[String]) -> bool {
+    let scheme = url.scheme();
+    if rules.is_empty() || matches!(scheme, "http" | "https") {
+        return false;
+    }
+    if scheme == "about" {
+        let a = format!("about:{}", url_path.trim_start_matches('/'));
+        return rules.iter().any(|r| prefix_boundary(&a, r));
+    }
+    let url_host = url.host_str().map(str::to_ascii_lowercase);
+    decoded.hosts.iter().chain(url_host.iter()).any(|host| {
+        [dec_path, url_path].iter().any(|&p| {
+            let a = if p == "/" { format!("{scheme}://{host}") } else { format!("{scheme}://{host}{p}") };
+            rules.iter().any(|r| prefix_boundary(&a, r))
+        })
+    })
+}
+
+fn is_extension_address(address: &str) -> bool {
+    parse_unwrapped_url(address).is_some_and(|u| {
+        matches!(
+            u.scheme(),
+            "chrome-extension" | "safari-web-extension" | "safari-extension" | "moz-extension" | "ms-browser-extension" | "extension"
+        )
+    })
+}
+
+/// Whether `address` points to a listed place (host, host+path, or internal browser page) or a browser developer
+/// tools page, using `room::decoded_address`. An address still encoded past `DECODE_ROUNDS` is refused as well.
 pub fn refused_address(address: &str) -> Option<String> {
     let Some(decoded) = decoded_address(address) else {
         return Some(OVER_ENCODED.into());
     };
+    if is_devtools_address(address, &decoded) {
+        return Some(DEVTOOLS_REASON.into());
+    }
+    let url = parse_unwrapped_url(address);
+    let dec_path = canonical_path(&decoded.path);
+    let url_path = url.as_ref().map(|u| canonical_path(&decode_percent(u.path())));
     for entry in &spec().entries {
-        if entry.hosts.iter().any(|domain| decoded.hosts.iter().any(|h| host_matches(h, domain))) {
+        if entry.hosts.iter().any(|domain| decoded.hosts.iter().any(|h| host_matches(h, domain)))
+            || url.as_ref().is_some_and(|u| {
+                matches_internal(u, &decoded, &dec_path, url_path.as_deref().unwrap_or("/"), &entry.addresses)
+            })
+            || entry.host_paths.iter().any(|(d, p)| {
+                decoded.hosts.iter().any(|h| host_matches(h, d))
+                    && (host_path_matches(&dec_path, p) || url_path.as_deref().is_some_and(|u| host_path_matches(u, p)))
+            })
+        {
             return Some(entry.reason.clone());
         }
     }
@@ -250,6 +404,9 @@ pub fn refused_title(title: &str) -> Option<String> {
     if norm.is_empty() {
         return None;
     }
+    if is_devtools_title(&norm) {
+        return Some(DEVTOOLS_REASON.into());
+    }
     for entry in &spec().entries {
         if entry.titles.iter().any(|t| contains_title(&norm, t)) {
             return Some(entry.reason.clone());
@@ -275,6 +432,9 @@ pub fn refused_window_checked(
     }
     if !is_browser(app) {
         return None;
+    }
+    if normalize_title(title).is_empty() && addresses.iter().any(|a| is_extension_address(a)) {
+        return Some(UNTITLED_EXTENSION_REASON.into());
     }
     let has_verified_origin =
         !unaddressed_web_area && !addresses.is_empty() && addresses.iter().all(|a| is_verified_web_origin(a));
@@ -306,6 +466,10 @@ mod tests {
         group: Group,
         #[serde(default)]
         hosts: Vec<String>,
+        #[serde(default)]
+        host_paths: Vec<String>,
+        #[serde(default)]
+        addresses: Vec<String>,
         #[serde(default)]
         bundles: Vec<String>,
         #[serde(default)]
@@ -349,15 +513,33 @@ mod tests {
             assert!(r.contains("themselves"), "{g:?}: {r}");
         }
         let mut seen_hosts = std::collections::HashSet::new();
+        let mut seen_host_paths = std::collections::HashSet::new();
+        let mut seen_addresses = std::collections::HashSet::new();
         let mut seen_bundles = std::collections::HashSet::new();
         for e in &raw.entries {
             assert!(!e.name.trim().is_empty(), "entry missing name");
             assert!(e.source.starts_with("https://"), "{} missing https source: {}", e.name, e.source);
             assert!(
-                !e.hosts.is_empty() || !e.bundles.is_empty() || !e.programs.is_empty() || !e.titles.is_empty(),
+                !e.hosts.is_empty()
+                    || !e.host_paths.is_empty()
+                    || !e.addresses.is_empty()
+                    || !e.bundles.is_empty()
+                    || !e.programs.is_empty()
+                    || !e.titles.is_empty(),
                 "{} has no matchers",
                 e.name
             );
+            for hp in &e.host_paths {
+                let (h, p) = hp.split_once('/').unwrap_or_else(|| panic!("bad host_path: {hp}"));
+                assert_eq!(hp, &hp.to_ascii_lowercase(), "host_path must be lowercase: {hp}");
+                assert!(!h.is_empty() && !p.is_empty() && !hp.contains("://") && !p.split('/').any(|s| s == ".."), "bad host_path: {hp}");
+                assert!(seen_host_paths.insert(hp.clone()), "duplicate host_path {hp}");
+            }
+            for a in &e.addresses {
+                assert_eq!(a, &a.to_ascii_lowercase(), "address must be lowercase: {a}");
+                assert!(a.contains(':'), "bad address rule: {a}");
+                assert!(seen_addresses.insert(a.clone()), "duplicate address {a}");
+            }
             for h in &e.hosts {
                 assert_eq!(h, &h.to_ascii_lowercase(), "host must be lowercase: {h}");
                 assert!(!h.contains("://") && !h.contains('/') && !h.starts_with('.') && !h.ends_with('.'), "bad host: {h}");
@@ -658,5 +840,290 @@ mod tests {
             assert_eq!(refused_app(&safe), None, "unexpected refusal for {}", safe.name);
             let _ = is_browser(&safe);
         }
+    }
+
+    #[test]
+    fn browser_developer_tools_windows_are_refused_by_address_and_title_without_blocking_ordinary_pages() {
+        let chrome = App {
+            pid: 60,
+            name: "Google Chrome".into(),
+            bundle: "com.google.Chrome".into(),
+            path: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into(),
+            mine: true,
+        };
+        let safari = App {
+            pid: 61,
+            name: "Safari".into(),
+            bundle: "com.apple.Safari".into(),
+            path: "/System/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari".into(),
+            mine: true,
+        };
+        let firefox = App {
+            pid: 62,
+            name: "Firefox".into(),
+            bundle: "org.mozilla.firefox".into(),
+            path: "/Applications/Firefox.app/Contents/MacOS/firefox".into(),
+            mine: true,
+        };
+        let editor = App {
+            pid: 63,
+            name: "TextEdit".into(),
+            bundle: "com.apple.TextEdit".into(),
+            path: "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit".into(),
+            mine: true,
+        };
+
+        // Developer tools addresses are refused regardless of what page or title they inspect.
+        for addr in [
+            "devtools://devtools/bundled/inspector.html",
+            "DEVTOOLS://devtools/bundled/inspector.html?ws=127.0.0.1:9222",
+            "devtools\u{200B}://devtools/bundled/inspector.html",
+            "devtools%3a//devtools/bundled/inspector.html",
+            "chrome-devtools://devtools/bundled/inspector.html",
+            "edge-devtools://devtools/bundled/inspector.html",
+            "web-inspector://index.html",
+            "inspector://index.html",
+            "about:devtools-toolbox?type=tab&id=1",
+            "about:%64evtools-toolbox",
+            "about:./devtools-toolbox",
+            "about:a/../devtools-toolbox",
+            "about:a%3f/../devtools-toolbox",
+            "%61bout:devtools-toolbox",
+            "about:debugging#/runtime/this-firefox",
+            "chrome://devtools/content/framework/toolbox-window.xhtml",
+            "chrome://inspect/#devices",
+            "chrome://ins%70ect/#devices",
+            "chrome%3a//inspect/#devices",
+            "edge://inspect/#devices",
+            "brave://inspect/#devices",
+            "file:///System/Library/PrivateFrameworks/WebInspectorUI.framework/Versions/A/Resources/Main.html",
+            "view-source:devtools://devtools/bundled/inspector.html",
+            "view-source%3adevtools://devtools/bundled/inspector.html",
+            "view-source:  view-source:devtools://devtools/bundled/inspector.html",
+            "blob:devtools://devtools/bundled/inspector.html",
+            "blob:chrome://inspect",
+        ] {
+            let why = refused_address(addr).unwrap_or_else(|| panic!("expected refusal for {addr}"));
+            assert!(why.to_ascii_lowercase().contains("developer tools"), "{addr}: {why}");
+            assert!(refused_window(&chrome, "Example", &[addr.to_string()]).is_some(), "{addr}");
+            assert!(
+                refused_window(&chrome, "Example", &["https://example.com/".to_string(), addr.to_string()]).is_some(),
+                "docked {addr}"
+            );
+        }
+
+        // Detached developer tools windows without a devtools address (such as Safari's Web Inspector or
+        // Firefox's Developer Tools) are refused by window title in browsers.
+        for (browser, title) in [
+            (&chrome, "DevTools"),
+            (&chrome, "DevTools - example.com/dashboard"),
+            (&chrome, "DevTools - seller.shopee.co.th/portal"),
+            (&chrome, "DevTools - app.manut.xyz/approve/tok"),
+            (&chrome, "Dev\u{200B}Tools - example.com"),
+            (&safari, "Web Inspector"),
+            (&safari, "Web Inspector — example.com"),
+            (&safari, "Web Inspector—example.com"),
+            (&safari, "Web Inspector - example.com"),
+            (&safari, "ตัวตรวจสอบเว็บ — example.com"),
+            (&firefox, "Developer Tools — https://example.com"),
+            (&firefox, "Developer Tools — Inspector — example.com"),
+            (&firefox, "Web Developer Tools"),
+            (&firefox, "Browser Toolbox"),
+            (&firefox, "Browser Console"),
+            (&firefox, "เครื่องมือสำหรับนักพัฒนา — example.com"),
+            (&firefox, "เครื่องมือสำหรับนักพัฒนาเว็บ"),
+            (&firefox, "เครื่องมือสำหรับนักพัฒนาเว็บ — example.com"),
+        ] {
+            let why = refused_window(browser, title, &[])
+                .unwrap_or_else(|| panic!("expected title refusal for {title}"));
+            assert!(why.to_ascii_lowercase().contains("developer tools"), "{title}: {why}");
+            assert!(refused_title(title).is_some(), "expected refused_title for {title}");
+        }
+
+        // Ordinary web pages (with verified HTTP/HTTPS origins), ordinary no-address titles, and non-browser
+        // documents mentioning DevTools or Web Inspector stay allowed.
+        for (app, title, addrs) in [
+            (&chrome, "DevTools - Chrome for Developers", vec!["https://developer.chrome.com/docs/devtools".into()]),
+            (&safari, "Web Inspector — WebKit", vec!["https://webkit.org/web-inspector/".into()]),
+            (&firefox, "Developer Tools — MDN Web Docs", vec!["https://developer.mozilla.org/en-US/docs/Tools".into()]),
+            (&chrome, "Using Chrome DevTools - Blog", vec![]),
+            (&chrome, "DevTools-based guide", vec![]),
+            (&safari, "Web Inspector guide", vec![]),
+            (&firefox, "Notes on Developer Tools", vec![]),
+            (&chrome, "Example", vec!["https://example.com/?next=devtools://devtools/bundled/inspector.html".into()]),
+            (&chrome, "Settings", vec!["chrome://settings/".into()]),
+            (&safari, "Notes", vec!["file:///Users/demo/devtools-notes.txt".into()]),
+            (&editor, "DevTools - notes.txt", vec![]),
+            (&editor, "Web Inspector.md", vec![]),
+        ] {
+            assert_eq!(refused_window(app, title, &addrs), None, "unexpected refusal for ({}, {title}, {addrs:?})", app.name);
+        }
+    }
+
+    #[test]
+    fn browser_password_pages_untitled_extensions_and_password_apps_are_refused_without_blocking_ordinary_titles() {
+        let chrome = App {
+            pid: 70,
+            name: "Google Chrome".into(),
+            bundle: "com.google.Chrome".into(),
+            path: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into(),
+            mine: true,
+        };
+        let safari = App {
+            pid: 71,
+            name: "Safari".into(),
+            bundle: "com.apple.Safari".into(),
+            path: "/System/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari".into(),
+            mine: true,
+        };
+        let editor = App {
+            pid: 72,
+            name: "TextEdit".into(),
+            bundle: "com.apple.TextEdit".into(),
+            path: "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit".into(),
+            mine: true,
+        };
+
+        // Built-in browser password pages and Google/iCloud password pages by host/path.
+        for addr in [
+            "chrome://password-manager",
+            "chrome://password-manager/passwords",
+            "chrome://settings/passwords",
+            "CHROME://SETTINGS/PASSWORDS",
+            "chrome://settings/autofill/../passwords",
+            "chrome://settings/%70asswords",
+            "chrome://settings/a%3f/..%2fpasswords",
+            "chrome%3a//settings/passwords",
+            "view-source%3achrome://settings/passwords",
+            "brave://password-manager/passwords",
+            "brave://settings/passwords",
+            "edge://wallet/passwords",
+            "edge://settings/passwords",
+            "vivaldi://password-manager/passwords",
+            "opera://password-manager/passwords",
+            "arc://password-manager/passwords",
+            "about:logins",
+            "about:%6cogins",
+            "%61bout:logins",
+            "about:a%3f/../logins",
+            "view-source:  view-source:about:logins",
+            "about:logins?filter=shop",
+            "https://passwords.google.com/",
+            "https://www.google.com/passwords",
+            "https://www.google.com/a%3f/..%2fpasswords",
+            "https://myaccount.google.com/passwords/settings",
+            "https://myaccount.google.com/u/0/passwords",
+            "https://myaccount.google.com/u/1/passwords/settings",
+            "https://icloud.com/passwords",
+            "https://www.icloud.com/passwords/",
+            "https://www.icloud.com/passwords/item/1",
+            "https://www.icloud.com/a/../passwords",
+            "https://www.icloud.com/%70asswords",
+            "https://www.icloud.com/a%3f/..%2fpasswords",
+            "https://x%2fy@www.icloud.com/%70asswords",
+            "https://keepersecurity.eu/vault",
+            "https://govcloud.keepersecurity.us/vault",
+        ] {
+            let why = refused_address(addr).unwrap_or_else(|| panic!("expected refusal for {addr}"));
+            assert!(why.contains("password managers"), "{addr}: {why}");
+        }
+
+        // Google and iCloud outside password paths stay allowed.
+        for allowed in [
+            "https://www.google.com/",
+            "https://www.google.com/search?q=passwords",
+            "https://docs.google.com/document/d/demo",
+            "https://mail.google.com/mail/u/0/",
+            "https://myaccount.google.com/u/0/security",
+            "https://www.icloud.com/",
+            "https://www.icloud.com/notes/",
+            "https://www.icloud.com/iclouddrive/",
+            "https://www.icloud.com/passwords-guide",
+            "about:loginscreen",
+            "chrome://settings/appearance",
+        ] {
+            assert_eq!(refused_address(allowed), None, "unexpected address refusal for {allowed}");
+        }
+
+        // English and Thai password manager titles in browsers without a verified origin.
+        for title in [
+            "Google Password Manager",
+            "Password Manager - Google Chrome",
+            "Saved Passwords",
+            "Logins and Passwords",
+            "iCloud Passwords",
+            "เครื่องมือจัดการรหัสผ่าน",
+            "เครื่องมือจัดการรหัสผ่านของ Google",
+            "ตัวจัดการรหัสผ่าน",
+            "การเข้าสู่ระบบและรหัสผ่าน",
+            "รหัสผ่านที่บันทึกไว้",
+            "รหัสผ่าน iCloud",
+        ] {
+            assert!(refused_window(&chrome, title, &[]).is_some(), "expected title refusal for {title}");
+        }
+
+        // Untitled browser extension windows are refused; named benign extensions and plain empty browser titles stay allowed.
+        for ext in [
+            "chrome-extension://aeblfdkhhhdcdjpifhhbdiojplfjncoa/popup.html",
+            "chrome%2dextension://aeblfdkhhhdcdjpifhhbdiojplfjncoa/popup.html",
+            "chrome-extension%3a//aeblfdkhhhdcdjpifhhbdiojplfjncoa/popup.html",
+            "safari-web-extension://1234-5678/popup.html",
+            "safari-extension://1234-5678/popup.html",
+            "moz-extension://1234-5678/popup.html",
+        ] {
+            for blank in ["", "   ", "\u{200B}"] {
+                assert!(
+                    refused_window(&chrome, blank, &[ext.to_string()]).is_some(),
+                    "expected untitled extension refusal for ({blank:?}, {ext})"
+                );
+            }
+            assert_eq!(refused_window(&chrome, "Grammarly", &[ext.to_string()]), None);
+        }
+        assert_eq!(refused_window(&safari, "", &[]), None);
+
+        // Ordinary pages and documents that merely mention "password" must stay allowed.
+        for (app, title, addrs) in [
+            (&chrome, "How to choose a strong password", vec![]),
+            (&chrome, "Reset your password - Example", vec![]),
+            (&chrome, "Change password", vec![]),
+            (&chrome, "Goal Keeper - Notes", vec![]),
+            (&chrome, "ลืมรหัสผ่าน", vec![]),
+            (&chrome, "เปลี่ยนรหัสผ่าน", vec![]),
+            (&chrome, "Password Manager comparison - Google Docs", vec!["https://docs.google.com/document/d/1".into()]),
+            (&chrome, "Best Password Manager", vec!["https://example.com/blog/password-manager".into()]),
+            (&safari, "Notes - iCloud", vec!["https://www.icloud.com/notes/".into()]),
+            (&editor, "Password reset notes.txt", vec![]),
+            (&editor, "Password manager checklist.md", vec![]),
+            (&editor, "เครื่องมือจัดการรหัสผ่าน.txt", vec![]),
+        ] {
+            assert_eq!(
+                refused_window(app, title, &addrs),
+                None,
+                "unexpected refusal for ({}, {title}, {addrs:?})",
+                app.name
+            );
+        }
+
+        // Additional native macOS password manager apps.
+        let mk = |name: &str, bundle: &str, path: &str| App {
+            pid: 90,
+            name: name.into(),
+            bundle: bundle.into(),
+            path: path.into(),
+            mine: true,
+        };
+        for app in [
+            mk("Keeper Password Manager", "", "/Applications/Keeper Password Manager.app/Contents/MacOS/Keeper"),
+            mk("NordPass", "", "/Applications/NordPass.app/Contents/MacOS/NordPass"),
+            mk("RoboForm", "", "/Applications/RoboForm.app/Contents/MacOS/RoboForm"),
+            mk("Enpass", "in.sinew.Enpass-Desktop", "/Applications/Enpass.app/Contents/MacOS/Enpass"),
+            mk("Helper", "in.sinew.Enpass-Desktop.App", "/Applications/Helper.app/Contents/MacOS/Helper"),
+            mk("Strongbox", "", "/Applications/Strongbox.app/Contents/MacOS/Strongbox"),
+            mk("MacPass", "com.hicknhacksoftware.MacPass", "/Applications/MacPass.app/Contents/MacOS/MacPass"),
+        ] {
+            let why = refused_app(&app).unwrap_or_else(|| panic!("expected refusal for {}", app.name));
+            assert!(why.contains("password managers"), "{}: {why}", app.name);
+        }
+        assert_eq!(refused_app(&mk("Keeper of Notes", "", "/Applications/Keeper of Notes.app/Contents/MacOS/KeeperOfNotes")), None);
     }
 }
