@@ -21,14 +21,14 @@
     "@codemirror/lang-rust": "6.0.2",
     "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",
-    "@codemirror/view": "6.44.3"
+    "@codemirror/view": "6.44.4"
   },
   "peerDependencies": {
     "react": "^19.3.1"
   },
   "devDependencies": {
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "react": "^19.3.1",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }
