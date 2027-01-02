@@ -249,22 +249,18 @@ export function CanvasHost({
     [],
   );
 
-  // Detect whether the open job belongs to a multi-member job (item 385d); reset when switching to an unrelated job.
+  // Detect whether the open job belongs to a multi-member job (item 385d); always clear prior job's multi-job state
+  // immediately when `activeJobId` changes so a transient load error for the new job can never keep or stop the old group.
   useEffect(() => {
-    if (!activeJobId || switchingShop) {
-      multiGen.current += 1;
-      multiSeq.current += 1;
-      setMultiPlan(null);
-      setPartJobs({});
-      setFocusedPartTaskId(null);
-      setMultiStopping(false);
-      setMultiStopError(null);
-      return;
-    }
-    const gen = ++multiGen.current;
+    multiGen.current += 1;
     multiSeq.current += 1;
+    setMultiPlan(null);
+    setPartJobs({});
     setFocusedPartTaskId(null);
+    setMultiStopping(false);
     setMultiStopError(null);
+    if (!activeJobId || switchingShop) return;
+    const gen = multiGen.current;
     void loadMultiPlan(activeJobId, shop, gen);
     return () => {
       multiGen.current += 1;

@@ -552,9 +552,44 @@ describe("385d MultiJobDesk UI and CanvasHost integration", () => {
         for (let i = 0; i < 4; i += 1) await Promise.resolve();
       });
       expect(q("multi-job-desk")).not.toBeNull();
+
+      // Switching to another job clears the previous MultiJobDesk immediately even when the new job's initial lookup fails.
+      multiSpy.mockRejectedValueOnce(new Error("transient 503 on job-2"));
+      await act(async () => {
+        store.actions.openCanvas({ kind: "job", job: "worker-task-other" });
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      });
+      expect(q("multi-job-desk")).toBeNull();
     } finally {
       vi.useRealTimers();
       store.dispatch({ type: "chat.forget", bot: "buddy" });
     }
+  });
+
+  it("masks non-OpError failures from stopMulti with the localized fallback instead of raw error text", async () => {
+    const store = getStore();
+    const runningPlan: MultiJobPlan = {
+      version: 1,
+      groupId: "grp-err-1",
+      stopped: false,
+      parts: [
+        { partId: "prices", member: "ton", title: "the prices", dependsOn: [], status: "running", taskId: "worker-task-ton" },
+        { partId: "post", member: "pim", title: "Promo post", dependsOn: ["prices"], status: "waiting" },
+      ],
+    };
+    vi.spyOn(store.actions, "missionMultiJob").mockResolvedValue({ plan: runningPlan, summary: null });
+    vi.spyOn(store.actions, "missionJob").mockResolvedValue(makePartJob({ id: "worker-task-ton", bot: "ton" }));
+    vi.spyOn(store.actions, "missionStop").mockRejectedValue(new TypeError("raw internal stack detail"));
+
+    store.actions.openCanvas({ kind: "job", job: "worker-task-ton" });
+    act(() => root.render(<CanvasHost />));
+    await settle();
+
+    act(() => q("multi-job-stop")!.click());
+    await settle();
+
+    const alertText = q("multi-job-stop-error")?.textContent ?? "";
+    expect(alertText).toBe("Could not stop every part. Try again.");
+    expect(alertText).not.toContain("raw internal stack detail");
   });
 });
