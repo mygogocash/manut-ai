@@ -2899,6 +2899,7 @@ export class MockHost {
       if (!job) throw new OpError("not_found", `no job ${id}`);
       return this.jobView(job);
     },
+    "jobs.multi": () => ({ plan: null, summary: null }),
     "jobs.replay": (p) => this.replayJob(this.needText(p.job, "job")),
     "jobs.next": (p) => this.nextJob(p),
     "activity.list": () => ({ events: copy([...this.activity].sort((x, y) => y.at - x.at)), keptMonths: ACTIVITY_KEPT_MONTHS }),

@@ -11,6 +11,10 @@ import { CanvasPane } from "./CanvasPane";
 import { clearDeskAutoOpenPending, isDeskAutoOpenPending, markDeskDismissed } from "./deskAutoOpen";
 import { DESK_MANY_ENABLED, DeskMany, isDeskManyEnabled } from "./DeskMany";
 import { JobCanvas, type CanvasEscapeControl } from "./JobCanvas";
+import { MultiJobDesk } from "./MultiJobDesk";
+import { multiJobText } from "./multiJobCopy";
+import { isMultiJobActive, MULTI_JOB_POLL_MS } from "./multiJobDeskState";
+import type { MultiJobPlan } from "../../../../packages/team-mail/src/multiJob";
 import { u3Text } from "../chat/u3Copy";
 import { canvasTag } from "./steps";
 import { currentStopEpoch, isStopEpoch, stopStatusesForShop, useStopQueueVersion } from "./stopQueue";
@@ -31,6 +35,14 @@ export function CanvasHost({
   // Multi-member DeskMany overview stays off unless explicitly enabled (385d / explicit test opt-in).
   const manyAllowed = isDeskManyEnabled(deskManyEnabled);
   const [manyOpen, setManyOpen] = useState(false);
+  // Multi-member rows desk for one coordinated MultiJobPlan (item 385d): loaded when the open job belongs to a
+  // multi-member group; `focusedPartTaskId` lets the person inspect one member's full desk and return cleanly.
+  const [multiPlan, setMultiPlan] = useState<MultiJobPlan | null>(null);
+  const [partJobs, setPartJobs] = useState<Record<string, Job>>({});
+  const [focusedPartTaskId, setFocusedPartTaskId] = useState<string | null>(null);
+  const [multiStopping, setMultiStopping] = useState(false);
+  const [multiStopError, setMultiStopError] = useState<string | null>(null);
+  const multiGen = useRef(0);
   // Whether the canvas covers the page, so what it opens (Needs you, Team) is not left hidden beneath it.
   const [over, setOver] = useState(false);
   // Stable, because CanvasPane tells the page it is free again whenever this changes.
@@ -76,10 +88,16 @@ export function CanvasHost({
   const tabsHadFocus = useRef(false);
   const tabsCanvasRef = useRef<HTMLElement | null>(null);
 
-  // Clear cached tab metadata and close DeskMany whenever the workspace changes, even when tabs are currently hidden.
+  // Clear cached tab metadata, DeskMany, and multi-member desk state whenever the workspace changes.
   useEffect(() => {
     setTabMeta({});
     setManyOpen(false);
+    setMultiPlan(null);
+    setPartJobs({});
+    setFocusedPartTaskId(null);
+    setMultiStopping(false);
+    setMultiStopError(null);
+    multiGen.current += 1;
     loadedSeqRef.current = {};
     listAppliedSeq.current = listStartSeq.current;
   }, [shop]);
@@ -183,6 +201,87 @@ export function CanvasHost({
 
   const activeJobId = canvas?.job ?? null;
   const stopQueueVer = useStopQueueVersion();
+
+  // Loads a multi-member job plan (and its started child tasks' small-page snapshots) for the open canvas job.
+  const loadMultiPlan = useCallback(
+    async (lookupId: string, forShop: string | null, gen: number) => {
+      const res = await getStore()
+        .actions.missionMultiJob(lookupId)
+        .catch(() => ({ plan: null, summary: null }));
+      if (multiGen.current !== gen || getStore().getState().shops.current !== forShop) return;
+      const plan = res.plan && res.plan.parts.length >= 2 ? res.plan : null;
+      setMultiPlan(plan);
+      if (!plan) {
+        setPartJobs({});
+        setFocusedPartTaskId(null);
+        return;
+      }
+      const taskIds = plan.parts.map((p) => p.taskId).filter((id): id is string => typeof id === "string" && id.length > 0);
+      if (taskIds.length === 0) {
+        setPartJobs({});
+        return;
+      }
+      const loaded = await Promise.all(
+        taskIds.map(async (taskId) => {
+          const job = await getStore()
+            .actions.missionJob(taskId)
+            .catch(() => null);
+          return job ? ([taskId, job] as const) : null;
+        }),
+      );
+      if (multiGen.current !== gen || getStore().getState().shops.current !== forShop) return;
+      const nextMap: Record<string, Job> = {};
+      for (const entry of loaded) {
+        if (entry) nextMap[entry[0]] = entry[1];
+      }
+      setPartJobs(nextMap);
+    },
+    [],
+  );
+
+  // Detect whether the open job belongs to a multi-member job (item 385d); reset when switching to an unrelated job.
+  useEffect(() => {
+    if (!activeJobId || switchingShop) {
+      multiGen.current += 1;
+      setMultiPlan(null);
+      setPartJobs({});
+      setFocusedPartTaskId(null);
+      setMultiStopping(false);
+      setMultiStopError(null);
+      return;
+    }
+    const gen = ++multiGen.current;
+    setFocusedPartTaskId(null);
+    setMultiStopError(null);
+    void loadMultiPlan(activeJobId, shop, gen);
+    return () => {
+      multiGen.current += 1;
+    };
+  }, [activeJobId, shop, switchingShop, loadMultiPlan]);
+
+  // Poll multi-member job progress while any part is still active or waiting on the owner.
+  const multiGroupId = multiPlan?.groupId ?? null;
+  const multiActive = multiPlan ? isMultiJobActive(multiPlan) : false;
+  useEffect(() => {
+    if (!multiGroupId || !multiActive || switchingShop) return;
+    const forShop = shop;
+    const gen = multiGen.current;
+    const id = setInterval(() => {
+      void loadMultiPlan(multiGroupId, forShop, gen);
+    }, MULTI_JOB_POLL_MS);
+    return () => clearInterval(id);
+  }, [multiGroupId, multiActive, shop, switchingShop, loadMultiPlan]);
+
+  // Refresh the multi-member rows desk when a background Stop settles for this workspace.
+  useEffect(
+    () =>
+      onStopSettled((forShop) => {
+        if (multiGroupId && getStore().getState().shops.current === forShop) {
+          void loadMultiPlan(multiGroupId, forShop, multiGen.current);
+        }
+      }),
+    [multiGroupId, loadMultiPlan],
+  );
   // Pure read during render (no render-phase mutation): whether this `(shop, job)` opened automatically so CanvasPane
   // preserves chat-box focus; cleared in a commit effect keyed on both `shop` and `activeJobId`.
   const autoOpened = activeJobId !== null && isDeskAutoOpenPending(shop, activeJobId);
@@ -231,11 +330,39 @@ export function CanvasHost({
   );
 
   const showMany = manyAllowed && showTabs && manyOpen;
+  const hasMulti = multiPlan !== null && multiPlan.parts.length >= 2;
+  const showMulti = !showMany && hasMulti && focusedPartTaskId === null;
+  const viewedShop = s.shops.list.find((x) => x.id === shop);
+  const isOwner = viewedShop ? viewedShop.role === "owner" : true;
+  const displayedCanvas = hasMulti && focusedPartTaskId ? { kind: "job" as const, job: focusedPartTaskId } : canvas;
+
+  const stopMulti = () => {
+    if (!multiPlan || multiStopping || !isOwner) return;
+    const forShop = shop;
+    const groupId = multiPlan.groupId;
+    const gen = multiGen.current;
+    setMultiStopping(true);
+    setMultiStopError(null);
+    void getStore()
+      .actions.missionStop(groupId)
+      .then(() => {
+        if (multiGen.current !== gen || getStore().getState().shops.current !== forShop) return;
+        setMultiStopping(false);
+        void loadMultiPlan(groupId, forShop, gen);
+        refreshTabMeta(forShop, currentStopEpoch());
+      })
+      .catch((err: unknown) => {
+        if (multiGen.current !== gen || getStore().getState().shops.current !== forShop) return;
+        setMultiStopping(false);
+        const msg = err instanceof Error && err.message ? err.message : multiJobText("mj.stopErrorFallback");
+        setMultiStopError(msg);
+      });
+  };
 
   const jobCanvasEl = (
     <JobCanvas
-      key={`${shop ?? ""}:${canvas.job}`}
-      canvas={canvas}
+      key={`${shop ?? ""}:${displayedCanvas.job}`}
+      canvas={displayedCanvas}
       covers={over}
       registerEscape={registerEscape}
       onJobLoaded={onJobLoaded}
@@ -252,7 +379,7 @@ export function CanvasHost({
       }}
       inert={inert}
       autoFocus={!autoOpened}
-      shows={showMany ? `many:${refsKey}` : `${canvas.kind}:${canvas.job}`}
+      shows={showMany ? `many:${refsKey}` : showMulti ? `multi:${multiPlan.groupId}` : `${displayedCanvas.kind}:${displayedCanvas.job}`}
       onOver={report}
       onEscape={onEscape}
       onOtherKey={onOtherKey}
@@ -345,16 +472,42 @@ export function CanvasHost({
             s.closeCanvas();
           }}
         />
+      ) : showMulti ? (
+        <MultiJobDesk
+          plan={multiPlan}
+          partJobs={partJobs}
+          bots={s.bots}
+          isOwner={isOwner}
+          stopping={multiStopping}
+          stopError={multiStopError}
+          onStop={stopMulti}
+          onOpenPart={(taskId) => setFocusedPartTaskId(taskId)}
+          onNeeds={() => {
+            s.openPage("approvals");
+            if (over) s.closeCanvas();
+          }}
+          onClose={() => {
+            markDeskDismissed(shop, canvas.job);
+            s.closeCanvas();
+          }}
+        />
       ) : (
         /* One wrapper in both cases, so tabs appearing or disappearing never remounts JobCanvas (an open Replay or correction form
            would be lost); only its tabpanel attributes change, and without tabs it adds no box of its own. */
         <div
-          className={showTabs ? "cv-panel" : undefined}
-          style={showTabs ? undefined : { display: "contents" }}
+          className={showTabs || (hasMulti && focusedPartTaskId) ? "cv-panel" : undefined}
+          style={showTabs || (hasMulti && focusedPartTaskId) ? undefined : { display: "contents" }}
           role={showTabs ? "tabpanel" : undefined}
           id={showTabs ? "cv-tabpanel" : undefined}
           aria-labelledby={showTabs ? activeTabId : undefined}
         >
+          {hasMulti && focusedPartTaskId && (
+            <div className="mj-back-bar">
+              <Button kind="quiet" onClick={() => setFocusedPartTaskId(null)} testId="multi-job-back">
+                {multiJobText("mj.backToAll")}
+              </Button>
+            </div>
+          )}
           {jobCanvasEl}
         </div>
       )}

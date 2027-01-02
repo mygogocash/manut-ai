@@ -61,6 +61,16 @@
 // is the minute's read, with each shop's own session. A feed that is off, closed or failing leaves the minute's read as it
 // was. Signing out, the person's place in a shop ending, and the host stopping close the sockets.
 import { mayDecide } from "@manut/approval-core";
+import {
+  createMultiJobPlan,
+  MULTI_JOB_VERSION,
+  summarizeMultiJob,
+  type JobPartSpec,
+  type JobPartState,
+  type MultiJobPlan,
+  type MultiJobSummary,
+  type PartStatus,
+} from "../../../../../packages/team-mail/src/multiJob";
 import { onLangChange, t, type Key } from "../../i18n";
 import type { ApprovalChoice, BridgeEvent, ModelCurrent, ModelOptions, OpMap, PassedOnNote, ShopLeft, ShopRow } from "../../lib/protocol";
 import { leftWords, onlyOwnerWords } from "../../lib/shops";
@@ -425,6 +435,8 @@ export class HttpHost {
   private forgotten = 0;
   /** Process-local opaque non-secret account ids by signed-in tenant so the store can verify same-person recovery without seeing raw tenants. */
   private readonly accountIds = new Map<string, string>();
+  /** Verified multi-member job groupIds per workspace from `GET /v1/jobs/multi` (item 385d), so `jobs.stop` can stop by groupId. */
+  private readonly knownMultiGroups = new Map<string, Set<string>>();
   /** Show older's requests on their way, by the shop whose list they read ("" for the signed-in tenant's own), so a second press
    *  while one is on its way is answered by it. */
   private readonly pressing = new Map<string, Promise<{ older: OlderState }>>();
@@ -514,6 +526,7 @@ export class HttpHost {
     this.onDisk = null;
     this.closings.clear();
     this.approvedActions.clear();
+    this.knownMultiGroups.clear();
     this.chat.forget();
     this.forgotten += 1;
     for (const clear of this.onForget) clear();
@@ -735,6 +748,7 @@ export class HttpHost {
     for (const key of this.approvedActions.keys()) {
       if (left.some((l) => key.startsWith(`${l.shop}\0`))) this.approvedActions.delete(key);
     }
+    for (const l of left) this.knownMultiGroups.delete(l.shop);
     const was = this.snapshot;
     // when the shop shown is one the person left, another is shown instead, and a file held at it is dropped as at a switch
     if (left.some((l) => l.shop === (was?.viewing ?? this.viewing))) this.chat.shopMoved();
@@ -1604,7 +1618,8 @@ export class HttpHost {
   private async stopJob(job: unknown): Promise<{ job: string; already: boolean }> {
     if (this.cache.kind === "showing") throw new OpError("offline", t("rt.offline"));
     const { shop, snapshot } = this.ownedTeam(this.snapshot?.viewing);
-    if (typeof job !== "string" || !jobOf(snapshot, job)) throw notFound();
+    const knownGroup = typeof job === "string" && (this.knownMultiGroups.get(shop.id)?.has(job) ?? false);
+    if (typeof job !== "string" || (!jobOf(snapshot, job) && !knownGroup)) throw notFound();
     try {
       const json = (await this.change(shop, "/v1/jobs/stop", { taskId: job }, (code) => (code === "not_running" ? t("job.stopAlready") : null))) as { taskId?: unknown } | null;
       // An answer that does not name the task is never taken as a stop: the read that follows says what the API holds.
@@ -1617,6 +1632,36 @@ export class HttpHost {
     }
     await this.refresh().catch(() => undefined);
     return { job, already: false };
+  }
+
+  /** Reads the multi-member job plan for `job` (a groupId or child taskId, item 385d) via `GET /v1/jobs/multi`.
+   *  Fails closed on malformed or cyclic payloads, returns null cleanly on older servers (`404`) or offline cache reads,
+   *  and remembers verified groupIds per workspace so `jobs.stop` can stop a group directly. */
+  private async readMultiJob(job: unknown): Promise<{ plan: MultiJobPlan | null; summary: MultiJobSummary | null }> {
+    if (this.cache.kind === "showing") return { plan: null, summary: null };
+    if (typeof job !== "string" || job.length === 0 || job.length > 512) return { plan: null, summary: null };
+    const snapshot = this.snapshot ?? (await this.current());
+    const shopId = snapshot.shops ? (snapshot.viewing ?? null) : null;
+    if (!shopId) return { plan: null, summary: null };
+    const answer = await this.shopSessions.read(shopId, `/v1/jobs/multi?id=${encodeURIComponent(job)}`);
+    if (answer.kind === "left") {
+      this.depart([{ shop: shopId, departure: answer.departure }]);
+      return { plan: null, summary: null };
+    }
+    if (answer.kind !== "ok" || !isObj(answer.json)) return { plan: null, summary: null };
+    const plan = decodeMultiJobPlan(answer.json.plan);
+    if (!plan) return { plan: null, summary: null };
+    let groups = this.knownMultiGroups.get(shopId);
+    if (!groups) {
+      groups = new Set<string>();
+      this.knownMultiGroups.set(shopId, groups);
+    }
+    if (groups.size >= 100 && !groups.has(plan.groupId)) {
+      const oldest = groups.values().next().value;
+      if (oldest) groups.delete(oldest);
+    }
+    groups.add(plan.groupId);
+    return { plan, summary: summarizeMultiJob(plan) };
   }
 
   /** Do it again with a note: `POST /v1/jobs/redo` with exactly `{ taskId, note }`, for a job of the shop viewed, which the person owns.
@@ -2590,6 +2635,7 @@ export class HttpHost {
         const redo = viewed?.shop.role === "owner" && redoRefusal(snapshot, job.id, this.now()) === null;
         return { ...job, ...(job.bot !== TEAM ? { askTo: TEAM } : {}), ...(redo ? { redo: true } : {}) };
       },
+      "jobs.multi": (p) => this.readMultiJob(p.job),
       "jobs.redo": (p) => this.redoJob(p),
       // Replay as a test needs a route that runs a task again as a draft that sends nothing, which the API does not have yet
       // (item 237a). The connected runtime's members already draft and never send, so nothing is lost by waiting for it.
@@ -2705,4 +2751,82 @@ export class HttpHost {
       ...workspaceHandlers(this.ownerLink(), { renamed: () => this.refresh() }),
     };
   })();
+}
+
+const VALID_PART_STATUSES: ReadonlySet<PartStatus> = new Set<PartStatus>([
+  "pending",
+  "waiting",
+  "running",
+  "done",
+  "failed",
+  "blocked",
+  "cancelled",
+  "awaiting_owner",
+]);
+const SAFE_MULTI_CODE = /^[A-Za-z][A-Za-z0-9_:-]{0,63}$/;
+const SAFE_MULTI_TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Strictly validates a `MultiJobPlan` received from `GET /v1/jobs/multi` (item 385d), reusing the shared acyclic DAG
+ *  validator (`createMultiJobPlan`) so malformed, wrong-version, oversized, or cyclic payloads fail closed to `null`. */
+function decodeMultiJobPlan(raw: unknown): MultiJobPlan | null {
+  if (!isObj(raw)) return null;
+  if (raw.version !== MULTI_JOB_VERSION || typeof raw.groupId !== "string" || typeof raw.stopped !== "boolean") return null;
+  if (!Array.isArray(raw.parts) || raw.parts.length === 0) return null;
+
+  const specs: JobPartSpec[] = [];
+  const rawParts: Record<string, unknown>[] = [];
+  for (const item of raw.parts) {
+    if (
+      !isObj(item) ||
+      typeof item.partId !== "string" ||
+      typeof item.member !== "string" ||
+      typeof item.title !== "string" ||
+      !Array.isArray(item.dependsOn) ||
+      !item.dependsOn.every((dep): dep is string => typeof dep === "string") ||
+      typeof item.status !== "string" ||
+      !VALID_PART_STATUSES.has(item.status as PartStatus)
+    ) {
+      return null;
+    }
+    specs.push({ partId: item.partId, member: item.member, title: item.title, dependsOn: item.dependsOn });
+    rawParts.push(item);
+  }
+
+  const validated = createMultiJobPlan(raw.groupId, specs);
+  if (!validated.ok) return null;
+  const partIds = new Set(validated.plan.parts.map((p) => p.partId));
+
+  const parts: JobPartState[] = validated.plan.parts.map((clean, idx) => {
+    const src = rawParts[idx];
+    const status = src.status as PartStatus;
+    const taskId = typeof src.taskId === "string" && SAFE_MULTI_TASK_ID.test(src.taskId) ? src.taskId : undefined;
+    const reason = typeof src.reason === "string" && SAFE_MULTI_CODE.test(src.reason) ? src.reason : undefined;
+    const blockedBy =
+      typeof src.blockedBy === "string" && partIds.has(src.blockedBy) && src.blockedBy !== clean.partId
+        ? src.blockedBy
+        : undefined;
+    const startedAt = typeof src.startedAt === "number" && Number.isFinite(src.startedAt) ? src.startedAt : undefined;
+    const finishedAt = typeof src.finishedAt === "number" && Number.isFinite(src.finishedAt) ? src.finishedAt : undefined;
+    return {
+      ...clean,
+      status,
+      ...(taskId !== undefined ? { taskId } : {}),
+      ...(reason !== undefined ? { reason } : {}),
+      ...(blockedBy !== undefined ? { blockedBy } : {}),
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(finishedAt !== undefined ? { finishedAt } : {}),
+    };
+  });
+
+  const stoppedAt = typeof raw.stoppedAt === "number" && Number.isFinite(raw.stoppedAt) ? raw.stoppedAt : undefined;
+  const stopReason = typeof raw.stopReason === "string" && SAFE_MULTI_CODE.test(raw.stopReason) ? raw.stopReason : undefined;
+
+  return {
+    version: MULTI_JOB_VERSION,
+    groupId: validated.plan.groupId,
+    parts,
+    stopped: raw.stopped,
+    ...(stoppedAt !== undefined ? { stoppedAt } : {}),
+    ...(stopReason !== undefined ? { stopReason } : {}),
+  };
 }

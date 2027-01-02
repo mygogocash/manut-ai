@@ -10,6 +10,7 @@
 import type { Key } from "../i18n";
 import type { RemovalApproval } from "./removalIntent";
 import type { LiveStepKind, LiveStepPageKind, LiveStepSourceRef, LiveStepStatus } from "../../../../packages/agent-events/src/liveSteps";
+import type { MultiJobPlan, MultiJobSummary } from "../../../../packages/team-mail/src/multiJob";
 
 /** The members a shop's owner can add to the team, each from its template (item 237e; `@manut/shop-templates`' members past
  *  Buddy, who always leads, and apps/api's workers): the name each goes by and what each does, in the onboarding's words. Kit
@@ -243,6 +244,9 @@ export type OlderState = "more" | "end";
 export interface MissionOps {
   "jobs.list": { params: Record<string, never>; result: { jobs: JobRow[]; older?: OlderState } };
   "jobs.get": { params: { job: string }; result: Job };
+  /** Reads the multi-member job plan that `job` (a groupId or any child taskId) belongs to (item 385d), or null when it is a
+   *  single-member job or the server does not expose `/v1/jobs/multi` yet. */
+  "jobs.multi": { params: { job: string }; result: { plan: MultiJobPlan | null; summary: MultiJobSummary | null } };
   /** Replay as a test: the job done again as a new job that only drafts and sends nothing (no recipients, no rule to keep), so
    *  the owner can see how it would go today without anything leaving the shop. It answers the new job, which History lists. It
    *  is refused `paused` while Pause everyone holds the job's member, since a pause starts nothing new. Practice answers it;
