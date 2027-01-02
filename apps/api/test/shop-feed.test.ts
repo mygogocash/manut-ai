@@ -907,7 +907,7 @@ describe("a task's own changes", () => {
   it("come from exactly the task routes that change what the shop's list shows", () => {
     const touching: [string, string][] = [["PUT", "/"], ["POST", "/commands"], ["POST", "/attempts"], ["POST", "/attempts/sweep"],
       ["POST", "/attempts/a1/finish"], ["POST", "/attempts/a1/end"], ["POST", "/attempts/a1/ask"], ["POST", "/attempts/a1/ask-submit"],
-      ["POST", "/attempts/a1/ask-books"], ["POST", "/attempts/a1/draft"], ["POST", "/actions"], ["POST", "/actions/x1/decision"],
+      ["POST", "/attempts/a1/ask-books"], ["POST", "/attempts/a1/ask-reply"], ["POST", "/attempts/a1/draft"], ["POST", "/actions"], ["POST", "/actions/x1/decision"],
       ["POST", "/actions/x1/begin"], ["POST", "/actions/x1/settle"], ["POST", "/requests/r1/decision"]];
     const quiet: [string, string][] = [["GET", "/"], ["GET", "/listing"], ["GET", "/requests"], ["GET", "/requests/r1"],
       ["POST", "/attempts/a1/heartbeat"], ["POST", "/attempts/a1/steps"], ["POST", "/attempts/a1/events"],

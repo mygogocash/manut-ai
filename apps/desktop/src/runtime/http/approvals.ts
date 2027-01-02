@@ -68,8 +68,14 @@ export interface ShopApproval {
   passedOn: PassedOn | null;
   /** The team member whose removal withdrew the request (item 373), by roster id; absent for any other request. */
   removedMember?: string;
+  /** Cryptographic SHA-256 content hash supplied by servers that accept `seenPayloadHash` on decisions (item 383g).
+   *  Kept in memory only (never in `shownRecord` or offline cache) so old servers receive `{ optionId, seenRevision }`
+   *  while new servers verify the exact shown payload end-to-end. */
+  seenPayloadHash?: string;
   raw: unknown;
 }
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const ms = (v: unknown): number | null => {
@@ -123,8 +129,9 @@ function decodeApproval(v: unknown, unreadable: unknown[]): ShopApproval | null 
     return null;
   }
   const removedMember = memberRemovedOf(v.withdrawal);
+  const seenPayloadHash = typeof v.payloadHash === "string" && SHA256_HEX.test(v.payloadHash) ? v.payloadHash : undefined;
   return { taskId: str(v.taskId), record: shownRecord(record), standing: decodeStanding(v.standing), passedOn: passedOnOf(v.passedOn),
-    ...(removedMember ? { removedMember } : {}), raw: v };
+    ...(removedMember ? { removedMember } : {}), ...(seenPayloadHash ? { seenPayloadHash } : {}), raw: v };
 }
 
 /** The approvals of one `GET /v1/approvals` answer (`{ state, approvals }`), in the order the API listed them. An entry

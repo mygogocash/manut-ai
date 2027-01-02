@@ -41,6 +41,7 @@ import { fenceKeep, keepMade, keptMade, type KeepFence } from "./made";
 import type { MadeBody, MadeKind, MadeView } from "./made-store";
 import { callModel, type ModelGatewayEnv } from "./model-gateway";
 import { isCharacterMemberId, isModelMember, NO_MEMBER } from "./model-members";
+import { pilotWrite, prepareReplyAsk } from "./pilot";
 import { readRoutines } from "./routine-setup";
 import { pauseHold } from "./routine-store";
 import type { UsageState } from "./model-meter";
@@ -133,6 +134,13 @@ type BooksAsked =
   | ({ outcome: "asked" } & AskAnswer)
   | { outcome: "draft_only"; kind: ApprovalKind; draft: DraftJSON };
 
+/// What asking to send a chat-started LINE reply came to (item 383g): one approval-core `reply` request opened on the
+/// job's task and bound to the customer's message; or, while the LINE connection is still in its 3-day practice mode,
+/// `draft_only` with no approval request.
+type ReplyAsked =
+  | ({ outcome: "asked" } & AskAnswer)
+  | { outcome: "draft_only"; kind: ApprovalKind };
+
 /// A write that is another member's job is refused naming whose it is, so the worker can pass it on.
 type NotMyJob = { ok: false; error: "not_my_job"; member: string };
 
@@ -198,6 +206,10 @@ export interface WorkerPort {
   /// approval-core request naming the sheet, the month, the rows and their totals. The worker names only the month: the
   /// rows are the shop's own, read by the control plane. Once approved, the decision sends it, once.
   askBooks(month: string): Promise<PortAnswer<BooksAsked> | NotMyJob>;
+  /// Asks to send one drafted LINE reply for a customer's stored message (item 383g): re-checks switches, consent,
+  /// shop, message, live LINE connection metadata, member-grants `decide`, and no prior open reply; opens one
+  /// approval-core `reply` request on this task and binds it to the message so approving sends that exact text once.
+  askReply(reply: { messageId: string; text: string }): Promise<PortAnswer<ReplyAsked> | NotMyJob>;
 }
 
 /// The provider each operation a worker may ask for writes to. The connection that carries it is the shop's live
@@ -805,6 +817,78 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
       return { ok: true, value: { outcome: "asked", requestId: request.id, kind: request.kind,
         revision: request.revision, expiresAt: new Date(request.expiresAt ?? 0).toISOString() } };
     },
+
+    /// Opens one approval-core `reply` request in Needs you for a chat-started LINE reply (item 383g). Every check runs
+    /// fail-closed against live storage via `prepareReplyAsk` (pilot.ts): switches (`officeCloud` +
+    /// `officeExternalWrites`), consent, pause hold, attempt heartbeat, shop, message, matching live LINE connection,
+    /// live member powers + custom member allowlist, `decide("reply_customers")`, and `isPriorReplyOpen`. Opens the
+    /// proposal + request on `TaskObject` atomically, then binds it in `TenantObject /pilot/replies` with
+    /// `expectedReplyActionId` CAS so two open replies can never target one message.
+    async askReply(reply) {
+      const at = await browserControlAt(true);
+      if (!at.ok) return at;
+      const attempt = at.value;
+      const audit = async (result: { requestId: string } | { skipped: "draft_only" } | { refused: string }) => {
+        const subject = { taskId: job.taskId, attemptId: job.attemptId };
+        await appendAudit(env, job.tenant, { actor: worker, action: "approval.requested",
+          ...("requestId" in result ? { subject: { ...subject, requestId: result.requestId, actionId: result.requestId },
+            outcome: "ok" as const }
+            : "skipped" in result ? { subject, outcome: "skipped" as const, reason: result.skipped }
+              : { subject, outcome: "refused" as const, reason: result.refused }) });
+      };
+      const prepared = await prepareReplyAsk(env, attempt, reply, Date.now());
+      if (!prepared.ok) {
+        await audit({ refused: prepared.error });
+        return prepared.error === "not_my_job" && prepared.member !== undefined
+          ? { ok: false, error: "not_my_job", member: prepared.member } : { ok: false, error: prepared.error };
+      }
+      if (prepared.answer === "draft_only") {
+        await audit({ skipped: "draft_only" });
+        return { ok: true, value: { outcome: "draft_only", kind: prepared.kind } };
+      }
+      const expiresAt = new Date(Date.now() + APPROVAL_LINK_TTL_MS).toISOString();
+      const response = await taskCall(env, job.tenant, job.taskId, `${attemptPath}/ask-reply`, {
+        method: "POST",
+        body: {
+          fence: job.fence,
+          action: {
+            ...prepared.action,
+            expiresAt,
+          },
+        },
+      });
+      if (!response.ok) {
+        const refusal = await portRefusal(response);
+        await audit({ refused: refusal.error });
+        return refusal;
+      }
+      const { action, request } = await response.json<{ action: ActionProposalJSON; request: ApprovalRequest }>();
+      const bound = await pilotWrite(env, job.tenant, "/pilot/replies", {
+        taskId: job.taskId,
+        actionId: action.id,
+        messageId: prepared.messageId,
+        proposedAt: action.proposedAt,
+        expiresAt: action.expiresAt,
+        expectedReplyActionId: prepared.priorReplyActionId,
+        actor: worker,
+      }).catch(() => null);
+      if (!bound?.ok) {
+        const error = bound?.status === 409 ? "reply_pending" : "reply_unavailable";
+        await bound?.body?.cancel().catch(() => undefined);
+        await audit({ refused: error });
+        // End the attempt immediately so the just-opened TaskObject request is superseded without waiting on the caller.
+        const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId, {
+          fence: job.fence,
+          outcome: "failed",
+          reason: error,
+        }, worker).catch(() => ({ ok: false as const }));
+        return ended.ok ? { ok: false, error, ended: true } : { ok: false, error };
+      }
+      await bound.body?.cancel().catch(() => undefined);
+      await audit({ requestId: request.id });
+      return { ok: true, value: { outcome: "asked", requestId: request.id, kind: request.kind,
+        revision: request.revision, expiresAt: new Date(request.expiresAt ?? 0).toISOString() } };
+    },
   };
 }
 
@@ -830,6 +914,9 @@ export type DecisionInput = {
   requestId: string;
   optionId: string;
   seenRevision: number;
+  /// Optional SHA-256 hex digest of the exact action content shown on the approval card (item 383g). When supplied,
+  /// TaskObject refuses the decision with `409 payload_changed` if it disagrees with the stored action's `payloadHash`.
+  seenPayloadHash?: string;
   /// Who is deciding: an account or device id. The role is the control plane's to set from who that is, never a
   /// client's word (approval-core's `Decision`).
   decidedBy: string;
@@ -867,10 +954,29 @@ export async function decideRequest(
   const response = await taskCall(env, tenant, taskId, `/requests/${enc(requestId)}/decision`, { method: "POST", body: {
     optionId: input.optionId,
     seenRevision: input.seenRevision,
+    ...(input.seenPayloadHash !== undefined ? { seenPayloadHash: input.seenPayloadHash } : {}),
     decidedBy: input.decidedBy,
     role: input.role,
   } });
-  if (response.status === 404) return { ok: false, status: 404, error: "not_found" };
+  if (response.status === 404) {
+    await response.body?.cancel().catch(() => undefined);
+    return { ok: false, status: 404, error: "not_found" };
+  }
+  if (response.status === 400 || response.status === 403 || response.status === 409) {
+    const error = await errorOf(response, "decision_refused");
+    if (response.status === 409) {
+      const actor: AuditActor = input.role === "owner" ? { kind: "owner", id: input.decidedBy } :
+        { kind: "helper", id: input.decidedBy };
+      await appendAudit(env, tenant, {
+        actor,
+        action: "approval.decided",
+        subject: { taskId, requestId, actionId: requestId },
+        outcome: "refused",
+        reason: error,
+      });
+    }
+    return { ok: false, status: response.status, error };
+  }
   if (!response.ok) return { ok: false, status: 503, error: await errorOf(response, "decision_unavailable") };
   const decided = await response.json<{ result: DecideResult; record: ApprovalRecord; action: ActionProposalJSON }>();
   const { result, record } = decided;

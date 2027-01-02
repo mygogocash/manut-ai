@@ -1316,3 +1316,32 @@ export async function readReplyBinding(
   const body = (await response.json().catch(() => null)) as { reply?: PilotReplyRecord } | null;
   return body?.reply ?? null;
 }
+
+/// Fail-closed variant of `readReplyBinding`: answers `null` only on an explicit 404 (no binding exists)
+/// and `undefined` when the tenant object cannot be read, so duplicate-reply checks never mistake a 503
+/// outage for an unanswered message (item 383g).
+export async function readReplyBindingStrict(
+  env: Pick<TenantDataEnv, "TENANT">,
+  tenant: string,
+  actionId: string,
+): Promise<PilotReplyRecord | null | undefined> {
+  try {
+    const response = await tenantCall(
+      env,
+      tenant,
+      `/pilot/reply?tenant=${encodeURIComponent(tenant)}&actionId=${encodeURIComponent(actionId)}`,
+    );
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      return undefined;
+    }
+    const body = (await response.json().catch(() => null)) as { reply?: PilotReplyRecord } | null;
+    return body?.reply ?? undefined;
+  } catch {
+    return undefined;
+  }
+}

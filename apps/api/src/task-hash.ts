@@ -35,7 +35,7 @@ export async function requestHash(method: string, route: string, raw: string): P
 
 /// Deterministic serialization for hashing: object keys sorted recursively,
 /// so equivalent payloads hash alike regardless of key order.
-function stableStringify(value: unknown): string {
+export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "";
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
   const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
