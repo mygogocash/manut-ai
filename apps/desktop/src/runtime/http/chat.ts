@@ -55,11 +55,11 @@ import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
 import { maskSecrets } from "../../lib/secrets";
 import type { AttachResult, BridgeEvent, Msg, OpResult, ShopRole, ShopRow } from "../../lib/protocol";
-import { UNKEPT_LINE, type RemovalApproval, type ThreadEvent, type ThreadOpenResult, type ThreadRow } from "../../threads/types";
+import { threadKey, UNKEPT_LINE, type RemovalApproval, type ThreadEvent, type ThreadOpenResult, type ThreadRow } from "../../threads/types";
 import { chatTitleProblemWords, chatTitleToSend, maskChatTitle, MAX_CHAT_TITLE } from "../../threads/title";
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
-import { getActiveCharacterId } from "../characters";
+import { ensureChatCharacterLoaded, getActiveCharacter, getChatCharacter, setChatCharacterId } from "../characters";
 import { OpError, UNCONFIRMED } from "../opError";
 import { API_ID, characters, ChatPresses, jobGiven, type Asked, type JobGiven, type Refused } from "./chatAsk";
 import type { Departure, ShopAnswer } from "./shops";
@@ -547,11 +547,15 @@ export class BuddyChat {
     const sent: Sent = { forgotten: this.forgottenGen, moves: this.moves };
     // A request is only ever the person's own words, with nothing of another chat's or of a file's beside them.
     const mayGive = p.may_give === true && !file && p.sent_on_from === undefined;
-    return this.inTurn(target.main ?? target.conv, () => {
+    return this.inTurn(target.main ?? target.conv, async () => {
       // It may have waited for the answers before it, and the person may have signed out, gone offline or lost the workspace meanwhile.
       this.stillTheirs(sent, shop.id);
+      if (target.conv) {
+        await ensureChatCharacterLoaded(shop.id, threadKey(TEAM, target.conv.id));
+        this.stillTheirs(sent, shop.id);
+      }
       // Words for a character are answered by that character, and give nobody else work.
-      const asks = mayGive && !getActiveCharacterId(shop.id) && this.presses.takes(shop.id, text);
+      const asks = mayGive && !this.characterFor(shop.id, target) && this.presses.takes(shop.id, text);
       return asks ? this.asked(shop, target, text, lines, sent) : this.post(shop, target, text, lines, sent, this.link.now());
     }).finally(() => spent(file, lines));
   }
@@ -875,6 +879,13 @@ export class BuddyChat {
 
   // ---- inside ------------------------------------------------------------------------------------------------------
 
+  /** Resolves the loaded character id for `target` in `shopId` so wire payloads and `may_give` routing always match `CharacterPill` (item 383m). */
+  private characterFor(shopId: string, target: Target): string | null {
+    return target.conv
+      ? (getChatCharacter(shopId, threadKey(TEAM, target.conv.id))?.id ?? null)
+      : (getActiveCharacter(shopId)?.id ?? null);
+  }
+
   /** Where a message with `session` goes: no session is Buddy's main chat, and any other must be a conversation this run knows. */
   private target(session: unknown): Target {
     if (session === undefined || session === null) {
@@ -1009,7 +1020,7 @@ export class BuddyChat {
       api === null && this.listedShops.has(shop.id)
         ? new Set([...this.convs.values()].filter((c) => c.shop === shop.id && c.api !== null).map((c) => c.api!))
         : null;
-    const characterId = getActiveCharacterId(shop.id);
+    const characterId = this.characterFor(shop.id, target);
     const answer = await this.link.write(shop.id, CHAT_MESSAGES_PATH, {
       ...(api === null ? {} : { thread: api }),
       text,
@@ -1040,6 +1051,7 @@ export class BuddyChat {
       }
     }
     const { conv, renamed } = await this.goOnIn(shop, target, exchange.thread, sent);
+    if (api === null) setChatCharacterId(shop.id, threadKey(TEAM, conv.id), characterId);
     rememberIds(conv.knownIds, [exchange.message.id, exchange.answer.id]);
     if (target.main) rememberIds(target.main.knownIds, [exchange.message.id, exchange.answer.id]);
     const input = { input_id: `${exchange.thread.id}/${exchange.message.id}` };
@@ -1097,6 +1109,7 @@ export class BuddyChat {
       return { ...input, given: { line: line(unkept, answer.at), note: t("rt.chat.askNotKept"), ...cost } };
     }
     const { conv, renamed } = await this.goOnIn(shop, target, thread, sent);
+    if (api === null) setChatCharacterId(shop.id, threadKey(TEAM, conv.id), null);
     rememberIds(conv.knownIds, [message.id, answer.id]);
     if (target.main) rememberIds(target.main.knownIds, [message.id, answer.id]);
     // nobody has answered in it yet, so there is nothing for a model to name it by but the person's own words, which do

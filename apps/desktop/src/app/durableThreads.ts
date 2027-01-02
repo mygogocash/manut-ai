@@ -119,6 +119,34 @@ export function canonicalizeKeptBoxes(shop: string, boxes: KeptBoxes): KeptBoxes
   };
 }
 
+/** Rewrites own-chat character bindings for `shop` to durable thread ids, dropping unlinked prepared ids and preferring aliased entries on collision (item 383m). */
+export function canonicalizeChatCharacters(
+  shop: string | null | undefined,
+  map: Readonly<Record<string, string | null>>,
+): Record<string, string | null> {
+  syncGen();
+  const out = new Map<string, string | null>();
+  const fromAlias = new Set<string>();
+  for (const [key, value] of Object.entries(map)) {
+    if (!isSafeKey(key) || !key.startsWith("fold:")) continue;
+    const colon = key.indexOf(":", 5);
+    if (colon <= 5 || colon >= key.length - 1) continue;
+    const bot = key.slice(5, colon);
+    const thread = key.slice(colon + 1);
+    const durable = durableThreadId(shop, bot, thread);
+    if (!durable) continue;
+    const next = `fold:${bot}:${durable}`;
+    if (!isSafeKey(next)) continue;
+    if (next !== key) {
+      out.set(next, value);
+      fromAlias.add(next);
+    } else if (!fromAlias.has(next)) {
+      out.set(next, value);
+    }
+  }
+  return Object.fromEntries(out);
+}
+
 /** Subscribes to newly recorded local-to-durable thread id aliases so the restart snapshot updates promptly. */
 export function onDurableThreadChange(fn: () => void): () => void {
   return fns.subscribe(fn);

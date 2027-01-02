@@ -1016,6 +1016,53 @@ describe("words that may be a request for the team (item 383c3c)", () => {
     }
   });
 
+  it("keeps each own chat's characterId and may_give routing independent of the workspace active character (item 383m)", async () => {
+    const { clearCharactersCache, draftFromPreset, loadAllChatCharacters, saveCharacter, setActiveCharacterId, setChatCharacterId } = await import("../characters");
+    clearCharactersCache();
+    try {
+      const { api, req } = await asking(() => ({ unclear: "none" }));
+      const mali = await saveCharacter(SHOP_A.id, { ...draftFromPreset("sales_closer"), name: "Mali" });
+      const fah = await saveCharacter(SHOP_A.id, { ...draftFromPreset("bookkeeper"), name: "Fah" });
+      if (!mali.ok || !fah.ok) throw new Error("save failed");
+
+      const chatMali = await req("thread.create", { bot: "buddy", key: "k-char-mali" });
+      const chatManut = await req("thread.create", { bot: "buddy", key: "k-char-manut" });
+      setChatCharacterId(SHOP_A.id, `fold:buddy:${chatMali.thread}`, mali.character.id);
+      setChatCharacterId(SHOP_A.id, `fold:buddy:${chatManut.thread}`, null);
+
+      // Even with active character reset to null (as after a restart), chatMali sends characterId and skips team routing.
+      setActiveCharacterId(SHOP_A.id, null);
+      await req("chat.send", { bot: "buddy", session: chatMali.thread, text: ASK, may_give: true });
+      expect(presses(api)).toEqual([]);
+      expect(posts(api)[0]).toEqual([OWNER_A, { text: ASK, characterId: mali.character.id }]);
+
+      // Even with active character switched to Fah, chatManut omits characterId and still routes team requests.
+      setActiveCharacterId(SHOP_A.id, fah.character.id);
+      await req("chat.send", { bot: "buddy", session: chatManut.thread, text: ASK, may_give: true });
+      expect(presses(api)).toHaveLength(1);
+      expect(posts(api)[1]).toEqual([OWNER_A, { text: ASK, press: presses(api)[0][1].requestId }]);
+
+      // A new conversation created from Manut's main chat binds that character so reopening it later keeps Fah.
+      await req("chat.open", { bot: "buddy" });
+      await req("chat.send", { bot: "buddy", text: "Close the books" });
+      const mainCreatedId = chatId(3);
+      setActiveCharacterId(SHOP_A.id, null);
+      await req("thread.open", { bot: "buddy", thread: mainCreatedId });
+      await req("chat.send", { bot: "buddy", session: mainCreatedId, text: "Check receipts too" });
+      expect(posts(api)[3]).toEqual([OWNER_A, { thread: mainCreatedId, text: "Check receipts too", characterId: fah.character.id }]);
+
+      // When a restored characterId cannot be resolved to a loaded profile (e.g. non-Tauri browser reload or failed disk read),
+      // wire payload and may_give routing fail closed to Manut so they always match CharacterPill.
+      clearCharactersCache();
+      loadAllChatCharacters({ [SHOP_A.id]: { [`fold:buddy:${mainCreatedId}`]: fah.character.id } });
+      await req("chat.send", { bot: "buddy", session: mainCreatedId, text: ASK, may_give: true });
+      expect(presses(api)).toHaveLength(2);
+      expect(posts(api)[4]).toEqual([OWNER_A, { thread: mainCreatedId, text: ASK, press: presses(api)[1][1].requestId }]);
+    } finally {
+      clearCharactersCache();
+    }
+  });
+
   it("leave Manut's own note out of the request, and carry it with the message", async () => {
     const { api, req } = await asking(() => ({ unclear: "none" }));
     const note = buddyNote([{ n: 1, title: "Yesterday" }], BUDDY_GRAMMAR);

@@ -39,7 +39,10 @@ import {
 } from "@manut/shop-jobs";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { onDraftGen } from "../app/draftScope";
+import { isShopId } from "../app/draftCut";
+import { draftGen, onDraftGen } from "../app/draftScope";
+import { durableThreadId, isPreparedThreadId } from "../app/durableThreads";
+import { isSafeKey } from "../lib/safeKey";
 import { maskSecrets } from "../lib/secrets";
 
 export {
@@ -65,8 +68,17 @@ export {
 };
 
 const EMPTY_LIST: readonly CharacterProfile[] = [];
+/** Maximum own-chat character bindings kept per workspace. */
+export const MAX_CHAT_CHARACTERS_PER_SHOP = 200;
+/** Maximum workspaces tracked for per-chat character bindings. */
+export const MAX_CHAT_CHARACTER_SHOPS = 20;
+const CHAT_THREAD_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 const byShop = new Map<string, readonly CharacterProfile[]>();
 const activeByShop = new Map<string, string | null>();
+/** Explicit character binding per own chat (`fold:<bot>:<thread>` -> characterId or null for default Manut), scoped by workspace (item 383m). */
+const chatCharsByShop = new Map<string, Map<string, string | null>>();
+let chatCharGen = draftGen();
+const chatCharListeners = new Set<() => void>();
 /** The workspaces whose last read failed. What was read before stays in `byShop`. */
 const unreadShops = new Set<string>();
 /** The newest read or write of each workspace's list, from one counter that never goes back. An answer that is not the newest any more is
@@ -82,6 +94,55 @@ function emit(): void {
   for (const fn of listeners) fn();
 }
 
+function emitChatCharChange(): void {
+  for (const fn of chatCharListeners) fn();
+}
+
+function syncChatCharGen(): void {
+  const now = draftGen();
+  if (now !== chatCharGen) {
+    chatCharGen = now;
+    chatCharsByShop.clear();
+  }
+}
+
+function parseOwnChatKey(key: string): { bot: string; thread: string } | null {
+  if (!isSafeKey(key) || !key.startsWith("fold:")) return null;
+  const colon = key.indexOf(":", 5);
+  if (colon <= 5 || colon >= key.length - 1) return null;
+  const bot = key.slice(5, colon);
+  const thread = key.slice(colon + 1);
+  if (!isSafeKey(bot) || !isSafeKey(thread)) return null;
+  if (thread.length > 200 || bot.includes("\0") || thread.includes("\0") || CHAT_THREAD_REFUSED.test(thread)) return null;
+  return { bot, thread };
+}
+
+function touchShopMap(shopId: string): Map<string, string | null> {
+  const existing = chatCharsByShop.get(shopId);
+  if (existing) {
+    chatCharsByShop.delete(shopId);
+    chatCharsByShop.set(shopId, existing);
+    return existing;
+  }
+  if (chatCharsByShop.size >= MAX_CHAT_CHARACTER_SHOPS) {
+    const oldest = chatCharsByShop.keys().next().value;
+    if (oldest !== undefined) chatCharsByShop.delete(oldest);
+  }
+  const fresh = new Map<string, string | null>();
+  chatCharsByShop.set(shopId, fresh);
+  return fresh;
+}
+
+function setBoundedEntry(shopMap: Map<string, string | null>, chatKey: string, value: string | null): void {
+  if (shopMap.has(chatKey)) {
+    shopMap.delete(chatKey);
+  } else if (shopMap.size >= MAX_CHAT_CHARACTERS_PER_SHOP) {
+    const oldest = shopMap.keys().next().value;
+    if (oldest !== undefined) shopMap.delete(oldest);
+  }
+  shopMap.set(chatKey, value);
+}
+
 function subscribe(fn: () => void): () => void {
   listeners.add(fn);
   return () => {
@@ -93,10 +154,20 @@ function hasTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-/** Clears every cached character profile and active character selection (called on deliberate sign-out and in tests). */
+/** Clears all per-chat character bindings (called on deliberate sign-out and in tests). */
+export function clearChatCharacters(): void {
+  chatCharGen = draftGen();
+  if (chatCharsByShop.size === 0) return;
+  chatCharsByShop.clear();
+  emit();
+}
+
+/** Clears every cached character profile, active character selection, and per-chat character binding (called on deliberate sign-out and in tests). */
 export function clearCharactersCache(): void {
   byShop.clear();
   activeByShop.clear();
+  chatCharsByShop.clear();
+  chatCharGen = draftGen();
   unreadShops.clear();
   newest.clear();
   counter += 1;
@@ -114,11 +185,23 @@ function begin(shopId: string): number {
 
 /** Keeps the list a read or a write came back with. It is the whole list, so whatever failed before is over. */
 function keep(shopId: string, list: readonly CharacterProfile[]): void {
+  syncChatCharGen();
   byShop.set(shopId, list);
   unreadShops.delete(shopId);
   const active = activeByShop.get(shopId);
   if (active && !list.some((c) => c.id === active)) activeByShop.delete(shopId);
+  const chatMap = chatCharsByShop.get(shopId);
+  let pruned = false;
+  if (chatMap) {
+    for (const [chatKey, charId] of chatMap) {
+      if (charId !== null && !list.some((c) => c.id === charId)) {
+        chatMap.set(chatKey, null);
+        pruned = true;
+      }
+    }
+  }
   emit();
+  if (pruned) emitChatCharChange();
 }
 
 onDraftGen(clearCharactersCache);
@@ -210,6 +293,173 @@ export function useActiveCharacter(shopId: string): CharacterProfile | null {
     () => getActiveCharacter(shopId),
     () => null,
   );
+}
+
+/** Subscribes to changes in per-chat character bindings so the restart snapshot updates promptly (item 383m). */
+export function onChatCharacterChange(fn: () => void): () => void {
+  chatCharListeners.add(fn);
+  return () => {
+    chatCharListeners.delete(fn);
+  };
+}
+
+/** Synchronous snapshot of the character ID bound to own chat `chatKey` in `shopId`, falling back to `getActiveCharacterId(shopId)`
+ *  when `chatKey` is absent or has no explicit binding (item 383m). */
+export function getChatCharacterId(shopId: string, chatKey?: string): string | null {
+  syncChatCharGen();
+  if (!shopId) return null;
+  if (!chatKey) return getActiveCharacterId(shopId);
+  const shopMap = chatCharsByShop.get(shopId);
+  if (shopMap) {
+    if (shopMap.has(chatKey)) return shopMap.get(chatKey) ?? null;
+    const parsed = parseOwnChatKey(chatKey);
+    if (parsed) {
+      const durable = durableThreadId(shopId, parsed.bot, parsed.thread);
+      if (durable && durable !== parsed.thread) {
+        const canon = `fold:${parsed.bot}:${durable}`;
+        if (shopMap.has(canon)) return shopMap.get(canon) ?? null;
+      }
+    }
+  }
+  return getActiveCharacterId(shopId);
+}
+
+/** Binds own chat `chatKey` in `shopId` to `id` (or `null` for default Manut) so reopening or restarting keeps that character (item 383m). */
+export function setChatCharacterId(shopId: string, chatKey: string, id: string | null): void {
+  syncChatCharGen();
+  if (!shopId || !isSafeKey(shopId) || !isShopId(shopId)) return;
+  if (!parseOwnChatKey(chatKey)) return;
+  let next: string | null = null;
+  if (typeof id === "string" && isCharacterId(id)) {
+    next = !byShop.has(shopId) || getCharactersSnapshot(shopId).some((c) => c.id === id) ? id : null;
+  }
+  const existingMap = chatCharsByShop.get(shopId);
+  if (existingMap?.has(chatKey) && existingMap.get(chatKey) === next) return;
+  const shopMap = touchShopMap(shopId);
+  setBoundedEntry(shopMap, chatKey, next);
+  emit();
+  emitChatCharChange();
+}
+
+/** Moves an own chat's character binding when its local key is rekeyed to a durable or replacement thread key (item 383m). */
+export function rekeyChatCharacter(shopId: string, fromKey: string, toKey: string): void {
+  syncChatCharGen();
+  if (!shopId || !fromKey || !toKey || fromKey === toKey) return;
+  if (!parseOwnChatKey(toKey)) return;
+  const shopMap = chatCharsByShop.get(shopId);
+  if (!shopMap || !shopMap.has(fromKey)) return;
+  const value = shopMap.get(fromKey) ?? null;
+  shopMap.delete(fromKey);
+  setBoundedEntry(touchShopMap(shopId), toKey, value);
+  emit();
+  emitChatCharChange();
+}
+
+/** Removes an own chat's character binding after the chat is deleted, including any prepared alias resolving to it (item 383m). */
+export function deleteChatCharacter(shopId: string, chatKey: string): void {
+  syncChatCharGen();
+  if (!shopId || !chatKey) return;
+  const shopMap = chatCharsByShop.get(shopId);
+  if (!shopMap) return;
+  let changed = shopMap.delete(chatKey);
+  const parsed = parseOwnChatKey(chatKey);
+  if (parsed) {
+    const targetDurable = durableThreadId(shopId, parsed.bot, parsed.thread) ?? parsed.thread;
+    if (targetDurable !== parsed.thread) {
+      changed = shopMap.delete(`fold:${parsed.bot}:${targetDurable}`) || changed;
+    }
+    for (const key of [...shopMap.keys()]) {
+      const candidate = parseOwnChatKey(key);
+      if (!candidate || candidate.bot !== parsed.bot) continue;
+      const candDurable = durableThreadId(shopId, candidate.bot, candidate.thread);
+      if (candDurable === targetDurable) {
+        changed = shopMap.delete(key) || changed;
+      }
+    }
+  }
+  if (!changed) return;
+  if (shopMap.size === 0) chatCharsByShop.delete(shopId);
+  emit();
+  emitChatCharChange();
+}
+
+/** Loads `shopId`'s persisted character list from Tauri disk once when a restored binding exists and `byShop` has not loaded yet. */
+export async function ensureChatCharacterLoaded(shopId: string, chatKey?: string): Promise<void> {
+  if (!hasTauri() || !shopId || byShop.has(shopId)) return;
+  if (!getChatCharacterId(shopId, chatKey)) return;
+  await listCharacters(shopId).catch(() => {});
+}
+
+/** Returns the bound CharacterProfile for own chat `chatKey` in `shopId` (or active character when `chatKey` is absent/unbound). */
+export function getChatCharacter(shopId: string, chatKey?: string): CharacterProfile | null {
+  const id = getChatCharacterId(shopId, chatKey);
+  if (!id) return null;
+  return getCharactersSnapshot(shopId).find((c) => c.id === id) ?? null;
+}
+
+/** Reactive character for own chat `chatKey` in `shopId` (or workspace active character when `chatKey` is omitted).
+ *  Loads `shopId`'s characters from disk once if a restored binding refers to a shop whose list has not been read yet. */
+export function useChatCharacter(shopId: string, chatKey?: string): CharacterProfile | null {
+  const id = useSyncExternalStore(
+    subscribe,
+    () => getChatCharacterId(shopId, chatKey),
+    () => null,
+  );
+  const character = useSyncExternalStore(
+    subscribe,
+    () => getChatCharacter(shopId, chatKey),
+    () => null,
+  );
+  useEffect(() => {
+    if (shopId && id && !byShop.has(shopId)) void listCharacters(shopId).catch(() => {});
+  }, [shopId, id]);
+  return character;
+}
+
+/** Exports all per-chat character bindings across workspaces for the restart snapshot (item 383m). */
+export function exportAllChatCharacters(): Record<string, Record<string, string | null>> {
+  syncChatCharGen();
+  const out: Record<string, Record<string, string | null>> = {};
+  for (const [shopId, shopMap] of chatCharsByShop) {
+    if (!isSafeKey(shopId) || !isShopId(shopId) || shopMap.size === 0) continue;
+    const entries: Record<string, string | null> = {};
+    for (const [chatKey, charId] of shopMap) {
+      if (isSafeKey(chatKey)) entries[chatKey] = charId;
+    }
+    if (Object.keys(entries).length > 0) out[shopId] = entries;
+  }
+  return out;
+}
+
+/** Restores per-chat character bindings from a restart snapshot before workspace character lists load from disk (item 383m). */
+export function loadAllChatCharacters(entries: Readonly<Record<string, Readonly<Record<string, string | null>>>> | undefined): void {
+  syncChatCharGen();
+  if (!entries || typeof entries !== "object") return;
+  let changed = false;
+  let shopsAdded = 0;
+  for (const [shopId, map] of Object.entries(entries)) {
+    if (shopsAdded >= MAX_CHAT_CHARACTER_SHOPS) break;
+    if (!isSafeKey(shopId) || !isShopId(shopId) || !map || typeof map !== "object") continue;
+    const loadedShop = byShop.has(shopId);
+    const known = loadedShop ? getCharactersSnapshot(shopId) : EMPTY_LIST;
+    let count = 0;
+    let shopMap: Map<string, string | null> | null = null;
+    for (const [chatKey, rawId] of Object.entries(map)) {
+      if (count >= MAX_CHAT_CHARACTERS_PER_SHOP) break;
+      const parsed = parseOwnChatKey(chatKey);
+      if (!parsed || isPreparedThreadId(parsed.thread)) continue;
+      if (rawId !== null && !isCharacterId(rawId)) continue;
+      const value = rawId !== null && loadedShop && !known.some((c) => c.id === rawId) ? null : rawId;
+      shopMap ??= touchShopMap(shopId);
+      if (!shopMap.has(chatKey)) {
+        setBoundedEntry(shopMap, chatKey, value);
+        changed = true;
+      }
+      count += 1;
+    }
+    if (count > 0) shopsAdded += 1;
+  }
+  if (changed) emit();
 }
 
 /** Loads characters for `shopId` from Tauri disk storage (or returns current in-memory entries). A read that failed is remembered and thrown,

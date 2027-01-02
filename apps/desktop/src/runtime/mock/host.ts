@@ -8,7 +8,7 @@
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
 import { BUDDY_PROMPT_CHARS, buddyPrompt, characterPromptLines } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
-import { disallowedMcpServersFor, getActiveCharacter } from "../characters";
+import { disallowedMcpServersFor, getActiveCharacter, getChatCharacter, type CharacterProfile } from "../characters";
 import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, mayDecide, requestStanding, reviseTransition, revokeAllowance, type ApprovalRecord, type Role, type StandingAllowance } from "@manut/approval-core";
 import { allowanceOffer, declineTally, EMPTY_TALLY, OFFER_AFTER_UNCHANGED, spendTally, type OfferTally } from "@manut/member-grants";
 import { askWords } from "../../lib/askWords";
@@ -1688,7 +1688,7 @@ export class MockHost {
   }
 
   /** Buddy's instructions for the shop the person views: the sample shop, what its team knows, its answer style and its members. */
-  private buddyInstructions(shop: string): string {
+  private buddyInstructions(shop: string, activeChar: CharacterProfile | null = getActiveCharacter(shop)): string {
     const answerStyle = this.answerStyle.forPrompt(shop);
     const base = buddyPrompt({
       shop: { name: "the sample workspace", sells: "brand and web design for small businesses" },
@@ -1697,7 +1697,6 @@ export class MockHost {
       practice: true,
       ...(answerStyle ? { answerStyle, mask: maskSecrets } : {}),
     });
-    const activeChar = getActiveCharacter(shop);
     if (!activeChar) return base;
     const extra = characterPromptLines(activeChar, maskSecrets).join("\n");
     const combined = `${base}\n${extra}`;
@@ -1812,8 +1811,9 @@ export class MockHost {
       },
     };
     const [name] = splitKey(key);
-    const scope = routeScope(shop, sessionId === undefined ? name : threadKey(name, sessionId));
-    const activeChar = getActiveCharacter(shop);
+    const chatKey = sessionId === undefined ? null : threadKey(name, sessionId);
+    const scope = routeScope(shop, chatKey ?? name);
+    const activeChar = chatKey ? getChatCharacter(shop, chatKey) : getActiveCharacter(shop);
     const characterKey = activeChar ? `${activeChar.id}:${activeChar.updatedAt}` : "";
     const knownMcp = this.mind.knownMcpServers?.() ?? [];
     const disallowedMcp = disallowedMcpServersFor(activeChar, knownMcp);
@@ -1825,7 +1825,7 @@ export class MockHost {
           text,
           routeScope: scope,
           before: prior,
-          prompt: this.buddyInstructions(shop),
+          prompt: this.buddyInstructions(shop, activeChar),
           ...(characterKey ? { characterKey } : {}),
           ...(disallowedMcp.length > 0 ? { disallowedMcp } : {}),
         },

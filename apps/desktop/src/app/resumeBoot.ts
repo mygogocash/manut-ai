@@ -16,6 +16,7 @@ import { ownOf } from "../lib/safeKey";
 import { allDrafts, allUnsentWords, leftOutKeys, loadDrafts, onDraftChange, otherDrafts, type KeptBoxes } from "./drafts";
 import { draftShop, shopOf } from "./draftScope";
 import {
+  canonicalizeChatCharacters,
   canonicalizeDraftMap,
   canonicalizeKeptBoxes,
   canonicalizeLeftOut,
@@ -23,6 +24,7 @@ import {
   isPreparedThreadId,
   onDurableThreadChange,
 } from "./durableThreads";
+import { clearChatCharacters, exportAllChatCharacters, loadAllChatCharacters, onChatCharacterChange } from "../runtime/characters";
 import { buildResume, joinResume, leavesListToCore, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap, type SavedSession } from "./resume";
 import { readCoreSessions, shellCoreSessions, type CoreSessionsPort } from "./coreSessions";
 
@@ -262,6 +264,12 @@ export function snapshot(
   const others = Object.fromEntries(
     Object.entries(rawOthers).map(([otherShop, boxes]) => [otherShop, canonicalizeKeptBoxes(otherShop, boxes)]),
   );
+  const rawChatChars = exportAllChatCharacters();
+  const chatCharacters = Object.fromEntries(
+    Object.entries(rawChatChars)
+      .map(([charShop, bindings]) => [charShop, canonicalizeChatCharacters(charShop, bindings)] as const)
+      .filter(([, bindings]) => Object.keys(bindings).length > 0),
+  );
   const snap = buildResume(
     {
       bot: st.selectedBot,
@@ -279,6 +287,7 @@ export function snapshot(
       // the drafts above are the open workspace's, and the other workspaces keep theirs apart (item 361)
       shop,
       others,
+      ...(Object.keys(chatCharacters).length ? { chatCharacters } : {}),
       sessions: list.map((r) => savedSessionOf(r, ss)),
       messages: (id) => {
         const key = ss.chatKey(id);
@@ -371,7 +380,7 @@ export function saveResumeNow(): void {
 /** `snap` with none of its draft parts: no drafts, no marks, no unsent files' words, no other workspace's boxes. The workspace it names
  *  stays, as it holds no words and says only which workspace was open. */
 function withoutDrafts<T extends ResumeSnap>(snap: T): T {
-  const { leftOut: _l, unsent: _u, others: _o, ...rest } = snap;
+  const { leftOut: _l, unsent: _u, others: _o, chatCharacters: _c, ...rest } = snap;
   return { ...rest, drafts: {} } as T;
 }
 
@@ -380,6 +389,7 @@ function withoutDrafts<T extends ResumeSnap>(snap: T): T {
  *  the page is live too, and a live page then writes a whole new snapshot, so a quit in the next moment brings none of them back. Every other
  *  field of the stored copy is left as it was: the sessions, the view, and the marker of a machine update. */
 export function forgetResumeDrafts(): void {
+  clearChatCharacters();
   if (previous) previous = withoutDrafts(previous);
   let stored: unknown = null;
   try {
@@ -471,6 +481,7 @@ function restoreFrom(snap: ResumeSnap | null): void {
   if (previous) {
     // the workspace that was open, and what the others keep, come back with them: the list that says which workspace is open is read later
     loadDrafts(previous.drafts, previous.leftOut, previous.unsent, { shop: previous.shop, others: previous.others });
+    if (previous.chatCharacters) loadAllChatCharacters(previous.chatCharacters);
     // A remote restart restores each running row as paused; no agent, terminal or folder chat starts by itself.
     try { manual = localStorage.getItem(MACHINE_UPDATE_HOLD) === "1"; } catch { manual = true; }
     if (listUnknown) getSessions().restore(previous.sessions, manual, previous.at, false);
@@ -489,6 +500,7 @@ function restoreFrom(snap: ResumeSnap | null): void {
     getSessions().subscribe(schedule);
     onDraftChange(schedule);
     onDurableThreadChange(schedule);
+    onChatCharacterChange(schedule);
     window.addEventListener("beforeunload", saveResumeNow);
     window.addEventListener("pagehide", saveResumeNow);
     const written = writeSnapshot();

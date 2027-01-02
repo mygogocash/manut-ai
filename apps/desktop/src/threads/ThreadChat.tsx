@@ -118,7 +118,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
         {/* Bypass on in this thread (item 356), as its main chat's header marks it */}
         <BuddySkipMark box={box} />
         <WorkspaceModeBadge />
-        {bot.is_default && talks && <CharacterPill />}
+        {bot.is_default && talks && <CharacterPill chatKey={key} />}
         {/* only the team's work keeps its kind pill now that Recents holds chats alone (item 383c4d) */}
         {row && kindLabel && (
           <span className="th-head-kind" data-testid="thread-kind" data-kind={row.kind}>
