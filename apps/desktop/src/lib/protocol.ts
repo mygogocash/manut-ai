@@ -160,6 +160,41 @@ export interface SentGiven {
   cost_satang?: number;
 }
 
+/** Why a remaining part from a multi-job chat message was not started yet (item 383k). */
+export type RemainingJobStatus =
+  | "waiting"
+  | "member_paused"
+  | "member_off"
+  | "never"
+  | "customer_not_found"
+  | "customer_ambiguous";
+
+/** One remaining part from a message that asked for several jobs (item 383k). */
+export interface RemainingJobItem {
+  kind: string;
+  member: string;
+  to?: string;
+  status: RemainingJobStatus;
+}
+
+/** Explicit single-part follow-up passed on `chat.send` when the owner clicks Start on one remaining job (item 383k). */
+export interface OnlyJobParam {
+  kind: string;
+  to?: string;
+}
+
+/** Returned by `chat.send` alongside `given` (or alone when zero parts could run) for multi-job messages (item 383k). */
+export interface SentRemainingJobs {
+  shop: string;
+  started: { kind: string; member: string } | null;
+  words: string;
+  items: RemainingJobItem[];
+  thread?: string;
+  with_before?: true;
+  before_task_id?: string;
+  cost_satang?: number;
+}
+
 export interface MsgJob {
   id: string;
   draft: boolean;
@@ -485,8 +520,8 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
    *  and only for a runtime that has `chatJobs`: never on a message an app's button writes, an answer asked for again, or another chat's
    *  words. `given`: a member has the work, and no answer in words follows, so no turn starts. */
   "chat.send": {
-    params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[]; may_give?: true };
-    result: { input_id: string; given?: SentGiven };
+    params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[]; may_give?: true; only_job?: OnlyJobParam; with_before?: true; before_task_id?: string };
+    result: { input_id: string; given?: SentGiven; remaining_jobs?: SentRemainingJobs };
   };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Steer the main chat's running turn (Hermes' `session.steer`): `queued` = taken, `rejected` = not (no turn runs,

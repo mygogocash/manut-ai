@@ -14,6 +14,7 @@
 // - The words of a press whose end is not known are held in memory with its id for as long as the API keeps how it ended, so sending them
 //   again asks about the same press. Nothing is kept on disk, and a sign-out forgets it all (`forget`).
 import { isObj } from "../../lib/guards";
+import type { OnlyJobParam, RemainingJobItem, RemainingJobStatus } from "../../lib/protocol";
 import type { ShopAnswer } from "./shops";
 
 export const CHAT_JOBS_PATH = "/v1/chat/jobs";
@@ -22,6 +23,17 @@ export const CHAT_JOBS_PATH = "/v1/chat/jobs";
 export const API_ID = /^[A-Za-z0-9._-]{1,64}$/;
 /** A name the API gives a kind of work or a member of the team, as its own store checks one. */
 const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const MAX_REMAINING_JOBS = 4;
+const MAX_TO_CHARS = 64;
+const LETTER = /[\p{L}\p{N}]/u;
+const REMAINING_STATUSES = new Set<RemainingJobStatus>([
+  "waiting",
+  "member_paused",
+  "member_off",
+  "never",
+  "customer_not_found",
+  "customer_ambiguous",
+]);
 
 /** The longest request the route takes, once trimmed. Longer words are a message like any other. */
 export const MAX_REQUEST_CHARS = 500;
@@ -60,6 +72,16 @@ type Given = {
   notKept: string | null;
   /** the whole answer, which has the chat as a message's answer does */
   json: unknown;
+  /** remaining parts from a multi-job message (item 383k), if any */
+  remaining?: RemainingJobItem[];
+  withBefore?: true;
+  costSatang?: number;
+};
+/** Multiple jobs were asked in one message and none could start right now (item 383k); each part names why. */
+type SeveralBlocked = {
+  kind: "several_blocked";
+  remaining: RemainingJobItem[];
+  withBefore?: true;
   costSatang?: number;
 };
 /** The API would not start the job. Which it was is there but for the press of a workspace the app is not in any more. */
@@ -73,13 +95,20 @@ type Stopped = { kind: "stopped"; answer: Refused; unsent?: true };
  *  and `costSatang` what the reading cost, when it was paid for already, which no later answer says. */
 export type PressEnd =
   | Given
-  | { kind: "talk"; read: boolean; off?: true; costSatang?: number }
+  | SeveralBlocked
+  | { kind: "talk"; read: boolean; off?: true; unclear?: string; found?: number; costSatang?: number }
   | Held
   | Stopped
   | { kind: "unknown"; retry: boolean; away: boolean; costSatang?: number };
 
 /** What a press came to in the end. `press` names it for the message that follows, when its words were read (docs/pilot-api.md, `press`). */
-export type Asked = Given | { kind: "talk"; press: string | null; costSatang?: number } | Held | Stopped | { kind: "unknown" };
+export type Asked =
+  | Given
+  | (SeveralBlocked & { press: string })
+  | { kind: "talk"; press: string | null; unclear?: string; found?: number; costSatang?: number }
+  | Held
+  | Stopped
+  | { kind: "unknown" };
 
 /** How many characters `s` has as the API counts them: by code point, so Thai counts as any other and an emoji as one. */
 export function characters(s: string): number {
@@ -129,14 +158,83 @@ export function readPress(answer: ShopAnswer, again: boolean): PressEnd {
   }
 }
 
+/** Validates an explicit single-part follow-up (`onlyJob`, item 383k). */
+export function isOnlyJob(v: unknown): v is OnlyJobParam {
+  if (!isObj(v) || typeof v.kind !== "string" || !CODE.test(v.kind)) return false;
+  const keys = Object.keys(v);
+  if (keys.length === 1 && keys[0] === "kind") return true;
+  if (keys.length !== 2 || v.kind !== "reply" || typeof v.to !== "string") return false;
+  const to = v.to.trim();
+  return to !== "" && LETTER.test(to) && [...to].length <= MAX_TO_CHARS && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(to);
+}
+
+/** Decodes bounded remaining job parts from a multi-job response (item 383k); null on malformed input. */
+function decodeRemainingJobs(v: unknown): RemainingJobItem[] | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_REMAINING_JOBS) return null;
+  const out: RemainingJobItem[] = [];
+  const seen = new Set<string>();
+  for (const item of v) {
+    if (!isObj(item)) return null;
+    if (typeof item.kind !== "string" || !CODE.test(item.kind)) return null;
+    if (typeof item.member !== "string" || !CODE.test(item.member)) return null;
+    if (typeof item.status !== "string" || !REMAINING_STATUSES.has(item.status as RemainingJobStatus)) return null;
+    let to: string | undefined;
+    if (item.to !== undefined) {
+      if (item.kind !== "reply" || typeof item.to !== "string") return null;
+      const clean = item.to.trim();
+      if (!clean || !LETTER.test(clean) || [...clean].length > MAX_TO_CHARS || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(clean)) return null;
+      to = clean;
+    }
+    const key = `${item.kind}\0${to ? to.toLowerCase() : ""}`;
+    if (seen.has(key)) return null;
+    seen.add(key);
+    out.push({
+      kind: item.kind,
+      member: item.member,
+      ...(to !== undefined ? { to } : {}),
+      status: item.status as RemainingJobStatus,
+    });
+  }
+  return out.length > 0 ? out : null;
+}
+
 function readSuccess(json: unknown): PressEnd {
   if (isObj(json)) {
     const cost = costOf(json);
     const job = jobGiven(json.job);
     if (job && typeof json.taskId === "string" && API_ID.test(json.taskId)) {
-      return { kind: "given", job, taskId: json.taskId, notKept: typeof json.notKept === "string" ? json.notKept : null, json, ...cost };
+      const remaining = decodeRemainingJobs(json.remaining);
+      return {
+        kind: "given",
+        job,
+        taskId: json.taskId,
+        notKept: typeof json.notKept === "string" ? json.notKept : null,
+        json,
+        ...(remaining ? { remaining, ...(json.withBefore === true ? { withBefore: true as const } : {}) } : {}),
+        ...cost,
+      };
     }
-    if (json.job === undefined && typeof json.unclear === "string") return { kind: "talk", read: true, ...cost };
+    if (json.job === undefined && typeof json.unclear === "string") {
+      if (json.unclear === "several") {
+        const remaining = decodeRemainingJobs(json.remaining);
+        if (remaining && remaining.length >= 2) {
+          return {
+            kind: "several_blocked",
+            remaining,
+            ...(json.withBefore === true ? { withBefore: true as const } : {}),
+            ...cost,
+          };
+        }
+      }
+      const found =
+        typeof json.found === "number" && Number.isSafeInteger(json.found) && json.found >= 0 ? json.found : undefined;
+      return {
+        kind: "talk",
+        read: true,
+        ...(json.unclear === "customer" && found !== undefined ? { unclear: "customer", found } : {}),
+        ...cost,
+      };
+    }
   }
   // It worked, and this build cannot tell what it did. The same press would be answered the same.
   return { kind: "unknown", retry: false, away: false };
@@ -172,8 +270,11 @@ interface Press {
   costSatang?: number;
 }
 
-/** What names a press whose end is not known: its workspace and its words. */
-const keyOf = (shop: string, words: string): string => JSON.stringify([shop, words]);
+/** What names a press whose end is not known: its workspace, its words, and optionally an explicit follow-up part. */
+const keyOf = (shop: string, words: string, onlyJob?: OnlyJobParam): string =>
+  onlyJob === undefined
+    ? JSON.stringify([shop, words])
+    : JSON.stringify([shop, words, onlyJob.kind, onlyJob.to === undefined ? null : onlyJob.to.trim().toLowerCase()]);
 
 /** The presses of Send whose words are read as a request, one instance for each chat module. */
 export class ChatPresses {
@@ -185,15 +286,15 @@ export class ChatPresses {
   constructor(private readonly link: PressLink) {}
 
   /** The press of these words whose end is not known, for as long as the API keeps how it ended. */
-  private held(shop: string, words: string): Press | undefined {
-    const press = this.open.get(keyOf(shop, words));
+  private held(shop: string, words: string, onlyJob?: OnlyJobParam): Press | undefined {
+    const press = this.open.get(keyOf(shop, words, onlyJob));
     return press && this.link.now() - press.at < OPEN_MS ? press : undefined;
   }
 
   /** Whether the route would take these words, and is worth asking at `shop` now. Words whose press may have started a job are asked about
    *  even at a workspace that is left alone: they would go on as a message otherwise, beside the job they may have started. */
-  takes(shop: string, words: string): boolean {
-    if (this.held(shop, words)) return true;
+  takes(shop: string, words: string, onlyJob?: OnlyJobParam): boolean {
+    if (this.held(shop, words, onlyJob)) return true;
     const since = this.off.get(shop);
     return (since === undefined || this.link.now() - since >= OFF_MS) && characters(words) <= MAX_REQUEST_CHARS;
   }
@@ -207,11 +308,19 @@ export class ChatPresses {
   /** Asks about one press of Send with `words`, for the chat `thread` (null: a new one), until its end is known or nothing more can be learned.
    *  `look` is called after every answer and every wait: it throws when the press is nobody's any more, and says whether another delivery
    *  may go. Words whose press is still open are asked about under that press's id, whatever chat they are sent in now. */
-  async ask(p: { shop: string; words: string; thread: string | null; look: () => boolean }): Promise<Asked> {
-    const key = keyOf(p.shop, p.words);
-    const was = this.held(p.shop, p.words);
+  async ask(p: { shop: string; words: string; thread: string | null; onlyJob?: OnlyJobParam; withBefore?: true; beforeTaskId?: string; look: () => boolean }): Promise<Asked> {
+    const key = keyOf(p.shop, p.words, p.onlyJob);
+    const was = this.held(p.shop, p.words, p.onlyJob);
     const press: Press = was ?? { id: crypto.randomUUID(), at: this.link.now() };
-    const body = { requestId: press.id, expectedShop: p.shop, words: p.words, ...(p.thread === null ? {} : { thread: p.thread }) };
+    const body = {
+      requestId: press.id,
+      expectedShop: p.shop,
+      words: p.words,
+      ...(p.thread === null ? {} : { thread: p.thread }),
+      ...(p.onlyJob === undefined ? {} : { onlyJob: p.onlyJob }),
+      ...(p.onlyJob !== undefined && p.withBefore === true ? { withBefore: true } : {}),
+      ...(p.onlyJob !== undefined && p.withBefore === true && p.beforeTaskId !== undefined ? { beforeTaskId: p.beforeTaskId } : {}),
+    };
     const deliver = async (again: boolean): Promise<PressEnd> => {
       const end = readPress(await this.link.write(p.shop, CHAT_JOBS_PATH, body), again);
       // Direct 401 on the first delivery provably started nothing (even though the 401 already triggered chat.forget()):
@@ -240,15 +349,22 @@ export class ChatPresses {
   }
 
   private async settle(p: { shop: string; look: () => boolean }, press: Press, end: Exclude<PressEnd, { kind: "unknown" }>, deliver: (again: boolean) => Promise<PressEnd>): Promise<Asked> {
-    if (end.kind !== "given" && end.kind !== "talk") return end;
+    if (end.kind !== "given" && end.kind !== "talk" && end.kind !== "several_blocked") return end;
     // An answer that says how a press ended has a cost only when its own delivery was paid for. One paid for before is told with it, once: two
     // chats may ask about one press at the same time.
     const costSatang = end.costSatang ?? press.costSatang;
     delete press.costSatang;
     const paid = costSatang === undefined ? {} : { costSatang };
     if (end.kind === "given") return this.keep({ ...end, ...paid }, p.look, deliver);
+    if (end.kind === "several_blocked") return { ...end, press: press.id, ...paid };
     if (end.off) this.off.set(p.shop, this.link.now());
-    return { kind: "talk", press: end.read ? press.id : null, ...paid };
+    return {
+      kind: "talk",
+      press: end.read ? press.id : null,
+      ...(end.unclear !== undefined ? { unclear: end.unclear } : {}),
+      ...(end.found !== undefined ? { found: end.found } : {}),
+      ...paid,
+    };
   }
 
   /** The job has started, whatever is said from here. When its chat could not be written the same press is sent a few times more, since the
@@ -260,8 +376,15 @@ export class ChatPresses {
       await this.link.wait(wait);
       if (!look()) break;
       const next = await deliver(true);
-      // only the first delivery was paid for, so only its answer says a cost
-      if (next.kind === "given") last = { ...next, ...(given.costSatang === undefined ? {} : { costSatang: given.costSatang }) };
+      // only the first delivery was paid for, so only its answer says a cost, and preserve first-answer remaining parts
+      if (next.kind === "given") {
+        last = {
+          ...next,
+          ...(given.remaining ? { remaining: given.remaining } : {}),
+          ...(given.withBefore ? { withBefore: given.withBefore } : {}),
+          ...(given.costSatang === undefined ? {} : { costSatang: given.costSatang }),
+        };
+      }
     }
     return last;
   }
