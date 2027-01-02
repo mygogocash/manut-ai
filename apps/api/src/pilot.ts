@@ -261,9 +261,10 @@ export async function isPriorReplyOpen(
       } | null;
       if (!body?.action || typeof body.standing?.state !== "string") return { ok: false, error: "reply_unavailable" };
       if (body.action.state === "proposed") {
-        // Invariant violation: request is already decided while action is still proposed -> fail closed.
-        if (body.standing.state === "decided") return { ok: false, error: "reply_unavailable" };
-        return { ok: true, open: body.standing.state === "open" };
+        if (body.standing.state === "open") return { ok: true, open: true };
+        if (body.standing.state === "expired" || body.standing.state === "superseded") return { ok: true, open: false };
+        // Any unexpected or inconsistent standing state (`decided`, `not_found`, unknown) fails closed.
+        return { ok: false, error: "reply_unavailable" };
       }
       return { ok: true, open: BLOCKING_REPLY_STATES.has(viewState(body.action, Date.now())) };
     }
