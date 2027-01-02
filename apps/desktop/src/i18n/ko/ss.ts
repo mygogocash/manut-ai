@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { ss as en } from "../en/ss";
 
 export const ss: Record<keyof typeof en, string> = {
@@ -161,7 +162,7 @@ export const ss: Record<keyof typeof en, string> = {
   // oh-my-pi in a folder whose own tools, plugins or .env variables would act as it starts (item 139b)
   "ss.ompProjectCode": "이 폴더에는 자체 코드나 변수({what})가 있어서, 시작하자마자 아무것도 묻기 전에 실행되거나 적용되기 때문에 {agent}를 시작하지 않았어요. 그것들을 쓰려면 이 폴더를 {agent}의 터미널 세션에서 여세요. 쓰지 않으려면 {what}을(를) 지운 뒤(.env라면 PI_ 또는 OMP_로 시작하는 줄만) 채팅을 다시 시작하세요.",
   "ss.projectFiles": "이 폴더에는 {agent}용 자체 설정({what})이 있어서, 아무것도 묻기 전에 프로그램을 실행하거나 도구를 쓸 수 있기 때문에 시작하지 않았어요. 그것들을 쓰려면 이 폴더를 {agent}의 터미널 세션에서 여세요(거기서는 직접 물어봐요). 쓰지 않으려면 필요한 것을 내 {agent} 설정으로 옮기고 {what}을(를) 지운 뒤 채팅을 다시 시작하세요.",
-  "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
-  "ss.plan": "Your {agent} plan",
+  "ss.shellReturn": "터미널에서 {key}를 눌러 새 셸을 시작하세요.",
+  "ss.plan": "내 {agent} 플랜",
   "ss.termCloseRefused": "터미널 프로그램을 닫지 못해 터미널 보기에 머물러요. 터미널에서 끝낸 뒤 채팅으로 돌아오세요.",
 };

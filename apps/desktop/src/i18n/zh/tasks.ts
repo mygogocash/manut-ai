@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { tasks as en } from "../en/tasks";
 
 export const tasks: Record<keyof typeof en, string> = {
@@ -95,10 +96,10 @@ export const tasks: Record<keyof typeof en, string> = {
   "tasks.chip.conflict": "⚠ 冲突",
   "tasks.chip.waiting": "等待 {age}",
   "tasks.scope.pulls": "拉取请求",
-  "tasks.lanes.agent": "Agent for these lanes",
-  "tasks.lanes.all": "Select all",
-  "tasks.lanes.select": "Select issue #{n}",
-  "tasks.lanes.start": "Start {n} lanes",
-  "tasks.lanes.counts": "{now} start now; {waiting} wait their turn.",
-  "tasks.lanes.emptyPrompt": "The issue template made an empty message. Edit it in Settings > Providers and try again.",
+  "tasks.lanes.agent": "用于这些泳道的智能体",
+  "tasks.lanes.all": "全选",
+  "tasks.lanes.select": "选择议题 #{n}",
+  "tasks.lanes.start": "启动 {n} 条泳道",
+  "tasks.lanes.counts": "{now} 条立即启动；{waiting} 条排队等待。",
+  "tasks.lanes.emptyPrompt": "议题模板生成了空消息。请在 设置 > 提供方 中编辑后重试。",
 };

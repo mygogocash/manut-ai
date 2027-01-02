@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { carry as en } from "../en/carry";
 
 export const carry: Record<keyof typeof en, string> = {
@@ -39,7 +40,7 @@ export const carry: Record<keyof typeof en, string> = {
   "carry.ctx.ask": "사람의 답을 기다리는 중: {v}",
   "carry.ctx.end": "채팅 \"{title}\"의 맥락 끝.",
   // a note on lines selected in a diff (item 146): where the lines are
-  "carry.at.old": "deleted lines, numbered as before the change",
-  "carry.at.mixed": "across deleted and added lines, numbered after the change",
-  "carry.at.line": "It names where the lines are: {place}",
+  "carry.at.old": "삭제된 줄 (변경 전 줄 번호)",
+  "carry.at.mixed": "삭제된 줄과 추가된 줄에 걸친 범위 (변경 후 줄 번호)",
+  "carry.at.line": "줄 위치: {place}",
 };

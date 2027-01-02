@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { wf as en } from "../en/wf";
 
 export const wf: Record<keyof typeof en, string> = {
@@ -57,7 +58,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.why.app_closed": "実行中にアプリが閉じられました。",
   "wf.why.resume_asked": "何かを行う前に確認を求めたステップの途中でアプリが閉じられたため、そのステップは再送信しませんでした。レーンを確認し、続けたい場合は、この実行の「Go on from the next step」を押してください。",
   "wf.why.resume_unsure": "ステップの途中でアプリが閉じられ、完了したかどうか分からないため、再送信しませんでした。レーンを確認してください。",
-  "wf.goOn": "Go on from the next step",
+  "wf.goOn": "次のステップから続行",
   "wf.resumed": "アプリの再起動後に続行",
   "wf.why.closed": "アプリが開いていませんでした。",
   "wf.why.asleep": "Mac がスリープしていたか、アプリが時計を確認できませんでした。",

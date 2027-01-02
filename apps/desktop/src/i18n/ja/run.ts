@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { run as en } from "../en/run";
 
 export const run: Record<keyof typeof en, string> = {
@@ -16,11 +17,11 @@ export const run: Record<keyof typeof en, string> = {
   "run.unnamed": "コマンド",
   "run.others": "ほかのプロジェクトで {n} 件が実行中",
   // Machine resources are read only while this panel shows (item 154).
-  "run.resources": "Machine resources",
+  "run.resources": "マシンリソース",
   "run.app": "Manut AI",
-  "run.terminal": "Terminal",
-  "run.lane": "Lane",
-  "run.usage": "CPU {cpu} · Memory {memory}",
-  "run.measuring": "Measuring",
-  "run.unavailable": "Unavailable",
+  "run.terminal": "ターミナル",
+  "run.lane": "レーン",
+  "run.usage": "CPU {cpu} · メモリ {memory}",
+  "run.measuring": "計測中",
+  "run.unavailable": "利用不可",
 };

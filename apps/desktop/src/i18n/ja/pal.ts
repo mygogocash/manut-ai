@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { pal as en } from "../en/pal";
 
 export const pal: Record<keyof typeof en, string> = {
@@ -21,18 +22,18 @@ export const pal: Record<keyof typeof en, string> = {
   "pal.retrySource": "もう一度試す: {source}",
   "pal.history": "履歴で「{q}」を検索",
   "pal.none": "見つかりません",
-  "pal.footOpen": "opens the marked row",
-  "pal.footClose": "closes",
-  "pal.footSearch": "opens this menu from any screen",
-  "pal.lanes": "Lanes",
-  "pal.laneActions": "Lane actions",
-  "pal.switcher": "Switch lanes",
-  "pal.bucket.needs": "Needs you",
-  "pal.bucket.unseen": "Not opened yet",
-  "pal.bucket.working": "Working",
-  "pal.bucket.recent": "Recent",
-  "pal.switchHelp": "Press again to move, Shift to go back. Release the modifier to open. Esc cancels.",
-  "pal.switchKeysHelp": "Arrows to move, Enter to open. Esc cancels.",
+  "pal.footOpen": "選択中の行を開く",
+  "pal.footClose": "閉じる",
+  "pal.footSearch": "どの画面からでもこのメニューを開く",
+  "pal.lanes": "レーン",
+  "pal.laneActions": "レーンの操作",
+  "pal.switcher": "レーンを切り替え",
+  "pal.bucket.needs": "対応が必要",
+  "pal.bucket.unseen": "未確認",
+  "pal.bucket.working": "作業中",
+  "pal.bucket.recent": "最近",
+  "pal.switchHelp": "もう一度押すと次へ、Shift で戻ります。修飾キーを離すと開きます。Esc でキャンセルします。",
+  "pal.switchKeysHelp": "矢印キーで移動、Enter で開きます。Esc でキャンセルします。",
   // ⌘K as the sidebar's Search (item 323, chat.md "Search everything"): the newest chats before anything is typed, the members
   // found by name, how many results a screen reader hears, and the way forward when nothing matches
   "pal.recent": "最近",

@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { imp as en } from "../en/imp";
 
 export const imp: Record<keyof typeof en, string> = {
@@ -20,8 +21,8 @@ export const imp: Record<keyof typeof en, string> = {
   "imp.skipped": "已跳过：{list}。",
   "imp.skip.gone1": "1 个已不在这台 Mac 上的文件夹",
   "imp.skip.goneN": "{n} 个已不在这台 Mac 上的文件夹",
-  "imp.skip.compressed1": "1 compressed Codex conversation that could not be unpacked",
-  "imp.skip.compressedN": "{n} compressed Codex conversations that could not be unpacked",
+  "imp.skip.compressed1": "1 条无法解压的已压缩 Codex 记录",
+  "imp.skip.compressedN": "{n} 条无法解压的已压缩 Codex 记录",
   "imp.skip.unreadable1": "1 个无法读取的文件",
   "imp.skip.unreadableN": "{n} 个无法读取的文件",
   "imp.skip.over1": "1 个未查看的较早对话",

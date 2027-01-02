@@ -72,6 +72,7 @@ import {
   BOT_SEED,
   CLARIFY_SEED,
   COMMAND_SEED,
+  GIVEN_DEMO_SEED,
   HISTORY_SEED,
   INTERVIEW_SEED,
   JOB_SEED,
@@ -221,9 +222,11 @@ const STANDING_CODE = { decided: "already_decided", superseded: "superseded", ex
 /** What an ask of Buddy's agent offers: yes this once, or no. approval-core has no standing yes, so neither does the card,
  *  and everything the agent does that acts asks again each time. */
 const AGENT_CHOICES: readonly ("once" | "deny")[] = ["once", "deny"];
-/** The demo's scripted turns, by their first word: the sample shop's asks, which stay as they were. Any other message to
+/** The demo's scripted turns, by their first word: the sample studio's asks and `/give`, which stay as they were. Any other message to
  *  Buddy goes to the agent, the person's own skills (`/name`) included. */
-const DEMO_COMMANDS = ["/approve", "/clarify", "/interview", "/delegate", "/shops"] as const;
+const DEMO_COMMANDS = ["/approve", "/clarify", "/interview", "/delegate", "/shops", "/give"] as const;
+const MAX_GIVEN_DEMO_JOBS = 40;
+const MAX_GIVEN_DEMO_TEXT = 200;
 const UNSUPPORTED = "The demo runtime does not do this yet.";
 const PAUSED = "The team is paused. Resume everyone first.";
 
@@ -376,6 +379,8 @@ export class MockHost {
   /** Mission Control: the staged jobs and activity log (times counted from the start), and Pause everyone. `stopped`
    *  is the jobs that were running when it began, which stay "paused" until Resume everyone. */
   private jobs: Job[] = [];
+  /** Demo jobs created via `/give` in Practice (item 383n), bounded by `MAX_GIVEN_DEMO_JOBS`. */
+  private givenDemoJobs = new Set<string>();
   private activity: ActivityEvent[] = [];
   private paused: { since: number; stopped: string[] } | null = null;
   /** The members the owner paused one at a time (the redesign's "Pause or remove one member"), each held exactly as Pause
@@ -525,6 +530,7 @@ export class MockHost {
     this.seq = 0;
     this.paused = null;
     this.pausedAlone = new Map();
+    this.givenDemoJobs.clear();
     this.jobs = JOB_SEED.map((j) => {
       const steps = j.steps.map(([stage, ago]) => ({ stage, at: boot - ago }));
       const last = steps[steps.length - 1];
@@ -811,9 +817,150 @@ export class MockHost {
       if (rest.length) {
         job.plannedSteps = rest;
         this.armPlanned(id, gen);
-      } else delete job.plannedSteps;
+      } else {
+        delete job.plannedSteps;
+        if (this.givenDemoJobs.has(job.id)) this.finishGivenDemoJob(id, gen);
+      }
     }, PLANNED_STEP_MS * this.pace);
     this.late.add(h);
+  }
+
+  /** Completes a `/give` demo job in `drafted` once its final planned step runs (item 383n). */
+  private finishGivenDemoJob(id: string, gen: number): void {
+    const h = setTimeout(() => {
+      this.late.delete(h);
+      if (gen !== this.planGen) return;
+      const job = this.jobs.find((j) => j.id === id);
+      if (!job || job.stage !== "working") return;
+      if (this.heldSince(job) !== null) {
+        this.finishGivenDemoJob(id, gen);
+        return;
+      }
+      const running = job.trace.at(-1);
+      if (running?.result === "running") running.result = "pass";
+      const at = this.now();
+      job.tookSeconds = Math.max(1, Math.round(at - (job.steps[0]?.at ?? at)));
+      this.moveJob(job, "drafted", at);
+    }, PLANNED_STEP_MS * this.pace);
+    this.late.add(h);
+  }
+
+  /** Parses `/give [reply|post|books|nam|pim|ton] [optional goal]` and creates a bounded simulated job + given-work line (item 383n). */
+  private giveDemoJob(
+    key: string,
+    chatId: string,
+    text: string,
+    shop: string,
+    folder: Folder | null,
+    inputId: string,
+  ): { input_id: string; given: { line: Msg } } {
+    const rawArgs = text.slice("/give".length).trim();
+    const firstWord = rawArgs.split(/\s+/, 1)[0]?.toLowerCase() ?? "";
+    const lower = rawArgs.toLowerCase();
+    let bucket: keyof typeof GIVEN_DEMO_SEED = "reply";
+    let stripFirst = false;
+    if (firstWord === "post" || firstWord === "pim") {
+      bucket = "post";
+      stripFirst = true;
+    } else if (firstWord === "books" || firstWord === "ton") {
+      bucket = "books";
+      stripFirst = true;
+    } else if (firstWord === "reply" || firstWord === "nam") {
+      bucket = "reply";
+      stripFirst = true;
+    } else if (/\b(post|caption|instagram|facebook)\b/.test(lower)) {
+      bucket = "post";
+    } else if (/\b(books|invoice|invoices|summary|receipt)\b/.test(lower)) {
+      bucket = "books";
+    }
+    const template = GIVEN_DEMO_SEED[bucket];
+    const member = template.member;
+    if (!Object.hasOwn(this.bots, member)) throw new OpError("member_off", t("job.redo.memberOff"));
+    if (this.paused) throw new OpError("paused", t("rt.chat.askTeamPaused"));
+    if (this.pausedAlone.has(member)) {
+      throw new OpError("paused", t("rt.chat.askMemberPaused", { who: this.bots[member]?.display_name ?? member }));
+    }
+    const powerId = Object.hasOwn(STAGED_ASK_POWER, member) ? STAGED_ASK_POWER[member] : undefined;
+    if (powerId && this.neverNow({ bot: member, id: powerId, shop, gen: 0 })) {
+      throw new OpError("power_never", this.neverLine(powerId));
+    }
+
+    const customBody = (stripFirst ? rawArgs.slice(firstWord.length).trim() : rawArgs).trim();
+    const maskedGoal = customBody ? maskSecrets(customBody).slice(0, MAX_GIVEN_DEMO_TEXT).trim() : "";
+    const title = maskedGoal ? firstWords(maskedGoal) : template.title;
+    const goal = maskedGoal || template.goal;
+
+    this.trimGivenDemoJobs();
+
+    const at = this.now();
+    const jobId = this.nextId("demo-job");
+    const job: Job = {
+      id: jobId,
+      title,
+      bot: member,
+      stage: "working",
+      at,
+      rev: 1,
+      goal,
+      again: null,
+      steps: [{ stage: "working", at }],
+      summary: template.summary,
+      recipients: [],
+      costSatang: 0,
+      tookSeconds: null,
+      trace: [{ tool: "practice.start", found: template.firstFound, ms: 0, costSatang: null, tokens: null, result: "running" }],
+      draft: template.draft,
+      plannedSteps: [...template.planned],
+    };
+    this.jobs.push(job);
+    this.givenDemoJobs.add(jobId);
+    this.armPlanned(jobId, this.planGen);
+    this.broadcast({ event: "bots.update", bot: member });
+
+    const line: Msg = {
+      id: this.nextId("given"),
+      role: "assistant",
+      text: "",
+      ts: at,
+      job: { id: jobId, draft: false },
+      given: { kind: template.kind, member },
+    };
+    this.buddyWrote = true;
+    this.localChats.pushEphemeral(chatId, { id: makeEntryId("u"), role: "user", text, ts: at });
+    this.localChats.pushEphemeral(chatId, line);
+    if (folder && folder.thread && !folder.title) {
+      folder.title = title;
+      const session = splitKey(key)[1]!;
+      this.soon(() => this.broadcast({ event: "session.title", bot: "buddy", session, title }));
+    }
+    return { input_id: inputId, given: { line } };
+  }
+
+  /** Keeps Practice `/give` demo jobs (including restarts) bounded by `MAX_GIVEN_DEMO_JOBS`, preferring non-working jobs first. */
+  private trimGivenDemoJobs(keepId?: string): void {
+    while (this.givenDemoJobs.size >= MAX_GIVEN_DEMO_JOBS) {
+      let evictId: string | undefined;
+      for (const candidateId of this.givenDemoJobs) {
+        if (candidateId === keepId) continue;
+        const candidate = this.jobs.find((j) => j.id === candidateId);
+        if (!candidate || candidate.stage !== "working") {
+          evictId = candidateId;
+          break;
+        }
+      }
+      if (!evictId) {
+        for (const candidateId of this.givenDemoJobs) {
+          if (candidateId !== keepId) {
+            evictId = candidateId;
+            break;
+          }
+        }
+      }
+      if (!evictId) break;
+      this.givenDemoJobs.delete(evictId);
+      const idx = this.jobs.findIndex((j) => j.id === evictId);
+      if (idx >= 0) this.jobs.splice(idx, 1);
+    }
   }
 
   /** When a job was held, if it was: by Pause everyone, or by its member's own pause. */
@@ -1193,12 +1340,17 @@ export class MockHost {
         trace: [],
       };
       delete run.plannedSteps;
+      delete run.unsent;
+      const isGivenDemo = this.givenDemoJobs.has(job.id);
+      if (isGivenDemo) this.trimGivenDemoJobs(job.id);
       this.jobs.push(run);
+      if (isGivenDemo) this.givenDemoJobs.add(run.id);
       shown = run.id;
       if (tool) this.askForJob(run, tool, "restart", at);
       else {
         run.trace.push({ tool: job.trace[0]?.tool ?? "start", found: t("job.practice.again"), ms: 0, costSatang: null, tokens: null, result: "running" });
         this.moveJob(run, "working", at);
+        if (isGivenDemo) this.finishGivenDemoJob(run.id, this.planGen);
       }
     }
     this.nextDone.set(press, shown);
@@ -2281,6 +2433,17 @@ export class MockHost {
         const shopAtSend = this.shop;
         const sendGen = this.hostGen;
         const sendThreadGen = this.threadGen.get(key) ?? 0;
+        const isGive = text === "/give" || /^\/give\s/.test(text);
+        if (isGive) {
+          return this.runBuddySend(key, async () => {
+            if (isDeleteAllLocalChatsInProgress()) throw new OpError("busy", t("lchat.deleting"));
+            if (!this.isBuddyTurnCurrent(key, sendGen, sendThreadGen)) throw new OpError("cancelled", t("lchat.deleting"));
+            if (this.shop !== shopAtSend) throw new OpError("shop_moved", t("team.shopMoved"));
+            const folder = p.session !== undefined ? this.needFolder(p.session, b.name) : null;
+            if (this.turns[key]) throw new OpError("busy", "a turn is running");
+            return this.giveDemoJob(key, chatId, text, shopAtSend, folder, input_id);
+          });
+        }
         await this.runBuddySend(key, async () => {
           if (isDeleteAllLocalChatsInProgress()) {
             throw new OpError("busy", t("lchat.deleting"));
@@ -2801,7 +2964,7 @@ export class MockHost {
     // skills run by name, as any other slash command goes to the agent)
     "commands.list": (p) => {
       const b = this.needBot(p);
-      const demo = COMMAND_SEED.map((x) => ({ ...x }));
+      const demo = COMMAND_SEED.filter((x) => b.name === "buddy" || x.name !== "give").map((x) => ({ ...x }));
       if (b.name !== "buddy") return { commands: demo };
       const own = this.mind.commands().filter((c) => !(DEMO_COMMANDS as readonly string[]).includes(`/${c.name}`));
       return { commands: [...demo, ...own] };
@@ -2890,7 +3053,16 @@ export class MockHost {
     "jobs.list": () => ({
       jobs: this.jobs
         .map((j) => this.jobView(j))
-        .map(({ id, title, bot, stage, at, rev, tookSeconds }) => ({ id, title, bot, stage, at, ...(rev !== undefined ? { rev } : {}), ...(tookSeconds !== null ? { tookSeconds } : {}) }))
+        .map(({ id, title, bot, stage, at, rev, tookSeconds, unsent }) => ({
+          id,
+          title,
+          bot,
+          stage,
+          at,
+          ...(rev !== undefined ? { rev } : {}),
+          ...(tookSeconds !== null ? { tookSeconds } : {}),
+          ...(unsent ? { unsent: true as const } : {}),
+        }))
         .sort((x, y) => y.at - x.at),
     }),
     "jobs.get": (p) => {
@@ -2949,6 +3121,7 @@ export class MockHost {
       if (job.stage !== "working" || this.heldSince(job) !== null) return { job: id, already: true };
       const at = this.now();
       delete job.plannedSteps;
+      if (this.givenDemoJobs.has(job.id)) job.unsent = true;
       job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
       this.moveJob(job, "cancelled", at);
       return { job: id, already: false };

@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { rm as en } from "../en/rm";
 
 export const rm: Record<keyof typeof en, string> = {
@@ -13,8 +14,8 @@ export const rm: Record<keyof typeof en, string> = {
   "rm.state.noOrigin": "先に、設定の開発者でこのアプリをワークスペースに接続してください。",
   "rm.state.noKeychain": "この Mac のキーチェーンに鍵を保管できないため、何もオンにしていません。",
   // item 274b: the webhook-only link, shown here so it can be turned off from Sharing and access too
-  "rm.hooks.on": "This Mac's link to the server is on for webhooks only. No phone can reach this Mac over it.",
-  "rm.hooks.off": "Turn off",
+  "rm.hooks.on": "この Mac とサーバーの接続は Webhook 専用でオンになっています。スマートフォンからは接続できません。",
+  "rm.hooks.off": "オフにする",
   "rm.connected": "{name} が接続しています。",
   "rm.connectedMany": "{n} 台のスマートフォンが接続しています。",
   "rm.consent.title": "スマートフォンからこの Mac に接続しますか？",
@@ -53,27 +54,27 @@ export const rm: Record<keyof typeof en, string> = {
   "rm.pairedAt": "{paired} にペアリング",
   "rm.pairedSeen": "{paired} にペアリング、最後の接続 {seen}",
   "rm.unpair": "ペアリングを解除",
-  // item 78f-2b: the Tailscale road under the main switch; English first (the owner, 27 Nov 2026), the same English in every language until translated
-  "rm.ts.title": "Reach it over Tailscale too",
-  "rm.ts.off": "Off. Phones on your tailnet would reach this Mac at {name}, without the relay.",
-  "rm.ts.starting": "Starting: Tailscale is serving this Mac's door.",
-  "rm.ts.on": "On. Phones on your tailnet reach this Mac at {name}, port {port}.",
-  "rm.ts.failed": "It did not start: {why}",
-  "rm.ts.consent.title": "Reach this Mac over Tailscale",
-  "rm.ts.consent.serve": "Manut AI adds one entry to your Tailscale's serve settings, on port 47100 under {name}, and removes it when you turn this off. Your other serve entries are not touched.",
-  "rm.ts.consent.who": "Any device on your tailnet can reach the door, and only a paired phone gets in. Pairing, the encryption and Face ID for each Allow are the same as on the relay.",
-  "rm.ts.consent.tls": "Tailscale holds the certificate for this Mac's name and ends the connection's TLS; what crosses it is still sealed end to end, so Tailscale cannot read it.",
-  "rm.ts.consent.public": "Turning on HTTPS for your tailnet published this Mac's name in public certificate logs.",
-  "rm.ts.consent.accept": "Turn on",
-  "rm.ts.consent.decline": "Not now",
-  // item 78d: a phone that turned on "Tell me when my Mac needs me"; English first (the owner, 27 Nov 2026), the same English in every language until translated
-  "rm.pushOn": "{line}. It gets a notification when this Mac needs you.",
-  // item 108b: what each paired phone may do from afar; English first (the owner, 27 Nov 2026), the same English in every language until translated
-  "rm.level": "What {name} can do",
+  // item 78f-2b: the Tailscale road under the main switch (AI-translated, item 383p; not yet read by a native speaker)
+  "rm.ts.title": "Tailscale 経由でも接続する",
+  "rm.ts.off": "オフ。あなたの tailnet 上のスマートフォンは、リレーを経由せず {name} でこの Mac に接続できます。",
+  "rm.ts.starting": "開始しています: Tailscale がこの Mac の接続口を準備しています。",
+  "rm.ts.on": "オン。あなたの tailnet 上のスマートフォンは {name} のポート {port} でこの Mac に接続します。",
+  "rm.ts.failed": "開始できませんでした: {why}",
+  "rm.ts.consent.title": "Tailscale 経由でこの Mac に接続する",
+  "rm.ts.consent.serve": "Manut AI は Tailscale の serve 設定に {name} のポート 47100 の項目を 1 つ追加し、オフにすると削除します。他の serve 設定には触れません。",
+  "rm.ts.consent.who": "tailnet 上のどのデバイスも接続口に届きますが、中に入れるのはペアリング済みのスマートフォンだけです。ペアリング、暗号化、許可ごとの Face ID はリレーと同じです。",
+  "rm.ts.consent.tls": "Tailscale はこの Mac 名の証明書を保持し接続の TLS を終端しますが、その中を流れる通信はエンドツーエンドで暗号化されたままなので Tailscale には読めません。",
+  "rm.ts.consent.public": "tailnet で HTTPS をオンにすると、この Mac の名前が公開証明書ログに記録されます。",
+  "rm.ts.consent.accept": "オンにする",
+  "rm.ts.consent.decline": "今はしない",
+  // item 78d: a phone that turned on "Tell me when my Mac needs me" (AI-translated, item 383p; not yet read by a native speaker)
+  "rm.pushOn": "{line}。この Mac が対応を必要とするときに通知を受け取ります。",
+  // item 108b: what each paired phone may do from afar (AI-translated, item 383p; not yet read by a native speaker)
+  "rm.level": "{name} ができること",
   "rm.level.watch": "Watch",
   "rm.level.answer": "Answer",
   "rm.level.work": "Work",
-  "rm.levels": "Watch: the phone sees your chats and their asks, can say No and can stop a turn. Answer: it can also allow once and answer questions, each with Face ID or its passcode. Work: it can also start lanes in Ask mode and send messages, after its passkey. A change applies to the phone's next request.",
-  "rm.work.machine": "This Mac",
-  "rm.work.notStarted": "This connection no longer permits starting the lane. Start it again from this Mac.",
+  "rm.levels": "Watch: チャットと確認リクエストを閲覧し、「いいえ」や停止ができます。Answer: さらに Face ID またはパスコードで 1 回許可や質問への回答ができます。Work: さらにパスキー確認後に Ask モードでレーンを開始しメッセージを送信できます。変更は次のリクエストから反映されます。",
+  "rm.work.machine": "この Mac",
+  "rm.work.notStarted": "この接続ではレーンを開始できなくなりました。この Mac からもう一度開始してください。",
 };

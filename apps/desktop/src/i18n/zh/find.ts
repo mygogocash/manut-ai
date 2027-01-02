@@ -1,8 +1,9 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { find as en } from "../en/find";
 
 export const find: Record<keyof typeof en, string> = {
   "find.label": "在终端中查找",
-  "find.chatLabel": "Find in this chat",
+  "find.chatLabel": "在此聊天中查找",
   "find.placeholder": "查找",
   "find.count": "{n} / {total}",
   "find.countMore": "{n} / {total}+",

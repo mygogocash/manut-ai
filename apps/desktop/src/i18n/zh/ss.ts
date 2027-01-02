@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { ss as en } from "../en/ss";
 
 export const ss: Record<keyof typeof en, string> = {
@@ -161,7 +162,7 @@ export const ss: Record<keyof typeof en, string> = {
   // oh-my-pi in a folder whose own tools, plugins or .env variables would act as it starts (item 139b)
   "ss.ompProjectCode": "这个文件夹里有它自己的代码或变量（{what}），它们会在一启动、还没有询问你之前就运行或生效，因此没有启动 {agent}。要使用它们，请在 {agent} 的终端会话中打开这个文件夹；否则请删除 {what}（如果是 .env，只删除以 PI_ 或 OMP_ 开头的行），然后重新开始聊天。",
   "ss.projectFiles": "这个文件夹里有 {agent} 自己的设置（{what}），它们可能在还没有询问你之前就运行程序或让工具运行，因此没有启动。要使用它们，请在 {agent} 的终端会话中打开这个文件夹（在那里它会自己询问）；否则请把需要的内容移到你自己的 {agent} 设置中，删除 {what}，然后重新开始聊天。",
-  "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
-  "ss.plan": "Your {agent} plan",
+  "ss.shellReturn": "在终端中按 {key} 启动新的 shell。",
+  "ss.plan": "你的 {agent} 方案",
   "ss.termCloseRefused": "无法关闭终端里的程序，所以仍停留在终端视图。请先在终端里结束它，再回到聊天。",
 };

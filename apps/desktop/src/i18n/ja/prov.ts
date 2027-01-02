@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { prov as en } from "../en/prov";
 
 export const prov: Record<keyof typeof en, string> = {
@@ -73,8 +74,8 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.varKeep": "{what} の保存済みの値がありません。もう一度入力してください。",
   "prov.why.varNone": "{agent} には環境変数を渡せません。",
   "prov.why.file": "Manut AI はプロバイダーのファイルを読めなかったため、そのままにしました。",
-  "prov.issueTemplate.title": "Issue prompt template",
-  "prov.issueTemplate.hint": "Used for Start in thread and Start lanes. Slots: {title}, {number}, {link}, {body}. Saved for this agent on this Mac. The result is masked before it is sent.",
-  "prov.issueTemplate.reset": "Use default template",
-  "prov.issueTemplate.failed": "The template could not be saved on this Mac. Try again.",
+  "prov.issueTemplate.title": "Issue プロンプトテンプレート",
+  "prov.issueTemplate.hint": "「チャットで開始」と「レーンを開始」で使われます。スロット: {title}, {number}, {link}, {body}。この Mac 上のこのエージェント用に保存されます。送信前に機密情報はマスクされます。",
+  "prov.issueTemplate.reset": "既定のテンプレートを使う",
+  "prov.issueTemplate.failed": "この Mac にテンプレートを保存できませんでした。もう一度お試しください。",
 };

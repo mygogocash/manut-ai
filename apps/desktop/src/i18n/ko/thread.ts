@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { thread as en } from "../en/thread";
 
 export const thread: Record<keyof typeof en, string> = {
@@ -41,7 +42,7 @@ export const thread: Record<keyof typeof en, string> = {
   "thread.newWith": "{name}와 새 채팅",
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "채팅",
-  "thread.kind.task": "Team's work",
+  "thread.kind.task": "팀 작업",
   // the overlapping faces in a chat's header (item 383c4d)
   "thread.inChat": "이 채팅에 있는 멤버",
   "thread.openMain": "{name}의 메인 채팅 열기",

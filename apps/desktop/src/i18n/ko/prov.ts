@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { prov as en } from "../en/prov";
 
 export const prov: Record<keyof typeof en, string> = {
@@ -73,8 +74,8 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.varKeep": "{what}의 저장된 값이 없어요. 다시 입력해 주세요.",
   "prov.why.varNone": "{agent}에는 환경 변수를 줄 수 없어요.",
   "prov.why.file": "Manut AI가 프로바이더 파일을 읽지 못해 그대로 두었어요.",
-  "prov.issueTemplate.title": "Issue prompt template",
-  "prov.issueTemplate.hint": "Used for Start in thread and Start lanes. Slots: {title}, {number}, {link}, {body}. Saved for this agent on this Mac. The result is masked before it is sent.",
-  "prov.issueTemplate.reset": "Use default template",
-  "prov.issueTemplate.failed": "The template could not be saved on this Mac. Try again.",
+  "prov.issueTemplate.title": "이슈 프롬프트 템플릿",
+  "prov.issueTemplate.hint": "스레드에서 시작과 레인 시작에 사용됩니다. 슬롯: {title}, {number}, {link}, {body}. 이 Mac의 해당 에이전트용으로 저장되며 전송 전에 민감한 내용이 가려집니다.",
+  "prov.issueTemplate.reset": "기본 템플릿 사용",
+  "prov.issueTemplate.failed": "이 Mac에 템플릿을 저장할 수 없습니다. 다시 시도해 주세요.",
 };

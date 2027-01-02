@@ -76,7 +76,42 @@ export const COMMAND_SEED: readonly SlashCommand[] = [
   { name: "interview", description: "The team asks several questions at once", hint: "", kind: "command", prefix: "/" },
   { name: "delegate", description: "Two helpers work side by side", hint: "", kind: "command", prefix: "/" },
   { name: "shops", description: "Requests from both of your workspaces wait in Needs you", hint: "", kind: "command", prefix: "/" },
+  { name: "give", description: "Manut hands a job to a team member in this chat", hint: "", kind: "command", prefix: "/" },
 ];
+
+/** Staged demo templates for `/give` in Practice (item 383n): clearly simulated, zero real external sends. */
+export const GIVEN_DEMO_SEED = {
+  reply: {
+    kind: "reply" as const,
+    member: "nam" as const,
+    title: "Practice: draft client replies",
+    goal: "Draft friendly replies to clients who asked about project dates.",
+    firstFound: "2 waiting client messages found",
+    planned: ["Draft a short reply for each client", "Check tone and dates against studio notes"],
+    summary: "Practice: Nam prepared sample client replies. Nothing is sent without your approval.",
+    draft: "Hi! Your updated design files are scheduled for Friday morning. Let us know if you need any tweaks before then.",
+  },
+  post: {
+    kind: "post" as const,
+    member: "pim" as const,
+    title: "Practice: draft portfolio post",
+    goal: "Write a short launch post for the new portfolio showcase.",
+    firstFound: "recent studio projects gathered",
+    planned: ["Write a short caption in your studio voice", "Keep the draft ready for your review"],
+    summary: "Practice: Pim prepared a sample portfolio post draft. Nothing is published without your approval.",
+    draft: "Fresh studio work is live this week. Take a look at our latest brand and web projects, and message us to book next month.",
+  },
+  books: {
+    kind: "books" as const,
+    member: "ton" as const,
+    title: "Practice: invoice summary draft",
+    goal: "Prepare a summary of this week's studio invoices.",
+    firstFound: "weekly studio invoices collected",
+    planned: ["Total paid and pending invoices", "Format the summary for your review"],
+    summary: "Practice: Ton prepared a sample invoice summary. Nothing is shared or sent without your approval.",
+    draft: "Weekly studio summary (Practice): 4 invoices paid, 2 pending for Friday, 0 overdue.",
+  },
+} as const;
 
 /** How the scripted reply goes out, which the card says over the words (item 380b). */
 const HOW = "Reply to Mali by email";

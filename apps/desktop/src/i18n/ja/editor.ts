@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { editor as en } from "../en/editor";
 
 export const editor: Record<keyof typeof en, string> = {
@@ -5,12 +6,12 @@ export const editor: Record<keyof typeof en, string> = {
   "editor.openAny": "エディタで開く",
   "editor.openProject": "プロジェクトを {name} で開く",
   "editor.openSession": "このセッションのフォルダを {name} で開く",
-  "editor.project.title": "Editor for one project",
-  "editor.project.hint": "A project can open in an editor of its own. Where it says as all projects, it follows the choice above. Kept on this Mac only.",
-  "editor.project.pick": "Project",
-  "editor.project.none": "No projects yet: they come from your coding chats.",
-  "editor.project.asAll": "As all projects ({value})",
-  "editor.project.full": "This Mac could not keep that choice. It keeps the own editors of at most 100 projects, and its storage may be full or blocked.",
+  "editor.project.title": "プロジェクトごとのエディタ",
+  "editor.project.hint": "プロジェクトごとに別のエディタで開けます。「すべてのプロジェクトと同じ」を選ぶと、上の設定に従います。この Mac にのみ保存されます。",
+  "editor.project.pick": "プロジェクト",
+  "editor.project.none": "プロジェクトがまだありません。コーディングチャットを開くとここに並びます。",
+  "editor.project.asAll": "すべてのプロジェクトと同じ ({value})",
+  "editor.project.full": "この Mac に設定を保存できませんでした。個別エディタは最大 100 プロジェクトまで保存でき、ストレージが満杯かブロックされている可能性があります。",
   "editor.title": "エディタ",
   "editor.hint": "「エディタで開く」がフォルダを開くアプリです。自動では、このコンピュータで最初に見つかったものを次の順で使います: Visual Studio Code、Cursor、Windsurf、Zed、Xcode（Macのみ）。",
   "editor.auto": "自動",

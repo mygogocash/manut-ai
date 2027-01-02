@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { editor as en } from "../en/editor";
 
 export const editor: Record<keyof typeof en, string> = {
@@ -5,12 +6,12 @@ export const editor: Record<keyof typeof en, string> = {
   "editor.openAny": "편집기에서 열기",
   "editor.openProject": "프로젝트를 {name}에서 열기",
   "editor.openSession": "이 세션의 폴더를 {name}에서 열기",
-  "editor.project.title": "Editor for one project",
-  "editor.project.hint": "A project can open in an editor of its own. Where it says as all projects, it follows the choice above. Kept on this Mac only.",
-  "editor.project.pick": "Project",
-  "editor.project.none": "No projects yet: they come from your coding chats.",
-  "editor.project.asAll": "As all projects ({value})",
-  "editor.project.full": "This Mac could not keep that choice. It keeps the own editors of at most 100 projects, and its storage may be full or blocked.",
+  "editor.project.title": "프로젝트별 편집기",
+  "editor.project.hint": "프로젝트마다 별도의 편집기로 열 수 있습니다. 모든 프로젝트와 같음으로 두면 위의 선택을 따릅니다. 이 Mac에만 저장됩니다.",
+  "editor.project.pick": "프로젝트",
+  "editor.project.none": "아직 프로젝트가 없습니다. 코딩 채팅을 열면 여기에 표시됩니다.",
+  "editor.project.asAll": "모든 프로젝트와 같음 ({value})",
+  "editor.project.full": "이 Mac에 선택을 저장할 수 없습니다. 프로젝트별 편집기는 최대 100개까지 저장되며 저장 공간이 가득 찼거나 차단되었을 수 있습니다.",
   "editor.title": "편집기",
   "editor.hint": "'편집기에서 열기'가 폴더를 여는 앱입니다. 자동은 이 컴퓨터에서 처음 찾은 것을 다음 순서로 사용합니다: Visual Studio Code, Cursor, Windsurf, Zed, Xcode(Mac 전용).",
   "editor.auto": "자동",

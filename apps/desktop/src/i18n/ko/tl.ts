@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { tl as en } from "../en/tl";
 
 export const tl: Record<keyof typeof en, string> = {
@@ -13,6 +14,6 @@ export const tl: Record<keyof typeof en, string> = {
   "tl.greet.1": "지금 하고 있는 일을 알려 주세요",
   "tl.greet.2": "무엇을 도와줄 수 있나요?",
   "tl.greet.3": "고객에게 보낼 답장 쓰는 것을 도와 주세요",
-  "tl.rowFailed": "This part of the chat could not be shown.",
+  "tl.rowFailed": "채팅의 이 부분을 표시하지 못했습니다.",
   "tl.readFromHere": "Manut는 여기부터 읽어요 · 이전 메시지는 함께 보내지 않아요",
 };

@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { carry as en } from "../en/carry";
 
 export const carry: Record<keyof typeof en, string> = {
@@ -39,7 +40,7 @@ export const carry: Record<keyof typeof en, string> = {
   "carry.ctx.ask": "正在等待本人回复：{v}",
   "carry.ctx.end": "来自聊天“{title}”的上下文到此结束。",
   // a note on lines selected in a diff (item 146): where the lines are
-  "carry.at.old": "deleted lines, numbered as before the change",
-  "carry.at.mixed": "across deleted and added lines, numbered after the change",
-  "carry.at.line": "It names where the lines are: {place}",
+  "carry.at.old": "已删除的行（按修改前行号编号）",
+  "carry.at.mixed": "跨越删除行和新增行的范围（按修改后行号编号）",
+  "carry.at.line": "标注了行所在的位置：{place}",
 };

@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { out as en } from "../en/out";
 
 export const out: Record<keyof typeof en, string> = {
@@ -42,14 +43,14 @@ export const out: Record<keyof typeof en, string> = {
   "out.reading": "읽는 중",
   "out.failed": "읽지 못했어요: {error}",
   "out.none": "최근 30일 동안 Manut AI 밖에서 쓴 기록이 없어요.",
-  "out.compressed": "Its compressed sessions on this Mac could not be unpacked.",
+  "out.compressed": "이 Mac의 압축된 세션을 풀 수 없었습니다.",
   "out.day": "날짜",
   "out.folder": "폴더",
   "out.tokens": "토큰",
   "out.noFolder": "폴더 이름 없음",
   "out.note": "이 Mac에 있는 각 도구의 자체 파일에서 읽은 토큰이에요. 요금제 비율은 도구가 직접 알려 준 값뿐이에요.",
   "out.read": "마지막으로 읽은 시각 {when}.",
-  "out.skipped": "{n} files skipped: links, too large, not readable, or compressed files that could not be unpacked.",
+  "out.skipped": "{n}개 파일을 건너뛰었습니다 (링크, 크기 초과, 읽기 불가 또는 압축을 풀 수 없는 파일).",
   "out.partial": "빠르게 보여 주려고 오래된 파일은 읽지 않았어요.",
   "out.switch": "Manut AI 밖의 사용량 세기",
   "out.switchLine": "다른 곳에서 실행한 세션의 토큰을 이 Mac에 있는 Claude Code와 Codex의 자체 파일에서 읽어요. 숫자, 날짜, 폴더 이름만 남겨요. 아무것도 바꾸거나 보내지 않아요.",

@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { pal as en } from "../en/pal";
 
 export const pal: Record<keyof typeof en, string> = {
@@ -21,18 +22,18 @@ export const pal: Record<keyof typeof en, string> = {
   "pal.retrySource": "重试：{source}",
   "pal.history": "在历史记录中搜索“{q}”",
   "pal.none": "没有找到",
-  "pal.footOpen": "opens the marked row",
-  "pal.footClose": "closes",
-  "pal.footSearch": "opens this menu from any screen",
-  "pal.lanes": "Lanes",
-  "pal.laneActions": "Lane actions",
-  "pal.switcher": "Switch lanes",
-  "pal.bucket.needs": "Needs you",
-  "pal.bucket.unseen": "Not opened yet",
-  "pal.bucket.working": "Working",
-  "pal.bucket.recent": "Recent",
-  "pal.switchHelp": "Press again to move, Shift to go back. Release the modifier to open. Esc cancels.",
-  "pal.switchKeysHelp": "Arrows to move, Enter to open. Esc cancels.",
+  "pal.footOpen": "打开选中的条目",
+  "pal.footClose": "关闭",
+  "pal.footSearch": "在任意页面打开此菜单",
+  "pal.lanes": "泳道",
+  "pal.laneActions": "泳道操作",
+  "pal.switcher": "切换泳道",
+  "pal.bucket.needs": "需要你处理",
+  "pal.bucket.unseen": "尚未打开",
+  "pal.bucket.working": "进行中",
+  "pal.bucket.recent": "最近",
+  "pal.switchHelp": "再按一次向下移动，按住 Shift 返回。松开修饰键打开，按 Esc 取消。",
+  "pal.switchKeysHelp": "方向键移动，按 Enter 打开，按 Esc 取消。",
   // ⌘K as the sidebar's Search (item 323, chat.md "Search everything"): the newest chats before anything is typed, the members
   // found by name, how many results a screen reader hears, and the way forward when nothing matches
   "pal.recent": "最近",

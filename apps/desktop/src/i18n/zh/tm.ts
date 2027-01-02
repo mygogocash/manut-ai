@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { tm as en } from "../en/tm";
 
 export const tm: Record<keyof typeof en, string> = {
@@ -41,11 +42,11 @@ export const tm: Record<keyof typeof en, string> = {
   "tm.send.no": "不发送",
   "tm.from": "来自 Manut AI 之外的 {name}，由你转发",
   // item 103d: English first (the owner, 27 Nov 2026); the same English in every language until translated
-  "tm.open.title": "{name} asks to start a lane in the project of “{title}”",
-  "tm.open.lane": "“{title}” on {agent}, made from {folder}",
-  "tm.open.what": "It would be an ordinary lane on a branch of its own, in {agent}'s Ask mode, with this brief as its first message, marked as from the program. Every step it takes asks you.",
-  "tm.open.yes": "Start lane",
-  "tm.open.no": "Not now",
-  "tm.opened.note": "Opened by {name}, outside Manut AI, after you pressed Start lane on its card.",
-  "tm.add.team": "{title} is a team thread. Other programs may reach coding chats only, so it was not added.",
+  "tm.open.title": "{name} 请求在“{title}”所在的项目中启动泳道",
+  "tm.open.lane": "在 {agent} 上从 {folder} 创建的“{title}”",
+  "tm.open.what": "它将作为一个普通泳道在独立分支和 {agent} 的 Ask 模式下运行，此说明会作为来自外部程序的第一条消息发出。每一步都会先询问你。",
+  "tm.open.yes": "启动泳道",
+  "tm.open.no": "暂不",
+  "tm.opened.note": "在你点击卡片上的“启动泳道”后，由 Manut AI 外部的 {name} 打开。",
+  "tm.add.team": "“{title}”是团队聊天。其他程序只能访问编程聊天，因此未添加。",
 };

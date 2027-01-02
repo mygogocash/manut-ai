@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { tl as en } from "../en/tl";
 
 export const tl: Record<keyof typeof en, string> = {
@@ -13,6 +14,6 @@ export const tl: Record<keyof typeof en, string> = {
   "tl.greet.1": "告诉我你正在做什么",
   "tl.greet.2": "你能帮我做什么？",
   "tl.greet.3": "帮我给客户写一条回复",
-  "tl.rowFailed": "This part of the chat could not be shown.",
+  "tl.rowFailed": "无法显示聊天的这一部分。",
   "tl.readFromHere": "Manut 从这里开始读取，更早的消息不会一起发送",
 };

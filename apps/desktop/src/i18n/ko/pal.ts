@@ -1,3 +1,4 @@
+// AI-translated entries below (item 383p; not yet read by a native speaker)
 import type { pal as en } from "../en/pal";
 
 export const pal: Record<keyof typeof en, string> = {
@@ -21,18 +22,18 @@ export const pal: Record<keyof typeof en, string> = {
   "pal.retrySource": "다시 시도: {source}",
   "pal.history": "기록에서 \"{q}\" 검색",
   "pal.none": "찾은 것이 없습니다",
-  "pal.footOpen": "opens the marked row",
-  "pal.footClose": "closes",
-  "pal.footSearch": "opens this menu from any screen",
-  "pal.lanes": "Lanes",
-  "pal.laneActions": "Lane actions",
-  "pal.switcher": "Switch lanes",
-  "pal.bucket.needs": "Needs you",
-  "pal.bucket.unseen": "Not opened yet",
-  "pal.bucket.working": "Working",
-  "pal.bucket.recent": "Recent",
-  "pal.switchHelp": "Press again to move, Shift to go back. Release the modifier to open. Esc cancels.",
-  "pal.switchKeysHelp": "Arrows to move, Enter to open. Esc cancels.",
+  "pal.footOpen": "선택한 항목 열기",
+  "pal.footClose": "닫기",
+  "pal.footSearch": "어느 화면에서나 이 메뉴 열기",
+  "pal.lanes": "레인",
+  "pal.laneActions": "레인 동작",
+  "pal.switcher": "레인 전환",
+  "pal.bucket.needs": "확인 필요",
+  "pal.bucket.unseen": "아직 열지 않음",
+  "pal.bucket.working": "작업 중",
+  "pal.bucket.recent": "최근",
+  "pal.switchHelp": "다시 누르면 이동, Shift를 누르면 뒤로 갑니다. 보조 키를 놓으면 열리고 Esc로 취소합니다.",
+  "pal.switchKeysHelp": "방향키로 이동하고 Enter로 엽니다. Esc로 취소합니다.",
   // ⌘K as the sidebar's Search (item 323, chat.md "Search everything"): the newest chats before anything is typed, the members
   // found by name, how many results a screen reader hears, and the way forward when nothing matches
   "pal.recent": "최근",
