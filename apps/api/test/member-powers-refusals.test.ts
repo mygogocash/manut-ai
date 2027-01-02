@@ -14,6 +14,7 @@ import { tenantSession } from "./authenticated-fixtures";
 import {
   admin,
   asSession,
+  auditEntries,
   bindings,
   call,
   CUSTOMER,
@@ -27,6 +28,7 @@ import {
   shopTask,
   signIn,
   signInAgain,
+  storedRequest,
   stubLine,
   taskStub,
 } from "./people-fixtures";
@@ -125,6 +127,7 @@ describe("what the server refuses around members and their powers", () => {
       ["POST", "/v1/team/add", { member: "nam" }],
       ["POST", "/v1/team/member/pause", { member: "nam" }],
       ["POST", "/v1/team/removal", { member: "nam" }],
+      ["POST", "/v1/team/removal/decision", { approval: "appr-1", seenRevision: 1, approve: true }],
       ["POST", "/v1/team/remove", { member: "nam", approval: "appr-1" }],
     ];
     for (const [method, path, body] of helperCalls) {
@@ -258,7 +261,9 @@ describe("what the server refuses around members and their powers", () => {
         answer: "never",
       });
       const expectedStatus = badMember.startsWith("ch-") ? 404 : 400;
+      const expectedError = badMember.startsWith("ch-") ? "unknown_member" : "invalid_request";
       expect(p.status, `POST ${badMember}`).toBe(expectedStatus);
+      expect(p.body.error, `POST ${badMember}`).toBe(expectedError);
     }
 
     // Write-choice smuggling on POST /v1/team/powers is refused 400 not_offered.
@@ -335,7 +340,10 @@ describe("what the server refuses around members and their powers", () => {
     ).toBe(200);
 
     // 1) Missing approval field -> 400 invalid_request.
-    expect((await asSession(owner, "POST", "/v1/team/remove", { member: "nam" })).status).toBe(400);
+    expect(await asSession<{ error: string }>(owner, "POST", "/v1/team/remove", { member: "nam" })).toEqual({
+      status: 400,
+      body: { error: "invalid_request" },
+    });
 
     // 2) Unknown approval id -> 404 approval_not_found.
     const missing = await asSession<{ error: string }>(owner, "POST", "/v1/team/remove", {
@@ -386,6 +394,11 @@ describe("what the server refuses around members and their powers", () => {
       approval: pimAsk.body.request.id,
     });
     expect(mismatch).toEqual({ status: 409, body: { error: "approval_mismatch" } });
+
+    // Confirm neither Nam nor Pim was removed by any of the refused attempts above.
+    const teamBefore = await asSession<{ team: { members: string[] } }>(owner, "GET", "/v1/routines");
+    expect(teamBefore.status).toBe(200);
+    expect(teamBefore.body.team.members).toEqual(expect.arrayContaining(["nam", "pim"]));
 
     // 6) Valid approval removes Nam once; re-adding Nam preserves prior "never" powers and replaying the consumed approval fails.
     const namAsk = await asSession<{ request: ApprovalRequest }>(owner, "POST", "/v1/team/removal", { member: "nam" });
@@ -474,9 +487,37 @@ describe("what the server refuses around members and their powers", () => {
         provider: flipMidDraft,
       },
     );
+    expect(flipped).toBe(true);
     expect(run.status).toBe("done");
     // Despite the pre-existing night allowance, replyUnderAllowance failed closed on "never" and sent ZERO LINE pushes.
     expect(line.pushes()).toBe(0);
+    expect((await auditEntries(shop.tenant)).some((entry) => entry.action === "reply.allowed")).toBe(false);
+
+    // Confirm replyUnderAllowance actually proposed the reply and kept it pending for the owner (not skipped/thrown early).
+    const listedActions = await admin<{ actions: { taskId: string; actionId: string; state: string }[] }>(
+      "GET",
+      `/v1/admin/pilot/actions?tenant=${encodeURIComponent(shop.tenant)}`,
+    );
+    expect(listedActions.status).toBe(200);
+    expect(listedActions.body.actions).toHaveLength(1);
+    const pendingReply = listedActions.body.actions[0]!;
+    expect(pendingReply.state).toBe("proposed");
+    const stored = await storedRequest(shop.tenant, pendingReply.taskId, pendingReply.actionId);
+    expect(stored.action.state).toBe("proposed");
+    expect(stored.record.status).toBe("pending");
+
+    const updatesRes = await tenantCall(bindings, shop.tenant, `/updates/export?tenant=${encodeURIComponent(shop.tenant)}`);
+    expect(updatesRes.status).toBe(200);
+    const { posts } = await updatesRes.json<{
+      posts: { kind: string; member?: string; params?: Record<string, unknown> }[];
+    }>();
+    expect(posts).toContainEqual(
+      expect.objectContaining({
+        kind: "night.replied",
+        member: "nam",
+        params: expect.objectContaining({ routineId, count: 0, waiting: 1 }),
+      }),
+    );
 
     // With Nam's reply_customers now "never", a colleague ask from Ton to Nam also fails closed with 0 model calls and no wedged mail queue.
     const tonTaskId = await shopTask(shop.tenant);
@@ -519,8 +560,9 @@ describe("what the server refuses around members and their powers", () => {
     expect(steps.some((s) => s.kind === "ask_member" && s.askedMember === "nam" && s.status === "failed" && s.reason === "never"))
       .toBe(true);
     const namMail = await readMemberExchanges(flowEnv, shop.tenant, "nam");
-    expect(namMail?.queue.total).toBe(0);
-    expect(namMail?.queue.deliveries.some((d) => d.status === "running" || d.status === "starting")).toBe(false);
+    expect(namMail).not.toBeNull();
+    expect(namMail!.queue.total).toBe(0);
+    expect(namMail!.queue.deliveries.some((d) => d.status === "running" || d.status === "starting")).toBe(false);
   });
 });
 
@@ -662,17 +704,42 @@ describe("two owner windows open at once against the server", () => {
     expect(blocked).toEqual({ ok: false, status: 409, error: "member_off" });
   });
 
-  it("checks worker.fetch directly returns Cache-Control: no-store on /v1/team/powers", async () => {
-    const shop = await setupShop("Header Check Shop");
+  it("returns Cache-Control: no-store on POST /v1/team/members/propose (200 and 400) without persisting any member", async () => {
+    const shop = await setupShop("Propose Header Shop");
     const owner = (await linkedOwner(shop)).headers;
-    const ctx = createExecutionContext();
-    const res = await worker.fetch(
-      new Request("https://api.manut.test/v1/team/powers?member=nam", { headers: owner }),
+
+    const okCtx = createExecutionContext();
+    const okRes = await worker.fetch(
+      new Request("https://api.manut.test/v1/team/members/propose", {
+        method: "POST",
+        headers: { ...owner, "content-type": "application/json" },
+        body: JSON.stringify({ sentence: "Draft warm LINE replies for customer questions" }),
+      }),
       flowEnv,
-      ctx,
+      okCtx,
     );
-    await waitOnExecutionContext(ctx);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("cache-control")).toBe("no-store");
+    await waitOnExecutionContext(okCtx);
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("cache-control")).toBe("no-store");
+
+    const badCtx = createExecutionContext();
+    const badRes = await worker.fetch(
+      new Request("https://api.manut.test/v1/team/members/propose", {
+        method: "POST",
+        headers: { ...owner, "content-type": "application/json" },
+        body: JSON.stringify({ sentence: "Reply to customers without asking me" }),
+      }),
+      flowEnv,
+      badCtx,
+    );
+    await waitOnExecutionContext(badCtx);
+    expect(badRes.status).toBe(400);
+    expect(badRes.headers.get("cache-control")).toBe("no-store");
+    expect(await badRes.json()).toEqual({ error: "weakens_approvals" });
+
+    // Confirm proposing persisted zero custom members on the server.
+    const saved = await asSession<{ characters: unknown[] }>(owner, "GET", "/v1/team/characters");
+    expect(saved.status).toBe(200);
+    expect(saved.body.characters).toEqual([]);
   });
 });

@@ -84,7 +84,11 @@ const customMali: CharacterProfile = {
   updatedAt: 1735552800000,
 };
 
-/** Shared Storage backing two simulated app windows: writing broadcasts a real StorageEvent to the window. */
+/**
+ * Shared Storage backing two simulated app windows: writing broadcasts a real StorageEvent on the jsdom window.
+ * Note: in jsdom both roots share one window, so the StorageEvent fires synchronously on the writing window too
+ * (where MemberPage's activePowerChange guard suppresses self-refresh, matching browser other-window delivery).
+ */
 function sharedWindowStore() {
   const items = new Map<string, string>();
   const store: Pick<Storage, "getItem" | "setItem"> = {
@@ -362,9 +366,9 @@ describe("two windows open at once around members and their powers", () => {
     expect(serverWrites).toHaveLength(0);
     expect(hostA.querySelector('[data-testid="member-powers"]')).not.toBeNull();
 
-    // Server revokes owner privileges; Window A gets focus/storage refresh and fails closed immediately.
+    // Server revokes owner privileges; Window A gets a focus refresh and fails closed immediately.
     serverOwner = false;
-    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "manut.shops" })));
+    act(() => void window.dispatchEvent(new Event("focus")));
     await flush();
 
     expect(hostA.querySelector('[data-testid="member-powers"]')).toBeNull();
@@ -459,6 +463,10 @@ describe("two windows open at once around members and their powers", () => {
 
     expect(winB.events.filter((ev) => ev.event === "approval.request")).toEqual([]);
     expect(winB.events.some((ev) => ev.event === "tool.start")).toBe(false);
+    expect(winB.events.flatMap((ev) => (ev.event === "message" ? [ev.text] : []))).toEqual([
+      expect.stringContaining('"Reply to customers" is set to Never for me'),
+    ]);
+    expect(winB.events.filter((ev) => ev.event === "turn.end")).toEqual([expect.objectContaining({ outcome: "done" })]);
   });
 
   it("keeps powers isolated when Window A views Nam and Window B changes Pim at the same time", async () => {

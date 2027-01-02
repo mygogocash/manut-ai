@@ -333,6 +333,7 @@ describe("a member removed during a job", () => {
       },
       { flags: flagsOn, provider: removePimMidWave1 },
     );
+    expect(removedPim).toBe(true);
     expect(resA.ok).toBe(true);
     if (!resA.ok) return;
     expect(resA.plan.parts.find((p) => p.partId === "pim-post")).toMatchObject({ status: "cancelled", reason: "member_off" });
@@ -389,17 +390,20 @@ describe("a member removed during a job", () => {
       },
       { flags: flagsOn, provider: removeTonDuringWave1 },
     );
+    expect(removedTon).toBe(true);
     expect(resB.ok).toBe(true);
     if (!resB.ok) return;
     expect(modelCallsB).toBe(1); // Only Wave 1 (Pim) called the model; Ton never ran.
     expect(resB.plan.parts.find((p) => p.partId === "pim-post")).toMatchObject({ status: "done" });
     expect(resB.plan.parts.find((p) => p.partId === "ton-sheet")).toMatchObject({ status: "failed", reason: "member_off" });
+    expect(resB.runs["ton-sheet"]).toEqual({ ok: false, status: 409, error: "member_off" });
     expect(resB.plan.parts.find((p) => p.partId === "pim-followup")).toMatchObject({
       status: "blocked",
       blockedBy: "ton-sheet",
       reason: "dependency_failed",
     });
     expect(resB.runs["pim-followup"]).toBeUndefined();
+    expect(resB.plan.parts.find((p) => p.partId === "pim-followup")?.taskId).toBeUndefined();
   });
 
   it("skips a routine occurrence as member_off and auto-pauses the routine when its member is removed mid-run", async () => {
@@ -453,7 +457,11 @@ describe("a member removed during a job", () => {
     const shop = await setupShop("Colleague Mid-Remove Shop");
     await shopConsents(shop.tenant);
 
-    // Record one payment yesterday so Ton calls the model during daily_summary.
+    // Pin the payment timestamp before recording it so advancing +DAY_MS cannot straddle Asia/Bangkok midnight.
+    const paymentDayMs = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(paymentDayMs);
+
+    // Record one payment on paymentDayMs so Ton calls the model during daily_summary the next day.
     expect(
       (
         await admin("POST", "/v1/admin/pilot/payments", {
@@ -466,8 +474,7 @@ describe("a member removed during a job", () => {
     ).toBe(200);
 
     // Advance the clock to tomorrow BEFORE creating the owner session and Nam's attempt so both leases stay live.
-    const tomorrow = Date.now() + DAY_MS;
-    vi.spyOn(Date, "now").mockReturnValue(tomorrow);
+    nowSpy.mockReturnValue(paymentDayMs + DAY_MS);
     const owner = await linkedOwner(shop);
 
     const namTaskId = await shopTask(shop.tenant);
@@ -518,7 +525,8 @@ describe("a member removed during a job", () => {
 
     // Ton's team-mail queue must be settled (never stuck in running or starting).
     const mail = await readMemberExchanges(flowEnv, shop.tenant, "ton");
-    expect(mail?.queue.total).toBe(0);
-    expect(mail?.queue.deliveries.some((d) => d.status === "running" || d.status === "starting")).toBe(false);
+    expect(mail).not.toBeNull();
+    expect(mail!.queue.total).toBe(0);
+    expect(mail!.queue.deliveries.some((d) => d.status === "running" || d.status === "starting")).toBe(false);
   });
 });
