@@ -15,6 +15,7 @@ import {
   deferJob,
   guardJobTransition,
   isJobDeferred,
+  jobSourcesFromChats,
   MAX_DEFERRED_PER_SHOP,
   MAX_TASK_WORKSPACES,
   projectTasks,
@@ -226,6 +227,44 @@ describe("projectTasks (UX C01, #1155)", () => {
     expect(many.counts.deferredJobs).toBe(5);
     expect(many.counts.finishedJobs).toBe(6);
     expect(many.counts.activeJobs).toBe(14);
+  });
+
+  it("extracts originating chat sources from chats' given-work items, preferring own threads over main chats (383i)", () => {
+    const sources = jobSourcesFromChats({
+      buddy: {
+        items: [
+          { kind: "user" },
+          { kind: "given", job: { id: "j-main" } },
+          { kind: "given", job: { id: "j-both" } },
+        ],
+      },
+      "fold:buddy:cht-42": {
+        items: [
+          { kind: "given", job: { id: "j-thread" } },
+          { kind: "given", job: { id: "j-both" } },
+        ],
+      },
+      "fold:bad": {
+        items: [{ kind: "given", job: { id: "j-bad" } }],
+      },
+    });
+    expect(sources).toEqual({
+      "j-main": { chatKey: "buddy" },
+      "j-thread": { chatKey: "fold:buddy:cht-42", threadId: "cht-42" },
+      "j-both": { chatKey: "fold:buddy:cht-42", threadId: "cht-42" },
+      "j-bad": { chatKey: "fold:bad" },
+    });
+
+    const proj = projectTasks(
+      makeInput({
+        refreshSeq: 20,
+        jobs: [{ id: "j-thread", title: "Reply to Somchai", bot: "nam", stage: "drafted", at: NOW_SEC - 10 }],
+        jobSources: sources,
+        existingChatKeys: new Set(["buddy", "nam", "fold:buddy:cht-42"]),
+      }),
+    );
+    expect(proj.jobs[0]?.source).toEqual({ shopId: "shop-a", chatKey: "fold:buddy:cht-42", threadId: "cht-42" });
+    expect(proj.jobs[0]?.sourceDeleted).toBe(false);
   });
 
   it("exports #1156 JobTransitionGuard blocking illegal transitions and enforces deferral bounds + sign-out clear", () => {

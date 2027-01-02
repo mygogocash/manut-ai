@@ -20,7 +20,7 @@ import { t } from "../i18n";
 import { composing, holdImeEnter } from "../lib/ime";
 import type { Job, JobNextAct } from "../runtime/mission";
 import { isBridgeError } from "../lib/protocol";
-import { canStopJobs, isWorkspaceOwner } from "../lib/shops";
+import { canStopJobs, helpedShop, isWorkspaceOwner } from "../lib/shops";
 import { runtimeKind } from "../runtime";
 import { chatTarget, getStore, useStore } from "../state/store";
 import type { CanvasRef } from "../state/types";
@@ -79,6 +79,7 @@ import {
   type RunPlanStart,
   type SourceReturnTarget,
 } from "./planState";
+import { findJobSourceInChats } from "../pages/tasksProjection";
 import { PlanReview } from "./PlanReview";
 
 /** A job still going is read again this often while its canvas is open, so its steps tick as they finish. */
@@ -1279,9 +1280,26 @@ export function JobCanvas({
   const id = canvas.job;
   const planId = id.startsWith("plan:") ? id.slice(5) : null;
   const shop = s.shops.current;
-  const activePlan = usePlanDraft(shop, planId);
-  const sourceRecord = useJobSourceTarget(shop, planId ? null : id);
   const switchingShop = s.shops.switching !== null;
+  const helped = helpedShop(s.shops) !== null;
+  const activePlan = usePlanDraft(shop, planId);
+  const planSourceRecord = useJobSourceTarget(shop, planId ? null : id);
+  const sourceRecord = useMemo(() => {
+    if (planSourceRecord || planId || helped || switchingShop) return planSourceRecord;
+    const fromChat = findJobSourceInChats(s.chats, id);
+    if (!fromChat) return null;
+    const parsed = chatTarget(fromChat.chatKey);
+    const threadId = fromChat.threadId ?? parsed.session;
+    const exists = threadId
+      ? s.bots.some((b) => b.name === parsed.bot) &&
+        (s.threads[parsed.bot] ?? []).some((r) => r.thread === threadId) &&
+        !s.hiddenThreads?.[fromChat.chatKey]
+      : s.bots.some((b) => b.name === parsed.bot);
+    return {
+      source: { shopId: shop ?? "", chatKey: fromChat.chatKey, ...(threadId ? { threadId } : {}) },
+      sourceDeleted: !exists,
+    };
+  }, [planSourceRecord, planId, helped, switchingShop, s.chats, s.threads, s.hiddenThreads, s.bots, id, shop]);
   const switchingRef = useRef(switchingShop);
   switchingRef.current = switchingShop;
   const conn = useConnection();

@@ -11,6 +11,7 @@
 import { useSyncExternalStore } from "react";
 import { draftGen, onDraftGen } from "../app/draftScope";
 import { changes } from "../lib/changes";
+import { isSafeKey } from "../lib/safeKey";
 import type { JobRow, JobStage } from "../runtime/mission";
 import type { Ask } from "../state/store";
 import { countUnreadResults, jobResult } from "./unreadResults";
@@ -354,6 +355,60 @@ function resolveBucketAndReason(
     return { bucket: "finished", reasonKey: "cancelled" };
   }
   return { bucket: "finished", reasonKey: "finished" };
+}
+
+export interface JobChatSource {
+  readonly chatKey: string;
+  readonly threadId?: string;
+}
+
+/** Populates `{ [jobId]: { chatKey, threadId? } }` from chats' given-work (`kind === "given"`) items (item 383i).
+ *  Prefers an own thread (`fold:<bot>:<thread>`) over a main chat when both hold the same job id. */
+export function jobSourcesFromChats(
+  chats: Readonly<Record<string, { readonly items: readonly { readonly kind: string; readonly job?: { readonly id?: string } }[] }>>,
+): Record<string, JobChatSource> {
+  const out = Object.create(null) as Record<string, JobChatSource>;
+  for (const [chatKey, chat] of Object.entries(chats)) {
+    if (!isSafeKey(chatKey) || !chat || !Array.isArray(chat.items)) continue;
+    let threadId: string | undefined;
+    if (chatKey.startsWith("fold:")) {
+      const colon = chatKey.indexOf(":", 5);
+      if (colon > 5 && colon < chatKey.length - 1) {
+        threadId = chatKey.slice(colon + 1);
+      }
+    }
+    for (const item of chat.items) {
+      if (item.kind !== "given") continue;
+      const jobId = item.job?.id;
+      if (typeof jobId !== "string" || !jobId || !isSafeKey(jobId)) continue;
+      const existing = Object.hasOwn(out, jobId) ? out[jobId] : undefined;
+      if (!existing || (!existing.threadId && threadId)) {
+        out[jobId] = threadId ? { chatKey, threadId } : { chatKey };
+      }
+    }
+  }
+  return out;
+}
+
+/** Finds the originating chat source for a single `jobId` without building a full map across all jobs (item 383i). */
+export function findJobSourceInChats(
+  chats: Readonly<Record<string, { readonly items: readonly { readonly kind: string; readonly job?: { readonly id?: string } }[] }>>,
+  jobId: string,
+): JobChatSource | null {
+  if (!jobId || !isSafeKey(jobId)) return null;
+  let found: JobChatSource | null = null;
+  for (const [chatKey, chat] of Object.entries(chats)) {
+    if (!isSafeKey(chatKey) || !chat || !Array.isArray(chat.items)) continue;
+    if (!chat.items.some((item) => item.kind === "given" && item.job?.id === jobId)) continue;
+    let threadId: string | undefined;
+    if (chatKey.startsWith("fold:")) {
+      const colon = chatKey.indexOf(":", 5);
+      if (colon > 5 && colon < chatKey.length - 1) threadId = chatKey.slice(colon + 1);
+    }
+    if (threadId) return { chatKey, threadId };
+    found ??= { chatKey };
+  }
+  return found;
 }
 
 /** Build the single keyed Tasks projection for one workspace, role, and refresh boundary. */
