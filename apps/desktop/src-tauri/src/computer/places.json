@@ -422,6 +422,78 @@
       "note": "appBundleId me.proton.pass.electron read from ProtonMail/WebClients on 27 Dec 2026; process name started from Freefall."
     },
     {
+      "name": "Google Password Manager",
+      "group": "passwords",
+      "hosts": ["passwords.google.com"],
+      "host_paths": ["google.com/passwords"],
+      "titles": ["google password manager", "เครื่องมือจัดการรหัสผ่านของ google"],
+      "source": "https://support.google.com/chrome/answer/95606"
+    },
+    {
+      "name": "Apple iCloud Passwords",
+      "group": "passwords",
+      "host_paths": ["icloud.com/passwords"],
+      "titles": ["icloud passwords", "รหัสผ่าน icloud"],
+      "source": "https://support.apple.com/guide/icloud-windows/set-up-icloud-passwords-icw2b4369f14/icloud"
+    },
+    {
+      "name": "Browser Password Manager",
+      "group": "passwords",
+      "addresses": ["chrome://password-manager", "chrome://settings/passwords", "brave://password-manager", "brave://settings/passwords", "edge://wallet/passwords", "edge://settings/passwords", "vivaldi://password-manager", "vivaldi://settings/passwords", "opera://password-manager", "opera://settings/passwords", "arc://password-manager", "arc://settings/passwords", "about:logins"],
+      "titles": ["password manager", "saved passwords", "logins and passwords", "เครื่องมือจัดการรหัสผ่าน", "ตัวจัดการรหัสผ่าน", "การเข้าสู่ระบบและรหัสผ่าน", "รหัสผ่านที่บันทึกไว้"],
+      "source": "https://support.mozilla.org/en-US/kb/password-manager-remember-delete-edit-logins",
+      "note": "Covers Chrome (support.google.com/chrome/answer/95606), Edge (support.microsoft.com), Brave (support.brave.com), Vivaldi (help.vivaldi.com), Opera (help.opera.com), Arc and Firefox about:logins."
+    },
+    {
+      "name": "Keeper",
+      "group": "passwords",
+      "hosts": ["keepersecurity.com", "keepersecurity.eu", "keepersecurity.com.au", "keepersecurity.ca", "keepersecurity.jp", "govcloud.keepersecurity.us"],
+      "programs": ["keeperpasswordmanager"],
+      "titles": ["keeper password manager", "keeper web vault", "keeper vault"],
+      "source": "https://docs.keeper.io/en/user-guides/keeper-desktop-application"
+    },
+    {
+      "name": "NordPass",
+      "group": "passwords",
+      "hosts": ["nordpass.com"],
+      "programs": ["nordpass"],
+      "titles": ["nordpass"],
+      "source": "https://support.nordpass.com/"
+    },
+    {
+      "name": "RoboForm",
+      "group": "passwords",
+      "hosts": ["roboform.com"],
+      "programs": ["roboform"],
+      "titles": ["roboform"],
+      "source": "https://www.roboform.com/support"
+    },
+    {
+      "name": "Enpass",
+      "group": "passwords",
+      "bundles": ["in.sinew.Enpass-Desktop", "in.sinew.Enpass-Desktop.App"],
+      "programs": ["enpass"],
+      "titles": ["enpass"],
+      "source": "https://support.enpass.io/",
+      "note": "macOS bundle identifiers in.sinew.Enpass-Desktop and in.sinew.Enpass-Desktop.App verified from official Enpass support and MDM docs on 2 Jan 2027."
+    },
+    {
+      "name": "Strongbox",
+      "group": "passwords",
+      "programs": ["strongbox"],
+      "titles": ["strongbox"],
+      "source": "https://strongboxsafe.com/"
+    },
+    {
+      "name": "MacPass",
+      "group": "passwords",
+      "bundles": ["com.hicknhacksoftware.MacPass"],
+      "programs": ["macpass"],
+      "titles": ["macpass"],
+      "source": "https://github.com/MacPass/MacPass",
+      "note": "CFBundleIdentifier com.hicknhacksoftware.MacPass verified from MacPass/MacPass repository on 2 Jan 2027."
+    },
+    {
       "name": "AnyDesk",
       "group": "remote_control",
       "bundles": ["com.philandro.anydesk"],
