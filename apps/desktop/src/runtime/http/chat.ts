@@ -53,6 +53,7 @@ import { dayTime } from "../../app/time";
 import { decodeHistoryEntries, historyEntriesToMsgs, type HistoryEntryV1, type HistoryOverlay } from "../historyReader";
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
+import { maskSecrets } from "../../lib/secrets";
 import type { AttachResult, BridgeEvent, Msg, OpResult, ShopRole, ShopRow } from "../../lib/protocol";
 import { UNKEPT_LINE, type RemovalApproval, type ThreadEvent, type ThreadOpenResult, type ThreadRow } from "../../threads/types";
 import { chatTitleProblemWords, chatTitleToSend, maskChatTitle, MAX_CHAT_TITLE } from "../../threads/title";
@@ -368,6 +369,8 @@ interface Conversation {
   createdAt: number;
   updatedAt: number;
   count: number;
+  /** Server message ids already observed on this conversation, so lost-reply recovery never false-matches older turns (item 383j). */
+  knownIds: Set<string>;
   /** the store's own key for a conversation it asked to make, so asking twice gives the same one */
   key: string | null;
 }
@@ -379,6 +382,53 @@ interface MainChat {
   shop: string | null;
   api: string | null;
   opened: boolean;
+  knownIds: Set<string>;
+}
+
+const MAX_KNOWN_IDS = 200;
+const MAX_RECOVER_CANDIDATES = 3;
+const RECOVER_CLOCK_SKEW_MS = 5_000;
+
+function rememberIds(set: Set<string>, ids: readonly string[]): void {
+  for (const id of ids) {
+    if (set.has(id)) continue;
+    set.add(id);
+    if (set.size > MAX_KNOWN_IDS) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+  }
+}
+
+function findRecoveredExchange(
+  page: { thread: ChatThreadView; messages: ChatMessageView[] },
+  text: string,
+  lines: Lines,
+  since: number,
+  beforeIds: ReadonlySet<string>,
+  beforeCount: number,
+): { thread: ChatThreadView; message: ChatMessageView; answer: ChatMessageView } | null {
+  // Media messages do not carry media metadata in `decodeChatMessage` yet: fail closed rather than risking matching plain text.
+  if (lines.file && "mediaType" in lines.file) return null;
+  if (beforeIds.size === 0 && beforeCount > 0 && page.thread.messageCount <= beforeCount) return null;
+  const expected = new Set([text.trim(), maskSecrets(text).trim()]);
+  for (let i = page.messages.length - 1; i >= 0; i -= 1) {
+    const m = page.messages[i];
+    if (m.from !== "owner") continue;
+    if (beforeIds.has(m.id)) continue;
+    if (beforeIds.size === 0 && m.at < since - RECOVER_CLOCK_SKEW_MS) continue;
+    if (!expected.has(m.text.trim())) continue;
+    if ((lines.sentOnFrom ?? undefined) !== (m.sentOnFrom ?? undefined)) continue;
+    if (lines.file) {
+      if (m.file?.name !== lines.file.name) continue;
+    } else if (m.file !== undefined) {
+      continue;
+    }
+    const answer = page.messages[i + 1];
+    if (!answer || answer.from !== "buddy" || answer.job) continue;
+    return { thread: page.thread, message: m, answer };
+  }
+  return null;
 }
 
 /** Where a message goes: Buddy's main chat, or one conversation. */
@@ -416,6 +466,8 @@ export class BuddyChat {
   /** The API's ids of the conversations removed this run. A read of the list that was on its way when one was removed may still name
    *  it, and must not bring it back into the list; the ids are never reused, so keeping them for the run is safe. */
   private readonly gone = new Set<string>();
+  /** Shops whose thread list has been loaded at least once in this run, so `beforeThreads` is complete for new-chat recovery (item 383j). */
+  private readonly listedShops = new Set<string>();
   /** Monotonic counter incremented on every title change so stale list reads do not overwrite newer renames (Rule 1). */
   private titleGen = 0;
   /** Monotonic counter incremented on `forget()` (sign-out or stop) so in-flight messages, renames or title calls drop cleanly. */
@@ -457,7 +509,7 @@ export class BuddyChat {
       this.main.opened = true;
       return;
     }
-    this.main = { shop: this.link.viewing(), api: null, opened: true };
+    this.main = { shop: this.link.viewing(), api: null, opened: true, knownIds: new Set() };
   }
 
   /** Forgets everything: the person signed out, or the host stopped. */
@@ -470,6 +522,7 @@ export class BuddyChat {
     this.convs.clear();
     this.byApi.clear();
     this.gone.clear();
+    this.listedShops.clear();
   }
 
   /** `chat.send` to Buddy: one message, posted once with the owner session of the chat's shop, and Buddy's answer as one turn. `note`:
@@ -595,7 +648,7 @@ export class BuddyChat {
       const now = this.link.now();
       this.made += 1;
       const title = typeof p.title === "string" ? p.title.trim() : "";
-      conv = { id: `chat-new-${now.toString(36)}-${this.made}`, shop: shop.id, api: null, title, ...(title ? { titleCustom: true } : {}), titleVer: 0, createdAt: now, updatedAt: now, count: 0, key };
+      conv = { id: `chat-new-${now.toString(36)}-${this.made}`, shop: shop.id, api: null, title, ...(title ? { titleCustom: true } : {}), titleVer: 0, createdAt: now, updatedAt: now, count: 0, knownIds: new Set(), key };
       this.convs.set(conv.id, conv);
     }
     return { ...rowOf(conv), model: "", provider: "", reasoning: "" };
@@ -623,6 +676,7 @@ export class BuddyChat {
       return [];
     }
     if (views) {
+      this.listedShops.add(shop);
       const listed = new Set(views.map((v) => v.id));
       // one removed elsewhere is gone here too; a prepared one has nothing to be listed yet
       // (a Map's own iteration goes on safely past an entry deleted under it)
@@ -658,6 +712,7 @@ export class BuddyChat {
     const page = decodeChatPage(answer.json);
     if (!page) throw new OpError("unavailable", t("rt.chat.unreadable"));
     const conv = this.remember(shop.id, page.thread, known?.id);
+    rememberIds(conv.knownIds, page.messages.map((m) => m.id));
     return openOf(conv, page.messages, page.next, page.entries);
   }
 
@@ -825,7 +880,7 @@ export class BuddyChat {
     if (session === undefined || session === null) {
       const viewing = this.link.viewing();
       // A chat never opened is the one the person sees: the shop the switcher shows. Once opened, it is the shop it was opened for.
-      if (!this.main || (!this.main.opened && this.main.shop !== viewing)) this.main = { shop: viewing, api: null, opened: false };
+      if (!this.main || (!this.main.opened && this.main.shop !== viewing)) this.main = { shop: viewing, api: null, opened: false, knownIds: new Set() };
       return { main: this.main };
     }
     const conv = typeof session === "string" ? this.convs.get(session) : undefined;
@@ -897,11 +952,63 @@ export class BuddyChat {
     return this.moves === sent.moves ? { at: { bot: TEAM }, turn: true } : { at: { bot: TEAM, session: conv.id }, turn: false };
   }
 
+  /** Checks the reloaded chat (read-only GET) after an unconfirmed POST before falling back to UNCONFIRMED (item 383j). */
+  private async recoverLostExchange(
+    shop: ShopRow,
+    api: string | null,
+    text: string,
+    lines: Lines,
+    sent: Sent,
+    since: number,
+    beforeIds: ReadonlySet<string>,
+    beforeCount: number,
+    beforeThreads: ReadonlySet<string> | null,
+  ): Promise<{ thread: ChatThreadView; message: ChatMessageView; answer: ChatMessageView; costSatang?: number } | null> {
+    if (lines.file && "mediaType" in lines.file) return null;
+    if (api !== null) {
+      const read = await this.link.read(shop.id, chatThreadPath(api));
+      this.notForgotten(sent);
+      if (read.kind === "left") throw this.link.departed(shop.id, read.departure);
+      if (read.kind !== "ok") return null;
+      const page = decodeChatPage(read.json);
+      return page ? findRecoveredExchange(page, text, lines, since, beforeIds, beforeCount) : null;
+    }
+    if (beforeThreads === null) return null;
+    const listed = await this.link.read(shop.id, CHAT_THREADS_PATH);
+    this.notForgotten(sent);
+    if (listed.kind === "left") throw this.link.departed(shop.id, listed.departure);
+    if (listed.kind !== "ok") return null;
+    const views = decodeChatThreads(listed.json);
+    if (!views) return null;
+    const candidates = views
+      .filter((v) => !beforeThreads.has(v.id) && !this.gone.has(v.id) && v.createdAt >= since - RECOVER_CLOCK_SKEW_MS)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, MAX_RECOVER_CANDIDATES);
+    const matches: { thread: ChatThreadView; message: ChatMessageView; answer: ChatMessageView }[] = [];
+    for (const cand of candidates) {
+      const read = await this.link.read(shop.id, chatThreadPath(cand.id));
+      this.notForgotten(sent);
+      if (read.kind === "left") throw this.link.departed(shop.id, read.departure);
+      if (read.kind !== "ok") continue;
+      const page = decodeChatPage(read.json);
+      if (!page) continue;
+      const found = findRecoveredExchange(page, text, lines, since, beforeIds, 0);
+      if (found) matches.push(found);
+    }
+    return matches.length === 1 ? matches[0] : null;
+  }
+
   /** Posts the words once, with `note` and `sentOnFrom` beside them when there are any: the body is `{ text }` or `{ thread, text }`, and
    *  those two fields only when present, as the API takes them. `since` is when the person's turn began. `read`: the words were read as a
    *  request first (item 383c3c), so the message names that press, by which the API tells Buddy why nothing was started. */
   private async post(shop: ShopRow, target: Target, text: string, lines: Lines, sent: Sent, since: number, read?: ReadFirst): Promise<SendResult> {
     const api = apiOf(target);
+    const beforeIds = new Set(target.conv ? target.conv.knownIds : target.main.knownIds);
+    const beforeCount = target.conv ? target.conv.count : 0;
+    const beforeThreads =
+      api === null && this.listedShops.has(shop.id)
+        ? new Set([...this.convs.values()].filter((c) => c.shop === shop.id && c.api !== null).map((c) => c.api!))
+        : null;
     const characterId = getActiveCharacterId(shop.id);
     const answer = await this.link.write(shop.id, CHAT_MESSAGES_PATH, {
       ...(api === null ? {} : { thread: api }),
@@ -916,14 +1023,25 @@ export class BuddyChat {
     // `notForgotten(sent)` and is NEVER re-held or resent automatically.
     if (answer.kind === "signed_out") throw this.refusal(answer, shop, "send", true);
     this.notForgotten(sent);
-    if (answer.kind !== "ok") {
-      // a conversation removed elsewhere: the next message to the main chat starts a new one
-      if (answer.kind === "refused" && answer.code === "thread_not_found" && target.main) target.main.api = null;
-      throw this.refusal(answer, shop, "send");
+    let exchange = answer.kind === "ok" ? decodeExchange(answer.json) : null;
+    if (!exchange) {
+      const mayHaveLanded =
+        answer.kind === "ok" ||
+        (answer.kind === "offline" && !answer.unsent) ||
+        (answer.kind === "unavailable" && !answer.code && !answer.unsent);
+      if (mayHaveLanded) {
+        exchange = await this.recoverLostExchange(shop, api, text, lines, sent, since, beforeIds, beforeCount, beforeThreads);
+      }
+      if (!exchange) {
+        if (answer.kind === "ok") throw new OpError(UNCONFIRMED, t("rt.chat.unreadable"));
+        // a conversation removed elsewhere: the next message to the main chat starts a new one
+        if (answer.kind === "refused" && answer.code === "thread_not_found" && target.main) target.main.api = null;
+        throw this.refusal(answer, shop, "send");
+      }
     }
-    const exchange = decodeExchange(answer.json);
-    if (!exchange) throw new OpError(UNCONFIRMED, t("rt.chat.unreadable"));
     const { conv, renamed } = await this.goOnIn(shop, target, exchange.thread, sent);
+    rememberIds(conv.knownIds, [exchange.message.id, exchange.answer.id]);
+    if (target.main) rememberIds(target.main.knownIds, [exchange.message.id, exchange.answer.id]);
     const input = { input_id: `${exchange.thread.id}/${exchange.message.id}` };
     const place = this.placeOf(shop.id, target, conv, sent);
     if (!place) return input;
@@ -979,6 +1097,8 @@ export class BuddyChat {
       return { ...input, given: { line: line(unkept, answer.at), note: t("rt.chat.askNotKept"), ...cost } };
     }
     const { conv, renamed } = await this.goOnIn(shop, target, thread, sent);
+    rememberIds(conv.knownIds, [message.id, answer.id]);
+    if (target.main) rememberIds(target.main.knownIds, [message.id, answer.id]);
     // nobody has answered in it yet, so there is nothing for a model to name it by but the person's own words, which do
     if (api === null) conv.titleGenerated = true;
     const place = this.placeOf(shop.id, target, conv, sent);
@@ -1086,7 +1206,7 @@ export class BuddyChat {
       count: view.messageCount,
     };
     const was = this.convs.get(id);
-    const conv: Conversation = was ? Object.assign(was, said) : { id, key: null, titleVer: 0, ...said };
+    const conv: Conversation = was ? Object.assign(was, said) : { id, key: null, titleVer: 0, knownIds: new Set(), ...said };
     this.convs.set(id, conv);
     this.byApi.set(view.id, id);
     if (id !== view.id) recordDurableThread(shop, TEAM, id, view.id);
