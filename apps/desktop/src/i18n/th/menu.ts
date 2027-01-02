@@ -32,6 +32,7 @@ export const menu: Record<keyof typeof en, string> = {
   "menu.chatsLoading": "กำลังโหลดแชตของคุณ",
   "menu.recents": "ล่าสุด",
   "menu.noChats": "ยังไม่มีแชต กดแชตใหม่เพื่อเริ่มเลย",
+  "menu.noChatsHelper": "ยังไม่มีแชตที่นี่ เฉพาะเจ้าของพื้นที่ทำงานที่เริ่มแชตกับ Manut ได้",
   "menu.moreChats": "แชตเพิ่มเติม",
   "menu.showMore": "แสดงเพิ่มอีก {n}",
   "menu.team.waiting": "รอคุณอยู่: {what}",

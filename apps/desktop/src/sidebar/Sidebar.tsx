@@ -240,7 +240,7 @@ export function SideMenu({
             {t("menu.recents")}
           </div>
         )}
-        {showLanes && lanes ? <MenuLanesView {...lanes} /> : <ChatList recent={recent} working={working} loading={loading} offline={offline} workspace={shops?.current ?? null} />}
+        {showLanes && lanes ? <MenuLanesView {...lanes} /> : <ChatList recent={recent} working={working} loading={loading} offline={offline} workspace={shops?.current ?? null} helping={helping} />}
         {showLanes && <Fragment key="team">{team}</Fragment>}
         {machines}
       </div>

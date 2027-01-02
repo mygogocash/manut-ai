@@ -295,11 +295,13 @@ export interface ChatListProps {
   offline?: boolean;
   /** Active workspace id: a switch cancels any in-place rename (Rule 5). */
   workspace?: string | null;
+  /** The person only helps at this workspace, so empty-list copy avoids owner-only New chat wording (item 382f). */
+  helping?: boolean;
   /** For tests: the time the day groups are counted from. */
   now?: number;
 }
 
-export function ChatList({ recent, working, loading = false, offline = false, workspace = null, now }: ChatListProps) {
+export function ChatList({ recent, working, loading = false, offline = false, workspace = null, helping = false, now }: ChatListProps) {
   const [limit, setLimit] = useState(CHAT_PAGE);
   const end = useRef<HTMLLIElement>(null);
   // the chat that takes the focus as it is drawn (ChatRow), once
@@ -342,7 +344,7 @@ export function ChatList({ recent, working, loading = false, offline = false, wo
   if (recent.length === 0 && working.length === 0) {
     return (
       <p className="sb-none" data-testid="menu-chats-empty">
-        {t("menu.noChats")}
+        {t(helping ? "menu.noChatsHelper" : "menu.noChats")}
       </p>
     );
   }

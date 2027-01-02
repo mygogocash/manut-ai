@@ -191,6 +191,15 @@ describe("the chats as drawn", () => {
     const loading = renderToString(<ChatList recent={[]} working={[]} loading now={NOW} />);
     expect(loading).toMatch(/<div class="sb-skel-list" aria-busy="true" aria-label="Loading your chats" data-testid="menu-chats-loading">(<span class="sb-skel mo-loading"><\/span>){3}<\/div>/);
     expect(renderToString(<ChatList recent={[]} working={[]} now={NOW} />)).toBe('<p class="sb-none" data-testid="menu-chats-empty">No chats yet. New chat starts one.</p>');
+    // A person who only helps at the workspace sees helper-appropriate copy instead of owner-only New chat wording (382f).
+    expect(renderToString(<ChatList recent={[]} working={[]} helping now={NOW} />)).toBe(
+      '<p class="sb-none" data-testid="menu-chats-empty">No chats here. Only the workspace owner can start chats with Manut.</p>',
+    );
+    setLang("th");
+    expect(renderToString(<ChatList recent={[]} working={[]} helping now={NOW} />)).toBe(
+      '<p class="sb-none" data-testid="menu-chats-empty">ยังไม่มีแชตที่นี่ เฉพาะเจ้าของพื้นที่ทำงานที่เริ่มแชตกับ Manut ได้</p>',
+    );
+    setLang("en");
     // chats already read are drawn while the rest are read
     expect(renderToString(<ChatList recent={[chat("Cake order", at(0))]} working={[]} loading now={NOW} />)).toContain("Cake order");
   });
