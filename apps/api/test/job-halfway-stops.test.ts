@@ -8,6 +8,7 @@ import {
 import { beginDispatchAction } from "../src/broker-actions";
 import { chatJobsRoute, jobTaskId } from "../src/chat-jobs";
 import {
+  cancelAttempt,
   decideRequest,
   dispatchApproved,
   endSilentAttempts,
@@ -99,10 +100,12 @@ describe("jobs that stop half way: server restarted", () => {
     const runStub = bindings.JOB_RUN.get(bindings.JOB_RUN.idFromName(taskId));
 
     // 1. Simulate a DO restart/eviction where alarm wakes on a fresh instance with waiting === null.
+    const emptyAlarmProvider = scripted("Should never run from an empty restarted alarm.");
     await runInDurableObject(runStub, async (instance: JobRunObject) => {
-      instance.provider = scripted("Should never run from an empty restarted alarm.");
+      instance.provider = emptyAlarmProvider;
       await instance.alarm();
     });
+    expect(emptyAlarmProvider.asked).toEqual([]);
     expect(await tasksOf(one.shop.tenant)).toEqual([]);
 
     // 2. Normal start runs strictly once; delivering a second Cloudflare at-least-once alarm starts nothing extra.
@@ -197,15 +200,26 @@ describe("jobs that stop half way: server restarted", () => {
       });
     });
 
-    // 1. Live step folding NEVER shows the unclosed mid-step crash as done.
+    // 1. Live step folding NEVER shows the unclosed mid-step crash as done (liveness derived from expired leaseUntil).
     const listedBeforeSweep = await readListing(one.shop.tenant, taskId);
+    const crashedAttempt = listedBeforeSweep.attempts[0]!;
+    const nowMs = Date.now();
+    const attemptStillLive =
+      crashedAttempt.status === "active" &&
+      crashedAttempt.leaseUntil * 1000 > nowMs &&
+      crashedAttempt.deadline * 1000 > nowMs;
+    expect(attemptStillLive).toBe(false);
     const entries: FoldLiveStepsEntry[] = listedBeforeSweep.events.map((ev) => ({
       ...(ev.attemptId ? { attemptId: ev.attemptId } : {}),
       at: ev.at,
       event: ev.event,
     }));
     const folded = foldLiveSteps(entries, {
-      fallbackAttempt: { status: "active", outcome: "", live: false },
+      fallbackAttempt: {
+        status: crashedAttempt.status,
+        outcome: crashedAttempt.outcome ?? "",
+        live: attemptStillLive,
+      },
     });
     expect(folded).toEqual([
       expect.objectContaining({
@@ -342,7 +356,8 @@ describe("jobs that stop half way: server restarted", () => {
     if (!asked.ok) return;
     const actionId = asked.value.requestId;
 
-    // Settle approval directly in TaskObject so action is `approved`, then begin dispatch and simulate server crash before finish.
+    // Settle approval directly in TaskObject so action is `approved`, cancel the attempt (owner stopped),
+    // then begin dispatch and simulate server crash before finishDispatchAction runs.
     const settleRes = await taskStub(taskId).fetch(
       new Request(`https://task/requests/${encodeURIComponent(actionId)}/decision`, {
         method: "POST",
@@ -351,7 +366,11 @@ describe("jobs that stop half way: server restarted", () => {
       }),
     );
     expect(settleRes.status).toBe(200);
-    expect((await port.finish("failed", "crashed_after_approval")).ok).toBe(true);
+    const cancelled = await cancelAttempt(bindings, one.shop.tenant, taskId, started.job.attemptId, {
+      kind: "owner",
+      id: one.accountId,
+    });
+    expect(cancelled.ok).toBe(true);
 
     const begun = await beginDispatchAction(bindings, taskId, actionId, {
       tenant: one.shop.tenant,
@@ -359,7 +378,8 @@ describe("jobs that stop half way: server restarted", () => {
     });
     expect(begun.ok).toBe(true);
 
-    // 1. Within 5 minutes: a second begin refuses `dispatch_in_flight`, dispatchApproved sends nothing, redo refuses `running`.
+    // 1. Within 5 minutes: double begin refuses `dispatch_in_flight`, dispatchApproved sends nothing,
+    //    redo refuses `running`, and jobs/next refuses `restart` (`not_offered`) while dispatching.
     let providerCalls = 0;
     const secondBegin = await beginDispatchAction(bindings, taskId, actionId, {
       tenant: one.shop.tenant,
@@ -383,6 +403,19 @@ describe("jobs that stop half way: server restarted", () => {
     expect(
       await callJobRoute(one, JOBS_REDO_PATH, { taskId, note: "Try again" }, scripted("Should not run")),
     ).toEqual({ status: 409, body: { error: "running" } });
+    expect(
+      await callJobRoute(
+        one,
+        JOBS_NEXT_PATH,
+        {
+          taskId,
+          act: "restart",
+          pressId: `next-${crypto.randomUUID().slice(0, 12)}`,
+          attemptId: started.job.attemptId,
+        },
+        scripted("Should not run"),
+      ),
+    ).toEqual({ status: 409, body: { error: "not_offered" } });
 
     // 2. Past 5 minutes: orphaned dispatching settles to `"unknown"` on read/dispatch (never retried blindly!).
     await runInDurableObject(taskStub(taskId), async (_instance, state) => {
@@ -415,7 +448,7 @@ describe("jobs that stop half way: server restarted", () => {
         JOBS_NEXT_PATH,
         {
           taskId,
-          act: "retry",
+          act: "restart",
           pressId: `next-${crypto.randomUUID().slice(0, 12)}`,
           attemptId: started.job.attemptId,
         },
@@ -479,6 +512,9 @@ describe("jobs that stop half way: network gone and app closed", () => {
     );
     expect(retried.status).toBe(200);
     expect(retried.body).toMatchObject({ outcome: "done", taskId: run.taskId, already: false });
+    const afterRetry = await readListing(one.shop.tenant, run.taskId);
+    expect(afterRetry.attempts).toHaveLength(2);
+    expect(afterRetry.drafts[0]?.text).toBe("Weekend matcha special is live today!");
   });
 
   it("finishes a chat-started job if the app closes and drops the response, and redelivery returns already without double-starting", async () => {
@@ -524,7 +560,7 @@ describe("jobs that stop half way: network gone and app closed", () => {
     expect(meter.counts.ok).toBe(2); // 1 chat read + 1 worker draft call, never duplicated.
   });
 
-  it("deduplicates a retried keepMade after a dropped response and preserves the Library item if the worker dies before finish", async () => {
+  it("recovers through made_unknown -> keptMade when keepMade's response drops after commit, and preserves 1 Library item after crash", async () => {
     const one = await askingShop();
     const taskId = `worker-task-${crypto.randomUUID()}`;
     expect(
@@ -571,26 +607,59 @@ describe("jobs that stop half way: network gone and app closed", () => {
     );
     expect(started.ok).toBe(true);
     if (!started.ok) return;
-    const port = workerPort(bindings, started.job, { flags: on });
 
+    // Inject a dropped response right after POST /made/keep commits in TenantObject, so port.keepMade hits
+    // `made_unknown` and must recover by reading `/made/kept` instead of failing or duplicating.
+    let droppedOnce = false;
+    let keptReadCalls = 0;
+    const dropKeepResponseEnv = {
+      ...bindings,
+      TENANT: {
+        idFromName: (name: string) => bindings.TENANT.idFromName(name),
+        get: (id: DurableObjectId) => {
+          const stub = bindings.TENANT.get(id);
+          return {
+            fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+              const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+              if (url.pathname === "/made/kept") keptReadCalls += 1;
+              const response = await stub.fetch(input, init);
+              if (url.pathname === "/made/keep" && !droppedOnce) {
+                droppedOnce = true;
+                await response.body?.cancel().catch(() => undefined);
+                throw new Error("fixture: response dropped after /made/keep committed");
+              }
+              return response;
+            },
+          };
+        },
+      } as unknown as DurableObjectNamespace,
+    };
+
+    const port = workerPort(dropKeepResponseEnv, started.job, { flags: on });
     const page = {
       kind: "page" as const,
       name: "Menu page",
       body: { format: "markdown" as const, text: "# Menu\n\nIced Latte 85 THB" },
     };
-    const first = await port.keepMade(page);
-    expect(first.ok).toBe(true);
-    if (!first.ok) return;
-    expect(first.value.again).toBe(false);
 
-    // Simulate lost network response: worker retries keepMade on the same attempt -> returns the same item (`again: true`).
+    // First call commits, drops response (`made_unknown`), automatically reads `/made/kept`, and recovers `{ item, again: true }`.
+    const recovered = await port.keepMade(page);
+    expect(droppedOnce).toBe(true);
+    expect(keptReadCalls).toBe(1);
+    expect(recovered.ok).toBe(true);
+    if (!recovered.ok) return;
+    expect(recovered.value.again).toBe(true);
+    const keptId = recovered.value.item?.id;
+    expect(keptId).toBeTruthy();
+
+    // A second delivery on the same attempt is idempotent (`again: true`, identical item id).
     const second = await port.keepMade(page);
     expect(second.ok).toBe(true);
     if (!second.ok) return;
     expect(second.value.again).toBe(true);
-    expect(second.value.item?.id).toBe(first.value.item?.id);
+    expect(second.value.item?.id).toBe(keptId);
 
-    // Worker then crashes before calling finish("done"); lease lapses and sweep marks attempt silent while Library keeps 1 item.
+    // Worker then crashes before calling finish("done"); lease lapses and sweep marks attempt silent.
     await runInDurableObject(taskStub(taskId), async (_instance, state) => {
       const attempt = await state.storage.get<AttemptJSON>(`attempt:${started.job.attemptId}`);
       if (!attempt) throw new Error("missing attempt");
@@ -601,9 +670,17 @@ describe("jobs that stop half way: network gone and app closed", () => {
     });
     expect((await endSilentAttempts(bindings, one.shop.tenant, taskId)).ended).toEqual([started.job.attemptId]);
 
+    // A late redelivery of keepMade AFTER the attempt ended reads `/made/kept` without writing and returns the same item.
+    const lateAfterCrash = await port.keepMade(page);
+    expect(lateAfterCrash.ok).toBe(true);
+    if (!lateAfterCrash.ok) return;
+    expect(lateAfterCrash.value.again).toBe(true);
+    expect(lateAfterCrash.value.item?.id).toBe(keptId);
+    expect(keptReadCalls).toBe(2);
+
     const library = await asSession<{ items: { id: string }[] }>(one.headers, "GET", "/v1/made");
     expect(library.status).toBe(200);
     expect(library.body.items).toHaveLength(1);
-    expect(library.body.items[0]?.id).toBe(first.value.item?.id);
+    expect(library.body.items[0]?.id).toBe(keptId);
   });
 });

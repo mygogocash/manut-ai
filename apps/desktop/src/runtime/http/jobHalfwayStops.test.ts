@@ -27,6 +27,7 @@ import {
   replyDetail,
   serveShop,
   serveShops,
+  shopToken,
   storedSession,
   taskJson,
   useMicrotaskCrypto,
@@ -220,8 +221,19 @@ function goOffline(api: FakeApi) {
     .on("GET", "/v1/routines", "offline");
 }
 
-function serveTasksDirect(api: FakeApi, tasks: unknown[]) {
-  api.on("GET", "/v1/tasks", { status: 200, json: { tasks: [...tasks].reverse(), next: null } });
+const runtimes: HttpRuntime[] = [];
+function track(rt: HttpRuntime): HttpRuntime {
+  runtimes.push(rt);
+  return rt;
+}
+
+function serveTasksDirect(api: FakeApi, tasks: unknown[], onlyBearer?: string) {
+  api.on("GET", "/v1/tasks", (req) => {
+    if (onlyBearer !== undefined && req.bearer !== onlyBearer) {
+      return { status: 200, json: { tasks: [], next: null } };
+    }
+    return { status: 200, json: { tasks: [...tasks].reverse(), next: null } };
+  });
 }
 
 beforeEach(() => {
@@ -232,6 +244,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  while (runtimes.length > 0) runtimes.pop()?.close();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -250,7 +263,7 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
     const cache1 = new ShopCache(cacheStore);
     const session1 = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault, onEnd: () => cache1.clear() });
     const host1 = new HttpHost({ session: session1, cache: cache1, now: () => Date.now() });
-    const rt1 = new HttpRuntime(host1);
+    const rt1 = track(new HttpRuntime(host1));
     await rt1.connect();
     await settled();
 
@@ -269,12 +282,19 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
     const cache2 = new ShopCache(cacheStore);
     const session2 = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault, onEnd: () => cache2.clear() });
     const host2 = new HttpHost({ session: session2, cache: cache2, now: () => Date.now() });
-    const rt2 = new HttpRuntime(host2);
+    const rt2 = track(new HttpRuntime(host2));
     await rt2.connect();
     await settled();
 
+    // Sealed offline cache strips raw events and falls back to the active attempt trace (`result: "running"`),
+    // never fabricating `pass` / `confirmedDone: true` or a completed draft.
+    expect(host2.link).toBe("offline");
+    expect(host2.cache).toEqual({ kind: "showing", at: expect.any(Number) });
     const cachedJob = await rt2.request("jobs.get", { job: TASK_ID });
+    expect(cachedJob.trace.length).toBeGreaterThan(0);
+    expect(cachedJob.trace[0]?.result).toBe("running");
     expect(cachedJob.trace.every((s) => s.result !== "pass" && s.confirmedDone !== true)).toBe(true);
+    expect(cachedJob.draft).toBeUndefined();
 
     // Offline stop must fail closed and send zero POST /v1/jobs/stop requests.
     const stopErr = await refusal(rt2.request("jobs.stop", { job: TASK_ID }));
@@ -286,6 +306,9 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
     serveTasksDirect(api, [completedTask()]);
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
+
+    expect(host2.link).toBe("open");
+    expect(host2.cache).toEqual({ kind: "none" });
 
     const recovered = await rt2.request("jobs.get", { job: TASK_ID });
     expect(recovered.trace.find((s) => s.live?.kind === "call_model")).toMatchObject({
@@ -312,12 +335,13 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
         team: { paused: false, since: null, members: ["nam", "pim", "ton"] },
       },
     });
-    serveTasksDirect(api, [runningMidStepTask()]);
+    const ownerA = shopToken(SHOP_A.id, "owner");
+    serveTasksDirect(api, [runningMidStepTask()], ownerA);
 
     // First session observes running mid-step, then closes.
     const cache1 = new ShopCache(cacheStore);
     const session1 = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault, onEnd: () => cache1.clear() });
-    const rt1 = new HttpRuntime(new HttpHost({ session: session1, cache: cache1, now: () => Date.now() }));
+    const rt1 = track(new HttpRuntime(new HttpHost({ session: session1, cache: cache1, now: () => Date.now() })));
     await rt1.connect();
     await settled();
     rt1.close();
@@ -334,11 +358,11 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
         team: { paused: false, since: null, members: ["nam", "pim", "ton"] },
       },
     });
-    serveTasksDirect(api, [crashedMidStepTask()]);
+    serveTasksDirect(api, [crashedMidStepTask()], ownerA);
 
     const cache2 = new ShopCache(cacheStore);
     const session2 = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault, onEnd: () => cache2.clear() });
-    const rt2 = new HttpRuntime(new HttpHost({ session: session2, cache: cache2, now: () => Date.now() }));
+    const rt2 = track(new HttpRuntime(new HttpHost({ session: session2, cache: cache2, now: () => Date.now() })));
     await rt2.connect();
     await settled();
 
@@ -362,7 +386,7 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
           team: { paused: false, since: null, members: ["nam", "pim", "ton"] },
         },
       });
-      serveTasksDirect(api, [completedTask()]);
+      serveTasksDirect(api, [completedTask()], ownerA);
       return { status: 200, json: { taskId: TASK_ID, outcome: "done", already: false } };
     });
 
@@ -374,6 +398,14 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
     });
     expect(nextResult).toMatchObject({ job: TASK_ID, already: false });
     expect(api.to("POST", "/v1/jobs/next")).toHaveLength(1);
+    const afterRetry = await rt2.request("jobs.get", { job: TASK_ID });
+    expect(afterRetry.trace.find((s) => s.live?.kind === "call_model")).toMatchObject({
+      result: "pass",
+      confirmedDone: true,
+      live: { kind: "call_model", status: "done" },
+    });
+    expect(afterRetry.draft).toBe("Ceremonial matcha is back on tap!");
+    expect(afterRetry.next).toEqual([]);
     rt2.close();
   });
 
@@ -402,7 +434,7 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
     const cache1 = new ShopCache(cacheStore);
     const session1 = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault, onEnd: () => cache1.clear() });
     const host1 = new HttpHost({ session: session1, cache: cache1, now: () => Date.now() });
-    const rt1 = new HttpRuntime(host1);
+    const rt1 = track(new HttpRuntime(host1));
     const store1 = createStore(rt1, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
     await store1.actions.init();
     await settled();
@@ -410,7 +442,7 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
     const [card] = asks(store1);
     if (!card) throw new Error("expected an open approval card");
 
-    // Decision reaches server (which settles and confirms it), then the network drops before the response returns.
+    // Decision reaches server (which settles and confirms it), then the network drops (`offline`) before the response returns.
     const decisionPath = `/v1/approvals/${REQUEST_ID}/decision`;
     api.on("POST", decisionPath, () => {
       serveShop(api, {
@@ -431,18 +463,23 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
         ],
         approvals: [],
       });
-      throw new TypeError("network dropped after server settled");
+      return "offline";
     });
 
     const words = await settleApproval(store1, "buddy", card, "once");
     expect(words).toBe(t("rt.ask.noReply"));
     expect(api.to("POST", decisionPath)).toHaveLength(1);
+    // Card is NEVER marked resolved locally without a server confirmation.
+    const beforeClose = store1
+      .getState()
+      .chats.buddy?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === `${REQUEST_ID}@1`);
+    expect(beforeClose?.resolved).toBeUndefined();
 
     // App closes right after the dropped response, then reopens once network is back.
     rt1.close();
     const cache2 = new ShopCache(cacheStore);
     const session2 = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault, onEnd: () => cache2.clear() });
-    const rt2 = new HttpRuntime(new HttpHost({ session: session2, cache: cache2, now: () => Date.now() }));
+    const rt2 = track(new HttpRuntime(new HttpHost({ session: session2, cache: cache2, now: () => Date.now() })));
     const store2 = createStore(rt2, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
     await store2.actions.init();
     await settled();
@@ -489,7 +526,7 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
 
     const cache = new ShopCache(cacheStore);
     const session = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault, onEnd: () => cache.clear() });
-    const rt = new HttpRuntime(new HttpHost({ session, cache, now: () => Date.now() }));
+    const rt = track(new HttpRuntime(new HttpHost({ session, cache, now: () => Date.now() })));
     await rt.connect();
     await settled();
 
@@ -509,7 +546,7 @@ describe("desktop recovery when a job stops half way (app closed / network gone)
     });
 
     const err = await refusal(rt.request("jobs.stop", { job: TASK_ID }));
-    expect(err).not.toBeNull();
+    expect(err).toMatchObject({ code: "offline" });
     expect(api.to("POST", "/v1/jobs/stop")).toHaveLength(1);
 
     // Next refresh reconciles cancelled state + offers Start it again without resending Stop.
