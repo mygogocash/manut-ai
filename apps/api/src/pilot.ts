@@ -22,9 +22,8 @@
 /// the owner's yes is settled there.
 
 import type { ApprovalKind, ApprovalRecord, DecideResult } from "@manut/approval-core";
-import { isCharacterId, sanitizeCharacter, type CharacterProfile } from "@manut/character-agents";
+import { isCharacterId } from "@manut/character-agents";
 import { decide, newConnection } from "@manut/member-grants";
-import { canCustomMemberWork } from "@manut/shop-jobs";
 import {
   APPROVAL_LINK_TTL_MS,
   checkApprovalToken,
@@ -121,6 +120,9 @@ const CONNECTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 /// A reply still open: answering the same message again would put two
 /// replies in front of the owner at once.
 const OPEN_STATES = new Set(["proposed", "approved", "dispatching"]);
+/// Prior reply states that block opening another reply for the same customer message: still open/in flight, or
+/// `"unknown"` (dispatch outcome unconfirmed, so the customer may already have received the message; item 383g).
+const BLOCKING_REPLY_STATES = new Set([...OPEN_STATES, "unknown"]);
 
 /// How the owner's link shows a reply: its action's state, or `withdrawn` once its request ended because the team member
 /// who asked was removed (item 373), which no decision can settle any more and which never sent anything.
@@ -258,15 +260,22 @@ export async function isPriorReplyOpen(
         action?: ActionProposalJSON;
       } | null;
       if (!body?.action || typeof body.standing?.state !== "string") return { ok: false, error: "reply_unavailable" };
-      if (body.action.state === "proposed") return { ok: true, open: body.standing.state === "open" };
-      return { ok: true, open: OPEN_STATES.has(viewState(body.action, Date.now())) };
+      if (body.action.state === "proposed") {
+        // Invariant violation: request is already decided while action is still proposed -> fail closed.
+        if (body.standing.state === "decided") return { ok: false, error: "reply_unavailable" };
+        return { ok: true, open: body.standing.state === "open" };
+      }
+      return { ok: true, open: BLOCKING_REPLY_STATES.has(viewState(body.action, Date.now())) };
     }
     await reqRes.body?.cancel().catch(() => undefined);
     if (reqRes.status !== 404) return { ok: false, error: "reply_unavailable" };
     // Fall back to the action record for legacy replies stored before approval-core requests existed.
     const priorAction = await readAction(env, tenant, targetTaskId, priorActionId);
-    if (!priorAction) return { ok: true, open: false };
-    return { ok: true, open: OPEN_STATES.has(viewState(priorAction, Date.now())) };
+    if (!priorAction) {
+      // An explicit reply binding exists, so its task/action should still be present; missing storage fails closed.
+      return binding !== null ? { ok: false, error: "reply_unavailable" } : { ok: true, open: false };
+    }
+    return { ok: true, open: BLOCKING_REPLY_STATES.has(viewState(priorAction, Date.now())) };
   } catch {
     return { ok: false, error: "reply_unavailable" };
   }
@@ -377,24 +386,10 @@ export async function prepareReplyAsk(
 
   const routines = await readRoutines(env, attempt.tenant);
   if (!routines) return { ok: false, error: "powers_unavailable" };
-  let activeCharacter: CharacterProfile | undefined;
-  if (isCharacterId(attempt.member)) {
-    if (routines.team.characters !== undefined && !Array.isArray(routines.team.characters)) {
-      return { ok: false, error: "powers_unavailable" };
-    }
-    const raw = (routines.team.characters ?? []).find((c) => c !== null && typeof c === "object" && c.id === attempt.member);
-    if (!raw) return { ok: false, error: "character_not_found" };
-    const clean = sanitizeCharacter(raw);
-    if (!clean) return { ok: false, error: "invalid_character" };
-    if (!canCustomMemberWork(clean)) return { ok: false, error: "member_cannot_work" };
-    if (clean.jobKind !== "reply") return { ok: false, error: "job_not_allowed" };
-    if (clean.connectors.length > 0 &&
-        !clean.connectors.some((c) => c.kind === "channel" && c.id === message.connectionId)) {
-      return { ok: false, error: "connector_not_allowed" };
-    }
-    activeCharacter = clean;
-  }
-  const powerState = resolveMemberPowerState(routines.team, attempt.member, activeCharacter);
+  // Approval-index member-removal tracking currently binds built-in roster members only (`askerOn`), so custom members
+  // (`ch-...`) fail closed here rather than opening an approval card that deleting the custom member would not withdraw.
+  if (isCharacterId(attempt.member)) return { ok: false, error: "member_not_allowed" };
+  const powerState = resolveMemberPowerState(routines.team, attempt.member);
   if (!powerState.ok) return { ok: false, error: powerState.reason };
 
   const createdAtMs = typeof meta.createdAt === "string" ? Date.parse(meta.createdAt) : Number.NaN;
@@ -408,9 +403,7 @@ export async function prepareReplyAsk(
   );
   switch (decided.answer) {
     case "not_my_job":
-      return activeCharacter
-        ? { ok: false, error: "job_not_allowed" }
-        : { ok: false, error: "not_my_job", member: decided.member };
+      return { ok: false, error: "not_my_job", member: decided.member };
     case "not_connected":
       return { ok: false, error: "not_connected" };
     case "refused":
@@ -812,8 +805,13 @@ async function decideByLink(
     new Request(`https://task/requests/${encodeURIComponent(claim.actionId)}/decision`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-tenant": claim.tenant },
-      body: JSON.stringify({ optionId: approve ? "approve" : "decline", seenRevision: REPLY_REVISION,
-        decidedBy: "owner-link", role: "owner" }),
+      body: JSON.stringify({
+        optionId: approve ? "approve" : "decline",
+        seenRevision: REPLY_REVISION,
+        seenPayloadHash: before.action.payloadHash,
+        decidedBy: "owner-link",
+        role: "owner",
+      }),
     }),
   );
   if (decided.status === 404) {

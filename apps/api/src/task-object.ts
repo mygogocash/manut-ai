@@ -1295,7 +1295,9 @@ export class TaskObject extends DurableObject {
     if (!preAction || this.foreignAction(preAction, request)) {
       return Response.json({ error: "not_found" }, { status: 404 });
     }
-    const verifyHash = isReply(preAction) || seenPayloadHash !== undefined || SHA256_HEX.test(preAction.payloadHash);
+    // Always recompute cryptographic payloadHash before settling, skipping only for the legacy synthetic test fixture
+    // sentinel `"planted"` on non-reply actions when no `seenPayloadHash` was supplied.
+    const verifyHash = isReply(preAction) || seenPayloadHash !== undefined || preAction.payloadHash !== "planted";
     const snapshot = stableStringify(actionHashable(preAction));
     const verifiedHash = verifyHash ? await payloadHash(actionHashable(preAction)) : null;
     return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {

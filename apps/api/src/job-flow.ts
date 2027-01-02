@@ -876,7 +876,13 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
         const error = bound?.status === 409 ? "reply_pending" : "reply_unavailable";
         await bound?.body?.cancel().catch(() => undefined);
         await audit({ refused: error });
-        return { ok: false, error };
+        // End the attempt immediately so the just-opened TaskObject request is superseded without waiting on the caller.
+        const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId, {
+          fence: job.fence,
+          outcome: "failed",
+          reason: error,
+        }, worker).catch(() => ({ ok: false as const }));
+        return ended.ok ? { ok: false, error, ended: true } : { ok: false, error };
       }
       await bound.body?.cancel().catch(() => undefined);
       await audit({ requestId: request.id });
@@ -952,7 +958,10 @@ export async function decideRequest(
     decidedBy: input.decidedBy,
     role: input.role,
   } });
-  if (response.status === 404) return { ok: false, status: 404, error: "not_found" };
+  if (response.status === 404) {
+    await response.body?.cancel().catch(() => undefined);
+    return { ok: false, status: 404, error: "not_found" };
+  }
   if (response.status === 400 || response.status === 403 || response.status === 409) {
     const error = await errorOf(response, "decision_refused");
     if (response.status === 409) {

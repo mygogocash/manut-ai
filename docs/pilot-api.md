@@ -2268,11 +2268,14 @@ and a helper's app both use. The request id is the one the listing above gives (
   The body is `optionId` (1 to 64 characters), `seenRevision` (a whole number from 1), and optionally `seenPayloadHash`
   (64 lowercase hex characters matching the shown action's `payloadHash`); a body with any other field, a `role`,
   `decidedBy`, `text`, or `payload` above all, answers 400 `invalid_request` and decides nothing.
-- **Exact-content integrity before settling (item 383g).** Before settling a pending request, the task object recomputes
-  `payloadHash(actionHashable(action))`, checks that the request's shown `detail` still matches the stored action (text,
-  recipient, operation, and `payloadHash` for replies), and checks any caller-supplied `seenPayloadHash`. Any mismatch
-  answers 409 `payload_changed` without settling or sending. A reply opened by a chat-started job (`attemptId` set) can
-  only be settled through this request route; the legacy action-decision route refuses it with 409 `decide_by_request`.
+- **Exact-content integrity before settling (item 383g).** `GET /v1/approvals` includes top-level `payloadHash` on
+  entries whose detail carries a 64-character SHA-256 hex digest, signaling that clients may pass `seenPayloadHash`
+  when deciding (older apps omit it; newer apps omit it against older servers). Before settling a pending request, the
+  task object recomputes `payloadHash(actionHashable(action))`, checks that the request's shown `detail` still matches
+  the stored action (id, operation, target, single recipient, text, `payloadHash`, `batchId`, and `claim` for replies),
+  and checks any caller-supplied `seenPayloadHash`. Any mismatch answers 409 `payload_changed` without settling or
+  sending. A reply opened by a chat-started job (`attemptId` set) can only be settled through this request route; the
+  legacy action-decision route refuses it with 409 `decide_by_request`.
 - **approval-core decides the rest**, in the request's own task object, as for a worker's request and the owner's
   link: whether that role may decide the request's kind (a helper decides `message` and `reply` only, approving or
   declining), that it is decided once, at the revision the person saw, before it expires, and while the attempt that

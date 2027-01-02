@@ -249,13 +249,34 @@ export function requestDetailMatchesAction(record: ApprovalRecord, action: Actio
   if (isReply(action)) {
     if (!detail) return false;
     const text = lineReplyText(action.payload);
-    const recipient = action.recipients?.[0] ?? null;
     if (
       text === null ||
+      !Array.isArray(action.recipients) ||
+      action.recipients.length !== 1 ||
+      detail.actionId !== action.id ||
       detail.operationType !== LINE_PUSH_OPERATION ||
+      detail.targetResourceId !== action.targetResourceId ||
       detail.text !== text ||
-      detail.recipient !== recipient ||
-      detail.payloadHash !== action.payloadHash
+      detail.recipient !== action.recipients[0] ||
+      detail.payloadHash !== action.payloadHash ||
+      detail.batchId !== action.batchId
+    ) {
+      return false;
+    }
+    if (action.claim) {
+      if (
+        detail.routineId !== action.claim.routineId ||
+        detail.topic !== action.claim.topic ||
+        detail.orderId !== action.claim.orderId ||
+        detail.orderFound !== action.claim.orderFound
+      ) {
+        return false;
+      }
+    } else if (
+      detail.routineId !== undefined ||
+      detail.topic !== undefined ||
+      detail.orderId !== undefined ||
+      detail.orderFound !== undefined
     ) {
       return false;
     }

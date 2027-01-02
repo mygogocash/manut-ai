@@ -5,6 +5,7 @@ import { dispatchApproved, type JobFlags } from "../src/job-flow";
 import { JOBS_NEXT_PATH, jobsNextRoute } from "../src/jobs-next";
 import { JOBS_REDO_PATH, jobsRedoRoute } from "../src/jobs-redo";
 import type { ModelProvider } from "../src/model-provider";
+import { isPriorReplyOpen, prepareReplyAsk } from "../src/pilot";
 import type { ActionProposalJSON } from "../src/task-object";
 import { tenantCall } from "../src/tenant-data";
 import {
@@ -77,6 +78,7 @@ async function pastLinePractice(tenant: string): Promise<void> {
 
 type ListedApproval = {
   taskId: string;
+  payloadHash?: string;
   record: {
     status: string;
     request: {
@@ -149,6 +151,7 @@ describe("chat-started reply approval card in Needs you (item 383g)", () => {
     expect(open).toHaveLength(1);
     const card = open[0]!;
     expect(card.taskId).toBe(taskId);
+    expect(card.payloadHash).toBe(card.record.request.detail.payloadHash);
     expect(card.standing).toEqual({ state: "open", reason: "waiting" });
     expect(card.record.status).toBe("pending");
     expect(card.record.request).toMatchObject({
@@ -580,5 +583,57 @@ describe("chat-started reply approval card in Needs you (item 383g)", () => {
     expect(ownerAfter.status).toBe(409);
     expect(ownerAfter.body.error).toBe("already_decided");
     expect(pushes).toHaveLength(1);
+  });
+
+  it("blocks duplicate replies after an unconfirmed unknown send, fails closed on missing bound task, and refuses custom-member askReply", async () => {
+    const one = await askingShop();
+    await pastLinePractice(one.shop.tenant);
+    await named(one.shop, PLOY, "Ploy");
+    const [messageId] = await write(one.shop, [[PLOY, "Did my parcel ship?"]]);
+
+    // 1. Open and settle a chat reply whose LINE send ends `"unknown"` (timeout / unconfirmed).
+    const { taskId } = await startChatReply(one, "Answer Ploy parcel shipped", "Your parcel shipped today.", {
+      pastPractice: false,
+    });
+    const [card] = await listApprovals(one.headers, "open");
+    expect(card).toBeDefined();
+    const requestId = card!.record.request.id;
+    await runInDurableObject(taskStub(taskId), async (_instance, state) => {
+      const stored = (await state.storage.get<ActionProposalJSON>(`action:${requestId}`))!;
+      await state.storage.put(`action:${requestId}`, { ...stored, state: "unknown" });
+    });
+
+    // Neither a second chat reply nor an operator proposal may open another reply while `"unknown"`.
+    const dupPress = press(one, "Answer Ploy again about parcel");
+    const dupTask = await runsWith(dupPress, scripted("Duplicate after unknown"));
+    expect((await post(one.headers, dupPress, scripted({ job: "reply", to: "Ploy" }))).status).toBe(200);
+    const dupJob = await ended(one.shop.tenant, dupTask);
+    expect(dupJob.attempts).toMatchObject([{ outcome: "failed", reason: "reply_pending" }]);
+
+    const opDup = await admin<{ error?: string }>("POST", "/v1/admin/pilot/replies", {
+      tenant: one.shop.tenant,
+      messageId,
+      text: "Operator duplicate after unknown",
+    });
+    expect(opDup).toEqual({ status: 409, body: { error: "reply_pending" } });
+
+    // 2. If an explicit reply binding exists in TenantObject but its task/action is missing (404), fail closed.
+    await runInDurableObject(taskStub(taskId), async (_instance, state) => {
+      await state.storage.delete(`action:${requestId}`);
+      await state.storage.delete(`request:${requestId}`);
+    });
+    expect(await isPriorReplyOpen(bindings, one.shop.tenant, one.shop.taskId, requestId)).toEqual({
+      ok: false,
+      error: "reply_unavailable",
+    });
+
+    // 3. A custom member (`ch-...`) fails closed on `prepareReplyAsk` rather than opening an un-withdrawable card.
+    const customAsk = await prepareReplyAsk(
+      bindings,
+      { tenant: one.shop.tenant, member: "ch-custom-reply-1" },
+      { messageId, text: "Custom reply" },
+      Date.now(),
+    );
+    expect(customAsk).toEqual({ ok: false, error: "member_not_allowed" });
   });
 });

@@ -601,7 +601,7 @@ async function work(
     case "reply": {
       // For a live chat-started reply that will open an approval card in Needs you (item 383g), refuse fast before
       // spending model tokens when another reply for this customer message is already pending or in flight.
-      if (inputs.asked !== undefined && decision.answer === "ask" && inputs.message?.replyActionId) {
+      if (inputs.asked !== undefined && decision.answer === "ask" && activeCharacter === undefined && inputs.message?.replyActionId) {
         const prior = await isPriorReplyOpen(env, tenant, inputs.shop.taskId, inputs.message.replyActionId);
         if (!prior.ok) {
           const permClosed = await port.report([permDone]);
@@ -785,8 +785,9 @@ async function work(
   }
   // A reply drafted by a job started from chat, once the LINE connection is past its 3-day practice mode, opens one
   // approval-core `reply` card in Needs you and waits for the owner's decision (item 383g). Practice-mode replies
-  // (`draft_only`) and non-chat replies stay draft-only.
-  if (job.kind === "reply" && inputs.asked !== undefined && decision.answer === "ask") {
+  // (`draft_only`), custom-member replies (whose removal is not yet tracked by `approval-index`), and non-chat replies
+  // stay draft-only.
+  if (job.kind === "reply" && inputs.asked !== undefined && decision.answer === "ask" && activeCharacter === undefined) {
     return askReplyApproval(port, member, job.messageId, answered.value.text, send, { fail, keep, passOn, stepStart, stepEnd });
   }
   return keep(answered.value.text, { ...(about ? { about } : {}), ...(send ? { send } : {}) });

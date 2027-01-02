@@ -409,10 +409,14 @@ export async function listApprovals(env: ReadEnv, tenant: string, url: URL,
       const shown: ApprovalRecord = role === "helper" && isBooksDetail(detail)
         ? { ...entry.record, request: { ...entry.record.request, detail: helperBooksDetail(detail) } }
         : entry.record;
+      const hash = isRecord(detail) && typeof detail.payloadHash === "string" && SHA256_HEX.test(detail.payloadHash)
+        ? detail.payloadHash
+        : undefined;
       return {
         taskId: entry.taskId,
         record: encodeRecord(decodeRecord(shown)),
         standing: encodeStanding(entry.standing),
+        ...(hash ? { payloadHash: hash } : {}),
         ...(note ? { passedOn: note } : {}),
         ...(entry.withdrawal ? { withdrawal: entry.withdrawal } : {}),
       };

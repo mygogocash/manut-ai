@@ -1190,7 +1190,11 @@ export class HttpHost {
     const option = optionFor(request, choice);
     if (!option) throw new OpError("not_offered", t("rt.ask.notOffered"));
     const forgotten = this.forgotten;
-    const answered = await this.session.write(decisionPath(request.id), { optionId: option.id, seenRevision: ref.revision });
+    const answered = await this.session.write(decisionPath(request.id), {
+      optionId: option.id,
+      seenRevision: ref.revision,
+      ...(approval.seenPayloadHash ? { seenPayloadHash: approval.seenPayloadHash } : {}),
+    });
     const names = new Map(snapshot.approvals.flatMap((a) => (a.passedOn?.name ? [[a.passedOn.by, a.passedOn.name] as const] : [])));
     const outcome = outcomeOf(answered, { kind: request.kind, names, now: this.now(), members: teamNames(snapshot.team) });
     this.keepClosing(askRef, outcome);
@@ -1222,7 +1226,11 @@ export class HttpHost {
     const option = optionFor(request, choice);
     if (!option) throw new OpError("not_offered", t("rt.ask.notOffered"));
     const forgotten = this.forgotten;
-    const answered = await this.shopSessions.write(part.shop.id, decisionPath(request.id), { optionId: option.id, seenRevision: revision });
+    const answered = await this.shopSessions.write(part.shop.id, decisionPath(request.id), {
+      optionId: option.id,
+      seenRevision: revision,
+      ...(approval.seenPayloadHash ? { seenPayloadHash: approval.seenPayloadHash } : {}),
+    });
     if (answered.kind === "left") {
       this.depart([{ shop: part.shop.id, departure: answered.departure }]);
       throw new OpError(answered.departure.why, this.departedWords(part.shop.id) ?? t("rt.notFound"));

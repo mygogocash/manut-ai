@@ -77,10 +77,12 @@ function chatReplyTask(actionState = "proposed") {
   });
 }
 
-function chatReplyApproval(over: { id?: string; revision?: number; text?: string } = {}) {
+const PAYLOAD_HASH = "a".repeat(64);
+
+function chatReplyApproval(over: { id?: string; revision?: number; text?: string; serverSupportsHash?: boolean } = {}) {
   const id = over.id ?? REQUEST_ID;
   const text = over.text ?? DRAFTED_TEXT;
-  return approvalJson({
+  const entry = approvalJson({
     id,
     taskId: TASK_ID,
     kind: "reply",
@@ -89,9 +91,10 @@ function chatReplyApproval(over: { id?: string; revision?: number; text?: string
     detail: {
       ...replyDetail(id, text),
       recipient: CUSTOMER_ID,
-      payloadHash: "a".repeat(64),
+      payloadHash: PAYLOAD_HASH,
     },
   });
+  return over.serverSupportsHash === false ? entry : { ...entry, payloadHash: PAYLOAD_HASH };
 }
 
 async function settled() {
@@ -174,7 +177,7 @@ describe("chat-started reply approval in desktop Needs you (item 383g)", () => {
     expect(await settleApproval(store, "buddy", card, "once")).toBeNull();
     await settled();
     expect(api.to("POST", path)).toHaveLength(1);
-    expect(api.to("POST", path)[0]?.body).toEqual({ optionId: "approve", seenRevision: 1 });
+    expect(api.to("POST", path)[0]?.body).toEqual({ optionId: "approve", seenRevision: 1, seenPayloadHash: PAYLOAD_HASH });
 
     // Re-settling the already-resolved card sends nothing.
     const resolvedCard = store.getState().chats.buddy?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === `${REQUEST_ID}@1`);
@@ -248,7 +251,37 @@ describe("chat-started reply approval in desktop Needs you (item 383g)", () => {
     expect(await settleApproval(store, "buddy", card, "once")).toBeNull();
     const sent = api.to("POST", decisionPath);
     expect(sent).toHaveLength(1);
-    // Must carry Shop A's owner session token, NEVER Shop B's even though Shop B is currently viewed.
+    // Must carry Shop A's owner session token and seenPayloadHash, NEVER Shop B's even though Shop B is currently viewed.
     expect(sent[0]?.bearer).toBe(shopToken(SHOP_A.id, "owner"));
+    expect(sent[0]?.body).toEqual({ optionId: "approve", seenRevision: 1, seenPayloadHash: PAYLOAD_HASH });
+  });
+
+  it("stays compatible with older servers by omitting seenPayloadHash when GET /v1/approvals does not advertise payloadHash", async () => {
+    const api = serveShop(fakeApi(), {
+      tasks: [chatReplyTask("proposed")],
+      approvals: [chatReplyApproval({ serverSupportsHash: false })],
+    });
+    const { store } = await openSingleShop(api);
+    const [card] = asks(store);
+    if (!card) throw new Error("expected an open approval card");
+    const path = `/v1/approvals/${REQUEST_ID}/decision`;
+    api.on("POST", path, () => {
+      serveShop(api, { tasks: [chatReplyTask("confirmed")], approvals: [] });
+      return {
+        status: 200,
+        json: {
+          result: {
+            ok: true,
+            decision: { requestId: REQUEST_ID, optionId: "approve", seenRevision: 1, decidedBy: "owner-session", role: "owner", decidedAt: NOW },
+          },
+          action: "confirmed",
+        },
+      };
+    });
+
+    expect(await settleApproval(store, "buddy", card, "once")).toBeNull();
+    const sent = api.to("POST", path);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.body).toEqual({ optionId: "approve", seenRevision: 1 });
   });
 });
