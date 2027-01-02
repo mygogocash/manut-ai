@@ -66,6 +66,16 @@ beforeEach(() => setLang("en"));
 afterEach(() => setLang("en"));
 
 describe("the owner's ask", () => {
+  // `pendingAsks` formats an earlier send's day against `Date.now()` through `dayText`, which omits the year only when the
+  // send happened in the current year; pin `Date` to `NOW` (November 2026) so these assertions do not shift on a new year.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("is the whole text: the sheet, the month, how many rows and every total as the API worded it, never the operation and its sheet", () => {
     const [ask] = asksAt(owner, ownerDetail());
     expect(ask).toMatchObject({ command: EN, whole: true, kind: "command", choices: ["once", "deny"], title: "Ton asks to add the books for October 2026 to Google Sheets" });
@@ -93,6 +103,11 @@ describe("the owner's ask", () => {
     expect(lines.slice(-3)).toEqual(["Net sales ฿12,300", "Net sales before VAT ฿11,495.33, VAT ฿804.67", "Ton flagged 2 entries for you to check."]);
     expect(asksAt(owner, ownerDetail({ flags: 1 }))[0].command.split("\n").at(-1)).toBe("Ton flagged 1 entry for you to check.");
     expect(asksAt(owner, ownerDetail({ rows: 1 }))[0].command.split("\n")[1]).toBe("1 row, after the header row.");
+    // In a later calendar year, `dayText` keeps the year so an earlier send is never mistaken for the current year.
+    vi.setSystemTime(new Date(2027, 0, 2, 10, 0).getTime());
+    expect(asksAt(owner, ownerDetail({ earlier: sent }))[0].command).toBe(
+      "Already sent: this month went to the sheet on 3 November 2026 (41 rows) and Google confirmed it. Approving adds its rows a second time.\n\n" + EN,
+    );
   });
 
   it("is in each language, with the API's amounts, sheet and month label as they are, and no English left over", () => {
